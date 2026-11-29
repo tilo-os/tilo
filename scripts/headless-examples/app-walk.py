@@ -481,9 +481,24 @@ class MachineFiles:
                 "TILO_FS_BLOB_SOCKET": str(self.BLOB_SOCKET)}
 
     def start(self) -> dict:
-        """Begin starting the machine's daemon, and what the session is told of it."""
+        """Begin starting the machine's daemon, and what the session is told of it.
+
+        A device's files daemon serves its person's logins, so a session signed in again on
+        the same state reaches the daemon already serving it. A second daemon on the same
+        cache cannot open its database, which the first holds (`_launch`): its sign-in would
+        be told the workspace never came."""
         if self.account is None:
             return {}
+        if (self.proc is not None and self.proc.poll() is None) or (
+                self.thread is not None and self.thread.is_alive()):
+            return self.env()
+        # A daemon an earlier login left ended: let its process, log and markers go before
+        # another serves the same mount.
+        if self.log is not None:
+            self.log.close()
+            self.log = None
+        self.proc = None
+        self.trouble = None
         with contextlib.suppress(OSError):
             self.FAILED.unlink(missing_ok=True)
         self.thread = threading.Thread(target=self._serve, name="walk-machine-files",

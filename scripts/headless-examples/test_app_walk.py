@@ -418,6 +418,31 @@ class TheListTheMachinesDaemonEnforces(unittest.TestCase):
         self.assertEqual(shipped.read_bytes(), before, "a walk never writes into the tree it walks")
 
 
+class TheMachinesFilesDaemonAcrossSignIns(unittest.TestCase):
+    """A device's files daemon serves its person's logins: a session signed in again on the
+    same state reaches the daemon already serving it. A second daemon on the same cache cannot
+    open its database, which the first holds, and the sign-in is told its workspace never
+    came."""
+
+    def test_a_session_started_again_reaches_the_daemon_already_serving_it(self):
+        import tempfile
+
+        class Running:
+            def poll(self):
+                return None
+
+        with tempfile.TemporaryDirectory() as root:
+            machine = walk.MachineFiles(Path(root), Path(root))
+            # A machine was started for the walk's first sign-in.
+            machine.account = object()
+            machine.proc = Running()
+            machine.thread = None
+            told = machine.start()
+            self.assertEqual(told["TILO_SESSION_MACHINE_FILES"], "1")
+            self.assertIsInstance(machine.proc, Running, "the daemon serving is kept")
+            self.assertIsNone(machine.thread, "a second daemon is not started beside it")
+
+
 class TheCataloguesAListing(unittest.TestCase):
     """A session's own catalogue is read once and reused: a later read asks the revision
     without its rows, and answers the rows already read while that revision holds. A step's
