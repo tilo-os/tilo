@@ -950,9 +950,11 @@ strip = false
 # symbol table (src/dev_alloc_sites.rs), as the dev image's release session does.
 [profile.test.package.tilo-session]
 strip = false
+
 # A session test that finds a device's daemon not answering prints where each of its threads waits,
-# which a stripped daemon cannot name.
-[profile.test.package.tilo-daemon]
+# which a stripped daemon cannot name. The daemon a test starts is built as a program, under this
+# profile, not the test one.
+[profile.dev.package.tilo-daemon]
 strip = false
 
 # Keep the renderer's math, scene encoding and GPU command processing optimised
