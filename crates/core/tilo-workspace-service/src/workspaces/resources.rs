@@ -1405,6 +1405,12 @@ pub(super) enum Taken {
     /// The write's change is not whole here: another segment of it, or the document's reader set,
     /// is still on its way.
     Partial,
+    /// The write's change is whole here and held for the rest of the action it is part of: the
+    /// store takes every record's change at once, as the last of them comes.
+    Held,
+    /// The store refused the write's change, or another part of the action it completes: none of
+    /// the action is kept.
+    Refused,
     /// The keys that open what the write is sealed under are not here. They are waited for with
     /// the workspace let go, and the write is taken again then
     /// ([`super::wanted_keys::write_with_keys`]).
@@ -1600,7 +1606,7 @@ impl HostedWorkspace {
                 if self.receive_changes(author, (app, doc), envelope, &readers, changes)? {
                     Taken::Kept
                 } else {
-                    Taken::Partial
+                    Taken::Refused
                 },
             );
         };
@@ -1618,7 +1624,7 @@ impl HostedWorkspace {
                 changes,
             });
         if !self.action_here(&action, &id) {
-            return Ok(Taken::Partial);
+            return Ok(Taken::Held);
         }
         let mut kept = true;
         for write in self.resources.actions.remove(&id).unwrap_or_default() {
@@ -1631,7 +1637,7 @@ impl HostedWorkspace {
                 write.changes,
             )?;
         }
-        Ok(if kept { Taken::Kept } else { Taken::Partial })
+        Ok(if kept { Taken::Kept } else { Taken::Refused })
     }
 
     /// The bytes of `envelope`, a write of `doc` of `app`: its own when it is written in the
@@ -2185,7 +2191,7 @@ impl Workspaces {
             .await;
         self.follow_apps(&mut hosted);
         drop(hosted);
-        taken.map(|taken| matches!(taken, Taken::Kept))
+        taken.map(|taken| matches!(taken, Taken::Kept | Taken::Held))
     }
 
     /// Hold `workspace` as a write holds it from the moment it is drafted until its change is
@@ -2276,6 +2282,9 @@ impl Workspaces {
         {
             Ok(Taken::Kept) if hosted.resources.heads(document_id) == before => Restored::Held,
             Ok(Taken::Kept) => Restored::Taken,
+            // Held for the rest of its action, which the store takes with it.
+            Ok(Taken::Held) => Restored::Held,
+            Ok(Taken::Refused) => Restored::NotOurs,
             // Not placed yet: the epoch's key or the rest of a segmented change is still on its
             // way, and the write is taken in when it lands.
             Ok(Taken::Partial | Taken::Keys(_)) => match envelope.encryption {
@@ -2366,7 +2375,7 @@ impl Workspaces {
             hosted.keys_wanted.notify_one();
         }
         self.follow_apps(&mut hosted);
-        if matches!(taken?, Taken::Kept) {
+        if matches!(taken?, Taken::Kept | Taken::Held) {
             // Whoever follows the workspace's writes (its bots) is woken by a resource's
             // change as by any, while the workspace is held, so it reads the change.
             self.tell_followers(&hosted, author, &message, false).await;
@@ -2689,7 +2698,11 @@ impl Workspaces {
                 .take_resources(author, (app, document), envelope, readers.as_deref(), whole)
                 .await?
             {
-                Taken::Kept => {}
+                // Held, its part is taken with the action's last.
+                Taken::Kept | Taken::Held => {}
+                Taken::Refused => {
+                    return Err("the resource change was refused".into());
+                }
                 // Another segment of the change is still on its way: the last one completes it.
                 Taken::Partial if !last => {}
                 Taken::Partial => {
