@@ -85,6 +85,13 @@ command = ["bash", "tools/test-env-setup.sh", "property-cases"]
 [scripts.setup.throughput]
 command = ["bash", "tools/test-env-setup.sh", "throughput"]
 
+# The development session's programs the app-open budget times (tools/test-env-setup.sh,
+# `timed-programs`): the session-host piece's session and launcher, and the optimised tilolang
+# host. A family's `env` would carry them into the build of every unit, so another family's run
+# of the same packages would share no build with this one.
+[scripts.setup.timed-programs]
+command = ["bash", "tools/test-env-setup.sh", "timed-programs"]
+
 [[profile.deep.scripts]]
 platform = { host = 'cfg(target_os = "linux")' }
 filter = "all()"
@@ -246,10 +253,14 @@ platform = { host = 'cfg(target_os = "linux")' }
 filter = "package(tilo-session) and binary(it) and test(app_open_budget::)"
 setup = "app-open-siblings"
 
+# The budget times the development session's own optimised programs, not the run's debug builds:
+# on t the ci profile hands the test the session-host piece's and the tilolang host's paths
+# (`timed-programs`). A developer's run has no such piece, and the test says so rather than
+# timing the wrong programs.
 [[profile.ci.scripts]]
 platform = { host = 'cfg(target_os = "linux")' }
 filter = "package(tilo-session) and binary(it) and test(app_open_budget::)"
-setup = "app-open-siblings"
+setup = ["app-open-siblings", "timed-programs"]
 
 # A device's views of its installed tilolang apps start the app's window as the device does:
 # `tilo-launcher tilolang-process`, on a runtime bundle the test bakes with the tilolang host in it.

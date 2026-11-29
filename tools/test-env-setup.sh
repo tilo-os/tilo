@@ -79,15 +79,21 @@
 #          device's ignored throughput test at. In the family's
 #          environment they would key every build script's and proc macro's
 #          cache entry by them; the ci profile takes this step for that test.
+# timed-programs
+#          TILO_TIMED_PROGRAMS and TILO_SIBLING_BIN_*: the development session's
+#          optimised session and launcher, and the tilolang host with
+#          `app-launch`, that the app-open budget times. In the family's
+#          environment they would key every build script's and proc macro's
+#          cache entry by them; the ci profile takes this step for that test.
 #
-# The five before `property-cases` are values only a package's tests need, so the ci profile takes
-# them for those packages' tests alone: given to the job's environment instead, each would key
-# every build script's and proc macro's cache entry, and jobs testing different packages would
-# share no build.
+# The values-only steps before `property-cases` hand a value to one package's tests, so the ci
+# profile takes them for those packages' tests alone: given to the job's environment instead,
+# each would key every build script's and proc macro's cache entry, and jobs testing different
+# packages would share no build.
 set -euo pipefail
 
 if [[ $# -eq 0 ]]; then
-    echo "usage: $0 runtime|fonts|audio|swtpm|pdf-sandbox|pam-module|throughput|property-cases ..." >&2
+    echo "usage: $0 runtime|fonts|audio|swtpm|pdf-sandbox|pam-module|throughput|timed-programs|property-cases ..." >&2
     exit 2
 fi
 env_file=${NEXTEST_ENV:?test-env-setup.sh writes the environment to the file NEXTEST_ENV names}
@@ -300,9 +306,15 @@ property-cases() {
     provide PROPTEST_CASES 256
 }
 
+timed-programs() {
+    provide TILO_TIMED_PROGRAMS /target/session-pieces/host
+    provide TILO_SIBLING_BIN_tilo_launcher /target/session-pieces/host/tilo-launcher
+    provide TILO_SIBLING_BIN_tilolang_process /target/app-open/tilolang/tilolang-process
+}
+
 for step; do
     case $step in
-        runtime | fonts | audio | swtpm | pdf-sandbox | pam-module | throughput | property-cases)
+        runtime | fonts | audio | swtpm | pdf-sandbox | pam-module | throughput | timed-programs | property-cases)
             "$step" ;;
         *) echo "unknown test environment step: $step" >&2; exit 2 ;;
     esac

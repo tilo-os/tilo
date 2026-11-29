@@ -536,7 +536,8 @@ packages = ["tilo-session", "tilo-daemon"]
 args = ["--locked", "--profile", "ci", "--tests", "-E", "(package(tilo-session) and binary(it) and test(app_open_budget::)) or (package(tilo-daemon) and binary(it) and test(language::start_budget::))"]
 isolation = { nested = ["tilo-session", "tilo-daemon"] }
 needs = ["font-seed", "test-assets", "session-host", "app-open-tilolang"]
-env = { TILO_TIMED_PROGRAMS = "/target/session-pieces/host", TILO_SIBLING_BIN_tilo_launcher = "/target/session-pieces/host/tilo-launcher", TILO_SIBLING_BIN_tilolang_process = "/target/app-open/tilolang/tilolang-process" }
+# The programs it times are the ci profile's `timed-programs` setup step, not this family's
+# environment: there they would key every build script's and proc macro's cache entry by them.
 starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["tilo-daemon:tilo-runtime=test-support,agents"] }
 heavy = true
 on = ["dispatch", "idle", "stable"]

@@ -316,7 +316,8 @@ class TestEnvironmentSetupTests(unittest.TestCase):
                                  "headless-audio": ["audio"],
                                  "swtpm": ["swtpm"], "pdf-sandbox": ["pdf-sandbox"],
                                  "property-cases": ["property-cases"],
-                                 "throughput": ["throughput"]})
+                                 "throughput": ["throughput"],
+                                 "timed-programs": ["timed-programs"]})
         for script in scripts.values():
             self.assertEqual(script["command"][:2], ["bash", "tools/test-env-setup.sh"])
         rules = {rule["filter"]: rule["setup"] for rule in config["profile"]["ci"]["scripts"]}
@@ -332,7 +333,8 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         # `ci` inherits `default`'s rules, so it names only what it adds.
         self.assertEqual(rules, {"all()": "test-runtime",
                                  "package(tilo-session) and binary(it) and "
-                                 "test(app_open_budget::)": "app-open-siblings",
+                                 "test(app_open_budget::)":
+                                     ["app-open-siblings", "timed-programs"],
                                  "package(tilo-session) and binary(it) and test(device_branch::)":
                                      "vault-siblings",
                                  "package(tilo-session) and binary(it) and test(lounge_e2e::)": "lounge-siblings",
