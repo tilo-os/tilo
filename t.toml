@@ -294,12 +294,14 @@ on = ["dispatch"]
 # service as a deployment does: the ci profile's `lounge-siblings` setup builds it for the tests its
 # filter matches, so a flow module it should build goes in that filter (.config/nextest.toml) and
 # the entry is `-p tilo-session-client --test it -E 'test(flow_<name>::)'`. The customer-workspaces
-# flow's tests are the device daemon's: they run the daemon in the test's process and start no
-# program of another package, so the ci profile's `install-siblings` setup, which serves the
-# daemon's tests, is what they get (.config/nextest.toml). A flow run as more than one command keeps
-# `--no-tests=pass`, because `t test flows/<flow> --test <name>` leaves the command that does not
-# hold the test matching nothing. The VM-only steps of flow 1 (a hosted Browser and a command in a
-# VM) are KVM and stay in os/containers/tilo-sh/check.sh.
+# flow's tests are the device daemon's: they run the daemon in the test's process, and the ci
+# profile's `install-siblings` setup, which serves the daemon's tests, is what they get
+# (.config/nextest.toml). One of them has the device install Tasks, as a person's computer holds
+# its apps, and runs it through an agent: the app runs on the launcher and the tilolang host,
+# which that flow builds before its tests and hands them. A flow run as more than one command
+# keeps `--no-tests=pass`, because `t test flows/<flow> --test <name>` leaves the command that
+# does not hold the test matching nothing. The VM-only steps of flow 1 (a hosted Browser and a
+# command in a VM) are KVM and stay in os/containers/tilo-sh/check.sh.
 [[check]]
 name = "flows/{flow}"
 on = ["idle", "stable"]
@@ -315,7 +317,7 @@ flow = ["customer-workspaces", "four-devices", "laptop-phone-server"]
 
 [[check.matrix.set]]
 when = { flow = "customer-workspaces" }
-run = "bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=fail -p tilo-daemon --test it -E 'test(language::customer_workspaces::)'\n"
+run = "export CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-/target}\"\ntarget=\"$CARGO_TARGET_DIR\"\ncargo build --locked --profile test -p launcher --bin tilo-launcher --features launcher/dev-overrides\ncargo build --locked --profile test -p tilolang-process --bin tilolang-process --features tilolang-process/app-launch\n# The build's own copies, so the bundle reads regular files beside the tests.\nmkdir -p \"$target/flow-programs\"\ncp -L \"$target/debug/tilo-launcher\" \"$target/debug/tilolang-process\" \"$target/flow-programs/\"\n# The programs this flow's device installs Tasks on, as the ones this run built: a copy each,\n# which the runtime bundle takes as a regular file.\nexport TILO_SIBLING_BIN_tilo_launcher=\"$target/flow-programs/tilo-launcher\"\nexport TILO_SIBLING_BIN_tilolang_process=\"$target/flow-programs/tilolang-process\"\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=fail -p tilo-daemon --test it -E 'test(language::customer_workspaces::)'\n"
 
 [[check.matrix.set]]
 when = { flow = "four-devices" }

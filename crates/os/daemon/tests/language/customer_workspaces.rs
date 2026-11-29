@@ -266,9 +266,12 @@ fn a_customers_files_are_put_and_read_with_its_workspace() {
 /// The customer's agent, an MCP client outside Tilo, works in its workspace: an issue written
 /// through an action, then read back where the app holds it. No window shows the app on the
 /// agent's connection, so the record is what it reads, not a view a person at a window sees.
+///
+/// Tasks is installed on this device, as it is on a person's computer: a workspace founded here
+/// runs the apps the device holds, with the surface each app's actions are admitted by.
 #[test]
 fn an_outside_agent_runs_an_action_and_reads_a_view() {
-    host::run(|host| async move {
+    host::run_with(&["tasks"], |host| async move {
         let key = host.key("Visa backend");
         let workspace = made(&key, "Applicant 0", json!({"customer_id": "cus_0"})).await;
         let customer = customer(&host, &workspace, "cus_0's agent");
