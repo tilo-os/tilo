@@ -1428,7 +1428,6 @@ async fn a_call_driving_this_device_is_decided_again_when_its_yes_runs_it() {
     let host = photos_asking(dir.path(), (&key, &cert), &photos).await;
     let workspaces = host.workspaces();
     let (workspace, guest) = guest_asked_for_changes(workspaces, &cert).await;
-    let here = cert.device_public_key;
     let caller =
         tilo_actions::remote::Caller::authenticated(guest.user_public_key, guest.device_public_key)
             .from_another_device()
@@ -1439,7 +1438,7 @@ async fn a_call_driving_this_device_is_decided_again_when_its_yes_runs_it() {
             update,
             InvocationUpdate::Failed { error, .. }
                 if error.message.ends_with(
-                    &tilo_action_services::own_device::missing_drive_grant(REMOTE, &here),
+                    &tilo_action_services::own_device::missing_drive_grant(REMOTE, true),
                 )
         )
     };
@@ -1452,7 +1451,7 @@ async fn a_call_driving_this_device_is_decided_again_when_its_yes_runs_it() {
     assert_eq!(
         unasked,
         Err(ActionCallError::Refused {
-            reason: tilo_action_services::own_device::missing_drive_grant(REMOTE, &here),
+            reason: tilo_action_services::own_device::missing_drive_grant(REMOTE, true),
         })
     );
 
@@ -1521,7 +1520,6 @@ async fn a_waiting_call_driving_this_device_stays_another_devices_across_a_resta
     let host = photos_asking(dir.path(), (&key, &cert), &photos).await;
     let workspaces = host.workspaces();
     let (workspace, guest) = guest_asked_for_changes(workspaces, &cert).await;
-    let here = cert.device_public_key;
     let caller =
         tilo_actions::remote::Caller::authenticated(guest.user_public_key, guest.device_public_key)
             .from_another_device()
@@ -1532,7 +1530,7 @@ async fn a_waiting_call_driving_this_device_stays_another_devices_across_a_resta
             update,
             InvocationUpdate::Failed { error, .. }
                 if error.message.ends_with(
-                    &tilo_action_services::own_device::missing_drive_grant(REMOTE, &here),
+                    &tilo_action_services::own_device::missing_drive_grant(REMOTE, true),
                 )
         )
     };

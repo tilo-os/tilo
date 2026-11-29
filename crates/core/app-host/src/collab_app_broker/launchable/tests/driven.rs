@@ -170,7 +170,7 @@ tilo_test_env::scenario! {
         assert_eq!(
             call(&state, &workspace, &person_through(&workspace, REMOTE), "new-window"),
             Err(ActionCallError::Refused {
-                reason: own_device::missing_drive_grant(REMOTE, &HERE),
+                reason: own_device::missing_drive_grant(REMOTE, true),
             })
         );
         assert!(files.try_recv().is_err(), "nothing reached the app");
@@ -200,7 +200,7 @@ tilo_test_env::scenario! {
         assert_eq!(
             call(&state, &workspace, &person_through(&workspace, STRANGER), "new-window"),
             Err(ActionCallError::Refused {
-                reason: own_device::missing_drive_grant(STRANGER, &HERE),
+                reason: own_device::missing_drive_grant(STRANGER, true),
             })
         );
         assert!(files.try_recv().is_err(), "nothing reached the app");
@@ -256,7 +256,7 @@ tilo_test_env::scenario! {
         assert_eq!(
             call(&state, &workspace, &agent_through(&workspace, REMOTE), "look"),
             Err(ActionCallError::Refused {
-                reason: own_device::missing_drive_grant(REMOTE, &HERE),
+                reason: own_device::missing_drive_grant(REMOTE, true),
             })
         );
         assert!(files.try_recv().is_err());
@@ -284,7 +284,7 @@ tilo_test_env::scenario! {
         assert_eq!(
             call(&state, &workspace, &agent_through(&workspace, REMOTE), "new-window"),
             Err(ActionCallError::Refused {
-                reason: own_device::missing_drive_grant(REMOTE, &HERE),
+                reason: own_device::missing_drive_grant(REMOTE, true),
             })
         );
         assert!(files.try_recv().is_err(), "nothing from the laptop reached the app");
@@ -318,7 +318,7 @@ tilo_test_env::scenario! {
         assert_eq!(
             call(&state, &workspace, &person_through(&workspace, REMOTE), "new-window"),
             Err(ActionCallError::Refused {
-                reason: own_device::missing_drive_grant(REMOTE, &HERE),
+                reason: own_device::missing_drive_grant(REMOTE, true),
             })
         );
         assert!(files.try_recv().is_err(), "nothing reached the app once it was taken back");

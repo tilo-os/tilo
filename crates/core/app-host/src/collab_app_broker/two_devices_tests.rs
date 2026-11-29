@@ -463,7 +463,7 @@ tilo_test_env::scenario! {
         {
             Ok(ReceiptStatus::Rejected {
                 error: ActionCallError::Refused { reason },
-            }) => assert_eq!(reason, own_device::missing_drive_grant(REMOTE, &DESKTOP)),
+            }) => assert_eq!(reason, own_device::missing_drive_grant(REMOTE, true)),
             other => panic!("the desktop refuses in words naming the grant: {other:?}"),
         }
     }

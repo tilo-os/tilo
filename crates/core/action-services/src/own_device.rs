@@ -21,13 +21,13 @@ use serde::{Deserialize, Serialize};
 use tilo_actions::api::ActionAddress;
 use tilo_actions::remote::{ActionCallError, InvokeArgument, InvokeRequest, RemoteActionTarget};
 
-/// What an app is told when its grant to drive `device` is missing or taken back.
+/// What a person is told when the app they know as `app` reaches a device their workspace has
+/// not let it use: this computer when the call reached here from another of their devices, that
+/// device when the app here reached another. It says what to allow and where.
 #[must_use]
-pub fn missing_drive_grant(app: &str, device: &[u8; 32]) -> String {
-    format!(
-        "{app} may not drive this device: the workspace has no grant naming it for {}. Allow it in Settings › Access, or grant it again from the app.",
-        hex::encode(device)
-    )
+pub fn missing_drive_grant(app: &str, here: bool) -> String {
+    let device = if here { "this computer" } else { "that device" };
+    format!("{app} can't use {device} until you allow it in Settings › Access.")
 }
 
 /// The failure code of an own-device invocation the other device refused: its words are that
@@ -302,5 +302,20 @@ mod tests {
                 "the phrase the person typed travels with their call"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod drive_grant_words {
+    #[test]
+    fn a_missing_grant_says_what_to_allow_and_where() {
+        assert_eq!(
+            super::missing_drive_grant("Migrate", true),
+            "Migrate can't use this computer until you allow it in Settings › Access."
+        );
+        assert_eq!(
+            super::missing_drive_grant("Migrate", false),
+            "Migrate can't use that device until you allow it in Settings › Access."
+        );
     }
 }

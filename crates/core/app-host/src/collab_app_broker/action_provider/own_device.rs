@@ -99,7 +99,7 @@ impl AppBrokerState {
             return Ok(());
         }
         Err(ActionCallError::Refused {
-            reason: own_device::missing_drive_grant(app.as_ref(), &here),
+            reason: own_device::missing_drive_grant(&self.app_title(app.as_ref()), true),
         })
     }
 
@@ -202,7 +202,7 @@ impl AppBrokerState {
             && !self.drive_granted(caller, workspace, app.as_ref(), &checked.device)
         {
             return Err(abandon(ActionCallError::Refused {
-                reason: own_device::missing_drive_grant(app.as_ref(), &checked.device),
+                reason: own_device::missing_drive_grant(&self.app_title(app.as_ref()), false),
             }));
         }
         let descriptor = forwarding_descriptor();
