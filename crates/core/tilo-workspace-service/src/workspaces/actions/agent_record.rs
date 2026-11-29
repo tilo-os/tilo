@@ -243,6 +243,10 @@ impl Workspaces {
                     Map::from_iter([("agent".to_owned(), Value::String(agent.clone()))]),
                 );
                 Box::pin(self.act_on_agents((workspace, acting, Some(request)), invoke)).await?;
+                // Its admission goes with the record's entry: a retired agent is no member of
+                // the workspace any more, so no conversation or roster offers it.
+                #[cfg(feature = "apps")]
+                self.retire_agent(workspace, acting, &agent).await;
                 // Retiring an agent takes the triggers its keeper saved for it with it, so a
                 // shortcut that still names a retired agent starts nothing.
                 #[cfg(feature = "agents")]
@@ -318,6 +322,35 @@ impl Workspaces {
             }
         }
         Ok(id)
+    }
+
+    /// Take `agent` out of `workspace` as `acting`'s, the grant naming it among the members
+    /// going with the record's entry: written as this device's own person, so only their own
+    /// agent's admission is theirs to take back. A workspace that admitted it no other way is
+    /// unchanged.
+    #[cfg(feature = "apps")]
+    async fn retire_agent(&self, workspace: &str, acting: &Acting, agent: &str) {
+        let own = self.signing_device().cert.user_public_key;
+        let mine = acting.person_id().is_some_and(|person| {
+            tilo_member_types::PersonId::parse(person)
+                .is_ok_and(|person| person.root() == Some(own))
+        });
+        if !mine {
+            return;
+        }
+        let change = tilo_action_policy::Change::Revoke(tilo_action_policy::GrantId::new(format!(
+            "agent-member:{agent}"
+        )));
+        let command =
+            tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Member { change };
+        if let Err(error) = self.commit_own_change(workspace, command, None).await {
+            tracing::warn!(
+                %workspace,
+                %agent,
+                %error,
+                "a retired agent was not taken out of the workspace"
+            );
+        }
     }
 
     /// Admit `agent` to `workspace` as `acting`'s, the grant on the workspace node naming it
