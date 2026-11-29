@@ -1713,7 +1713,10 @@ impl Sync {
             };
             (namespace.heads(), namespace.document_heads())
         };
-        let counted = self.take_counted().or(self.count_local_again().await);
+        let counted = match self.take_counted() {
+            Some(counted) => Some(counted),
+            None => self.count_local_again().await,
+        };
         // Counting the files walks every node of the tree, and the bytes this computer holds are
         // asked of the content store a file at a time: counted off the passes, so a write made
         // while the count goes does not wait for it to end before it is said to have gone out.
