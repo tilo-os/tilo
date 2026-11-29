@@ -1218,8 +1218,10 @@ impl Widget for Chip {
             .map_or_else(taffy::Dimension::auto, |size| length(size.width));
         let style = Style {
             flex_shrink: 1.0,
+            // A chip a finger presses is a target square at least: the box grows across as tall
+            // as it stands, so the pill inside it is never a sliver to hit.
             min_size: taffy::Size {
-                width: length(self.metrics.height as f32),
+                width: length(self.box_height().max(self.metrics.height) as f32),
                 height: taffy::Dimension::auto(),
             },
             size: taffy::Size {
