@@ -2047,7 +2047,12 @@ impl Launch {
             }
             *released = true;
             let origin = self.origin_reader.take();
-            return hosted.release(handing.take(), origin.as_ref().map(std::os::fd::AsFd::as_fd));
+            let links: Vec<_> = origin
+                .as_ref()
+                .map(std::os::fd::AsFd::as_fd)
+                .into_iter()
+                .collect();
+            return hosted.release(handing.take(), links);
         }
         Ok(())
     }
