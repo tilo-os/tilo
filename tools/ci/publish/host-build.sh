@@ -31,12 +31,36 @@
 # (bootc#2334), which seal-host (seal-host-dev for the development image) does before anything is
 # signed.
 #
+# With --inputs it builds nothing and prints the repository files the image is built from, one per
+# line: what source-date-host and source-date-host-dev date the image by, so its date moves with
+# exactly those files and with no other file of os/usr.
+#
 # usage: host-build.sh [--dev] BINARIES BASE BOOTC GENERATION OUT
+#        host-build.sh [--dev] --inputs
 set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
-usage='usage: host-build.sh [--dev] BINARIES BASE BOOTC GENERATION OUT'
+usage='usage: host-build.sh [--dev] BINARIES BASE BOOTC GENERATION OUT | [--dev] --inputs'
 dev=0
 case ${1:-} in --dev) dev=1; shift ;; esac
+containerfiles=(os/Containerfile.host os/image/boot.Containerfile)
+if (( dev )); then
+  containerfiles+=(os/Containerfile.host-dev)
+fi
+# The context's directories this script fills itself, from the programs it is given and the
+# components and units it lays out: build-context.py takes everything else the Containerfiles
+# copy from the repository, and only that.
+staged=(--staged bin --staged host-components --staged vm-units --staged device-steps)
+if [[ ${1:-} == --inputs ]]; then
+  cd "$repo_root"
+  python3 -I os/dev/build-context.py "${containerfiles[@]}" "${staged[@]}" --list
+  printf '%s\n' "${containerfiles[@]}" os/components.toml os/scripts/install-components.py \
+    os/dev/build-context.py tools/ci/publish/host-build.sh tools/ci/publish/lib.sh
+  if (( dev )); then
+    printf '%s\n' crates/os/tilo-device-steps/data os/usr/lib/systemd/system/tilo-device-*@.service \
+      os/etc/polkit-1/rules.d/49-tilo-device-steps.rules os/usr/lib/tmpfiles.d/tilo-device-control.conf
+  fi
+  exit 0
+fi
 binaries=${1:?$usage}
 base=${2:?$usage}
 bootc=${3:?$usage}
@@ -83,45 +107,20 @@ b tag "$(b pull -q "oci:$bootc/image-tool-stages/oci:tilo")" localhost/tilo-host
 # The context is what the image copies and nothing else, so no checkout metadata reaches the
 # build and a one-crate change moves one file in it. Source bytes and the cached base decide the
 # image; a commit time is no input (the date is source-date-host's, or source-date-host-dev's,
-# over exactly these files).
+# over exactly these files: --inputs). The repository's files are the sources the Containerfiles
+# name (os/dev/build-context.py), file by file: copying whole directories of os/usr made every
+# installer script and unit an input of this build and of the date, so an installer change built
+# the server image again, to the same bytes.
 context=$scratch/host-context
-rm -rf "$context"
-mkdir -p "$context/bin" "$context/keys/release" \
-  "$context/os/containers/tilo-vm-host" "$context/os/etc/containers/registries.d" \
-  "$context/os/etc/modules-load.d" \
-  "$context/os/usr/lib/bootc/install" "$context/os/usr/lib/bootc/kargs.d" \
-  "$context/os/usr/lib/sysusers.d" \
-  "$context/os/usr/lib/tmpfiles.d" "$context/os/usr/lib/systemd/system" \
-  "$context/os/usr/lib/systemd/system-generators" \
-  "$context/os/usr/lib/dracut/modules.d" \
-  "$context/os/usr/libexec" "$context/os/scripts" "$context/docs/app-model"
-cat os/Containerfile.host os/image/boot.Containerfile > "$context/Containerfile"
-if (( dev )); then
-  cat os/Containerfile.host-dev >> "$context/Containerfile"
-fi
+python3 -I os/dev/build-context.py "${containerfiles[@]}" "${staged[@]}" \
+  --epoch "${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct HEAD)}" --dest "$context" >/dev/null \
+  || die "could not stage the server image's build context"
+cat "${containerfiles[@]}" > "$context/Containerfile"
+mkdir -p "$context/bin"
 cp "$binaries"/* "$context/bin/"
 # The server image's components, placed as os/components.toml says (`images = ["host"]`).
 python3 os/scripts/install-components.py --all --image host --from "$binaries" \
   --dest "$context/host-components" --quiet
-cp os/containers/tilo-vm-host/hosted-jail.json "$context/os/containers/tilo-vm-host/"
-cp os/etc/containers/policy.json "$context/os/etc/containers/"
-cp os/etc/containers/registries.d/*.yaml "$context/os/etc/containers/registries.d/"
-cp os/usr/lib/bootc/install/40-tilo.toml "$context/os/usr/lib/bootc/install/"
-cp os/usr/lib/bootc/kargs.d/00-root.toml os/usr/lib/bootc/kargs.d/01-hardening.toml \
-  os/usr/lib/bootc/kargs.d/03-boot.toml os/usr/lib/bootc/kargs.d/04-mode.toml \
-  os/usr/lib/bootc/kargs.d/05-credentials.toml "$context/os/usr/lib/bootc/kargs.d/"
-cp os/usr/lib/sysusers.d/*.conf "$context/os/usr/lib/sysusers.d/"
-cp os/usr/lib/tmpfiles.d/*.conf "$context/os/usr/lib/tmpfiles.d/"
-cp os/etc/modules-load.d/tilo-hosted.conf "$context/os/etc/modules-load.d/"
-cp os/usr/libexec/* "$context/os/usr/libexec/"
-cp -r os/usr/lib/systemd/system/. "$context/os/usr/lib/systemd/system/"
-cp -r os/usr/lib/systemd/system-generators/. "$context/os/usr/lib/systemd/system-generators/"
-cp -r os/usr/lib/dracut/modules.d/. "$context/os/usr/lib/dracut/modules.d/"
-cp os/scripts/build-initramfs.sh os/scripts/verify-board-initramfs.py "$context/os/scripts/"
-cp docs/recovery.md "$context/docs/"
-cp docs/app-model/environments.md "$context/docs/app-model/"
-cp keys/cosign.pub keys/tpm2-pcr-signing.public.pem "$context/keys/"
-cp -r keys/release/. "$context/keys/release/"
 args=(--platform linux/amd64
       --build-arg "HOST_BASE=localhost/tilo-host-base:built"
       --build-arg "UKI_TOOLS=localhost/tilo-host-uki-tools:built"
@@ -142,12 +141,6 @@ if (( dev )); then
   mkdir -p "$context/device-steps"
   cp os/etc/polkit-1/rules.d/49-tilo-device-steps.rules os/usr/lib/tmpfiles.d/tilo-device-control.conf \
     "$context/device-steps/"
-  cp os/components.toml "$context/os/"
-  mkdir -p "$context/os/usr/lib/tilo"
-  cp os/usr/lib/tilo/node-server.toml "$context/os/usr/lib/tilo/"
-  cp os/scripts/install-components.py os/scripts/finalize-dev-image.py "$context/os/scripts/"
-  cp Cargo.lock "$context/"
-  cp keys/cosign-dev.pub "$context/keys/"
   builder=$(awk '/^\[/ { exit } /^image = "/ { gsub(/^image = "|"$/, ""); print; exit }' t.toml)
   [[ $builder =~ ^registry\.tilo\.so/tilo/tilo-builder@sha256:[0-9a-f]{64}$ ]] \
     || die "t.toml names no default check image pinned by digest: '$builder'"

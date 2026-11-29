@@ -89,6 +89,28 @@ RUN --mount=type=bind,source=os/dev/two.py,target=/two cat /two
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(Path(result.stdout.strip()).parent, Path(directory))
 
+    def test_several_containerfiles_are_one_build_and_the_callers_directories_stay_out(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / "repo"
+            for name in ("os/usr/libexec/server-script", "os/usr/libexec/installer-script",
+                         "os/extra.conf"):
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_text(name)
+            (repo / "One").write_text("FROM scratch\nCOPY bin/built /usr/bin/\n"
+                                      "COPY os/usr/libexec/server-script /usr/libexec/\n")
+            (repo / "Two").write_text("FROM scratch\nCOPY os/extra.conf /etc/\n")
+            command = [sys.executable, "-I", str(STAGE), str(repo / "One"), str(repo / "Two"),
+                       "--repo", str(repo), "--staged", "bin"]
+            listed = subprocess.run([*command, "--list"], capture_output=True, text=True)
+            self.assertEqual(listed.returncode, 0, listed.stderr)
+            self.assertEqual(listed.stdout.split(), ["os/usr/libexec/server-script", "os/extra.conf"])
+            dest = Path(directory) / "dest"
+            result = subprocess.run([*command, "--epoch", "1700000000", "--dest", str(dest)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            staged = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file())
+            self.assertEqual(staged, ["os/extra.conf", "os/usr/libexec/server-script"])
+
 
 if __name__ == "__main__":
     unittest.main()

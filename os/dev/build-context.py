@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The build context of a Containerfile: the repository files it reads, staged for `podman build`.
 
-    build-context.py CONTAINERFILE --epoch SECONDS [--repo DIR] [--dest DIR]
+    build-context.py CONTAINERFILE... --epoch SECONDS [--repo DIR] [--dest DIR] [--staged DIR...]
     build-context.py --glob PATTERN... --epoch SECONDS [--repo DIR] [--dest DIR]
+    build-context.py CONTAINERFILE... --list [--staged DIR...]
 
 Into DIR, at their repository paths, exactly what the Containerfile takes from its context: the
 sources of its COPY and ADD instructions without --from, and of its RUN --mount=type=bind without
@@ -20,6 +21,13 @@ The directory is DIR when given, else a new one under $TILO_CONTEXT_SCRATCH (/va
 on stdout: never inside the checkout, where the files would be inputs of the build as well. A
 Containerfile that copies nothing from its context (the kernel layer, built from an image it is
 given) stages an empty one: that is all it reads.
+
+Several Containerfiles are one build, appended in order (the server image's stages and the
+development server's additions). A source under a --staged directory is one the caller writes
+into the context itself (the programs it just built), not a file of the repository. --list
+prints the sources taken from the repository, one per line, and stages nothing: the paths a
+check dating the image (tools/ci/publish/source-date.sh) names, so the image's date follows
+exactly the files it copies.
 """
 
 from __future__ import annotations
@@ -118,21 +126,37 @@ def stage(pattern: str, repo: Path, dest: Path) -> int:
     return written
 
 
+def staged_by_caller(pattern: str, staged: list[str]) -> bool:
+    return any(pattern == d or pattern.startswith(d + "/") for d in staged)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("containerfile", nargs="?", help="the Containerfile whose context to stage")
+    parser.add_argument("containerfiles", nargs="*", metavar="containerfile",
+                        help="the Containerfiles, appended in order, whose context to stage")
     parser.add_argument("--glob", action="append", default=[], help="a source pattern instead")
-    parser.add_argument("--epoch", type=int, required=True, help="the build's clock, seconds")
+    parser.add_argument("--epoch", type=int, help="the build's clock, seconds")
     parser.add_argument("--repo", type=Path, default=REPO)
     parser.add_argument("--dest", type=Path, help="where to stage it (default: a new directory)")
+    parser.add_argument("--staged", action="append", default=[],
+                        help="a context directory the caller fills itself, not from the repository")
+    parser.add_argument("--list", action="store_true",
+                        help="print the sources taken from the repository and stage nothing")
     args = parser.parse_args(argv)
-    if args.containerfile and args.glob:
-        parser.error("name one Containerfile or some --glob patterns")
+    if args.containerfiles and args.glob:
+        parser.error("name Containerfiles or some --glob patterns")
+    if args.epoch is None and not args.list:
+        parser.error("--epoch is required to stage a context")
     repo = args.repo.resolve()
+    staged = [d.strip("/") for d in args.staged]
     # A Containerfile that copies nothing from its context (the kernel layer, built from an
     # image it is given) stages an empty one: that is what it reads.
-    found = args.glob or (patterns(copies(Path(args.containerfile).read_text()))
-                          if args.containerfile else [])
+    text = "\n".join(Path(f).read_text() for f in args.containerfiles)
+    found = args.glob or [p for p in patterns(copies(text)) if not staged_by_caller(p, staged)]
+    if args.list:
+        for pattern in dict.fromkeys(found):
+            print(pattern)
+        return 0
     if args.dest:
         dest = args.dest.resolve()
         shutil.rmtree(dest, ignore_errors=True)
