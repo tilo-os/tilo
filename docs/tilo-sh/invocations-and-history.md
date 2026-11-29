@@ -149,7 +149,7 @@ resource API (`ws.readResource({ path: "tilo.invocations/workspace" })`; `GET
 /v1/workspaces/{workspace}/resources/tilo.invocations/workspace`; over MCP `tilo_read
 tilo.invocations/workspace`; `tilo invocations -w <workspace>` pages it). A reader
 pages it itself, 50 unless it says (at most 200), and the record also answers one invocation by its
-id, `tilo.invocations/<id>`. Each says:
+id, `tilo.invocations/workspace/<id>`. Each says:
 
 - **who made it**: the name of its key or agent, and its kind (`agent` for every key; `person`,
   `bot` or `automation` otherwise), and the title its client gave it with `ws.invocation(title)`;

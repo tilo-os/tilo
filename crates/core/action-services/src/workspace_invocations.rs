@@ -49,18 +49,17 @@ pub const PAGE: usize = 50;
 /// The most invocations one page holds.
 pub const MOST: usize = 200;
 
-/// What the workspace root names the invocations by: `invocations` reads them.
-pub const ROOT_CHILD: &str = "invocations";
 /// The resource type of one invocation in the published tree.
 pub const INVOCATION_TYPE: &str = "invocation";
 
 /// The publisher a host lists the invocations of `workspace` under, beside its apps: browsed,
-/// it is the workspace root's `invocations`.
+/// it is the app [`PROVIDER`] (`invocations`, by its last part), whose records the record API
+/// reads them as.
 #[must_use]
 pub fn publisher(workspace: &str) -> tilo_actions::remote::CatalogueProvider {
     tilo_actions::remote::CatalogueProvider {
         provider: PROVIDER.to_owned(),
-        app_id: ROOT_CHILD.to_owned(),
+        app_id: PROVIDER.to_owned(),
         workspace: workspace.to_owned(),
         browsable: true,
         ..tilo_actions::remote::CatalogueProvider::default()
@@ -75,7 +74,7 @@ pub fn tree_rows(listed: &[Invocation]) -> Vec<tilo_actions::remote::CatalogueRo
     let row = |parent: &str, id: String, of_type: &str, label: String| {
         tilo_actions::remote::CatalogueRow {
             provider: PROVIDER.to_owned(),
-            app_id: ROOT_CHILD.to_owned(),
+            app_id: PROVIDER.to_owned(),
             parent_resource: parent.to_owned(),
             resource: tilo_actions::remote::CatalogueResource {
                 id,

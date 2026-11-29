@@ -405,7 +405,7 @@ async function main(): Promise<number> {
   );
   const reviewerPerson = accepted.person as string | null;
   type Member = { actor: { member: { person?: string } }; role?: string; name?: string; removed: boolean };
-  const people = (await workspace.resource("tilo.workspace/workspace/members").load()).fields.people as Member[];
+  const people = (await workspace.resource("tilo.workspace/members").load()).fields.people as Member[];
   const members = people.filter((member) => !member.removed);
   say("   members", members.map((member) => `${member.name || member.actor.member.person?.slice(0, 8)} (${member.role})`).join(", "));
   check(

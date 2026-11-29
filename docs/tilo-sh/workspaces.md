@@ -196,7 +196,7 @@ async def main() -> None:
         print("invite link:", invitation["link"])
         print("sent by mail:", invitation.get("sent"))
 
-        members = await workspace.resource("tilo.workspace/workspace/members").load()
+        members = await workspace.resource("tilo.workspace/members").load()
         for member in members.fields["people"]:
             print("member:", member.get("name") or member["actor"]["member"], member.get("role"))
 
@@ -224,7 +224,7 @@ const invitation = invited.result as { link: string; sent?: boolean };
 console.log("invite link:", invitation.link);
 console.log("sent by mail:", invitation.sent);
 
-const members = await workspace.resource("tilo.workspace/workspace/members").load();
+const members = await workspace.resource("tilo.workspace/members").load();
 for (const member of members.fields.people as { actor: { member: unknown }; name?: string; role?: string }[]) {
   console.log("member:", member.name || member.actor.member, member.role);
 }
@@ -241,7 +241,7 @@ invitation=$(curl -sS --fail-with-body "$tree/invitations/actions/invite" -H "$a
   -H "Content-Type: application/json" -d '{"role": "editor", "invitee_name": "reviewer@example.com"}')
 echo "invite link: $(jq -r .result.link <<<"$invitation")"
 
-curl -sS --fail-with-body "$api/workspaces/$workspace/resources/tilo.workspace/workspace/members" \
+curl -sS --fail-with-body "$api/workspaces/$workspace/resources/tilo.workspace/members" \
   -H "$auth" | jq -r '.fields.people[] | "member: \(.name // .actor.member) \(.role)"'
 ```
 

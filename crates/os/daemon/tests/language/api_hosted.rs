@@ -421,10 +421,7 @@ fn a_logged_in_computers_agent_reads_and_invites_people_as_its_grants_let_it() {
         let agent = host.agent();
         let (listed, failed) = said(
             &agent
-                .tool(
-                    "tilo_read",
-                    &json!({"path": "tilo.workspace/workspace/members"}),
-                )
+                .tool("tilo_read", &json!({"path": "tilo.workspace/members"}))
                 .await,
         );
         assert!(!failed, "the agent reads the workspace's people: {listed}");

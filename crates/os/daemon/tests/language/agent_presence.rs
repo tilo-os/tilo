@@ -326,7 +326,7 @@ fn a_stopped_agent_is_cancelled_refused_and_goes_on() {
         let (_, failed) = ls(&agent, None).await;
         assert!(!failed, "the agent lists the workspace");
         // The workspace's own records read through the walk, as its apps' resources do.
-        let members = json!({"path": "tilo.workspace/workspace/members"});
+        let members = json!({"path": "tilo.workspace/members"});
         let (holds, failed) = said(&agent.tool("tilo_read", &members).await);
         assert!(!failed, "the agent reads the workspace's people: {holds}");
         // A command the agent runs goes on while it is stopped: the device's shell runs it, and

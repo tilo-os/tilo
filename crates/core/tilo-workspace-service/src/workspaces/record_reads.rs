@@ -21,9 +21,9 @@
 //! grant as the workspace's governance keeps it, woken when the governance moves. A key reads its
 //! own grant and the grants it minted, a device of a person every grant of theirs, and whoever the
 //! workspace lets revoke its grants every one.
-//! Its members (`tilo.workspace/workspace/members`) read as the store answers them on the
-//! device, decided as any record: every member reads them, anyone else is refused as for a
-//! workspace this device does not keep.
+//! Its members (`tilo.workspace/members`, the People of its tree) read as the store answers them
+//! on the device, decided as any record: every member reads them, anyone else is refused as for
+//! a workspace this device does not keep.
 
 use std::sync::Arc;
 
@@ -157,10 +157,22 @@ enum Route {
 }
 
 /// The kind of the resource `address` names when the workspace builds it from its members and roles
-/// rather than keeps it ([`super::resources::built_kind`]).
+/// rather than keeps it ([`super::resources::built_kind`]): its members, by their record or as
+/// the People its tree publishes.
 fn built_kind(address: &ResourceAddress) -> Option<&'static str> {
-    super::resources::built_kind(&address.record)
-        .filter(|_| address.app == WORKSPACE_GOVERNANCE_PROVIDER)
+    if address.app != WORKSPACE_GOVERNANCE_PROVIDER {
+        return None;
+    }
+    let people = tilo_actions::remote::workspace_governance_child(
+        &address.workspace,
+        Some(tilo_actions::remote::WORKSPACE_MEMBERS),
+    );
+    let record = if address.record == people {
+        tilo_resource_store::WORKSPACE_MEMBERS_ID
+    } else {
+        address.record.as_str()
+    };
+    super::resources::built_kind(record)
 }
 
 fn refused() -> ActionCallError {
@@ -402,12 +414,18 @@ impl RecordReads {
             .and_then(|workspaces| workspaces.asked_store())
             .map(|store| store.waiting_for(&address.workspace, person.as_deref()))
             .unwrap_or_default();
+        // The resource a walk lists them all under reads them whole.
+        let record = if address.record == tilo_action_services::workspace_invocations::RESOURCE {
+            ""
+        } else {
+            address.record.as_str()
+        };
         if let Some(broker) = broker {
-            broker.read_invocations(caller, &address.workspace, &address.record, asked)
+            broker.read_invocations(caller, &address.workspace, record, asked)
         } else {
             // A host that runs no apps, or does not hold the workspace, keeps no invocations of
             // it: what it reads is the calls that wait here for its own person, and nobody else's.
-            questions_reading(asked, &address.record)
+            questions_reading(asked, record)
         }
     }
 
@@ -1056,7 +1074,8 @@ impl RecordReads {
             Route::Served(served) => return served.read(caller, address).await,
         };
         if let Some(kind) = built_kind(address) {
-            let (kind, id) = (kind.to_owned(), address.record.clone());
+            let id = tilo_resource_store::WORKSPACE_MEMBERS_ID.to_owned();
+            let kind = kind.to_owned();
             let (reader, content) = (caller.user_public_key(), Command::Content { kind, id });
             let copy = match workspaces
                 .resource_read(

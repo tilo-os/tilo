@@ -229,7 +229,8 @@ fn the_workspace_publishes_its_invocations_beside_its_apps() {
         assert!(
             root.providers
                 .iter()
-                .any(|provider| provider.app_id == "invocations"),
+                .any(|provider| provider.app_id
+                    == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER),
             "a walk of the workspace finds its invocations: {:?}",
             root.providers
         );

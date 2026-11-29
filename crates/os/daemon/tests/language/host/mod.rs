@@ -1470,7 +1470,7 @@ impl Member {
     }
 }
 
-/// The rows of `workspace`'s members' resource (`tilo.workspace/workspace/members`) as
+/// The rows of `workspace`'s members' resource (`tilo.workspace/members`) as
 /// the device `device` reads them over its link `remote`, or why it may not.
 pub async fn members_over(
     remote: &RemoteDevice,
