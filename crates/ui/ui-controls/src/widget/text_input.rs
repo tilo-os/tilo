@@ -633,6 +633,9 @@ pub struct TextAccessibilityState {
     invalid: bool,
     selection: (usize, usize),
     accessory: Option<(Rect, Option<bool>)>,
+    /// The field's name is one it found for itself, not words its view gave it: a view that
+    /// keeps a node built from this state rebuilds it when this changes.
+    name_found: bool,
 }
 
 pub enum AccessoryAction {
@@ -3342,6 +3345,13 @@ impl TextInput {
                     )
                 },
             ),
+            // As the node is built: a found name is its own, else the placeholder it shows,
+            // else none.
+            name_found: if self.accessible_name.is_empty() {
+                !self.placeholder.is_empty()
+            } else {
+                self.accessible_name_found
+            },
         }
     }
 
