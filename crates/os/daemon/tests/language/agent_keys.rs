@@ -37,7 +37,11 @@ fn an_agent_whose_delegate_key_no_root_of_the_workspace_certified_is_refused() {
             )
             .unwrap(),
         ));
-        let refused = host.dial(key, &workspace).await.send(request).await;
+        let refused = host
+            .dial(key, Some(cert), &workspace)
+            .await
+            .send(request)
+            .await;
         assert!(
             matches!(refused, Err(ActionCallError::NotPermitted)),
             "{refused:?}"

@@ -408,8 +408,8 @@ fn a_members_device_reads_the_workspaces_people_over_its_link_as_the_store_reads
 
         // Someone the workspace does not know reads none of it, and learns no more than of a
         // workspace no device keeps.
-        let (key, _) = host::stranger("Mallory's phone");
-        let stranger = host.dial(key, &workspace).await;
+        let (key, cert) = host::stranger("Mallory's phone");
+        let stranger = host.dial(key, Some(cert), &workspace).await;
         let refused = stranger.members(&workspace).await;
         let nowhere = collab_types::WorkspaceId::new().to_string();
         let not_found = stranger.members(&nowhere).await;

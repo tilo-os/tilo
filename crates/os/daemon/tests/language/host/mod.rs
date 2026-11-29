@@ -1023,7 +1023,7 @@ impl Host {
             .enter(workspace, (&cert, &key))
             .await
             .unwrap();
-        self.dial(key, workspace).await
+        self.dial(key, Some(cert), workspace).await
     }
 
     /// A device of another person than this computer's, `label`, in `workspace` as an editor:
@@ -1047,7 +1047,11 @@ impl Host {
         role: tilo_peer_state::join::Role,
     ) -> (Member, DeviceCert, SigningKey) {
         let (key, cert, root) = self.other_person_as(label, workspace, role).await;
-        (self.dial(key, workspace).await, cert, root)
+        (
+            self.dial(key, Some(cert.clone()), workspace).await,
+            cert,
+            root,
+        )
     }
 
     /// A device of another person than this computer's, `label`, whom the workspace's owner added
@@ -1123,7 +1127,7 @@ impl Host {
     /// A key no certificate of `workspace` names, asking the daemon over the device link: a
     /// page at the workspace's public entry. It reaches only what the workspace opens to any key.
     pub async fn visitor(&self, workspace: &str) -> Member {
-        self.dial(random_key(), workspace).await
+        self.dial(random_key(), None, workspace).await
     }
 
     /// A device of this person's, `label`, that serves `provider` beside the device's dispatcher:
@@ -1156,16 +1160,27 @@ impl Host {
         let held = tilo_peer_state::direct::Replica::new(held);
         service.hold(held);
         service.add_provider(provider);
+        service.answer_under(cert.clone());
         let remote = Arc::new(service.remote(&endpoint, &self.daemon().endpoint_addr(), workspace));
+        let own = Caller::own_person(hex::encode(cert.user_public_key)).in_workspace(workspace);
         Member {
             remote,
             service,
             endpoint,
+            own,
+            cert: Some(cert),
+            signer: key,
         }
     }
 
-    /// `key`, whatever certifies it, asking the daemon over the device link for `workspace`.
-    pub async fn dial(&self, key: SigningKey, workspace: &str) -> Member {
+    /// `key`, with `cert` where its device answers under one, asking the daemon over the device
+    /// link for `workspace`.
+    pub async fn dial(
+        &self,
+        key: SigningKey,
+        cert: Option<tilo_user_identity::DeviceCert>,
+        workspace: &str,
+    ) -> Member {
         let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
             .secret_key(iroh::SecretKey::from_bytes(&key.to_bytes()))
             .relay_mode(iroh::RelayMode::Disabled)
@@ -1175,11 +1190,24 @@ impl Host {
             .await
             .unwrap();
         let service = ActionService::new(key.clone(), Arc::new(NoActions));
+        // This device answers under its certificate and signs its person's own governance calls
+        // with it, as a daemon does once it holds one: an unsigned governance change over the
+        // link is refused `SignatureRequired`.
+        let own = match &cert {
+            Some(cert) => {
+                service.answer_under(cert.clone());
+                Caller::own_person(hex::encode(cert.user_public_key)).in_workspace(workspace)
+            }
+            None => Caller::visitor(key.verifying_key().to_bytes()).in_workspace(workspace),
+        };
         let remote = Arc::new(service.remote(&endpoint, &self.daemon().endpoint_addr(), workspace));
         Member {
             remote,
             service,
             endpoint,
+            own,
+            cert,
+            signer: key,
         }
     }
 }
@@ -1358,6 +1386,14 @@ pub struct Member {
     remote: Arc<RemoteDevice>,
     service: ActionService,
     endpoint: iroh::Endpoint,
+    /// The person at their own device, on their own connection to its daemon: whose calls the
+    /// device signs as theirs.
+    own: Caller,
+    /// The certificate this device answers under, where it has one: what a change the host asks
+    /// its device to sign is checked against.
+    cert: Option<tilo_user_identity::DeviceCert>,
+    /// The key the change is signed with, as the device the certificate names.
+    signer: SigningKey,
 }
 
 impl Member {
@@ -1389,20 +1425,48 @@ impl Member {
         members_over(&self.remote, self.device(), workspace).await
     }
 
-    /// The action at `address` of `provider`, with `arguments`, followed until it settles.
+    /// The action at `address` of `provider`, with `arguments`, followed until it settles. A
+    /// member-list or settings change is signed by the device that asks: the first ask the host
+    /// refuses with `SignatureRequired` is signed on the facts it names and asked again, as the
+    /// session client does for every governance call.
     pub async fn call(
         &self,
         provider: &str,
         address: ActionAddress,
         arguments: &Value,
     ) -> Result<InvocationUpdate, ActionCallError> {
-        tilo_test_env::within(
+        let request = call(provider, address, arguments);
+        let mut answer = tilo_test_env::within(
             "the daemon to answer over the device link",
-            Arc::clone(&self.remote)
-                .invoke_until_settled(call(provider, address, arguments), FOLLOW),
+            Arc::clone(&self.remote).invoke_as_until_settled(&self.own, request.clone(), FOLLOW),
         )
         .await
-        .expect("the device link answers")
+        .expect("the device link answers");
+        for _ in 0..4 {
+            let Err(ActionCallError::SignatureRequired(facts)) = &answer else {
+                break;
+            };
+            let Some(cert) = &self.cert else {
+                break;
+            };
+            let Ok(again) = tilo_peer_state::asked_signing::signed_again(
+                &request,
+                facts,
+                (cert, &self.signer),
+                tilo_clock::wall(),
+            )
+            .await
+            else {
+                break;
+            };
+            answer = tilo_test_env::within(
+                "the daemon to answer over the device link",
+                Arc::clone(&self.remote).invoke_until_settled(again, FOLLOW),
+            )
+            .await
+            .expect("the device link answers");
+        }
+        answer
     }
 }
 

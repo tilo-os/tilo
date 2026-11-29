@@ -263,5 +263,5 @@ async fn agent_member(host: &host::Host, workspace: &str, label: &str) -> host::
         .enter(workspace, (&cert, &key))
         .await
         .expect("the person's agent is entered in their workspace");
-    host.dial(key, workspace).await
+    host.dial(key, Some(cert), workspace).await
 }

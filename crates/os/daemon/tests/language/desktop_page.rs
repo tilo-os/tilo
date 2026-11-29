@@ -1103,7 +1103,7 @@ fn another_persons_agent_key_reaches_no_host_action() {
                 tilo_user_identity::AgentScope::AllWorkspaces,
             ),
         );
-        let assistant = host.dial(key, &workspace).await;
+        let assistant = host.dial(key, Some(agent.clone()), &workspace).await;
         let refused = asks_layout(&assistant, "read", &json!({})).await;
         assert!(
             refused_here(&refused),

@@ -295,8 +295,8 @@ async fn search_over_the_link(
 fn a_stranger_and_a_removed_member_search_nothing_through_the_owners_computer() {
     host::run(|host| async move {
         let workspace = host.workspace().to_owned();
-        let (key, _) = host::stranger("Mallory");
-        let stranger = host.dial(key, &workspace).await;
+        let (key, cert) = host::stranger("Mallory");
+        let stranger = host.dial(key, Some(cert), &workspace).await;
         let asked = search_over_the_link(&stranger, "wombat").await;
         assert!(
             matches!(

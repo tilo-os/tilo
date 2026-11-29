@@ -169,7 +169,7 @@ async fn member_as(host: &Host, role: Role) -> (Caller, String, host::Member) {
     let bo = hex::encode(root.verifying_key().to_bytes());
     let caller = Caller::authenticated(root.verifying_key().to_bytes(), cert.device_public_key)
         .in_workspace(host.workspace());
-    let member = host.dial(key, host.workspace()).await;
+    let member = host.dial(key, Some(cert), host.workspace()).await;
     (caller, bo, member)
 }
 
