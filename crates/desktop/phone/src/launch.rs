@@ -8,9 +8,9 @@
 //! as one line, at a target the app's log keeps at `info` whatever else it drops, so the log of a
 //! slow cold start says which step it spent its time in.
 //!
-//! On Android the process has drawn a window or loaded libraries before any of this runs: the
-//! first mark says how old the process was when it started the timeline, so a reader sees that
-//! part too.
+//! On Android the process has loaded its libraries and been given the app's directories before
+//! any of this runs: the first mark says how old the process was when it started the timeline, so
+//! a reader sees that part too.
 
 use std::sync::OnceLock;
 
