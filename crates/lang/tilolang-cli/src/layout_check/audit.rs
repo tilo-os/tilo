@@ -306,7 +306,7 @@ fn hangs(widget: &str) -> bool {
 /// Whether a widget floats over the content it belongs to, shown only on hover or focus (a row's
 /// hover toolbar over its trailing top corner): neither overflow nor overlap.
 fn floats(widget: &str) -> bool {
-    matches!(widget, "HoverToolbarFace")
+    matches!(widget, "HoverToolbarFace" | "HoverToolbar")
 }
 
 /// Whether a widget the window's top layer paints: it stands against the window it floats in, not
