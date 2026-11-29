@@ -807,6 +807,45 @@ mod tests {
         assert_eq!(call["action"], "catalogue");
     }
 
+    /// A call that names another of the person's devices carries the device to the dispatch,
+    /// which makes it there the own-device invocation Rust code makes; one that names none runs
+    /// here.
+    #[test]
+    fn a_call_on_another_device_names_it() {
+        let device = "2a".repeat(32);
+        let address = || Value::text("so.tilo.files/files.root#look");
+        let there = callees()
+            .call(&action(
+                "call",
+                vec![
+                    ("address", address()),
+                    ("arguments", Value::Json(Box::default())),
+                    (
+                        "device",
+                        Value::Opt(Some(Box::new(Value::text(device.clone())))),
+                    ),
+                ],
+            ))
+            .expect("a call on a device is a call");
+        assert_eq!(there["provider"], "tilo.actions");
+        assert_eq!(there["action"], "call");
+        assert_eq!(there["arguments"]["device"], device.as_str());
+        let here = callees()
+            .call(&action(
+                "call",
+                vec![
+                    ("address", address()),
+                    ("arguments", Value::Json(Box::default())),
+                    ("device", Value::none()),
+                ],
+            ))
+            .expect("a call here is a call");
+        assert!(
+            here["arguments"].get("device").is_none_or(Json::is_null),
+            "a call that names no device names none: {here}"
+        );
+    }
+
     /// What the dispatch answers a call with is the invocation record, read as the package
     /// declares it: its status a case by the id the code comparing it with `.{case}` builds,
     /// its output any value.

@@ -927,5 +927,69 @@ mod tests {
                 other => panic!("a device that is not theirs is refused: {other:?}"),
             }
         }
+
+        phase code_calls_another_devices_action_by_its_address_on_the_same_path;
+        {
+            // What tilolang's `actions.call(address:, arguments:, device:)` sends: the
+            // registry's own verb, naming the device. It goes out as the app's own-device
+            // invocation, decided by the same grant.
+            let by_address = || InvokeRequest {
+                target: tilo_actions::remote::RemoteActionTarget {
+                    provider: tilo_actions::remote::ACTIONS_PROVIDER.into(),
+                    address: tilo_actions::api::ActionAddress::new("tl:tilo.actions", "call"),
+                },
+                argument: InvokeArgument::Json(
+                    serde_json::json!({
+                        "address": "so.tilo.notes/settings.root#storage-summary",
+                        "arguments": {},
+                        "device": hex::encode([42; 32]),
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+                ),
+                ..request(&invocation(SETTINGS))
+            };
+            let network = Arc::new(Network::default());
+            let (state, owner, workspace) = granting_state(Arc::clone(&network), SETTINGS);
+            let person = Caller::local_person(owner).in_workspace(workspace);
+            let asked = by_address();
+            let caller = state
+                .app_api(&person, SETTINGS, &RemoteActionMessage::Invoke(asked.clone()))
+                .expect("admitted");
+            let receipt = invoked(&state, &caller, &asked).expect("the grant lets it through");
+            assert!(
+                matches!(
+                    receipt.status,
+                    tilo_actions::remote::ReceiptStatus::Completed { .. }
+                ),
+                "the call answers its invocation record: {receipt:?}"
+            );
+            let sent = network.sent.lock().unwrap().clone();
+            assert_eq!(sent.len(), 1, "one invocation left this device");
+            assert_eq!(sent[0].0.app, "so.tilo.notes");
+            assert_eq!(sent[0].0.device, [42; 32]);
+            assert_eq!(sent[0].0.address.action, "storage-summary");
+            assert_eq!(sent[0].1.target, own_device::target());
+
+            // Without the grant the same call is refused in words naming it; nothing is sent.
+            let revoked = Arc::new(Network::default());
+            let (state, owner, workspace) = broker(Arc::clone(&revoked));
+            let person = Caller::local_person(owner).in_workspace(workspace);
+            let asked = by_address();
+            let caller = state
+                .app_api(&person, SETTINGS, &RemoteActionMessage::Invoke(asked.clone()))
+                .expect("admitted");
+            match invoked(&state, &caller, &asked).map(|receipt| receipt.status) {
+                Ok(tilo_actions::remote::ReceiptStatus::Rejected {
+                    error: ActionCallError::Refused { reason },
+                }) => assert!(
+                    reason.contains("no grant") && reason.contains("Settings › Access"),
+                    "the refusal names the missing grant: {reason}"
+                ),
+                other => panic!("expected a refusal naming the grant, got {other:?}"),
+            }
+            assert!(revoked.sent.lock().unwrap().is_empty());
+        }
     }
 }

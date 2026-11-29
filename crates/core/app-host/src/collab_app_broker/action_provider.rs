@@ -809,6 +809,13 @@ impl AppBrokerState {
                     .ok()
                     .map(|_| person.clone().through_app(app_id))
             }
+            // The same reach asked by address (`tilo.actions`'s `call` naming a device), as
+            // tilolang code asks it: the person through this app, decided as above.
+            RemoteActionMessage::Invoke(request)
+                if super::actions_registry::names_a_device(request) =>
+            {
+                Some(person.clone().through_app(app_id))
+            }
             // A node of the person's own workspace asked about, shared or
             // unshared: what the person did in the app (a window shared to a
             // channel), which the workspace bounds by what the person holds there.

@@ -11,7 +11,9 @@
 //! `<app id>/<resource id>#<action>` (`so.tilo.notes/notes/<id>#write`). It is written and read
 //! with [`tilo_actions::tree::Address`], the one address type every caller uses.
 
-use crate::meta::{ActionMeta, EnumMeta, FieldMeta, PackageMeta, ParamMeta, TypeMeta, VariantMeta};
+use crate::meta::{
+    ActionMeta, DefaultMeta, EnumMeta, FieldMeta, PackageMeta, ParamMeta, TypeMeta, VariantMeta,
+};
 use crate::types::{EffectClass, MergeKind};
 
 /// The package, as a program names it: `use tilo.actions as actions`.
@@ -112,7 +114,7 @@ fn catalogue_action() -> ActionMeta {
     }
 }
 
-/// `actions.call(address, arguments)`: one published action, called as the code that runs for
+/// `actions.call(address, arguments, device)`: one published action, called as the code that runs for
 /// the person, and the invocation it was. A call that needs the person's yes waits in its asked
 /// record; a refusal comes back as one.
 fn call_action() -> ActionMeta {
@@ -122,7 +124,9 @@ fn call_action() -> ActionMeta {
         verb: String::new(),
         doc: "Call one action the catalogue names, at its address, with its arguments: the call \
               runs as the person the code runs for, inside the same authority, and answers the \
-              invocation it was. A call that needs a yes waits for it, and reads as waiting."
+              invocation it was. A call that needs a yes waits for it, and reads as waiting. \
+              Given a device, the action runs there: another app's only where the workspace \
+              lets this app drive that device, and refused in words where it does not."
             .to_string(),
         params: vec![
             param(
@@ -135,6 +139,14 @@ fn call_action() -> ActionMeta {
                 "json.Value",
                 "What it is called with, an object of its parameters by name",
             ),
+            ParamMeta {
+                default: Some(DefaultMeta::none()),
+                ..param(
+                    "device",
+                    "Option<Text>",
+                    "Another of your devices to call it on, by its key; this device when not given",
+                )
+            },
         ],
         result: Some("tilo.invocations.Invocation".to_string()),
         class: EffectClass::Outside,

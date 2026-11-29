@@ -5,7 +5,9 @@
 //! app. `call` turns an address (`<app id>/<resource id>#<action>`) into the target the
 //! catalogue lists and invokes it as the running invocation's child, with the caller unchanged:
 //! the person, or the attested app acting for them. Nothing is elevated; the target's own
-//! policy, confirmation and refusal apply.
+//! policy, confirmation and refusal apply. A `call` that names another of the person's devices
+//! is the own-device invocation an app's Rust code makes ([`tilo_action_services::own_device`]),
+//! decided there by the grant letting the app drive that device.
 
 use std::sync::Arc;
 
@@ -97,6 +99,26 @@ impl AppBrokerState {
         let parent = request.on_behalf_of;
         let context = request.context.clone();
         let started_ms = tilo_clock::unix_now_ms_i64();
+        // On another of the person's devices: the one own-device invocation an app's Rust code
+        // makes, its target the device's to resolve. This device's catalogue does not list it.
+        if let Some(device) = arguments.get("device").and_then(serde_json::Value::as_str) {
+            let invocation = tilo_action_services::own_device::Invocation {
+                device: device.to_owned(),
+                app,
+                resource,
+                action: verb.clone(),
+                arguments: Some(given),
+            };
+            let inner = child_request(
+                (outer, parent, context),
+                tilo_action_services::own_device::target(),
+                invocation.argument(),
+            );
+            let who = by(caller);
+            return Ok(self
+                .action_invoke_with_origin(caller, None, None, None, &inner)
+                .map(move |result| Ok(answered(outer, started_ms, &verb, &who, result))));
+        }
         // The row whose target the address names: what the catalogue lists by the app, the
         // resource and the verb, and whose provider answers it.
         let asked = tilo_actions::remote::CatalogueQuery {
@@ -127,20 +149,11 @@ impl AppBrokerState {
                 }));
                 return;
             }
-            let inner = InvokeRequest {
-                asks: false,
-                invocation: InvocationId::new(),
+            let inner = child_request(
+                (outer, parent, context.clone()),
                 target,
-                argument: InvokeArgument::Json(given.clone()),
-                context: context.clone(),
-                confirmation: None,
-                revision: None,
-                // A child of the action that ran the code, not of the registry's own verb.
-                on_behalf_of: parent.or(Some(outer)),
-                wait_ms: None,
-                appearance: None,
-                signed: None,
-            };
+                InvokeArgument::Json(given.clone()),
+            );
             state
                 .action_invoke_with_origin(&caller, None, None, None, &inner)
                 .then(move |result| {
@@ -152,6 +165,42 @@ impl AppBrokerState {
         });
         Ok(answer)
     }
+}
+
+/// The call a `call` of the registry makes of `target`: a child of the action that ran the code
+/// (`parent`, else the registry's own invocation `outer`), in the same context.
+fn child_request(
+    (outer, parent, context): (
+        InvocationId,
+        Option<InvocationId>,
+        Option<tilo_actions::ActionContext>,
+    ),
+    target: RemoteActionTarget,
+    argument: InvokeArgument,
+) -> InvokeRequest {
+    InvokeRequest {
+        asks: false,
+        invocation: InvocationId::new(),
+        target,
+        argument,
+        context,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: parent.or(Some(outer)),
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    }
+}
+
+/// Whether `request` is the registry's `call` naming another of the person's devices: the
+/// own-device invocation asked by address, which an app's api admits as that invocation.
+pub(super) fn names_a_device(request: &InvokeRequest) -> bool {
+    request.target.provider == PROVIDER
+        && request.target.address.action == "call"
+        && arguments(request)
+            .get("device")
+            .is_some_and(serde_json::Value::is_string)
 }
 
 /// The arguments of a call of the registry's verbs.
