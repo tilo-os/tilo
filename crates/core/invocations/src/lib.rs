@@ -285,6 +285,42 @@ struct Kept {
     refreshing: std::collections::HashSet<InvocationId>,
 }
 
+/// Keep `state` as how `id` stands, as its provider says: a change is counted, an ending ends
+/// the record, and the readers of its workspace are named to wake when it moved.
+fn heard(
+    kept: &mut Kept,
+    id: &InvocationId,
+    state: Option<InvocationState>,
+    secret: bool,
+) -> Vec<ResourceWake> {
+    let ended = state
+        .as_ref()
+        .is_some_and(|state| state.update.is_terminal());
+    let Some(recorded) = kept.by_id.get_mut(id) else {
+        return Vec::new();
+    };
+    let state = if secret { state.map(given) } else { state };
+    let moved = recorded.state.as_ref() != state.as_ref();
+    if moved {
+        recorded.changes = recorded.changes.saturating_add(1);
+    }
+    if ended && recorded.ended_ms.is_none() {
+        recorded.ended_ms = Some(tilo_clock::unix_now_ms());
+    }
+    recorded.state = state;
+    let workspace = recorded.workspace.clone();
+    match workspace {
+        Some(workspace) if moved => {
+            let (woken, still) = std::mem::take(&mut kept.watching)
+                .into_iter()
+                .partition(|(watched, _)| *watched == workspace);
+            kept.watching = still;
+            woken.into_iter().map(|(_, wake)| wake).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 impl Invocations {
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
@@ -630,42 +666,29 @@ impl Invocations {
         std::thread::spawn(move || {
             for (id, (provider, runs_as), secret) in going {
                 let state = provider.observe(&runs_as, &id);
-                let ended = state
-                    .as_ref()
-                    .is_some_and(|state| state.update.is_terminal());
                 let mut held = kept.lock().unwrap_or_else(PoisonError::into_inner);
                 held.refreshing.remove(&id);
-                let mut moved = false;
-                let workspace = if let Some(recorded) = held.by_id.get_mut(&id) {
-                    let state = if secret { state.map(given) } else { state };
-                    moved = recorded.state.as_ref() != state.as_ref();
-                    if moved {
-                        recorded.changes = recorded.changes.saturating_add(1);
-                    }
-                    if ended && recorded.ended_ms.is_none() {
-                        recorded.ended_ms = Some(tilo_clock::unix_now_ms());
-                    }
-                    recorded.state = state;
-                    recorded.workspace.clone()
-                } else {
-                    None
-                };
-                let woken: Vec<ResourceWake> = match (workspace, moved) {
-                    (Some(workspace), true) => {
-                        let (woken, still) = std::mem::take(&mut held.watching)
-                            .into_iter()
-                            .partition(|(watched, _)| *watched == workspace);
-                        held.watching = still;
-                        woken.into_iter().map(|(_, wake)| wake).collect()
-                    }
-                    _ => Vec::new(),
-                };
+                let woken = heard(&mut held, &id, state, secret);
                 drop(held);
                 for wake in woken {
                     wake.wake();
                 }
             }
         });
+    }
+
+    /// `state`, how its call stands as its provider answered it when it was sent: what the record
+    /// reads from now on. A call answered at once by a provider that keeps nothing of it to
+    /// follow ends here, rather than reading on as running at a provider that has nothing to say.
+    pub fn answered(&self, state: InvocationState) {
+        let id = state.invocation();
+        let mut kept = self.kept();
+        let secret = kept.by_id.get(&id).is_some_and(|recorded| recorded.secret);
+        let woken = heard(&mut kept, &id, Some(state), secret);
+        drop(kept);
+        for wake in woken {
+            wake.wake();
+        }
     }
 
     /// What resolves when `id` next changes, at the provider it runs at.

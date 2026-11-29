@@ -461,6 +461,14 @@ impl DeviceAsked {
                     }
                     answered
                 }
+                // Done where it was sent: its record ends as it was answered, since the
+                // provider may keep nothing of a call it answered at once.
+                _ if ended_as(call.invocation, &answered).is_some() => {
+                    if let Some(ended) = ended_as(call.invocation, &answered) {
+                        me.invocations.answered(ended);
+                    }
+                    answered
+                }
                 // Taken, it may yet stop for its person's yes: an app's action finds that it
                 // needs it as it runs. It is read here while it runs, so that it is asked.
                 _ => {
@@ -494,7 +502,8 @@ impl DeviceAsked {
         run: &Run,
         error: &ActionCallError,
     ) {
-        Standing::stand(&self.standing, acting, failed(call.invocation, error));
+        let ended = failed(call.invocation, error);
+        Standing::stand(&self.standing, acting, ended.clone());
         self.invocations.record(
             caller,
             acting,
@@ -502,6 +511,7 @@ impl DeviceAsked {
             Some(run.workspace()),
             self.route(acting),
         );
+        self.invocations.answered(ended);
     }
 
     /// Read `followed`, a call sent on and taken, here while it runs.
@@ -806,6 +816,33 @@ fn refused(answered: &Result<InvocationReceipt, ActionCallError>) -> Option<&Act
         }) => Some(error),
         Ok(_) => None,
     }
+}
+
+/// How `invocation` ended, as the receipt it was answered with at once says: `None` for one
+/// still running or refused, which end elsewhere.
+fn ended_as(
+    invocation: InvocationId,
+    answered: &Result<InvocationReceipt, ActionCallError>,
+) -> Option<InvocationState> {
+    let Ok(InvocationReceipt { status, .. }) = answered else {
+        return None;
+    };
+    let update = match status {
+        ReceiptStatus::Completed { output } => InvocationUpdate::Succeeded {
+            invocation,
+            output: output.clone(),
+        },
+        ReceiptStatus::Failed { error } => InvocationUpdate::Failed {
+            invocation,
+            error: error.clone(),
+        },
+        ReceiptStatus::Cancelled { message } => InvocationUpdate::Cancelled {
+            invocation,
+            message: message.clone(),
+        },
+        ReceiptStatus::Accepted | ReceiptStatus::Rejected { .. } => return None,
+    };
+    Some(InvocationState::new(invocation, update))
 }
 
 /// What a call that no longer waits here is refused another answer with.
