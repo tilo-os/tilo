@@ -214,6 +214,35 @@ pub fn compile() -> Result<Vec<Compiled>, String> {
     COMPILED.get_or_init(compile_source).clone()
 }
 
+/// The shell an installed package holds, compiled when the package was built: the packages it
+/// uses first, as its bundle holds them, the shell last, which is the order a shell's instance
+/// loads them in. Whatever shell the person installed, nothing compiles it on the device: its
+/// store row is keyed by the package's own id.
+///
+/// # Errors
+/// The bundle's ids lock does not read.
+pub fn installed(bundle: &crate::bundle::Bundle) -> Result<Vec<Compiled>, String> {
+    let compiled = |wasm: &[u8], meta: &crate::tilolang::PackageMeta, ids: &str| {
+        let ids = crate::tilolang::IdsLock::parse(ids)
+            .map_err(|error| format!("{}: its ids lock: {error}", bundle.meta.app))?;
+        Ok::<_, String>(Compiled {
+            wasm: wasm.to_vec(),
+            meta: meta.clone(),
+            ids,
+        })
+    };
+    bundle
+        .imports
+        .iter()
+        .map(|import| compiled(&import.wasm, &import.meta, ""))
+        .chain(std::iter::once(compiled(
+            &bundle.wasm,
+            &bundle.meta,
+            &bundle.ids,
+        )))
+        .collect()
+}
+
 /// [`compile`] once: the shell package over the session's and the platform's descriptions.
 fn compile_source() -> Result<Vec<Compiled>, String> {
     let session = crate::platform::session_package()?;

@@ -124,33 +124,7 @@ pub fn installed_shell() -> Result<Option<Vec<Compiled>>, String> {
     };
     let bundle = tilolang_tilo::bundle::Bundle::read(&app.payload_root)
         .map_err(|error| format!("{SHELL_APP}: {error}"))?;
-    // The packages it uses come first, as a bundle holds them, the shell last: the runtime
-    // loads each before the one that uses it.
-    let mut out: Vec<Compiled> = Vec::new();
-    for import in &bundle.imports {
-        out.push(compiled_of(&import.wasm, &import.meta, "")?);
-    }
-    out.push(compiled_of(&bundle.wasm, &bundle.meta, &bundle.ids)?);
-    Ok(Some(out))
-}
-
-/// A compiled package made of the module `wasm`, the metadata `meta` and the ids lock `ids`,
-/// as an installed payload holds them: the shape a shell's instance loads.
-///
-/// # Errors
-/// The payload's ids lock does not read.
-fn compiled_of(
-    wasm: &[u8],
-    meta: &tilolang_tilo::tilolang::PackageMeta,
-    ids: &str,
-) -> Result<Compiled, String> {
-    let ids = tilolang_tilo::tilolang::IdsLock::parse(ids)
-        .map_err(|error| format!("{SHELL_APP}: its ids lock: {error}"))?;
-    Ok(Compiled {
-        wasm: wasm.to_vec(),
-        meta: meta.clone(),
-        ids,
-    })
+    tilolang_tilo::shell::installed(&bundle).map(Some)
 }
 
 /// How often the instance and its window may answer each other in one frame before the frame
