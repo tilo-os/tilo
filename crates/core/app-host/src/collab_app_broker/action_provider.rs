@@ -2419,6 +2419,17 @@ impl AppBrokerState {
                     }),
                 };
             }
+            // A person's start of an app the workspace runs no version of installs it first, as
+            // their open of it does: the app it starts keeps its records there.
+            let destination = match destination {
+                Ok(destination) if super::windowless_instances::started_app(&request).is_some() => {
+                    state
+                        .install_before_start(&caller, origin.as_ref(), &destination)
+                        .await
+                        .map(|()| destination)
+                }
+                other => other,
+            };
             let started = match destination {
                 Ok(destination) => {
                     state

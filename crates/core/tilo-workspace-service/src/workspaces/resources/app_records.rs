@@ -85,13 +85,18 @@ impl Workspaces {
             return error;
         }
         // Never installed, nothing was taken back: the app is installed, not given its
-        // permission back.
+        // permission back. One the workspace only names, pending (a default app no source
+        // offered yet), was never installed either.
         let Ok(state) = self.workspace(workspace).await else {
             return error;
         };
         let installed = {
             let hosted = state.lock().await;
-            hosted.peer().governance().app_version(app).is_some()
+            hosted
+                .peer()
+                .governance()
+                .app_version(app)
+                .is_some_and(|installed| installed.release.pending.is_none())
         };
         let mut args = tilo_history::FluentArgs::new();
         args.set("app", app_name(app));

@@ -144,22 +144,10 @@ impl AppBrokerState {
         name: String,
     ) {
         let install = install_request(&open.workspace, release);
-        // The install is the person's own call, owned as the open was: a person at this device's
-        // shell owns each of their calls by its own id.
-        let origin = open.origin.as_ref().map(|origin| match origin {
-            InvocationCaller::NativePerson {
-                workspace,
-                certificate,
-                time,
-                ..
-            } => InvocationCaller::NativePerson {
-                invocation: install.invocation,
-                workspace: workspace.clone(),
-                certificate: certificate.clone(),
-                time: time.clone(),
-            },
-            other => other.clone(),
-        });
+        let origin = open
+            .origin
+            .as_ref()
+            .map(|origin| owned_as(origin, install.invocation));
         let receipt =
             self.action_invoke_with_origin(&open.caller, None, None, origin.as_ref(), &install);
         let state = Arc::clone(self);
@@ -198,6 +186,61 @@ impl AppBrokerState {
         });
     }
 
+    /// Install, before a workspace's `start` runs `destination`'s app, the release this device
+    /// holds of it, where a person starts an app the workspace runs no version of: the start is
+    /// them asking to use it there, as an open is ([`Self::install_before_open`]), and an app the
+    /// workspace runs no version of keeps no records in it, so every change the started app made
+    /// would be refused. `Ok` once nothing needs installing or the install succeeded; where the
+    /// workspace refused it, the start fails with the words an open's refusal says.
+    pub(super) async fn install_before_start(
+        self: &Arc<Self>,
+        caller: &Caller,
+        origin: Option<&InvocationCaller>,
+        destination: &super::LaunchDestination,
+    ) -> Result<(), ActionCallError> {
+        let Some(app) = self.services.launcher.as_ref().and_then(|launcher| {
+            launcher
+                .applications_for(&destination.app_id)
+                .into_iter()
+                .next()
+        }) else {
+            return Ok(());
+        };
+        let Some(release) = Self::install_before_open(caller, &destination.workspace, &app) else {
+            return Ok(());
+        };
+        let workspace = destination.workspace.id().to_string();
+        let install = install_request(&workspace, &release);
+        let origin = origin.map(|origin| owned_as(origin, install.invocation));
+        let receipt = self.action_invoke_with_origin(caller, None, None, origin.as_ref(), &install);
+        let (sent, installed) = tokio::sync::oneshot::channel();
+        self.settled(
+            caller.clone(),
+            install.invocation,
+            receipt,
+            move |installed| {
+                let _ = sent.send(installed);
+            },
+        );
+        let installed = installed
+            .await
+            .unwrap_or_else(|_| Err("the install was not answered".into()));
+        installed.map_err(|reason| {
+            tracing::warn!(
+                app = %destination.app_id,
+                %workspace,
+                %reason,
+                "starting an app the workspace does not run could not install it"
+            );
+            ActionCallError::Refused {
+                reason: not_added(
+                    settings_store::appearance::preferred_language().as_deref(),
+                    &app.display_name,
+                ),
+            }
+        })
+    }
+
     /// Call `then` once the invocation `invocation` that `receipt` answers ended: `Ok` where it
     /// succeeded, else why it did not.
     fn settled(
@@ -229,6 +272,26 @@ impl AppBrokerState {
                     },
                 );
             });
+    }
+}
+
+/// `origin`, the caller of an open or a start, as the owner of the install it asks for first,
+/// `invocation`: the install is the person's own call, owned as the open was, and a person at
+/// this device's shell owns each of their calls by its own id.
+fn owned_as(origin: &InvocationCaller, invocation: InvocationId) -> InvocationCaller {
+    match origin {
+        InvocationCaller::NativePerson {
+            workspace,
+            certificate,
+            time,
+            ..
+        } => InvocationCaller::NativePerson {
+            invocation,
+            workspace: workspace.clone(),
+            certificate: certificate.clone(),
+            time: time.clone(),
+        },
+        other => other.clone(),
     }
 }
 
