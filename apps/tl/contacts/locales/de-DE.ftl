@@ -360,6 +360,7 @@ d-nhhj3wnt = Kontaktseite
     .w-what-they-do-there = Was sie dort tun
     .w-website = Website
     .w-https = https://
+    .w-open = Öffnen
     .w-birthday = Geburtstag
     .w-the-year = Das Jahr
     .w-part-of-it = Gehört dazu

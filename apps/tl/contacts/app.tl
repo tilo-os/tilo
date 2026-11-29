@@ -2044,10 +2044,12 @@ view contact_page(c: Contact) {
                     ui.TextInput(bind: c.role, placeholder: "What they do there")
                 }
                 field("Website") {
-                    stack(gap: .tight) {
-                        ui.TextInput(bind: c.website, placeholder: "https://")
+                    row(gap: .tight, align: .center) {
+                        ui.TextInput(bind: c.website, placeholder: "https://", fill)
+                        // The address is a link where it stands, so a person opens the page
+                        // from the field that holds it rather than a second line repeating it.
                         if not c.website.trim().is_empty() {
-                            ui.Link(c.website, label: c.website)
+                            ui.Link(c.website, label: "Open")
                         }
                     }
                 }
