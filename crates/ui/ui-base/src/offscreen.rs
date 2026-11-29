@@ -567,14 +567,16 @@ pub fn render_picture(
     height: u32,
     bg: Color,
 ) -> Result<Vec<u8>, String> {
-    thread_local! {
-        /// The renderer this thread's pictures were drawn with, kept for the next: making one
-        /// builds every shader the rasteriser has, which on a software adapter takes seconds, and
-        /// a page draws a picture of each part it shows as one each time it is drawn.
-        static PICTURES: std::cell::RefCell<Option<OffscreenRenderer>> =
-            const { std::cell::RefCell::new(None) };
-    }
-    let kept = PICTURES.with_borrow_mut(Option::take);
+    /// The renderer the last picture was drawn with, kept for the next: making one builds every
+    /// shader the rasteriser has, which on a software adapter takes seconds, and a page draws a
+    /// picture of each part it shows as one each time it is drawn. It is kept for the process,
+    /// never in a thread's storage: wgpu reads its own thread storage as a buffer goes, which a
+    /// thread's end may already have taken.
+    static PICTURES: Mutex<Option<OffscreenRenderer>> = Mutex::new(None);
+    let kept = PICTURES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     let made = match kept {
         Some(mut offscreen) => {
             offscreen.resize(width, height);
@@ -585,7 +587,9 @@ pub fn render_picture(
     match made {
         Ok(mut offscreen) => {
             let drawn = offscreen.try_render_resilient(scene, bg);
-            PICTURES.with_borrow_mut(|kept| *kept = Some(offscreen));
+            *PICTURES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(offscreen);
             drawn
         }
         Err(OffscreenError::NoAdapter) => {
