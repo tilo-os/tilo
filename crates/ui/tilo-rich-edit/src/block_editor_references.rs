@@ -688,6 +688,9 @@ impl Described for BlockEditor {
             editor.show_body(&body);
             editor.body = Some(body);
         } else {
+            // Words shown, not edited, invite no writing: an empty box reads as the hint its view
+            // gave, or as nothing at all (a slide's empty text box on the room's screen).
+            editor.set_empty_hint(placeholder.as_deref().unwrap_or_default());
             editor.show_rich_text(&value.unwrap_or_default());
         }
         editor.set_pages(pages_of(
@@ -790,6 +793,7 @@ impl Described for BlockEditor {
             self.set_image_event(image);
         }
         let rebound = if showing {
+            self.set_empty_hint(placeholder.as_deref().unwrap_or_default());
             self.show_rich_text(&value.unwrap_or_default());
             true
         } else {

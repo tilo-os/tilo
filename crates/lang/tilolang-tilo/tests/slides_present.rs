@@ -312,4 +312,14 @@ fn the_rooms_window_shows_the_slide_being_presented() {
         slide,
         "the slide fills the room's window"
     );
+    // The new slide's title box holds no words yet, and the room sees none: no hint to write.
+    let written: Vec<(u32, u32)> = (150..900)
+        .flat_map(|x| (140..250).map(move |y| (x, y)))
+        .filter(|&(x, y)| at(x, y) != slide)
+        .take(3)
+        .collect();
+    assert!(
+        written.is_empty(),
+        "the room sees an empty text box as the slide's own colour: drawn at {written:?}"
+    );
 }

@@ -1778,7 +1778,7 @@ view slide_rail(d: Deck, current: State<Text>, chosen: State<Text>) {
                                     width: e.w,
                                     height: e.h,
                                 ) {
-                                    element_view(d, s, e, "", false, 0.1)
+                                    element_view(d, s, e, "", false, false)
                                 }
                             }
                         }
@@ -1869,15 +1869,17 @@ view slide_stage(
                             on choose: delete_element(s, e).then(set(chosen, "none"))
                         }
                     }
-                    element_view(d, s, e, chosen, editing, 1.0)
+                    element_view(d, s, e, chosen, editing, true)
                 }
             }
         }
     }
 }
 
-/// One element as it is drawn on the slide: its words, its picture, or its shape.
-view element_view(d: Deck, s: Slide, e: Element, chosen: Text, editing: Bool, scale: Float) {
+/// One element as it is drawn on the slide: its words, its picture, or its shape. Only the slide
+/// being worked on (`authoring`) says where an empty text box waits for words: a thumbnail and a
+/// presented slide show the slide as the room sees it.
+view element_view(d: Deck, s: Slide, e: Element, chosen: Text, editing: Bool, authoring: Bool) {
     if e.kind == .text {
         if e.id() == chosen {
             ui.BlockEditor(
@@ -1891,7 +1893,7 @@ view element_view(d: Deck, s: Slide, e: Element, chosen: Text, editing: Bool, sc
         } else {
             ui.BlockEditor(
                 e.body,
-                placeholder: "Add text",
+                placeholder: if authoring { "Add text" } else { "" },
                 size: e.font_size,
                 align: align_code(e.align),
                 colour: slide_ink(d, s, e.fill),
@@ -2323,7 +2325,7 @@ view slide_on_screen(d: Deck, shown: Option<Slide>, blanked: Text) {
                     width: e.w,
                     height: e.h,
                 ) {
-                    element_view(d, s, e, "", false, 1.0)
+                    element_view(d, s, e, "", false, false)
                 }
             }
         }
@@ -2340,40 +2342,47 @@ fn clock_text(seconds: Int) -> Text {
     if rest < 10 { "{minutes}:0{rest}" } else { "{minutes}:{rest}" }
 }
 
-/// The presenter's view: the slide being shown, the next one, and what the speaker says.
+/// The presenter's view: the slide being shown, large and first, then the next one and what the
+/// speaker says, clear of the screen's edges.
 view presenter_view(d: Deck, shown: Option<Slide>, current: State<Text>) {
-    split(side: .trailing, collapse: .stack) {
-        primary(min: 24rem) {
-            stack(gap: .related) {
-                if let s = shown {
-                    ui.Text(
-                        "Slide {(d.slides.index_of(s) ?? 0) + 1} of {d.slides.len()}",
-                        role: .subheading,
-                    )
-                    slide_picture(d, s, "Current")
-                }
-            }
-        }
-        secondary(min: 16rem) {
-            stack(gap: .related) {
-                if let next = next_slide(d, current) {
-                    ui.Text("Next", role: .subheading)
-                    slide_picture(d, next, "Next slide")
-                } else {
-                    ui.Text("End of the presentation", role: .body, secondary: true)
-                }
-                ui.Text("Speaker notes", role: .subheading)
-                if let s = shown {
-                    if s.notes.is_empty() {
-                        ui.Text("No notes for this slide.", role: .body, secondary: true)
-                    } else {
-                        ui.BlockEditor(s.notes)
+    stack(padding: .section, fill) {
+        split(side: .leading, ratio: 0.62, collapse: .stack) {
+            primary(min: 24rem) {
+                stack(gap: .related) {
+                    if let s = shown {
+                        ui.Text(
+                            "Slide {(d.slides.index_of(s) ?? 0) + 1} of {d.slides.len()}",
+                            role: .subheading,
+                        )
+                        slide_picture(d, s, "Current")
                     }
                 }
-                if d.clock_paused {
-                    ui.Text("Paused at {clock_text(d.clock_held)}", role: .caption, secondary: true)
-                } else if let since = d.presenting_since {
-                    ui.Countdown(at: since, label: "Elapsed", size: .small)
+            }
+            secondary(min: 16rem) {
+                stack(gap: .related) {
+                    if let next = following_slide(d, current) {
+                        ui.Text("Next", role: .subheading)
+                        slide_picture(d, next, "Next slide")
+                    } else {
+                        ui.Text("End of the presentation", role: .body, secondary: true)
+                    }
+                    ui.Text("Speaker notes", role: .subheading)
+                    if let s = shown {
+                        if s.notes.is_empty() {
+                            ui.Text("No notes for this slide.", role: .body, secondary: true)
+                        } else {
+                            ui.BlockEditor(s.notes)
+                        }
+                    }
+                    if d.clock_paused {
+                        ui.Text(
+                            "Paused at {clock_text(d.clock_held)}",
+                            role: .caption,
+                            secondary: true,
+                        )
+                    } else if let since = d.presenting_since {
+                        ui.Countdown(at: since, label: "Elapsed", size: .small)
+                    }
                 }
             }
         }
@@ -2394,7 +2403,7 @@ view slide_picture(d: Deck, s: Slide, name: Text) {
                     width: e.w,
                     height: e.h,
                 ) {
-                    element_view(d, s, e, "", false, 1.0)
+                    element_view(d, s, e, "", false, false)
                 }
             }
         }
@@ -2480,6 +2489,13 @@ fn current_slide(d: Deck, current: Text) -> Option<Slide> {
 fn next_slide(d: Deck, current: Text) -> Option<Slide> {
     let at = if let s = current_slide(d, current) { (d.slides.index_of(s) ?? 0) + 1 } else { 0 }
     if let after = d.slides.at(at) { .some(after) } else { d.slides.at(0) }
+}
+
+/// The slide after the one shown, none after the last: what the speaker shows next.
+fn following_slide(d: Deck, current: Text) -> Option<Slide> {
+    if let s = current_slide(d, current) {
+        d.slides.at((d.slides.index_of(s) ?? 0) + 1)
+    } else { .none }
 }
 
 /// The slide before, wrapping past the first.
