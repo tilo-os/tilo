@@ -1714,6 +1714,22 @@ impl PackageCache {
         )
         .map_err(|error| error.to_string())?;
         let manifest = &tapp.meta.manifest;
+        // The interfaces it speaks are the first thing it runs on: a version built against ones
+        // this Tilo no longer serves never installs, so the device says so once and the updater
+        // moves the workspace to a release that runs here.
+        let unmet = package_store::interfaces::unmet(
+            package_store::interfaces::system_interfaces().as_ref(),
+            manifest,
+        );
+        if !unmet.is_empty() {
+            return Err(format!(
+                "{} {} was built for another version of Tilo: it needs system interfaces this \
+                 Tilo does not provide: {}",
+                release.app,
+                release.version,
+                tilo_app_package::interfaces::describe_unmet(&unmet)
+            ));
+        }
         for runtime in app_cli::install::named_runtimes(manifest) {
             if package_store::runtime_installed(&runtime) {
                 continue;
