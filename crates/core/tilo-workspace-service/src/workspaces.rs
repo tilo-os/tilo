@@ -182,6 +182,8 @@ pub use crate::documents::device_keys::{
     KeySink, KeysChangedFuture, KeysFuture,
 };
 #[cfg(test)]
+mod asked_kept_tests;
+#[cfg(test)]
 mod copy_now_tests;
 #[cfg(test)]
 mod creating_tests;
