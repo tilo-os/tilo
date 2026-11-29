@@ -115,6 +115,27 @@ impl super::Session {
         )
     }
 
+    /// The centre of the first control whose words start with `prefix`, where the window shows
+    /// the words itself: a field's placeholder, a row's title.
+    pub(super) fn named(&mut self, prefix: &str) -> (f64, f64) {
+        let control = self
+            .controls()
+            .into_iter()
+            .find(|control| control.name.starts_with(prefix))
+            .unwrap_or_else(|| {
+                let named = self
+                    .controls()
+                    .into_iter()
+                    .map(|control| control.name)
+                    .collect::<Vec<_>>();
+                panic!("no control named {prefix:?}: {named:?}")
+            });
+        (
+            control.at.0 + control.at.2 / 2.0,
+            control.at.1 + control.at.3 / 2.0,
+        )
+    }
+
     /// The kind the app publishes its documents of `ty` (`Notebook`) under, as the app names it.
     pub(super) fn kind(&self, ty: &str) -> String {
         format!("tl.{}.{ty}", self.app)

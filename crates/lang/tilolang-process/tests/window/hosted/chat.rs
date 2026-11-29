@@ -458,6 +458,73 @@ fn a_message_a_signed_press_sends_is_its_persons_and_theirs_to_edit() {
     );
 }
 
+/// Press the control `name` as a tool or a screen reader does: its accessibility action, at the
+/// place the window draws it, never a pointer aimed at where it stood.
+fn activate(session: &mut Session, name: &str) {
+    let node = session
+        .window
+        .a11y()
+        .into_iter()
+        .find(|(_, node)| node.label().map(str::trim) == Some(name))
+        .unwrap_or_else(|| panic!("no control named {name:?}"))
+        .0;
+    session
+        .window
+        .a11y_action(node, &ui::a11y::Action::Activate);
+}
+
+/// The author edits the message they sent with a signed press: the editor stands in its place
+/// with what it says, and Save keeps the words typed into it in the record, as the person's own
+/// change of a message they wrote.
+#[test]
+fn a_signed_press_saves_the_authors_edit_of_their_message() {
+    let _settled = ui::motion::testing::settled();
+    let bus = Rc::new(Bus::default());
+    bus.workspace().writes_as_process_of(CHAT);
+    let route = RouteSpec::app(CHAT, uuid::Uuid::new_v4());
+    let workspace = route.cluster_id.to_string();
+    let (mut session, _) = chat_with_an_agent_on(&bus, &route, move |mut hosted| {
+        hosted.sign_presses(Box::new(move |press| {
+            let call = signed_press((&workspace, CHAT), press);
+            let ada = ui::tilo_actions::Actor::member(MemberId::person("ada"));
+            Some((
+                serde_json::to_vec(&call).ok()?,
+                serde_json::to_string(&ada).ok()?,
+            ))
+        }));
+        hosted
+    });
+    open_the_agents_conversation(&mut session);
+    send_with_the_control(&mut session, "Plan the release with me");
+    let direct = conversation(&session, AGENT_NAME);
+    let sent = messages(&session, &direct)
+        .into_iter()
+        .next()
+        .expect("the person's message");
+
+    // The pointer stands on the message, where its toolbar shows, as a person's does when they
+    // reach for Edit.
+    let (x, y) = session.named("Plan the release with me");
+    session.window.move_to(x, y);
+    session.settle();
+    activate(&mut session, "Edit");
+    session.settle();
+    let (x, y) = session.named("Edit message");
+    session.window.click_at(x, y);
+    session.window.chord(&["ctrl"], "a");
+    session.window.type_text("Hello team!");
+    // Save at once, as a hand does: the app may not have said it ran the press that opened the
+    // editor yet, and the words are still the words.
+    activate(&mut session, "Save");
+    session.settle();
+
+    assert_eq!(
+        said(&session, &sent),
+        "Hello team!",
+        "the words typed into the editor are the message's now"
+    );
+}
+
 /// The agent answers: the answer stands in the conversation by the agent, with the turn that wrote
 /// it, the model it asked and the step it took.
 #[test]
