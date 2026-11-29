@@ -1334,6 +1334,29 @@ def drawn(target: dict) -> bool:
     return w > 0 and h > 0 and x >= 0 and y >= 0
 
 
+def into_view(session: Session, selector, window: dict | None, target: dict) -> dict:
+    """`target` as a person reaches it: a control standing past the window's edge
+    is scrolled into the window before it is pressed, as a wheel does, and read
+    again where it now stands. One already inside, or no window to read, leaves
+    it as it was."""
+    for _ in range(10):
+        if window is None or window.get("rect") is None:
+            return target
+        x, y, w, h = target["rect"]
+        _, _, wide, high = window["rect"]
+        if x >= 0 and y >= 0 and x + w <= wide and y + h <= high:
+            return target
+        left, top, wide, high = window["rect"]
+        below = y + h / 2 > high / 2
+        session.control({"op": "scroll", "x": left + wide / 2, "y": top + high / 2,
+                         "dy": -240.0 if below else 240.0})
+        again = control(session, selector)
+        if again is None:
+            return target
+        target = again
+    return target
+
+
 def png_rows(path: Path) -> tuple[int, int, int, list[bytes]]:
     """A screenshot's pixels: `(width, height, channels, rows)` of an 8-bit RGB or RGBA PNG, read
     with the standard library alone, as the session writes its snapshots."""
@@ -2369,9 +2392,11 @@ class Walk:
 
     def op_click(self, value) -> dict:
         """Press at the middle of the control `selector` names: a field, or a
-        control whose own press the walk cannot address by name."""
+        control whose own press the walk cannot address by name. One past the
+        window's edge is wheeled into it first, as a person reaches it."""
         selector = pick(value, self.variant)
         target = until_value(f"the control {selector!r}", lambda: control(self.session, selector))
+        target = into_view(self.session, selector, self.window_of(), target)
         x, y, w, h = target["rect"]
         self.session.click_at(x + w / 2, y + h / 2)
         return {"clicked": selector, "rect": target["rect"]}
@@ -2380,12 +2405,14 @@ class Walk:
         """Click the first of `selectors` the version offers, and say which: a
         field takes the keyboard from a click where its action does not. A
         control a window holds but does not show — a menu's items while its menu
-        is closed — stands nowhere, and is not one to click."""
+        is closed — stands nowhere, and is not one to click. One past the
+        window's edge is wheeled into it first, as a person reaches it."""
         offered = [s for s in map(lambda o: alternative(o, self.variant), value) if s]
         listed = targets_of(self.session, offered)
         for selector in offered:
             target = named_in(listed, selector)
             if target is not None and drawn(target):
+                target = into_view(self.session, selector, self.window_of(), target)
                 x, y, w, h = target["rect"]
                 self.session.click_at(x + w / 2, y + h / 2)
                 return {"clicked": selector, "rect": target["rect"]}

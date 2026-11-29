@@ -129,7 +129,7 @@
           {
             "click_any": [
               {
-                "prefix": "Email address"
+                "prefix": "Value"
               }
             ]
           },
@@ -383,7 +383,7 @@
           {
             "click_any": [
               {
-                "prefix": "Email address"
+                "prefix": "Value"
               }
             ]
           },
