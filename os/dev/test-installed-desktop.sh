@@ -215,6 +215,15 @@ sleep 2
 # The session that sign-in started is on screen, fully painted.
 at 'the painted desktop after sign-in'
 "$vm" check-frame 05-after-login "$out/greeter"
+# What a person who signs in again waits: the ask their sign-in stack makes, with
+# the account's person already here and their services running. The device's
+# journal times each answer (`a sign-in was answered`), so this one stands beside
+# the sign-in above as the second.
+at 'the sign-in a person makes again'
+repeat=$("$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' /usr/bin/tilo do seats#signed-in 'uid=1000' --json") \
+  || die "the sign-in a person makes again was refused"
+grep -q '"token"' <<<"$repeat" \
+  || die "a sign-in again answered no token for the person's shell: $repeat"
 # Password fields refuse Copy and Cut. Typed and copied with the real
 # keyboard, ordinary chrome text reaches the session clipboard while the
 # backup passphrase leaves it holding what it held.
