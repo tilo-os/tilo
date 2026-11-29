@@ -2844,9 +2844,6 @@ d-fxs76vw2 = Ein Bild wählen…
 d-fxs76vw2-file = Datei
 
 d-3s74ndu4 = Anbieterwörter
-    .w-served-by = bereitgestellt von { $served_name } · { $state }
-    .w-online = online
-    .w-offline = offline
     .w-signed-in = angemeldet
     .w-signed-in-as = angemeldet als { $account }
     .w-signed-out = abgemeldet
