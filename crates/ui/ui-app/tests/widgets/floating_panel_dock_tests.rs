@@ -389,3 +389,160 @@ fn a_dismissing_panel_holds_the_keyboard_and_a_beside_card_does_not() {
         "a panel nothing dismisses leaves the keyboard where it was"
     );
 }
+
+/// A press on a control in the body of a panel that fills its room reaches it: the body scrolls
+/// inside the panel, and the scroll it stands in never takes the press from what it holds.
+#[test]
+fn a_press_in_a_filling_panels_body_reaches_the_control() {
+    use std::{cell::Cell, rc::Rc};
+    use tilo_ui_app::widget::Button;
+    use vello::kurbo::Rect;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let pressed = Rc::new(Cell::new(false));
+    let connect = {
+        let pressed = Rc::clone(&pressed);
+        Button::new("connect", "Connect your accounts").on_click(move || pressed.set(true))
+    };
+    let panel = DeclaredPanel::from_props(
+        "hand-off",
+        FloatingPanelProps {
+            fill: true,
+            fill_height: true,
+            header: Some(Box::new(Text::new("Setup"))),
+            body: vec![Box::new(connect)],
+            ..FloatingPanelProps::default()
+        },
+    );
+    let mut driver = Driver::new(
+        tilo_ui_app::State::new(),
+        Box::new(a_panel_in_a_filling_row(panel)),
+        (600, 400),
+    );
+    driver.relayout();
+    let id = driver
+        .a11y_node_named("Connect your accounts")
+        .expect("the panel's control is read");
+    let bounds = driver
+        .a11y_node(id)
+        .and_then(|node| node.bounds())
+        .expect("its bounds");
+    let bounds = Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1);
+    let centre = bounds.center();
+    driver.hover_at(centre.x, centre.y);
+    driver.click_at(centre.x, centre.y);
+    assert!(
+        pressed.get(),
+        "a press where the control is read at takes it: {bounds:?}"
+    );
+}
+
+/// A press on a control in the footer of a panel that fills its room reaches it, with a page
+/// taller than the panel's body scrolling above: the card's footer stands under the scroll, and
+/// the scroll takes nothing from it.
+#[test]
+fn a_press_in_a_filling_panels_footer_reaches_the_control() {
+    use std::{cell::Cell, rc::Rc};
+    use tilo_ui_app::widget::Button;
+    use vello::kurbo::Rect;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let pressed = Rc::new(Cell::new(false));
+    let create = {
+        let pressed = Rc::clone(&pressed);
+        Button::new("create", "Create local identity").on_click(move || pressed.set(true))
+    };
+    let panel = DeclaredPanel::from_props(
+        "card",
+        FloatingPanelProps {
+            fill: true,
+            fill_height: true,
+            header: Some(Box::new(Text::new("Protect your Tilo identity"))),
+            body: vec![a_page_of_lines()],
+            footer: Some(Box::new(create)),
+            ..FloatingPanelProps::default()
+        },
+    );
+    let mut driver = Driver::new(
+        tilo_ui_app::State::new(),
+        Box::new(a_panel_in_a_filling_row(panel)),
+        (600, 400),
+    );
+    driver.relayout();
+    let id = driver
+        .a11y_node_named("Create local identity")
+        .expect("the footer's control is read");
+    let bounds = driver
+        .a11y_node(id)
+        .and_then(|node| node.bounds())
+        .expect("its bounds");
+    let bounds = Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1);
+    let centre = bounds.center();
+    driver.hover_at(centre.x, centre.y);
+    driver.click_at(centre.x, centre.y);
+    assert!(
+        pressed.get(),
+        "a press where the footer's control is read at takes it: {bounds:?}"
+    );
+}
+
+/// A panel asked for the height it is offered stands as tall as the column that fixes it, though
+/// its call takes no share of the column: the room reaches it, its page scrolls under its
+/// header, and a press on a control there lands where the person sees it.
+#[test]
+fn a_filling_panel_stands_as_tall_as_a_column_that_fixes_its_height() {
+    use std::{cell::Cell, rc::Rc};
+    use tilo_ui_app::widget::arrange::{Part, Stack};
+    use tilo_ui_app::widget::{Button, Container};
+    use vello::kurbo::Rect;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let pressed = Rc::new(Cell::new(false));
+    let connect = {
+        let pressed = Rc::clone(&pressed);
+        Button::new("connect", "Connect your accounts").on_click(move || pressed.set(true))
+    };
+    let panel = DeclaredPanel::from_props(
+        "card",
+        FloatingPanelProps {
+            width: Some(300.0),
+            fill_height: true,
+            header: Some(Box::new(Text::new("Protect your Tilo identity"))),
+            body: vec![Box::new(connect)],
+            ..FloatingPanelProps::default()
+        },
+    );
+    let column = Stack::stack()
+        .fill_width()
+        .fill_height()
+        .push_part(Part::new(Box::new(panel)));
+    let place = Container::new()
+        .with_no_padding()
+        .with_id("place")
+        .with_height(420.0)
+        .with_child(Box::new(column));
+    let mut driver = Driver::new(tilo_ui_app::State::new(), Box::new(place), (360, 500));
+    driver.relayout();
+    let nodes = named_rects(&driver);
+    let panel = nodes
+        .iter()
+        .find(|(widget, _)| widget == "FloatingPanel")
+        .map(|(_, rect)| *rect)
+        .expect("the panel is laid out");
+    assert!(
+        (panel[3] - 420.0).abs() < 2.0,
+        "the panel takes the column's height: {panel:?}"
+    );
+    let id = driver
+        .a11y_node_named("Connect your accounts")
+        .expect("the panel's control is read");
+    let bounds = driver
+        .a11y_node(id)
+        .and_then(|node| node.bounds())
+        .expect("its bounds");
+    let bounds = Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1);
+    let centre = bounds.center();
+    driver.hover_at(centre.x, centre.y);
+    driver.click_at(centre.x, centre.y);
+    assert!(
+        pressed.get(),
+        "a press where the control stands takes it: {bounds:?}"
+    );
+}

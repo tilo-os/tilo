@@ -1038,6 +1038,19 @@ impl Widget for FloatingPanel {
                     taffy::Dimension::auto()
                 },
             },
+            // A panel that fills its room clips what it holds: its body scrolls inside it. A part
+            // that clips and asks for its whole height takes the height the container gives its
+            // parts ([`crate::widget::arrange::wrapped`]), so a panel asked for its height where
+            // the container fixes one stands as tall as that room, rather than hugging its
+            // header around a body of no height.
+            overflow: taffy::Point {
+                x: taffy::Overflow::Visible,
+                y: if self.fill_height {
+                    taffy::Overflow::Hidden
+                } else {
+                    taffy::Overflow::Visible
+                },
+            },
             ..Default::default()
         };
         // Kept at an edge, it stands out of the flow, and its slot is found once its size is
