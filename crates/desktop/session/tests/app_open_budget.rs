@@ -85,11 +85,20 @@ fn install(device: &Device, app: &str) {
     }
 }
 
-/// Install every seeded tilolang app this test opens into `device`'s store, the way a device that
-/// carries them holds them: signed packages from the run's build, as `tilolang run` installs a
-/// development session's.
-fn install_tl(device: &Device) {
-    let installed = crate::common::dev_apps::install_named(&device.store(), &TL_APPS);
+/// The store `device`'s image ships its apps in, as `/usr/share/tilo-apps` is a device's.
+fn system_store(device: &Device) -> PathBuf {
+    device.directory().join("system/tilo-apps")
+}
+
+/// Install every seeded tilolang app this test opens the way a device that carries them holds
+/// them: signed packages from the run's build, in the system store its image ships them in
+/// (`/usr/share/tilo-apps` on a device, and where the development session holds them). An app
+/// the image ships starts at once; one the person installed first asks them what it may reach
+/// (Mail declares its mail servers), and their answer is no part of what an open costs.
+fn install_tl(device: &mut Device) {
+    let system = system_store(device);
+    let installed = crate::common::dev_apps::install_named(&system, &TL_APPS);
+    device.env(package_store::layout::SYSTEM_DIR_ENV, system);
     assert_eq!(
         installed.len(),
         TL_APPS.len(),
@@ -115,13 +124,18 @@ fn start_showing_a_workspace(device: &mut Device) {
     });
 }
 
-/// The splash budget `app`'s installed package declares, read from the manifest this device's
-/// store registers for it.
+/// The splash budget `app`'s installed package declares, read from the manifest the store that
+/// holds it registers: the system store for a seeded tilolang app ([`install_tl`]), the person's
+/// own for the rest.
 fn budget_ms(device: &Device, app: &str, kind: Kind) -> u32 {
-    let registry = std::fs::read_to_string(device.store().join("registry.toml"))
+    let store = match kind {
+        Kind::Tl => system_store(device),
+        Kind::Native => device.store(),
+    };
+    let registry = std::fs::read_to_string(store.join("registry.toml"))
         .unwrap_or_else(|error| panic!("{}'s app registry: {error}", device.label));
     let manifest_path = registered_manifest(&registry, app)
-        .unwrap_or_else(|| panic!("{app} is installed in {}", device.store().display()));
+        .unwrap_or_else(|| panic!("{app} is installed in {}", store.display()));
     let text = std::fs::read_to_string(&manifest_path).unwrap_or_else(|error| {
         panic!(
             "{app}'s installed manifest at {}: {error}",
@@ -562,7 +576,7 @@ fn every_installed_app_opens_within_the_budget_its_manifest_declares() {
     for app in APPS {
         install(&idle, app);
     }
-    install_tl(&idle);
+    install_tl(&mut idle);
     let trusted = install_runtimes(&idle);
     idle.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
     start_showing_a_workspace(&mut idle);
@@ -579,7 +593,7 @@ fn every_installed_app_opens_within_the_budget_its_manifest_declares() {
     for app in APPS {
         install(&loaded, app);
     }
-    install_tl(&loaded);
+    install_tl(&mut loaded);
     let trusted = install_runtimes(&loaded);
     loaded.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
     start_showing_a_workspace(&mut loaded);
@@ -645,7 +659,7 @@ fn an_apps_first_frame_is_mapped_without_waiting_a_second_one() {
     // The session finds the launcher beside its own program, as an installed one does.
     let session = timed_session();
     device.run_session(session);
-    install_tl(&device);
+    install_tl(&mut device);
     let trusted = install_runtimes(&device);
     device.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
     device.start();
@@ -694,7 +708,7 @@ fn an_apps_open_reaches_its_first_frame_within_the_bar() {
     let mut device = ada.device("Ada's laptop");
     let session = timed_session();
     device.run_session(session);
-    install_tl(&device);
+    install_tl(&mut device);
     let trusted = install_runtimes(&device);
     device.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
     device.start();
@@ -726,7 +740,7 @@ fn a_tilolang_apps_open_says_where_its_time_went() {
     let ada = Person::new("Ada");
     let mut device = ada.device("Ada's laptop");
     device.run_session(timed_session());
-    install_tl(&device);
+    install_tl(&mut device);
     let trusted = install_runtimes(&device);
     device.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
     start_showing_a_workspace(&mut device);
