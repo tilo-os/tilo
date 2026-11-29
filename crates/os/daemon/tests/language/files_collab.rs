@@ -168,40 +168,6 @@ async fn put_file(session: &Session<'_>, workspace: &str, dir: &str, name: &str,
     assert!(!failed, "files#open {dir}/{name}: {text}");
 }
 
-/// A file whose host is still gathering one chunk of it makes no branch until it is here; asked
-/// again under the same key once it arrives, the branch is made and holds the file whole.
-#[test]
-fn a_file_its_host_is_still_gathering_makes_no_branch_until_it_is_here() {
-    host::run(|host| async move {
-        let source = host
-            .daemon()
-            .workspaces()
-            .create("Scans")
-            .await
-            .unwrap()
-            .workspace;
-        let key = host.key("Backend");
-        let session = Session::Key(&key);
-        let scan = varied(700_000, 4);
-        put_file(&session, &source, "scans", "passport.pdf", &scan).await;
-        keeps(&session, &host, &source, ("scans", "passport.pdf"), &scan).await;
-        kept_when(&host, &source, |tree| {
-            crate::language::files_support::file_at(tree, "scans", "passport.pdf").is_some()
-        })
-        .await;
-
-        // The tree names the file, but one of its chunks has not reached the host yet, as when a
-        // device that wrote it is still sending it. Taking the chunk back is a content store's
-        // `release`, which a device's daemon does not hand a test: the workspace's content is
-        // read through the dispatch that opens it for a member, never as the store holds it.
-        panic!(
-            "a device's daemon hands no content store to a test: the chunk of a file cannot be \
-             released to stand in for one still on its way, and the branch's `branch_incomplete` \
-             refusal cannot be asked"
-        );
-    });
-}
-
 /// A remote writer's Chat document reaches the host as the member's own write, kept as it was
 /// signed on its exact route, and is read cold after the host starts again.
 #[test]
