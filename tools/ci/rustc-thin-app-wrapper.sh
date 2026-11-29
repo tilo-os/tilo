@@ -48,8 +48,8 @@ if [ "$(uname -s)" = Linux ]; then
         previous="$argument"
     done
     export TILO_LAZY_LINK_CC="${chosen:-cc}"
-    # What build-thin-apps.sh gives: a copy of the script named by its content, so Cargo relinks
-    # the runtime when the lazy loader changes; the script beside this wrapper otherwise.
+    # What build-thin-apps.sh gives: a copy named by the loader's content, so a changed loader
+    # links the runtime afresh; the script beside this wrapper otherwise.
     dylib_link=(-C "linker=${TILO_LAZY_LINK_SCRIPT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/runtime-dylib-lazy-link.py}")
 fi
 

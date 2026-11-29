@@ -51,9 +51,10 @@ while [ "$index" -lt "${#extra_cargo_args[@]}" ]; do
 done
 THIN_APP_WRAPPER=/proc/self/cwd/tools/ci/rustc-thin-app-wrapper.sh
 # The dylib's linker is runtime-dylib-lazy-link.py, and what it generates is the runtime's lazy
-# loader: a change to it must relink what it links. Cargo fingerprints a `-C linker=` path, not
-# the script's content, so the wrapper is given a copy named by that content: a changed script is
-# a changed linker path and the runtime links again, where the old one would have been reused.
+# loader: a change to it must relink the runtime, and Cargo does not fingerprint a linker the
+# wrapper hands rustc. The wrapper is given a copy named by the script's content instead, so a
+# changed loader gives the runtime's link different arguments and none of the kept build's or the
+# compiler cache's answer for the old one is served (checked after the build, below).
 lazy_link_sha=$(sha256sum "$REPO/tools/ci/runtime-dylib-lazy-link.py" | cut -c1-16)
 lazy_link_dir="$TARGET_DIR/lazy-link/$lazy_link_sha"
 mkdir -p "$lazy_link_dir"
@@ -397,6 +398,16 @@ thin_build() {
         -p runtime-dylib "${packages[@]}" "$@"
 }
 thin_build ${message_format[@]+"${message_format[@]}"} "${build_targets[@]}"
+# The runtime's lazy loader is linked in by the wrapper, which Cargo does not fingerprint: a kept
+# build serves the runtime linked by the loader it had, and a missing media library aborted the
+# apps instead of being refused. The built dylib says whether it carries the loader's answer; one
+# that does not was linked before the change, and the runtime is linked again.
+runtime_dylib="$TARGET_DIR/$PROFILE/libruntime_dylib.so"
+if [[ -f $runtime_dylib ]] && ! nm -D --defined-only "$runtime_dylib" | grep -q ' tilo_lazy_probe$'; then
+    echo "relinking the runtime: its lazy loader changed" >&2
+    "${CARGO:-cargo}" clean --quiet -p runtime-dylib
+    thin_build ${message_format[@]+"${message_format[@]}"} "${build_targets[@]}"
+fi
 fi
 if [ "$BUILD_PHASE" = build ]; then
     if [ -n "${SDK_COMPILER_UNITS:-}" ]; then
