@@ -299,10 +299,21 @@ impl Drop for EnvLock {
 /// How long [`SpawnUnderEnvLock::output_locked`] reads a program's streams after it ended.
 const OUTLIVED_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How a program's stream ended, or why what it said is cut short.
+enum StreamEnd {
+    /// Every byte the program wrote is here.
+    Ended,
+    /// A read of it failed: what the program said after that is not here.
+    Cut(io::Error),
+    /// The program ended and something it started still holds the stream open: what it said
+    /// after the program ended is not here, if anything.
+    StillOpen,
+}
+
 /// A stream read to its end on a thread of its own, into a buffer the reader can take early.
 struct Drained {
     read: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-    ended: std::sync::mpsc::Receiver<()>,
+    ended: std::sync::mpsc::Receiver<Option<io::Error>>,
 }
 
 impl Drained {
@@ -313,26 +324,36 @@ impl Drained {
             let into = std::sync::Arc::clone(&read);
             std::thread::spawn(move || {
                 let mut chunk = [0_u8; 8192];
-                while let Ok(n) = stream.read(&mut chunk) {
-                    if n == 0 {
-                        break;
+                // Interrupted is no end: a signal that reached this thread says nothing of the
+                // stream. An error that is not one leaves the rest of what the program said
+                // unread, and the reader is told so rather than taking it for the stream's end.
+                let cut = loop {
+                    match stream.read(&mut chunk) {
+                        Ok(0) => break None,
+                        Ok(n) => into
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .extend_from_slice(chunk.get(..n).unwrap_or_default()),
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                        Err(error) => break Some(error),
                     }
-                    into.lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .extend_from_slice(chunk.get(..n).unwrap_or_default());
-                }
-                let _ = done.send(());
+                };
+                let _ = done.send(cut);
             });
         } else {
-            let _ = done.send(());
+            let _ = done.send(None);
         }
         Self { read, ended }
     }
 
-    /// What was read by [`OUTLIVED_AFTER`] after `since`, and whether the stream ended by then.
-    fn take(self, since: std::time::Instant) -> (Vec<u8>, bool) {
+    /// What was read by [`OUTLIVED_AFTER`] after `since`, and how the stream ended.
+    fn take(self, since: std::time::Instant) -> (Vec<u8>, StreamEnd) {
         let left = OUTLIVED_AFTER.saturating_sub(since.elapsed());
-        let ended = self.ended.recv_timeout(left).is_ok();
+        let ended = match self.ended.recv_timeout(left) {
+            Ok(None) => StreamEnd::Ended,
+            Ok(Some(error)) => StreamEnd::Cut(error),
+            Err(_) => StreamEnd::StillOpen,
+        };
         let read = std::mem::take(
             &mut *self
                 .read
@@ -399,7 +420,8 @@ impl SpawnUnderEnvLock for std::process::Command {
     /// The program's answer once it ends. Its streams are read until it ends and then for a
     /// short while longer: a program it started that outlives it and keeps the streams open
     /// would otherwise keep the test waiting for an end that never comes, without a word. Its
-    /// output then says so, after what it said.
+    /// output then says so, after what it said — as it does when a read of its output failed and
+    /// what it said after that is not here: what the test reads is never mistaken for the whole.
     fn output_locked(&mut self) -> io::Result<std::process::Output> {
         self.stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
@@ -410,15 +432,23 @@ impl SpawnUnderEnvLock for std::process::Command {
         let ended = std::time::Instant::now();
         let (stdout, out_ended) = stdout.take(ended);
         let (mut stderr, err_ended) = stderr.take(ended);
-        if !(out_ended && err_ended) {
-            stderr.extend_from_slice(
-                format!(
+        let mut notes: Vec<String> = [&out_ended, &err_ended]
+            .into_iter()
+            .filter_map(|lost| match lost {
+                StreamEnd::Ended => None,
+                StreamEnd::Cut(error) => Some(format!(
+                    "\n[the program's output was cut short: a read of it failed ({error})]\n"
+                )),
+                StreamEnd::StillOpen => Some(format!(
                     "\n[the program ended, and a program it started still holds its output {} s \
                      later: it outlived it]\n",
                     OUTLIVED_AFTER.as_secs()
-                )
-                .as_bytes(),
-            );
+                )),
+            })
+            .collect();
+        notes.dedup();
+        for note in notes {
+            stderr.extend_from_slice(note.as_bytes());
         }
         Ok(std::process::Output {
             status,
@@ -750,6 +780,47 @@ mod tests {
 
     fn read(key: &str) -> Option<String> {
         env::var(key).ok()
+    }
+
+    /// A stream that fails a read with `error`, after saying `said` first.
+    struct SaysThen(&'static [u8], Option<io::ErrorKind>);
+
+    impl io::Read for SaysThen {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            if !self.0.is_empty() {
+                let (piece, rest) = self.0.split_at(self.0.len().min(into.len()));
+                into[..piece.len()].copy_from_slice(piece);
+                self.0 = rest;
+                return Ok(piece.len());
+            }
+            match self.1.take() {
+                Some(kind) => Err(kind.into()),
+                None => Ok(0),
+            }
+        }
+    }
+
+    /// A signal delivered to the thread reading a program's output is no end of that output: what
+    /// the program says after it is still read, and the answer is never mistaken for the whole.
+    #[test]
+    fn a_read_interrupted_by_a_signal_is_not_its_end() {
+        let drained = Drained::read(Some(SaysThen(
+            b"said after the signal",
+            Some(io::ErrorKind::Interrupted),
+        )));
+        let (said, end) = drained.take(std::time::Instant::now());
+        assert_eq!(said, b"said after the signal", "an interrupt is retried");
+        assert!(matches!(end, StreamEnd::Ended));
+    }
+
+    /// A read that fails for another reason leaves what the program said after it unread, and the
+    /// caller is told so rather than taking what it has for the whole answer.
+    #[test]
+    fn a_read_that_fails_says_the_output_was_cut() {
+        let drained = Drained::read(Some(SaysThen(b"half", Some(io::ErrorKind::Other))));
+        let (said, end) = drained.take(std::time::Instant::now());
+        assert_eq!(said, b"half");
+        assert!(matches!(end, StreamEnd::Cut(_)), "the cut is named");
     }
 
     #[test]

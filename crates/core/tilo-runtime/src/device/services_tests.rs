@@ -425,9 +425,10 @@ pub(crate) fn isolated_profile(test: &str) -> Option<PathBuf> {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
+    let status = output.status;
     assert!(
-        output.status.success() && stdout.contains("test result: ok. 1 passed"),
-        "the isolated child ran no test: {stdout}\n{stderr}"
+        status.success() && stdout.contains("test result: ok. 1 passed"),
+        "the isolated child ran no test ({status}): {stdout}\n{stderr}"
     );
     None
 }
