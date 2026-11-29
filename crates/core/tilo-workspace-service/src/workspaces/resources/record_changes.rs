@@ -1091,9 +1091,10 @@ impl Workspaces {
             let heads = doc.get_heads();
             (doc, heads)
         } else {
-            let mut doc = automerge::AutoCommit::new().with_actor(automerge::ActorId::from(
-                device.cert.device_public_key.as_slice(),
-            ));
+            // A fresh actor of its own: a first write that is still on its way to the store (its
+            // keys not here yet) is not listed, and a second founding under the device's key would
+            // number a second change as that first one.
+            let mut doc = automerge::AutoCommit::new();
             if let Some(founding) = store
                 .founding(kind, record)
                 .map_err(|error| error.to_string())?
