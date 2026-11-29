@@ -157,8 +157,7 @@ def open_accounts(one) -> None:
     rather than to a point past the window's bottom edge."""
     one.session.launch("settings")
     one.session.answering("settings", deadline=180)
-    until("Settings' sidebar", lambda: one.target("Appearance") or one.target(ACCOUNTS),
-          60, 0.25)
+    until("the Accounts row of Settings' sidebar", lambda: one.target(ACCOUNTS), 60, 0.25)
     one.session.click_named(ACCOUNTS)
     until("the Accounts page", lambda: one.shows(ADD_ACCOUNT), 30, 0.25)
 
