@@ -108,7 +108,7 @@ pub async fn when_held(workspaces: &Workspaces) -> bool {
 /// the device keeping it: a device the person let in with a ticket reads and writes their
 /// workspace through such a copy, and is never named among its keepers. Before it caught up, the
 /// copy reads what has not arrived yet as absent.
-fn linked_and_caught_up(workspaces: &Workspaces) -> bool {
+pub fn linked_and_caught_up(workspaces: &Workspaces) -> bool {
     tilo_server_protocol::WorkspaceId::parse(&workspace_id(workspaces))
         .and_then(|id| workspaces.member_caught_up(id))
         .is_some_and(|caught_up| *caught_up.borrow())

@@ -34,9 +34,11 @@ use tilo_peer_state::workspace_view::{
     BRANCH, CREATE, DELETE, FIRST, JOIN, LIST, Listed, MEMBERSHIP, Part, part as part_resource,
     resource,
 };
+use tilo_server_protocol::servers::person_workspace_id;
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_service::device_documents::{ServiceDocuments, ServiceWrites};
 use tilo_workspace_service::workspaces::Workspaces;
+use tilo_workspace_service::workspaces::person_workspace;
 use tilo_workspace_service::workspaces::standing;
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -991,7 +993,6 @@ pub(super) async fn listed(
 /// # Errors
 /// This device's workspaces stopped before it held the person's own, or their list does not read.
 async fn first(workspaces: &ServiceWorkspaces) -> Result<(String, String), String> {
-    use tilo_workspace_service::workspaces::person_workspace;
     let copies = workspaces.copies();
     // A computer let in while the person's other devices were away waits here until one of them
     // hands it the person's workspace: an empty list before then is one that has not arrived,
@@ -1159,10 +1160,39 @@ impl Standing {
             move |_| written(),
             lagged,
         ));
+        // A member copy taken in, and the person's own member copy catching up with the device
+        // keeping it: before it caught up, it is not listed ([`Self::read_all`]).
         let (taken, took) = (copies.members_held(), tell(&self.changed));
+        let own = tilo_server_protocol::WorkspaceId::parse(&person_workspace_id(
+            &self.cert.user_public_key,
+        ));
+        let linked = copies.clone();
         tilo_rt::part().spawn(async move {
+            let mut caught_up = None;
             loop {
-                taken.notified().await;
+                let held = taken.notified();
+                tokio::pin!(held);
+                held.as_mut().enable();
+                if caught_up.is_none() {
+                    caught_up = own.and_then(|id| linked.member_caught_up(id));
+                    if caught_up.is_some() {
+                        took();
+                    }
+                }
+                let moved = async {
+                    match caught_up.as_mut() {
+                        Some(link) => link.changed().await.is_ok(),
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    () = held => {}
+                    open = moved => {
+                        if !open {
+                            caught_up = None;
+                        }
+                    }
+                }
                 took();
             }
         });
@@ -1248,7 +1278,17 @@ impl Standing {
         let mut listed = Vec::new();
         let mut held = self.workspaces.copies_now();
         held.sort_by_key(|(_, copy)| copy.member);
+        let own =
+            tilo_server_protocol::WorkspaceId::parse(&person_workspace_id(&cert.user_public_key));
         for (workspace, copy) in held {
+            // The person's own workspace, held as a member copy, is held once that copy caught up
+            // with the device keeping it: before, what has not arrived reads as absent.
+            if copy.member
+                && Some(workspace) == own
+                && !person_workspace::linked_and_caught_up(&self.workspaces)
+            {
+                continue;
+            }
             // The device that keeps it, which is this one unless another runs the workspace's work:
             // what a read of it and its changes are asked of.
             let (name, peer) = (copy.name, copy.peer);
