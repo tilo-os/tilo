@@ -220,13 +220,21 @@ pub enum FurnitureControls {
     OwnWindow,
     /// A window whose desktop draws its frame and its controls: none of its own.
     Desktop,
+    /// A window held in a hand, where the row is the whole bar: its close alone, the one control
+    /// that ends it, so the app keeps the rest of a narrow row.
+    Close,
 }
 
 impl RowFurniture {
     /// The furniture of the row holding the bar in `part`. Nothing a row cannot fit is
     /// placed, so a narrow window's furniture never runs into what the app draws.
     pub fn of(part: WindowBarPart) -> Self {
-        Self::with_controls(part, FurnitureControls::Shell)
+        let kind = if merged_row_holds_search(part.row.width()) {
+            FurnitureControls::Shell
+        } else {
+            FurnitureControls::Close
+        };
+        Self::with_controls(part, kind)
     }
 
     /// [`Self::of`], with `kind` of the window's own controls in it.
@@ -236,6 +244,7 @@ impl RowFurniture {
         let controls = match kind {
             FurnitureControls::Shell => WindowControls::lay_out(trailing),
             FurnitureControls::OwnWindow => WindowControls::lay_out_own_window(trailing),
+            FurnitureControls::Close => WindowControls::lay_out_close(trailing),
             FurnitureControls::Desktop => WindowControls::default(),
         };
         if (controls.pill.area() <= 0.0 && kind != FurnitureControls::Desktop)

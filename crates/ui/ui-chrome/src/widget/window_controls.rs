@@ -152,6 +152,24 @@ impl WindowControls {
         Self::place(row, true)
     }
 
+    /// The window's close alone, at the trailing end of a row too narrow for more: a window
+    /// held in a hand keeps the one control that ends it, and the app keeps the rest of the row.
+    #[must_use]
+    pub fn lay_out_close(row: Rect) -> Self {
+        let placed = Self::place(row, false);
+        if placed.close.area() <= 0.0 {
+            return Self::default();
+        }
+        let face = placed.close;
+        let pad = (placed.pill.height() - face.height()) / 2.0;
+        Self {
+            pill: Rect::new(face.x0 - pad, placed.pill.y0, face.x1 + pad, placed.pill.y1),
+            minimize: Rect::ZERO,
+            maximize: Rect::ZERO,
+            close: face,
+        }
+    }
+
     #[must_use]
     pub fn lay_out_card(row: Rect) -> Self {
         Self {

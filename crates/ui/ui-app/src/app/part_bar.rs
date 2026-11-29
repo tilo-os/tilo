@@ -213,10 +213,14 @@ impl PartBar {
         // the row keeps them itself, so the person always finds Close, on a desktop that draws
         // the frame or on none.
         let own_frame = window.app_draws_frame(app.input.platform);
-        self.controls = if own_frame || may_hold {
+        self.controls = if !may_hold && !own_frame {
+            crate::widget::window_header::FurnitureControls::Desktop
+        } else if crate::widget::window_header::merged_row_holds_search(size.0) {
             crate::widget::window_header::FurnitureControls::OwnWindow
         } else {
-            crate::widget::window_header::FurnitureControls::Desktop
+            // A window held in a hand: its row is the whole bar, so it keeps the close alone and
+            // gives the app the rest of the row.
+            crate::widget::window_header::FurnitureControls::Close
         };
         // The app's own header row takes the window's bar where it stands as the bar's parts: the
         // row then fills the window's top and the window's controls and search stand at its
