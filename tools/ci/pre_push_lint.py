@@ -2144,10 +2144,26 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
         catalogue_plan(push)
         return 0
     checks = None
+    # A machine without rustfmt of its own formats through t, whose `fmt` check runs the
+    # pinned toolchain; one with a rustfmt must hold the pinned version (the run below).
+    formatting = formatting_run(work, push) if rustfmt_available() else ["t", "test", "fmt"]
     if lints_through_t():
         try:
             members = set(package_maps(selection.metadata, work)[0])
             checks, uncovered = t_checks(work, selection.linted, members)
+        except (OSError, ValueError, KeyError) as error:
+            say(f"pre-push: cannot read which of t's checks lint these packages from {T_TOML}: {error}")
+            return 1
+        # A remembered pass is looked for before `t scope` is asked: the key names the kinds of
+        # run, never the checks scope adds, and scope waits on the server's planning of the pushed
+        # tree, minutes on a busy one. The remote's old value is fixed before this hook runs, so
+        # every second here is one main can move in, and a push standing on its pass loses to it.
+        if checks:
+            _, reused = earlier_pass(work, push, selection,
+                                     lint_runs(work, selection, formatting, checks), options, "clippy")
+            if reused:
+                return 0
+        try:
             scoped = scoped_checks(work, push)
             extra = [*surface_checks(push, scoped), *catalogue_checks(push), *shell_checks(push), *app_checks(push),
                      *policy_checks(work, push, scoped)]
@@ -2161,9 +2177,6 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
     elif shutil.which(cargo_command()[0]) is None:
         say(f"pre-push: there is no cargo to lint with ({cargo_command()[0]}); the lint cannot run")
         return 1
-    # A machine without rustfmt of its own formats through t, whose `fmt` check runs the
-    # pinned toolchain; one with a rustfmt must hold the pinned version (the run below).
-    formatting = formatting_run(work, push) if rustfmt_available() else ["t", "test", "fmt"]
     runs = lint_runs(work, selection, formatting, checks)
     # A lint of files that are not the pushed commit's speaks for no change to stand on later.
     key, reused = earlier_pass(work, push, selection, runs, options, "clippy")

@@ -126,6 +126,7 @@ case "$1 $2" in
 esac
 case "$1" in
   scope)
+    printf 'scope - %s\\n' "$*" >> "$HOOK_LOG"
     [ "${STUB_T_SCOPE_STATUS:-0}" = 0 ] || exit "$STUB_T_SCOPE_STATUS"
     printf '%s\\n' "${STUB_T_SCOPE:-}"; exit 0 ;;
   main)
@@ -1344,6 +1345,22 @@ class PrePushLintTests(unittest.TestCase):
     def test_a_pass_of_ts_checks_stands_after_such_a_rebase_too(self):
         self.with_t()
         self.stands_after_a_rebase()
+
+    def test_a_push_standing_on_its_pass_never_waits_for_t_scope(self):
+        # `t scope` waits on the server's planning of the pushed tree, minutes on a busy one, and
+        # main's old value was fixed before the hook ran: a retry asks nothing of it.
+        self.with_t()
+        self.write("native/src/lib.rs", LIB.format(answer=56))
+        self.commit("feat: answer 56")
+        first = self.push(t_scope="policy/source-content", t_scope_status=0)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertNotEqual(self.calls("scope"), [], "the first push asks t which checks it reaches")
+        main = self.rebase({"docs/notes.md": "words\n"})
+        retry = self.push(remote_oid=main, t_scope="policy/source-content", t_scope_status=0)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertIn("pre-push: reusing the clippy pass for patch ", retry.stderr)
+        self.assertEqual(self.calls("scope"), [], retry.stderr)
+        self.assertEqual(self.calls(), [], retry.stderr)
 
     def test_a_rebase_onto_a_new_dependant_of_the_pushed_package_reuses_the_pass(self):
         # Main's manifests now name another crate that builds on the pushed one, so the retry
