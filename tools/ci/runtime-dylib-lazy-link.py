@@ -497,18 +497,43 @@ static void mirror_gstreamer(void) {
 }
 #endif
 
-static void load(void) {
+/* Loads every lazy library, and answers the first it cannot: NULL when all
+ * are there. A caller that must fail legibly instead of dying asks this
+ * before it calls into the runtime; the trampolines below still abort, since
+ * a C function reached with its library missing has no way to report it. */
+static const char *load_libraries(void) {
     unsigned count = 0;
     for (const char *name = __tilo_lazy_libraries; *name; name += strlen(name) + 1) {
         if (count == MAX_LIBRARIES) {
             fprintf(stderr, "tilo runtime: more than %d lazy libraries\n", MAX_LIBRARIES);
             abort();
         }
-        handles[count] = dlopen(name, RTLD_NOW | RTLD_GLOBAL);
         if (!handles[count])
-            fail("load", name);
+            handles[count] = dlopen(name, RTLD_NOW | RTLD_GLOBAL);
+        if (!handles[count])
+            return name;
         count++;
     }
+    return NULL;
+}
+
+__attribute__((visibility("default"))) const char *tilo_lazy_probe(void) {
+    return load_libraries();
+}
+
+/* How many libraries the runtime names: what entry resolution indexes below. */
+static unsigned lazy_library_count(void) {
+    unsigned count = 0;
+    for (const char *name = __tilo_lazy_libraries; *name; name += strlen(name) + 1)
+        count++;
+    return count;
+}
+
+static void load(void) {
+    const char *missing = load_libraries();
+    if (missing)
+        fail("load", missing);
+    unsigned count = lazy_library_count();
     for (uint32_t index = 0; index < __tilo_lazy_entry_count; index++) {
         const struct tilo_lazy_entry *entry = &__tilo_lazy_entries[index];
         const char *symbol = field(&entry->name);

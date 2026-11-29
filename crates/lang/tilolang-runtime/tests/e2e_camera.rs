@@ -736,6 +736,27 @@ mod cases {
             );
         }
 
+        phase a_moving_picture_the_device_cannot_show_is_said_in_its_window;
+        {
+            // The engine is refused where a media library is missing, before it is called: the
+            // app hears the refusal as any engine call's and says it, never dying on it.
+            let c = Camera::new();
+            c.call("list_cameras", vec![Value::resource(&c.root)]);
+            c.call("start_look", vec![Value::resource(&c.root)]);
+            let mut viewfinder = c.page("camera");
+            viewfinder.poll_patches().unwrap();
+            assert!(
+                any_prop_text(viewfinder.tree(), "this device shows no moving picture"),
+                "the window says what the camera cannot do: {}",
+                dump(viewfinder.tree())
+            );
+            assert!(
+                any_prop_text(viewfinder.tree(), "Camera unavailable"),
+                "the window titles what it cannot do: {:?}",
+                texts(viewfinder.tree())
+            );
+        }
+
         phase a_refused_camera_offers_the_privacy_settings_that_answer_it;
         {
             let c = Camera::new();

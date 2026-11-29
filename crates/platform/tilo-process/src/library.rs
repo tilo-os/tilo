@@ -11,6 +11,9 @@ pub enum LoadError {
     Open { library: String, reason: String },
     /// The library has no such entry.
     Missing { library: String, symbol: String },
+    /// The library needs a toolkit library this device does not carry (a media library, say):
+    /// what it would load on its first use is not here.
+    Toolkit { library: String, missing: String },
     /// This target opens no libraries at run time.
     Unsupported,
 }
@@ -20,6 +23,12 @@ impl fmt::Display for LoadError {
         match self {
             Self::Open { library, reason } => write!(formatter, "opening {library}: {reason}"),
             Self::Missing { library, symbol } => write!(formatter, "{library} has no {symbol}"),
+            Self::Toolkit { library, missing } => {
+                write!(
+                    formatter,
+                    "{library} needs {missing}, which this device does not carry"
+                )
+            }
             Self::Unsupported => formatter.write_str("this target loads no libraries"),
         }
     }
@@ -53,6 +62,25 @@ pub unsafe fn entry<T: Copy>(library: &str, symbol: &str) -> Result<T, LoadError
     // type, which has the size checked above; `address` is that function.
     Ok(unsafe { std::mem::transmute_copy::<*const (), T>(&address) })
 }
+
+/// The toolkit library `library` would load on its first use and cannot, when it names one: the
+/// runtime dylib answers [`LAZY_PROBE`] with the first of its lazily loaded libraries that this
+/// device does not carry, so a process asks before it calls in instead of dying on the first use.
+/// A library that does not link the runtime dylib has no such question and answers `None`.
+///
+/// # Errors
+///
+/// [`LoadError::Open`] when the library itself does not open.
+///
+/// # Safety
+///
+/// The library must be one this runtime opens: its [`LAZY_PROBE`] answer is this build's.
+pub unsafe fn missing_toolkit(library: &str) -> Result<Option<String>, LoadError> {
+    imp::missing_toolkit(library)
+}
+
+/// The entry the runtime dylib exports for [`missing_toolkit`].
+pub const LAZY_PROBE: &str = "tilo_lazy_probe";
 
 #[cfg(unix)]
 mod imp {
@@ -108,6 +136,53 @@ mod imp {
         Ok(address.cast_const().cast::<()>())
     }
 
+    pub(super) fn missing_toolkit(library: &str) -> Result<Option<String>, LoadError> {
+        let probe = CString::new(super::LAZY_PROBE).map_err(|_| LoadError::Missing {
+            library: library.to_owned(),
+            symbol: super::LAZY_PROBE.to_owned(),
+        })?;
+        let name = CString::new(library).map_err(|_| LoadError::Open {
+            library: library.to_owned(),
+            reason: "the name holds a nul".to_owned(),
+        })?;
+        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let handle = if let Some((_, handle)) = open.iter().find(|(opened, _)| opened == library) {
+            handle.0
+        } else {
+            // SAFETY: `name` is a C string. Local symbols, as `open` above.
+            let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+            if handle.is_null() {
+                return Err(LoadError::Open {
+                    library: library.to_owned(),
+                    reason: last_error(),
+                });
+            }
+            open.push((library.to_owned(), Handle(handle)));
+            handle
+        };
+        drop(open);
+        // SAFETY: `handle` is an open library (never closed), `probe` a C string; the symbol's
+        // type is the runtime dylib's exported one, which this build defines.
+        let address = unsafe { libc::dlsym(handle, probe.as_ptr()) };
+        if address.is_null() {
+            return Ok(None);
+        }
+        let address = address.cast_const().cast::<()>();
+        let ask: unsafe extern "C" fn() -> *const std::ffi::c_char =
+            unsafe { std::mem::transmute_copy::<*const (), _>(&address) };
+        // SAFETY: `ask` is the probe the runtime dylib exports: it answers a static C string, or
+        // a null pointer when every library it needs is here.
+        let missing = unsafe { ask() };
+        if missing.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: non-null, nul-terminated, and static in the runtime dylib.
+        let missing = unsafe { CStr::from_ptr(missing) }
+            .to_string_lossy()
+            .into_owned();
+        Ok(Some(missing))
+    }
+
     fn last_error() -> String {
         // SAFETY: dlerror returns null or a C string valid until the next
         // dl* call on this thread, copied out at once.
@@ -127,6 +202,10 @@ mod imp {
     use super::LoadError;
 
     pub(super) fn open(_library: &str, _symbol: &str) -> Result<*const (), LoadError> {
+        Err(LoadError::Unsupported)
+    }
+
+    pub(super) fn missing_toolkit(_library: &str) -> Result<Option<String>, LoadError> {
         Err(LoadError::Unsupported)
     }
 }

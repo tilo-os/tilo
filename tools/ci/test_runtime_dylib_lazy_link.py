@@ -266,6 +266,36 @@ class RealLink(unittest.TestCase):
         self.assertEqual(media.returncode, 0, media.stderr)
         self.assertEqual(media.stderr.count("stand-in glib loaded"), 1, media.stderr)
 
+    def test_a_missing_lazy_library_is_named_without_aborting(self):
+        # What the engine loader asks before it calls into a library: the
+        # soname the runtime cannot load, so an app fails with words instead
+        # of dying on a missing media library.
+        self.assertEqual(self.lazy_link("runtime.o").returncode, 0)
+        (self.directory / "probe.c").write_text(
+            "#include <stdio.h>\n"
+            "extern const char *tilo_lazy_probe(void);\n"
+            "int main(void) {\n"
+            "    const char *missing = tilo_lazy_probe();\n"
+            "    printf(\"%s\\n\", missing ? missing : \"none\");\n"
+            "    return 0;\n"
+            "}\n")
+        self.cc("probe.c", "-L.", "-lruntime_dylib", "-Wl,-z,now", "-o", "probe")
+        self.assertEqual(self.run_app("probe").stdout, "none\n")
+        # A file the loader cannot open shadows even a system copy of the
+        # library: LD_LIBRARY_PATH's directory is searched first.
+        names = ("libglib-2.0.so.0", "libgstreamer-1.0.so.0")
+        for name in names:
+            (self.directory / name).rename(self.directory / f"{name}.away")
+            (self.directory / name).write_text("not a library\n")
+        try:
+            missing = self.run_app("probe")
+        finally:
+            for name in names:
+                (self.directory / name).unlink()
+                (self.directory / f"{name}.away").rename(self.directory / name)
+        self.assertEqual(missing.returncode, 0, missing.stderr)
+        self.assertEqual(missing.stdout, "libgstreamer-1.0.so.0\n")
+
     def test_a_library_without_a_function_aborts_at_first_use_and_names_it(self):
         # A missing library would fall back to the host's own GLib, so take
         # the function away instead: the stand-in now exports nothing.

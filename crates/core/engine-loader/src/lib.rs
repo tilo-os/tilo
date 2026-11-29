@@ -414,6 +414,15 @@ pub struct EngineApi {
 /// The library must be an engine built with this runtime: one that exports
 /// [`ENTRY`] answering an [`EngineApi`] whose calls share this build's types.
 pub unsafe fn engine(library: &str) -> Result<EngineApi, LoadError> {
+    // What the engine would load on its first use and cannot is said before it is called: an
+    // engine reached with a media library missing dies in C, where no error comes back.
+    // SAFETY: as above; the library is one this runtime opens.
+    if let Some(missing) = unsafe { tilo_process::library::missing_toolkit(library)? } {
+        return Err(LoadError::Toolkit {
+            library: library.to_owned(),
+            missing,
+        });
+    }
     // SAFETY: the caller guarantees the library is an engine of this runtime,
     // and its entry answers its `EngineApi`.
     let entry: fn() -> &'static EngineApi =
