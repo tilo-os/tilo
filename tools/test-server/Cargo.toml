@@ -48,9 +48,6 @@ blake3.workspace = true
 getrandom.workspace = true
 ed25519-dalek.workspace = true
 iroh.workspace = true
-# The QUIC address discovery service, and its self-signed certificate, as iroh-relay serves them.
-iroh-relay = { version = "1.0.3", features = ["server", "test-utils"] }
-tilo-net = { path = "../../crates/platform/tilo-net" }
 # The tilolang apps a test's device installs, built from the tree's sources, and the signed
 # runtimes they run on ([`apps`]): what the daemon tests' devices and the flows' server run apps
 # with.

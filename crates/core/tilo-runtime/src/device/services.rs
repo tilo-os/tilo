@@ -9844,7 +9844,7 @@ fn endpoint_reach(
                 person.portmapper()
             };
             (
-                iroh::RelayMode::Custom(iroh::RelayMap::from(relay)),
+                iroh::RelayMode::Custom(tilo_endpoint_reachability::relay_map(relay)),
                 portmapper,
                 false,
             )

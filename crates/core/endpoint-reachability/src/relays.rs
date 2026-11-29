@@ -5,7 +5,7 @@
 //! device binds with (the session's, the filesystem's, a runtime's), so the same setting decides
 //! them all.
 
-use iroh::{RelayMap, RelayUrl};
+use iroh::{RelayConfig, RelayMap, RelayUrl};
 use settings_store::relay::Relays;
 
 /// The relays an endpoint binds with — or, held back, the ones a [`crate::Reachability`] wakes —
@@ -38,7 +38,7 @@ impl EndpointRelays {
             },
             Relays::Own(url) => match url.parse::<RelayUrl>() {
                 Ok(url) => Self {
-                    relays: RelayMap::from(url),
+                    relays: relay_map(url),
                     n0_dns: false,
                 },
                 // A device that cannot parse the URL it was given still has to reach its peers:
@@ -62,6 +62,23 @@ impl EndpointRelays {
             iroh::endpoint::PortmapperConfig::default()
         }
     }
+}
+
+/// The relay map of the one relay at `url`, as an endpoint binds with it.
+///
+/// An endpoint asks each relay over QUIC where it sees the endpoint from, and waits for the
+/// answer (three seconds at most) before it takes any relay as its home. That answer is verified
+/// against the relay's TLS certificate, which a relay reached over plain `http` does not have: a
+/// host's own relay, or one on a machine's loopback, answers no such question. Named as one that
+/// does, every endpoint on it would wait out the question before anyone could reach it.
+#[must_use]
+pub fn relay_map(url: RelayUrl) -> RelayMap {
+    let answers_where = url.scheme() != "http";
+    let mut relay = RelayConfig::from(url);
+    if !answers_where {
+        relay.quic = None;
+    }
+    RelayMap::from(relay)
 }
 
 #[cfg(test)]
@@ -165,6 +182,18 @@ mod tests {
             let own = EndpointRelays::for_choice(&Relays::Own("https://relay.example.com.".into()));
             assert_eq!(urls(&own), ["https://relay.example.com./"]);
             assert!(!own.n0_dns, "nothing asks number 0's DNS");
+        }
+
+        phase a_relay_over_plain_http_is_asked_nothing_over_quic;
+        // A relay without TLS cannot prove where it sees an endpoint from, so an endpoint on it
+        // asks it nothing and waits for no answer; one over TLS is asked, as number 0's are.
+        {
+            let asked = |url: &str| {
+                let relays = EndpointRelays::for_choice(&Relays::Own(url.into())).relays;
+                relays.relays::<Vec<_>>()[0].quic.is_some()
+            };
+            assert!(!asked("http://127.0.0.1:3340"), "a host's own relay is asked nothing");
+            assert!(asked("https://relay.example.com."), "a relay over TLS is asked");
         }
 
         phase no_relay_leaves_the_map_empty_and_number_0_dns_off;

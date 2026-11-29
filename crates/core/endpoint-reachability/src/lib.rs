@@ -25,7 +25,7 @@ pub use directory::{PublishSwitch, Watchonly, collaborating};
 pub use lan::{Fleet, NETWORKS_ENV, Nearby};
 pub use own_address::Reaching;
 pub use own_address::{RELAY_WAIT, await_relay, follow, relay_addr};
-pub use relays::{EndpointRelays, relays};
+pub use relays::{EndpointRelays, relay_map, relays};
 
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;

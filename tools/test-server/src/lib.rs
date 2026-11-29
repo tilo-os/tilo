@@ -28,7 +28,6 @@ pub mod server;
 pub use daemon::ServerDaemon;
 pub use server::Server;
 
-use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier, OnceLock, mpsc};
 
@@ -316,68 +315,11 @@ pub fn on_loopback_relay(
     }
 }
 
-/// The trust this crate's endpoints bind with: the system's, and the certificate the address
-/// discovery service on this machine presents.
-fn discovery_trust() -> iroh::tls::CaTlsConfig {
-    static DISCOVERY: OnceLock<iroh::tls::CaTlsConfig> = OnceLock::new();
-    DISCOVERY.get_or_init(serve_discovery).clone()
-}
-
-/// Serve QUIC address discovery on this machine's loopback, on the port iroh's endpoints ask every
-/// relay for it, and answer what a device of this machine trusts to reach it.
-///
-/// An endpoint asks each relay where that relay sees it from, and takes the relay that answers as
-/// its home — the relay its address then names. A relay that answers nothing leaves the endpoint
-/// waiting out the probe (three seconds) before it settles on any relay, and a host's own address,
-/// which it signs only once it is reached through one, waits with it.
-///
-/// One service answers a machine: a port another process already answers is left to it, since what
-/// a service answers is where it sees the endpoint from, whoever started it.
-fn serve_discovery() -> iroh::tls::CaTlsConfig {
-    let (certificates, server_config) =
-        iroh_relay::server::testing::self_signed_tls_certs_and_config();
-    let mut quic = iroh_relay::server::QuicConfig::new(SocketAddr::from((
-        Ipv4Addr::LOCALHOST,
-        iroh_relay::defaults::DEFAULT_RELAY_QUIC_PORT,
-    )));
-    quic.server_config = Some(server_config);
-    let mut config = iroh_relay::server::ServerConfig::default();
-    config.quic = Some(quic);
-
-    let (ready, started) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("test server: address discovery".to_owned())
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_all()
-                .build()
-                .expect("the discovery service's runtime");
-            runtime.block_on(async move {
-                let Ok(serving) = iroh_relay::server::Server::spawn(config).await else {
-                    ready.send(false).expect("the service is awaited");
-                    return;
-                };
-                ready.send(true).expect("the service is awaited");
-                // The service is this machine's until the process ends: dropping it closes it.
-                let _serving = serving;
-                std::future::pending::<()>().await;
-            });
-        })
-        .expect("the discovery service's thread starts");
-    // The service listens before any endpoint asks it anything.
-    started.recv().expect("the service is awaited");
-    iroh::tls::CaTlsConfig::custom_server_cert_verifier(Arc::new(move |_provider| {
-        tilo_net::server_verifier_also_trusting(certificates.clone()).map_err(std::io::Error::other)
-    }))
-}
-
 /// An endpoint of `key`'s relaying through this machine's loopback relay: a device that dials, or
 /// is dialled, as a device outside a test dials through its person's relays.
 pub async fn endpoint(key: iroh::SecretKey) -> iroh::Endpoint {
     iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .relay_mode(relay_mode())
-        .ca_tls_config(discovery_trust())
         .secret_key(key)
         .bind()
         .await

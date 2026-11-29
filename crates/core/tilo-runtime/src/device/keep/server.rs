@@ -1037,7 +1037,7 @@ impl PacketRelay {
     pub fn mode(&self) -> Option<iroh::RelayMode> {
         self.url
             .clone()
-            .map(|url| iroh::RelayMode::Custom(url.into()))
+            .map(|url| iroh::RelayMode::Custom(tilo_endpoint_reachability::relay_map(url)))
     }
 
     /// Whether `endpoint` is reached through the relay it was given: one it cannot reach leaves
