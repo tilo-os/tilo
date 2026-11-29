@@ -1584,6 +1584,41 @@ async fn a_press_that_asks_first_is_kept_where_it_was_pressed() {
     assert_pressed_prompts(&mut asking).await;
 }
 
+/// A window an app's instance serves announces its press to the dispatch as its own call of its
+/// own action, on `self`. The dispatch admits it — the person pressed it, so it is the yes it
+/// runs on — and hands it back for the app to run and answer. It is never refused as an action
+/// nothing offers, which would leave the app's press waiting with nothing to run it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_press_the_app_announces_is_admitted_not_refused() {
+    use tilo_actions::remote::{ReceiptStatus, RemoteActionMessage};
+    let mut asking = pressed_asking(WINDOW).await;
+    let mut request = asking_for(
+        &asking.host.workspace,
+        PAGE,
+        (12, "https://meet.example", "camera"),
+    );
+    request.target.provider = tilo_actions::remote::OWN_PROVIDER.to_owned();
+    let answered = pressed_action(
+        &mut asking.browser,
+        &asking.channel,
+        RemoteActionMessage::Invoke(request),
+        (Some(5), None),
+    )
+    .await;
+    let RemoteActionMessage::Receipt(receipt) = &answered else {
+        panic!("the dispatch answers the press: {answered:?}");
+    };
+    assert!(
+        !matches!(
+            &receipt.status,
+            ReceiptStatus::Rejected {
+                error: tilo_actions::remote::ActionCallError::UnknownAction,
+            }
+        ),
+        "the app's own press is a call the dispatch offers: {receipt:?}"
+    );
+}
+
 /// A published resource that never moves: its watch holds the reading as it stands.
 #[derive(Default)]
 struct Still {

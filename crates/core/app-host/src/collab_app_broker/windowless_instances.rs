@@ -88,8 +88,10 @@ impl AppBrokerState {
             windowless.remove(&peer_id);
         }
         // The window its app held is gone: the device's daemon publishes that
-        // it shows no record now.
-        if window.is_some() {
+        // it shows no record now, and a call waiting for a press in it waits no
+        // more.
+        if let Some(window) = window {
+            self.presses.window_gone(window);
             self.windows_changed();
         }
     }

@@ -59,6 +59,9 @@ impl AppBrokerState {
             retained_time,
         } = provenance;
         let continuing = ContinuingCaller::admitted(caller, origin.as_ref());
+        let the_persons_press = origin
+            .as_ref()
+            .is_some_and(InvocationCaller::the_persons_press);
         let owner = self.invocation_owner(origin.as_ref(), &offered.0.route.cluster_id, actor)?;
         owner.validate()?;
         let session = self.agent_session_of(caller, &offered.0.route.cluster_id);
@@ -367,6 +370,7 @@ impl AppBrokerState {
                 argument,
                 actor,
                 token: confirmation_token,
+                pressed: the_persons_press,
             },
             asks,
         )?;

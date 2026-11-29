@@ -183,6 +183,11 @@ pub(super) struct Asking<'a> {
     pub(super) argument: Option<&'a str>,
     pub(super) actor: &'a BrokerActor,
     pub(super) token: Option<&'a str>,
+    /// This call is the person's own press in an app's window
+    /// ([`super::super::published_invocation::InvocationCaller::the_persons_press`]): their
+    /// press is the yes it runs on, and any ask it makes is the call the app's runtime makes of
+    /// itself as its child, which arrives asking.
+    pub(super) pressed: bool,
 }
 
 impl AppBrokerState {
@@ -209,6 +214,21 @@ impl AppBrokerState {
         let policy = action.contract.confirmation_for_argument(inputs.argument);
         let asks = asks || inputs.request.is_some_and(|request| request.asks);
         if !asks && !store && matches!(policy, tilo_actions::ConfirmationPolicy::None) {
+            return Ok(false);
+        }
+        // The person's own press of an app's action is the yes it runs on. The app's runtime
+        // asks, where it must, on the call it makes of itself as its child, which arrives with
+        // `asks` set and is the call the dispatch keeps as the asked record. Asking here as well
+        // would keep the press itself waiting instead of handing it back to run, and its answer
+        // would answer the press without running what it does.
+        if inputs.pressed
+            && inputs
+                .request
+                .is_some_and(|request| request.on_behalf_of.is_none())
+            && !asks
+            && !store
+            && !matches!(policy, tilo_actions::ConfirmationPolicy::Phrase { .. })
+        {
             return Ok(false);
         }
         let target = tilo_actions::remote::RemoteActionTarget {
@@ -423,6 +443,7 @@ mod tests {
                 argument: None,
                 actor: &actor,
                 token: None,
+                pressed: false,
             };
             state
                 .asks_first(1, &(surface.clone(), action.clone()), &inputs, false)
@@ -440,6 +461,62 @@ mod tests {
             decide(&sign_in(), false),
             Err(true),
             "what the contract asks is asked though the call does not say so"
+        );
+    }
+
+    /// A press of the person's in an app's window runs on their press, never on another yes: the
+    /// dispatch admits the press its runtime announces without asking, so it hands it back and
+    /// the app runs it. The call the runtime makes of itself as its child arrives asking, and is
+    /// asked, which is the one the dispatch keeps as the asked record.
+    #[test]
+    fn a_persons_own_press_is_not_asked_again() {
+        let state =
+            AppBrokerState::test_state_only(None, crate::services::ProcessServices::default());
+        let surface = PublishedSurface {
+            peer_id: 1,
+            app_id: "so.tilo.browser".into(),
+            route: tilo_broker_core::CrdtRoute::app("so.tilo.browser", "cluster"),
+            actions: Vec::new(),
+            live: true,
+        };
+        let actor = BrokerActor::person("ada");
+        // The press's announcement: the app's call of its own action, continuing nothing.
+        let decide = |asks: bool, pressed: bool, continuing: bool| {
+            let mut request = tilo_actions::remote::InvokeRequest {
+                asks,
+                ..tilo_actions::remote::InvokeRequest::plain(
+                    tilo_actions::remote::RemoteActionTarget {
+                        provider: "so.tilo.browser".into(),
+                        address: tilo_actions::ActionAddress::new(
+                            "tl:so.tilo.browser:page-1",
+                            "sign_in",
+                        ),
+                    },
+                    serde_json::Map::new(),
+                )
+            };
+            request.on_behalf_of = continuing.then(tilo_actions::InvocationId::new);
+            let inputs = Asking {
+                request: Some(&request),
+                caller: None,
+                argument: None,
+                actor: &actor,
+                token: None,
+                pressed,
+            };
+            state
+                .asks_first(1, &(surface.clone(), sign_in()), &inputs, false)
+                .map_err(|refused| matches!(refused, Refusal::Asks(_)))
+        };
+        assert_eq!(
+            decide(false, true, false),
+            Ok(false),
+            "the person's press is the yes it runs on: it is handed back to run"
+        );
+        assert_eq!(
+            decide(true, true, true),
+            Err(true),
+            "the call the press makes of itself asks, and is asked"
         );
     }
 

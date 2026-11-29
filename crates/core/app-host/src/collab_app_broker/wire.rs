@@ -903,7 +903,6 @@ impl JoinedChannel {
                     let pressed = if super::app_asks::waits_for_yes(&answer) {
                         state
                             .pressed_in_window(peer_id, press)
-                            .await
                             .map(|(window, at)| (window, at, press_control))
                     } else {
                         None

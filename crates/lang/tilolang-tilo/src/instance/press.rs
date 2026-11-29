@@ -39,8 +39,9 @@ pub enum PressOutcome {
         run: crate::runtime::ids::RunId,
         on: crate::host::Awaits,
     },
-    /// It waits for the person's yes to the call it made of itself, which runs when they answer.
-    Asked,
+    /// It waits for the person's yes to the call it made of itself, which runs when they answer:
+    /// the call, as it went out, whose answer is the press's.
+    Asked(String),
     /// It failed, for this reason.
     Failed(String),
 }
@@ -58,7 +59,7 @@ impl PressOutcome {
                 run: run.clone(),
                 on: crate::host::Awaits::Job(job.clone()),
             },
-            Ok(InvokeOutcome::Asked(_)) => Self::Asked,
+            Ok(InvokeOutcome::Asked(call)) => Self::Asked(call.clone()),
             Ok(InvokeOutcome::Denied) => Self::Failed("the person did not allow it".to_owned()),
             Err(error) => Self::Failed(error.to_string()),
         }

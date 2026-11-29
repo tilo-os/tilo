@@ -4977,8 +4977,13 @@ impl Hosted {
                 action: None,
             },
             // The action waits for the person's yes, as the call it made of itself: that call
-            // continues the press, which did all it does here.
-            PressOutcome::Asked => PressRan::Done(tilo_actions::ActionOutput::default()),
+            // continues the press, and its answer is the press's. A yes runs the call and the
+            // press is answered with what it did; a no is the press's refusal, in their words.
+            PressOutcome::Asked(call) => PressRan::Waits {
+                on: Awaits::Call(call),
+                run: None,
+                action: None,
+            },
             PressOutcome::Failed(why) => PressRan::Failed(Refused::new("action_failed", why)),
         };
         self.announce_press(invocation, &address, argument);
@@ -5014,6 +5019,13 @@ impl Hosted {
             signed: None,
         };
         let message = tilo_actions::remote::RemoteActionMessage::Invoke(request);
+        tracing::debug!(
+            app = self.spec.app,
+            press = ?self.presses.borrow().serial(invocation),
+            %address.resource,
+            %address.action,
+            "announcing the person's press"
+        );
         if let Err(error) = self
             .connection
             .manager()
