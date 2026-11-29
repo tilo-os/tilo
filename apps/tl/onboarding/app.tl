@@ -1193,9 +1193,15 @@ view footer(s: session.Setup) {
             }
         }
     } else if s.step == "ready" {
-        // Entering the desktop is the hand-off and the only way out of setup.
+        // Entering the desktop is the hand-off and the only way out of setup; it holds the
+        // keyboard's focus as every step's one action does, so Return takes it.
         actions {
-            ui.Button("Continue to desktop", icon: .arrow_right, role: .primary) {
+            ui.Button(
+                "Continue to desktop",
+                icon: .arrow_right,
+                role: .primary,
+                default_focus: true,
+            ) {
                 on press: session.finish(s)
             }
         }
