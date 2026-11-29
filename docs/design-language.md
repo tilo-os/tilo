@@ -8,8 +8,9 @@ Where the two disagree, this document wins and the HIG is corrected.
 
 Tilo is shared live state: people, agents and devices working in one
 workspace. The interface is a quiet material with a cool temperature, and
-**colour has a role or it is not there**: the person's accent marks what
-they act on, green marks what is on, presence hues mark other people, muted
+**colour has a role or it is not there**: the inverted fill marks what you
+act on and what is on, a selection is a lift, your colour marks where you are
+(focus, caret and drop indicator), presence hues mark other people, muted
 status tones mark status, and the user's own content (photos, album art,
 calendars) carries its own. Nothing else gets colour.
 
@@ -37,8 +38,9 @@ no appearance to get wrong.
 
 | Role | Colour | Used for | Never used for |
 |---|---|---|---|
-| On state | green `intent.on_state` (OKLCH 0.62/0.15/150 dark, 0.58/0.15/150 light), white knob or mark | a switch's track, a checked checkbox, an active Quick Settings tile, a "connected" dot | sliders, selection, a chosen radio, buttons |
-| Accent | one hue, by default **the person's own colour** (`Emphasis::You`), settable in Appearance (`Emphasis::Tinted`) | a primary button's fill (`intent.accent`, white label), the caret, the text selection, the keyboard focus ring, links (`intent.accent_ink`), the selected row's lift tint, a chosen radio's fill, a value's fill (`intent.value_fill`: a slider's filled track, a progress bar, a gauge) | hover, resize grips, window edges, icons at rest, borders |
+| Inverted | `intent.inverted`, its steps `intent.inverted_hover` and `intent.inverted_pressed`, labelled `intent.on_inverted`: the interface's ink turned over at the stock emphasis, the tint's hue under a tinted one | a primary action, a switch that is on, a checked box, a slider's filled track, a progress fill | hovers, a selected row or tab, a chosen radio, links, icons at rest, borders |
+| Selection | `intent.selection` / `intent.selection_hover`, or `Colors::lift_on(ground, t)` | a selected row, tab, segment or item; a menu's armed row at the overlay step | actions, on states, status |
+| Your colour | `intent.you` (= `border_focus`), and `intent.selection_tint` for a text selection | the keyboard focus ring a key gave (never a press's), the caret, selection handles, a drop or insertion indicator | actions and on states; another member's marks are presence |
 | Presence | the twelve presence hues | other people: avatars, cursors, their selection, what they are doing | anything that is not a person |
 | Status | muted danger, warning, success, info (C ≤ 0.13) | status text, badges, a destructive button's label | decoration |
 | Neutral | everything else | surfaces, ink, icons, hairlines | — |
@@ -49,20 +51,23 @@ no appearance to get wrong.
 - **Window edge resize:** the resize cursor first; resting on an edge for
   a moment lights the window's outline along that whole edge in secondary
   ink, primary ink while dragging, with the window's size in a chip beside
-  it that fades once let go. Nothing marks an edge at rest; never the accent.
-- **Slider and progress:** the value is the accent as a mark
-  (`intent.value_fill`) on a lift of the ground, never the text colour. A
-  value is not an on state.
-- **Buttons:** primary is the accent fill with a white label; secondary the
+  it that fades once let go. Nothing marks an edge at rest.
+- **Slider and progress:** the value is the inverted fill (`intent.inverted`)
+  on a lift of the ground, never the text colour. A filled track and an on
+  switch are one family: both say what the control holds.
+- **Buttons:** primary is `intent.inverted` with `intent.on_inverted` as its
+  label, its hover and pressed steps taken toward the ground; secondary the
   raised level; quiet (`ButtonRole::Plain`) has no fill and lifts on hover;
   destructive wears a wash of the danger hue with a danger label,
   filled solid only inside the confirmation step, where Return is still the safe answer.
 - **Lifts:** hover and press are neutral lifts of the ground they stand on;
-  only a *selected* row, tab or segment carries the accent's faint tint
-  (`Colors::selected_on`). A menu's armed row is the neutral lift.
-- **Monochrome:** `Emphasis::Inverted` keeps the old colourless look for
-  those who want it: primary ink as the primary fill, colourless selection.
-  High contrast uses it.
+  a *selected* row, tab or segment carries `intent.selection`. A menu's armed
+  row is the neutral lift.
+- **Emphasis:** the stock emphasis (`Emphasis::Inverted`) is the colourless
+  look: the inverted fill is the interface's ink turned over and a selection
+  is a grey lift. `Emphasis::Tinted { hue }` gives the inverted fill and the
+  selection lift that hue; `Emphasis::You` gives them the person's own
+  colour. High contrast uses the stock emphasis.
 
 ### Surfaces: five levels with real separation
 
@@ -92,7 +97,7 @@ surface inside a raised one; `ui::widget::Surface` refuses to.
 **Looks.** Five, each designed for light and dark, so the person picks a
 look once and the mode only turns it over:
 
-| Look | Temperature (dark / light) | Its own accent | Character |
+| Look | Temperature (dark / light) | Its own tint | Character |
 |---|---|---|---|
 | Tilo | slate 255 / 0.016; light takes the workspace's hue at 0.008 | the person's colour | the default: cool, calm, yours |
 | Paper | warm 70 / 0.014, 80 / 0.011 on a cream page | orange (55), a pencil mark | reading and writing |
@@ -100,10 +105,10 @@ look once and the mode only turns it over:
 | Dusk | violet 285 / 0.030, 295 / 0.018 | magenta (325) | evening, the most colour |
 | Mono | none | inverted: ink is the fill | colourless, for those who want none |
 
-A person can give any look another accent; the swatches show each hue as it
+A person can give any look another tint; the swatches show each hue as it
 will look on the chosen look, the look's own first and no colour twice.
 
-**Accent fills.** Every hue gets its own fill lightness rather than one for
+**Tinted fills.** Under a tinted emphasis every hue gets its own fill lightness rather than one for
 all. Blue, violet, pink and red fill at the lightest step where a white
 label still meets body-text contrast; yellow, lime, green and cyan (hues
 40°–222°) fill light, near L 0.80 dark / 0.76 light, with a dark label, so
@@ -114,7 +119,8 @@ more chroma) from its wallpaper, so switching workspaces feels like entering
 a different workspace. A grey wallpaper keeps the stock temperature.
 
 **Your colour.** The local person's presence colour is what members
-see their cursor in; by default it is also their accent. Until they choose
+see their cursor in; by default it also tints the inverted fill and the
+selection lift (`Emphasis::You`). Until they choose
 one, it derives from their stable identity, so every machine shows the same.
 Each member's and agent's colour marks their presence, cursor,
 selection and attribution. Unread counts and mentions are filled in the
@@ -305,9 +311,10 @@ distribution, user, workspace and accessibility layers. A theme can set:
 
 - **Palette:** neutral hue and chroma, the surface lightness ladder, ink
   tiers, and status colours.
-- **Emphasis:** which hue the accent takes. The default is the person's own
-  colour; a theme may choose one hue (*tinted*) or none (*inverted*, the
-  monochrome look). The on state is green whatever the emphasis.
+- **Emphasis:** which hue the inverted fill and the selection lift take.
+  The stock emphasis gives them none, so the fill is ink turned over; a theme
+  may choose one hue (*tinted*), and `Emphasis::You` uses the person's own
+  colour.
 - **Presence:** lightness and chroma of the presence palette (hues stay evenly
   spaced so members remain equal).
 - **Shape:** the window radius; every other radius derives concentrically.
@@ -317,8 +324,9 @@ distribution, user, workspace and accessibility layers. A theme can set:
 - **Material:** the finish of each surface role (opaque, glass, block,
   pixelated, or the theme's own surface shader) and its parameters, such as
   blur strength and tint opacity of floating chrome.
-- **Response:** how far hover and press lift a control, how much accent the
-  lift carries, how far a press scales it and how bright its edge lights.
+- **Response:** how far hover and press lift a control, how much of the
+  tint the selection lift carries, how far a press scales it and how bright
+  its edge lights.
   The lift itself stays: a theme moves the levers, never removes them.
 
 A theme cannot set colours of individual widgets, remove the lift or focus
@@ -360,12 +368,12 @@ content, never geometry or colour (`ui::widget::primitives`).
 | `TextLineFace`, `TextBlockFace` | one line of words, or wrapped running text, in a role: the shared way to paint text on a surface a host owns |
 | `paint_control_row` | a Control's fill, edge and focus ring: the list language Quick Settings and the notification centre share |
 | `Chip` | people, tags and filters only |
-| `Toggle`, `Checkbox` | the on-state green, keyboard-only focus ring |
-| `Checkbox::radio`, `RadioGroup` | the accent for the chosen radio (a selection, not an on state), keyboard-only focus ring |
+| `Toggle`, `Checkbox` | the inverted fill while on, keyboard-only focus ring |
+| `Checkbox::radio`, `RadioGroup` | the selection lift for the chosen radio (a choice among others, not an on state), keyboard-only focus ring |
 | `InState` | a control drawn still in one state of interaction (hovered, pressed, focused) for a style guide or a review; inert, hidden from assistive technology |
 | `ToggleGroup` (segmented) | raised track, item-radius thumb |
 | `Slider` | the value fill on a lifted track |
-| `ListRow` | leading icon 16 / face 16 / avatar 24 / avatar 40, a text stack, a trailing value, control or chevron; hover lifts, selection is the accent-tinted lift |
+| `ListRow` | leading icon 16 / face 16 / avatar 24 / avatar 40, a text stack, a trailing value, control or chevron; hover lifts, selection is `intent.selection` |
 | `DisclosureRow` | a row whose chevron turns and whose body opens in place on `motion::Disclose`; one open at a time in a `DisclosureGroup` |
 | `Section` | an optional heading and rows, separated from the next by space, never boxed |
 | `EmptyState`, `Banner`, toast | on the tokens |
