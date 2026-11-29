@@ -30,14 +30,15 @@
 //! count is the one its own opening made: a copy opened earlier, whose whole write is still
 //! on its way, never replaces what a later opening reads and writes.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Write as _;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use tilo_lock::MutexRecover as _;
 
 use serde::{Deserialize, Serialize};
+
+use super::change_log::{self, Appended, ChangeLog, LET_GO};
 use tilo_peer_state::StatePeer;
 
 /// Parts at least this large get a file of their own.
@@ -99,10 +100,7 @@ fn address(part: &Arc<[u8]>) -> usize {
 pub(super) struct PartFiles {
     dir: PathBuf,
     on_disk: Arc<Mutex<OnDisk>>,
-    log: Arc<Mutex<Log>>,
-    /// Held while the log is flushed: a writer that waited here finds its change flushed by the
-    /// one before it, and one flush keeps them all.
-    syncing: Arc<Mutex<()>>,
+    log: ChangeLog,
     /// Held while the workspace file is written, with the order of the newest written: an older
     /// one, written late, would name parts its successor no longer holds.
     writing: Arc<Mutex<u64>>,
@@ -114,35 +112,6 @@ pub(super) struct PartFiles {
 struct OnDisk {
     /// Every part file in the directory.
     parts: BTreeSet<[u8; 32]>,
-}
-
-/// The workspace's change log, as this process appends to it.
-struct Log {
-    /// The directory of its segments: `<n>` each, and `<n>.done` beside the last segment a
-    /// written workspace file holds, naming that file's hash.
-    dir: PathBuf,
-    /// The segment changes are appended to now.
-    segment: u64,
-    /// Its file, once a change was appended to it, and how long it is.
-    file: Option<(std::fs::File, u64)>,
-    /// Segments changes were appended to that are not flushed yet.
-    unflushed: Vec<std::fs::File>,
-    /// A segment file was made since the directory was flushed.
-    unflushed_dir: bool,
-    /// The segments on disk.
-    segments: BTreeSet<u64>,
-    /// The large parts the changes of each segment name: kept while their segment is.
-    pinned: BTreeMap<u64, BTreeSet<[u8; 32]>>,
-    /// Changes appended, and of them flushed, in this process.
-    appended: u64,
-    flushed: u64,
-    /// Bytes appended since the workspace file was last written whole, and its size then.
-    logged: u64,
-    whole: u64,
-    /// A whole write of the workspace file is on its way.
-    writing_whole: bool,
-    /// The workspace was let go here ([`PartFiles::close`]): nothing is logged or written after.
-    closed: bool,
 }
 
 /// A large part by its digest, with its content where it is at hand.
@@ -159,10 +128,6 @@ pub(super) struct FileWrite {
     stored: Vec<Stored>,
     pub(super) holds: u64,
 }
-
-/// A change appended to the log, to be flushed before its write is answered.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Appended(u64);
 
 /// What logging a workspace's change under its lock leaves to do without it: flush the change,
 /// and write the file whole when that is due.
@@ -181,65 +146,17 @@ impl Kept {
             change,
             whole,
         } = self;
-        files.sync(change)?;
+        files.log.sync(change)?;
         if let Some(whole) = whole {
             std::thread::spawn(move || {
                 if let Err(error) = files.write(&whole) {
                     tracing::warn!(%error, "a workspace file was not written whole; its change log keeps its changes");
                 }
-                files.log().writing_whole = false;
+                files.log.lock().writing_whole = false;
             });
         }
         Ok(())
     }
-}
-
-/// Why a write of a workspace this device let go is refused.
-const LET_GO: &str = "the workspace was let go on this device";
-
-/// The frame of `change` as the log keeps it: its length (four bytes, little-endian), the first
-/// eight bytes of its BLAKE3 hash, then its postcard bytes.
-fn frame(change: &[Step]) -> Result<Vec<u8>, String> {
-    let body = postcard::to_stdvec(change).map_err(|error| error.to_string())?;
-    let len = u32::try_from(body.len()).map_err(|error| error.to_string())?;
-    let mut framed = Vec::with_capacity(body.len().saturating_add(12));
-    framed.extend_from_slice(&len.to_le_bytes());
-    framed.extend_from_slice(&check(&body));
-    framed.extend_from_slice(&body);
-    Ok(framed)
-}
-
-/// The first eight bytes of the BLAKE3 hash of `body`: what tells a change appended whole from
-/// one cut short.
-fn check(body: &[u8]) -> [u8; 8] {
-    let hash = *blake3::hash(body).as_bytes();
-    hash.first_chunk::<8>().copied().unwrap_or_default()
-}
-
-/// The changes `bytes`, a segment, holds, up to the first that is not whole: a change appended
-/// as the process ended was never answered, and a segment is never appended to after one.
-fn changes(mut bytes: &[u8]) -> Vec<Vec<Step>> {
-    let mut changes = Vec::new();
-    while let Some((len, rest)) = bytes.split_first_chunk::<4>() {
-        let Ok(len) = usize::try_from(u32::from_le_bytes(*len)) else {
-            break;
-        };
-        let Some((hash, rest)) = rest.split_first_chunk::<8>() else {
-            break;
-        };
-        let Some((body, rest)) = rest.split_at_checked(len) else {
-            break;
-        };
-        if check(body) != *hash {
-            break;
-        }
-        let Ok(change) = postcard::from_bytes(body) else {
-            break;
-        };
-        changes.push(change);
-        bytes = rest;
-    }
-    changes
 }
 
 /// `list` as `change` leaves it. A change whose runs keep the list's order, as every change
@@ -343,41 +260,6 @@ fn opening(path: &Path) -> Result<(PathBuf, u64), String> {
     Ok((path.to_owned(), count))
 }
 
-/// The segments of a change log, and the hash each marked one names.
-type Segments = (BTreeSet<u64>, BTreeMap<u64, Vec<u8>>);
-
-/// The segments in the log directory `dir`, and the hash each marked one names.
-fn segments(dir: &Path) -> Result<Segments, String> {
-    let (mut found, mut marked) = (BTreeSet::new(), BTreeMap::new());
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((found, marked)),
-        Err(error) => return Err(format!("{}: {error}", dir.display())),
-    };
-    for entry in entries {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        let (number, mark) = match name.strip_suffix(".done") {
-            Some(number) => (number, true),
-            None => (name, false),
-        };
-        let Some(segment) = tilo_failure::ignored!(
-            "a name that is no segment's is an interrupted write's temporary file",
-            number.parse::<u64>().ok()
-        ) else {
-            continue;
-        };
-        if mark {
-            let hash = std::fs::read(entry.path()).map_err(|error| error.to_string())?;
-            marked.insert(segment, hash);
-        } else {
-            found.insert(segment);
-        }
-    }
-    Ok((found, marked))
-}
-
 impl PeerParts {
     /// The parts directory and change log of the workspace file at `workspace_path`, as found.
     pub(super) fn open(workspace_path: &Path) -> Result<Self, String> {
@@ -411,9 +293,8 @@ impl PeerParts {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.to_string()),
         }
-        let log = workspace_path.with_extension("changes");
-        let (found, _) = segments(&log)?;
-        let mut parts = Self::over(dir, on_disk, log, found);
+        let log = ChangeLog::open(workspace_path.with_extension("changes"))?;
+        let mut parts = Self::over(dir, on_disk, log);
         parts.files.opened = Some(opening(&workspace_path.with_extension("opened"))?);
         Ok(parts)
     }
@@ -426,32 +307,16 @@ impl PeerParts {
         Self::over(
             workspace_path.with_extension("parts"),
             BTreeSet::new(),
-            workspace_path.with_extension("changes"),
-            BTreeSet::new(),
+            ChangeLog::reading(workspace_path.with_extension("changes")),
         )
     }
 
-    fn over(dir: PathBuf, parts: BTreeSet<[u8; 32]>, log: PathBuf, found: BTreeSet<u64>) -> Self {
+    fn over(dir: PathBuf, parts: BTreeSet<[u8; 32]>, log: ChangeLog) -> Self {
         Self {
             files: PartFiles {
                 dir,
                 on_disk: Arc::new(Mutex::new(OnDisk { parts })),
-                log: Arc::new(Mutex::new(Log {
-                    dir: log,
-                    segment: found.last().map_or(0, |last| last.saturating_add(1)),
-                    file: None,
-                    unflushed: Vec::new(),
-                    unflushed_dir: false,
-                    segments: found,
-                    pinned: BTreeMap::new(),
-                    appended: 0,
-                    flushed: 0,
-                    logged: 0,
-                    whole: 0,
-                    writing_whole: false,
-                    closed: false,
-                })),
-                syncing: Arc::new(Mutex::new(())),
+                log,
                 writing: Arc::new(Mutex::new(0)),
                 opened: None,
             },
@@ -469,8 +334,8 @@ impl PeerParts {
         file: &blake3::Hash,
         parts: &mut Vec<PeerPart>,
     ) -> Result<bool, String> {
-        let dir = self.files.log().dir.clone();
-        let (found, marked) = segments(&dir)?;
+        let dir = self.files.log.dir();
+        let (_, marked) = change_log::segments(&dir)?;
         let hash = file;
         let held = marked
             .iter()
@@ -478,17 +343,18 @@ impl PeerParts {
             .find(|(_, marked)| marked.as_slice() == hash.as_bytes())
             .map(|(segment, _)| *segment);
         let mut any = false;
-        for segment in found
-            .into_iter()
-            .filter(|segment| held.is_none_or(|held| *segment > held))
-        {
-            let bytes = std::fs::read(dir.join(segment.to_string()))
-                .map_err(|error| format!("{}: {error}", dir.display()))?;
-            for change in changes(&bytes) {
-                apply(parts, change)
-                    .map_err(|error| format!("{}: segment {segment}: {error}", dir.display()))?;
-                any = true;
+        for record in self.files.log.records()? {
+            if record.kind != change_log::Kind::Peer
+                || held.is_some_and(|held| record.at.segment <= held)
+            {
+                continue;
             }
+            let segment = record.at.segment;
+            let change: Vec<Step> = postcard::from_bytes(&record.body)
+                .map_err(|error| format!("{}: segment {segment}: {error}", dir.display()))?;
+            apply(parts, change)
+                .map_err(|error| format!("{}: segment {segment}: {error}", dir.display()))?;
+            any = true;
         }
         Ok(any)
     }
@@ -593,13 +459,17 @@ impl PeerParts {
             }
         }
         self.based = false;
-        let framed = frame(&change)?;
+        let body = postcard::to_stdvec(&change).map_err(|error| error.to_string())?;
+        let framed = change_log::frame(change_log::Kind::Peer, &body)?;
         // Its parts are written and kept from removal before the change that names them is
         // appended, and both before a whole write's removal reads what is named.
         let appended = {
             let mut held = self.files.held();
             self.files.write_parts(&mut held, &added)?;
-            self.files.append(&framed)?
+            let (appended, _) = self.files.log.append(&framed)?;
+            let mut log = self.files.log.lock();
+            log.logged = log.logged.saturating_add(framed.len() as u64);
+            appended
         };
         apply(list, change)?;
         // The large parts the state holds: those it held but the ones it let go, and its own.
@@ -621,7 +491,7 @@ impl PeerParts {
     /// Whether the workspace file is due to be written whole: its log holds as much as it does.
     /// Answered once until that write is done, or [`Self::whole_dropped`].
     pub(super) fn whole_due(&self) -> bool {
-        let mut log = self.files.log();
+        let mut log = self.files.log.lock();
         let due = !log.writing_whole && log.logged >= log.whole.max(LOGGED_BEFORE_WHOLE);
         if due {
             log.writing_whole = true;
@@ -637,7 +507,7 @@ impl PeerParts {
 
     /// A whole write [`Self::whole_due`] answered for is not made: the next is due at once.
     pub(super) fn whole_dropped(&self) {
-        self.files.log().writing_whole = false;
+        self.files.log.lock().writing_whole = false;
     }
 
     /// `peer`'s durable state as parts for the workspace file, every large part
@@ -735,8 +605,13 @@ impl PartFiles {
         self.on_disk.lock_recover()
     }
 
-    fn log(&self) -> std::sync::MutexGuard<'_, Log> {
-        self.log.lock_recover()
+    fn log(&self) -> std::sync::MutexGuard<'_, change_log::Log> {
+        self.log.lock()
+    }
+
+    /// The workspace's change log, which the store's documents are kept in too.
+    pub(super) fn change_log(&self) -> ChangeLog {
+        self.log.clone()
     }
 
     fn path(&self, digest: &[u8; 32]) -> PathBuf {
@@ -769,110 +644,19 @@ impl PartFiles {
         Ok(())
     }
 
-    /// Append `framed`, a change, to the log's segment: on disk once [`Self::sync`] answers for
-    /// it. A segment an append failed in takes no more: the next change starts the next.
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the log is held from the segment's opening to its count: an append is one step"
-    )]
-    fn append(&self, framed: &[u8]) -> Result<Appended, String> {
-        let mut log = self.log();
-        let log = &mut *log;
-        if log.closed {
-            return Err(LET_GO.into());
-        }
-        if log.file.is_none() {
-            let path = log.dir.join(log.segment.to_string());
-            let file = std::fs::create_dir_all(&log.dir)
-                .and_then(|()| {
-                    std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                })
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            let len = file.metadata().map_err(|error| error.to_string())?.len();
-            log.file = Some((file, len));
-            log.segments.insert(log.segment);
-            log.unflushed_dir = true;
-        }
-        let Some((file, len)) = log.file.as_mut() else {
-            return Err("the workspace's change log has no segment open".into());
-        };
-        if let Err(error) = file.write_all(framed) {
-            // What was appended of this change is cut, so a start reads every change before it;
-            // the segment takes nothing more either way, as a change after one cut short would
-            // never be read.
-            let _ = file.set_len(*len);
-            if let Some((file, _)) = log.file.take() {
-                log.unflushed.push(file);
-            }
-            log.segment = log.segment.saturating_add(1);
-            return Err(format!("the workspace's change was not logged: {error}"));
-        }
-        *len = len.saturating_add(framed.len() as u64);
-        log.logged = log.logged.saturating_add(framed.len() as u64);
-        log.appended = log.appended.saturating_add(1);
-        Ok(Appended(log.appended))
-    }
-
-    /// Make `change` durable: every change appended before it is flushed with it, so writers
-    /// that append while another flushes are kept by the next flush, one for them all.
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the count of what is flushed moves under the log's hold"
-    )]
-    pub(super) fn sync(&self, change: Appended) -> Result<(), String> {
-        let _one = self.syncing.lock_recover();
-        let (files, upto, dir) = {
-            let mut log = self.log();
-            if log.flushed >= change.0 {
-                return Ok(());
-            }
-            let mut files = std::mem::take(&mut log.unflushed);
-            if let Some((file, _)) = &log.file {
-                files.push(file.try_clone().map_err(|error| error.to_string())?);
-            }
-            let dir = std::mem::take(&mut log.unflushed_dir).then(|| log.dir.clone());
-            (files, log.appended, dir)
-        };
-        let flushed = files
-            .iter()
-            .try_for_each(std::fs::File::sync_data)
-            .and_then(|()| match &dir {
-                Some(dir) => std::fs::File::open(dir).and_then(|dir| dir.sync_all()),
-                None => Ok(()),
-            });
-        let mut log = self.log();
-        if let Err(error) = flushed {
-            log.unflushed_dir |= dir.is_some();
-            return Err(format!("the workspace's change was not flushed: {error}"));
-        }
-        log.flushed = log.flushed.max(upto);
-        Ok(())
-    }
-
     /// Flush every change appended, wait for a whole write on its way, and take nothing after:
     /// a copy that holds the workspace here again opens every write answered, and no later
     /// write of this one lands in its files.
     pub(super) fn close(&self) -> Result<(), String> {
         let _written = self.writing.lock_recover();
-        let appended = self.log().appended;
-        self.sync(Appended(appended))?;
-        self.log().closed = true;
-        Ok(())
+        self.log.close()
     }
 
     /// The last segment of the log a workspace file named now holds: changes logged from now on
     /// go to the next.
     fn next_segment(&self) -> u64 {
-        let mut log = self.log();
-        let holds = log.segment;
-        if let Some((file, _)) = log.file.take() {
-            log.unflushed.push(file);
-        }
-        log.segment = log.segment.saturating_add(1);
-        log.logged = 0;
+        let holds = self.log.next_segment();
+        self.log().logged = 0;
         holds
     }
 

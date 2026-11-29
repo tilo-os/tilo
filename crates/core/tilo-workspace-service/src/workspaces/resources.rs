@@ -26,6 +26,7 @@ use automerge::{Automerge, Change as AmChange, ChangeHash, ROOT, ReadDoc as _};
 use collab_types::is_store_document;
 use tilo_resource_store::{Admit, Received, Refusal, Schema, Store};
 
+use super::change_log::{self, ChangeLog, Position};
 #[cfg(any(feature = "apps", feature = "agents"))]
 use super::wanted_keys::write_with_keys;
 use super::wanted_keys::{Unkept, WantedKeys};
@@ -174,6 +175,12 @@ pub(super) struct Resources {
     /// workspace waits on the key service or a link.
     store: std::sync::Arc<std::sync::Mutex<Store>>,
     root: PathBuf,
+    /// The workspace's change log: what a document took is appended to it before the write
+    /// that made it is answered.
+    log: ChangeLog,
+    /// Where the log's newest record of each document ends: its snapshot names it, and a start
+    /// takes in only the records past it.
+    logged_at: BTreeMap<String, Position>,
     /// Each document in memory, by when it was last written.
     used: BTreeMap<String, Instant>,
     /// The documents whose kept snapshot is older than they are.
@@ -309,9 +316,35 @@ struct Opened {
 }
 
 impl Resources {
-    /// The store of the workspace whose directory is `workspace_dir`, started from what it kept
-    /// there.
+    /// The store of the workspace whose record is `file`, started from what it kept beside it,
+    /// with a change log of its own.
+    #[cfg(test)]
     pub(super) fn open(file: &Path, id: tilo_server_protocol::WorkspaceId) -> Self {
+        let log = ChangeLog::open(file.with_extension("changes")).unwrap();
+        Self::open_on(file, id, log).unwrap()
+    }
+
+    /// The store of the workspace whose record is `file`, for a reader that writes nothing.
+    ///
+    /// # Errors
+    /// As [`Self::open_on`].
+    pub(super) fn reading(
+        file: &Path,
+        id: tilo_server_protocol::WorkspaceId,
+    ) -> Result<Self, String> {
+        Self::open_on(file, id, ChangeLog::reading(file.with_extension("changes")))
+    }
+
+    /// The store of the workspace whose record is `file`, started from what it kept beside it:
+    /// each document's snapshot, then what `log`, the workspace's change log, kept of it after.
+    ///
+    /// # Errors
+    /// The log does not read, or a document does not read with the changes it kept of it.
+    pub(super) fn open_on(
+        file: &Path,
+        id: tilo_server_protocol::WorkspaceId,
+        log: ChangeLog,
+    ) -> Result<Self, String> {
         let root = file
             .parent()
             .unwrap_or(file)
@@ -325,6 +358,7 @@ impl Resources {
         );
         let mut used = BTreeMap::new();
         let mut unsnapshotted = BTreeSet::new();
+        let mut logged_at = BTreeMap::new();
         // What the store kept of each document is read side by side, and each document is
         // indexed from its snapshot: a workspace keeps a chain of parts, each with the
         // documents of its resources, and one read after another made a start wait for all
@@ -333,8 +367,13 @@ impl Resources {
         kept_docs(&docs, "", &mut files);
         let kept = read_snapshots(&root, &files);
         for ((doc, path), snapshot) in files.into_iter().zip(kept) {
-            let restored =
-                snapshot.is_some_and(|(heads, snapshot)| store.restore(&doc, &snapshot, &heads));
+            let restored = snapshot.is_some_and(|(heads, snapshot, at)| {
+                let restored = store.restore(&doc, &snapshot, &heads);
+                if restored {
+                    logged_at.insert(doc.clone(), at);
+                }
+                restored
+            });
             if restored {
                 continue;
             }
@@ -353,9 +392,54 @@ impl Resources {
                 }
             }
         }
-        Self {
+        // What the log kept of each document past its snapshot, taken in with the document it
+        // follows: a write is answered once it is in the log, before its document's file or
+        // snapshot holds it.
+        let mut tails: BTreeMap<String, (Position, Vec<u8>)> = BTreeMap::new();
+        for record in log.records()? {
+            if record.kind != change_log::Kind::Documents {
+                continue;
+            }
+            let (doc, bytes): (String, Vec<u8>) =
+                postcard::from_bytes(&record.body).map_err(|error| {
+                    format!(
+                        "{}: a store record of segment {} does not read: {error}",
+                        log.dir().display(),
+                        record.at.segment
+                    )
+                })?;
+            if logged_at.get(&doc).is_some_and(|at| *at >= record.at) {
+                continue;
+            }
+            let tail = tails.entry(doc).or_default();
+            tail.0 = record.at;
+            tail.1.extend_from_slice(&bytes);
+        }
+        for (doc, (at, tail)) in tails {
+            // The changes follow the document as its file holds it; one the file never held is
+            // in the log whole.
+            let path = docs.join(file_name(&doc));
+            let mut bytes = match fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(error) => return Err(format!("{}: {error}", path.display())),
+            };
+            bytes.extend_from_slice(&tail);
+            store.load(&doc, &bytes).map_err(|error| {
+                format!(
+                    "{doc}: the document does not read with the changes the log kept of it: \
+                     {error}"
+                )
+            })?;
+            used.insert(doc.clone(), tilo_clock::now());
+            unsnapshotted.insert(doc.clone());
+            logged_at.insert(doc, at);
+        }
+        Ok(Self {
             store: std::sync::Arc::new(std::sync::Mutex::new(store)),
             root,
+            log,
+            logged_at,
             used,
             unsnapshotted,
             declared: BTreeMap::new(),
@@ -370,7 +454,12 @@ impl Resources {
             actions: BTreeMap::new(),
             batch: None,
             apps_moved: false,
-        }
+        })
+    }
+
+    /// The workspace's change log, which a write is flushed to before it is answered.
+    pub(super) fn change_log(&self) -> ChangeLog {
+        self.log.clone()
     }
 
     /// Keep the writes until [`Self::batch_kept`] as one batch: each is in its document's file
@@ -586,6 +675,11 @@ impl Resources {
             drop(store);
             bytes
         };
+        let body = postcard::to_stdvec(&(doc, &bytes)).map_err(|error| error.to_string())?;
+        let (_, at) = self
+            .log
+            .append(&change_log::frame(change_log::Kind::Documents, &body)?)?;
+        self.logged_at.insert(doc.to_owned(), at);
         // The snapshot goes before the change it no longer holds: a write killed between
         // them leaves the document whole for the next start to read.
         match fs::remove_file(&snapshot) {
@@ -763,7 +857,8 @@ impl Resources {
             return Ok(());
         };
         let heads: Vec<[u8; 32]> = self.heads(doc).iter().map(|head| head.0).collect();
-        let kept = postcard::to_stdvec(&(heads, snapshot))
+        let at = self.logged_at.get(doc).copied().unwrap_or_default();
+        let kept = postcard::to_stdvec(&(heads, snapshot, at))
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         write_whole(&index.join(file_name(doc)), &kept)?;
         self.unsnapshotted.remove(doc);
@@ -771,13 +866,17 @@ impl Resources {
     }
 }
 
-/// A document's snapshot: the heads it was taken at, and the index's bytes of it.
-type Snapshot = (Vec<ChangeHash>, Vec<u8>);
+/// A document's snapshot: the heads it was taken at, the index's bytes of it, and where the
+/// change log's newest record it holds ends.
+type Snapshot = (Vec<ChangeHash>, Vec<u8>, Position);
 
 fn read_snapshot(root: &Path, doc: &str) -> Option<Snapshot> {
     let bytes = fs::read(root.join(INDEX).join(file_name(doc))).ok()?;
-    let (heads, snapshot): (Vec<[u8; 32]>, Vec<u8>) = postcard::from_bytes(&bytes).ok()?;
-    Some((heads.into_iter().map(ChangeHash).collect(), snapshot))
+    let (heads, snapshot, at): (Vec<[u8; 32]>, Vec<u8>, Position) = tilo_failure::ignored!(
+        "a snapshot that does not read is none: its document is read whole",
+        postcard::from_bytes(&bytes).ok()
+    )?;
+    Some((heads.into_iter().map(ChangeHash).collect(), snapshot, at))
 }
 
 /// The snapshot kept of each of `docs`, in their order, read a few at a time: a start reads a
@@ -3250,26 +3349,21 @@ impl Workspaces {
             } else {
                 Ok(None)
             };
+            let log = hosted.resources.change_log();
+            let logged = log.appended();
             let workspace = hosted.workspace().to_owned();
             let shared = std::sync::Arc::clone(tokio::sync::OwnedMutexGuard::mutex(&hosted));
             drop(hosted);
             let kept = Self::write_kept(&shared, kept).await;
+            // What the store's documents took is in the same log: flushed with the copy's change
+            // when there was one, and on its own when there was none.
+            let kept = if kept.is_ok() {
+                log.sync_apart(logged).await
+            } else {
+                kept
+            };
             let result = result.and_then(|reply| kept.map(|()| reply).map_err(Unkept::Refused));
-            // Every document the action wrote is kept now, so whoever it wakes reads the whole
-            // action: a message's files are read with the message they were sent with.
-            let documents: Vec<String> = writes
-                .chunk_by(|a, b| a.doc == b.doc)
-                .filter_map(|batch| batch.first().map(|write| write.doc.clone()))
-                .collect();
-            let together = std::sync::Arc::new(documents.clone());
-            for document in &documents {
-                workspaces.wrote_together(
-                    &workspace,
-                    &app,
-                    document,
-                    std::sync::Arc::clone(&together),
-                );
-            }
+            workspaces.wrote_action(&workspace, &app, &writes);
             let _ = complete.send(result);
         });
         match self.record_writes_runtime() {
@@ -3284,6 +3378,20 @@ impl Workspaces {
 }
 
 impl Workspaces {
+    /// Tell whoever follows the documents `writes`, one action's, sorted by document, that each
+    /// is kept now: every one of them is, so whoever it wakes reads the whole action, and a
+    /// message's files are read with the message they were sent with.
+    fn wrote_action(&self, workspace: &str, app: &str, writes: &[tilo_resource_store::Written]) {
+        let documents: Vec<String> = writes
+            .chunk_by(|a, b| a.doc == b.doc)
+            .filter_map(|batch| batch.first().map(|write| write.doc.clone()))
+            .collect();
+        let together = std::sync::Arc::new(documents.clone());
+        for document in &documents {
+            self.wrote_together(workspace, app, document, std::sync::Arc::clone(&together));
+        }
+    }
+
     /// Keep `writes`, sorted by document ([`by_document`]), one document's at a time with the
     /// frames `requests` drafted for them, and carry each once it is kept: one the store or the
     /// workspace refuses leaves no bytes on the wire, under the numbers its store's next draft

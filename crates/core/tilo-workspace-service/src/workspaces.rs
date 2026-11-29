@@ -130,6 +130,7 @@ pub use packaged_model::package_surface;
 pub mod asking;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod at_root;
+mod change_log;
 mod pages;
 mod peer_parts;
 mod reads;
@@ -526,7 +527,8 @@ pub(crate) fn kept_report(
         ));
     }
     let (members, name) = workspace_summary(&peer, &stored.workspace);
-    let resources = resources::Resources::open(path, stored.workspace_id);
+    let resources = resources::Resources::reading(path, stored.workspace_id)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     let mut store = resources.store_mut();
     crate::readers_report::declare_surfaces(&mut store, surfaces);
     Ok((
@@ -650,6 +652,9 @@ impl HostedWorkspace {
         let kept_heads = peer.workspace_heads();
         let made_at_ms = peer.governance().made_at_ms();
         let invitations = readings::Invitations::default();
+        let resources =
+            resources::Resources::open_on(&path, entry.workspace_id, parts.files().change_log())
+                .map_err(|error| format!("store: {error}"))?;
         let workspace = Self {
             admissions: admissions::Admissions::open(&path)
                 .map_err(|error| format!("admissions: {error}"))?,
@@ -657,7 +662,7 @@ impl HostedWorkspace {
                 .map_err(|error| format!("wait list: {error}"))?,
             removals: removals::Removals::open(&path)
                 .map_err(|error| format!("removals: {error}"))?,
-            resources: resources::Resources::open(&path, entry.workspace_id),
+            resources,
             record: entry,
             peer: Replica::new(peer),
             made_at_ms,

@@ -141,6 +141,52 @@ fn a_batch_keeps_each_write_and_the_snapshot_once() {
     assert_eq!(kept, WRITES + 1);
 }
 
+/// A write is kept once it is in the workspace's change log: a process killed before its
+/// document's file or snapshot was written starts with every write it took all the same, read
+/// from the log after the snapshots.
+#[test]
+fn a_write_in_the_change_log_is_there_after_a_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = tilo_server_protocol::WorkspaceId::new();
+    let file = dir.path().join("workspace.workspace");
+    let kind = "task";
+    let doc = format!("*/{kind}#0");
+    let mut resources = super::Resources::open(&file, id);
+    for index in 0..3 {
+        let before = resources.heads(&doc);
+        let resource = Resource {
+            readers: "*".into(),
+            parent: None,
+            order: None,
+            fields: BTreeMap::from([(
+                "title".to_owned(),
+                Cell::One(Value::Text(format!("Task {index}"))),
+            )]),
+        };
+        resources
+            .store()
+            .put(kind, &format!("t{index}"), resource, &Stamp::default())
+            .unwrap();
+        resources.kept(&doc, &before).unwrap();
+    }
+    std::mem::forget(resources);
+    // Killed before the document's file and snapshot were written.
+    std::fs::remove_dir_all(dir.path().join(id.to_string()).join("store")).unwrap();
+
+    let reopened = super::Resources::open(&file, id);
+    let (count, last) = {
+        let store = reopened.store();
+        (
+            store.count(kind, &[], &|_| true),
+            store
+                .get(kind, "t2", &|_| true)
+                .is_some_and(|held| held.scalar("title") == Value::Text("Task 2".into())),
+        )
+    };
+    assert_eq!(count, 3, "every write is there");
+    assert!(last, "the last write reads as it was made");
+}
+
 /// A document whose id is longer than a file system names one file is kept, and read again by
 /// the next start, as any other is.
 #[test]
