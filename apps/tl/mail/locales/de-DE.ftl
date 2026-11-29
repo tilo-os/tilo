@@ -588,10 +588,6 @@ d-i3cueozg = Senden rückgängig~present
 
 d-4hds3dwy = Antworten~present
 
-d-5wix2354 = Verfassen
-    .w-to = An { $to }
-    .w-bcc = Bcc { $bcc }
-
 d-dhradxj7 = Kontohinweis
     .w-can-t-save-what-fetched = Was { $name } geholt hat, lässt sich nicht sichern
     .w-can-t-reach = { $name } ist nicht erreichbar
@@ -642,6 +638,9 @@ d-tfom3oeo = Unterhaltungen des Kontos
     .w-show-older-messages = Ältere Nachrichten anzeigen
 
 d-gka45our = Postfächer
+    .w-empty-the-trash = Papierkorb leeren
+    .w-every-conversation-in-it-is-deleted = Jede Unterhaltung darin wird aus diesem Postfach und vom Server gelöscht.
+    .w-empty-trash = Papierkorb leeren
     .w-outbox = Postausgang
     .w-all-mail = Alle Mails
     .w-labels = Labels
@@ -742,6 +741,8 @@ d-oqpazwvc = Schreiben
     .w-https-example-org = https://example.org
     .w-add-link = Link hinzufügen
     .w-write-your-message = Schreib deine Nachricht
+    .w-to-2 = An { $to }
+    .w-bcc-2 = Bcc { $bcc }
     .w-plain-text = Nur Text
     .w-private-notes = Private Notizen
     .w-what-to-check-before-sending = Was vor dem Senden zu prüfen ist
@@ -837,11 +838,6 @@ d-jasftdqa = Ohne Konten
 
 d-dbquqaba = Postausgangsliste
     .w-nothing-is-waiting-to-be-sent = Nichts wartet darauf, gesendet zu werden
-
-d-jecmuxlv = Papierkorb-Leiste
-    .w-empty-the-trash = Papierkorb leeren
-    .w-every-conversation-in-it-is-deleted = Jede Unterhaltung darin wird aus diesem Postfach und vom Server gelöscht.
-    .w-empty-trash = Papierkorb leeren
 
 d-buu2swtx = Entwurfsliste
     .w-no-drafts = Keine Entwürfe

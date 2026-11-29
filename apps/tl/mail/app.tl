@@ -242,6 +242,8 @@ place view all_inboxes for Mail
 
 default view editor for Draft
 
+default view inspect for Message
+
 row view thread_row for Thread
 
 row view draft_row for Draft
@@ -1915,7 +1917,7 @@ fn can_answer(t: Thread) -> Bool {
 }
 
 /// The message as it will leave, shown when someone is asked to send it.
-view compose(d: Draft) {
+template view compose(d: Draft) {
     stack(gap: .related) {
         text("To {d.to}", role: .title)
         if d.bcc != "" {
@@ -2161,6 +2163,9 @@ view without_accounts(m: Mail) {
 /// each account's own places under it. A conversation shows which account it came to.
 view unified(m: Mail) {
     state query: Text = "is:inbox"
+    // What an action made of a message shows in the reading pane, as a search hit of one does:
+    // its own page, without opening its conversation.
+    on show(msg: Message): open(msg, view: inspect)
     // What the window's search narrows the place to, as the person types it: the mail in the
     // place they are reading, never a field of the app's own.
     state searched: Text = ""
@@ -2373,7 +2378,7 @@ view waiting_list(waiting: List<Draft>) {
 
 /// Emptying the trash: nothing undoes it, so its press confirms on the system's confirm before
 /// anything leaves the server.
-view trash_bar(a: Account) {
+template view trash_bar(a: Account) {
     let trashed = a.threads.matching("is:trash")
     if not trashed.is_empty() {
         stack(padding: .group) {
@@ -2515,6 +2520,9 @@ view account_threads(a: Account, shown: List<Thread>, query: Text) {
 /// where the person reads it.
 view mailboxes(a: Account) {
     state query: Text = "is:inbox"
+    // What an action made of a message shows in the reading pane, as a search hit of one does:
+    // its own page, without opening its conversation.
+    on show(msg: Message): open(msg, view: inspect)
     // What the window's search narrows the place to, as the person types it: the mail in the
     // place they are reading, never a field of the app's own.
     state searched: Text = ""
@@ -2679,7 +2687,7 @@ view thread_item(t: Thread) {
             on press: delete(t)
         }
         if let m = t.messages.last() {
-            ui.Button("Preview", icon: .eye, icon_only: true) {
+            ui.Button("Preview", icon: .eye, icon_only: true, key: "p") {
                 on press: open(m, view: inspect)
             }
         }
@@ -2841,6 +2849,7 @@ fn unfiled(d: Draft) -> Text {
 /// in the trash offers to delete it permanently, behind a confirmation, since nothing undoes it.
 view conversation(t: Thread) {
     state draft: Text
+    let m = root Mail
     // A conversation no account of this workspace sent has nothing to reply from, so its window
     // keeps no reply bar rather than an empty one.
     let answered = can_answer(t)
@@ -3460,6 +3469,11 @@ view editor(d: Draft) {
                 ui.TextInput(bind: d.notes, placeholder: "What to check before sending", lines: 3)
             }
         }
+        // While it waits for the undo window, the message as it will leave stands under what is
+        // written.
+        if can_undo(d) {
+            compose(d)
+        }
         if not d.attachments.is_empty() {
             row(gap: .tight, wrap: true) {
                 for f in d.attachments {
@@ -3621,7 +3635,7 @@ scenario "no account yet" {
 }
 
 /// Messages waiting to go, and the window's Outbox place over them.
-scenario "messages waiting to go" {
+scenario "messages waiting to go" -> Draft {
     let m = root Mail
     let a = m.accounts.insert(
         Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
@@ -3648,7 +3662,15 @@ scenario "messages waiting to go" {
             send_at: 2026-06-30T18:00,
         ),
     )
-    root Mail
+    m.drafts.insert(
+        Draft(
+            from: a.key,
+            to: "grace@hopper.example",
+            subject: "Launch plan",
+            body: "Here is where it stands.",
+            leaves_at: 2026-06-30T18:00,
+        ),
+    )
 }
 
 /// Mail the workspace read from the last account before it went: no account stands now, and
@@ -3834,7 +3856,7 @@ scenario "a mailbox on its own" -> Mailbox {
 
 /// A letter that came with a file: the conversation shows what it came with, each file a chip
 /// that saves it to Files.
-scenario "a letter with its papers" {
+scenario "a letter with its papers" -> Thread {
     let m = root Mail
     let a = m.accounts.insert(
         Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
@@ -3875,11 +3897,91 @@ scenario "a letter with its papers" {
             ],
         ),
     )
+    lease
+}
+
+/// One letter opened on its own, as a search hit or a link opens it: what it says, with what it
+/// came with.
+scenario "an opened letter" -> Message {
+    let m = root Mail
+    let a = m.accounts.insert(
+        Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
+    )
+    a.mailboxes.insert(Mailbox(key: "inbox", name: "Inbox", role: "inbox", unread: 1, total: 1))
+    let lease = a.threads.insert(
+        Thread(
+            key: "lease@lettings.example",
+            account: a.key,
+            subject: "Your lease renewal",
+            latest: 2026-06-30T10:25,
+            snippet: "The new lease is attached.",
+            senders: "Mill Lane Lettings",
+            count: 1,
+            unread: true,
+        ),
+    )
+    lease.boxes.add("inbox")
+    lease.messages.insert(
+        Message(
+            key: "lease@lettings.example",
+            account: a.key,
+            subject: "Your lease renewal",
+            from: "office@lettings.example",
+            from_name: "Mill Lane Lettings",
+            to: "sam@rivera.example",
+            received: 2026-06-30T10:25,
+            snippet: "The new lease is attached.",
+            body: "Dear Sam,\n\nThe new lease is attached. Please sign by Friday.",
+            message_id: "lease@lettings.example",
+            unread: true,
+            mailbox: "inbox",
+            attachments: [File.of_text("Lease.md", "# Tenancy agreement")],
+        ),
+    )
+}
+
+/// A mailbox whose trash holds a conversation: the place offers to empty it, and the
+/// conversation itself to be deleted for good.
+scenario "a mailbox with its trash" -> Account {
+    let m = root Mail
+    let a = m.accounts.insert(
+        Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
+    )
+    a.mailboxes.insert(Mailbox(key: "inbox", name: "Inbox", role: "inbox"))
+    a.mailboxes.insert(Mailbox(key: "trash", name: "Trash", role: "trash", total: 1))
+    let dinner = a.threads.insert(
+        Thread(
+            key: "dinner@bo.example",
+            account: a.key,
+            subject: "Dinner on Friday?",
+            latest: 2026-06-30T08:51,
+            snippet: "Shall we try the new place?",
+            senders: "Bo Chen",
+            count: 1,
+        ),
+    )
+    dinner.boxes.add("trash")
+    dinner.messages.insert(
+        Message(
+            key: "dinner@bo.example",
+            account: a.key,
+            subject: "Dinner on Friday?",
+            from: "bo@chen.example",
+            from_name: "Bo Chen",
+            to: "sam@rivera.example",
+            received: 2026-06-30T08:51,
+            snippet: "Shall we try the new place?",
+            body: "Shall we try the new place on Mill Lane? I can book for eight.",
+            message_id: "dinner@bo.example",
+            mailbox: "trash",
+        ),
+    )
+    a
 }
 
 /// A conversation the person deleted: it stands in the trash, where the place offers to empty
 /// it and the conversation can be deleted for good.
-scenario "a conversation in the trash" {
+scenario "a conversation in the trash" -> Thread {
     let m = root Mail
     let a = m.accounts.insert(
         Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
@@ -3913,4 +4015,5 @@ scenario "a conversation in the trash" {
             mailbox: "trash",
         ),
     )
+    dinner
 }
