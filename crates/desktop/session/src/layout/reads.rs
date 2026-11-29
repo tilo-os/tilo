@@ -348,15 +348,24 @@ impl Reads {
     }
 }
 
-/// Whether `write` is a write to `key`'s resource: its id on the wire is the route's.
+/// Whether `write` is a write to `key`'s resource. A write this device made is told by the
+/// resource's id; one another device made reaches here as the store document it was kept in, and
+/// is told by that: the document of the resource's content names the resource, and the document
+/// of the app's resources of a kind may hold any of them, so it reaches every one of the app's.
 fn reaches(write: &DocumentWritten, (workspace, route): &Key) -> bool {
     let DocumentWritten {
         workspace: written,
         app,
-        record: resource,
+        record,
         ..
     } = write;
-    route.app == app && &route.document == resource && &workspace.to_string() == written
+    if route.app != app || &workspace.to_string() != written {
+        return false;
+    }
+    match collab_types::store_content_resource(record) {
+        Some((_, resource)) => resource == route.document,
+        None => collab_types::placed_owner(record).is_some() || record == &route.document,
+    }
 }
 
 /// Read `key` through `reads`, on the reading thread.
@@ -457,5 +466,37 @@ mod tests {
         reads
             .recv_timeout(patience)
             .expect("a write to the layout reads it again");
+    }
+
+    /// A layout another member's device wrote reaches this device as the store document it was
+    /// kept in, not by the layout's id: it is read again all the same, and the next look shows
+    /// the window that member opened. A write to another resource of the app is not the layout's.
+    #[test]
+    fn a_layout_another_device_wrote_is_read_again_by_the_document_it_was_kept_in() {
+        let key: Key = (WorkspaceId::new(), Route::layout());
+        let told = |record: &str| DocumentWritten {
+            workspace: key.0.to_string(),
+            app: key.1.app.to_owned(),
+            record: record.to_owned(),
+        };
+        let content = format!("*/tilo.desktop/{}~0", key.1.document);
+        assert!(reaches(&told(&content), &key), "its content's document");
+        assert!(
+            reaches(&told("*/tilo.desktop#0"), &key),
+            "its kind's document"
+        );
+        assert!(reaches(&told(&key.1.document), &key), "its own id");
+        assert!(
+            !reaches(
+                &told("6420027f59089b08/desktop.person-view/view-of-ab~0"),
+                &key
+            ),
+            "a person's view is another resource"
+        );
+        let elsewhere = DocumentWritten {
+            workspace: WorkspaceId::new().to_string(),
+            ..told(&content)
+        };
+        assert!(!reaches(&elsewhere, &key), "another workspace's layout");
     }
 }
