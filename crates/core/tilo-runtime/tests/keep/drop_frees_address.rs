@@ -87,3 +87,17 @@ async fn a_dropped_server_lets_go_of_its_workspaces() {
         || workspaces.upgrade().is_none().then_some(()),
     );
 }
+
+/// A server that keeps its person's own workspace follows it (their list, their servers) while it
+/// runs: shut down, it lets go of its address as one that keeps nothing does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shut_down_server_that_keeps_its_persons_workspace_frees_its_address() {
+    let (_user, _host, _state, listen, server) = a_server().await;
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        server.workspaces().expect("the server hosts workspaces"),
+    )
+    .await
+    .expect("the server founds its person's own workspace");
+    server.shutdown().await;
+    wait_for_free(listen);
+}

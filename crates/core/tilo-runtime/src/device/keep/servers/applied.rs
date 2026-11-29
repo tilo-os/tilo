@@ -393,7 +393,9 @@ pub struct Following(Option<tokio::task::JoinHandle<()>>);
 impl Following {
     /// Wait until the document is no longer followed here.
     pub async fn wait(mut self) {
-        if let Some(task) = self.0.take() {
+        // Awaited where it is kept: a stop that ends the waiting task drops this, which then
+        // stops the following too, rather than leaving it running with the endpoint.
+        if let Some(task) = self.0.as_mut() {
             let _ = task.await;
         }
     }
