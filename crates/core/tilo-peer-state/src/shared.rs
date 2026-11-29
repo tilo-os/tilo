@@ -11,24 +11,27 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 #[derive(Default)]
-pub(crate) struct Shared<T>(Arc<T>);
+pub(crate) struct Shared<T>(Arc<T>, u64);
 
 impl<T> Shared<T> {
     pub(crate) fn new(value: T) -> Self {
-        Self(Arc::new(value))
+        Self(Arc::new(value), 0)
     }
     /// Whether `a` and `b` are copies of one value no copy changed since.
     pub(crate) fn ptr_eq(a: &Self, b: &Self) -> bool {
         Arc::ptr_eq(&a.0, &b.0)
     }
-    /// The address of the value shared: a copy of it has the same, one changed from it another.
-    pub(crate) fn address(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
+    /// Counts the changes made to the value through this copy: a copy made from it keeps the
+    /// number it was made at, so two copies of a value none of them changed count the same, and
+    /// one a change detached counts another. Never reused, so a change and a change back tell
+    /// apart where a value's address could be the allocator's again.
+    pub(crate) fn generation(&self) -> u64 {
+        self.1
     }
 }
 impl<T> Clone for Shared<T> {
     fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
+        Self(Arc::clone(&self.0), self.1)
     }
 }
 impl<T> From<T> for Shared<T> {
@@ -44,6 +47,7 @@ impl<T> Deref for Shared<T> {
 }
 impl<T: Clone> DerefMut for Shared<T> {
     fn deref_mut(&mut self) -> &mut T {
+        self.1 = self.1.wrapping_add(1);
         Arc::make_mut(&mut self.0)
     }
 }

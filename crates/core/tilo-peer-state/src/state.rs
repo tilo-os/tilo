@@ -246,10 +246,10 @@ pub enum TransportOrigin {
     UntrustedPresence([u8; 32]),
 }
 impl StatePeer {
-    /// The address of the certificate roster this copy holds: a copy of it has the same, one a
-    /// certificate was added to another.
-    pub(crate) fn certificates_address(&self) -> usize {
-        self.core.certificates.address()
+    /// What the certificate roster this copy holds counts: a copy of it has the same, one a
+    /// certificate was added to or taken from another.
+    pub(crate) fn certificates_generation(&self) -> u64 {
+        self.core.certificates.generation()
     }
 
     /// The revocations this copy holds, each as its root, device and time, in one order: two

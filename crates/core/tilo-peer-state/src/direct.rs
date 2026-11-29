@@ -1335,7 +1335,7 @@ struct Admission {
 #[cfg(not(target_arch = "wasm32"))]
 type RetireAsked = Option<(
     Option<Vec<automerge::ChangeHash>>,
-    usize,
+    u64,
     Vec<([u8; 32], [u8; 32], u64)>,
     Vec<(String, String, [u8; 32], u64, Option<[u8; 64]>)>,
 )>;
@@ -5348,7 +5348,7 @@ impl DirectSync {
         let asked: RetireAsked = {
             let replica = self.0.replica.lock();
             let heads = replica.workspace_heads();
-            let certificates = replica.certificates_address();
+            let certificates = replica.certificates_generation();
             let revocations = replica.revocations_held();
             let led = unchecked
                 .iter()
