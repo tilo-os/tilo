@@ -529,6 +529,9 @@ fn a_projects_host_runs_its_approved_checks_and_removal_refuses_the_next() {
                             tilo_server_protocol::page::window::WindowAnswer::Changed(_)
                             | tilo_server_protocol::page::window::WindowAnswer::Desktop {
                                 ..
+                            }
+                            | tilo_server_protocol::page::window::WindowAnswer::Unheard {
+                                ..
                             } => "changes",
                         })
                     ));

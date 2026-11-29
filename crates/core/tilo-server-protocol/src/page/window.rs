@@ -76,6 +76,12 @@ pub enum WindowAnswer {
         changed: Vec<PagePatch>,
         asked: Vec<DesktopAsk>,
     },
+    /// The ask was not carried out: the page numbers no element it named, so nothing was drawn
+    /// from it. The device answers it as a refusal, never as an empty change.
+    Unheard {
+        /// Why the page could not take it, in words its person reads.
+        reason: String,
+    },
 }
 
 /// One of the layout's actions a page's view asked the device to carry out on its desktop: a
@@ -147,7 +153,9 @@ impl WindowLink {
     pub fn open(&mut self, show: Option<String>) -> std::io::Result<(String, String, String)> {
         match self.ask(&WindowAsk::Open { show })? {
             WindowAnswer::Shown { title, css, body } => Ok((title, css, body)),
-            WindowAnswer::Changed(_) | WindowAnswer::Desktop { .. } => Err(std::io::Error::other(
+            WindowAnswer::Changed(_)
+            | WindowAnswer::Desktop { .. }
+            | WindowAnswer::Unheard { .. } => Err(std::io::Error::other(
                 "the page's window answered an open with changes",
             )),
         }
@@ -181,7 +189,9 @@ impl WindowLink {
     ) -> std::io::Result<(Vec<PagePatch>, Vec<DesktopAsk>)> {
         match self.ask(&WindowAsk::Desktop { layout, wells })? {
             WindowAnswer::Desktop { changed, asked } => Ok((changed, asked)),
-            WindowAnswer::Changed(_) | WindowAnswer::Shown { .. } => Err(std::io::Error::other(
+            WindowAnswer::Changed(_)
+            | WindowAnswer::Shown { .. }
+            | WindowAnswer::Unheard { .. } => Err(std::io::Error::other(
                 "the page's window answered its desktop with something else",
             )),
         }
@@ -203,7 +213,9 @@ impl WindowLink {
     pub fn appearance(&mut self, dark: bool) -> std::io::Result<(String, String, String)> {
         match self.ask(&WindowAsk::Appearance { dark })? {
             WindowAnswer::Shown { title, css, body } => Ok((title, css, body)),
-            WindowAnswer::Changed(_) | WindowAnswer::Desktop { .. } => Err(std::io::Error::other(
+            WindowAnswer::Changed(_)
+            | WindowAnswer::Desktop { .. }
+            | WindowAnswer::Unheard { .. } => Err(std::io::Error::other(
                 "the page's window answered an appearance with changes",
             )),
         }
@@ -212,6 +224,12 @@ impl WindowLink {
     fn changes(&mut self, ask: &WindowAsk) -> std::io::Result<Vec<PagePatch>> {
         match self.ask(ask)? {
             WindowAnswer::Changed(patches) => Ok(patches),
+            // The page could not take the ask at all: the device answers its person that, with
+            // the reason the window gave, rather than an empty change.
+            WindowAnswer::Unheard { reason } => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                reason,
+            )),
             WindowAnswer::Shown { .. } | WindowAnswer::Desktop { .. } => Err(
                 std::io::Error::other("the page's window answered changes with something else"),
             ),

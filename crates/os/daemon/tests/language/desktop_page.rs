@@ -1721,3 +1721,25 @@ fn a_pages_dock_focuses_a_window_and_a_stale_press_draws_the_page_again() {
         page.close();
     });
 }
+
+/// An act for an element the page never numbered is not an empty change: the window answers that
+/// it numbers no such element, and the page is refused with that sentence.
+#[test]
+fn an_act_for_an_element_a_page_does_not_number_is_refused() {
+    host::run_with(&["shell", "tasks"], |host| async move {
+        let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
+        let page = Page::of(&daemon, &workspace, &browser(&host)).await;
+        let refused = page
+            .try_act(Some((u32::MAX, PageAction::Activate)))
+            .await
+            .expect_err("the page refuses an act for an element it does not number");
+        assert!(
+            matches!(
+                &refused,
+                PageRefusal::Unavailable(reason) if reason.contains("numbers no element")
+            ),
+            "the refusal says which element it named: {refused:?}"
+        );
+        page.close();
+    });
+}

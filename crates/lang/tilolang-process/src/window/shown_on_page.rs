@@ -343,20 +343,28 @@ pub fn serve(
                 signed,
                 invoker,
             } => {
-                // The act serves the call its reader signed for it, and only the act does.
-                let call = signed
-                    .map(|call| serde_json::to_vec(&call))
-                    .transpose()
-                    .map_err(std::io::Error::other)?;
-                let serving = call.is_some();
-                if let Some(call) = call {
-                    serving_call(frame, call, invoker);
+                if page.path(id).is_none() {
+                    // An act for an element the page does not number is not an empty change: it is
+                    // not carried out at all, and the device answers it as a refusal.
+                    WindowAnswer::Unheard {
+                        reason: format!("this page numbers no element {id}"),
+                    }
+                } else {
+                    // The act serves the call its reader signed for it, and only the act does.
+                    let call = signed
+                        .map(|call| serde_json::to_vec(&call))
+                        .transpose()
+                        .map_err(std::io::Error::other)?;
+                    let serving = call.is_some();
+                    if let Some(call) = call {
+                        serving_call(frame, call, invoker);
+                    }
+                    let changed = page.act(frame, id, target.as_deref(), action);
+                    if serving {
+                        serving_call(frame, Vec::new(), None);
+                    }
+                    WindowAnswer::Changed(patches(changed))
                 }
-                let changed = page.act(frame, id, target.as_deref(), action);
-                if serving {
-                    serving_call(frame, Vec::new(), None);
-                }
-                WindowAnswer::Changed(patches(changed))
             }
             WindowAsk::Changed => WindowAnswer::Changed(patches(page.changed(frame))),
             WindowAsk::Desktop { layout, wells } => {
