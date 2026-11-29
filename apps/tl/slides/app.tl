@@ -1461,6 +1461,8 @@ view deck(d: Deck) {
     state presenter: Bool = false
     state notes_shown: Bool = false
     state blanked: Text = ""
+    // The number of the slide the speaker is typing, while they type it.
+    state typed: Text = ""
     state overview: Bool = false
     state help: Bool = false
     state properties: Bool = true
@@ -1506,6 +1508,7 @@ view deck(d: Deck) {
                         notes_shown,
                         blanked,
                         audience_screen,
+                        typed,
                     )
                 } else if overview {
                     overview_grid(d, current, overview)
@@ -2204,11 +2207,12 @@ view present_view(
     notes_shown: State<Bool>,
     blanked: State<Text>,
     audience_screen: State<Bool>,
+    typed: State<Text>,
 ) {
     stack(fill) {
         if presenter and blanked == "" {
             stack(padding: .section, fill) {
-                presenter_view(d, shown, current)
+                presenter_view(d, shown, current, typed)
             }
         } else {
             slide_on_screen(d, shown, blanked)
@@ -2221,85 +2225,187 @@ view present_view(
             }
         }
         // The speaker's controls, docked under the view in their groups: moving through the
-        // deck, the clock, what the screens show, and the way out set apart at the far end.
-        row(gap: .section, align: .center, wrap: true, padding: .section) {
-            row(gap: .tight, align: .center) {
-                ui.Button("Previous", icon: .chevron_left, key: "Left") {
+        // deck and the slide a typed number goes to, the clock, what the screens show, and the
+        // way out set apart at the far end.
+        stack(padding: .related) {
+            ui.Toolbar {
+                ui.ToolbarButton(
+                    "Previous",
+                    icon: .chevron_left,
+                    labelled: true,
+                    key: "Left",
+                    priority: 5,
+                ) {
                     on press: set(
-                        current,
-                        if let p = previous_slide(d, current) { p.id() } else { current },
-                    )
+                            current,
+                            if let p = previous_slide(d, current) { p.id() } else { current },
+                        )
+                        .then(set(typed, ""))
                 }
-                ui.Button("Next", icon: .chevron_right, key: "Right", keys: ["Space"]) {
+                ui.ToolbarButton(
+                    "Next",
+                    icon: .chevron_right,
+                    labelled: true,
+                    key: "Right",
+                    keys: ["Space"],
+                    priority: 5,
+                ) {
                     on press: set(
-                        current,
-                        if let n = next_slide(d, current) { n.id() } else { current },
-                    )
+                            current,
+                            if let n = next_slide(d, current) { n.id() } else { current },
+                        )
+                        .then(set(typed, ""))
                 }
-                ui.Button("First", icon: .skip_back, key: "Home") {
+                ui.ToolbarButton(
+                    "First",
+                    icon: .skip_back,
+                    labelled: true,
+                    key: "Home",
+                    priority: 3,
+                ) {
                     on press: set(
-                        current,
-                        if let first = d.slides.at(0) { first.id() } else { current },
-                    )
+                            current,
+                            if let first = d.slides.at(0) { first.id() } else { current },
+                        )
+                        .then(set(typed, ""))
                 }
-                ui.Button("Last", icon: .skip_forward, key: "End") {
+                ui.ToolbarButton(
+                    "Last",
+                    icon: .skip_forward,
+                    labelled: true,
+                    key: "End",
+                    priority: 3,
+                ) {
                     on press: set(
-                        current,
-                        if let last = d.slides.at(d.slides.len() - 1) {
-                            last.id()
-                        } else { current },
-                    )
+                            current,
+                            if let last = d.slides.at(d.slides.len() - 1) {
+                                last.id()
+                            } else { current },
+                        )
+                        .then(set(typed, ""))
                 }
-            }
-            row(gap: .tight, align: .center) {
-                if d.clock_paused {
-                    ui.Text(clock_text(d.clock_held), role: .subheading, numeric: true)
-                } else if let since = d.presenting_since {
-                    ui.Countdown(at: since, label: "Elapsed", size: .small)
+                // A slide's number, typed, goes to it as each digit comes, and Enter ends it: the
+                // command names the number typed so far.
+                ui.ToolbarButton(
+                    if typed == "" { "Go to slide" } else { "Go to slide {typed}" },
+                    icon: .hash,
+                    labelled: true,
+                    key: "Enter",
+                    keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+                    priority: 1,
+                ) {
+                    on press: set(current, slide_after_key(d, current, typed, "Enter"))
+                        .then(set(typed, ""))
+                    on shortcut(k: Text): set(current, slide_after_key(d, current, typed, k))
+                        .then(set(typed, typed_after_key(d, typed, k)))
                 }
-                ui.Button(
+                ui.ToolbarSeparator()
+                ui.ToolbarItem {
+                    if d.clock_paused {
+                        ui.Text(clock_text(d.clock_held), role: .subheading, numeric: true)
+                    } else if let since = d.presenting_since {
+                        ui.Countdown(at: since, label: "Elapsed", size: .small)
+                    }
+                }
+                ui.ToolbarButton(
                     if d.clock_paused { "Resume the clock" } else { "Pause the clock" },
                     icon: if d.clock_paused { .play } else { .pause },
-                    icon_only: true,
                     toggled: d.clock_paused,
                     key: "k",
+                    priority: 4,
                 ) {
                     on press: if d.clock_paused { resume_clock(d) } else { pause_clock(d) }
                 }
-                ui.Button("Reset the clock", icon: .rotate_ccw, icon_only: true, key: "0") {
+                ui.ToolbarButton("Reset the clock", icon: .rotate_ccw, key: "r", priority: 2) {
                     on press: begin_presenting(d)
                 }
-            }
-            row(gap: .tight, align: .center) {
-                ui.Button("Notes", icon: .notebook, toggled: notes_shown, key: "s") {
+                ui.ToolbarSeparator()
+                ui.ToolbarButton(
+                    "Notes",
+                    icon: .notebook,
+                    labelled: true,
+                    toggled: notes_shown,
+                    key: "s",
+                    priority: 2,
+                ) {
                     on press: set(notes_shown, not notes_shown)
                 }
-                ui.Button("Presenter", icon: .panel_right, toggled: presenter, key: "p") {
+                ui.ToolbarButton(
+                    "Presenter",
+                    icon: .panel_right,
+                    labelled: true,
+                    toggled: presenter,
+                    key: "p",
+                    priority: 2,
+                ) {
                     on press: set(presenter, not presenter)
                 }
-                // The button's own name says what it picks: the screen someone plugged in,
+                // The command's own name says what it picks: the screen someone plugged in,
                 // rather than the largest external one.
-                ui.Button(
+                ui.ToolbarButton(
                     "External screen",
                     icon: .monitor,
-                    icon_only: true,
                     toggled: audience_screen,
+                    priority: 1,
                 ) {
                     on press: set(audience_screen, not audience_screen)
                 }
-                ui.Button("Black", icon: .moon, toggled: blanked == "black", key: "b") {
+                ui.ToolbarButton(
+                    "Black",
+                    icon: .moon,
+                    labelled: true,
+                    toggled: blanked == "black",
+                    key: "b",
+                    priority: 2,
+                ) {
                     on press: set(blanked, if blanked == "black" { "" } else { "black" })
                 }
-                ui.Button("White", icon: .sun, toggled: blanked == "white", key: "w") {
+                ui.ToolbarButton(
+                    "White",
+                    icon: .sun,
+                    labelled: true,
+                    toggled: blanked == "white",
+                    key: "w",
+                    priority: 2,
+                ) {
                     on press: set(blanked, if blanked == "white" { "" } else { "white" })
                 }
-            }
-            spacer()
-            ui.Button("End", icon: .square, role: .primary, key: "Escape") {
-                on press: end_presenting(d).then(set(blanked, ""))
+                ui.ToolbarSpacer()
+                ui.ToolbarButton("End", icon: .square, labelled: true, key: "Escape", priority: 6) {
+                    on press: end_presenting(d).then(set(blanked, "")).then(set(typed, ""))
+                }
             }
         }
     }
+}
+
+/// The slide of the deck numbered `number` as a person counts them, from one.
+fn slide_numbered(d: Deck, number: Text) -> Option<Slide> {
+    if let n = number.to_int() {
+        if n >= 1 { d.slides.at(n - 1) } else { .none }
+    } else { .none }
+}
+
+/// The number typed so far once the key `k` comes: a digit goes on the end where the deck has a
+/// slide of that longer number, and starts a new number where it has not, so 3 alone is the
+/// third slide and 1 then 2 the twelfth. Enter, or a digit no slide has, ends it.
+fn typed_after_key(d: Deck, typed: Text, k: Text) -> Text {
+    if k == "Enter" {
+        return ""
+    }
+    let longer = "{typed}{k}"
+    if let _ = slide_numbered(d, longer) {
+        longer
+    } else if let _ = slide_numbered(d, k) { k } else { "" }
+}
+
+/// The slide shown once the key `k` comes: the slide of the number typed so far, or, for Enter
+/// with nothing typed, the next one, as the presenter's convention has it.
+fn slide_after_key(d: Deck, current: Text, typed: Text, k: Text) -> Text {
+    if k == "Enter" and typed == "" {
+        return if let n = next_slide(d, current) { n.id() } else { current }
+    }
+    if let s = slide_numbered(d, typed_after_key(d, typed, k)) { s.id() } else { current }
 }
 
 /// What the room sees: the slide filling the screen, or the screen blanked black or white, or the
@@ -2352,7 +2458,7 @@ fn clock_text(seconds: Int) -> Text {
 
 /// The presenter's view: the slide being shown, large and first, with what the speaker says
 /// under it, and the slide that comes next beside it.
-view presenter_view(d: Deck, shown: Option<Slide>, current: State<Text>) {
+view presenter_view(d: Deck, shown: Option<Slide>, current: State<Text>, typed: State<Text>) {
     split(side: .leading, ratio: 0.64, collapse: .stack, fill) {
         primary(min: 24rem) {
             stack(gap: .related, fill) {
@@ -2375,13 +2481,29 @@ view presenter_view(d: Deck, shown: Option<Slide>, current: State<Text>) {
             }
         }
         secondary(min: 16rem) {
-            stack(gap: .related) {
+            stack(gap: .related, fill) {
+                ui.Text("Next", role: .subheading)
                 if let next = following_slide(d, current) {
-                    ui.Text("Next", role: .subheading)
                     slide_picture(d, next, "Next slide")
                 } else {
-                    ui.Text("Next", role: .subheading)
                     ui.Text("End of the presentation", role: .body, secondary: true)
+                }
+                // Every slide, the one shown marked: pressing one goes there.
+                ui.Text("All slides", role: .subheading)
+                scroll(fill) {
+                    grid(min: 9rem, gap: .related) {
+                        for s in d.slides {
+                            let index = d.slides.index_of(s) ?? 0
+                            ui.Card(
+                                title: "{index + 1}. {slide_title(s, index)}",
+                                item: s,
+                                selected: s.id() == current,
+                            ) {
+                                on activate: set(current, s.id()).then(set(typed, ""))
+                                slide_picture(d, s, "Slide {index + 1}")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2468,11 +2590,11 @@ view help_sheet(help: State<Bool>) {
             ui.KeyHints {
                 ui.KeyHint(["Left, Right"], "Previous or next slide")
                 ui.KeyHint(["Home, End"], "First or last slide")
-                ui.KeyHint(["1 to 9"], "Go to a slide")
+                ui.KeyHint(["A number, Enter"], "Go to that slide")
                 ui.KeyHint(["S"], "Speaker notes")
                 ui.KeyHint(["P"], "Presenter view")
                 ui.KeyHint(["B, W"], "Black or white screen")
-                ui.KeyHint(["K, 0"], "Pause or reset the clock")
+                ui.KeyHint(["K, R"], "Pause or reset the clock")
                 ui.KeyHint(["Esc"], "End the presentation")
             }
         }

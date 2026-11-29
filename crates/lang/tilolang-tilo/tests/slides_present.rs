@@ -402,3 +402,83 @@ fn the_speaker_sees_the_next_slide_with_its_words() {
          {next:?}"
     );
 }
+
+/// The slide the speaker's view says it shows, as its heading reads: "Slide 3 / 12".
+fn shown_slide(harness: &::ui::headless::Driver) -> String {
+    harness
+        .a11y_nodes()
+        .into_iter()
+        .find_map(|(_, node)| {
+            node.label()
+                .filter(|label| label.starts_with("Slide ") && label.contains(" / "))
+                .map(str::to_owned)
+        })
+        .expect("the speaker's view names the slide it shows")
+}
+
+/// A presenter types a slide's number to go there, as each digit comes, and Enter ends it; with
+/// nothing typed, Enter goes on to the next slide. A digit alone goes to its slide at once.
+#[test]
+fn a_typed_slide_number_goes_to_that_slide() {
+    let (mut instance, mut harness) = drawn_window();
+    let host = instance.host().expect("the host");
+    let deck = host.root_of(APP).expect("the deck");
+    let outline: Vec<String> = (1..=12)
+        .map(|n| format!(r#"{{"title": "Point {n}"}}"#))
+        .collect();
+    call(
+        &host,
+        "add_slides",
+        vec![
+            Value::resource(&deck),
+            Value::text(format!("[{}]", outline.join(","))),
+            Value::Opt(None),
+        ],
+    );
+    exchange(&mut instance, &mut harness);
+    let present = drawn_at(&harness, "Present");
+    harness.click_at(
+        present.x0.midpoint(present.x1),
+        present.y0.midpoint(present.y1),
+    );
+    exchange(&mut instance, &mut harness);
+    assert_eq!(shown_slide(&harness), "Slide 1 / 12");
+
+    let mut press = |key: &str| {
+        harness.key(key);
+        exchange(&mut instance, &mut harness);
+        shown_slide(&harness)
+    };
+    assert_eq!(
+        press("3"),
+        "Slide 3 / 12",
+        "a digit alone goes to its slide"
+    );
+    assert_eq!(
+        press("Enter"),
+        "Slide 3 / 12",
+        "Enter ends the number typed"
+    );
+    assert_eq!(press("1"), "Slide 1 / 12", "a new number starts");
+    assert_eq!(
+        press("2"),
+        "Slide 12 / 12",
+        "the next digit goes on its end"
+    );
+    assert_eq!(
+        press("Enter"),
+        "Slide 12 / 12",
+        "Enter keeps the slide typed"
+    );
+    assert_eq!(
+        press("Enter"),
+        "Slide 1 / 12",
+        "with nothing typed, Enter goes on"
+    );
+    assert_eq!(press("7"), "Slide 7 / 12");
+    assert_eq!(
+        press("9"),
+        "Slide 9 / 12",
+        "a digit that makes a number the deck has no slide of starts a new number"
+    );
+}
