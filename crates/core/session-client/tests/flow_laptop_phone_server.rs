@@ -96,7 +96,7 @@ impl Rig {
 }
 
 async fn rig() -> Rig {
-    rig_admitting(&[]).await
+    Box::pin(rig_admitting(&[])).await
 }
 
 /// [`rig`], whose server also lets the people `guests` (their roots) connect: someone the
