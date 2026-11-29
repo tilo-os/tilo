@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use automerge::hydrate::Value as Hydrated;
 use automerge::transaction::Transactable as _;
 use automerge::{AutoCommit, AutomergeError, ObjId, ObjType, Prop, ROOT, ReadDoc as _, Value};
 use fs_protocol::TreeChunk;
@@ -228,6 +229,60 @@ impl Chunks {
             },
         );
         Ok(())
+    }
+
+    /// Found each record held here again on the founding the workspace derives for it, when it
+    /// stands on another: one kept from before the workspace was part of every record's
+    /// derivation, which the workspace refuses as a founding not its own, with every change
+    /// built on it. What the record reads as is written over the derived founding as the mount's
+    /// edit. Answers the records founded again.
+    ///
+    /// # Errors
+    /// What a record reads as cannot be written over its founding.
+    pub(super) fn found_again(&mut self) -> Result<Vec<TreeChunk>, AutomergeError> {
+        let mut again = Vec::new();
+        for chunk in std::iter::once(0).chain(self.chunk_numbers()) {
+            let Some(mut founded) = super::founding_document(&self.workspace, chunk) else {
+                continue;
+            };
+            let Some(doc) = self.doc_mut(chunk) else {
+                continue;
+            };
+            if founded.get_heads().iter().all(|hash| doc.has_change(hash)) {
+                continue;
+            }
+            // The founding's containers, holding what the record holds in each.
+            let Hydrated::Map(mut content) = doc.hydrate(&ROOT, None)? else {
+                continue;
+            };
+            let Hydrated::Map(containers) = founded.hydrate(&ROOT, None)? else {
+                continue;
+            };
+            for (key, container) in containers.iter() {
+                content
+                    .entry(key.clone())
+                    .or_insert_with(|| container.clone());
+            }
+            founded.set_actor(doc.get_actor().clone());
+            founded
+                .update_object(&ROOT, &Hydrated::Map(content))
+                .map_err(|error| match error {
+                    automerge::error::UpdateObjectError::Automerge(error) => error,
+                    // A container the record keeps under another type than its founding's.
+                    automerge::error::UpdateObjectError::ChangeType => {
+                        AutomergeError::InvalidObjId(error.to_string())
+                    }
+                })?;
+            doc.found_again(founded);
+            if let Some(held) = self.held.get_mut(&chunk) {
+                held.nodes = chunk_maps(&mut held.doc)?;
+            }
+            again.push(chunk);
+        }
+        if !again.is_empty() {
+            self.locate_all();
+        }
+        Ok(again)
     }
 
     /// Where the node `id` lives now, as the chunk `chunk` reads: what a change to that chunk

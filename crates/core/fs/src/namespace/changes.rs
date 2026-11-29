@@ -192,6 +192,15 @@ impl ChangeTrackedDoc {
     /// Take `doc`'s place as the document, announcing it to the same
     /// subscribers: what a namespace that took a peer's document whole does,
     /// so the state kept beside it follows the document that replaced it.
+    /// Take `doc` in place of this document, what it holds beyond its last change committed as
+    /// the mount's edit ([`Self::commit_named`]): a record founded again holds what this one read
+    /// as, written by the mount.
+    pub(super) fn found_again(&mut self, doc: AutoCommit) {
+        self.doc = doc;
+        self.commit_named();
+        self.announce();
+    }
+
     pub(super) fn replace_document(&mut self, mut doc: AutoCommit) {
         if doc.get_heads() != self.doc.get_heads() {
             self.doc = doc;

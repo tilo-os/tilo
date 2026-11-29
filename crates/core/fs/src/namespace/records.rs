@@ -38,7 +38,9 @@ impl Namespace {
 
     /// [`Self::from_records`], with the heads each document stood at as read: opening may
     /// change the documents (naming what it wrote), and what keeps them on disk keeps those
-    /// changes too ([`crate::kept_documents`]).
+    /// changes too ([`crate::kept_documents`]). A record opening founds again on the founding
+    /// its workspace derives, as one kept from before the workspace was part of that
+    /// derivation, is not among them: nothing kept of it before is kept on.
     ///
     /// # Errors
     /// One of them does not load.
@@ -80,6 +82,11 @@ impl Namespace {
             .max()
             .unwrap_or(0);
         let mut ns = Self::over(docs, mount, max_local);
+        // A record founded again was not read as it is kept: what keeps it keeps it whole anew.
+        let mut read = read;
+        for chunk in ns.doc.found_again()? {
+            read.remove(&chunk);
+        }
         ns.rebuild_document_index();
         // Name what opening wrote as the mount's now: a merge made before the next save settles
         // a pending change without its name, and a device signs only the changes that name what

@@ -215,15 +215,39 @@ impl KeptDocuments {
 
     /// `namespace` was opened from what [`Self::open`] answered, which held each document at
     /// `read` ([`Namespace::from_documents_read`]; none for a namespace made new): what opening
-    /// changed since is journaled now.
+    /// changed since is journaled now. A document kept here that `read` does not name was made
+    /// anew in place of what was kept of it (founded again): it is saved whole now, and its
+    /// journal goes, whose changes build on the document it replaced.
     ///
     /// # Errors
-    /// A journal could not be added to.
+    /// A journal could not be added to, or a document made anew could not be saved.
     pub fn opened(
         &self,
         namespace: &mut Namespace,
-        read: BTreeMap<TreeChunk, Vec<automerge::ChangeHash>>,
+        mut read: BTreeMap<TreeChunk, Vec<automerge::ChangeHash>>,
     ) -> io::Result<()> {
+        for (chunk, heads) in namespace.document_heads() {
+            let kept = [SAVED, JOURNAL, SET_ASIDE]
+                .iter()
+                .any(|kind| file(&self.dir, chunk, kind).exists());
+            if read.contains_key(&chunk) || !kept {
+                continue;
+            }
+            let Some(bytes) = namespace.save_document(chunk) else {
+                continue;
+            };
+            // The save lands before the journals go: a process killed between the two reads the
+            // new document, and the journal's changes, which build on none of it, are not read
+            // into it.
+            tilo_files::native::atomic::write_with_mode(
+                &file(&self.dir, chunk, SAVED),
+                &bytes,
+                0o600,
+            )?;
+            remove_or_none(&file(&self.dir, chunk, JOURNAL))?;
+            remove_or_none(&file(&self.dir, chunk, SET_ASIDE))?;
+            read.insert(chunk, heads);
+        }
         {
             let mut kept = self.heads.lock_recover();
             kept.saved.clone_from(&read);
@@ -592,6 +616,68 @@ mod tests {
 
     fn holds(namespace: &mut Namespace, name: &str) -> bool {
         namespace.lookup(ROOT_INO, name).is_some()
+    }
+
+    /// A tree kept under foundings its workspace does not derive (kept before the workspace was
+    /// part of every record's derivation, which the workspace refuses, with every change built
+    /// on them) opens founded again: each record stands on the founding its workspace derives
+    /// alone, reads as it did, names its person on what the mount wrote, and is kept whole, so
+    /// the next start reads it as it is.
+    #[test]
+    fn a_tree_kept_under_foundings_its_workspace_does_not_derive_opens_founded_on_its_own() {
+        use crate::namespace::MountAuthor;
+        let person = tilo_actions::MemberId::person(tilo_actions::PersonId::from_root([2; 32]));
+        let mount = |workspace: &str| MountAuthor::person(workspace, "laptop", person.clone());
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let (kept, documents) = KeptDocuments::open(dir.path()).unwrap();
+            assert!(documents.is_empty());
+            // The same tree as a derivation without the workspace founded it.
+            let mut before = Namespace::new(mount("before")).unwrap();
+            kept.opened(&mut before, BTreeMap::new()).unwrap();
+            let folder = before.create_dir(ROOT_INO, "notes", 1).unwrap();
+            before.create_file(folder, "plan.md", None, 1, 1).unwrap();
+            kept.keep(&Mutex::new(before)).unwrap();
+        }
+        let (kept, documents) = KeptDocuments::open(dir.path()).unwrap();
+        let (mut namespace, read) =
+            Namespace::from_documents_read(mount("now"), documents).unwrap();
+        assert!(read.is_empty(), "no record was read as it is kept");
+        kept.opened(&mut namespace, read).unwrap();
+        let folder = namespace.lookup(ROOT_INO, "notes").unwrap().ino.0;
+        assert!(namespace.lookup(folder, "plan.md").is_some());
+        for chunk in namespace.records() {
+            let founding =
+                fs_protocol::tree::founding("now", &fs_protocol::tree::chunk_document_id(chunk))
+                    .unwrap()
+                    .hash();
+            let mut doc =
+                automerge::AutoCommit::load(&namespace.save_document(chunk).unwrap()).unwrap();
+            for change in doc.get_changes(&[]) {
+                if change.deps().is_empty() {
+                    assert_eq!(change.hash(), founding, "record {chunk} stands on its own");
+                } else {
+                    let named =
+                        tilo_actions::ActionContext::from_change_message(change.message().unwrap());
+                    assert!(
+                        named.and_then(|context| context.invoker).is_some(),
+                        "record {chunk}'s changes name who made them"
+                    );
+                }
+            }
+        }
+        let opened = namespace.document_heads();
+        drop((kept, namespace));
+
+        let (_, documents) = KeptDocuments::open(dir.path()).unwrap();
+        let (mut again, read) = Namespace::from_documents_read(mount("now"), documents).unwrap();
+        assert_eq!(
+            read, opened,
+            "the next start reads the records as they were founded"
+        );
+        assert_eq!(again.document_heads(), opened);
+        let folder = again.lookup(ROOT_INO, "notes").unwrap().ino.0;
+        assert!(again.lookup(folder, "plan.md").is_some());
     }
 
     /// A save that sets a journal aside between the sync listing it and opening it costs the
