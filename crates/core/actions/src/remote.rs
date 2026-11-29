@@ -47,6 +47,7 @@ pub mod native_media;
 pub mod shell;
 pub use caller::{Caller, Invited, KeptCaller, KeyCall, PlacedCaller, device_agent_id};
 pub mod argument_parts;
+pub mod launch_attestation;
 pub mod signed_invocation;
 pub use signed_invocation::{CallAllowed, SignedCall, SignedInvocation};
 mod catalogue;

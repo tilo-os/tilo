@@ -39,6 +39,7 @@ pub mod entering;
 pub mod hosted;
 pub mod hosted_vm;
 pub mod invocation;
+pub mod launch;
 pub mod live;
 pub mod mesh;
 pub mod metrics;
