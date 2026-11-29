@@ -266,8 +266,12 @@ impl Pending<()> {
     pub fn or_after(self, bound: Duration) -> Self {
         let (looked, again) = pending();
         // A part that ends while the change is still waited for ends the wait with it: what the
-        // change reads may be kept by the part, which the task outlives.
+        // change reads may be kept by the part, which the task outlives. A page has no part to
+        // end, so its wait ends only with the change or the bound.
+        #[cfg(not(target_family = "wasm"))]
         let ended = tilo_rt::part_ended();
+        #[cfg(target_family = "wasm")]
+        let ended = std::future::pending::<()>();
         drop(tilo_rt::app().spawn(async move {
             let mut change = self;
             let mut passed = std::pin::pin!(tilo_rt::sleep(bound));
