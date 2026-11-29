@@ -16,6 +16,7 @@
 //! server that is the authority for its own tree.
 
 pub mod account_source;
+pub mod backup_store;
 pub mod credential;
 pub mod fuse;
 pub mod providers;

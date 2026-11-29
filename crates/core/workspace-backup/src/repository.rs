@@ -16,7 +16,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
-use cloud_source::{CloudSource, Item, ItemId};
 use fs_content::{ChunkRef, Streamed};
 use serde::{Deserialize, Serialize};
 use tilo_seal::{Context, Label, PublicKey, SecretKey, envelope};
@@ -26,6 +25,7 @@ use crate::key::{BackupKey, KeySlot};
 use crate::place::Folder;
 use crate::retention::{Retention, retained};
 use crate::run::{Entry, Run, RunBody, RunSummary, Signed, Snapshot, Totals, What, signed_bytes};
+use crate::store::{Object, Store, StoreError};
 use crate::{Error, FORMAT, Problem, ProblemKind, Progress, Result, Signer, Stop};
 
 /// The object that describes a backup.
@@ -63,7 +63,7 @@ pub struct Repository {
 #[derive(Clone, Default)]
 struct Held {
     folder: Option<Folder>,
-    chunks: BTreeMap<String, Item>,
+    chunks: BTreeMap<String, Object>,
 }
 
 /// What a verification found.
@@ -94,8 +94,8 @@ pub struct Listing {
 
 impl Repository {
     /// The description of the backup in `folder`, if it holds one.
-    pub fn describe(source: &Arc<dyn CloudSource>, folder: &ItemId) -> Result<Option<Description>> {
-        let root = Folder::new(Arc::clone(source), folder.clone());
+    pub fn describe(store: &Arc<dyn Store>, folder: &str) -> Result<Option<Description>> {
+        let root = Folder::new(Arc::clone(store), folder.to_owned());
         let Some(item) = root.list()?.remove(DESCRIPTION) else {
             return Ok(None);
         };
@@ -115,13 +115,13 @@ impl Repository {
     /// their root key in hex and their secret-sync key) when the folder holds none yet; when it
     /// holds one, opened with `key`, with a slot added for each of `owners` it has none for.
     pub fn create(
-        source: &Arc<dyn CloudSource>,
-        folder: &ItemId,
+        store: &Arc<dyn Store>,
+        folder: &str,
         key: BackupKey,
         owners: &[(String, PublicKey)],
     ) -> Result<Self> {
-        if Self::describe(source, folder)?.is_some() {
-            let repository = Self::open(source, folder, key)?;
+        if Self::describe(store, folder)?.is_some() {
+            let repository = Self::open(store, folder, key)?;
             for (person, public) in owners {
                 repository.add_owner(person, public)?;
             }
@@ -142,8 +142,8 @@ impl Repository {
             check: hex::encode(check),
             slots,
         };
-        let root = Folder::new(Arc::clone(source), folder.clone());
-        root.put(DESCRIPTION, json(&description)?)?;
+        let root = Folder::new(Arc::clone(store), folder.to_owned());
+        root.put(DESCRIPTION, &json(&description)?)?;
         Self::opened(root, key, description)
     }
 
@@ -152,8 +152,8 @@ impl Repository {
     /// # Errors
     /// [`Error::NoRepository`] when the folder holds none, [`Error::WrongKey`] when the key is
     /// not its own.
-    pub fn open(source: &Arc<dyn CloudSource>, folder: &ItemId, key: BackupKey) -> Result<Self> {
-        let description = Self::describe(source, folder)?.ok_or(Error::NoRepository)?;
+    pub fn open(store: &Arc<dyn Store>, folder: &str, key: BackupKey) -> Result<Self> {
+        let description = Self::describe(store, folder)?.ok_or(Error::NoRepository)?;
         let check = hex::decode(&description.check).map_err(|_| Error::WrongKey)?;
         let opened = envelope::open(key.sealing(), check_context(&description.id), &check)
             .map_err(|_| Error::WrongKey)?;
@@ -161,7 +161,7 @@ impl Repository {
             return Err(Error::WrongKey);
         }
         Self::opened(
-            Folder::new(Arc::clone(source), folder.clone()),
+            Folder::new(Arc::clone(store), folder.to_owned()),
             key,
             description,
         )
@@ -170,19 +170,19 @@ impl Repository {
     /// The backup in `folder`, opened by the owner `person` with their secret-sync key: what a
     /// device that holds none of the workspaces it keeps (a new one, after a loss) opens it with.
     pub fn unlock(
-        source: &Arc<dyn CloudSource>,
-        folder: &ItemId,
+        store: &Arc<dyn Store>,
+        folder: &str,
         person: &str,
         secret: &SecretKey,
     ) -> Result<Self> {
-        let description = Self::describe(source, folder)?.ok_or(Error::NoRepository)?;
+        let description = Self::describe(store, folder)?.ok_or(Error::NoRepository)?;
         let slot = description
             .slots
             .iter()
             .find(|slot| slot.person == person)
             .ok_or(Error::WrongKey)?;
         let key = BackupKey::open_slot(&description.id, slot, secret)?;
-        Self::open(source, folder, key)
+        Self::open(store, folder, key)
     }
 
     fn opened(root: Folder, key: BackupKey, description: Description) -> Result<Self> {
@@ -221,7 +221,7 @@ impl Repository {
             return Ok(());
         }
         description.slots = slots;
-        self.root.put(DESCRIPTION, json(&description)?)?;
+        self.root.put(DESCRIPTION, &json(&description)?)?;
         *self
             .description
             .lock()
@@ -239,7 +239,7 @@ impl Repository {
         description
             .slots
             .push(self.key.seal_to(&description.id, person, public)?);
-        self.root.put(DESCRIPTION, json(&description)?)?;
+        self.root.put(DESCRIPTION, &json(&description)?)?;
         *self
             .description
             .lock()
@@ -341,7 +341,7 @@ impl Repository {
         })?;
         let name = self.key.run_name(&run);
         let sealed = self.seal(&run_context(&name), &written)?;
-        self.runs.put_new(&name, sealed)?;
+        self.runs.put_new(&name, &sealed)?;
         Ok(Run { name, summary })
     }
 
@@ -513,12 +513,12 @@ impl Repository {
         }
         let named: BTreeSet<String> = named.iter().map(|hash| self.key.chunk_name(hash)).collect();
         for (prefix, folder) in self.chunks.list()? {
-            if !folder.is_folder() {
+            if !folder.folder {
                 continue;
             }
-            let folder = Folder::new(self.source(), folder.id);
+            let folder = Folder::new(self.root.store(), folder.id);
             for (name, item) in folder.list()? {
-                let size = item.size.unwrap_or(0);
+                let size = item.size;
                 if named.contains(&name) {
                     pruned.stored_bytes = pruned.stored_bytes.saturating_add(size);
                     continue;
@@ -531,10 +531,6 @@ impl Repository {
             self.forget_held(&prefix);
         }
         Ok(pruned)
-    }
-
-    fn source(&self) -> Arc<dyn CloudSource> {
-        self.root.source()
     }
 
     /// Cut what `reader` gives (`len` bytes) into chunks, send each the place does not hold
@@ -606,7 +602,7 @@ impl Repository {
                 None => self.chunks.child(&prefix)?,
             };
             let sealed = self.seal(&chunk_context(&name), bytes)?;
-            folder.put_new(&name, sealed)?;
+            folder.put_new(&name, &sealed)?;
             self.with_held(&prefix, |held| {
                 held.folder = Some(folder);
                 // Known held from now on; its item is looked up when it is read.
@@ -687,7 +683,7 @@ impl Repository {
             (
                 held.chunks
                     .get(&name)
-                    .filter(|item| !item.id.as_str().is_empty())
+                    .filter(|item| !item.id.is_empty())
                     .cloned(),
                 held.folder.clone(),
             )
@@ -705,7 +701,7 @@ impl Repository {
         let sealed = match folder.read(&item) {
             Ok(sealed) => sealed,
             Err(Error::Place {
-                error: cloud_source::Error::NotFound,
+                error: StoreError::NotFound,
                 ..
             }) => return Err(problem(ProblemKind::Missing)),
             Err(error) => return Err(error),
@@ -747,17 +743,13 @@ struct Sending<'a> {
 }
 
 /// A chunk this run sent, before its folder is listed again.
-fn sent(name: &str) -> Item {
-    Item {
-        id: ItemId::default(),
-        parents: Vec::new(),
+fn sent(name: &str) -> Object {
+    Object {
+        id: String::new(),
         name: name.to_owned(),
-        kind: cloud_source::ItemKind::File,
-        size: None,
-        modified: None,
-        revision: None,
-        hashes: Vec::new(),
-        mime: None,
+        folder: false,
+        size: 0,
+        revision: String::new(),
     }
 }
 

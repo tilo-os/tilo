@@ -17,7 +17,7 @@ use tilo_actions::remote::{Caller, InvokeRequest, RemoteActionTarget};
 use tilo_fs::cloud::account_source::{AccountSource as _, Ask, Asked, SessionAccounts};
 use tilo_fs::cloud::providers;
 use tilo_server_protocol::servers::person_workspace_id;
-use tilo_workspace_service::workspaces::backups::{CloudSource, PLANS, Places, Plan, Runner};
+use tilo_workspace_service::workspaces::backups::{PLANS, Places, Plan, Runner, Store};
 use tilo_workspace_service::workspaces::person_workspace;
 use tilo_workspace_service::workspaces::person_workspace::devices::{
     DEVICES, Devices, MAX_NOTICE_SHOWN_MS, SharedNotice,
@@ -94,7 +94,7 @@ struct DevicePlaces {
 }
 
 impl Places for DevicePlaces {
-    fn open(&self, workspace: &str, account: &str) -> Result<Arc<dyn CloudSource>, String> {
+    fn open(&self, workspace: &str, account: &str) -> Result<Arc<dyn Store>, String> {
         let accounts = SessionAccounts::over(Arc::clone(&self.ask) as Arc<dyn Ask>);
         let found = accounts
             .accounts()
@@ -108,7 +108,7 @@ impl Places for DevicePlaces {
             )
         })?;
         let _ = workspace;
-        providers::open(&spec, accounts.credential(&found)).map_err(|error| {
+        let source = providers::open(&spec, accounts.credential(&found)).map_err(|error| {
             crate::i18n::t_args(
                 "backups-place-unreachable",
                 &[
@@ -116,7 +116,8 @@ impl Places for DevicePlaces {
                     ("why", error.to_string().as_str().into()),
                 ],
             )
-        })
+        })?;
+        Ok(Arc::new(tilo_fs::cloud::backup_store::AccountStore(source)))
     }
 
     fn moved(&self, workspace: &str, job: &str, record: Value) {

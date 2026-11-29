@@ -143,7 +143,6 @@ tempfile = { workspace = true, optional = true }
 workspace-hack = { version = "0.1" }
 # Backups of the workspaces, kept on any storage account they connect.
 tilo-workspace-backup = { path = "../workspace-backup" }
-cloud-source = { package = "tilo-cloud-source", version = "0.1.0", path = "../../integrations/cloud-source" }
 # The device's link, its files and its processes: what a page reaches through
 # its own host instead, and holds over its own durable store.
 iroh.workspace = true

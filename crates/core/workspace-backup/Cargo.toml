@@ -7,7 +7,7 @@ license = "MIT"
 readme = "../../../docs/crates/supporting-crate.md"
 repository.workspace = true
 homepage.workspace = true
-description = "Workspace backups on any storage account: content-defined chunks sealed on the device, signed run manifests, verification, retention and restore reads over the cloud-source provider interface."
+description = "Workspace backups on any store: content-defined chunks sealed on the device, signed run manifests, verification, retention and restore reads."
 
 [lib]
 name = "tilo_workspace_backup"
@@ -18,8 +18,6 @@ path = "src/lib.rs"
 memory = []
 
 [dependencies]
-# The place a backup is kept: any storage account the workspace connects.
-cloud-source = { package = "tilo-cloud-source", version = "0.1.0", path = "../../integrations/cloud-source" }
 # The storage daemon's content-defined chunker and chunk hashes.
 fs-content = { package = "tilo-fs-content", version = "0.1.0", path = "../fs-content" }
 # Chunks and manifests sealed under the backup's key; the key sealed to each owner.

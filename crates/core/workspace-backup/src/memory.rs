@@ -3,14 +3,9 @@
 //! altered or taken away) to see that a backup notices.
 
 use std::collections::BTreeMap;
-use std::io::Read as _;
-use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use cloud_source::{
-    Capabilities, CloudSource, Download, Error, Item, ItemId, ItemKind, Result, Revision,
-    UploadSession, UploadState, UploadTarget,
-};
+use crate::store::{Object, Store, StoreError, StoreResult};
 
 /// What the place holds, by path (`""` is its root, `a/b` an object `b` in the folder `a`).
 #[derive(Default)]
@@ -89,7 +84,7 @@ impl Memory {
     }
 
     /// Make the folder `path` and every folder above it.
-    pub fn folder(&self, path: &str) -> ItemId {
+    pub fn folder(&self, path: &str) -> String {
         let mut at = String::new();
         let mut tree = self.tree();
         for part in path.split('/').filter(|part| !part.is_empty()) {
@@ -101,7 +96,7 @@ impl Memory {
             });
         }
         drop(tree);
-        ItemId::new(at)
+        at
     }
 }
 
@@ -117,194 +112,114 @@ fn parent_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(parent, _)| parent)
 }
 
-fn item(path: &str, node: &Node) -> Item {
-    Item {
-        id: ItemId::new(path),
-        parents: vec![ItemId::new(parent_of(path))],
+fn object(path: &str, node: &Node) -> Object {
+    Object {
+        id: path.to_owned(),
         name: path.rsplit('/').next().unwrap_or(path).to_owned(),
-        kind: if node.folder {
-            ItemKind::Folder
+        folder: node.folder,
+        size: if node.folder {
+            0
         } else {
-            ItemKind::File
+            node.bytes.len() as u64
         },
-        size: (!node.folder).then_some(node.bytes.len() as u64),
-        modified: None,
-        revision: Some(Revision::new(node.revision.to_string())),
-        hashes: Vec::new(),
-        mime: None,
+        revision: node.revision.to_string(),
     }
 }
 
-impl CloudSource for Memory {
-    fn capabilities(&self) -> Capabilities {
-        Capabilities::webdav()
+impl Memory {
+    fn keep(&self, path: String, bytes: &[u8]) {
+        let mut tree = self.tree();
+        tree.revision = tree.revision.saturating_add(1);
+        tree.sent_objects = tree.sent_objects.saturating_add(1);
+        tree.sent_bytes = tree.sent_bytes.saturating_add(bytes.len() as u64);
+        let node = Node {
+            folder: false,
+            bytes: bytes.to_vec(),
+            revision: tree.revision,
+        };
+        tree.nodes.insert(path, node);
+    }
+}
+
+impl Store for Memory {
+    fn root(&self) -> String {
+        String::new()
     }
 
-    fn root(&self) -> ItemId {
-        ItemId::new("")
-    }
-
-    fn stat(&self, id: &ItemId) -> Result<Item> {
+    fn list(&self, folder: &str) -> StoreResult<Vec<Object>> {
         let tree = self.tree();
-        if id.as_str().is_empty() {
-            return Ok(item(
-                "",
-                &Node {
-                    folder: true,
-                    bytes: Vec::new(),
-                    revision: 0,
-                },
-            ));
-        }
-        tree.nodes
-            .get(id.as_str())
-            .map(|node| item(id.as_str(), node))
-            .ok_or(Error::NotFound)
-    }
-
-    fn list(&self, folder: &ItemId) -> Result<Vec<Item>> {
-        let tree = self.tree();
-        if !folder.as_str().is_empty()
-            && !tree
-                .nodes
-                .get(folder.as_str())
-                .is_some_and(|node| node.folder)
-        {
-            return Err(Error::NotFound);
+        if !folder.is_empty() && !tree.nodes.get(folder).is_some_and(|node| node.folder) {
+            return Err(StoreError::NotFound);
         }
         Ok(tree
             .nodes
             .iter()
-            .filter(|(path, _)| parent_of(path) == folder.as_str() && !path.is_empty())
-            .map(|(path, node)| item(path, node))
+            .filter(|(path, _)| parent_of(path) == folder && !path.is_empty())
+            .map(|(path, node)| object(path, node))
             .collect())
     }
 
-    fn read(
-        &self,
-        id: &ItemId,
-        range: Option<Range<u64>>,
-        _expect: Option<&Revision>,
-    ) -> Result<Download> {
-        let tree = self.tree();
-        let node = tree.nodes.get(id.as_str()).ok_or(Error::NotFound)?;
-        let len = node.bytes.len() as u64;
-        let range = range.unwrap_or(0..len);
-        let start = usize::try_from(range.start.min(len)).unwrap_or(0);
-        let end = usize::try_from(range.end.min(len)).unwrap_or(0);
-        let body = node.bytes.get(start..end).unwrap_or_default().to_vec();
-        let revision = node.revision;
-        drop(tree);
-        Ok(Download {
-            body: Box::new(std::io::Cursor::new(body)),
-            range,
-            total: Some(len),
-            revision: Some(Revision::new(revision.to_string())),
-        })
-    }
-
-    fn begin_upload(&self, target: UploadTarget, size: u64) -> Result<Box<dyn UploadSession>> {
-        let path = match target {
-            UploadTarget::Create { parent, name } => {
-                let path = join(parent.as_str(), &name);
-                if self.tree().nodes.contains_key(&path) {
-                    return Err(Error::AlreadyExists);
-                }
-                path
-            }
-            UploadTarget::Replace { id, .. } => id.0,
-        };
-        Ok(Box::new(Upload {
-            place: self.clone(),
-            path,
-            size,
-            bytes: Vec::new(),
-        }))
-    }
-
-    fn create_folder(&self, parent: &ItemId, name: &str) -> Result<Item> {
-        let path = join(parent.as_str(), name);
+    fn make_folder(&self, parent: &str, name: &str) -> StoreResult<Object> {
+        let path = join(parent, name);
         let mut tree = self.tree();
         if tree.nodes.contains_key(&path) {
-            return Err(Error::AlreadyExists);
+            return Err(StoreError::Exists);
         }
         let node = Node {
             folder: true,
             bytes: Vec::new(),
             revision: 0,
         };
-        let made = item(&path, &node);
+        let made = object(&path, &node);
         tree.nodes.insert(path, node);
         drop(tree);
         Ok(made)
     }
 
-    fn move_item(
-        &self,
-        _id: &ItemId,
-        _new_parent: &ItemId,
-        _new_name: &str,
-        _expect: Option<&Revision>,
-    ) -> Result<Item> {
-        Err(Error::Unsupported("moving"))
+    fn create(&self, parent: &str, name: &str, bytes: &[u8]) -> StoreResult<()> {
+        let path = join(parent, name);
+        if self.tree().nodes.contains_key(&path) {
+            return Err(StoreError::Exists);
+        }
+        self.keep(path, bytes);
+        Ok(())
     }
 
-    fn delete(&self, id: &ItemId, _expect: Option<&Revision>) -> Result<()> {
-        let mut tree = self.tree();
-        let path = id.as_str().to_owned();
-        if tree.nodes.remove(&path).is_none() {
-            return Err(Error::NotFound);
+    fn replace(&self, object: &Object, bytes: &[u8]) -> StoreResult<()> {
+        let now = self
+            .tree()
+            .nodes
+            .get(&object.id)
+            .map(|node| node.revision.to_string());
+        if now.as_deref() != Some(object.revision.as_str()) {
+            return Err(StoreError::Changed);
         }
-        let below = format!("{path}/");
+        self.keep(object.id.clone(), bytes);
+        Ok(())
+    }
+
+    fn read(&self, object: &Object, most: u64) -> StoreResult<Vec<u8>> {
+        let end = usize::try_from(most).unwrap_or(usize::MAX);
+        self.tree()
+            .nodes
+            .get(&object.id)
+            .map(|node| {
+                node.bytes
+                    .get(..end.min(node.bytes.len()))
+                    .unwrap_or_default()
+                    .to_vec()
+            })
+            .ok_or(StoreError::NotFound)
+    }
+
+    fn remove(&self, object: &Object) -> StoreResult<()> {
+        let mut tree = self.tree();
+        if tree.nodes.remove(&object.id).is_none() {
+            return Err(StoreError::NotFound);
+        }
+        let below = format!("{}/", object.id);
         tree.nodes.retain(|at, _| !at.starts_with(&below));
         drop(tree);
-        Ok(())
-    }
-}
-
-struct Upload {
-    place: Memory,
-    path: String,
-    size: u64,
-    bytes: Vec<u8>,
-}
-
-impl UploadSession for Upload {
-    fn offset(&self) -> u64 {
-        self.bytes.len() as u64
-    }
-
-    fn state(&self) -> Option<UploadState> {
-        None
-    }
-
-    fn write_chunk(&mut self, data: Box<dyn std::io::Read + Send>, len: u64) -> Result<()> {
-        let mut part = Vec::new();
-        data.take(len).read_to_end(&mut part)?;
-        self.bytes.extend_from_slice(&part);
-        Ok(())
-    }
-
-    fn finish(self: Box<Self>) -> Result<Item> {
-        if self.bytes.len() as u64 != self.size {
-            return Err(Error::InvalidResponse("body cut short"));
-        }
-        let mut tree = self.place.tree();
-        tree.revision = tree.revision.saturating_add(1);
-        tree.sent_objects = tree.sent_objects.saturating_add(1);
-        tree.sent_bytes = tree.sent_bytes.saturating_add(self.size);
-        let node = Node {
-            folder: false,
-            bytes: self.bytes,
-            revision: tree.revision,
-        };
-        let made = item(&self.path, &node);
-        tree.nodes.insert(self.path, node);
-        drop(tree);
-        Ok(made)
-    }
-
-    fn abort(self: Box<Self>) -> Result<()> {
         Ok(())
     }
 }

@@ -1,6 +1,6 @@
 //! Workspace backups, kept on any place a workspace can store things: a `WebDAV` or Nextcloud
-//! folder, Google Drive, Dropbox, `OneDrive`, iCloud Drive, a disk, or any other provider of the
-//! cloud-source interface ([`cloud_source::CloudSource`]). Nothing here knows which.
+//! folder, Google Drive, Dropbox, `OneDrive`, iCloud Drive, a disk, or any other [`Store`].
+//! Nothing here knows which.
 //!
 //! A backup is a [`Repository`] in one folder of that place. What it keeps of a workspace is a
 //! [`Snapshot`]: every document with its whole change history, the content those documents name,
@@ -34,6 +34,7 @@ mod place;
 mod repository;
 mod retention;
 mod run;
+mod store;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +46,7 @@ pub use place::Folder;
 pub use repository::{Pruned, Repository, Verified};
 pub use retention::{Retention, retained};
 pub use run::{Entry, Item, Listed, Run, RunBody, RunSummary, Snapshot, Totals, What};
+pub use store::{Object, Store, StoreError, StoreResult};
 
 /// The format of what a repository keeps: its description, its runs and its chunks.
 pub const FORMAT: u32 = 1;
@@ -57,7 +59,7 @@ pub enum Error {
     /// The place refused or could not be reached, in what was being done.
     Place {
         doing: &'static str,
-        error: cloud_source::Error,
+        error: StoreError,
     },
     /// The folder holds no backup.
     NoRepository,

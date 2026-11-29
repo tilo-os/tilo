@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use automerge::AutoCommit;
-use cloud_source::CloudSource;
 use serde_json::json;
 use tilo_lock::RwLockRecover as _;
+use tilo_workspace_backup::Store;
 use tilo_workspace_backup::{
     BackupKey, Item, Listed, Progress, Repository, Run, RunSummary, Snapshot, Stop, What,
 };
@@ -34,7 +34,7 @@ pub trait Places: Send + Sync {
     ///
     /// # Errors
     /// Why it does not open, in words a person reads.
-    fn open(&self, workspace: &str, account: &str) -> Result<Arc<dyn CloudSource>, String>;
+    fn open(&self, workspace: &str, account: &str) -> Result<Arc<dyn Store>, String>;
 
     /// The secret-sync key of this device's person, when the device holds their root: what an
     /// owner opens the backup with when every device of theirs was lost.
@@ -914,15 +914,10 @@ fn run_kept(plan: &str, run: &Run) -> KeptRun {
 }
 
 /// The folder `path` (`/` between its parts) of `place`, made where it is missing.
-fn folder_in(
-    place: &Arc<dyn CloudSource>,
-    path: &str,
-) -> Result<cloud_source::ItemId, tilo_workspace_backup::Error> {
-    let mut folder = tilo_workspace_backup::Folder::new(Arc::clone(place), place.root());
-    for part in path.split('/').filter(|part| !part.is_empty()) {
-        folder = folder.child(part)?;
-    }
-    Ok(folder.id())
+fn folder_in(place: &Arc<dyn Store>, path: &str) -> Result<String, tilo_workspace_backup::Error> {
+    Ok(tilo_workspace_backup::Folder::root(place)
+        .descend(path)?
+        .id())
 }
 
 /// What a run of one workspace reads of it.

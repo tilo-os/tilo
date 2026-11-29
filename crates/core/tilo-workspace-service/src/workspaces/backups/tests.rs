@@ -5,7 +5,6 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use cloud_source::CloudSource;
 use collab_types::store::wire::{Command, Reply};
 use collab_types::store::{Cell, Value};
 use serde_json::json;
@@ -15,6 +14,7 @@ use tilo_actions::remote::{
 use tilo_resource::Id;
 use tilo_server_protocol::workspaces::Role;
 use tilo_workspace_backup::memory::Memory;
+use tilo_workspace_backup::{Object, Store, StoreResult};
 
 use super::{BackupPlans, PLANS, Places, PlanSettings, Ran, Runner};
 use crate::workspaces::fixtures::{
@@ -37,7 +37,7 @@ struct Account {
 }
 
 impl Places for Account {
-    fn open(&self, _workspace: &str, account: &str) -> Result<Arc<dyn CloudSource>, String> {
+    fn open(&self, _workspace: &str, account: &str) -> Result<Arc<dyn Store>, String> {
         if account != "nextcloud" {
             return Err(format!("no account {account} is connected"));
         }
@@ -58,57 +58,29 @@ impl Places for Account {
 /// A place that takes `1` for each object sent to it.
 struct Slow(Memory, std::time::Duration);
 
-impl CloudSource for Slow {
-    fn capabilities(&self) -> cloud_source::Capabilities {
-        self.0.capabilities()
-    }
-    fn root(&self) -> cloud_source::ItemId {
+impl Store for Slow {
+    fn root(&self) -> String {
         self.0.root()
     }
-    fn stat(&self, id: &cloud_source::ItemId) -> cloud_source::Result<cloud_source::Item> {
-        self.0.stat(id)
-    }
-    fn list(&self, folder: &cloud_source::ItemId) -> cloud_source::Result<Vec<cloud_source::Item>> {
+    fn list(&self, folder: &str) -> StoreResult<Vec<Object>> {
         self.0.list(folder)
     }
-    fn read(
-        &self,
-        id: &cloud_source::ItemId,
-        range: Option<std::ops::Range<u64>>,
-        expect: Option<&cloud_source::Revision>,
-    ) -> cloud_source::Result<cloud_source::Download> {
-        self.0.read(id, range, expect)
+    fn make_folder(&self, parent: &str, name: &str) -> StoreResult<Object> {
+        self.0.make_folder(parent, name)
     }
-    fn begin_upload(
-        &self,
-        target: cloud_source::UploadTarget,
-        size: u64,
-    ) -> cloud_source::Result<Box<dyn cloud_source::UploadSession>> {
+    fn create(&self, parent: &str, name: &str, bytes: &[u8]) -> StoreResult<()> {
         std::thread::sleep(self.1);
-        self.0.begin_upload(target, size)
+        self.0.create(parent, name, bytes)
     }
-    fn create_folder(
-        &self,
-        parent: &cloud_source::ItemId,
-        name: &str,
-    ) -> cloud_source::Result<cloud_source::Item> {
-        self.0.create_folder(parent, name)
+    fn replace(&self, object: &Object, bytes: &[u8]) -> StoreResult<()> {
+        std::thread::sleep(self.1);
+        Store::replace(&self.0, object, bytes)
     }
-    fn move_item(
-        &self,
-        id: &cloud_source::ItemId,
-        new_parent: &cloud_source::ItemId,
-        new_name: &str,
-        expect: Option<&cloud_source::Revision>,
-    ) -> cloud_source::Result<cloud_source::Item> {
-        self.0.move_item(id, new_parent, new_name, expect)
+    fn read(&self, object: &Object, most: u64) -> StoreResult<Vec<u8>> {
+        self.0.read(object, most)
     }
-    fn delete(
-        &self,
-        id: &cloud_source::ItemId,
-        expect: Option<&cloud_source::Revision>,
-    ) -> cloud_source::Result<()> {
-        self.0.delete(id, expect)
+    fn remove(&self, object: &Object) -> StoreResult<()> {
+        self.0.remove(object)
     }
 }
 

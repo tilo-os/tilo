@@ -25,9 +25,9 @@ mod runner;
 #[cfg(feature = "agents")]
 mod tests;
 
-/// Where a plan keeps its backup, as a [`Places`] opens it.
-#[cfg(feature = "agents")]
-pub use cloud_source::CloudSource;
 pub use plans::{BackupPlans, KeptRun, PLANS, Plan, PlanSettings, RunRow, Shown, ShownItem};
 #[cfg(feature = "agents")]
 pub use runner::{Places, Ran, Runner, Work};
+/// Where a plan keeps its backup, as a [`Places`] opens it.
+#[cfg(feature = "agents")]
+pub use tilo_workspace_backup::Store;

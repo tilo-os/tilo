@@ -2,20 +2,19 @@
 
 use std::sync::Arc;
 
-use cloud_source::{CloudSource, ItemId};
 use tilo_seal::SecretKey;
 
 use crate::memory::Memory;
 use crate::{
-    BackupKey, Error, Item, Listed, ProblemKind, Repository, Retention, Snapshot, Stop, What,
+    BackupKey, Error, Item, Listed, ProblemKind, Repository, Retention, Snapshot, Stop, Store, What,
 };
 
 const HOUR_MS: i64 = 3_600_000;
 
-fn place() -> (Memory, Arc<dyn CloudSource>, ItemId) {
+fn place() -> (Memory, Arc<dyn Store>, String) {
     let memory = Memory::new();
     let folder = memory.folder("Backups/Team");
-    let source: Arc<dyn CloudSource> = Arc::new(memory.clone());
+    let source: Arc<dyn Store> = Arc::new(memory.clone());
     (memory, source, folder)
 }
 
@@ -28,7 +27,7 @@ fn owner(seed: u8) -> (String, SecretKey) {
     (hex::encode([seed; 32]), secret)
 }
 
-fn repository(source: &Arc<dyn CloudSource>, folder: &ItemId, key: &BackupKey) -> Repository {
+fn repository(source: &Arc<dyn Store>, folder: &str, key: &BackupKey) -> Repository {
     let (person, secret) = owner(1);
     Repository::create(
         source,
