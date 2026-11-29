@@ -460,6 +460,46 @@ fn composer_window() -> App {
     app
 }
 
+/// A field and the button that sends what it holds share the identity of the action they serve:
+/// pressing what that identity does presses the button, where the field would only take the
+/// keyboard for the same action.
+#[test]
+fn pressing_a_composer_rows_send_identity_runs_the_button_not_the_field() {
+    let pressed = Rc::new(Cell::new(0));
+    let count = Rc::clone(&pressed);
+    let send = format!("chat.Channel{}send", '\u{1f}');
+    let field = crate::testing::OwnedText::new(
+        "draft",
+        crate::widget::TextInput::new(vec![tilo_ui_base::presence::PathSegment::Field(
+            "draft".into(),
+        )])
+        .with_id("draft")
+        .with_accessible_name("Message #general"),
+    );
+    let button =
+        crate::widget::Button::new("send", "Send").on_click(move || count.set(count.get() + 1));
+    let row = crate::widget::Row::new()
+        .push(Box::new(tilo_ui_base::widget::Identified::new(
+            Box::new(field),
+            send.clone(),
+        )))
+        .push(Box::new(tilo_ui_base::widget::Identified::new(
+            Box::new(button),
+            send.clone(),
+        )));
+    let mut app = app_with_root(crate::State::new(), Box::new(row));
+    layout(&mut app);
+    assert!(
+        app.press_window_control(&send, TargetAction::Activate),
+        "the window acts on what does the action"
+    );
+    assert_eq!(
+        pressed.get(),
+        1,
+        "the button that runs the action is pressed, not the field that only takes the keyboard"
+    );
+}
+
 /// The field and the Send button beside it run the same action and are still two controls: the
 /// icon-only button is listed by its label, where a person reaches it, beside the field.
 #[test]

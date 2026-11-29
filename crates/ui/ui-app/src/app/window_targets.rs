@@ -234,14 +234,35 @@ impl App {
                 }
             })
         };
-        let Some(node) = nodes
-            .iter()
-            .max_by(|left, right| area(&left.1).total_cmp(&area(&right.1)))
-            .map(|(node, _)| *node)
-        else {
+        let largest = |candidates: &[(crate::accesskit::NodeId, crate::accesskit::Node)]| {
+            candidates
+                .iter()
+                .max_by(|left, right| area(&left.1).total_cmp(&area(&right.1)))
+                .map(|(node, _)| *node)
+        };
+        let chosen = if identity.is_some() {
+            // A field and the button that saves it share the identity of the action they serve:
+            // the button runs it, and pressing what a control does is the button's, where the
+            // field answers only where no other control does.
+            let editing = |described: &crate::accesskit::Node| {
+                matches!(
+                    described.role(),
+                    crate::accesskit::Role::TextInput | crate::accesskit::Role::MultilineTextInput
+                )
+            };
+            let running: Vec<_> = nodes
+                .iter()
+                .filter(|(_, described)| !editing(described))
+                .cloned()
+                .collect();
+            largest(&running).or_else(|| largest(&nodes))
+        } else {
+            largest(&nodes)
+        };
+        let Some(chosen) = chosen else {
             return false;
         };
-        let outcome = self.dispatch_a11y_action(node, &verb);
+        let outcome = self.dispatch_a11y_action(chosen, &verb);
         if let Some((x, y)) = outcome {
             self.dispatch_semantic_click(x, y);
         }
