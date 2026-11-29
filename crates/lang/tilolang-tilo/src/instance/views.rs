@@ -655,13 +655,17 @@ impl Instance {
     /// the window keeps the tree it has until the document holds it. A view of another app's
     /// resource runs over the reading the session publishes for it, which stands where the
     /// document would: it has something to run over from the first reading, and runs again when
-    /// that reading moves.
+    /// that reading moves. A package's root is always there: one nobody wrote yet reads as its
+    /// type starts, so a window over an app that keeps nothing of its own runs again as what it
+    /// reads moves.
     fn unheld(&self, host: &Host, level: Level) -> bool {
         self.level(level).is_some_and(|shown| {
-            matches!(
-                host.store().type_of(&shown.target),
-                Err(StoreError::NotFound(_))
-            ) && host.runtime().reading(&shown.target).is_none()
+            !(shown.target.item.is_none() && crate::runtime::value::is_root_doc(&shown.target.doc))
+                && matches!(
+                    host.store().type_of(&shown.target),
+                    Err(StoreError::NotFound(_))
+                )
+                && host.runtime().reading(&shown.target).is_none()
         })
     }
 

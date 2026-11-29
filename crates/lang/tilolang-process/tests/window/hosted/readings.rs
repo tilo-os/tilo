@@ -19,6 +19,9 @@ pub const ACCOUNTS: &str = "accounts";
 /// The resource the person's devices are published as.
 pub const DEVICES: &str = "session:devices";
 
+/// The resource the workspace's model providers are published as.
+pub const MODELS: &str = "models";
+
 /// One of the person's devices, as the session's devices reading shows it.
 #[derive(Clone, Debug)]
 pub struct Device {
@@ -239,11 +242,24 @@ impl Platform {
         self.publish(ACCOUNTS);
     }
 
+    /// The workspace's model providers read as `reading`, as the host that keeps them lists
+    /// them.
+    pub fn models(&self, reading: &serde_json::Value) {
+        self.state()
+            .readings
+            .insert(MODELS.to_owned(), reading.to_string());
+        self.publish(MODELS);
+    }
+
     /// Hand every window following `resource` its newest reading, and wake it.
     fn publish(&self, resource: &str) {
         let reading = match resource {
             ACCOUNTS => self.accounts_reading(),
             DEVICES => self.devices_reading(),
+            MODELS => match self.state().readings.get(MODELS) {
+                Some(reading) => reading.clone(),
+                None => return,
+            },
             _ => return,
         };
         let mut state = self.state();
@@ -443,7 +459,7 @@ impl PublishedSource for Platform {
         resource: &str,
         wake: tilo_rt::wake::WakeHandle,
     ) -> Result<Box<dyn Reading>, String> {
-        if resource != ACCOUNTS && resource != DEVICES {
+        if ![ACCOUNTS, DEVICES, MODELS].contains(&resource) {
             return Err(format!("no service publishes {resource} here"));
         }
         let latest = Arc::new(Mutex::new(self.state().readings.get(resource).cloned()));
