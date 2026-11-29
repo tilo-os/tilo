@@ -26,7 +26,7 @@ use crate::test_support::Started;
 use tilo_workspace_service::workspaces::MemberDevice;
 use tilo_workspace_service::workspaces::Workspaces;
 use tilo_workspace_service::workspaces::fixtures::{
-    declare_app, hosting_device, save_signed, test_host as test_server,
+    declare_app, hosting_device, install_app, save_signed, test_host as test_server,
 };
 
 /// The Calendar app's entries, with the fields a moment reads.
@@ -319,6 +319,10 @@ async fn a_moment_before_each_board_entry_fires_once_and_follows_the_records() {
             .as_bytes(),
     );
     let workspace = workspaces.create("Calendars").await.unwrap().workspace;
+    // The workspace runs the app whose records these are: its types reach its store.
+    install_app(&workspaces, &workspace, "so.tilo.calendar")
+        .await
+        .unwrap();
     let clock = Pinned::at(pinned_at("2026-10-19T06:00:00Z"));
     // The account whose server keeps the entries: what the calendar service's own writes stand
     // in, so each entry is nested under the account that holds it.
@@ -720,6 +724,10 @@ async fn restarted(
 /// A message arriving after the trigger was set up fires it once, a message the filter leaves
 /// out fires nothing, one the person sent is no arrival, and a restart hears nothing twice.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one scenario, end to end, reads as one test"
+)]
 async fn a_new_message_fires_the_shortcut_watching_mail_once() {
     let dir = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
@@ -737,6 +745,10 @@ async fn a_new_message_fires_the_shortcut_watching_mail_once() {
             .as_bytes(),
     );
     let workspace = workspaces.create("Mail").await.unwrap().workspace;
+    // The workspace runs the app whose records these are: its types reach its store.
+    install_app(&workspaces, &workspace, "so.tilo.mail")
+        .await
+        .unwrap();
     let clock = Pinned::at(pinned_at("2026-11-23T08:00:00Z"));
     keep_account(&workspaces, &workspace, "account-ada", "ada@example.test").await;
     keep_thread(&workspaces, &workspace, "thread-1", "account-ada", "Friday").await;
@@ -850,6 +862,10 @@ async fn a_shortcut_kept_to_her_account_hears_her_mail_and_no_other_account() {
             .as_bytes(),
     );
     let workspace = workspaces.create("Mail").await.unwrap().workspace;
+    // The workspace runs the app whose records these are: its types reach its store.
+    install_app(&workspaces, &workspace, "so.tilo.mail")
+        .await
+        .unwrap();
     let clock = Pinned::at(pinned_at("2026-11-23T08:00:00Z"));
     // The workspace's two accounts, each with its own conversation.
     for (id, address, thread) in [
