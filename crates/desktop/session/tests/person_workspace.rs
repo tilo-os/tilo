@@ -22,7 +22,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use crate::common::people::{CONFIRMATION_REQUIRED, Device, Person, new_workspace, setting};
+use crate::common::people::{CONFIRMATION_REQUIRED, Device, Person, Site, new_workspace, setting};
 
 /// The settings that follow the person: their appearance, as their own workspace keeps it.
 const SETTINGS: (&str, &str) = ("so.tilo.settings", "person");
@@ -216,4 +216,136 @@ fn a_device_writes_its_person_workspace_and_reads_it_back_after_a_restart() {
     laptop.start();
     wait_for_record(&laptop, &own, SETTINGS, "light");
     wait_for_record(&laptop, &own, LIST, &made);
+}
+
+/// Make a workspace on `device`'s shell, as the person does from the bar, and answer the workspace
+/// it made: what waits until the shell and the person's list `own` both hold it.
+fn make_workspace(device: &Device, own: &str) -> String {
+    let before = device.on_shell();
+    let asked = device.act(&new_workspace(), &json!({}));
+    assert!(
+        asked.get("err").is_none(),
+        "{} makes a workspace: {asked}\n{}",
+        device.label,
+        device.diagnostic()
+    );
+    let until = tilo_test_env::hang_deadline();
+    let made = loop {
+        if let Some(made) = device
+            .on_shell()
+            .into_iter()
+            .find(|workspace| !before.contains(workspace))
+        {
+            break made;
+        }
+        assert!(
+            Instant::now() < until,
+            "{} never shows the workspace it made: {asked}\n{}",
+            device.label,
+            device.diagnostic()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    wait_for_record(device, own, LIST, &made);
+    made
+}
+
+/// The person's own order of their workspaces reaches the shell without ending the session.
+///
+/// A pass over the person's list puts the shell's workspaces in the list's order and keeps the
+/// layout it made: keeping it asks the session which workspace is in front, which reads the same
+/// list to tell the person's own workspace from it. A pass that held the list while it kept the
+/// layout ended the session — as it does for a device joining at boot, and here as soon as the
+/// person puts one of their workspaces first from another device.
+#[test]
+fn the_persons_order_reaches_the_shell_without_ending_the_session() {
+    let ada = Person::new("Ada");
+    let site = Site::start(&ada, "Studio");
+    let mut laptop = ada.device("Ada's laptop");
+    let invitation = site.invite(ada.public, tilo_server_protocol::workspaces::Role::Editor);
+    laptop.join(&invitation);
+    laptop.wait_holding(&site.workspace);
+    laptop.wait_showing(&site.workspace);
+    let own = own_workspace(&ada);
+
+    // Two workspaces of theirs: each is founded by their daemon and listed in the workspace that
+    // keeps what is theirs alone.
+    let first = make_workspace(&laptop, &own);
+    let second = make_workspace(&laptop, &own);
+    let shell = laptop.on_shell();
+    let (Some(first_at), Some(second_at)) = (
+        shell.iter().position(|held| *held == first),
+        shell.iter().position(|held| *held == second),
+    ) else {
+        panic!(
+            "{} shows both workspaces it made: {shell:?}\n{}",
+            laptop.label,
+            laptop.diagnostic()
+        );
+    };
+    assert!(
+        first_at < second_at,
+        "{} shows the workspaces in the order they were made: {shell:?}\n{}",
+        laptop.label,
+        laptop.diagnostic()
+    );
+
+    // The person puts the second before the first, as another of their devices does: the list is
+    // the person's order, and this shell takes it on its next pass.
+    let listed = held(&laptop, &own, LIST);
+    laptop
+        .act_on(
+            &own,
+            tilo_user_identity::workspace_list::APP,
+            tilo_user_identity::workspace_list::KIND,
+            "place-workspace",
+            &json!({ "workspace": second, "after": "" }),
+        )
+        .unwrap_or_else(|error| {
+            panic!(
+                "{} puts {second} first in the person's order: {error}\n{}",
+                laptop.label,
+                laptop.diagnostic()
+            )
+        });
+    // The person's list takes the order before the shell does: a change that never reaches it is
+    // no pass to wait for.
+    let until = Instant::now()
+        .checked_add(std::time::Duration::from_secs(30))
+        .expect("the bound fits in an Instant");
+    loop {
+        let now = held(&laptop, &own, LIST);
+        if now != listed {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "{} never takes the order in {}'s list: {now:?}, as it was {listed:?}\n{}",
+            laptop.label,
+            own,
+            laptop.diagnostic()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    // The shell takes the person's order. A pass that kept the layout while it held the list ended
+    // this session instead, and nothing would answer for the order it never took.
+    let until = tilo_test_env::hang_deadline();
+    loop {
+        let shell = laptop.on_shell();
+        let first_at = shell.iter().position(|held| *held == first);
+        let second_at = shell.iter().position(|held| *held == second);
+        if let (Some(first_at), Some(second_at)) = (first_at, second_at)
+            && second_at < first_at
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "{} never takes the person's order: {shell:?}\n{}",
+            laptop.label,
+            laptop.diagnostic()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

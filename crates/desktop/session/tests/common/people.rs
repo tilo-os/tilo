@@ -1453,6 +1453,35 @@ impl Device {
         format!("{}: {files:?}", dir.display())
     }
 
+    /// Run the action `action` of `resource` in `workspace` as a program of the person's at this
+    /// device's daemon, and answer what it settled with: the addressed call a session makes for a
+    /// record of the person's own workspace, whose provider keeps it under an address no listing
+    /// of the workspace names. `provider` and `resource` are the ones the record's own provider
+    /// answers it under.
+    pub fn act_on(
+        &self,
+        workspace: &str,
+        provider: &str,
+        resource: &str,
+        action: &str,
+        args: &Value,
+    ) -> Result<Value, String> {
+        let socket = self.native_socket();
+        let target = tilo_actions::remote::RemoteActionTarget {
+            provider: provider.to_owned(),
+            address: tilo_actions::ActionAddress::new(resource, action),
+        };
+        tilo_rt::app().handle().block_on(async {
+            let calls = tilo_api::calls::Calls::connect(Some(socket.as_path()), None)
+                .await
+                .map_err(|error| format!("{error:#}"))?;
+            calls
+                .act_on(Some(workspace), &target, args)
+                .await
+                .map_err(|error| format!("{error}"))
+        })
+    }
+
     /// The person's device action `action` with `args`, asked on their own connection to this
     /// device's daemon as `tilo device` asks it, in the workspace it holds of theirs: its answer,
     /// asked again until the person's services, which start after the daemon answers, take it.
