@@ -190,15 +190,18 @@ class AppReleaseTests(unittest.TestCase):
                     root=ROOT, config=ROOT / "dist/apps/app-collections.toml",
                     collection=collection, apps="", base=None, tag="",
                 ))
-                read = Path.read_text
+                # Not read and not looked at: t keys a file a job looks at by its contents.
                 tilolang_read: list[Path] = []
 
-                def watched(path: Path, *args, **kwargs):
-                    if path.name == "app.tl":
-                        tilolang_read.append(path)
-                    return read(path, *args, **kwargs)
+                def watching(original):
+                    def watched(path: Path, *args, **kwargs):
+                        if "apps/tl/" in path.as_posix():
+                            tilolang_read.append(path)
+                        return original(path, *args, **kwargs)
+                    return watched
 
-                with mock.patch.object(Path, "read_text", watched):
+                with mock.patch.object(Path, "stat", watching(Path.stat)), \
+                        mock.patch.object(Path, "read_text", watching(Path.read_text)):
                     packages = app_release.native_packages(collection, ROOT, config)
                     binaries = [app["binary"] for app in
                                 app_release.native_apps(collection, ROOT, config)]

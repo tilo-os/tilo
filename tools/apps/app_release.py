@@ -302,10 +302,11 @@ def native_apps(name: str, root: Path = ROOT, cfg: dict | None = None) -> list[d
     """Collection `name`'s native apps (their Cargo package and binary), reading no tilolang package.
 
     A tilolang package has no Cargo package, so what the shared runtime's build resolves
-    against is the native apps alone. A tilolang name the collection lists is checked by its
-    `app.tl` being there, never by its contents: a build that asks only for the packages (the
-    tilolang runtime's, the session's) then reads nothing an edit to an interpreted app
-    changes, and is not built again for one.
+    against is the native apps alone. A tilolang name the collection lists is taken as one
+    without looking at its package at all, not even whether it is there (the full plan checks
+    that): t keys a file a check's job looks at by its contents, so a build that asks only for
+    the packages (the tilolang runtime's, the session's) would otherwise be built again for an
+    edit to any interpreted app.
     """
     cfg = config() if cfg is None else cfg
     catalog: dict[str, dict] = {}
@@ -318,7 +319,7 @@ def native_apps(name: str, root: Path = ROOT, cfg: dict | None = None) -> list[d
         }
     for spec in cfg.get("collections", {}).values():
         for item in spec.get("include", []):
-            if item.startswith("tl-") and (root / "apps/tl" / item[3:] / "app.tl").is_file():
+            if item.startswith("tl-"):
                 catalog.setdefault(item, {"kind": "tilolang"})
     return sorted(
         (catalog[app] for app in resolve_collection(name, catalog, cfg)
