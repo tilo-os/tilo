@@ -11,6 +11,11 @@
 //! release, connects the app wire and its identity as the launch names them, and hands both
 //! connections back here over a private socket, one pair per window. The test's own host speaks on
 //! them, so the closures that drive the app stay in the test.
+//!
+//! A tilolang app's code runs in no process of its own: the session hands each run it starts,
+//! with the connections it made for it, to the device's tilolang host. The test is that host for
+//! the apps it plays: the session hands their runs here, and the test's own host speaks on
+//! the run's connections as the device's would. Every other run goes on to the device.
 
 #![allow(
     clippy::unwrap_used,
@@ -50,6 +55,27 @@ pub struct Played {
     launches: std::sync::Arc<Launches>,
     /// The children playing an app, each for the app and the workspace it plays.
     children: Mutex<Vec<Child>>,
+    /// The runs of tilolang apps this test plays, as the session handed them over, and the
+    /// starts it waits on to hand one.
+    hosted: std::sync::Arc<Mutex<Hosting>>,
+}
+
+/// The tilolang runs the session hands this test, which plays them as their host.
+#[derive(Default)]
+struct Hosting {
+    /// The app and workspace of each start the test waits on, one per start.
+    wanted: Vec<(String, String)>,
+    /// The runs handed over for them, not yet joined.
+    handed: Vec<HostedRun>,
+}
+
+/// One tilolang run the session handed this test: its collaboration connection, attested as
+/// the call that started it, and its identity connection.
+struct HostedRun {
+    app: String,
+    workspace: String,
+    collaboration: OwnedFd,
+    identity: OwnedFd,
 }
 
 /// One playing app: the end of its control connection, and the process it runs as.
@@ -103,6 +129,7 @@ impl Played {
             control,
             launches,
             children: Mutex::new(Vec::new()),
+            hosted: std::sync::Arc::default(),
         }
     }
 
@@ -116,11 +143,31 @@ impl Played {
     /// where this asks for them.
     #[must_use]
     pub fn starting(&self, options: Options) -> Options {
-        let apps = Rc::new(Apps::with_launcher(
-            tilo_app_launch::SessionEnvironment::from_process(),
-            None,
-            Some(self.launcher.path().to_owned()),
-        ));
+        let hosted = std::sync::Arc::clone(&self.hosted);
+        let apps = Rc::new(
+            Apps::with_launcher(
+                tilo_app_launch::SessionEnvironment::from_process(),
+                None,
+                Some(self.launcher.path().to_owned()),
+            )
+            .hosting_runs_in(std::sync::Arc::new(move |device, handed, fds| {
+                let mut hosting = hosted.lock().expect("the hosted runs");
+                let Some(at) = hosting.wanted.iter().position(|(app, workspace)| {
+                    *app == handed.app && *workspace == handed.workspace
+                }) else {
+                    drop(hosting);
+                    return device.hand_over(handed, fds);
+                };
+                hosting.wanted.remove(at);
+                hosting.handed.push(HostedRun {
+                    app: handed.app,
+                    workspace: handed.workspace,
+                    collaboration: fds.collaboration,
+                    identity: fds.identity,
+                });
+                Ok(true)
+            })),
+        );
         Options {
             apps: Some(Rc::clone(&apps) as Rc<dyn AppActions>),
             launch: Some(apps),
@@ -131,7 +178,9 @@ impl Played {
 
     /// Start `app` in `workspace`, with no window, through the session's own launch path: the
     /// daemon decides it, and records the ticket the child's connections are admitted by. Runs the
-    /// session's frames until the child has connected, and does nothing once it has.
+    /// session's frames until the child has connected, and does nothing once it has. A tilolang
+    /// app's start runs the session's frames until it handed the run here, which one window
+    /// joins: each window of it is a start of its own.
     ///
     /// # Panics
     /// The session refused the launch, or the child never connected.
@@ -140,24 +189,72 @@ impl Played {
         if self.playing(app, workspace) {
             return;
         }
+        // A tilolang app's start hands its run here; any other's starts a child.
+        self.hosted
+            .lock()
+            .expect("the hosted runs")
+            .wanted
+            .push((app.to_owned(), workspace.to_owned()));
         let mut started = self
             .launches
             .windowless(app, workspace, None, None)
             .unwrap_or_else(|why| panic!("the session starts {app} in {workspace}: {why}"))
             .unwrap_or_else(|| panic!("{app} is no package this session starts without a window"));
+        let mut answered = false;
         super::wait_for(
             session,
             format!("the launch of {app} in {workspace} to connect"),
-            |_| match started.try_recv() {
-                Ok(Err(why)) => panic!("the session did not start {app} in {workspace}: {why}"),
-                Ok(Ok(())) | Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
-                    self.accepted(app, workspace)
+            |_| {
+                if !answered {
+                    match started.try_recv() {
+                        Ok(Err(why)) => {
+                            panic!("the session did not start {app} in {workspace}: {why}")
+                        }
+                        Ok(Ok(())) => answered = true,
+                        Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
+                        Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                            panic!("the launch of {app} in {workspace} went unanswered")
+                        }
+                    }
                 }
-                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                    panic!("the launch of {app} in {workspace} went unanswered")
-                }
+                self.accepted(app, workspace)
+                    .or_else(|| self.handed(app, workspace).then_some(()))
             },
         );
+        // A start that started a child hands no run: the test waits on none.
+        let mut hosting = self.hosted.lock().expect("the hosted runs");
+        if let Some(at) = hosting
+            .wanted
+            .iter()
+            .position(|(wanted, inside)| wanted == app && inside == workspace)
+        {
+            hosting.wanted.remove(at);
+        }
+    }
+
+    /// The connections of a run of `app` in `workspace` the session handed this test, taken:
+    /// each is joined once.
+    fn take_handed(&self, app: &str, workspace: uuid::Uuid) -> Option<(UnixStream, UnixStream)> {
+        let mut hosting = self.hosted.lock().expect("the hosted runs");
+        let at = hosting.handed.iter().position(|handed| {
+            handed.app == app
+                && uuid::Uuid::parse_str(&handed.workspace).is_ok_and(|id| id == workspace)
+        })?;
+        let handed = hosting.handed.remove(at);
+        Some((
+            UnixStream::from(handed.collaboration),
+            UnixStream::from(handed.identity),
+        ))
+    }
+
+    /// Whether the session handed this test a run of `app` in `workspace` not joined yet.
+    fn handed(&self, app: &str, workspace: &str) -> bool {
+        self.hosted
+            .lock()
+            .expect("the hosted runs")
+            .handed
+            .iter()
+            .any(|handed| handed.app == app && handed.workspace == workspace)
     }
 
     /// The window of `app` in `workspace`, whose records are of `kind`, joined as the launcher
@@ -175,6 +272,12 @@ impl Played {
         kind: &str,
         workspace: uuid::Uuid,
     ) -> collaboration::CollaborationManager {
+        // A run the session handed over joins once, as the device's host joins it: its
+        // connections are the ones the session made for that start.
+        if let Some((wire, identity)) = self.take_handed(app, workspace) {
+            return joined(app, kind, workspace, wire, identity)
+                .unwrap_or_else(|why| panic!("{why}"));
+        }
         let deadline = std::time::Instant::now()
             .checked_add(tilo_test_env::hang_bound())
             .expect("a test deadline");
@@ -198,15 +301,7 @@ impl Played {
         workspace: uuid::Uuid,
     ) -> Result<collaboration::CollaborationManager, String> {
         let (wire, identity) = self.open(app, workspace)?;
-        collaboration::CollaborationManager::join_instance(
-            &collab_types::document::ResourceType::new(kind.to_owned()),
-            OwnedFd::from(wire),
-            &OwnedFd::from(identity),
-            collaboration::RouteSpec::app(app.to_owned(), workspace),
-        )
-        .map_err(|error| format!("the app joins: {error:?}"))?
-        .finish_join()
-        .map_err(|error| format!("the app's route is joined: {error:?}"))
+        joined(app, kind, workspace, wire, identity)
     }
 
     /// A connection of `app`'s child to the app wire and to its identity, as the launcher hands a
@@ -220,6 +315,9 @@ impl Played {
         app: &str,
         workspace: uuid::Uuid,
     ) -> Result<(UnixStream, UnixStream), String> {
+        if let Some(handed) = self.take_handed(app, workspace) {
+            return Ok(handed);
+        }
         let mut children = self.children.lock().expect("the playing apps");
         let child = children
             .iter_mut()
@@ -299,6 +397,26 @@ impl Played {
         }
         self.playing(app, workspace).then_some(())
     }
+}
+
+/// The window of `app` in `workspace`, whose records are of `kind`, joined on its connection to
+/// the app wire `wire` and its identity `identity`.
+fn joined(
+    app: &str,
+    kind: &str,
+    workspace: uuid::Uuid,
+    wire: UnixStream,
+    identity: UnixStream,
+) -> Result<collaboration::CollaborationManager, String> {
+    collaboration::CollaborationManager::join_instance(
+        &collab_types::document::ResourceType::new(kind.to_owned()),
+        OwnedFd::from(wire),
+        &OwnedFd::from(identity),
+        collaboration::RouteSpec::app(app.to_owned(), workspace),
+    )
+    .map_err(|error| format!("the app joins: {error:?}"))?
+    .finish_join()
+    .map_err(|error| format!("the app's route is joined: {error:?}"))
 }
 
 impl Drop for Played {

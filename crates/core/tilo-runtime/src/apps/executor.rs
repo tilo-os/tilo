@@ -100,6 +100,10 @@ enum Process {
     Ordered,
     /// Started by this daemon.
     Here,
+    /// A shell's run that shows nothing, which the device's tilolang host runs
+    /// ([`LaunchKind::Hosted`]): running once decided, and spent by the one connection it vouches
+    /// for.
+    Hosted,
     /// Started by the seat's shell as the pid it named, pinned by the pidfd it handed over.
     Seat {
         pid: u32,
@@ -247,6 +251,14 @@ impl Tickets {
         }
     }
 
+    /// The launch `ticket` is a shell's run that shows nothing, which the device's tilolang
+    /// host runs: no process is started for it, and it admits its one connection.
+    fn hosted(&self, ticket: u64) {
+        if let Some(decided) = self.decided.lock_recover().get_mut(&ticket) {
+            decided.process = Process::Hosted;
+        }
+    }
+
     /// The seat's shell started the ordered launch `ticket` as `pid`, pinned by `pinned`.
     ///
     /// # Errors
@@ -274,13 +286,16 @@ impl Tickets {
         self.decided.lock_recover().remove(&ticket);
     }
 
-    /// What the launch `ticket` was recorded as, once its process runs.
+    /// What the launch `ticket` was recorded as, once its process runs. A hosted run's
+    /// ticket admits one connection, and is spent by it.
     pub(crate) fn admitted(&self, ticket: u64) -> Option<AdmittedLaunch> {
-        let decided = self.decided.lock_recover();
+        let mut decided = self.decided.lock_recover();
         let launch = decided.get(&ticket)?;
-        if matches!(launch.process, Process::Ordered) {
-            return None;
-        }
+        let spent = match launch.process {
+            Process::Ordered => return None,
+            Process::Hosted => true,
+            Process::Here | Process::Seat { .. } => false,
+        };
         let admitted = AdmittedLaunch {
             app: launch.app.clone(),
             workspace: launch.workspace.clone(),
@@ -288,6 +303,9 @@ impl Tickets {
             windowless: launch.windowless,
             member: launch.member.clone(),
         };
+        if spent {
+            decided.remove(&ticket);
+        }
         drop(decided);
         Some(admitted)
     }
@@ -340,6 +358,25 @@ impl super::Apps {
                 session_may_launch(&ask.app)?;
                 (Kind::Session, None)
             }
+            // It runs the app's own code in the device's tilolang host, where the
+            // daemon's own calls that show nothing run it: only an installed tilolang app's, in a
+            // workspace served here, and never with a window.
+            LaunchKind::Hosted => {
+                if !self.launches_into(&ask.workspace) {
+                    return Err(format!(
+                        "workspace {} is not served by this runtime",
+                        ask.workspace
+                    ));
+                }
+                let app = self.installed_app(&ask.app)?;
+                if !ask.windowless || !crate::device::package_runs::runs_in_process(&ask.app) {
+                    return Err(format!(
+                        "{} has no run that shows nothing in this device's tilolang host",
+                        ask.app
+                    ));
+                }
+                (Kind::Package, Some(app))
+            }
         };
         let ticket = self.tickets.decide(
             &ask.app,
@@ -358,8 +395,15 @@ impl super::Apps {
     /// Why the launch is refused.
     pub(crate) fn order_for_shell(&self, ask: &LaunchAsk) -> Result<LaunchOrder, String> {
         let (ticket, package) = self.decide_resolved(ask)?;
-        self.order(ticket, ask, package.as_ref())
-            .inspect_err(|_| self.tickets.forget(ticket))
+        let order = self
+            .order(ticket, ask, package.as_ref())
+            .inspect_err(|_| self.tickets.forget(ticket))?;
+        // A hosted run has no process for the shell to start: it runs once handed to the
+        // device's tilolang host, and its connection reaches the daemon as the shell makes it.
+        if matches!(ask.kind, LaunchKind::Hosted) {
+            self.tickets.hosted(ticket);
+        }
+        Ok(order)
     }
 
     /// Decide `ask`, a launch the daemon makes for another caller (an app's, an agent's), and
@@ -370,6 +414,14 @@ impl super::Apps {
     /// # Errors
     /// The launch is refused, or its process could not be started here.
     pub(crate) fn launch_asked(&self, ask: &LaunchAsk) -> Result<u64, String> {
+        // A hosted run is a shell's: the daemon runs its own calls that show nothing in its
+        // tilolang host directly.
+        if matches!(ask.kind, LaunchKind::Hosted) {
+            return Err(format!(
+                "{} is a run a shell hands to the device's tilolang host",
+                ask.app
+            ));
+        }
         let (ticket, package) = self.decide_resolved(ask)?;
         // A daemon of the device's own account starts no window: the seat's shell holds the
         // person's display and their grants.
@@ -429,6 +481,13 @@ impl super::Apps {
                     ask.app
                 ));
             }
+            LaunchKind::Hosted => (
+                OrderCommand::Hosted,
+                package.map_or_else(
+                    || self.display_name(&ask.app),
+                    |package| package.display_name.clone(),
+                ),
+            ),
         };
         Ok(LaunchOrder {
             ticket,
@@ -562,6 +621,12 @@ impl super::Apps {
         adopt: &Adopt,
         process: runtime_portal::descriptors::Owned,
     ) -> Result<u64, String> {
+        if matches!(adopt.kind, LaunchKind::Hosted) {
+            return Err(format!(
+                "{} runs in the device's tilolang host, which no shell's process is",
+                adopt.app
+            ));
+        }
         if let Some(ticket) =
             self.tickets
                 .seat_launch_of(adopt.pid, &adopt.app, &adopt.workspace, adopt.window)

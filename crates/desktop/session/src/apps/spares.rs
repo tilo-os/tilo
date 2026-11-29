@@ -507,7 +507,7 @@ impl Apps {
     }
 
     /// Tell the daemon the launch `ticket` it answered starts no process, and why.
-    fn launch_never_started(&self, ticket: Option<u64>, why: &str) {
+    pub(super) fn launch_never_started(&self, ticket: Option<u64>, why: &str) {
         let Some(ticket) = ticket else {
             return;
         };

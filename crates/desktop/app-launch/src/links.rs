@@ -52,8 +52,15 @@ pub trait Connects {
     fn shell_ui(&self, app: &str, instance: u64, launcher_pid: Option<u32>) -> Option<OwnedFd>;
 
     /// The collaboration connection of a call of `app` in `workspace` that shows nothing:
-    /// attested as that call, and handed no view to open.
-    fn collaboration_with_no_view(&self, app: &str, workspace: &str, call: u64) -> Option<OwnedFd>;
+    /// attested as that call, and handed no view to open. `ticket` is the daemon's ticket of the
+    /// call, which the connection is vouched for with.
+    fn collaboration_with_no_view(
+        &self,
+        app: &str,
+        workspace: &str,
+        call: u64,
+        ticket: Option<u64>,
+    ) -> Option<OwnedFd>;
 }
 
 /// A window of a tilolang app whose instance a tilolang host runs: the
@@ -860,6 +867,7 @@ mod tests {
             app: &str,
             _workspace: &str,
             _call: u64,
+            _ticket: Option<u64>,
         ) -> Option<OwnedFd> {
             let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket");
             self.made.borrow_mut().push((app.to_owned(), theirs.into()));

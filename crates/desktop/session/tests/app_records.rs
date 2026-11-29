@@ -175,13 +175,17 @@ fn in_window<R: Send>(
     played.start(session, app, workspace);
     let workspace_id = uuid::Uuid::parse_str(workspace).expect("a workspace id");
     let kind = format!("tl.{app}.{root_type}");
+    // Read on this thread, which holds the environment lock the session's scope took: the first
+    // read of the app store names it to the process under that lock, which the window's thread
+    // would wait on for as long as the session runs.
+    let bundle = bundle(app);
     std::thread::scope(|scope| {
         let window = scope.spawn(|| -> Result<R, String> {
             let manager = played.join(app, &kind, workspace_id);
             let connection = tilolang_process::connection::Connection::new(manager)?;
             let store = ResourceStore::new(std::rc::Rc::new(connection.port(None)));
             let host = Host::open(store, me(), None, || None).map_err(|error| error.to_string())?;
-            host.load_bundle(&bundle(app))
+            host.load_bundle(&bundle)
                 .map_err(|error| error.to_string())?;
             let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
             loop {

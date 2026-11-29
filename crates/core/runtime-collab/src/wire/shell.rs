@@ -218,6 +218,10 @@ pub enum LaunchKind {
     /// lock screen, a part the person bound to a program's view): the daemon records it only where
     /// the app is one the image ships, never one the session named of its own.
     Session,
+    /// A tilolang app's run that shows nothing, which the shell hands to the device's
+    /// tilolang host: no process of the shell's runs it, so the daemon counts the launch as running
+    /// once it decided it, and the run's one connection is vouched for with its ticket.
+    Hosted,
 }
 
 /// A launch the shell asks the daemon for ([`ShellCall::Launch`]): the daemon checks the app is
@@ -294,7 +298,13 @@ pub struct PackageCommand {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OrderCommand {
     Package(PackageCommand),
-    Host { kind: HostKind, entry: HostEntry },
+    Host {
+        kind: HostKind,
+        entry: HostEntry,
+    },
+    /// Nothing for the shell to start: a [`LaunchKind::Hosted`] launch runs in the device's
+    /// tilolang host.
+    Hosted,
 }
 
 /// A launch the daemon decided and recorded, which this shell starts as its person: one the shell

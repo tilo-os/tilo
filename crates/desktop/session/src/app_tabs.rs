@@ -210,14 +210,20 @@ impl Connects for ServiceLinks {
 
     /// The collaboration connection of a call of `app` that shows nothing: recorded as that call,
     /// which the broker admits and hands no view to open.
-    fn collaboration_with_no_view(&self, app: &str, workspace: &str, call: u64) -> Option<OwnedFd> {
+    fn collaboration_with_no_view(
+        &self,
+        app: &str,
+        workspace: &str,
+        call: u64,
+        ticket: Option<u64>,
+    ) -> Option<OwnedFd> {
         let socket = self.socket()?;
         let mut stream = tilo_files::native::socket::connect(&socket)
             .inspect_err(|error| {
                 tracing::warn!(%error, %app, "a call that shows nothing could not reach its workspace");
             })
             .ok()?;
-        self.launches.record_no_view(app, workspace, call);
+        self.launches.record_no_view(app, workspace, call, ticket);
         if let Err(error) =
             launcher::services::write_collab_window_handoff(&mut stream, app, workspace, call)
         {

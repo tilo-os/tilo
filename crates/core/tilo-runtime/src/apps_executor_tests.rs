@@ -264,6 +264,78 @@ tilo_test_env::scenario! {
         }
     }
 
+    // A tilolang app's run that shows nothing runs in the device's tilolang host, which the
+    // shell hands it to: nothing is left for the shell to start, so the daemon holds the launch as
+    // running once it decided it, and its ticket admits the run's one connection. An app
+    // whose code runs in no tilolang host is refused one, and only a shell asks for one.
+    phase a_hosted_run_is_running_once_decided_and_admits_one_connection;
+    {
+        const TL: &str = "so.tilo.hosted";
+        let (_temp, root) = canonical_temp();
+        let mut store = Store::new(&root);
+        let package = format!(
+            "[package]\nid = \"{TL}\"\nversion = \"0.1.0\"\nkind = \"app\"\n\
+             runtime = \"tilo-runtime/2026.07\"\noptional-runtimes = [\"tilolang/1.0.0\"]\n\n\
+             [publisher]\nidentity = \"ed25519:{}\"\nsignature = \"\"\n\n\
+             [sandbox]\nnamespaces = [\"user\", \"pid\", \"uts\", \"ipc\", \"mount\", \"net\"]\n\
+             seccomp = \"tilo-default\"\nlandlock = \"strict\"\n\n\
+             [sandbox.net]\nmode = \"off\"\n\n\
+             [entrypoint]\nbin = \"bin/tilolang-process\"\ntype = \"gui\"\n\
+             runtime = \"tilolang/1.0.0\"\n",
+            "00".repeat(32)
+        );
+        store.install(TL, &package, &[("app.wasm", b"module")]);
+        store.install(VIEWER, &manifest(VIEWER, "gui", ""), &[("probe", b"binary")]);
+        let mut environment = tilo_test_env::ScopedEnv::new();
+        environment
+            .remove("TILO_APPS_SYSTEM_DIR")
+            .set("TILO_APPS_DATA_DIR", &store.root);
+        let bundles = root.join("runtimes");
+        for version in ["2026.07", "1.0.0"] {
+            std::fs::create_dir_all(bundles.join(version)).unwrap();
+            std::fs::write(bundles.join(version).join("bundle.toml"), "").unwrap();
+        }
+        environment.set("TILO_RUNTIME_BUNDLE_DIR", &bundles);
+        assert!(
+            crate::device::package_runs::runs_in_process(TL),
+            "its payload carries the module its code is"
+        );
+        let hosted = |app: &str| {
+            let mut ask = LaunchAsk::package(app, WORKSPACE);
+            ask.kind = runtime_collab::wire::shell::LaunchKind::Hosted;
+            ask.windowless = true;
+            ask
+        };
+        for seat in [false, true] {
+            let apps = apps(&store, &root, vec![root.join("missing/tilo-launcher")]);
+            let apps = Arc::new(if seat { apps.ordering_of_the_seat() } else { apps });
+            let launcher = DeviceLauncher(Arc::clone(&apps));
+            let order = launcher.launch(hosted(TL)).unwrap();
+            assert_eq!(order.command, OrderCommand::Hosted, "nothing for the shell to start");
+            assert!(apps.launched.0.lock().unwrap().is_empty(), "the daemon started nothing");
+            let admitted = launcher
+                .admitted(order.ticket)
+                .expect("the hosted run's connection is admitted at once");
+            assert_eq!(
+                (admitted.app.as_str(), admitted.workspace.as_str(), admitted.windowless),
+                (TL, WORKSPACE, true)
+            );
+            assert_eq!(
+                launcher.admitted(order.ticket),
+                None,
+                "its ticket admits one connection"
+            );
+
+            let unhosted = launcher.launch(hosted(VIEWER)).unwrap_err();
+            assert!(unhosted.contains("tilolang host"), "{unhosted}");
+            let mut windowed = hosted(TL);
+            windowed.windowless = false;
+            assert!(launcher.launch(windowed).is_err(), "a hosted run shows nothing");
+            let own = apps.launch_asked(&hosted(TL)).unwrap_err();
+            assert!(own.contains("a shell hands"), "{own}");
+        }
+    }
+
     // What the shell sees become of a launch it started is kept on the daemon's record of it, and
     // its end forgets the launch; a process the shell holds already (a kept app it took back, a
     // window it draws itself) is decided as a launch and bound to it once.

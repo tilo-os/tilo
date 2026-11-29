@@ -71,6 +71,9 @@ struct Window {
     launch: Option<u32>,
     /// The call shows nothing: the app's code runs for it and no view is handed to it.
     no_view: bool,
+    /// The daemon's ticket of the call that shows nothing, which no process of this session's
+    /// runs: what its connection is vouched for with.
+    ticket: Option<u64>,
 }
 
 /// A launch a service, an app or an agent asked this session for, waiting for the pass that starts
@@ -181,7 +184,8 @@ impl Launches {
         self: &std::sync::Arc<Self>,
         ask: runtime_collab::wire::shell::LaunchAsk,
     ) -> Result<Decision, String> {
-        {
+        // A hosted run is no process the daemon could have ordered of this session.
+        if !matches!(ask.kind, runtime_collab::wire::shell::LaunchKind::Hosted) {
             let mut ordered = self.ordered.lock_recover();
             if let Some(at) = ordered
                 .iter()
@@ -377,6 +381,16 @@ impl Launches {
                 self.never_started(
                     order.ticket,
                     format!("{} is no launch this session starts", path.display()),
+                );
+                return;
+            }
+            OrderCommand::Hosted => {
+                self.never_started(
+                    order.ticket,
+                    format!(
+                        "{} runs in the device's tilolang host, not this session",
+                        order.app
+                    ),
                 );
                 return;
             }
@@ -744,13 +758,15 @@ impl Launches {
             instance,
             launch,
             no_view: false,
+            ticket: None,
         });
     }
 
     /// Record that the session is about to connect the call `call` of `app` in `workspace`, which
     /// shows nothing: an agent's step or the workspace starts the app's code without a view. The
-    /// broker admits the connection as that call, and hands it no view to open.
-    pub fn record_no_view(&self, app: &str, workspace: &str, call: u64) {
+    /// broker admits the connection as that call, and hands it no view to open. `ticket` is the
+    /// daemon's ticket of the call, which the connection is vouched for with.
+    pub fn record_no_view(&self, app: &str, workspace: &str, call: u64, ticket: Option<u64>) {
         let mut windows = self.windows.lock_recover();
         windows.retain(|window| !window.is(app, workspace, call));
         windows.push(Window {
@@ -759,6 +775,7 @@ impl Launches {
             instance: call,
             launch: None,
             no_view: true,
+            ticket,
         });
     }
 
@@ -939,7 +956,9 @@ impl Launches {
         }
         Some(AuthenticatedApplicationLaunch {
             continuation_instance: Some(instance),
-            launch_ticket: record.launch.and_then(|launch| self.ticket_of(launch)),
+            launch_ticket: record
+                .ticket
+                .or_else(|| record.launch.and_then(|launch| self.ticket_of(launch))),
             windowless: record.no_view,
             opened_for: None,
             opened_with: None,

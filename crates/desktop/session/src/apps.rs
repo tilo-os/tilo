@@ -42,6 +42,13 @@ mod windows;
 
 /// The connections and grants a tilolang instance runs with, opened for one app in one
 /// workspace: the same for a window's instance and for one that shows nothing.
+/// What a test that plays a tilolang app's run takes each run a session hands over
+/// with ([`Apps::hosting_runs_in`]), beside the device's processes it hands the runs it
+/// does not play to: whether its process started for it.
+#[cfg(feature = "test-support")]
+pub type RunHost =
+    Arc<dyn Fn(&DeviceProcesses, HandedInstance, HandedFds) -> std::io::Result<bool> + Send + Sync>;
+
 struct AppConnections {
     /// The member the instance runs for.
     person: String,
@@ -234,6 +241,10 @@ struct State {
     /// workspace and app, and the session hands each tilolang window's instance to it. `Err` says
     /// why this session reaches no daemon.
     processes: Option<Result<DeviceProcesses, String>>,
+    /// Where a test that plays a tilolang app's run takes the runs this session hands
+    /// over, in place of the device's processes ([`Apps::hosting_runs_in`]).
+    #[cfg(feature = "test-support")]
+    run_host: Option<RunHost>,
     /// This session's tools service, once it lent it: what a tilolang app's `File.open` asks, on a
     /// connection made for that app.
     tools: Option<crate::tools::Handle>,
@@ -411,6 +422,32 @@ impl Apps {
         Self::with_launcher(environment, wake, launcher)
     }
 
+    /// This session, handing each tilolang run it starts to `host`, which hands the device's
+    /// processes what it does not play: a test that plays an app's run in its own process is
+    /// the tilolang host the run happens in, and speaks on the connections the session made for
+    /// it.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn hosting_runs_in(self, host: RunHost) -> Self {
+        self.state.borrow_mut().run_host = Some(host);
+        self
+    }
+
+    /// Hand `handed` with its connections `fds` to the process of its workspace and app:
+    /// whether its process started for it.
+    fn hand_run(
+        processes: &DeviceProcesses,
+        #[cfg(feature = "test-support")] host: Option<&RunHost>,
+        handed: HandedInstance,
+        fds: HandedFds,
+    ) -> std::io::Result<bool> {
+        #[cfg(feature = "test-support")]
+        if let Some(host) = host {
+            return host(processes, handed, fds);
+        }
+        processes.hand_over(handed, fds)
+    }
+
     /// As [`Self::new`], starting packages through `launcher` : a session built beside its own
     /// launcher (a test's) knows where it is.
     #[must_use]
@@ -458,6 +495,8 @@ impl Apps {
                 refusals: None,
                 wake,
                 processes: None,
+                #[cfg(feature = "test-support")]
+                run_host: None,
                 tools: None,
                 chosen: None,
                 view: None,
@@ -921,12 +960,21 @@ impl Apps {
             locale: Self::person_locale(),
             link_home,
         };
+        #[cfg(feature = "test-support")]
+        let host = self.state.borrow().run_host.clone();
         // The daemon verifies the package and may start the process: never on the session's
         // loop.
         let handing = std::thread::Builder::new()
             .name("tilolang-handover".into())
             .spawn(move || {
-                if let Err(error) = processes.hand_over(handed, fds) {
+                let handed = Self::hand_run(
+                    &processes,
+                    #[cfg(feature = "test-support")]
+                    host.as_ref(),
+                    handed,
+                    fds,
+                );
+                if let Err(error) = handed {
                     tracing::error!(
                         %error,
                         instance,
@@ -2530,28 +2578,60 @@ impl Apps {
             .links
             .clone()
             .ok_or_else(|| format!("{app} reaches no workspace from this session"))?;
-        Self::no_view_connection(&links, app, workspace).map(|(_, connection)| connection)
+        Self::no_view_connection(&links, app, workspace, None).map(|(_, connection)| connection)
     }
 
     /// A new instance of `app` in `workspace`, and its collaboration connection attested
-    /// windowless.
+    /// windowless, vouched for with the daemon's `ticket` of the call when it decided one.
     fn no_view_connection(
         links: &Links,
         app: &str,
         workspace: &str,
+        ticket: Option<u64>,
     ) -> Result<(u64, std::os::fd::OwnedFd), String> {
         let instance = links.next_instance();
         links
             .connections()
-            .collaboration_with_no_view(app, workspace, instance)
+            .collaboration_with_no_view(app, workspace, instance, ticket)
             .map(|connection| (instance, connection))
             .ok_or_else(|| format!("{app} could not reach its workspace with no window"))
+    }
+
+    /// The device's daemon decides the call that shows nothing of `app` in `workspace` before a
+    /// run of it starts: no process of this session's runs it, so the daemon's ticket of the call
+    /// is what its connection is vouched for with. `None` for a session no daemon decides, whose
+    /// apps reach no socket of one.
+    ///
+    /// # Errors
+    /// The session could not ask the daemon.
+    fn no_view_decision(
+        &self,
+        app: &str,
+        workspace: &Workspace,
+    ) -> Result<Option<crate::launches::Decision>, String> {
+        let Some(launches) = self.state.borrow().launches.clone() else {
+            return Ok(None);
+        };
+        if !launches.decided_by_the_daemon() {
+            return Ok(None);
+        }
+        // The start made again once the daemon decided it is that decision's.
+        let decided = self.state.borrow_mut().decided_order.take();
+        if let Some(order) = decided {
+            return Ok(Some(crate::launches::Decision::Ordered(order)));
+        }
+        let mut ask = runtime_collab::wire::shell::LaunchAsk::package(app, workspace.id.clone());
+        ask.kind = runtime_collab::wire::shell::LaunchKind::Hosted;
+        ask.windowless = true;
+        launches.order(ask).map(Some)
     }
 
     /// Start an instance of `app` in `workspace` in its tilolang host with no window: what an
     /// action that shows nothing runs in, whether an agent invokes it or the workspace starts the
     /// app. The instance gets the connections and grants a window's instance gets, and its
     /// collaboration connection is attested windowless, so the broker never hands it an `open`.
+    /// The device's daemon decides the call first; while it decides, the start waits for its
+    /// answer and is made again then.
     fn start_with_no_view(&self, app: &str, workspace: &Workspace) -> Result<(), ApiError> {
         let links = self.state.borrow().links.clone();
         let (Ok(processes), Some(links)) = (self.device_processes(), links) else {
@@ -2559,38 +2639,63 @@ impl Apps {
                 "{app}'s instance runs in no tilolang host here"
             )));
         };
-        let resources = self
-            .app_connections(app, &workspace.id)
-            .map_err(ApiError::Failed)?;
+        let ticket = match self
+            .no_view_decision(app, workspace)
+            .map_err(ApiError::Failed)?
+        {
+            Some(crate::launches::Decision::Deciding(id)) => {
+                let (again, workspace) = (app.to_owned(), workspace.clone());
+                self.when_decided(
+                    id,
+                    app.to_owned(),
+                    None,
+                    Box::new(move |apps| {
+                        apps.start_with_no_view(&again, &workspace).map(|()| true)
+                    }),
+                );
+                return Ok(());
+            }
+            Some(crate::launches::Decision::Ordered(order)) => Some(order.ticket),
+            None => None,
+        };
+        let failed = |why: String| {
+            self.launch_never_started(ticket, &why);
+            ApiError::Failed(why)
+        };
+        let resources = self.app_connections(app, &workspace.id).map_err(failed)?;
         let (instance, collaboration) =
-            Self::no_view_connection(&links, app, &workspace.id).map_err(ApiError::Failed)?;
-        processes
-            .hand_over(
-                HandedInstance {
-                    // What the person may do in the app is the device's to decide when the action
-                    // reaches it, so the instance is handed no policy to decide with.
-                    app: app.to_owned(),
-                    workspace: workspace.id.clone(),
-                    instance,
-                    person: resources.person,
-                    document: None,
-                    reveal: None,
-                    open: None,
-                    locale: Self::person_locale(),
-                    link_home: self.link_home(&workspace.id),
-                },
-                HandedFds {
-                    patch: None,
-                    collaboration,
-                    identity: resources.identity,
-                    content: resources.content,
-                    chooser: resources.chooser,
-                    clipboard: resources.clipboard,
-                    tools: resources.tools,
-                    presses: None,
-                },
-            )
-            .map_err(|error| ApiError::Failed(error.to_string()))?;
+            Self::no_view_connection(&links, app, &workspace.id, ticket).map_err(failed)?;
+        #[cfg(feature = "test-support")]
+        let host = self.state.borrow().run_host.clone();
+        Self::hand_run(
+            &processes,
+            #[cfg(feature = "test-support")]
+            host.as_ref(),
+            HandedInstance {
+                // What the person may do in the app is the device's to decide when the action
+                // reaches it, so the instance is handed no policy to decide with.
+                app: app.to_owned(),
+                workspace: workspace.id.clone(),
+                instance,
+                person: resources.person,
+                document: None,
+                reveal: None,
+                open: None,
+                locale: Self::person_locale(),
+                link_home: self.link_home(&workspace.id),
+            },
+            HandedFds {
+                patch: None,
+                collaboration,
+                identity: resources.identity,
+                content: resources.content,
+                chooser: resources.chooser,
+                clipboard: resources.clipboard,
+                tools: resources.tools,
+                presses: None,
+            },
+        )
+        .map_err(|error| ApiError::Failed(error.to_string()))?;
         Ok(())
     }
 
@@ -3257,6 +3362,11 @@ fn ordered(
             entry: HostEntry::Program { path },
             ..
         } => Planned::program(path, context)?,
+        OrderCommand::Hosted => {
+            return Err(tilo_app_launch::PlanError::NothingToStart(
+                order.app.clone(),
+            ));
+        }
     };
     planned.ticket = Some(order.ticket);
     Ok(planned)
