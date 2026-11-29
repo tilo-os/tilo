@@ -77,8 +77,8 @@ for image in "${images[@]}"; do
       # resolution, so the shared workspace crates compile once. The server itself is the
       # server image's components in os/components.toml (`images = ["host"]`), the entry a swap
       # into a server builds from too.
-      read -ra host_components <<<"$(python3 os/scripts/install-components.py --dry-run --format cargo --all --image host)"
-      mapfile -t host_bins < <(python3 os/scripts/install-components.py --dry-run --format bins --all --image host)
+      read -ra host_components <<<"$(python3 -I os/scripts/install-components.py --dry-run --format cargo --all --image host)"
+      mapfile -t host_bins < <(python3 -I os/scripts/install-components.py --dry-run --format bins --all --image host)
       packages+=("${host_components[@]}"
                  -p tilo-fs --bin fs
                  -p linux-vm --bin tilo-linux-vm --bin tilo-hosted-jail
@@ -100,9 +100,9 @@ for image in "${images[@]}"; do
     host-dev)
       # The runtime that runs the device's steps and the dev-VM CLI, as os/components.toml
       # declares them, so this names no binary of its own.
-      read -ra dev_components <<<"$(python3 os/scripts/install-components.py --dry-run --format cargo native-runtime-host device-steps vm-cli)"
+      read -ra dev_components <<<"$(python3 -I os/scripts/install-components.py --dry-run --format cargo native-runtime-host device-steps vm-cli)"
       packages+=("${dev_components[@]}")
-      mapfile -t dev_bins < <(python3 os/scripts/install-components.py --dry-run --format bins native-runtime-host device-steps vm-cli)
+      mapfile -t dev_bins < <(python3 -I os/scripts/install-components.py --dry-run --format bins native-runtime-host device-steps vm-cli)
       bins+=("${dev_bins[@]}") ;;
     *)
       die "unknown server image $image: api, vm-host, server, host or host-dev" ;;

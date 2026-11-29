@@ -34,7 +34,7 @@ snapshot_for_build "$snapshot" "$rpms" x86_64
 # install, not only its signed provenance: a stale snapshot fails here, before the build. The
 # run's own image-rpms was built from these Containerfiles.
 if [[ $rpms_source == "$rpms_ref" ]]; then
-  python3 os/dev/verify-rpm-snapshot-buildkit.py "$rpms_ref"
+  python3 -I os/dev/verify-rpm-snapshot-buildkit.py "$rpms_ref"
 fi
 # The context is what the image copies and nothing else, so no checkout metadata reaches the
 # build and a one-crate change moves one file in it. Source bytes and the pinned base and snapshot

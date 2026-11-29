@@ -32,7 +32,7 @@ snapshot_for_build "$snapshot" "$rpms" x86_64
 # install, not only its signed provenance: a stale snapshot fails here, before the build. The
 # build's own image-rpms was built from these Containerfiles.
 if [[ $rpms_source == "$rpms_ref" ]]; then
-  python3 os/dev/verify-rpm-snapshot-buildkit.py "$rpms_ref"
+  python3 -I os/dev/verify-rpm-snapshot-buildkit.py "$rpms_ref"
 fi
 # The pinned Firecracker release, as a named build context. It comes from os-assets' outputs and
 # is checksum-verified here; nothing downloads it.

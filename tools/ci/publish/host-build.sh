@@ -78,7 +78,7 @@ bins=(tilo-runtime tilo fs tilo-linux-vm tilo-hosted-jail tilo-api
 # installation left for the first boot, applied before the server starts.
 vm_units=(tilo-vm-reconcile-image.service tilo-vm-restore.service tilo-vm-incoming.service)
 if (( dev )); then
-  mapfile -t dev_bins < <(python3 os/scripts/install-components.py --dry-run --format bins native-runtime-host device-steps vm-cli)
+  mapfile -t dev_bins < <(python3 -I os/scripts/install-components.py --dry-run --format bins native-runtime-host device-steps vm-cli)
   bins+=("${dev_bins[@]}")
   for unit in "${vm_units[@]}"; do
     [[ -f crates/os/tilo-device-steps/data/$unit ]] || die "no crates/os/tilo-device-steps/data/$unit"
@@ -119,7 +119,7 @@ cat "${containerfiles[@]}" > "$context/Containerfile"
 mkdir -p "$context/bin"
 cp "$binaries"/* "$context/bin/"
 # The server image's components, placed as os/components.toml says (`images = ["host"]`).
-python3 os/scripts/install-components.py --all --image host --from "$binaries" \
+python3 -I os/scripts/install-components.py --all --image host --from "$binaries" \
   --dest "$context/host-components" --quiet
 args=(--platform linux/amd64
       --build-arg "HOST_BASE=localhost/tilo-host-base:built"

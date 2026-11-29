@@ -156,18 +156,18 @@ Path(target).write_text(json.dumps({
 PY
   if [ -n "${TILO_INSTALLER_TARGET_SIGNATURE:-}" ]; then
     signature=$TILO_INSTALLER_TARGET_SIGNATURE
-    python3 tools/ci/publish/layout-signature.py "$target_dir/oci" "$TILO_INSTALLER_TARGET_DIGEST" \
+    python3 -I tools/ci/publish/layout-signature.py "$target_dir/oci" "$TILO_INSTALLER_TARGET_DIGEST" \
       "$signature/payload.json" "$signature/signature" \
       || die "could not attach $signature's signature to the preloaded target"
     jq -cS '{schema: "tilo.installer-offline-target.v1", repository, target_digest,
              architecture, hardware_profile, update_origin}' "$target_dir/target.json" \
       > "$target_dir/target.signed.json"
     mv "$target_dir/target.signed.json" "$target_dir/target.json"
-    python3 os/dev/installer-offline-target.py verify "$target_dir" >/dev/null \
+    python3 -I os/dev/installer-offline-target.py verify "$target_dir" >/dev/null \
       || die "the preloaded target is not a signed offline transport"
     export TILO_INSTALLER_DEV_TARGET=0 TILO_INSTALLER_DEV_KEY=1
   else
-    python3 os/dev/installer-offline-target.py verify "$target_dir" --development >/dev/null \
+    python3 -I os/dev/installer-offline-target.py verify "$target_dir" --development >/dev/null \
       || die "the preloaded target is not a verified development transport"
     export TILO_INSTALLER_DEV_TARGET=1
   fi
