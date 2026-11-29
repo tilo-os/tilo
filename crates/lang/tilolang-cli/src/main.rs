@@ -53,7 +53,7 @@ const USAGE: &[(&str, &str)] = &[
         "dev",
         "\
   tilolang dev [DIR] [--search DIR]... [--headless] [--software] [--state DIR] [--repo DIR]
-  tilolang dev [DIR] --session SESSION [--search DIR]... [--repo DIR] [--once]
+  tilolang dev [DIR] --session SESSION [--search DIR]... [--repo DIR]
       develop the package in a Tilo session: the one the tool starts, or the one --session names
       (its --ready file, runtime directory, control socket or state directory). Every saved .tl
       file is compiled and installed as this device's own development build by the session's
@@ -61,8 +61,7 @@ const USAGE: &[(&str, &str)] = &[
       its records, scroll and selection. A compile error is printed and the app keeps running.
       Without --session the tool starts the session, and --headless (no window), --software
       (lavapipe only) and --state DIR (the session's identity, apps and workspace) are its.
-      --once delivers the package's build, opens it and ends instead of watching. Needs a Tilo
-      checkout: DIR's, the current directory's, --repo's or $TILO_REPO's. See
+      Needs a Tilo checkout: DIR's, the current directory's, --repo's or $TILO_REPO's. See
       docs/tilolang-dev.md.",
     ),
     (
@@ -643,13 +642,11 @@ fn dev_command(args: &[String]) -> Result<(), String> {
     let mut software = false;
     let mut state = None;
     let mut repo = None;
-    let mut once = false;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--search" => search.push(value(&mut iter, arg)?.into()),
             "--session" => session = Some(PathBuf::from(value(&mut iter, arg)?)),
-            "--once" => once = true,
             "--headless" => headless = true,
             "--software" => software = true,
             "--state" => state = Some(PathBuf::from(value(&mut iter, arg)?)),
@@ -675,7 +672,6 @@ fn dev_command(args: &[String]) -> Result<(), String> {
         software,
         state,
         repo,
-        once,
     })
 }
 

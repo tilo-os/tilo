@@ -1,7 +1,7 @@
 //! `cargo headless swap NAME`: an edit brought into the headless session this checkout runs.
 //!
-//! A tilolang app (`apps/tl/NAME`) is compiled against the session's runtime and handed to it by
-//! `tilolang dev --once`, which the open app takes over with its state: seconds. Anything else is
+//! A tilolang app (`apps/tl/NAME`) is built against the session's runtime and installed into its
+//! app store, which the open app takes over with its state: seconds. Anything else is
 //! a program of the session's build: the build is made again (on t where t is at hand, only what
 //! the edit reaches compiling), and the session's runner (`cargo headless`) starts the session
 //! again on it, its state kept.
@@ -69,7 +69,7 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     }
     let began = Instant::now();
     if repo.join("apps/tl").join(&name).join("app.tl").is_file() {
-        swap_app(&repo, &text, &ready, &name)?;
+        swap_app(&repo, &state, &text, &name)?;
     } else {
         swap_program(&repo, &state, &ready, &name)?;
     }
@@ -77,28 +77,69 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The tilolang app `name`, compiled and delivered to the session once.
-fn swap_app(repo: &Path, ready_text: &str, ready: &Path, name: &str) -> Result<(), String> {
-    let bin = PathBuf::from(json::string_field(ready_text, "bin").unwrap_or_default());
+/// The tilolang app `name`, built into its signed package against the session's runtime and
+/// installed into the session's app store, as the session's start installs it: a development
+/// session's daemon follows that store and hands the new build to the app's open windows.
+fn swap_app(repo: &Path, state: &Path, ready_text: &str, name: &str) -> Result<(), String> {
+    let field = |key: &str| PathBuf::from(json::string_field(ready_text, key).unwrap_or_default());
+    let (bin, store) = (field("bin"), field("store"));
+    let runtimes = store.join("runtimes");
+    let version = std::fs::read_to_string(runtimes.join(".version"))
+        .map_err(|error| format!("{}/.version: {error}", runtimes.display()))?;
+    let out = state.join("work").join(format!("swap-{name}"));
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).map_err(|error| format!("{}: {error}", out.display()))?;
     let status = std::process::Command::new(bin.join("tilolang"))
-        .arg("dev")
+        .arg("build")
+        .arg("--locked")
         .arg(repo.join("apps/tl").join(name))
         .arg("--search")
         .arg(repo.join("apps/tl"))
-        .arg("--session")
-        .arg(ready)
-        .arg("--repo")
-        .arg(repo)
-        .arg("--once")
+        .arg("--out")
+        .arg(&out)
+        .arg("--tilo-runtime")
+        .arg(format!("tilo-runtime/{}", version.trim()))
+        .stdout(std::process::Stdio::null())
         .status()
         .map_err(|error| format!("could not run {}/tilolang: {error}", bin.display()))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "apps/tl/{name} was not swapped in (above); the session runs the build it had"
-        ))
+    if !status.success() {
+        return Err(format!(
+            "apps/tl/{name} did not build (above); the session runs the build it had"
+        ));
     }
+    // The build writes the app's package beside those of the packages it uses (Notes'
+    // Discussion): each is installed, as the session's start installs them.
+    let mut packages: Vec<PathBuf> = std::fs::read_dir(&out)
+        .map_err(|error| format!("{}: {error}", out.display()))?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "tapp")
+        })
+        .collect();
+    packages.sort();
+    for package in &packages {
+        let status = std::process::Command::new(bin.join("tilo-install"))
+            .env_remove("TILO_APPS_SYSTEM_DIR")
+            .env("TILO_RUNTIME_BUNDLE_DIR", &runtimes)
+            .arg("--offline-store")
+            .arg(&store)
+            .arg("install")
+            .arg(package)
+            .args(["--allow-self-signed", "--force", "--ignore-missing-runtime"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .map_err(|error| format!("could not run {}/tilo-install: {error}", bin.display()))?;
+        if !status.success() {
+            return Err(format!(
+                "{} was not installed (above); the session runs the build it had",
+                package.display()
+            ));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&out);
+    Ok(())
 }
 
 /// The session's build made again with `name` in it, and the session started again on it.
