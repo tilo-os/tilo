@@ -84,7 +84,7 @@ pub use ids::{Entropy, IdsError, IdsLock, OsEntropy, SeededEntropy};
 pub use meta::{PERSONAL_RESOURCE_TYPE, PackageMeta, custom_section};
 pub use package::{
     Binding, BlockKind, Compiled, CompiledBlock, CompiledProgram, FileSyntax, PROGRAM_APP_PREFIX,
-    check, check_package, compile_block, compile_block_for, compile_package,
+    check, check_package, check_package_meta, compile_block, compile_block_for, compile_package,
     compile_package_source, compile_package_source_for, compile_package_source_with,
     compile_package_with, compile_program, compile_program_reading, parse, parse_package,
     parse_package_files,

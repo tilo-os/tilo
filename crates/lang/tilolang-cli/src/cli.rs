@@ -2517,30 +2517,101 @@ fn check_platforms(requested: &[CheckPlatformArg]) -> Vec<tilo_app_builder::Pack
 /// A `check` stage: its JSON name, its progress label, and the work.
 type CheckStage<'a> = (&'static str, &'static str, &'a dyn Fn() -> Result<()>);
 
+/// The tilolang apps the workspace holding `start` keeps: each `apps/tl/<app>` with an `app.tl`,
+/// which [`tilo_app_builder::sources::workspace_apps`] never lists, since it finds the Rust apps
+/// alone.
+fn tilolang_apps(start: &Path) -> Vec<PathBuf> {
+    let root = std::path::absolute(start).unwrap_or_else(|_| start.to_path_buf());
+    for dir in root.ancestors() {
+        let Ok(entries) = std::fs::read_dir(dir.join("apps/tl")) else {
+            continue;
+        };
+        let mut apps: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.join("app.tl").is_file())
+            .collect();
+        apps.sort();
+        return apps;
+    }
+    Vec::new()
+}
+
 fn lint_workspace(start: &Path) -> Result<Value> {
-    let apps = tilo_app_builder::sources::workspace_apps(start)?;
+    let mut apps = tilo_app_builder::sources::workspace_apps(start)?;
+    apps.extend(tilolang_apps(start));
+    // What each tilolang package a check has typed is, by its directory: an app is checked
+    // against its siblings' metadata, as a build compiles it against theirs.
+    let mut typed: std::collections::BTreeMap<PathBuf, tilolang::PackageMeta> =
+        std::collections::BTreeMap::new();
+    // The packages each search directory offers, read once: an app's build finds the native
+    // packages beside it, and reading them per app would read the whole tree's again.
+    let mut offers: std::collections::BTreeMap<Vec<PathBuf>, Vec<tilolang::PackageMeta>> =
+        std::collections::BTreeMap::new();
     let mut contracts = Vec::new();
+    let mut code = Vec::new();
     let mut failures = Vec::new();
     for app in &apps {
-        let report = tilo_app_builder::contract::check_app(app)?;
-        contracts.push(json!({"app": app, "findings": report.to_json()}));
-        if report.passed() {
+        // A Rust app's contract reads its Cargo package; a tilolang app has none, and its code,
+        // type-checked below, is its contract.
+        if app.join("Cargo.toml").is_file() {
+            let report = tilo_app_builder::contract::check_app(app)?;
+            contracts.push(json!({"app": app, "findings": report.to_json()}));
+            if !report.passed() {
+                println!(
+                    "[check] {} in {}",
+                    tilo_app_builder::contract::CHECK,
+                    app.display()
+                );
+                print!("{}", report.render());
+                failures.push(app.display().to_string());
+            }
+        }
+        // What the app's code compiles to, checked against the packages a build gives it: an app
+        // that calls a package by its address without `use`, an unknown field or a refusal to
+        // compile is found here. The lints alone build nothing, so they never see one.
+        if !app.join("app.tl").is_file() {
             continue;
         }
-        println!(
-            "[check] {} in {}",
-            tilo_app_builder::contract::CHECK,
-            app.display()
-        );
-        print!("{}", report.render());
-        failures.push(app.display().to_string());
+        let search = tilolang::source::search_of(app, &[]);
+        if let std::collections::btree_map::Entry::Vacant(entry) = offers.entry(search.clone()) {
+            let published =
+                tilolang_tilo::platform::published_packages(&search).map_err(anyhow::Error::msg)?;
+            entry.insert(published);
+        }
+        let published = offers.get(&search).cloned().unwrap_or_default();
+        let provided: Vec<String> = published.iter().map(|meta| meta.app.clone()).collect();
+        let checked = type_check(app, &published, &provided, &mut typed);
+        match checked {
+            Ok(diagnostics) if diagnostics.is_empty() => {}
+            Ok(diagnostics) => {
+                println!("[check] the code of {}", app.display());
+                for (at, diagnostic) in &diagnostics {
+                    println!("{}", diagnostic.render(&at.display().to_string()));
+                }
+                code.push(json!({
+                    "app": app,
+                    "diagnostics": diagnostics
+                        .iter()
+                        .map(|(_, diagnostic)| diagnostic.to_json())
+                        .collect::<Vec<_>>(),
+                }));
+                failures.push(app.display().to_string());
+            }
+            Err(why) => {
+                println!(
+                    "[check] the code of {} could not be read: {why}",
+                    app.display()
+                );
+                failures.push(app.display().to_string());
+            }
+        }
     }
-    let summary = json!({"contracts": contracts});
+    let summary = json!({"contracts": contracts, "code": code});
     if !failures.is_empty() {
         return Err(failed(
             format!(
-                "the {} failed for {} of {} app(s): {}",
-                tilo_app_builder::contract::CHECK,
+                "the checks failed for {} of {} app(s): {}",
                 failures.len(),
                 apps.len(),
                 failures.join(", ")
@@ -2548,12 +2619,48 @@ fn lint_workspace(start: &Path) -> Result<Value> {
             summary,
         ));
     }
-    println!(
-        "the {} passed for {} app(s)",
-        tilo_app_builder::contract::CHECK,
-        apps.len()
-    );
+    println!("the checks passed for {} app(s)", apps.len());
     Ok(summary)
+}
+
+/// The diagnostics of the tilolang app at `app` and of the packages it uses, typed in dependency
+/// order against `platform` and the metadata already `typed` (which this adds to): a package
+/// that does not compile is said once, under the directory it stands in.
+///
+/// # Errors
+/// The app's sources or one of theirs cannot be read.
+fn type_check(
+    app: &Path,
+    platform: &[tilolang::PackageMeta],
+    provided: &[String],
+    typed: &mut std::collections::BTreeMap<PathBuf, tilolang::PackageMeta>,
+) -> Result<Vec<(PathBuf, tilolang::Diagnostic)>> {
+    let order =
+        tilolang::source::dependency_order_with(app, &[], provided).map_err(anyhow::Error::msg)?;
+    let mut diagnostics = Vec::new();
+    for dir in order {
+        if typed.contains_key(&dir) {
+            continue;
+        }
+        let source = tilolang::source::PackageSource::read_dir(&dir).map_err(anyhow::Error::msg)?;
+        let ids = tilolang::source::read_ids(&dir).unwrap_or_default();
+        let mut imports = platform.to_vec();
+        imports.extend(typed.values().cloned());
+        match tilolang::check_package_meta(&source, &ids, &imports) {
+            Ok(meta) => {
+                typed.insert(dir, meta);
+            }
+            Err(found) => {
+                diagnostics.extend(
+                    found
+                        .into_iter()
+                        .map(|diagnostic| (dir.clone(), diagnostic)),
+                );
+                break;
+            }
+        }
+    }
+    Ok(diagnostics)
 }
 
 /// The surface contract of an app certified with the workspace: what its

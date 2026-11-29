@@ -418,6 +418,18 @@ pub fn check(source: &str, ids: &IdsLock, imports: &[PackageMeta]) -> Vec<Diagno
         .unwrap_or_default()
 }
 
+/// A package of files, type-checked and described without compiling its code: the metadata a
+/// package that `use`s it compiles against, and the diagnostics one that does not compile has.
+/// A check of every app stops at neither a machine code module nor the work of making one.
+pub fn check_package_meta(
+    source: &PackageSource,
+    ids: &IdsLock,
+    imports: &[PackageMeta],
+) -> Result<PackageMeta, Vec<Diagnostic>> {
+    analyze_package(source, ids, imports, None, &mut SeededEntropy(0))
+        .map(|analyzed| emit_package(analyzed).meta)
+}
+
 fn doc(lines: &[String]) -> String {
     lines.join("\n")
 }
