@@ -2503,6 +2503,9 @@ impl Task {
         let changed = matches!(&report, Ok(report) if report.changed);
         // What a record's write named, for its readers and its outcome.
         if let Some(route) = DocumentRoute::of_message(&message) {
+            // A record only some members read is sealed to that set's group, which the write
+            // names: this is where a device that did not make it learns that group.
+            self.note_readers(&route, &message);
             let surface = match &message {
                 neighbour_wire::NeighbourMsg::AppDocument { envelope, .. }
                     if envelope.kind == collab_types::OpKind::Change =>
@@ -2567,6 +2570,23 @@ impl Task {
             if changed {
                 self.follow_governance(workspace_id);
             }
+        }
+    }
+
+    /// `message`, a write of `route`, names the reader set its record is sealed to: register
+    /// that set's group here, so this device can ask it for the keys the record needs. A
+    /// document's id carries the set's digest alone, so a device that did not write the record
+    /// could not name the group at all, and the record waited on its keys for good.
+    fn note_readers(&self, route: &DocumentRoute, message: &neighbour_wire::NeighbourMsg) {
+        let neighbour_wire::NeighbourMsg::AppDocument {
+            readers: Some(readers),
+            ..
+        } = message
+        else {
+            return;
+        };
+        if let Ok(workspace) = route.workspace_id() {
+            self.workspace_keys.reader_group(workspace, readers);
         }
     }
 

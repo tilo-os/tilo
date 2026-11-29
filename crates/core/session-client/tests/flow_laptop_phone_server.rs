@@ -509,8 +509,8 @@ async fn flow_laptop_picks_the_canvas_shell_and_it_is_their_layout() {
 /// No data path backs a view yet, so the answer is words.
 ///
 /// The turn answers on the server, and the reading device is sent the conversation's documents,
-/// but they are sealed for the conversation's readers (the person and their agent), and its
-/// session never gets their keys: it waits on them, and reads none of the conversation.
+/// sealed for the conversation's readers (the person and their agent): that device's session
+/// takes the keys of the set its records name, and reads the answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
     const QUESTION: &str = "Child mortality in Africa by country since 2000";

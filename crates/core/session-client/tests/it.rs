@@ -93,6 +93,8 @@ mod passkey_root;
 mod place_workspace;
 #[path = "plain_http.rs"]
 mod plain_http;
+#[path = "reader_set_reads.rs"]
+mod reader_set_reads;
 #[path = "recovery.rs"]
 mod recovery;
 #[path = "resume.rs"]

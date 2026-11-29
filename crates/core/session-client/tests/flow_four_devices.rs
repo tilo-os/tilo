@@ -540,8 +540,8 @@ async fn flow_window_moved_by_its_move_action_shows_on_the_other_devices_monitor
 /// runs on the server, where the workspace's agents run: the laptop holds none of it.
 ///
 /// The turn answers on the server, and the reading device is sent the conversation's documents,
-/// but they are sealed for the conversation's readers (the person and their agent), and its
-/// session never gets their keys: it waits on them, and reads none of the conversation.
+/// sealed for the conversation's readers (the person and their agent): that device's session
+/// takes the keys of the set its records name, and reads the answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn flow_laptop_asleep_mid_turn_the_server_finishes_it() {
     let f = Box::pin(four_devices()).await;
