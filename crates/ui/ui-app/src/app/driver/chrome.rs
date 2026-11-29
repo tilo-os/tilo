@@ -261,6 +261,16 @@ impl Driver {
     #[must_use]
     pub fn window_bar_layout(&self) -> crate::window_toolbar::BarLayout {
         use crate::window_toolbar::{BarControl, BarLayout};
+        /// What one of the window's own controls is called in the bar: what it does, not where
+        /// it stands.
+        fn window_part(control: crate::widget::window_controls::WindowControl) -> &'static str {
+            use crate::widget::window_controls::WindowControl;
+            match control {
+                WindowControl::Minimize => "minimize",
+                WindowControl::Maximize => "maximize",
+                WindowControl::Close => "close",
+            }
+        }
         fn in_row(node: &InspectionNode, part: &'static str, row: Rect, out: &mut Vec<BarControl>) {
             let [x, y, width, height] = node.rect;
             let rect = Rect::new(x, y, x + width, y + height);
@@ -269,9 +279,11 @@ impl Driver {
                 && rect.area() > 0.0
                 && row.contains(rect.center())
             {
+                let id = node.test_id.clone().unwrap_or_default();
+                let part = crate::widget::window_controls::WindowControl::of_target(&id)
+                    .map_or(part, window_part);
                 let mut control =
-                    BarControl::new(part, node.test_id.clone().unwrap_or_default(), rect)
-                        .named(access.name.clone().unwrap_or_default());
+                    BarControl::new(part, id, rect).named(access.name.clone().unwrap_or_default());
                 if node.widget == "OverflowButton" {
                     control = control.menu();
                 }
@@ -304,23 +316,35 @@ impl Driver {
             if row.area() > 0.0 {
                 in_row(&self.inspection().root, part, row, &mut controls);
             }
+            // A row that holds the bar keeps the window's controls at its trailing end. A frame
+            // that draws them itself has them read above, by what they do; one that hands them
+            // to the row and draws none of its own — a window held in a hand, where the row is
+            // the whole bar — leaves them to the furniture the row reserved for them, so the
+            // person finds Close at every size.
+            if let Some(held) = frame.held_bar() {
+                let furniture = crate::widget::window_header::RowFurniture::of(held);
+                for (control, rect) in furniture.controls.iter() {
+                    let name = window_part(control);
+                    if rect.area() > 0.0 && !controls.iter().any(|found| found.part == name) {
+                        controls.push(BarControl::new(name, control.target(), rect));
+                    }
+                }
+            }
         } else if let Some(part) =
             crate::widget::window_header::content_bar(self.app.root_widget.as_ref())
         {
             // The app's own row holds the bar: its furniture stands at the row's trailing end.
-            use crate::widget::window_controls::WindowControl;
             let furniture = self
                 .bar
                 .as_deref()
                 .and_then(super::super::part_bar::PartBar::held_furniture)
                 .unwrap_or_else(|| crate::widget::window_header::RowFurniture::of(part));
             for (control, rect) in furniture.controls.iter() {
-                let part = match control {
-                    WindowControl::Minimize => "minimize",
-                    WindowControl::Maximize => "maximize",
-                    WindowControl::Close => "close",
-                };
-                controls.push(BarControl::new(part, control.target(), rect));
+                controls.push(BarControl::new(
+                    window_part(control),
+                    control.target(),
+                    rect,
+                ));
             }
         } else if !self.bar_at_rest {
             // At rest the bar stands over the window's top edge, out of the way: nothing of it

@@ -854,7 +854,9 @@ fn a_row_holding_the_bar_names_its_new_tab_and_opens_one() {
     driver.resize((1280, 800)).expect("layout");
     tilo_ui::shell_tabs::take_requests();
 
-    // The bar reserves the room the control stands in, beside the window's search.
+    // The bar reserves the room the window's own controls stand in, beside its search: a window
+    // whose row holds the bar stands with no shell around it here, so the row carries the
+    // window's minimize, maximize and close itself.
     let kept = driver
         .root::<tilo_ui_nav::NavShell>()
         .geometry()
@@ -864,7 +866,7 @@ fn a_row_holding_the_bar_names_its_new_tab_and_opens_one() {
         (kept
             - crate::widget::window_header::merged_row_width_with(
                 1280.0,
-                crate::widget::window_header::FurnitureControls::Desktop,
+                crate::widget::window_header::FurnitureControls::OwnWindow,
             ))
         .abs()
             < 0.5,

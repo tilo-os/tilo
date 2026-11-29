@@ -209,9 +209,11 @@ impl PartBar {
         let size = tilo_ui_base::scale::logical_size(window.device_size(), window.scale_factor());
         // Where the shell leaves the frame to the app, the bar carries the window's minimize,
         // maximize and close in their pill at its trailing end, under the hand that also drags
-        // by it; where the desktop draws them, it carries none of its own.
+        // by it. A window whose own header row holds the bar has no other frame to draw them:
+        // the row keeps them itself, so the person always finds Close, on a desktop that draws
+        // the frame or on none.
         let own_frame = window.app_draws_frame(app.input.platform);
-        self.controls = if own_frame {
+        self.controls = if own_frame || may_hold {
             crate::widget::window_header::FurnitureControls::OwnWindow
         } else {
             crate::widget::window_header::FurnitureControls::Desktop
