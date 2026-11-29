@@ -255,23 +255,23 @@ fn place_header(
         0
     };
     // A column too narrow for the row its buttons make stands what a menu could not carry: the
-    // app's primary action, narrowed to its icon before it ever leaves the row, and every
-    // control the row hosts, each in the narrow form it fits itself to (a strip of choices
-    // folds into a picker). A menu could run neither a control nor an icon the row dropped: a
-    // person would have to open it to find what the window is for, or which view they are in.
-    // What is left of the row's buttons waits in that menu, which runs them.
+    // app's primary action, narrowed to its icon before it ever leaves the row, and each control
+    // that cannot fold what it holds (a window's mark, a view switch). A control that folds its
+    // own commands — a strip the app hosts, a toolbar — gives way and folds them, rather than
+    // pushing the primary or the mark out of the row. What is left of the row's buttons waits in
+    // the menu, which runs them.
     let mut forced: Vec<(usize, f64)> = Vec::new();
     if must == 0 && !inputs.actions_listed {
-        for index in 0..primary_keep.min(items.len()) {
-            let width = compact.get(index).copied().unwrap_or(0.0);
-            if width > 0.0 {
-                forced.push((index, width));
-            }
-        }
+        let primary = fit.primary.and_then(|primary| {
+            let width = compact.get(primary).copied().unwrap_or(0.0);
+            (width > 0.0).then_some((primary, width))
+        });
+        let mut controls: Vec<(usize, f64, bool)> = Vec::with_capacity(fit.controls.len());
         for control in &fit.controls {
             let Some((part, natural, _)) = items.get(*control) else {
                 continue;
             };
+            let hosted = ctx.widget(*part).is_some_and(super::hosted_toolbar);
             let narrow = ctx
                 .widget(*part)
                 .and_then(|widget| {
@@ -280,23 +280,9 @@ fn place_header(
                     >(widget)
                 })
                 .and_then(|narrows| narrows.narrow_width());
-            let wanted = narrow.unwrap_or(*natural);
-            if let Some(slot) = forced.iter_mut().find(|(index, _)| *index == *control) {
-                slot.1 = slot.1.max(wanted);
-            } else if wanted > 0.0 {
-                forced.push((*control, wanted));
-            }
+            controls.push((*control, narrow.unwrap_or(*natural), hosted));
         }
-        forced.sort_by_key(|(index, _)| *index);
-        // What stands shares the room the row has beside its overflow button.
-        let spaces = forced.len().saturating_sub(1) + usize::from(!forced.is_empty());
-        let room = (avail - more_w - gap * f64_of_usize(spaces)).max(1.0);
-        let wanted: f64 = forced.iter().map(|(_, width)| *width).sum();
-        if wanted > room {
-            for (_, width) in &mut forced {
-                *width = (*width * room / wanted).max(1.0);
-            }
-        }
+        forced = short_row_keeps(primary, &controls, avail, more_w, gap);
         for (index, width) in &forced {
             if let Some(slot) = full.get_mut(*index) {
                 *slot = *width;
@@ -575,4 +561,69 @@ fn place_header(
         );
     }
     Ok(())
+}
+
+/// What a header row too narrow for its buttons keeps: the app's primary action and each control
+/// that cannot fold what it holds (a window's mark, a view switch), at the narrow width each
+/// takes. `controls` is each control's index, the width it asks (its narrow form where it has
+/// one) and whether it folds its own commands (a strip the app hosts, a toolbar). What stands
+/// shares the room the row has beside its overflow button.
+fn short_row_keeps(
+    primary: Option<(usize, f64)>,
+    controls: &[(usize, f64, bool)],
+    avail: f64,
+    more_w: f64,
+    gap: f64,
+) -> Vec<(usize, f64)> {
+    let mut kept: Vec<(usize, f64)> = Vec::new();
+    if let Some((index, width)) = primary.filter(|(_, width)| *width > 0.0) {
+        kept.push((index, width));
+    }
+    for (index, width, folds_itself) in controls {
+        if *folds_itself || *width <= 0.0 || kept.iter().any(|(held, _)| held == index) {
+            continue;
+        }
+        kept.push((*index, *width));
+    }
+    kept.sort_unstable_by_key(|(index, _)| *index);
+    let spaces = kept.len().saturating_sub(1) + usize::from(!kept.is_empty());
+    let room = (avail - more_w - gap * f64_of_usize(spaces)).max(1.0);
+    let wanted: f64 = kept.iter().map(|(_, width)| *width).sum();
+    if wanted > room {
+        for (_, width) in &mut kept {
+            *width = (*width * room / wanted).max(1.0);
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_row_keeps;
+
+    /// The row the architecture review found: a column 296 px wide whose second action is a
+    /// hosted control asking 256 px, beside the app's primary action at its icon, a window's
+    /// change mark and the overflow button. The primary and the mark keep their places; the
+    /// wide hosted control gives way and folds what it holds, and what stands fits beside More.
+    #[test]
+    fn a_short_row_keeps_its_primary_and_mark_and_folds_a_wide_hosted_control() {
+        let kept = short_row_keeps(
+            Some((0, 32.0)),
+            &[(1, 256.0, true), (2, 16.0, false)],
+            296.0,
+            32.0,
+            8.0,
+        );
+        let indices: Vec<usize> = kept.iter().map(|(index, _)| *index).collect();
+        assert_eq!(
+            indices,
+            vec![0, 2],
+            "the primary and the mark stand, and a hosted control folds its own commands"
+        );
+        let total: f64 = kept.iter().map(|(_, width)| *width).sum::<f64>() + 8.0 + 32.0;
+        assert!(
+            total <= 296.0 + 0.5,
+            "what stands fits beside the overflow button: {total}"
+        );
+    }
 }
