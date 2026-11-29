@@ -457,16 +457,29 @@ impl Opening {
     }
 }
 
+/// What the device sealed beside an instance, read off the descriptors its request points at:
+/// the answers it decided for the app's actions, the packages the providers it uses publish, the
+/// apps installed here and the workspace's content. Each travels beside the packet, as the module
+/// does, since it grows with the workspace or the device's apps.
+struct Sealed {
+    /// What the device said of the app's declared actions, handed with the instance.
+    verdicts: Vec<tilo_actions::shown::ActionDecision>,
+    /// What the providers the device registered publish, handed with the instance.
+    provided: Vec<tilo_actions::remote::ProvidedPackage>,
+    /// The tilolang apps installed here, by id, each with the id its documents are kept under.
+    installed: std::collections::BTreeMap<String, String>,
+    /// The workspace's content as this window reads it, none where the device reads no service.
+    content: Option<tilolang_tilo::content::WorkspaceContent>,
+}
+
 enum Stage {
     /// The module, decoded on a thread of its own.
     Module {
         request: InstanceRequest,
         broker: Descriptor,
         decoded: Receiver<Result<Bundle, AdmitError>>,
-        /// What the device said of the app's declared actions, handed with the instance.
-        verdicts: Vec<tilo_actions::shown::ActionDecision>,
-        /// What the providers the device registered publish, handed with the instance.
-        provided: Vec<tilo_actions::remote::ProvidedPackage>,
+        /// What the device sealed beside the instance for its opening.
+        sealed: Sealed,
     },
     /// The connection joining the route, in the background of its manager.
     Joining {
@@ -680,13 +693,12 @@ impl TilolangProcess {
             }
             changed |= running.hosted.set_content(content.cloned());
         }
-        let encoded = content
-            .and_then(|content| serde_json::to_string(content).ok())
-            .unwrap_or_default();
         for opening in &mut self.opening {
             match &mut opening.stage {
-                Stage::Module { request, .. } if request.workspace == workspace => {
-                    request.content.clone_from(&encoded);
+                Stage::Module {
+                    request, sealed, ..
+                } if request.workspace == workspace => {
+                    sealed.content = content.cloned();
                 }
                 Stage::Joining { spec, .. } if spec.workspace == workspace => {
                     spec.content = content.cloned();
@@ -791,6 +803,35 @@ impl TilolangProcess {
             None => Vec::new(),
             Some(fd) => sealed_json(fd, request.provided_len, "the provided packages")?,
         };
+        let installed = match &fds.installed {
+            None => std::collections::BTreeMap::new(),
+            Some(fd) => sealed_json(fd, request.installed_len, "the installed apps")?,
+        };
+        let content = match &fds.workspace_content {
+            None => None,
+            Some(fd) => {
+                let reading = sealed_bytes(fd, request.content_len, "the workspace's content")?;
+                match serde_json::from_slice(&reading) {
+                    Ok(content) => Some(content),
+                    Err(error) => {
+                        // The daemon made this JSON from its workspaces; one that does not read
+                        // leaves the root as no limit and no refusal, and says why.
+                        tracing::warn!(
+                            %error,
+                            "a workspace's content the daemon named does not read: this window \
+                             reads no limit and no refusal"
+                        );
+                        None
+                    }
+                }
+            }
+        };
+        let sealed = Sealed {
+            verdicts,
+            provided,
+            installed,
+            content,
+        };
         let (app, instance) = (request.app.clone(), request.instance);
         let reveal = request.reveal.clone();
         let open = request.open.clone();
@@ -822,8 +863,7 @@ impl TilolangProcess {
                 request,
                 broker: fds.broker,
                 decoded,
-                verdicts,
-                provided,
+                sealed,
             },
             window,
             identity: Some(fds.identity),
@@ -888,8 +928,7 @@ impl TilolangProcess {
                     request,
                     broker,
                     decoded,
-                    verdicts,
-                    provided,
+                    sealed,
                 } => {
                     let bundle = match decoded.try_recv() {
                         Ok(bundle) => bundle?,
@@ -898,8 +937,7 @@ impl TilolangProcess {
                                 request,
                                 broker,
                                 decoded,
-                                verdicts,
-                                provided,
+                                sealed,
                             };
                             return Ok(Step::Waiting);
                         }
@@ -908,13 +946,8 @@ impl TilolangProcess {
                         }
                     };
                     opening.reached("module");
-                    opening.stage = self.join(
-                        request,
-                        broker,
-                        opening.identity.as_ref(),
-                        bundle,
-                        (verdicts, provided),
-                    )?;
+                    opening.stage =
+                        self.join(request, broker, opening.identity.as_ref(), bundle, sealed)?;
                 }
                 Stage::Joining {
                     spec,
@@ -955,10 +988,12 @@ impl TilolangProcess {
         broker: Descriptor,
         identity: Option<&Descriptor>,
         bundle: Bundle,
-        (verdicts, provided): (
-            Vec<tilo_actions::shown::ActionDecision>,
-            Vec<tilo_actions::remote::ProvidedPackage>,
-        ),
+        Sealed {
+            verdicts,
+            provided,
+            installed,
+            content,
+        }: Sealed,
     ) -> Result<Stage, AdmitError> {
         if bundle.meta.app != request.app {
             return Err(AdmitError::IdMismatch {
@@ -998,27 +1033,11 @@ impl TilolangProcess {
         .map_err(|error| AdmitError::Join(format!("{error:?}")))?;
         Ok(Stage::Joining {
             spec: Spec {
-                installed: request.installed,
+                installed,
                 provided,
                 verdicts,
                 language: request.language,
-                content: if request.content.is_empty() {
-                    None
-                } else {
-                    match serde_json::from_str(&request.content) {
-                        Ok(content) => Some(content),
-                        Err(error) => {
-                            // The daemon made this JSON from its workspaces; one that does not
-                            // read leaves the root as no limit and no refusal, and says why.
-                            tracing::warn!(
-                                %error,
-                                "a workspace's content the daemon named does not read: this \
-                                 window reads no limit and no refusal"
-                            );
-                            None
-                        }
-                    }
-                },
+                content,
                 shows: request.shows,
                 link_home: request.link_home.as_deref().and_then(|home| {
                     match serde_json::from_str(home) {
@@ -1487,13 +1506,20 @@ fn sealed_json<T: serde::de::DeserializeOwned>(
     len: u64,
     what: &str,
 ) -> Result<T, AdmitError> {
+    let bytes = sealed_bytes(fd, len, what)?;
+    serde_json::from_slice(&bytes).map_err(|error| AdmitError::Module(format!("{what}: {error}")))
+}
+
+/// The bytes `what` the daemon sealed beside the instance in `fd`, `len` bytes of them: what a
+/// reading the daemon made is read as, before it is parsed.
+fn sealed_bytes(fd: &Descriptor, len: u64, what: &str) -> Result<Vec<u8>, AdmitError> {
     let error = |error: &dyn std::fmt::Display| AdmitError::Module(format!("{what}: {error}"));
     let len = usize::try_from(len).map_err(|e| error(&e))?;
     let mapping = tilo_shm::Mapping::map_sealed(fd, true, len, len).map_err(|e| error(&e))?;
-    let bytes = mapping
+    mapping
         .get(0, len)
-        .ok_or_else(|| error(&"shorter than they say"))?;
-    serde_json::from_slice(bytes).map_err(|e| error(&e))
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| error(&"shorter than they say"))
 }
 
 /// The bundle the immutable shared buffer `fd` holds, `len` bytes of it.

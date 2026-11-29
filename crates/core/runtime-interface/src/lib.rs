@@ -11,7 +11,7 @@ pub mod tools;
 /// current one or any since [`OLDEST_RUNTIME_INTERFACE_VERSION`]
 /// (docs/architecture/compatibility.md). `interface.toml` holds the schema,
 /// and the repository policy fails a change to it that keeps the number.
-pub const RUNTIME_INTERFACE_VERSION: u32 = 66;
+pub const RUNTIME_INTERFACE_VERSION: u32 = 67;
 
 /// The oldest runtime interface version this build still works with. An app
 /// built against any version from it to [`RUNTIME_INTERFACE_VERSION`] runs.
@@ -32,4 +32,4 @@ pub const RUNTIME_INTERFACE_VERSION: u32 = 66;
 /// version (`runtime_portal::packet::SPOKEN_SINCE_RUNTIME_INTERFACE`): an app runs on the
 /// tilolang runtime it was built with, whose process this daemon no longer talks to once the
 /// link's version moved past it.
-pub const OLDEST_RUNTIME_INTERFACE_VERSION: u32 = 66;
+pub const OLDEST_RUNTIME_INTERFACE_VERSION: u32 = 67;

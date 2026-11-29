@@ -550,18 +550,14 @@ pub struct InstanceRequest {
     /// kind, and a link is given to the app's `open-link`; `None` for a window opened without
     /// one.
     pub open: Option<OpenRequest>,
-    /// The tilolang apps installed here, by id, each with the id its documents are kept under: a
-    /// package the app uses that is one of them is another app, whose documents the instance reads
-    /// from that app's own document and whose changes it asks of that app's link. A package it uses
-    /// that is not installed as an app keeps its documents in the app's own.
-    pub installed: std::collections::BTreeMap<String, String>,
-    /// The workspace's content as this window reads it (`tilolang_tilo::content::WorkspaceContent`
-    /// as JSON): its owners' limits on what members post there and the content a limit refused, so
-    /// a view shows why a file is missing. Empty where no device service reads one, and then the
-    /// root reads as no limit and no refusal.
-    ///
-    /// Always written, as every field of a packet is.
-    pub content: String,
+    /// How long the tilolang apps installed here, in [`InstanceFds::installed`], are, in bytes. A
+    /// device with many apps installed lists more than a packet holds, so the list travels beside
+    /// it, as the module does.
+    pub installed_len: u64,
+    /// How long the workspace's content in [`InstanceFds::workspace_content`] is, in bytes. The
+    /// content a limit refused has no cap, so the reading travels beside the packet, as the module
+    /// does.
+    pub content_len: u64,
     /// Where the workspace's resources open on the web, as the session knows it
     /// (`tilolang_tilo::share::LinkHome`, as JSON): what the instance's host mints a resource's
     /// `share-link` under. `None` where the workspace's host serves no page, and then the link is
@@ -638,6 +634,19 @@ connections! {
         /// the module does, since a shell that uses many packages declares more than one packet
         /// holds. `None` when the device decides none.
         verdicts: Option<Descriptor> [with = "crate::packet::optional_fd"],
+        /// The tilolang apps installed here (`(id, document)` pairs as a JSON map), sealed: a
+        /// package the app uses that is one of them is another app, whose documents the instance
+        /// reads from that app's own document and whose changes it asks of that app's link, and one
+        /// that is not installed as an app keeps its documents in the app's own. They travel beside
+        /// the packet, as the module does: a device with many apps installed lists more than one
+        /// packet holds. `None` when the device knows none (an app that uses no package).
+        installed: Option<Descriptor> [with = "crate::packet::optional_fd"],
+        /// The workspace's content as this window reads it (`tilolang_tilo::content::WorkspaceContent`
+        /// as JSON), sealed: its owners' limits on what members post there and the content a limit
+        /// refused, so a view shows why a file is missing. It travels beside the packet, as the
+        /// module does, since the content a limit refused has no cap. `None` where the device reads
+        /// no service or has read nothing, and then the root reads as no limit and no refusal.
+        workspace_content: Option<Descriptor> [with = "crate::packet::optional_fd"],
         /// What the providers this device registered publish at fixed addresses, as packages
         /// (`tilo_actions::remote::ProvidedPackage`, as a JSON list), sealed: a package the app
         /// uses that is one of them is called at the addresses its provider registered. They
@@ -703,6 +712,16 @@ impl InstanceFds {
                 .transpose()?,
             provided: self
                 .provided
+                .as_ref()
+                .map(Descriptor::try_clone)
+                .transpose()?,
+            installed: self
+                .installed
+                .as_ref()
+                .map(Descriptor::try_clone)
+                .transpose()?,
+            workspace_content: self
+                .workspace_content
                 .as_ref()
                 .map(Descriptor::try_clone)
                 .transpose()?,
@@ -1168,10 +1187,10 @@ mod tests {
                 hash: "ab".repeat(32),
                 name: Some("plan.md".into()),
             })),
-            installed: [("so.tilo.lang.tasks".into(), "so.tilo.lang.todo".into())].into(),
+            installed_len: 0,
             link_home: None,
             provided_len: 0,
-            content: String::new(),
+            content_len: 0,
             verdicts_len: 0,
         }
     }
@@ -1269,6 +1288,8 @@ mod tests {
                         tools,
                         verdicts,
                         provided: None,
+                        installed: None,
+                        workspace_content: None,
                     },
                 }
                 .send(&session)
@@ -1406,6 +1427,8 @@ mod tests {
                     tools: None,
                     verdicts: None,
                     provided: None,
+                    installed: None,
+                    workspace_content: None,
                 },
             }
             .send(&session)

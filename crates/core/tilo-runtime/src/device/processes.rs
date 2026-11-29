@@ -439,6 +439,10 @@ pub struct Processes {
     /// The content last handed to each workspace's processes, so a reading that did not move is
     /// said no second time.
     contents: Mutex<HashMap<String, String>>,
+    /// What the tests say is installed here, in place of the app store's catalogue: the apps an
+    /// instance that uses packages is handed.
+    #[cfg(test)]
+    installed_for_test: OnceLock<std::collections::BTreeMap<String, String>>,
     /// The daemon's launch records, once it keeps them: each process this device starts is
     /// written there, so a connection from it is admitted as the app it runs.
     attests: OnceLock<Arc<crate::apps::Launched>>,
@@ -519,6 +523,8 @@ impl Processes {
             content_of: OnceLock::new(),
             verdicts_of: OnceLock::new(),
             contents: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            installed_for_test: OnceLock::new(),
             attests: OnceLock::new(),
             jobs: OnceLock::new(),
             engines: Mutex::default(),
@@ -746,15 +752,66 @@ impl Processes {
         let _ = self.verdicts_of.set(verdicts);
     }
 
-    /// The workspace's content as an instance is handed it: the reading its processes were last
-    /// told, or empty where none was read yet. Reading it waits on the workspace's store, which a
-    /// process starting never does: [`Self::content_changed`] tells the instance once it is read.
-    fn content(&self, workspace: &str) -> String {
-        self.contents
+    /// The workspace's content as an instance is handed it: how long the reading is, and the
+    /// reading sealed (none where none was read yet). The content a limit refused has no cap, so
+    /// it travels beside the packet, as the module does. Reading it waits on the workspace's
+    /// store, which a process starting never does: [`Self::content_changed`] tells the instance
+    /// once it is read.
+    fn content(&self, workspace: &str) -> std::io::Result<(u64, Option<Descriptor>)> {
+        let reading = self
+            .contents
             .lock_recover()
             .get(workspace)
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if reading.is_empty() {
+            return Ok((0, None));
+        }
+        let sealed = runtime_portal::process_link::descriptor_of_buffer(
+            tilo_render_protocol::shm::sealed_blob("tilo-content", reading.as_bytes())?,
+        )?;
+        Ok((reading.len() as u64, Some(sealed)))
+    }
+
+    /// The tilolang apps installed here, as an instance that uses packages is handed them: what
+    /// the tests say, else the app store's catalogue.
+    /// What an instance is handed beside its request, sealed: the device's verdicts for its app,
+    /// the apps installed here (when its app uses packages), the workspace's content and the
+    /// providers' packages it uses.
+    fn sealed_beside(
+        &self,
+        instance: &Instance,
+        uses_packages: bool,
+        uses: &[String],
+    ) -> std::io::Result<SealedBeside> {
+        let installed = if uses_packages {
+            // The tests name the apps installed here in place of the app store's catalogue.
+            #[cfg(test)]
+            let installed = self
+                .installed_for_test
+                .get()
+                .cloned()
+                .unwrap_or_else(installed_apps);
+            #[cfg(not(test))]
+            let installed = installed_apps();
+            installed
+        } else {
+            std::collections::BTreeMap::new()
+        };
+        let (verdicts_len, verdicts) = self.launch_verdicts(instance, &installed)?;
+        let (installed_len, installed) = seal_installed(&installed)?;
+        let (content_len, workspace_content) = self.content(&instance.workspace)?;
+        let (provided_len, provided) = self.provided(uses)?;
+        Ok(SealedBeside {
+            verdicts_len,
+            verdicts,
+            installed_len,
+            installed,
+            content_len,
+            workspace_content,
+            provided_len,
+            provided,
+        })
     }
 
     /// The content of `workspace` moved — its owners set another limit, or a host refused content
@@ -1091,13 +1148,7 @@ impl Processes {
         let module = runtime_portal::process_link::descriptor_of_buffer(
             tilo_render_protocol::shm::sealed_blob("tilolang-module", &module)?,
         )?;
-        let installed = if uses_packages {
-            installed_apps()
-        } else {
-            std::collections::BTreeMap::new()
-        };
-        let (verdicts_len, verdicts) = self.launch_verdicts(&instance, &installed)?;
-        let (provided_len, provided) = self.provided(&uses)?;
+        let sealed = self.sealed_beside(&instance, uses_packages, &uses)?;
         let request = InstanceRequest {
             app: instance.app.clone(),
             workspace: instance.workspace.clone(),
@@ -1121,11 +1172,11 @@ impl Processes {
             document: instance.document,
             reveal: instance.reveal,
             open: instance.open,
-            installed,
-            content: self.content(&instance.workspace),
+            installed_len: sealed.installed_len,
+            content_len: sealed.content_len,
             link_home: instance.link_home.clone(),
-            provided_len,
-            verdicts_len,
+            provided_len: sealed.provided_len,
+            verdicts_len: sealed.verdicts_len,
         };
         let fds = InstanceFds {
             broker: instance.collaboration,
@@ -1137,8 +1188,10 @@ impl Processes {
             chooser: instance.chooser,
             clipboard: instance.clipboard,
             tools: instance.tools,
-            verdicts,
-            provided,
+            verdicts: sealed.verdicts,
+            provided: sealed.provided,
+            installed: sealed.installed,
+            workspace_content: sealed.workspace_content,
         };
         let sealed_us = began.elapsed().as_micros();
         let started = self.send(&key, &request, &fds, build)?;
@@ -2341,6 +2394,37 @@ fn hash(module: &[u8]) -> u64 {
     hasher.finish()
 }
 
+/// The tilolang apps installed here, as an instance is handed them: how long the JSON map is, and
+/// the map sealed (none where none is installed). A device with many apps installed lists more
+/// than a packet holds, so it travels beside it, as the module does.
+fn seal_installed(
+    installed: &std::collections::BTreeMap<String, String>,
+) -> std::io::Result<(u64, Option<Descriptor>)> {
+    if installed.is_empty() {
+        return Ok((0, None));
+    }
+    let installed = serde_json::to_vec(installed).map_err(std::io::Error::other)?;
+    let sealed = runtime_portal::process_link::descriptor_of_buffer(
+        tilo_render_protocol::shm::sealed_blob("tilo-installed", &installed)?,
+    )?;
+    Ok((installed.len() as u64, Some(sealed)))
+}
+
+/// What an instance is handed beside its request, sealed, with how long each is: the device's
+/// verdicts for its app, the apps installed here, the workspace's content and the providers'
+/// packages its app uses. Each grows with the workspace or the device's apps, so each travels
+/// beside the packet, as the module does.
+struct SealedBeside {
+    verdicts_len: u64,
+    verdicts: Option<Descriptor>,
+    installed_len: u64,
+    installed: Option<Descriptor>,
+    content_len: u64,
+    workspace_content: Option<Descriptor>,
+    provided_len: u64,
+    provided: Option<Descriptor>,
+}
+
 /// A process's error output, read on a thread of its own: its last lines once it has ended.
 type Said = Option<std::io::Result<std::thread::JoinHandle<VecDeque<String>>>>;
 
@@ -2510,6 +2594,12 @@ mod tests {
             /// The app of each package the providers publish, as it read them from the sealed
             /// buffer beside the instance.
             provided: Vec<String>,
+            /// The installed apps, by id and document, as it read them from the sealed buffer
+            /// beside the instance.
+            installed: std::collections::BTreeMap<String, String>,
+            /// The workspace's content, as JSON, as it read it from the sealed buffer beside the
+            /// instance.
+            workspace_content: Option<String>,
         }
 
         /// Run as the process the test launcher starts: read the first message on the link the
@@ -2560,9 +2650,13 @@ mod tests {
                     other => panic!("the process is handed an instance first: {other:?}"),
                 }
             };
+            let sealed_bytes = |sealed: Descriptor| {
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut std::fs::File::from(sealed), &mut bytes).unwrap();
+                bytes
+            };
             let provided = fds.provided.map_or_else(Vec::new, |sealed| {
-                let mut json = Vec::new();
-                std::io::Read::read_to_end(&mut std::fs::File::from(sealed), &mut json).unwrap();
+                let json = sealed_bytes(sealed);
                 assert_eq!(
                     json.len() as u64,
                     request.provided_len,
@@ -2574,6 +2668,26 @@ mod tests {
                     .map(|package| package.app)
                     .collect()
             });
+            let installed = fds
+                .installed
+                .map_or_else(std::collections::BTreeMap::new, |sealed| {
+                    let json = sealed_bytes(sealed);
+                    assert_eq!(
+                        json.len() as u64,
+                        request.installed_len,
+                        "the length it was told"
+                    );
+                    serde_json::from_slice(&json).unwrap()
+                });
+            let workspace_content = fds.workspace_content.map(|sealed| {
+                let json = sealed_bytes(sealed);
+                assert_eq!(
+                    json.len() as u64,
+                    request.content_len,
+                    "the length it was told"
+                );
+                String::from_utf8(json).unwrap()
+            });
             let handed = Handed {
                 args: std::env::var("TILO_TEST_LAUNCHER_ARGS").unwrap(),
                 request: *request,
@@ -2582,6 +2696,8 @@ mod tests {
                 daemon_line,
                 storage,
                 provided,
+                installed,
+                workspace_content,
             };
             std::fs::write(says, serde_json::to_vec(&handed).unwrap()).unwrap();
             // It runs on, as a host does, until the device says nothing more comes: the test stops
@@ -2624,6 +2740,15 @@ mod tests {
             }
 
             fn under(hosting: bool) -> Self {
+                Self::configured(hosting, false)
+            }
+
+            /// A device whose apps use packages, so an instance is handed the apps installed here.
+            fn with_packages() -> Self {
+                Self::configured(false, true)
+            }
+
+            fn configured(hosting: bool, uses_packages: bool) -> Self {
                 let dir = tempfile::tempdir().unwrap();
                 let says = dir.path().join("says");
                 let pids = dir.path().join("pids");
@@ -2650,14 +2775,24 @@ mod tests {
                 let processes = Processes::with(
                     dir.path().join("data"),
                     launcher.path().to_owned(),
-                    Box::new(|_, app, _| {
+                    Box::new(move |_, app, _| {
                         if app != NOTES {
                             return Err(format!("{app} is not installed here"));
                         }
+                        // An app that uses a package carries its import; one that uses none is
+                        // handed no installed apps.
+                        let module = if uses_packages {
+                            runtime_portal::process_link::Module {
+                                imports: vec![b"\0asm\x01\0\0\0".to_vec()],
+                                ..runtime_portal::process_link::Module::default()
+                            }
+                        } else {
+                            runtime_portal::process_link::Module::default()
+                        };
                         Ok(crate::device::package_runs::Verified {
                             runtime: "tilolang@1".to_owned(),
                             app_runtime: "tilo@1".to_owned(),
-                            module: runtime_portal::process_link::Module::default(),
+                            module,
                         })
                     }),
                 );
@@ -3218,6 +3353,86 @@ mod tests {
             handed.provided.sort();
             apps.sort();
             assert_eq!(handed.provided, apps, "every package reaches the window");
+        }
+
+        /// A start whose workspace content and installed apps are together more than a packet
+        /// holds still opens, and the instance reads both whole — the same for a windowed start
+        /// and one that shows nothing.
+        #[test]
+        fn a_hand_over_carrying_large_content_and_installed_apps_opens() {
+            // A device with many apps installed hands every one of them to an instance that uses
+            // packages.
+            let many: std::collections::BTreeMap<String, String> = (0..400u64)
+                .map(|n| {
+                    (
+                        format!("test.app.number.p{n}.installed.here"),
+                        format!("test.app.number.p{n}.documents"),
+                    )
+                })
+                .collect();
+            // Its owners' limits refused a great many files, and the reading lists every one.
+            let refusals: Vec<serde_json::Value> = (0..1500u64)
+                .map(|n| {
+                    serde_json::json!({
+                        "record": format!("tl.so.tilo.notes.Note:refused-{n:04}"),
+                        "hash": "ab".repeat(32),
+                        "bytes": 5000 + n,
+                        "limit": "hourly",
+                        "allowed": 10000,
+                        "member": "ada",
+                        "at": 1_700_000_000_000u64 + n,
+                        "raise": "owners",
+                    })
+                })
+                .collect();
+            let reading = serde_json::json!({
+                "file_bytes": 0,
+                "member_bytes": 0,
+                "hourly_bytes": 0,
+                "refusals": refusals,
+                "host_person": null,
+            })
+            .to_string();
+            for windowed in [true, false] {
+                let device = Device::with_packages();
+                device
+                    .processes
+                    .installed_for_test
+                    .set(many.clone())
+                    .unwrap();
+                device
+                    .processes
+                    .contents
+                    .lock()
+                    .unwrap()
+                    .insert(WORKSPACE.to_owned(), reading.clone());
+                let (instance, mut fds, _peers) = handed(NOTES, WORKSPACE);
+                // An instance with no window connection shows nothing: it runs the app's actions
+                // for whoever invokes them.
+                if !windowed {
+                    fds.patch = None;
+                }
+                device.shell().hand_over(instance, fds).unwrap();
+                let said = device.handed();
+                assert_eq!(said.window, windowed, "whether it shows a window");
+                assert!(
+                    said.request.content_len + said.request.installed_len
+                        > runtime_portal::packet::MAX_PACKET as u64,
+                    "the content and the installed apps are together more than a packet holds: \
+                     {} + {} bytes",
+                    said.request.content_len,
+                    said.request.installed_len
+                );
+                assert_eq!(
+                    said.workspace_content.as_deref(),
+                    Some(reading.as_str()),
+                    "the workspace's content reaches the instance whole"
+                );
+                assert_eq!(
+                    said.installed, many,
+                    "every installed app reaches the instance"
+                );
+            }
         }
 
         tilo_test_env::scenario! {
