@@ -2734,8 +2734,10 @@ impl AppWindow {
         // Typing after a press the app has not run yet waits for it: the press may open something
         // else into the field the person types into. An edit that is one part of a gesture with a
         // press of its own (a picture pasted in, whose name the app records) does not wait: the
-        // two changes are one step of the person's whether they land one before the other.
-        if self.fired > self.took && gesture.is_none() {
+        // two changes are one step of the person's whether they land one before the other. Nor
+        // does what they type after pointing into a field themselves: that field is in front of
+        // them, not what the press opened, and the press they make next answers their words.
+        if self.fired > self.took && gesture.is_none() && !self.pointed_since_press() {
             self.hold(composed, level, held, shown);
             return None;
         }
@@ -3005,6 +3007,12 @@ impl AppWindow {
         self.refresh_bound();
     }
 
+    /// Whether the person pointed into the window since the last press: they put the keyboard
+    /// where they chose, so what they type there is that field's, never what the press opens.
+    fn pointed_since_press(&self) -> bool {
+        self.pointed_after == Some(self.fired)
+    }
+
     /// Hold `event` when it types text the window cannot place yet: while the keyboard is on its
     /// way to the field a press opened, into that field; while a press runs and no field has the
     /// keyboard (the press took it), into the field it leaves the keyboard in. Whether it was held.
@@ -3033,7 +3041,10 @@ impl AppWindow {
             self.hold_for_landing(&field, text);
             return true;
         }
-        if self.fired <= self.took || takes_typing(self.body.as_ref()) {
+        // A field the person put the keyboard in since the press is theirs: what they type is in
+        // front of them, never held for what the unanswered press opens.
+        if self.fired <= self.took || self.pointed_since_press() || takes_typing(self.body.as_ref())
+        {
             return false;
         }
         let fired = self.fired;

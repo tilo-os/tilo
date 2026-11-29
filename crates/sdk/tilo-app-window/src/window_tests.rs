@@ -6427,3 +6427,81 @@ fn a_press_on_a_row_a_view_declares_in_a_filling_panel_reports_its_toggle() {
         "the press reaches the heading and opens it: {toggles:?}"
     );
 }
+
+/// What the person types into a field they clicked after a press the app has not answered is
+/// that field's at once: the field stands in the window, so their words are the app's before the
+/// next press they make answers them.
+#[test]
+fn typing_after_the_person_clicked_a_field_is_sent_before_the_next_press() {
+    use wire::Event;
+    let field = |key: &str| {
+        let mut control = UiNode::empty("ui.TextInput", key);
+        control.binding = Some(crate::Binding {
+            field: Some(("doc/notes:a".to_owned(), "value".to_owned())),
+            kind: Some("notes.Note".to_owned()),
+            name: "Field".to_owned(),
+        });
+        control
+            .props
+            .insert("bind".to_owned(), Value::text("value"));
+        control
+    };
+    let button = |key: &str, label: &str| {
+        let mut node = UiNode::empty("ui.Button", key);
+        node.props.insert("label".to_owned(), Value::text(label));
+        node.events.insert("press".to_owned(), Event::default());
+        node
+    };
+    let mut page = UiNode::empty("stack", "page");
+    page.children.push(button("open", "Edit"));
+    page.children.push(field("composer"));
+    page.children.push(field("editor"));
+    page.children.push(button("save", "Save"));
+    let (mut app, mut harness) = drawn(&[
+        ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree: page,
+            front: None,
+            capture_protected: false,
+        },
+        ToUi::Bound {
+            level: Level::Root,
+            key: "composer".to_owned(),
+            value: Value::text("hello"),
+            acked: 0,
+        },
+        ToUi::Bound {
+            level: Level::Root,
+            key: "editor".to_owned(),
+            value: Value::text("plan"),
+            acked: 0,
+        },
+    ]);
+    harness.click_named("composer").expect("the composer");
+    harness.relayout();
+    // The person presses a control the app has not answered yet, then puts the keyboard in the
+    // editor and types there.
+    harness.click_named("open").expect("the press stands");
+    harness.click_named("editor").expect("the editor stands");
+    harness.relayout();
+    harness.type_text("X");
+    // The press they make next answers the words they had typed when they made it, even before
+    // the app answered the press before it.
+    harness.click_named("save").expect("Save stands");
+    drawn_window(&mut harness).flush();
+    let heard = sent(&mut app);
+    let typed_at = heard.iter().position(|message| {
+        matches!(
+            message,
+            ToApp::Splice { key, insert, .. } if key == "editor" && insert == "X"
+        )
+    });
+    let save_at = heard
+        .iter()
+        .position(|message| matches!(message, ToApp::Fire { key, .. } if key == "save"));
+    assert!(
+        typed_at.is_some_and(|at| save_at.is_some_and(|save| at < save)),
+        "the editor's words stand before the press that answers them: {heard:?}"
+    );
+}
