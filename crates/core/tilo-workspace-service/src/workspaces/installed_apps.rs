@@ -408,7 +408,7 @@ impl Workspaces {
     /// of is rooted where a window of it opens. Whether this build made the root: `false` for an
     /// app it carries no package of, which is rooted where a window of it opens, and for one it
     /// could not make.
-    pub(super) async fn root_installed(&self, workspace: &str, app: &str) -> bool {
+    pub(crate) async fn root_installed(&self, workspace: &str, app: &str) -> bool {
         if !self
             .tilolang()
             .is_some_and(|tilolang| tilolang.records.built_in(app))

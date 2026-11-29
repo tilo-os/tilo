@@ -894,6 +894,119 @@ mod tests {
         server.shutdown().await;
     }
 
+    /// A device that keeps `app`'s long-lived connection, as the daemon's apps do: installed,
+    /// given what it needs, on power, its program's starts counted.
+    struct Connected {
+        app: &'static str,
+        started: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl tilo_workspace_service::work::HostConnections for Connected {
+        fn connections(&self) -> Vec<(String, Vec<String>)> {
+            vec![(self.app.to_owned(), Vec::new())]
+        }
+        fn installed(&self, app: &str) -> bool {
+            app == self.app
+        }
+        fn gives(&self, _: &str, _: &str, _: &str) -> bool {
+            true
+        }
+        fn on_power(&self) -> bool {
+            true
+        }
+        fn start<'a>(
+            &'a self,
+            workspace: &'a str,
+            _: &'a str,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<(), tilo_workspace_service::work::StartRefusal>,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            self.started.lock().unwrap().push(workspace.to_owned());
+            Box::pin(async { Ok(()) })
+        }
+        fn runs(&self, workspace: &str, _: &str) -> bool {
+            self.started.lock().unwrap().iter().any(|w| w == workspace)
+        }
+        fn stop(&self, _: &str, _: &str) {}
+    }
+
+    /// A built-in app whose program keeps a connection reaches its own record from its first
+    /// moment, before any window of it opened or anyone installed it in the workspace: the
+    /// device that takes the connection's turn makes the record's root as it takes it, so what
+    /// the app publishes on its whole is offered, and the record's change is there to be read.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_device_taking_an_apps_connection_makes_its_record_before_the_program_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces().clone();
+        workspaces
+            .provide_tilolang(crate::host())
+            .expect("the build's tilolang apps declare their surfaces");
+        tilo_app_host::test_support::decide_record_reads(&workspaces);
+        declare_chat(&workspaces);
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        register(&workspaces);
+        workspaces.run_connections(Arc::new(Connected {
+            app: CHAT,
+            started: std::sync::Mutex::default(),
+        }));
+        let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+            .in_workspace(workspace.clone());
+        let route = DocumentRoute {
+            app_id: CHAT.to_owned(),
+            cluster_id: workspace.clone(),
+            document: String::new(),
+        };
+        let person = hex::encode(owner.user_public_key);
+        assert!(
+            workspaces
+                .record_changes(&workspace, &route, &person)
+                .unwrap_or_default()
+                .is_empty(),
+            "nothing made Chat's record yet"
+        );
+
+        let turn = tilo_workspace_service::work::Turn::connection(CHAT.to_owned(), Vec::new());
+        let order = tilo_workspace_service::work::Order {
+            server_grace: std::time::Duration::ZERO,
+            other_grace: std::time::Duration::ZERO,
+        };
+        let claim =
+            tilo_workspace_service::work::takes_turn_in(&workspaces, &workspace, &turn, order)
+                .await
+                .unwrap_or_else(|not| panic!("this device takes Chat's connection: {not:?}"));
+
+        assert!(
+            !workspaces
+                .record_changes(&workspace, &route, &person)
+                .unwrap_or_default()
+                .is_empty(),
+            "the record's root is there for the program to read and watch"
+        );
+        let offered = records(&workspaces)
+            .query(&caller, tilo_actions::remote::CatalogueQuery::default())
+            .await
+            .expect("the page is answered")
+            .expect("the record reads");
+        assert!(
+            offered
+                .rows
+                .iter()
+                .filter_map(|row| row.action.as_ref())
+                .any(|action| action.address.action == "write_to"),
+            "Chat offers write_to on its whole: {:?}",
+            offered.rows
+        );
+        claim.release().await;
+        server.shutdown().await;
+    }
+
     /// A page's caller is a person other than the server's own, in a workspace the server made
     /// for them: the root installing a built-in app makes is the server's own change, which the
     /// workspace takes, and a page offers what the app publishes on its whole.

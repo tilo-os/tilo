@@ -615,13 +615,22 @@ pub async fn takes_turn_in(
         .ok()
         .flatten()
     {
-        Some(holder) if holder == device => Ok(Claim {
-            workspaces: workspaces.clone(),
-            workspace: workspace.to_owned(),
-            lease,
-            device,
-            written_only: matches!(turn, Turn::Connection { .. }),
-        }),
+        Some(holder) if holder == device => {
+            // The device holding an app's connection starts its program, which reaches and
+            // watches the app's own record from its first moment: the record has its root
+            // before that, made here as an install makes it. One device holds the lease, so
+            // no two make it before they sync.
+            if let Turn::Connection { app, .. } = turn {
+                workspaces.root_installed(workspace, app).await;
+            }
+            Ok(Claim {
+                workspaces: workspaces.clone(),
+                workspace: workspace.to_owned(),
+                lease,
+                device,
+                written_only: matches!(turn, Turn::Connection { .. }),
+            })
+        }
         Some(holder) => Err(NotTaken::TakenBy(holder)),
         None => Err(NotTaken::Unwritten(
             written.err().unwrap_or_else(|| "it was not kept".into()),
