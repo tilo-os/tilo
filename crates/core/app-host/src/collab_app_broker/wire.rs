@@ -215,6 +215,36 @@ pub(super) type Answer<T> = std::pin::Pin<Box<dyn Future<Output = Result<T, Brok
 
 type Answering = std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>, String>>>>;
 
+/// What `request` asks, as the broker's slow calls name it.
+fn asked_of(request: &Operation) -> &'static str {
+    match request {
+        Operation::Workspace { .. } => "workspace",
+        Operation::Changed { .. } => "changed",
+        Operation::Command {
+            service: Service::Resources,
+            ..
+        } => "store",
+        Operation::Command { .. } => "command",
+        Operation::Invocation { .. } => "invocation",
+        Operation::Publish { .. } => "publish",
+        Operation::Subscribe { .. } => "subscribe",
+        Operation::Read { .. } => "read",
+        Operation::Settings { .. } => "settings",
+        Operation::LiveActivity { .. } => "live activity",
+        Operation::Admit { .. } => "admit",
+        Operation::Answer { .. } => "answer",
+        Operation::Snapshot { .. } => "snapshot",
+        Operation::Watch { .. } => "watch",
+        Operation::Invoke { .. } => "invoke",
+        Operation::Shell(_) => "shell",
+        _ => "other",
+    }
+}
+
+/// How long the broker may take over a call before it says which one it was: a call still
+/// unanswered is found by its id along the way.
+const SLOW_CALL: std::time::Duration = std::time::Duration::from_secs(1);
+
 impl ChannelSession {
     /// Answer a command to one of the host's services on this channel.
     fn command(
@@ -1683,6 +1713,7 @@ impl WireConnection {
         reason = "one arm per request answered once its work is done"
     )]
     fn answer(self: &Rc<Self>, Call { id, request }: Call) {
+        let asked = asked_of(&request);
         let answer: std::pin::Pin<Box<dyn Future<Output = Result<Reply, String>>>> = match request {
             Operation::Workspace { record, seen } => {
                 let memberships = self
@@ -1809,8 +1840,22 @@ impl WireConnection {
         };
         let frames = self.frames.clone();
         tokio::task::spawn_local(async move {
+            let began = tilo_clock::now();
             let result = answer.await;
-            let _ = frames.send(HostFrame::Reply { id, result });
+            let took = tilo_clock::now().saturating_duration_since(began);
+            // A wait for what changes answers when it changes, however long that takes, and a
+            // shell call says its own long waits.
+            if took >= SLOW_CALL && !matches!(asked, "changed" | "workspace" | "shell") {
+                tracing::info!(
+                    id,
+                    asked,
+                    took_ms = took.as_millis(),
+                    "the broker took long over a call"
+                );
+            }
+            if frames.send(HostFrame::Reply { id, result }).is_err() {
+                tracing::warn!(id, "a call's answer found its connection gone");
+            }
         });
     }
 

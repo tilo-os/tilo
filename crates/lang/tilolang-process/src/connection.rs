@@ -199,7 +199,8 @@ impl Port for CallPort {
         let command = serde_json::to_vec(&command).map_err(|error| error.to_string())?;
         // Each kind of ask is timed on its own, from its send to its answer: what an open's
         // first turn waits on the store for, by what it asked.
-        let _asked = tilo_resource::profiling::Phase::start(asked(&command));
+        let kind = asked(&command);
+        let _asked = tilo_resource::profiling::Phase::start(kind);
         let request = CollabRequest::ResourceCommand {
             request_id,
             command,
@@ -247,12 +248,18 @@ impl Port for CallPort {
             if let Some(answer) = answer {
                 if !woken {
                     self.unwoken.set(true);
+                    tracing::warn!(
+                        request_id,
+                        kind,
+                        "a store command's answer came without its wake"
+                    );
                     return Err(UNWOKEN.to_owned());
                 }
                 return serde_json::from_slice(&answer?).map_err(|error| error.to_string());
             }
             if Instant::now() >= until {
                 self.stalled.set(true);
+                tracing::warn!(request_id, kind, "a store command was not answered in time");
                 return Err(NO_ANSWER.to_owned());
             }
             woken = self.wait(until);

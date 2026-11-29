@@ -129,6 +129,10 @@ impl ProcessBridge {
 /// How long a store command waits for its workspace's answer.
 const RESOURCE_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long the store may take over an app's resource command before the connection says which
+/// one it was: a command still unanswered is found by its id along the way.
+const SLOW_RESOURCE_COMMAND: crate::time::Duration = crate::time::Duration::from_secs(1);
+
 /// Send `command`, in the store's encoding (`collab_types::store::wire::Command`), to the
 /// workspace's one store on the route `app_id` joined to workspace `cluster`, joining it first
 /// when it has not: the store commands a window's own record goes by, for the records the process
@@ -5160,13 +5164,26 @@ async fn dispatch_sdk_request(
             request_id,
             command,
         } => {
+            let began = crate::time::now();
             let result = route
                 .channel
                 .resource_command(&command)
                 .await
                 .map_err(|error| error.to_string());
-            let _ =
-                inbound_tx.send_reply(CollabEvent::ResourceCommandResult { request_id, result });
+            let took = began.elapsed();
+            if took >= SLOW_RESOURCE_COMMAND {
+                tracing::info!(
+                    request_id,
+                    took_ms = took.as_millis(),
+                    "collab: the store took long over a resource command"
+                );
+            }
+            if !inbound_tx.send_reply(CollabEvent::ResourceCommandResult { request_id, result }) {
+                tracing::warn!(
+                    request_id,
+                    "collab: a resource command's answer could not be handed back"
+                );
+            }
         }
         CollabRequest::UpdateInvocation { id, update } => match serde_json::to_string(&update) {
             Ok(json) => {
