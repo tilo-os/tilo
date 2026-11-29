@@ -4,8 +4,9 @@
 A package's words are its sources': the compiler writes `locales/en-US.ftl` from
 them into the package's module, and no copy of it is committed. A tool that
 reads a package's words asks the compiler here — `tilolang catalogue <package>`
-— with the binary `--tilolang PATH` names, `$TILOLANG`, or the tree's own built
-`target/debug/tilolang`.
+— a compiler `--tilolang PATH` or `$TILOLANG` names, else the tree's own, built
+by the tree's Cargo (`target/debug/tilolang`): a binary another tree left there
+reads these sources with another interface, so it is never taken on trust.
 
 Paths are relative to the tree's root, as `tilolang` and the checks read them.
 """
@@ -54,37 +55,52 @@ def writes_catalogues(binary: str) -> bool:
     return result.returncode == 0
 
 
+REBUILD = "cargo build -p tilolang-cli --bin tilolang"
+
+# The compiler each tree was built with, once per process: a check asks for a package's words
+# package after package, and the build answers its fingerprint the second time.
+_BUILT: dict[Path, str] = {}
+
+
 def binary(asked: str | None, root: Path = ROOT) -> str:
     """The compiler that writes a package's source catalogue, refusing when there is none.
 
-    A binary an older build left in a target directory answers no `catalogue`, so it is not one
-    this tree can read a package's words with: such a candidate is passed over for the tree's own
-    build."""
+    A compiler named with `--tilolang` or `$TILOLANG` is the one used, when it answers the
+    command: the caller named it, so it is what its packages are read with.
+
+    Otherwise the tree's own compiler is built by the tree's Cargo and used. A
+    `target/debug/tilolang` is never taken on trust: one another tree or an older build left
+    there answers `catalogue --help` and then reads this tree's sources with another
+    interface, reporting errors no build has (an app's field as one it does not hold, a
+    command as one it has no words for). Cargo rebuilds that binary when the sources moved, so
+    what this returns is this tree's compiler; `$CARGO` is what a t job's tree builds with."""
+    named = asked or os.environ.get("TILOLANG")
+    if named:
+        if Path(named).is_file() and os.access(named, os.X_OK) and writes_catalogues(named):
+            return named
+        raise Unread(
+            f"{named} is not a tilolang that writes a package's source catalogue: build this "
+            f"tree's compiler (`{REBUILD}`) and name it with --tilolang")
+    built = _BUILT.get(root)
+    if built is not None:
+        return built
     target = Path(os.environ.get("CARGO_TARGET_DIR") or root / "target")
-    candidates = [asked, os.environ.get("TILOLANG"),
-                  str(target / "debug" / "tilolang"),
-                  str(target / "release" / "tilolang"),
-                  str(root / "target" / "debug" / "tilolang"),
-                  shutil.which("tilolang")]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK) \
-                and writes_catalogues(candidate):
-            return candidate
-    # Nothing built yet: this tree's compiler is the one that writes a package's catalogue, and
-    # cargo knows whether it is fresh, so a checked tree pays only the fingerprint check.
     cargo = os.environ.get("CARGO") or shutil.which("cargo")
-    if cargo and (root / "Cargo.toml").is_file():
-        built = subprocess.run(
-            [cargo, "build", "--locked", "--quiet", "-p", "tilolang-cli", "--bin", "tilolang"],
-            cwd=root, capture_output=True, text=True, check=False)
-        built_binary = target / "debug" / "tilolang"
-        if built.returncode == 0 and built_binary.is_file() \
-                and writes_catalogues(str(built_binary)):
-            return str(built_binary)
+    if cargo is None or not (root / "Cargo.toml").is_file():
+        raise Unread(
+            "no Cargo to build this tree's tilolang with: build it "
+            f"(`{REBUILD}`) and name it with --tilolang")
+    result = subprocess.run(
+        [cargo, "build", "--locked", "--quiet", "-p", "tilolang-cli", "--bin", "tilolang"],
+        cwd=root, capture_output=True, text=True, check=False)
+    compiled = target / "debug" / "tilolang"
+    if result.returncode == 0 and compiled.is_file() and writes_catalogues(str(compiled)):
+        _BUILT[root] = str(compiled)
+        return str(compiled)
+    said = (result.stderr or result.stdout).strip().splitlines()
     raise Unread(
-        "no tilolang to write a package's source catalogue with: build one "
-        "(`cargo build -p tilolang-cli --bin tilolang`) and name it with --tilolang"
-    )
+        f"this tree's tilolang did not build (`{REBUILD}`, which the tree's Cargo refused: "
+        f"{said[-1] if said else 'no output'})")
 
 
 def catalogue(unit: Path, asked: str | None = None, sources: Path | None = None,

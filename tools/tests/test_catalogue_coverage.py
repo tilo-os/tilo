@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -456,6 +457,142 @@ class RangeCatalogueCoverageTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out.getvalue(), "app/locales/en-US.ftl:6: c has no de-DE text\n")
         self.assertIn("1 keys this range adds are untranslated", err.getvalue())
+
+
+class RefusedPackageTests(unittest.TestCase):
+    """A package the compiler refuses has no source catalogue, so the check cannot judge its
+    words: it fails and names the package rather than passing over it."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        app = self.root / "apps/tl/broken"
+        app.mkdir(parents=True)
+        (app / "app.tl").write_text('app broken.app "Broken"\n')
+        (app / "locales").mkdir()
+        (app / "locales/de-DE.ftl").write_text("a = Titel\n")
+        # A compiler that answers `catalogue --help` as one that has the command does, and
+        # refuses this package as an app whose sources do not compile does.
+        self.binary = self.root / "tilolang"
+        self.binary.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "if sys.argv[1:] == ['catalogue', '--help']:\n"
+            "    print('usage: tilolang catalogue <package>')\n"
+            "    raise SystemExit(0)\n"
+            "print('app.tl:3:5: E021 App has no field pending', file=sys.stderr)\n"
+            "raise SystemExit(1)\n"
+        )
+        self.binary.chmod(0o755)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def run_check(self, *arguments: str) -> tuple[int, str]:
+        original = coverage.ROOT
+        coverage.ROOT = self.root
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = coverage.main(["check", "--tilolang", str(self.binary), *arguments])
+        finally:
+            coverage.ROOT = original
+        return code, err.getvalue()
+
+    def test_a_refused_package_fails_the_whole_tree_and_names_it(self):
+        code, err = self.run_check()
+        self.assertEqual(code, 1, err)
+        self.assertIn("apps/tl/broken", err)
+        self.assertIn("refused", err)
+        self.assertNotIn("adds no key a translation lacks", err)
+
+    def test_a_refused_package_fails_the_listing_too(self):
+        code, err = self.run_check("--list")
+        self.assertEqual(code, 1, err)
+        self.assertIn("apps/tl/broken", err)
+
+
+class CompilerTests(unittest.TestCase):
+    """The compiler a package's words are read with: the tree's own, built by the tree's Cargo,
+    never a binary another tree left in the target directory."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
+        self.target = self.root / "target/debug"
+        self.target.mkdir(parents=True)
+        self.stale = self.target / "tilolang"
+        self.script(self.stale, "stale")
+        self.original = {name: os.environ.get(name) for name in ("CARGO", "TILOLANG",
+                                                                 "CARGO_TARGET_DIR")}
+
+    def tearDown(self):
+        for name, value in self.original.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        coverage.derived_catalogue._BUILT.clear()
+        self.temporary.cleanup()
+
+    def script(self, path: Path, marker: str) -> None:
+        """A tilolang that answers `catalogue --help`, and says which build it is when asked for a
+        catalogue: the shape a real one has, two builds apart only by `marker`."""
+        path.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f"MARKER = {marker!r}\n"
+            "if sys.argv[1:] == ['catalogue', '--help']:\n"
+            "    print('usage: tilolang catalogue <package>')\n"
+            "    raise SystemExit(0)\n"
+            "print(MARKER, end='')\n"
+        )
+        path.chmod(0o755)
+
+    def said(self, binary: str) -> str:
+        return coverage.derived_catalogue.subprocess.run(
+            [binary, "catalogue", "x"], capture_output=True, text=True).stdout
+
+    def test_a_stale_binary_in_the_target_is_not_taken_on_trust(self):
+        # Cargo that records it ran, and leaves the tree's own compiler in the target: the
+        # binary a stale tree left there answers `catalogue --help` too, so only building tells
+        # them apart.
+        cargo = self.root / "cargo"
+        mark = self.root / "ran"
+        cargo.write_text(
+            f"#!{sys.executable}\n"
+            "import pathlib, sys\n"
+            f"pathlib.Path({str(mark)!r}).write_text('ran')\n"
+            f"path = pathlib.Path({str(self.stale)!r})\n"
+            "path.write_text(\n"
+            "    '#!/usr/bin/env python3\\n'\n"
+            "    'import sys\\n'\n"
+            "    'if sys.argv[1:] == [\"catalogue\", \"--help\"]:\\n'\n"
+            "    '    print(\"usage: tilolang catalogue <package>\")\\n'\n"
+            "    '    raise SystemExit(0)\\n'\n"
+            "    'print(\"built\", end=\"\")\\n')\n"
+            "path.chmod(0o755)\n"
+        )
+        cargo.chmod(0o755)
+        os.environ["CARGO"] = str(cargo)
+        os.environ.pop("TILOLANG", None)
+        os.environ.pop("CARGO_TARGET_DIR", None)
+
+        chosen = coverage.derived_catalogue.binary(None, self.root)
+
+        self.assertTrue(mark.is_file(),
+                        "the tree's Cargo builds the compiler even when the target holds one")
+        self.assertEqual(Path(chosen), self.stale)
+        self.assertEqual(self.said(chosen), "built")
+
+    def test_a_named_binary_that_cannot_write_is_refused_with_the_rebuild(self):
+        self.stale.write_text("#!/bin/sh\nexit 2\n")
+        self.stale.chmod(0o755)
+        os.environ["TILOLANG"] = str(self.stale)
+        with self.assertRaises(coverage.derived_catalogue.Unread) as refused:
+            coverage.derived_catalogue.binary(None, self.root)
+        self.assertIn("cargo build -p tilolang-cli --bin tilolang", str(refused.exception))
 
 
 if __name__ == "__main__":

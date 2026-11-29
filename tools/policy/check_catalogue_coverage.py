@@ -160,11 +160,7 @@ def untranslated(root: Path) -> list[tuple[str, str, Path, str, int]]:
         units.setdefault(unit_of(root, catalogue), {})[catalogue.stem] = catalogue
     missing = []
     for unit, locales in sorted(units.items()):
-        try:
-            where, source = source_of(root, unit, locales)
-        except CannotRead as error:
-            print(error, file=sys.stderr)
-            continue
+        where, source = source_of(root, unit, locales)
         if not source:
             continue
         for key, line in source.items():
@@ -182,11 +178,7 @@ def unnamed(root: Path) -> list[tuple[str, str, Path, str, int]]:
         units.setdefault(unit_of(root, catalogue), {})[catalogue.stem] = catalogue
     extra = []
     for unit, locales in sorted(units.items()):
-        try:
-            _, source = source_of(root, unit, locales)
-        except CannotRead as error:
-            print(error, file=sys.stderr)
-            continue
+        _, source = source_of(root, unit, locales)
         if not source:
             continue
         for locale, path in sorted(locales.items()):
@@ -332,16 +324,12 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
         now = {catalogue.stem: keys_in(after.get(catalogue, "")) for catalogue in files}
         was = {catalogue.stem: keys_in(before.get(catalogue, "")) for catalogue in files}
         if is_package(root / unit):
-            try:
-                if head is None:
-                    now[SOURCE_LOCALE] = keys_in(
-                        derived_catalogue.catalogue(root / unit, TILOLANG, root=ROOT))
-                else:
-                    now[SOURCE_LOCALE] = package_at(root, unit, head)
-                was[SOURCE_LOCALE] = package_at(root, unit, base)
-            except CannotRead as error:
-                print(error, file=sys.stderr)
-                continue
+            if head is None:
+                now[SOURCE_LOCALE] = keys_in(
+                    derived_catalogue.catalogue(root / unit, TILOLANG, root=ROOT))
+            else:
+                now[SOURCE_LOCALE] = package_at(root, unit, head)
+            was[SOURCE_LOCALE] = package_at(root, unit, base)
             source_name = f"{unit.as_posix()}/{PACKAGE_SOURCE}"
         else:
             source_name = f"{unit.as_posix()}/locales/{SOURCE_LOCALE}.ftl"
@@ -443,6 +431,15 @@ def named(root: Path, path: Path) -> str:
     return path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
 
 
+def refused(error: Unread) -> str:
+    """What to say about a package the compiler refused: the check cannot judge words no build
+    wrote, so it fails and names the package rather than passing over it."""
+    if isinstance(error, CannotRead):
+        return (f"catalogue coverage: a package the compiler refused cannot be judged; fix its "
+                f"sources and run the check again: {error}")
+    return str(error)
+
+
 def report_change(problems: list[str], subject: str) -> int:
     """Print the drift a change adds and refuse it; `subject` names the change."""
     for problem in problems:
@@ -471,7 +468,7 @@ def main(argv: list[str]) -> int:
         try:
             return report_change(range_drift(ROOT, base, head), "this range")
         except Unread as error:
-            print(error, file=sys.stderr)
+            print(refused(error), file=sys.stderr)
             return 1
     if arguments not in ([], ["--list"], [STAGED_FLAG]):
         print(__doc__.split("\n\n")[-1].strip(), file=sys.stderr)
@@ -482,7 +479,7 @@ def main(argv: list[str]) -> int:
         missing = untranslated(ROOT)
         extra = unnamed(ROOT)
     except Unread as error:
-        print(error, file=sys.stderr)
+        print(refused(error), file=sys.stderr)
         return 1
     twice = duplicated(ROOT)
     stale = stale_registries(ROOT)
