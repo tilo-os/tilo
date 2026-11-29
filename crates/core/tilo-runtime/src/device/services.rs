@@ -4398,27 +4398,9 @@ struct PublishedHere {
     apps: Arc<dyn PublishedResources>,
 }
 
-/// The resources this device publishes: each served by the provider that keeps it, through one
+/// The resources this device publishes: the readings each provider makes, served through one
 /// table, and the seat's own services beside them.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one entry per resource this device publishes"
-)]
 fn published_here(parts: &BrokerParts<'_>) -> PublishedHere {
-    // This device's server settings: the one copy its daemon keeps, read and changed by the apps
-    // attached to it here and by a desktop session's apps over the shell link.
-    let server_settings: Arc<dyn PublishedResources> = Arc::new(
-        super::server_settings::Published::new(super::server_settings::Served::this_device()),
-    );
-    // This device's timing diagnostics: the setting its launches read their flags from and
-    // the launches it made lately, kept once and served here and to the shell. A first frame
-    // lands off any call, so the service is told of it too.
-    let diagnostics = Arc::new(super::diagnostics::Published::this_device());
-    super::diagnostics::publish_through(&diagnostics);
-    let diagnostics: Arc<dyn PublishedResources> = diagnostics;
-    // This computer's journal, which the session's system service serves to the shell and which
-    // the daemon serves here when no session does: one read, wherever it is served from.
-    let journal: Arc<dyn PublishedResources> = Arc::new(super::journal::Published::new());
     // What only the desktop session signed in here holds (the screen and its windows, the sound,
     // capture, the person's settings, Nearby Send's spool, the speaker groups),
     // reached through the seat its shell serves: while none does, those calls say so.
@@ -4433,6 +4415,62 @@ fn published_here(parts: &BrokerParts<'_>) -> PublishedHere {
         seat.clone(),
         parts.workspaces.copies().document_writes(),
     );
+    let readings = readings_here(parts);
+    // What the person's shell reads and changes over its link: what the daemon keeps, never what
+    // the seat publishes. The seat is the shell's own, answered on its loop; a read the shell's
+    // loop waits for that asked the seat first would wait on that same loop, and the session
+    // would never start.
+    let shell: Arc<dyn PublishedResources> = Arc::new(kept_here(&readings));
+    let apps: Arc<dyn PublishedResources> = Arc::new(kept_here(&readings).serving_the_rest(
+        Arc::new(tilo_app_host::seat::SeatPublished::new(seat.clone())),
+    ));
+    PublishedHere {
+        seat,
+        forwarded,
+        shell,
+        apps,
+    }
+}
+
+/// The readings this device publishes, each made once by [`readings_here`] and served through
+/// [`kept_here`].
+struct ReadingsHere {
+    server_settings: Arc<dyn PublishedResources>,
+    diagnostics: Arc<dyn PublishedResources>,
+    journal: Arc<dyn PublishedResources>,
+    mcp_server: Arc<dyn PublishedResources>,
+    models: Arc<dyn PublishedResources>,
+    accounts: Arc<dyn PublishedResources>,
+    nearby: Arc<dyn PublishedResources>,
+    clipboard: Arc<dyn PublishedResources>,
+    online: Arc<dyn PublishedResources>,
+    lan: Arc<dyn PublishedResources>,
+    workspace_sync: Arc<dyn PublishedResources>,
+    live: Arc<dyn PublishedResources>,
+    window_notes: Arc<dyn PublishedResources>,
+    vault_codes: Arc<dyn PublishedResources>,
+    #[cfg(target_os = "linux")]
+    environments: Arc<dyn PublishedResources>,
+    files_folders: Arc<dyn PublishedResources>,
+}
+
+/// Make the readings [`published_here`] serves: each provider this device reads its resources
+/// through, and the tell-tale it publishes or asks for here.
+fn readings_here(parts: &BrokerParts<'_>) -> ReadingsHere {
+    // This device's server settings: the one copy its daemon keeps, read and changed by the apps
+    // attached to it here and by a desktop session's apps over the shell link.
+    let server_settings: Arc<dyn PublishedResources> = Arc::new(
+        super::server_settings::Published::new(super::server_settings::Served::this_device()),
+    );
+    // This device's timing diagnostics: the setting its launches read their flags from and
+    // the launches it made lately, kept once and served here and to the shell. A first frame
+    // lands off any call, so the service is told of it too.
+    let diagnostics = Arc::new(super::diagnostics::Published::this_device());
+    super::diagnostics::publish_through(&diagnostics);
+    let diagnostics: Arc<dyn PublishedResources> = diagnostics;
+    // This computer's journal, which the session's system service serves to the shell and which
+    // the daemon serves here when no session does: one read, wherever it is served from.
+    let journal: Arc<dyn PublishedResources> = Arc::new(super::journal::Published::new());
     // The person's MCP server: every agent it let in and the sessions open now, read where
     // this device's workspace service keeps them. Its verbs stay the action API's, which the
     // daemon already answers.
@@ -4486,70 +4524,88 @@ fn published_here(parts: &BrokerParts<'_>) -> PublishedHere {
     let files_folders: Arc<dyn PublishedResources> = super::files_readings::published(
         &(Arc::clone(parts.workspaces) as Arc<dyn super::local_files::Folders>),
     );
-    // What this device's daemon keeps itself, each resource served by the provider that keeps it.
-    let kept_here = || {
+    ReadingsHere {
+        server_settings,
+        diagnostics,
+        journal,
+        mcp_server,
+        models,
+        accounts,
+        nearby,
+        clipboard,
+        online,
+        lan,
+        workspace_sync,
+        live,
+        window_notes,
+        vault_codes,
         #[cfg(target_os = "linux")]
-        let kept = super::published::Published::new().serving(
-            &[tilo_action_services::environment_commands::ENVIRONMENTS],
-            Arc::clone(&environments),
-        );
-        #[cfg(not(target_os = "linux"))]
-        let kept = super::published::Published::new();
-        kept.serving(
-            &[super::server_settings::SERVER],
-            Arc::clone(&server_settings),
-        )
-        .serving(&[super::diagnostics::RESOURCE], Arc::clone(&diagnostics))
-        .serving(&[tilo_journal::JOURNAL], Arc::clone(&journal))
-        .serving(&[super::nearby::RESOURCE], Arc::clone(&nearby))
-        .serving(&[super::clipboard::RESOURCE], Arc::clone(&clipboard))
-        .serving(&[super::online::RESOURCE], Arc::clone(&online))
-        .serving(
-            &[tilo_workspace_service::workspaces::person_workspace::devices::NEARBY],
-            Arc::clone(&lan),
-        )
-        .serving(
-            &[tilo_workspace_service::workspaces::sync::RESOURCE],
-            Arc::clone(&workspace_sync),
-        )
-        .serving(&[tilo_workspace_service::live::RESOURCE], Arc::clone(&live))
-        .serving(
-            &[tilo_app_host::window_notes::RESOURCE],
-            Arc::clone(&window_notes),
-        )
-        .serving(&[super::mcp_server::SERVER], Arc::clone(&mcp_server))
-        .serving(
-            &[tilo_workspace_records::models::RESOURCE],
-            Arc::clone(&models),
-        )
-        .serving_prefix("vault.item:", Arc::clone(&vault_codes))
-        .serving_prefix(
-            fs_protocol::tree::FOLDER_READING_PREFIX,
-            Arc::clone(&files_folders),
-        )
-        .serving(
-            &[fs_protocol::tree::TRASH_READING],
-            Arc::clone(&files_folders),
-        )
-        .serving(
-            &[tilo_workspace_records::accounts::RESOURCE],
-            Arc::clone(&accounts),
-        )
-    };
-    // What the person's shell reads and changes over its link: what the daemon keeps, never what
-    // the seat publishes. The seat is the shell's own, answered on its loop; a read the shell's
-    // loop waits for that asked the seat first would wait on that same loop, and the session
-    // would never start.
-    let shell: Arc<dyn PublishedResources> = Arc::new(kept_here());
-    let apps: Arc<dyn PublishedResources> = Arc::new(kept_here().serving_the_rest(Arc::new(
-        tilo_app_host::seat::SeatPublished::new(seat.clone()),
-    )));
-    PublishedHere {
-        seat,
-        forwarded,
-        shell,
-        apps,
+        environments,
+        files_folders,
     }
+}
+
+/// What this device keeps itself, each resource served by the provider that keeps it.
+fn kept_here(readings: &ReadingsHere) -> super::published::Published {
+    #[cfg(target_os = "linux")]
+    let kept = super::published::Published::new().serving(
+        &[tilo_action_services::environment_commands::ENVIRONMENTS],
+        Arc::clone(&readings.environments),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let kept = super::published::Published::new();
+    kept.serving(
+        &[super::server_settings::SERVER],
+        Arc::clone(&readings.server_settings),
+    )
+    .serving(
+        &[super::diagnostics::RESOURCE],
+        Arc::clone(&readings.diagnostics),
+    )
+    .serving(&[tilo_journal::JOURNAL], Arc::clone(&readings.journal))
+    .serving(&[super::nearby::RESOURCE], Arc::clone(&readings.nearby))
+    .serving(
+        &[super::clipboard::RESOURCE],
+        Arc::clone(&readings.clipboard),
+    )
+    .serving(&[super::online::RESOURCE], Arc::clone(&readings.online))
+    .serving(
+        &[tilo_workspace_service::workspaces::person_workspace::devices::NEARBY],
+        Arc::clone(&readings.lan),
+    )
+    .serving(
+        &[tilo_workspace_service::workspaces::sync::RESOURCE],
+        Arc::clone(&readings.workspace_sync),
+    )
+    .serving(
+        &[tilo_workspace_service::live::RESOURCE],
+        Arc::clone(&readings.live),
+    )
+    .serving(
+        &[tilo_app_host::window_notes::RESOURCE],
+        Arc::clone(&readings.window_notes),
+    )
+    .serving(
+        &[super::mcp_server::SERVER],
+        Arc::clone(&readings.mcp_server),
+    )
+    .serving(
+        &[tilo_workspace_records::models::RESOURCE],
+        Arc::clone(&readings.models),
+    )
+    .serving_prefix("vault.item:", Arc::clone(&readings.vault_codes))
+    .serving_prefix(
+        fs_protocol::tree::FOLDER_READING_PREFIX,
+        Arc::clone(&readings.files_folders),
+    )
+    .serving(
+        &[fs_protocol::tree::TRASH_READING],
+        Arc::clone(&readings.files_folders),
+    )
+    .serving(
+        &[tilo_workspace_records::accounts::RESOURCE],
+        Arc::clone(&readings.accounts),
+    )
 }
 
 /// The checks a project's host approved: this device's work, kept as its jobs at
