@@ -20,6 +20,10 @@ use tilo_ui_base::{widget::Tone, widget::Widget};
 
 const BAR_TRACK_H: f64 = 8.0;
 
+/// The narrowest a fitted bar draws, in glyphs: five still leave a bar long enough to read as a
+/// level rather than a dash.
+const MIN_BAR_GLYPHS: f32 = 5.0;
+
 /// Paint options of a [`BarGauge`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GaugeStyle {
@@ -804,7 +808,7 @@ impl BarGauge {
     fn fitted_width(&self, text: &mut TextRenderer) -> f64 {
         let theme = &self.layout_theme;
         let label_style = theme.text(TextRole::Label);
-        let value_style = theme.text(TextRole::Caption).numeric();
+        let value_style = theme.text(TextRole::Label).numeric();
         let (label, _) = text.measure_style(&self.label, None, &label_style);
         let mut value = 0.0_f64;
         for widest in [&self.value, &self.widest] {
@@ -911,7 +915,7 @@ impl BarGauge {
             inks,
         } = *reading;
         let label_style = theme.text(TextRole::Label);
-        let value_style = theme.text(TextRole::Caption).numeric();
+        let value_style = theme.text(TextRole::Label).numeric();
         let lines = Self::lines_of(
             rect,
             theme,
@@ -950,6 +954,17 @@ impl BarGauge {
             theme.tokens.colors.intent.value_track,
             None,
             &RoundedRect::from_rect(track, radius),
+        );
+        // The trough's extent reads by its edge: the wash alone stands too near the ground it
+        // is painted on to be seen (a solid trough at the non-text floor would put every status
+        // fill — a warning, a quota over its line — under that same floor on it), so the edge
+        // carries the floor and the fill stands on the wash.
+        scene.stroke(
+            &vello::kurbo::Stroke::new(1.0),
+            transform,
+            theme.tokens.colors.text_tertiary,
+            None,
+            &RoundedRect::from_rect(track.inset(0.5), radius),
         );
 
         let frac = f64::from(frac.clamp(0.0, 1.0));
@@ -1084,7 +1099,7 @@ impl BarGauge {
             &self.label,
             &self.value,
             &theme.text(TextRole::Label),
-            &theme.text(TextRole::Caption).numeric(),
+            &theme.text(TextRole::Label).numeric(),
         );
         BarParts {
             label: lines.label.map_or(Rect::ZERO, |(_, line)| line),
@@ -1118,44 +1133,31 @@ impl Widget for BarGauge {
         tilo_ui_base::widget::TaffyTreeExt::widget_leaf(taffy, style, node_map, self)
     }
 
+    /// A fitted bar is as wide as its label and its value column, but no wider than the room it
+    /// is given: a parent that caps it (the readout's pill) gets it at its own width, and the
+    /// label elides inside rather than running past the parent. Its least is five glyphs, so a
+    /// short word still leaves a bar long enough to read as a level.
     fn measure(
         &mut self,
         known: Size<Option<f32>>,
-        _available: Size<taffy::AvailableSpace>,
+        available: Size<taffy::AvailableSpace>,
         text: &mut TextRenderer,
     ) -> Size<f32> {
+        let height = known.height.unwrap_or(self.height);
         if !self.fit_width {
-            return Size::ZERO;
+            return Size {
+                width: known.width.unwrap_or(0.0),
+                height,
+            };
         }
-        Size {
-            width: known
-                .width
-                .unwrap_or_else(|| tilo_ui_base::num::f32_of_f64(self.fitted_width(text))),
-            height: known.height.unwrap_or(self.height),
-        }
-    }
-
-    /// A fitted bar is as wide as its label and its value column; a full-width one keeps the
-    /// width its parent gives it.
-    fn size_before_solve(
-        &mut self,
-        taffy: &mut TaffyTree<()>,
-        node: NodeId,
-        text: &mut TextRenderer,
-    ) {
-        if !self.fit_width {
-            return;
-        }
-        let width = tilo_ui_base::num::f32_of_f64(self.fitted_width(text));
-        let Ok(style) = taffy.style(node) else {
-            return;
-        };
-        if style.size.width == taffy::Dimension::length(width) {
-            return;
-        }
-        let mut style = style.clone();
-        style.size.width = taffy::Dimension::length(width);
-        let _ = taffy.set_style(node, style);
+        let fitted = tilo_ui_base::num::f32_of_f64(self.fitted_width(text));
+        let least = self.layout_theme.tokens.metrics.icon_lg * MIN_BAR_GLYPHS;
+        let width = known.width.unwrap_or(match available.width {
+            taffy::AvailableSpace::MinContent => fitted.min(least),
+            taffy::AvailableSpace::MaxContent => fitted,
+            taffy::AvailableSpace::Definite(room) => fitted.min(room),
+        });
+        Size { width, height }
     }
 
     tilo_ui_base::rect_geometry!();
@@ -1307,6 +1309,25 @@ mod tests {
                             theme.name
                         );
                     }
+                }
+            }
+        }
+
+        phase a_troughs_edge_reads_at_the_non_text_floor_on_every_ground;
+        {
+            use tilo_ui_base::a11y::contrast_ratio;
+            let min = tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST;
+            for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
+                let s = &theme.tokens.colors.surfaces;
+                for ground in [s.content, s.raised, s.overlay] {
+                    let on = theme.on_ground(ground);
+                    let edge = on.tokens.colors.text_tertiary;
+                    let ratio = contrast_ratio(edge, ground);
+                    assert!(
+                        ratio >= min,
+                        "{}: the trough's edge reads on {ground:?} at only {ratio:.2}:1",
+                        theme.name
+                    );
                 }
             }
         }

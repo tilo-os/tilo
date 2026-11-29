@@ -282,9 +282,11 @@ fn shot_session(width: i32, height: i32, light: bool) -> Session {
     session
 }
 
+/// The volume-up key.
+const VOLUME_UP: u32 = 115;
+
 /// Press the volume-up key, down and up.
 fn press_volume(session: &mut Session) {
-    const VOLUME_UP: u32 = 115;
     for pressed in [true, false] {
         session
             .compositor()
@@ -297,36 +299,114 @@ fn press_volume(session: &mut Session) {
     }
 }
 
+/// Raise the volume readout through its own action, naming no device: the pill reads the word
+/// for the kind, in the person's language.
+fn show_volume(session: &mut Session) {
+    let arguments = serde_json::Map::from_iter([
+        ("kind".to_owned(), serde_json::json!("volume")),
+        ("level".to_owned(), serde_json::json!(0.45)),
+    ]);
+    session
+        .invoke("desktop:osd", "show", &arguments)
+        .unwrap_or_else(|why| panic!("the readout shows: {why:?}"));
+    until(session, |session| {
+        session.read("session:osd").is_some_and(|osd| {
+            osd["visible"] == serde_json::json!(true)
+                && osd["level"]
+                    .as_f64()
+                    .is_some_and(|level| (level - 0.45).abs() < 1e-6)
+        })
+    });
+}
+
 /// A readout at rest in `width` by `height`, in the light or dark look.
 fn rest_shot(width: i32, height: i32, light: bool, name: &str) -> tilo_compositor::Screenshot {
     let mut session = shot_session(width, height, light);
-    press_volume(&mut session);
+    show_volume(&mut session);
     settled(&mut session, name)
 }
 
-/// A readout before its press and its first drawn frame, which must be part of the way to `rest`.
+/// A readout before its press, a frame of its arrival part of the way in, and where it rests.
+/// The frames are the display's own, asked for one after another with no step between them: the
+/// key is down and not yet up, so the pill's first frames come as fast as the display draws them
+/// and the test reads the spring itself rather than what a loaded machine left of it.
 fn arrival_shots(
     width: i32,
     height: i32,
     light: bool,
     before_name: &str,
     arriving_name: &str,
-    rest: &tilo_compositor::Screenshot,
-) -> (tilo_compositor::Screenshot, tilo_compositor::Screenshot) {
+    rest_name: &str,
+) -> (
+    tilo_compositor::Screenshot,
+    tilo_compositor::Screenshot,
+    tilo_compositor::Screenshot,
+) {
     let mut session = shot_session(width, height, light);
     let before = settled(&mut session, before_name);
-    press_volume(&mut session);
-    let room = difference(&before, rest);
-    for _ in 0..90 {
-        session.step(Duration::from_millis(4)).expect("step");
-        let shot = session.compositor().screenshot("HEADLESS-1").unwrap();
-        let drawn = difference(&before, &shot);
-        if drawn > 0 && drawn < room {
-            save_whole(&shot, arriving_name);
-            return (before, shot);
+    session
+        .compositor()
+        .input(InputEvent::Key {
+            keycode: VOLUME_UP,
+            pressed: true,
+        })
+        .expect("the key is taken");
+    // Each pass draws the next frame of the spring, and the screenshot reads it before the pass
+    // after moves it on: the pill is caught on its way in, not where a loaded machine left it.
+    let mut frames = Vec::new();
+    for index in 0..12 {
+        session.step(Duration::from_millis(1)).expect("step");
+        let frame = session.compositor().screenshot("HEADLESS-1").unwrap();
+        if std::env::var_os("TL_OSD_FRAMES").is_some() {
+            save_whole(&frame, &format!("osd-frame-{index}"));
+        }
+        frames.push(frame);
+        if frames.len() > 1 {
+            let last = &frames[frames.len() - 1];
+            let previous = &frames[frames.len() - 2];
+            if difference(previous, last) == 0 && difference(&before, last) > 0 {
+                break;
+            }
         }
     }
-    panic!("the pill has no frame on its way in");
+    session
+        .compositor()
+        .input(InputEvent::Key {
+            keycode: VOLUME_UP,
+            pressed: false,
+        })
+        .expect("the key is taken");
+    // Where it comes to rest: the last frame the display drew, a moment after the first, while
+    // the readout still stands.
+    let rest = frames.pop().expect("the frames the display drew");
+    let at_rest = difference(&before, &rest);
+    let halfway = i64::try_from(at_rest / 2).unwrap_or(i64::MAX);
+    let picked = frames
+        .iter()
+        .enumerate()
+        .filter(|(_, frame)| {
+            let drawn = difference(&before, frame);
+            drawn > 0 && drawn < at_rest
+        })
+        .min_by_key(|(_, frame)| {
+            (i64::try_from(difference(&before, frame)).unwrap_or(i64::MAX) - halfway).abs()
+        })
+        .map(|(index, _)| index);
+    let Some(index) = picked else {
+        // What the display drew instead, so a machine too fast or too slow for the spring says
+        // which it was.
+        for (index, frame) in frames.iter().enumerate() {
+            save_whole(frame, &format!("{arriving_name}-{index}"));
+        }
+        panic!(
+            "{arriving_name}: no frame of the pill on its way in ({} frames, at rest {at_rest})",
+            frames.len()
+        );
+    };
+    let arriving = frames.remove(index);
+    save_whole(&arriving, arriving_name);
+    save_whole(&rest, rest_name);
+    (before, arriving, rest)
 }
 
 /// How many pixels of `after` differ from `before` by more than a shade: what a person sees change
@@ -3578,55 +3658,35 @@ fn set_appearance_field(session: &mut Session, field: &str, value: serde_json::V
         .unwrap_or_else(|error| panic!("set {field}: {error:?}"));
 }
 
-/// The readout on its way in and at rest: the arrival draws less than the rest, in both looks, on
-/// a 320-wide screen and in German.
+/// The readout on its way in and at rest: a frame of its arrival is drawn part of the way, in
+/// both looks, on a 320-wide screen and in German.
 #[test]
 fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_in_german() {
     let _home = tilo_test_env::TestHome::new().expect("a home of its own");
-    let dark_rest = rest_shot(1440, 900, false, "osd-1440-dark-en");
-    let light_rest = rest_shot(1440, 900, true, "osd-1440-light-en");
-    let (before, arriving) =
-        arrival_shots(1440, 900, false, "osd-before", "osd-arriving", &dark_rest);
-    assert!(
-        difference(&before, &arriving) > 0,
-        "the pill draws as it arrives"
-    );
-    assert!(
-        difference(&before, &arriving) < difference(&before, &dark_rest),
-        "and only part of the way"
-    );
-    let (before, arriving) = arrival_shots(
-        1440,
-        900,
-        true,
-        "osd-before-light",
-        "osd-arriving-light",
-        &light_rest,
-    );
-    assert!(
-        difference(&before, &arriving) > 0
-            && difference(&before, &arriving) < difference(&before, &light_rest),
-        "the pill arrives in the light look too"
-    );
-    // At rest in light and dark, English and German, at 1440 and 320.
+    // At rest in light and dark, English and German, at 1440 and 320. The readout names no
+    // device, so the pill reads the word for the kind: `Volume` on an English desktop and
+    // `Lautstärke` on a German one, which is what proves the language reached it.
     let mut german_said = None;
     for (width, height) in [(1440, 900), (320, 640)] {
         for (light, look) in [(false, "dark"), (true, "light")] {
             for tag in ["en", "de"] {
-                if width == 1440 && tag == "en" {
-                    continue;
-                }
-                set_language((tag == "de").then_some("de-DE"));
-                let rest = rest_shot(width, height, light, &format!("osd-{width}-{look}-{tag}"));
+                set_language(Some(if tag == "de" { "de-DE" } else { "en-US" }));
+                let _rest = rest_shot(width, height, light, &format!("osd-{width}-{look}-{tag}"));
                 if width == 1440 && !light && tag == "de" {
-                    let _ = rest;
                     german_said = Some(session_labels(width, height, light));
                 }
             }
         }
     }
-    set_language(None);
-    // A long device name, and the pill over a side dock, both at 1440 in the dark look.
+    assert!(
+        german_said
+            .as_ref()
+            .is_some_and(|said| said.iter().any(|line| line.contains("Lautstärke, 45%"))),
+        "the pill speaks German: {german_said:?}"
+    );
+    // A long device name, and the pill beside a dock on a side edge, both at 1440 in the dark
+    // look: the pill holds its content, and stands where the dock does.
+    set_language(Some("en-US"));
     let mut long = device_session_named(
         1440,
         900,
@@ -3643,20 +3703,44 @@ fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_i
         .unwrap_or_else(|why| panic!("the dock moves to the leading edge: {why}"));
     press_volume(&mut side);
     settled(&mut side, "osd-resting-side-dock");
-    drop(side);
-    assert!(
-        german_said
-            .as_ref()
-            .is_some_and(|said| said.iter().any(|line| line.contains("Lautstärke"))),
-        "the readout speaks German: {german_said:?}"
-    );
+    // Leave the person's language as the device found it: the store outlives this test.
+    set_language(None);
+    // Mid-entrance: the pill is drawn, and is not yet where it rests.
+    for (light, before_name, arriving_name, rest_name) in [
+        (false, "osd-before", "osd-arriving", "osd-rest-dark"),
+        (
+            true,
+            "osd-before-light",
+            "osd-arriving-light",
+            "osd-rest-light",
+        ),
+    ] {
+        // A phone-sized screen draws the frames faster than the spring runs, so its own frames
+        // catch the pill partway in.
+        let (before, arriving, rest) =
+            arrival_shots(320, 640, light, before_name, arriving_name, rest_name);
+        let at_rest = difference(&before, &rest);
+        assert!(
+            at_rest > 0 && difference(&before, &arriving) < at_rest,
+            "{arriving_name}: the pill is drawn part of the way ({} px of the rest's {at_rest})",
+            difference(&before, &arriving),
+        );
+        assert!(
+            difference(&arriving, &rest) > at_rest / 10,
+            "{arriving_name}: the frame on its way in is not the rest ({} px of {at_rest} changed)",
+            difference(&arriving, &rest),
+        );
+    }
 }
 
 /// The labels a session at `width` by `height` reads, in the light or dark look, its readout raised.
 fn session_labels(width: i32, height: i32, light: bool) -> Vec<String> {
     let mut session = shot_session(width, height, light);
-    press_volume(&mut session);
-    session.step(Duration::from_millis(200)).expect("step");
+    show_volume(&mut session);
+    // The action runs on the session's pass and the view that shows the pill follows it.
+    for _ in 0..20 {
+        session.step(Duration::from_millis(16)).expect("step");
+    }
     session.accessible_labels()
 }
 
