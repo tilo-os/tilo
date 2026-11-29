@@ -292,7 +292,7 @@ type Today {
             };
             assert!(
                 err.contains(
-                    "a search block holds `filter`, `sort`, `hide`, `conceal`, `kind`, `people` and `identity` lines"
+                    "a search block holds `filter`, `sort`, `hide`, `conceal`, `kind`, `people`, `identity` and `key` lines"
                 ),
                 "`{line}` is not a search line: {err}"
             );

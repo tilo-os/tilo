@@ -2070,12 +2070,12 @@ mod tests {
 
     const WIREGUARD_FILE: &str = "\
 [Interface]
-PrivateKey = aGVsbG8=
+PrivateKey = AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
 Address = 10.7.0.2/32
 DNS = 1.1.1.1   # resolver
 
 [Peer]
-PublicKey = kP8x2yQ1mZ7vR3nL9fH0sJtW6cB4dE5gA1iU2oXyz0=
+PublicKey = ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=
 Endpoint = home.example:51820
 AllowedIPs = 0.0.0.0/0, ::/0
 ";

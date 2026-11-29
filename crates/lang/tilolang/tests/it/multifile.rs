@@ -532,6 +532,7 @@ const NEEDS_PUBLISHED_APPS: &[&str] = &[
     "files",
     "firewall",
     "gallery",
+    "lock",
     "logs",
     "mail",
     "messages",

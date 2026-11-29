@@ -710,7 +710,13 @@ mod tests {
             (profile.label.as_str(), profile.engine),
             ("Safari", Engine::Safari)
         );
-        assert!(matches!(saved_logins(profile), Err(LoginsError::NoneSaved)));
+        // What Safari kept stays in the Mac's keychain, which opens only on that Mac: the
+        // migration says so rather than reading it as nothing saved.
+        let error = saved_logins(profile).expect_err("Safari's passwords stay in its keychain");
+        assert!(
+            matches!(&error, LoginsError::Unreadable(why) if why.contains("keychain")),
+            "{error:?}"
+        );
     }
 
     #[test]
