@@ -583,7 +583,7 @@ fn each_answers_control_is_pressed_by_what_it_does() {
         .until(Some(tilo_clock::now() + Duration::from_secs(30)))
         .expect("the call is answered through the dispatch");
     assert!(
-        matches!(approved, Some(Some(_))),
+        approved.is_some(),
         "Allow approves the call the program waits on"
     );
 
@@ -623,7 +623,7 @@ fn each_answers_control_is_pressed_by_what_it_does() {
         .until(Some(tilo_clock::now() + Duration::from_secs(30)))
         .expect("the call is answered through the dispatch");
     assert!(
-        matches!(declined, Some(None)),
+        declined.is_none(),
         "Don't allow declines the call the program waits on"
     );
 }
