@@ -762,6 +762,38 @@ tilo_test_env::scenario! {
             );
         }
 
+        fn a_compacted_button_drops_its_words_and_its_key_hint() {
+            // A row short of width shows a labelled button as its icon alone: the key hint goes
+            // with the words, or the button stands as wide as both with nothing to read.
+            let mut text = TextRenderer::new();
+            let mut button = Button::new("new", "New event")
+                .with_icon(tilo_ui_base::icons::Icon::Plus)
+                .shortcut_hint(tilo_ui_base::platform::Shortcut::from("Shift+N"));
+            let full = button.intrinsic_width(&mut text);
+            button.set_compact_toolbar_presentation(true);
+            let compact = button.intrinsic_width(&mut text);
+            assert!(
+                compact * 2.0 < full,
+                "the icon stands alone: {compact} of {full}"
+            );
+            assert_eq!(
+                Widget::accessibility(&button).unwrap().name.as_deref(),
+                Some("New event"),
+                "the words it gave the row are its name and tooltip"
+            );
+            button.set_compact_toolbar_presentation(false);
+            assert_eq!(
+                button.declared_key(),
+                Some(tilo_ui_base::platform::Shortcut::from("Shift+N")),
+                "a row with room again shows the hint beside the words"
+            );
+            assert_eq!(
+                button.intrinsic_width(&mut text),
+                full,
+                "the button stands as it did"
+            );
+        }
+
         fn icon_only_tooltip_doubles_as_accessible_name() {
             let b = Button::new("id", "")
                 .with_icon(tilo_ui_base::icons::Icon::Search)
@@ -820,6 +852,7 @@ tilo_test_env::scenario! {
 
         tooltip_is_exposed_to_the_host();
         compact_toolbar_presentation_round_trips_authored_semantics();
+        a_compacted_button_drops_its_words_and_its_key_hint();
         icon_only_tooltip_doubles_as_accessible_name();
         explicit_accessible_name_wins_over_tooltip();
         a_compacted_faced_button_shows_one_face_and_keeps_it_under_new_words();

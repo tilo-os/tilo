@@ -49,7 +49,16 @@ pub struct Button {
     /// Why it cannot be pressed now, where that says more than the label (an action whose
     /// requirement does not hold): spoken as its description, beside the name it announces.
     description: Option<String>,
-    compact_presentation: Option<(String, Option<String>, Option<String>)>,
+    /// What the row took from a labelled button it shows icon-only
+    /// ([`Self::set_compact_toolbar_presentation`]): its words, the name and tooltip it had, and
+    /// the key hint — which goes with the words, since a hint under an icon alone is a wide
+    /// button with nothing to read.
+    compact_presentation: Option<(
+        String,
+        Option<String>,
+        Option<String>,
+        Option<tilo_ui_base::platform::Shortcut>,
+    )>,
     menu_only: bool,
     menu_group: Option<String>,
     rect: Rect,
@@ -477,6 +486,7 @@ impl Button {
                 presentation.0.clone_from(&fresh.label);
                 presentation.1.clone_from(&fresh.accessible_name);
                 presentation.2.clone_from(&fresh.tooltip);
+                presentation.3.clone_from(&fresh.shortcut);
             }
         } else {
             self.set_label(fresh.label.clone(), fresh.placeholder);
@@ -865,6 +875,7 @@ impl Button {
                 std::mem::take(&mut self.label),
                 self.accessible_name.take(),
                 self.tooltip.take(),
+                self.shortcut.take(),
             ));
             self.accessible_name = self
                 .compact_presentation
@@ -882,11 +893,13 @@ impl Button {
                 .or_else(|| self.accessible_name.clone());
             self.dirty = true;
         } else if !compact
-            && let Some((label, accessible_name, tooltip)) = self.compact_presentation.take()
+            && let Some((label, accessible_name, tooltip, shortcut)) =
+                self.compact_presentation.take()
         {
             self.label = label;
             self.accessible_name = accessible_name;
             self.tooltip = tooltip;
+            self.shortcut = shortcut;
             self.dirty = true;
         }
     }
