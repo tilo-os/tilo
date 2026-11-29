@@ -298,8 +298,8 @@ def resolve_collection(name: str, catalog: dict[str, dict], cfg: dict) -> list[s
     return sorted(selected)
 
 
-def native_packages(name: str, root: Path = ROOT, cfg: dict | None = None) -> list[str]:
-    """The Cargo packages of collection `name`'s native apps, reading no tilolang package.
+def native_apps(name: str, root: Path = ROOT, cfg: dict | None = None) -> list[dict[str, str]]:
+    """Collection `name`'s native apps (their Cargo package and binary), reading no tilolang package.
 
     A tilolang package has no Cargo package, so what the shared runtime's build resolves
     against is the native apps alone. A tilolang name the collection lists is checked by its
@@ -311,16 +311,25 @@ def native_packages(name: str, root: Path = ROOT, cfg: dict | None = None) -> li
     catalog: dict[str, dict] = {}
     for manifest in sorted((root / "apps").glob("*/tilo-app.toml")):
         cargo = tomllib.loads((manifest.parent / "Cargo.toml").read_text())
-        catalog[manifest.parent.name] = {"package": cargo["package"]["name"]}
+        app = tomllib.loads(manifest.read_text())
+        catalog[manifest.parent.name] = {
+            "package": cargo["package"]["name"],
+            "binary": Path(app["entrypoint"]["bin"]).name,
+        }
     for spec in cfg.get("collections", {}).values():
         for item in spec.get("include", []):
             if item.startswith("tl-") and (root / "apps/tl" / item[3:] / "app.tl").is_file():
                 catalog.setdefault(item, {"kind": "tilolang"})
     return sorted(
-        catalog[app]["package"]
-        for app in resolve_collection(name, catalog, cfg)
-        if kind_of(catalog[app]) == "native"
+        (catalog[app] for app in resolve_collection(name, catalog, cfg)
+         if kind_of(catalog[app]) == "native"),
+        key=lambda app: app["package"],
     )
+
+
+def native_packages(name: str, root: Path = ROOT, cfg: dict | None = None) -> list[str]:
+    """The Cargo packages of collection `name`'s native apps ([`native_apps`])."""
+    return [app["package"] for app in native_apps(name, root, cfg)]
 
 
 def with_used_packages(selected: Iterable[str], catalog: dict[str, dict]) -> set[str]:
@@ -635,6 +644,8 @@ def main() -> int:
     parser.add_argument("--apps", default="")
     parser.add_argument("--native-packages", action="store_true",
                         help="print the collection's native apps' Cargo packages, one a line")
+    parser.add_argument("--native-binaries", action="store_true",
+                        help="print the collection's native apps' binaries, one a line")
     parser.add_argument("--base")
     parser.add_argument("--tag", default="")
     parser.add_argument("--github-output", type=Path)
@@ -666,6 +677,10 @@ def main() -> int:
             return 0
         if args.native_packages:
             print("\n".join(native_packages(args.collection, args.root, config(args.config))))
+            return 0
+        if args.native_binaries:
+            apps = native_apps(args.collection, args.root, config(args.config))
+            print("\n".join(app["binary"] for app in apps))
             return 0
         result = plan(args)
     except (KeyError, OSError, subprocess.CalledProcessError, tomllib.TOMLDecodeError, ValueError) as error:

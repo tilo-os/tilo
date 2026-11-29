@@ -7,13 +7,19 @@
 # travels beside the binary, so the tool can check it is the one the session runs.
 #
 # Usage:
-#   dist/dev/tilolang-runtime-build.sh [OUT]  build into OUT (replaced), by default the target
-#                                             directory's tilolang-runtime
+#   dist/dev/tilolang-runtime-build.sh [--apps] [OUT]
+#                                     build into OUT (replaced), by default the target
+#                                     directory's tilolang-runtime. With --apps, the default
+#                                     collection's native apps are built in the same graph and
+#                                     their programs put beside the runtime, as a session that
+#                                     installs them needs them (dist/dev/nested-session-build.sh).
 
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
-(($# <= 1)) || { echo "usage: tilolang-runtime-build.sh [OUT]" >&2; exit 2; }
+with_apps=
+if [[ ${1:-} == --apps ]]; then with_apps=1; shift; fi
+(($# <= 1)) || { echo "usage: tilolang-runtime-build.sh [--apps] [OUT]" >&2; exit 2; }
 out=${1:+$(realpath -m "$1")}
 cd "$repo_root"
 target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
@@ -27,8 +33,10 @@ export TILO_TEST_ASSET_CACHE=${TILO_TEST_ASSET_CACHE:-$target/test-assets}
 # beside the library it already runs.
 # The collection's native apps alone: the runtime resolves against their packages, and the
 # interpreted apps, which have none, are never read, so editing one builds nothing again here.
-INCLUDE_PACKAGES=$(python3 tools/apps/app_release.py --collection default --native-packages | xargs) \
-    BUILD_PACKAGES=tilolang-process \
+native_packages=$(python3 tools/apps/app_release.py --collection default --native-packages | xargs)
+build_packages=tilolang-process
+[[ -z $with_apps ]] || build_packages="$build_packages $native_packages"
+INCLUDE_PACKAGES=$native_packages BUILD_PACKAGES=$build_packages \
     TARGET_DIR=$target PROFILE=thin-dev \
     os/scripts/build-thin-apps.sh
 
@@ -39,6 +47,10 @@ cp -p "$target/thin-dev/tilolang-process" "$target/thin-dev/libruntime_dylib.so"
 # What a runtime bundle baked from this build carries beside the library
 # (tools/ci/publish/lounge-apps.sh): the engines it loads and the exact libstd it links.
 while IFS= read -r engine; do cp -p "$target/thin-dev/$engine" "$out/"; done < "$out/runtime-engines"
+if [[ -n $with_apps ]]; then
+    while IFS= read -r binary; do cp -p "$target/thin-dev/$binary" "$out/"; done \
+        < <(python3 tools/apps/app_release.py --collection default --native-binaries)
+fi
 needed_std=$(readelf -dW "$out/libruntime_dylib.so" | sed -n 's/.*Shared library: \[\(libstd-[^]]*\)\].*/\1/p')
 [[ -n $needed_std ]] || { echo "libruntime_dylib.so links no libstd" >&2; exit 1; }
 cp -p "$(rustc --print target-libdir)/$needed_std" "$out/"

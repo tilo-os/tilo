@@ -200,7 +200,12 @@ class AppReleaseTests(unittest.TestCase):
 
                 with mock.patch.object(Path, "read_text", watched):
                     packages = app_release.native_packages(collection, ROOT, config)
+                    binaries = [app["binary"] for app in
+                                app_release.native_apps(collection, ROOT, config)]
                 self.assertEqual(packages, sorted(plan["packages"]))
+                # The binaries a session places beside the runtime are the plan's.
+                self.assertEqual(sorted(binaries), sorted(
+                    app["binary"] for app in plan["catalog"] if app["kind"] == "native"))
                 self.assertEqual(tilolang_read, [])
 
     def test_app_manifest_changes_rebuild_the_shared_runtime_collection(self):

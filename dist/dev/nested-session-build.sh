@@ -253,22 +253,40 @@ build_host() {
 # --- The thin runtime -------------------------------------------------------------------------
 # The shared runtime library every thin app and the tilolang runtime link, its engines, the
 # tilolang runtime binary and the exact libstd they link, in the `thin-dev` profile (Cargo.toml),
-# resolved against the default collection's native apps. With no Rust app asked for it is the
-# `tilolang-runtime` check's build; Rust apps join its graph here, since a Rust dylib's symbols
-# carry crate hashes and an app must come from the graph whose library it links.
+# resolved against the default collection's native apps: the `tilolang-runtime` check's build,
+# which builds those apps in the same graph too (`--apps`), since a Rust dylib's symbols carry
+# crate hashes and an app must come from the graph whose library it links. It reads none of the
+# session's own crates, so an edit to the session never builds it again. A person who asks for a
+# Rust app the collection lacks builds it with the runtime here.
 thin_profile=thin-dev
 thin_dir=
+# The program a Rust app's package runs, as its manifest names it.
+app_binary() {
+    python3 -c 'import pathlib, sys, tomllib
+print(pathlib.Path(tomllib.load(open(sys.argv[1], "rb"))["entrypoint"]["bin"]).name)' "apps/$1/tilo-app.toml"
+}
+# Whether the runtime build in $1 carries every asked-for Rust app's program.
+carries_apps() {
+    local app
+    for app in "${rust_apps[@]}"; do [[ -f $1/$(app_binary "$app") ]] || return 1; done
+}
 build_thin() {
-    if ((${#rust_apps[@]} == 0)); then
-        if [[ -n ${TILO_TILOLANG_RUNTIME:-} ]]; then
-            thin_dir=$TILO_TILOLANG_RUNTIME
-        elif [[ -n $from_t ]]; then
-            thin_dir=$(from_check tilolang-runtime tilolang-runtime) || return 1
-        else
-            bash dist/dev/tilolang-runtime-build.sh "$target/tilolang-runtime" || return 1
-            thin_dir=$target/tilolang-runtime
-        fi
+    if [[ -n ${TILO_TILOLANG_RUNTIME:-} ]]; then
+        thin_dir=$TILO_TILOLANG_RUNTIME
+    elif [[ -n $from_t ]]; then
+        thin_dir=$(from_check tilolang-runtime tilolang-runtime) || return 1
+    fi
+    if [[ -n $thin_dir ]] && carries_apps "$thin_dir"; then
         printf '%s\n' "$thin_dir" > "$target/nested-session.thin"
+        return 0
+    fi
+    if [[ -n $in_t_job ]]; then
+        echo "the tilolang runtime in ${thin_dir:-(none)} carries no build of ${rust_apps[*]}: the tilolang-runtime check builds the default collection's native apps (--apps)" >&2
+        return 1
+    fi
+    if ((${#rust_apps[@]} == 0)); then
+        bash dist/dev/tilolang-runtime-build.sh "$target/tilolang-runtime" || return 1
+        printf '%s\n' "$target/tilolang-runtime" > "$target/nested-session.thin"
         return 0
     fi
     local packages
@@ -505,10 +523,7 @@ for name in "${pieces[@]}"; do
 done
 place "$thin_dir/libruntime_dylib.so" "$thin_dir/runtime-engines" "$thin_dir/tilolang-process" "$out/thin-app/"
 while IFS= read -r engine; do place "$thin_dir/$engine" "$out/thin-app/"; done < "$thin_dir/runtime-engines"
-if ((${#rust_apps[@]})); then
-    while IFS= read -r binary; do place "$thin_dir/$binary" "$out/thin-app/"; done \
-        < <(python3 tools/apps/app_release.py --apps "${rust_apps[*]}" | jq -r '.catalog[].binary')
-fi
+for app in "${rust_apps[@]}"; do place "$thin_dir/$(app_binary "$app")" "$out/thin-app/"; done
 # The runtime bundle carries the exact libstd the runtime links, so the session needs no local
 # Rust toolchain: the thin build's own, beside it, or this toolchain's for a build made here.
 needed_std=$(readelf -dW "$out/thin-app/libruntime_dylib.so" \

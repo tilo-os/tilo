@@ -4114,23 +4114,22 @@ default = false
 
 [[check]]
 name = "nested-session"
-# The session assembled: the programs are the `session-*` checks', the engine and the fonts their
-# checks', keyed by their pins alone. The env-runtime is sealed here with the host piece's packer
-# from the tree `image-env-runtime-dev-tree-x86_64` publishes (the tree's RPM set, which rarely
-# changes), so no release build of the packer stands in the way of a session. No network of its
-# own: a job that reached none can fail only for its own reasons, so its failure is served to a
-# later ask instead of being kept outbound.
+# The session assembled, compiling nothing: every piece is a need's output, each kept by its own
+# inputs. The programs are the `session-*` checks'; the thin runtime and the collection's Rust
+# apps (Discord) `tilolang-runtime`'s, which reads none of the session's crates; the env-runtime
+# `env-runtime-dev-x86_64`'s, sealed from the tree's RPM set; the engine and the fonts their
+# checks', keyed by their pins. An edit to the session waits here only for the copying. No network
+# of its own: a job that reached none can fail only for its own reasons, so its failure is served
+# to a later ask instead of being kept outbound.
 run = "bash dist/dev/nested-session-build.sh /target/nested-session"
 # Assembled of main's newest head too, so a walk started from main finds the session whole.
 on = ["warm"]
-needs = ["session-host", "session-tilolang", "session-cli", "session-audio", "session-examples", "image-env-runtime-dev-tree-x86_64", "chromium-engine", "nested-session-fonts", "font-seed", "test-assets"]
+needs = ["session-host", "session-tilolang", "session-cli", "session-audio", "session-examples", "tilolang-runtime", "env-runtime-dev-x86_64", "chromium-engine", "nested-session-fonts"]
 # The build's own default app set, Discord and Calendar among it: a user story walks a person
 # connecting their calendar in it (stories/shell/calendar-invite.py), and the screenshots
 # photograph every app of the collection through a session installs only the apps its build
-# carries. Discord is a Rust app, so its thin build is made here with the runtime it links, in one
-# graph. The paths are the needs' outputs; the font artifacts and test assets are what its build
-# scripts read instead of fetching.
-env = { TILO_NESTED_APPS = "files discord", TILO_NESTED_SESSION_ON_T = "1", TILO_NESTED_PIECES = "/target/session-pieces", TILO_ENV_RUNTIME_TREES = "/target/publish/env-runtime/dev-trees", TILO_CHROMIUM_ENGINE = "/target/chromium-engine", TILO_NESTED_FONTS = "/target/nested-session-fonts", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_TEST_ASSET_CACHE = "/target/test-assets" }
+# carries. The paths are the needs' outputs.
+env = { TILO_NESTED_APPS = "files discord", TILO_NESTED_SESSION_ON_T = "1", TILO_NESTED_PIECES = "/target/session-pieces", TILO_TILOLANG_RUNTIME = "/target/tilolang-runtime", TILO_ENV_RUNTIME = "/target/publish/env-runtime/dev/x86_64", TILO_CHROMIUM_ENGINE = "/target/chromium-engine", TILO_NESTED_FONTS = "/target/nested-session-fonts" }
 requires = ["arch=x86_64"]
 outputs = ["/target/nested-session/**"]
 timeout_secs = 5400
@@ -4300,7 +4299,9 @@ default = false
 [[check]]
 name = "tilolang-runtime"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "bash dist/dev/tilolang-runtime-build.sh /target/tilolang-runtime"
+# With the default collection's native apps, built in the runtime's graph: the session installs
+# them from here (`nested-session`), so an edit to the session builds none of them again.
+run = "bash dist/dev/tilolang-runtime-build.sh --apps /target/tilolang-runtime"
 # Built of main's newest head before the sessions that start from it (`cargo headless`).
 on = ["warm"]
 requires = ["arch=x86_64"]
