@@ -77,7 +77,7 @@ fn connect_goes_to_the_page_the_host_offers_and_binds_the_state_to_the_person() 
 
     app.call_by(bot(), crate::KIND, "set-sign-in", json!({"page": PAGE}))
         .unwrap();
-    let start: ui::linked_accounts::LinkStart = serde_json::from_value(
+    let start: tilo_session_core::linked_accounts::LinkStart = serde_json::from_value(
         app.effect(&DiscordEffect::ConnectAccount)
             .unwrap()
             .value
@@ -245,7 +245,10 @@ fn linked_guild() -> Guild {
 
 #[test]
 fn the_linking_actions_are_offered_to_every_member_through_the_host() {
-    assert_eq!(DiscordEffect::MyLink.id(), ui::linked_accounts::READ_ACTION);
+    assert_eq!(
+        DiscordEffect::MyLink.id(),
+        tilo_session_core::linked_accounts::READ_ACTION
+    );
     let mut app = connected();
     let mut own: Vec<String> = app
         .actions()
@@ -279,7 +282,7 @@ fn the_linking_actions_are_offered_to_every_member_through_the_host() {
             "unlink-mine"
         ]
     );
-    let reading: ui::linked_accounts::Reading =
+    let reading: tilo_session_core::linked_accounts::Reading =
         serde_json::from_value(app.effect(&DiscordEffect::MyLink).unwrap().value.unwrap()).unwrap();
     assert!(reading.connected);
     assert_eq!(reading.account, None);
@@ -362,7 +365,7 @@ fn a_link_keeps_the_names_and_unlinking_mine_takes_only_mine() {
     assert_eq!(account.display_name.as_deref(), Some("Ada"));
 
     // Nobody reads or unlinks another person's link.
-    let theirs: ui::linked_accounts::Reading = serde_json::from_value(
+    let theirs: tilo_session_core::linked_accounts::Reading = serde_json::from_value(
         app.effect_by(
             &ui::tilo_resource::MemberId::person("a-third-person"),
             &DiscordEffect::MyLink,
@@ -398,7 +401,7 @@ fn another_members_own_offer_is_never_taken_with_their_token() {
     app.call_by(bot(), crate::KIND, "set-sign-in", json!({"page": PAGE}))
         .unwrap();
     let ada = ui::tilo_resource::MemberId::person("ada");
-    let start: ui::linked_accounts::LinkStart = serde_json::from_value(
+    let start: tilo_session_core::linked_accounts::LinkStart = serde_json::from_value(
         app.effect_by(&ada, &DiscordEffect::ConnectAccount)
             .unwrap()
             .value

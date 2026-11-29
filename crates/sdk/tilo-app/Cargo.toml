@@ -115,7 +115,6 @@ tilo-history = { version = "0.1.0", path = "../tilo-history" }
 # offers its views.
 tilo-workspace-agent = { version = "0.1.0", path = "../tilo-workspace-agent" }
 tilo-workspace-emoji = { version = "0.1.0", path = "../../core/tilo-workspace-emoji" }
-tilo-session-core = { version = "0.1.0", path = "../../desktop/session-core" }
 # The default search provider over a resource's entries.
 tilo-search = { version = "0.1.0", path = "../../platform/search" }
 # Merging a member's change in tests, the way sync does.

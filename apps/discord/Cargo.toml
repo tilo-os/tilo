@@ -29,6 +29,8 @@ discord-wire = { path = "../../crates/engines/discord-wire", features = ["resour
 # What a Discord event or a workspace change means for both sides.
 discord-bridge = { path = "../../crates/engines/discord-bridge" }
 ui = { package = "tilo-app", path = "../../crates/sdk/tilo-app" }
+# The linked-account records the workspace keeps, which Discord binds its account to.
+tilo-session-core = { path = "../../crates/desktop/session-core" }
 # Finding the servers a bot is in, for bridging one from the app.
 tilo-net = { path = "../../crates/platform/tilo-net", features = ["http"] }
 serde.workspace = true

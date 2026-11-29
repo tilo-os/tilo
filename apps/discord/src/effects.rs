@@ -4,7 +4,7 @@
 //! event means ([`crate::bridge`]) and answers the lists
 //! the program loops over, one per verb to invoke. The linking effects
 //! are a person's, run by the workspace's host for them
-//! ([`ui::linked_accounts`]): `connect` binds the workspace's record to a
+//! ([`tilo_session_core::linked_accounts`]): `connect` binds the workspace's record to a
 //! server, which the app writes as its own, `my-link` says whether they
 //! linked their account, `connect-account` starts a sign-in on Discord's
 //! consent page,
@@ -14,8 +14,8 @@
 
 use discord_wire::event::{link_check, link_proof, sha256_hex};
 use serde_json::Value;
+use tilo_session_core::linked_accounts::{AccountName, LinkStart, OfferReading, Reading};
 use ui::framework::{EffectAnswer, EffectCx, Effected};
-use ui::linked_accounts::{AccountName, LinkStart, OfferReading, Reading};
 use ui::tilo_resource::{self, Effect, Id, Refusal};
 
 use crate::bridge;
