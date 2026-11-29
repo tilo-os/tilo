@@ -235,6 +235,8 @@ pub mod avatar;
 pub use {avatar::Avatar, avatar::AvatarProps};
 pub mod icon;
 pub use {icon::IconProps, icon::IconSize, icon::IconWidget};
+pub mod charge;
+pub use {charge::Charge, charge::ChargeFace, charge::ChargeProps};
 pub mod signal_meter;
 pub use {
     signal_meter::SIGNAL_BARS, signal_meter::SignalLevel, signal_meter::SignalMeter,

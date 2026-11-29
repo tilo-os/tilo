@@ -587,6 +587,50 @@
       }
     },
     {
+      "name": "Charge",
+      "doc": "A battery's charge, drawn as a gauge at its level: the body, the fill and the bolt while it charges.",
+      "props": [
+        {
+          "name": "percent",
+          "doc": "How full it is, from 0 to 100.",
+          "type": "int",
+          "required": true,
+          "positional": true
+        },
+        {
+          "name": "charging",
+          "doc": "It is charging: the gauge wears a bolt.",
+          "type": "bool"
+        },
+        {
+          "name": "size",
+          "doc": "How large it is: `regular` unless said, `small` beside a caption.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "IconSize",
+                "cases": [
+                  "small",
+                  "regular",
+                  "large"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "description",
+          "doc": "What the reading is, where it stands without words beside it.",
+          "type": {
+            "option": "text"
+          }
+        }
+      ],
+      "semantics": {
+        "role": "Image"
+      }
+    },
+    {
       "name": "ColorSwatchPicker",
       "doc": "A grid of swatches, one chosen (a palette of accents): the chosen cell carries the ring.",
       "props": [

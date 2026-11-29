@@ -5,6 +5,7 @@ use vello::kurbo::{Point, Rect};
 use vello::peniko::Color;
 
 use crate::widget::BarControlFace;
+use crate::widget::charge::{battery_ink, paint_battery_gauge};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
@@ -554,103 +555,6 @@ pub fn badge_size(label_w: f32, label_h: f32, theme: &Theme) -> (f64, f64) {
     let h = (f64::from(label_h) + s1).max(s4).round();
     let w = (f64::from(label_w) + 2.0 * s1).max(h).round();
     (w, h)
-}
-
-fn battery_ink(
-    percent: u8,
-    charging: bool,
-    (low, danger, success, dim): (Color, Color, Color, Color),
-) -> Color {
-    if percent <= StatusCluster::CRITICAL {
-        danger
-    } else if percent <= StatusCluster::LOW {
-        low
-    } else if charging {
-        success
-    } else {
-        dim
-    }
-}
-
-/// The battery gauge: lucide's `battery` body and its terminal nub, with a
-/// charge fill inset one stroke inside the body, and a bolt while charging.
-fn paint_battery_gauge(
-    scene: &mut vello::Scene,
-    transform: vello::kurbo::Affine,
-    rect: Rect,
-    percent: u8,
-    charging: bool,
-    hue: Color,
-    colors: &tilo_ui_base::tokens::colors::Colors,
-) {
-    // lucide's battery is a 16×12 body at x=2, y=6 in a 24 box, with the
-    // nub from x=22. Keep those ratios so the gauge lines up optically with
-    // the neighbouring stroked glyphs.
-    let s = rect.width().min(rect.height()) / 24.0;
-    let ox = rect.x0 + (rect.width() - 24.0 * s) / 2.0;
-    let oy = rect.y0 + (rect.height() - 24.0 * s) / 2.0;
-    let px = |x: f64| ox + x * s;
-    let py = |y: f64| oy + y * s;
-    let stroke_w = LUCIDE_DEFAULT_STROKE_PX.max(1.0);
-    let body = vello::kurbo::RoundedRect::new(px(2.0), py(6.0), px(18.0), py(18.0), 2.0 * s);
-    scene.stroke(
-        &vello::kurbo::Stroke::new(stroke_w),
-        transform,
-        colors.text_dim,
-        None,
-        &body,
-    );
-    scene.stroke(
-        &vello::kurbo::Stroke::new(stroke_w).with_caps(vello::kurbo::Cap::Round),
-        transform,
-        colors.text_dim,
-        None,
-        &vello::kurbo::Line::new(
-            Point::new(px(21.0), py(10.0)),
-            Point::new(px(21.0), py(14.0)),
-        ),
-    );
-    let inset = stroke_w + 0.5;
-    let x0 = px(2.0) + inset;
-    let x1 = px(18.0) - inset;
-    let frac = (f64::from(percent) / 100.0).clamp(0.0, 1.0);
-    if frac > 0.0 {
-        // A hairline at 1 % would disappear; give any nonzero charge at
-        // least a visible sliver, so "nearly empty" and "empty" differ.
-        let w = ((x1 - x0) * frac).max(1.5);
-        let fill = vello::kurbo::RoundedRect::new(
-            x0,
-            py(6.0) + inset,
-            (x0 + w).min(x1),
-            py(18.0) - inset,
-            1.0 * s,
-        );
-        scene.fill(vello::peniko::Fill::NonZero, transform, hue, None, &fill);
-    }
-    if charging {
-        let mut bolt = vello::kurbo::BezPath::new();
-        bolt.move_to((px(11.5), py(7.5)));
-        bolt.line_to((px(8.0), py(12.6)));
-        bolt.line_to((px(11.0), py(12.6)));
-        bolt.line_to((px(9.5), py(16.5)));
-        bolt.line_to((px(13.5), py(11.0)));
-        bolt.line_to((px(10.5), py(11.0)));
-        bolt.close_path();
-        scene.fill(
-            vello::peniko::Fill::NonZero,
-            transform,
-            colors.text_primary,
-            None,
-            &bolt,
-        );
-        scene.stroke(
-            &vello::kurbo::Stroke::new(0.75),
-            transform,
-            colors.surfaces.raised,
-            None,
-            &bolt,
-        );
-    }
 }
 
 /// The unread count on a running application's own icon: the badge a
