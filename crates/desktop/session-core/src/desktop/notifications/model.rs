@@ -51,16 +51,6 @@ impl NotificationSeverity {
 
 pub use tilo_service::notice::NotificationIconKind;
 
-/// The glyph a notification about `kind` of news leads its card with.
-fn kind_icon(kind: NotificationIconKind) -> Option<tilo_ui_base::icons::Icon> {
-    match kind {
-        NotificationIconKind::Generic => None,
-        NotificationIconKind::System => Some(tilo_ui_base::icons::Icon::Bell),
-        NotificationIconKind::Workspace => Some(tilo_ui_base::icons::Icon::LayoutGrid),
-        NotificationIconKind::Permission => Some(tilo_ui_base::icons::Icon::Fingerprint),
-    }
-}
-
 /// Restart-scoped identity of a notification mirrored from another certified device: the origin's
 /// process epoch and a per-notification token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -370,35 +360,6 @@ impl Notification {
     /// What is left of the banner's time on screen at `now` .
     pub fn time_left(&self, now: Instant) -> Duration {
         self.dwell.left(self.dismiss_after, now)
-    }
-
-    /// The mark this notification leads with wherever a person meets it: the app's own artwork when
-    /// one arrived with it, else the glyph for what the notification is about, else its sender's
-    /// glyph, and the system's bell for a notification from no app. Never an empty leading gutter.
-    pub fn mark(&self) -> ui::widget::toast::SenderMark<'_> {
-        let glyph = kind_icon(self.icon_kind)
-            .or_else(|| self.sender_glyph())
-            .unwrap_or(tilo_ui_base::icons::Icon::Bell);
-        ui::widget::toast::SenderMark::new(self.app_image.as_ref(), Some(glyph))
-    }
-
-    /// The glyph for this notification's sender. An app the launcher attributed draws its
-    /// own glyph; a sender the launcher only knows by the executable that posted (a script, a tool)
-    /// draws the glyph of the name its row shows, so a row never reads "Notes" beside a window.
-    fn sender_glyph(&self) -> Option<tilo_ui_base::icons::Icon> {
-        if let Some(app) = self.app_id.as_deref()
-            && !app.trim_start().starts_with('/')
-        {
-            return Some(tilo_ui_base::icons::app_glyph(app, None));
-        }
-        self.app_name
-            .as_deref()
-            .map(|name| tilo_ui_base::icons::app_glyph(&name.trim().to_lowercase(), None))
-            .or_else(|| {
-                self.app_id
-                    .as_deref()
-                    .map(|app| tilo_ui_base::icons::app_glyph(app, None))
-            })
     }
 
     /// The name every surface attributes this notification to: the sending app's own name, its

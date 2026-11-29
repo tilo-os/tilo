@@ -221,11 +221,6 @@ tilo_test_env::scenario! {
             "the system raises it in its own name"
         );
         assert_eq!(
-            banner.mark().icon,
-            Some(tilo_ui_base::icons::Icon::Bell),
-            "the system's mark, not a generic window"
-        );
-        assert_eq!(
             shown(sent(9), 0, None).app_name,
             notifications::sender_claim("Mail"),
             "a program nobody attributed still says what it claims"
@@ -303,11 +298,6 @@ tilo_test_env::scenario! {
             command.app_name.as_deref(),
             Some("Terminal"),
             "a command line sender is the terminal"
-        );
-        assert_eq!(
-            command.mark().icon,
-            Some(tilo_ui_base::icons::Icon::SquareTerminal),
-            "and leads with the terminal's mark"
         );
     }
 
@@ -416,11 +406,6 @@ tilo_test_env::scenario! {
             &Notice::new("", 1, "You joined Book club", "").about(NotificationIconKind::Workspace),
         );
         rig.step();
-        assert_eq!(
-            rig.banner_titled("You joined Book club").mark().icon,
-            Some(tilo_ui_base::icons::Icon::LayoutGrid),
-            "the workspace's own mark"
-        );
 
         // An ask offers its answer and "Not now", under the part of the desktop that asks, and the
         // answer comes back by the notice's tag: how a window's move is answered.
@@ -1336,10 +1321,6 @@ tilo_test_env::scenario! {
         assert_eq!(route.source_device, hex::encode(devices.desktop_cert.device_public_key));
         assert_eq!(route.source_label, "Desktop");
         assert!(!shown.show_on_lock_screen, "the desktop's text stays off this lock screen");
-        // The banner leads with the app's own mark, whichever device told it.
-        assert_eq!(shown.mark().icon, devices.desktop.banner().mark().icon);
-        assert_eq!(shown.mark().icon, Some(tilo_ui_base::icons::Icon::Mail));
-        assert!(shown.mark().image.is_none(), "the other device's banner carries no artwork");
         assert!(
             devices.desktop.desktop.log().active()[0].remote_route.is_none(),
             "the desktop shows its own mail as its own"
