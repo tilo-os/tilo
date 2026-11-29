@@ -157,9 +157,6 @@ ask whether the larger thing could be done a better way; if it could, say so bef
   `--release` builds everything again.
 - An app's end-to-end walk: `t test app-walk/apps/NAME`. It reuses main's
   session build and rebuilds only the programs you changed.
-- Anything timed on a shared machine runs under `cargo measure COMMAND`
-  (`cargo headless` does this itself): it gets whole cores no one else runs on,
-  so the same run gives the same time.
 - Use `cargo web` and headless Chromium only when changing web/WASM code, never
   as a substitute for native headless testing. Never leave persistent browser
   driver servers running; always close browsers on exit with a short timeout.

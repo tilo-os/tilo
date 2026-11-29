@@ -133,5 +133,4 @@ desktop = ["run", "--locked", "--quiet", "--package", "tilo-local", "--", "deskt
 headless = ["run", "--locked", "--quiet", "--package", "tilo-local", "--", "headless"]
 daemon = ["run", "--locked", "--quiet", "--package", "tilo-local", "--", "daemon"]
 web = ["run", "--locked", "--quiet", "--package", "tilo-local", "--", "web"]
-measure = ["run", "--locked", "--quiet", "--package", "tilo-local", "--", "measure"]
 local = ["run", "--locked", "--quiet", "--package", "tilo-local", "--"]

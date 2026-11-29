@@ -303,13 +303,6 @@ pub fn wait_ready(child: &mut Child, ready: &Path, limit: Duration) -> Result<St
 
 fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
     let began = Instant::now();
-    // What an agent times in a headless session runs on cores no other run shares, where the
-    // machine keeps some for measuring; held until the session ends.
-    let _slot = if options.mode == Mode::Headless {
-        crate::measure::pin()?
-    } else {
-        None
-    };
     std::fs::create_dir_all(&options.state)
         .map_err(|error| format!("{}: {error}", options.state.display()))?;
     // The session's own record of where it is, which `tilo-control` and `swap` find it by, and the
