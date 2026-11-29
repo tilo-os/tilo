@@ -550,8 +550,8 @@ impl Instances {
     }
 
     /// A line to this daemon answered as the launch `pid` of `app` in `workspace`, as each app's
-    /// own tilolang process is handed one.
-    #[cfg(unix)]
+    /// own tilolang process is handed one: the Linux launcher hands one to a launch it binds.
+    #[cfg(target_os = "linux")]
     pub(crate) fn own_line(
         &self,
         pid: u32,

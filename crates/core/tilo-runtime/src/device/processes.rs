@@ -83,23 +83,16 @@ fn send_instance(
 
 /// The resident memory of the process `pid` in KiB, as the kernel counts it: what a spare costs
 /// while it waits to be taken.
+#[cfg(target_os = "linux")]
 fn resident_kib(pid: u32) -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-        status.lines().find_map(|line| {
-            line.strip_prefix("VmRSS:")?
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()
-        })
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = pid;
-        None
-    }
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status.lines().find_map(|line| {
+        line.strip_prefix("VmRSS:")?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    })
 }
 
 /// What the last hand-over found of the modules it handed a process: the app, how many parts it
@@ -1599,6 +1592,13 @@ impl Processes {
         key: &HostKey,
         socket: &Arc<Descriptor>,
         generation: u64,
+        #[cfg_attr(
+            not(target_os = "linux"),
+            expect(
+                unused_mut,
+                reason = "only the Linux launch is let go on, and that takes the mut"
+            )
+        )]
         (mut started, said): (Started, Said),
         storage_alone: Option<PathBuf>,
     ) -> std::io::Result<()> {

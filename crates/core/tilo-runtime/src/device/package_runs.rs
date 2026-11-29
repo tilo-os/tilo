@@ -330,7 +330,11 @@ pub(crate) fn verified_installed(
         .ok_or_else(|| format!("{app} is not installed"))
         .and_then(|installed| crate::apps::verified_tilolang(&installed, revoked));
     #[cfg(target_os = "android")]
-    return Err(format!(
-        "{app} runs in the Tilo app's own process: Android starts no process for an app"
-    ));
+    return {
+        // Android starts no process for an app, so it refuses no publisher's key here.
+        let _ = revoked;
+        Err(format!(
+            "{app} runs in the Tilo app's own process: Android starts no process for an app"
+        ))
+    };
 }

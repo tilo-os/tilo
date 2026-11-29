@@ -2448,6 +2448,13 @@ impl Pinned {
     }
 
     /// The process's start time, where this daemon read it.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "Android pins a process by its start time alone; the pidfd variants that know none are Linux's"
+        )
+    )]
     const fn start_time(&self) -> Option<u64> {
         match self {
             Self::Started(start) => Some(*start),
