@@ -201,8 +201,9 @@ fn every_command_of_a_tasks_menu_acts_by_its_name() {
         }
         session.settle();
         let after = controls_of(session.window.app());
+        // The command left the menu it stood in: a page beside it may offer the same words.
         assert!(
-            after.iter().all(|name| name != command),
+            !menu_commands(&mut session).contains(&command.to_owned()),
             "{command} left the menu open: {after:?}"
         );
         let followed = task_in_workspace(&session, "Water the plants", true)
@@ -248,13 +249,15 @@ fn every_command_of_a_tasks_menu_acts_by_its_name() {
     );
 }
 
-/// The commands of the menu the window shows now, as a tool and a screen reader read them.
+/// The commands of the menu the window shows now, as a tool and a screen reader read them: the
+/// rows of the menus that are open, never those the window holds shut.
 fn menu_commands(session: &mut Session) -> Vec<String> {
     session
         .window
         .a11y()
         .into_iter()
         .filter(|(_, node)| node.role() == ui::accesskit::Role::MenuItem)
+        .filter(|(_, node)| !node.is_hidden())
         .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
         .collect()
 }
