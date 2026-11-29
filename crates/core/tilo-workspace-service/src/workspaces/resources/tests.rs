@@ -187,6 +187,106 @@ fn a_write_in_the_change_log_is_there_after_a_start() {
     assert!(last, "the last write reads as it was made");
 }
 
+/// A process stopped at any step of keeping a write or of writing the store's documents into
+/// their files starts again with every write it answered, and with each write whole or not at
+/// all; so does one whose disk failed that step and that ran on. Each step is stopped at in
+/// turn, until a run reaches its end without one.
+#[test]
+fn a_stop_at_any_step_keeps_every_answered_write() {
+    use super::super::change_log::stops;
+    let kind = "task";
+    let doc = format!("*/{kind}#0");
+    let task = |index: usize| Resource {
+        readers: "*".into(),
+        parent: None,
+        order: None,
+        fields: BTreeMap::from([(
+            "title".to_owned(),
+            Cell::One(Value::Text(format!("Task {index}"))),
+        )]),
+    };
+    // One write of `ids`, answered once its record is flushed.
+    let put = |resources: &mut super::Resources, ids: &[usize]| -> bool {
+        let before = resources.heads(&doc);
+        {
+            let mut store = resources.store();
+            for index in ids {
+                store
+                    .put(kind, &format!("t{index}"), task(*index), &Stamp::default())
+                    .unwrap();
+            }
+            drop(store);
+        }
+        let log = resources.change_log();
+        resources.kept(&doc, &before).is_ok() && log.sync(log.appended()).is_ok()
+    };
+    let compact = |resources: &mut super::Resources| {
+        let compaction = resources.compaction();
+        let written = compaction.write();
+        resources.compacted(written, false);
+    };
+    for stop in 0.. {
+        let mut stopped_any = false;
+        for runs_on in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let id = tilo_server_protocol::WorkspaceId::new();
+            let file = dir.path().join("workspace.workspace");
+            let mut resources = super::Resources::open(&file, id);
+            assert!(put(&mut resources, &[0]) && put(&mut resources, &[1]));
+            compact(&mut resources);
+            assert!(put(&mut resources, &[2]));
+
+            stops::after(stop);
+            let mut answered = vec![put(&mut resources, &[3, 4])];
+            compact(&mut resources);
+            answered.push(put(&mut resources, &[5]));
+            compact(&mut resources);
+            let stopped = stops::release();
+            stopped_any |= stopped;
+            if runs_on {
+                // The disk failed a step, and the process ran on.
+                answered.push(put(&mut resources, &[6]));
+                compact(&mut resources);
+            }
+            std::mem::forget(resources);
+
+            let reopened = super::Resources::open(&file, id);
+            let store = reopened.store();
+            let holds = |index: usize| {
+                store
+                    .get(kind, &format!("t{index}"), &|_| true)
+                    .is_some_and(|held| {
+                        held.scalar("title") == Value::Text(format!("Task {index}"))
+                    })
+            };
+            let named = format!("stopped at step {stop}, running on: {runs_on}");
+            for index in 0..3 {
+                assert!(holds(index), "{named}: the answered write {index} is there");
+            }
+            assert_eq!(
+                holds(3),
+                holds(4),
+                "{named}: a write is there whole or not at all"
+            );
+            for (written, answered) in [3, 5, 6].into_iter().zip(answered) {
+                assert!(
+                    !answered || holds(written),
+                    "{named}: the answered write {written} is there"
+                );
+            }
+            if runs_on {
+                assert!(
+                    holds(6),
+                    "{named}: the write after the failed step is there"
+                );
+            }
+        }
+        if !stopped_any {
+            break;
+        }
+    }
+}
+
 /// A document whose id is longer than a file system names one file is kept, and read again by
 /// the next start, as any other is.
 #[test]

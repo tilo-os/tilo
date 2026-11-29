@@ -104,9 +104,6 @@ pub(super) struct PartFiles {
     /// Held while the workspace file is written, with the order of the newest written: an older
     /// one, written late, would name parts its successor no longer holds.
     writing: Arc<Mutex<u64>>,
-    /// The file counting the parts that opened the workspace (`<workspace>.opened`), and the
-    /// count this part's opening made: none for a reader, which writes nothing.
-    opened: Option<(PathBuf, u64)>,
 }
 
 struct OnDisk {
@@ -229,37 +226,6 @@ fn in_order(list: &mut Vec<PeerPart>, runs: Vec<Run>) {
     list.append(&mut added);
 }
 
-/// The count of the parts that opened the workspace, in the file at `path`, and the file,
-/// locked against every other part's opening and whole write until it is dropped.
-fn opened_count(path: &Path) -> Result<(advisory_lock::FileLock, u64), String> {
-    use std::io::Read as _;
-    let failed = |error: std::io::Error| format!("{}: {error}", path.display());
-    let mut file =
-        advisory_lock::FileLock::open(path, advisory_lock::LockMode::Exclusive).map_err(failed)?;
-    let mut count = [0u8; 8];
-    // A file not written yet counts none.
-    let read = file.read(&mut count).map_err(failed)?;
-    let count = if read == count.len() {
-        u64::from_le_bytes(count)
-    } else {
-        0
-    };
-    Ok((file, count))
-}
-
-/// Count this part's opening of the workspace whose count is in the file at `path`, once a
-/// whole write an earlier part started is done: from now on, that part's whole writes are
-/// refused ([`PartFiles::still_opened`]).
-fn opening(path: &Path) -> Result<(PathBuf, u64), String> {
-    use std::io::{Seek as _, Write as _};
-    let (mut file, count) = opened_count(path)?;
-    let count = count.wrapping_add(1);
-    file.seek(std::io::SeekFrom::Start(0))
-        .and_then(|_| file.write_all(&count.to_le_bytes()))
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok((path.to_owned(), count))
-}
-
 impl PeerParts {
     /// The parts directory and change log of the workspace file at `workspace_path`, as found.
     pub(super) fn open(workspace_path: &Path) -> Result<Self, String> {
@@ -294,8 +260,14 @@ impl PeerParts {
             Err(error) => return Err(error.to_string()),
         }
         let log = ChangeLog::open(workspace_path.with_extension("changes"))?;
-        let mut parts = Self::over(dir, on_disk, log);
-        parts.files.opened = Some(opening(&workspace_path.with_extension("opened"))?);
+        let parts = Self::over(dir, on_disk, log);
+        // Counted once a whole write an earlier part started is done: from now on, that part's
+        // whole writes and removals are refused.
+        parts
+            .files
+            .log
+            .count_opening(&workspace_path.with_extension("opened"))?;
+        parts.files.log.hold(change_log::Holder::Peer);
         Ok(parts)
     }
 
@@ -318,7 +290,6 @@ impl PeerParts {
                 on_disk: Arc::new(Mutex::new(OnDisk { parts })),
                 log,
                 writing: Arc::new(Mutex::new(0)),
-                opened: None,
             },
             staged: HashMap::new(),
             last: tilo_peer_state::DurableLayout::default(),
@@ -355,6 +326,18 @@ impl PeerParts {
             apply(parts, change)
                 .map_err(|error| format!("{}: segment {segment}: {error}", dir.display()))?;
             any = true;
+        }
+        // The file holds every change of the segments it was marked in, and of every segment
+        // when the log kept none after it.
+        let holds = if any {
+            held
+        } else {
+            self.files.log.lock().segments.last().copied().max(held)
+        };
+        if let Some(holds) = holds {
+            self.files
+                .log
+                .release_opened(change_log::Holder::Peer, holds);
         }
         Ok(any)
     }
@@ -698,26 +681,12 @@ impl PartFiles {
         {
             let mut log = self.log();
             log.whole = write.bytes.len() as u64;
-            let mut kept = true;
-            for segment in &held {
-                match std::fs::remove_file(dir.join(segment.to_string())) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        kept = false;
-                        tracing::debug!(%error, "a change log segment the workspace file holds was not removed");
-                        continue;
-                    }
-                }
-                log.segments.remove(segment);
-            }
-            // The mark stays while a segment it covers does: a start would read that one again.
-            if kept && !held.is_empty() {
-                let _ = std::fs::remove_file(&marker);
-            }
             log.pinned = log.pinned.split_off(&write.holds.saturating_add(1));
             named.extend(log.pinned.values().flatten().copied());
         }
+        // The segments it holds go once the store's files hold them too, with its mark.
+        self.log
+            .release_opened(change_log::Holder::Peer, write.holds);
         self.collect(&mut parts, &named);
         drop(parts);
         drop(opened);
@@ -729,18 +698,9 @@ impl PartFiles {
     /// a part that opened it later read the file and log this one left, and may have written the
     /// file whole and taken the log's segments, which an older copy must not replace.
     fn still_opened(&self) -> Result<advisory_lock::FileLock, String> {
-        let (path, count) = self
-            .opened
-            .as_ref()
-            .ok_or("a reader of the workspace writes nothing")?;
-        let (file, now) = opened_count(path)?;
-        if now != *count {
-            return Err(format!(
-                "{}: another part opened the workspace since this one did",
-                path.display()
-            ));
-        }
-        Ok(file)
+        self.log
+            .still_opened()?
+            .ok_or_else(|| "a reader of the workspace writes nothing".to_owned())
     }
 
     /// Remove every part file `parts`, the workspace file as written, does not

@@ -29,6 +29,66 @@ const DOCUMENTS: u32 = 1 << 31;
 /// Why a write of a workspace this device let go is refused.
 pub(super) const LET_GO: &str = "the workspace was let go on this device";
 
+/// The fewest bytes of the store's records the log holds before its documents are written into
+/// their files: below this, writing them costs more than reading the records back at a start.
+const COMPACT_AFTER: u64 = 1024 * 1024;
+
+/// How long the store's records wait in the log for their documents to be written, however few
+/// they are.
+const COMPACT_WITHIN: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Before a step of keeping a change on disk: an error once a test stopped the process there,
+/// for that step and every one after it, as a process killed before it makes none of them.
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "a test stops the process at a step, which then fails"
+    )
+)]
+pub(super) fn step(what: &str) -> Result<(), String> {
+    #[cfg(test)]
+    {
+        let left = stops::LEFT.get();
+        match left {
+            Some(0) => return Err(format!("stopped before {what}")),
+            Some(left) => stops::LEFT.set(Some(left.saturating_sub(1))),
+            None => {}
+        }
+    }
+    #[cfg(not(test))]
+    let _ = what;
+    Ok(())
+}
+
+/// Where a test stops the process it runs on ([`step`]).
+#[cfg(test)]
+pub(super) mod stops {
+    thread_local! {
+        pub(super) static LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Stop before the step after the next `steps`.
+    pub(in crate::workspaces) fn after(steps: usize) {
+        LEFT.set(Some(steps));
+    }
+
+    /// Whether the process was stopped, and run on freely from now on.
+    pub(in crate::workspaces) fn release() -> bool {
+        LEFT.replace(None) == Some(0)
+    }
+}
+
+/// Who reads the log at a start, and so keeps its segments until what it took from them is kept
+/// in its own files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Holder {
+    /// The host's copy, written whole into the workspace file.
+    Peer,
+    /// The store, whose documents and snapshots are written into their files.
+    Store,
+}
+
 /// What a record keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -247,6 +307,9 @@ fn read_all(dir: &Path) -> Result<(Vec<Record>, Cuts), String> {
 /// workspace, under its lock or after it.
 #[derive(Clone)]
 pub(super) struct ChangeLog {
+    /// Whether a part that keeps the workspace opened it: a reader's appends and removes
+    /// nothing.
+    writes: bool,
     log: Arc<Mutex<Log>>,
     /// Held while the log is flushed: a writer that waited here finds its record flushed by the
     /// one before it, and one flush keeps them all.
@@ -281,6 +344,41 @@ pub(super) struct Log {
     pub(super) writing_whole: bool,
     /// The workspace was let go here ([`ChangeLog::close`]): nothing is appended after.
     pub(super) closed: bool,
+    /// Whoever reads the log at a start, with the last segment its own files hold: a segment
+    /// is removed once every one of them holds it.
+    holders: BTreeMap<Holder, Option<u64>>,
+    /// How far the store's documents lag behind the records it appended.
+    store: StoreFiles,
+    /// The file counting the parts that opened the workspace (`<workspace>.opened`), and the
+    /// count this part's opening made: none for a log no part counted itself in.
+    opened: Option<(PathBuf, u64)>,
+}
+
+/// How far the store's documents lag behind the records it appended to the log.
+struct StoreFiles {
+    /// Bytes of its records appended since its documents were last written, and when that was.
+    uncompacted: u64,
+    at: std::time::Instant,
+    /// Its documents are being written.
+    running: bool,
+}
+
+/// The count of the parts that opened the workspace, in the file at `path`, and the file,
+/// locked against every other part's opening and removal until it is dropped.
+fn opened_count(path: &Path) -> Result<(advisory_lock::FileLock, u64), String> {
+    use std::io::Read as _;
+    let failed = |error: std::io::Error| format!("{}: {error}", path.display());
+    let mut file =
+        advisory_lock::FileLock::open(path, advisory_lock::LockMode::Exclusive).map_err(failed)?;
+    let mut count = [0u8; 8];
+    // A file not written yet counts none.
+    let read = file.read(&mut count).map_err(failed)?;
+    let count = if read == count.len() {
+        u64::from_le_bytes(count)
+    } else {
+        0
+    };
+    Ok((file, count))
 }
 
 impl ChangeLog {
@@ -304,16 +402,20 @@ impl ChangeLog {
                 .map_err(|error| format!("{}: {error}", path.display()))?;
         }
         let (found, _) = segments(&dir)?;
-        Ok(Self::over(dir, found))
+        let log = Self::over(dir, found, true);
+        // The store reads the log at every start.
+        log.hold(Holder::Store);
+        Ok(log)
     }
 
     /// The log in `dir` for a reader, which appends nothing and cuts nothing off.
     pub(super) fn reading(dir: PathBuf) -> Self {
-        Self::over(dir, BTreeSet::new())
+        Self::over(dir, BTreeSet::new(), false)
     }
 
-    fn over(dir: PathBuf, found: BTreeSet<u64>) -> Self {
+    fn over(dir: PathBuf, found: BTreeSet<u64>, writes: bool) -> Self {
         Self {
+            writes,
             log: Arc::new(Mutex::new(Log {
                 dir,
                 segment: found.last().map_or(0, |last| last.saturating_add(1)),
@@ -328,9 +430,21 @@ impl ChangeLog {
                 whole: 0,
                 writing_whole: false,
                 closed: false,
+                holders: BTreeMap::new(),
+                store: StoreFiles {
+                    uncompacted: 0,
+                    at: tilo_clock::now(),
+                    running: false,
+                },
+                opened: None,
             })),
             syncing: Arc::new(Mutex::new(())),
         }
+    }
+
+    /// Whether a part that keeps the workspace opened the log.
+    pub(super) fn writes(&self) -> bool {
+        self.writes
     }
 
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, Log> {
@@ -380,7 +494,10 @@ impl ChangeLog {
         let Some((file, len)) = log.file.as_mut() else {
             return Err("the workspace's change log has no segment open".into());
         };
-        if let Err(error) = file.write_all(framed) {
+        if let Err(error) = step("appending to the change log")
+            .map_err(std::io::Error::other)
+            .and_then(|()| file.write_all(framed))
+        {
             // What was appended of this record is cut, so a start reads every record before it;
             // the segment takes nothing more either way, as a record after one cut short would
             // never be read.
@@ -427,9 +544,9 @@ impl ChangeLog {
             let dir = std::mem::take(&mut log.unflushed_dir).then(|| log.dir.clone());
             (files, log.appended, dir)
         };
-        let flushed = files
-            .iter()
-            .try_for_each(std::fs::File::sync_data)
+        let flushed = step("flushing the change log")
+            .map_err(std::io::Error::other)
+            .and_then(|()| files.iter().try_for_each(std::fs::File::sync_data))
             .and_then(|()| match &dir {
                 Some(dir) => std::fs::File::open(dir).and_then(|dir| dir.sync_all()),
                 None => Ok(()),
@@ -468,6 +585,149 @@ impl ChangeLog {
         self.sync(self.appended())?;
         self.lock().closed = true;
         Ok(())
+    }
+
+    /// Count this part's opening of the workspace, whose count is in the file at `path`: from
+    /// now on, an earlier part's whole writes and removals are refused
+    /// ([`Self::still_opened`]).
+    pub(super) fn count_opening(&self, path: &Path) -> Result<(), String> {
+        use std::io::{Seek as _, Write as _};
+        let (mut file, count) = opened_count(path)?;
+        let count = count.wrapping_add(1);
+        file.seek(std::io::SeekFrom::Start(0))
+            .and_then(|_| file.write_all(&count.to_le_bytes()))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        self.lock().opened = Some((path.to_owned(), count));
+        Ok(())
+    }
+
+    /// The opened count's file, locked, while no part opened the workspace since this one did:
+    /// a part that opened it later read the files and log this one left, which an older part
+    /// must not replace or remove. `None` for a log no part counted itself in.
+    pub(super) fn still_opened(&self) -> Result<Option<advisory_lock::FileLock>, String> {
+        let Some((path, count)) = self.lock().opened.clone() else {
+            return Ok(None);
+        };
+        let (file, now) = opened_count(&path)?;
+        if now != count {
+            return Err(format!(
+                "{}: another part opened the workspace since this one did",
+                path.display()
+            ));
+        }
+        Ok(Some(file))
+    }
+
+    /// `holder` reads the log at a start: no segment is removed until its files hold it.
+    pub(super) fn hold(&self, holder: Holder) {
+        self.lock().holders.entry(holder).or_insert(None);
+    }
+
+    /// `holder`'s files hold every segment up to `upto`: each segment every holder's files
+    /// hold is removed, with the marks of whole writes nothing is left before.
+    ///
+    /// # Errors
+    /// Another part opened the workspace since this one did.
+    pub(super) fn release(&self, holder: Holder, upto: u64) -> Result<(), String> {
+        let opened = self.still_opened()?;
+        self.release_opened(holder, upto);
+        drop(opened);
+        Ok(())
+    }
+
+    /// [`Self::release`] by a part that holds the opened count's file already.
+    pub(super) fn release_opened(&self, holder: Holder, upto: u64) {
+        // A reader removes nothing.
+        if !self.writes {
+            return;
+        }
+        let (dir, gone, held) = {
+            let mut log = self.lock();
+            let held = log.holders.entry(holder).or_insert(None);
+            *held = Some(held.map_or(upto, |held| held.max(upto)));
+            // A holder whose files hold nothing yet holds every segment.
+            let Some(Some(held)) = log.holders.values().copied().min() else {
+                return;
+            };
+            let gone: Vec<u64> = log.segments.range(..=held).copied().collect();
+            (log.dir.clone(), gone, held)
+        };
+        for segment in gone {
+            let removed = step("removing a change log segment")
+                .map_err(std::io::Error::other)
+                .and_then(|()| std::fs::remove_file(dir.join(segment.to_string())));
+            match removed {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    tracing::debug!(%error, segment, "a change log segment every holder keeps elsewhere was not removed");
+                    continue;
+                }
+            }
+            self.lock().segments.remove(&segment);
+        }
+        // A mark stays while a segment it covers does: a start would read that one again.
+        let left = self.lock().segments.first().copied();
+        if let Ok((_, marked)) = segments(&dir) {
+            for mark in marked
+                .keys()
+                .filter(|mark| **mark <= held && left.is_none_or(|left| left > **mark))
+            {
+                let _ = tilo_failure::ignored!(
+                    "a mark left behind names segments that are gone, and is read past",
+                    std::fs::remove_file(dir.join(format!("{mark}.done")))
+                );
+            }
+        }
+    }
+
+    /// The store appended `bytes` of its records.
+    pub(super) fn uncompacted(&self, bytes: usize) {
+        let mut log = self.lock();
+        log.store.uncompacted = log.store.uncompacted.saturating_add(bytes as u64);
+    }
+
+    /// Whether the store's documents are due to be written into their files: the log holds
+    /// enough of its records, or has held some for long enough. Answered once until
+    /// [`Self::compacted`].
+    pub(super) fn compaction_due(&self) -> bool {
+        let mut log = self.lock();
+        let due = !log.store.running
+            && !log.closed
+            && log.store.uncompacted > 0
+            && (log.store.uncompacted >= COMPACT_AFTER
+                || tilo_clock::now().saturating_duration_since(log.store.at) >= COMPACT_WITHIN);
+        if due {
+            log.store.running = true;
+        }
+        due
+    }
+
+    /// The store's documents are written as they stood when its segments up to the one
+    /// [`Self::next_segment`] answered were sealed; `kept` says whether every one was.
+    pub(super) fn compacted(&self, kept: bool) {
+        let mut log = self.lock();
+        log.store.running = false;
+        if kept {
+            log.store.at = tilo_clock::now();
+        } else {
+            // Due again at once: what it did not write is still only in the log.
+            log.store.uncompacted = log.store.uncompacted.max(1);
+            log.store.at = log
+                .store
+                .at
+                .checked_sub(COMPACT_WITHIN)
+                .unwrap_or(log.store.at);
+        }
+    }
+
+    /// The store starts writing its documents: what it appended from now on is for the next.
+    pub(super) fn compacting(&self) -> u64 {
+        let upto = self.next_segment();
+        let mut log = self.lock();
+        log.store.running = true;
+        log.store.uncompacted = 0;
+        upto
     }
 }
 

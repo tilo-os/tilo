@@ -620,13 +620,39 @@ impl Workspaces {
         let Some(kept) = kept? else {
             return Ok(());
         };
+        let log = kept.files.change_log();
         let written = tokio::task::spawn_blocking(move || kept.finish())
             .await
             .unwrap_or_else(|error| Err(error.to_string()));
         if let Err(error) = &written {
             workspace.lock().await.not_kept(error);
         }
+        Self::compact_when_due(workspace, &log);
         written
+    }
+
+    /// Write the store's documents of `workspace` into their files once `log` holds enough of
+    /// what they took, apart from every write: what they hold is read under the workspace's
+    /// lock, and written with it let go ([`super::resources::Compaction`]).
+    pub(super) fn compact_when_due(
+        workspace: &Arc<tokio::sync::Mutex<HostedWorkspace>>,
+        log: &super::change_log::ChangeLog,
+    ) {
+        if !log.compaction_due() {
+            return;
+        }
+        let workspace = Arc::clone(workspace);
+        let log = log.clone();
+        tokio::spawn(async move {
+            let compaction = workspace.lock().await.resources.compaction();
+            match tokio::task::spawn_blocking(move || compaction.write()).await {
+                Ok(written) => workspace.lock().await.resources.compacted(written, false),
+                Err(error) => {
+                    tracing::warn!(%error, "the store's documents were not written into their files; the change log keeps them");
+                    log.compacted(false);
+                }
+            }
+        });
     }
 }
 

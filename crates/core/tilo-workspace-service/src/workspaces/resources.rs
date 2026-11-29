@@ -181,6 +181,9 @@ pub(super) struct Resources {
     /// Where the log's newest record of each document ends: its snapshot names it, and a start
     /// takes in only the records past it.
     logged_at: BTreeMap<String, Position>,
+    /// The heads each document's file holds, where this process knows them: what writing it
+    /// again appends to it.
+    filed: BTreeMap<String, Vec<ChangeHash>>,
     /// Each document in memory, by when it was last written.
     used: BTreeMap<String, Instant>,
     /// The documents whose kept snapshot is older than they are.
@@ -359,6 +362,7 @@ impl Resources {
         let mut used = BTreeMap::new();
         let mut unsnapshotted = BTreeSet::new();
         let mut logged_at = BTreeMap::new();
+        let mut file_heads = BTreeMap::new();
         // What the store kept of each document is read side by side, and each document is
         // indexed from its snapshot: a workspace keeps a chain of parts, each with the
         // documents of its resources, and one read after another made a start wait for all
@@ -371,6 +375,8 @@ impl Resources {
                 let restored = store.restore(&doc, &snapshot, &heads);
                 if restored {
                     logged_at.insert(doc.clone(), at);
+                    // Its file was written before its snapshot: it holds at least as much.
+                    file_heads.insert(doc.clone(), heads);
                 }
                 restored
             });
@@ -392,54 +398,17 @@ impl Resources {
                 }
             }
         }
-        // What the log kept of each document past its snapshot, taken in with the document it
-        // follows: a write is answered once it is in the log, before its document's file or
-        // snapshot holds it.
-        let mut tails: BTreeMap<String, (Position, Vec<u8>)> = BTreeMap::new();
-        for record in log.records()? {
-            if record.kind != change_log::Kind::Documents {
-                continue;
-            }
-            let (doc, bytes): (String, Vec<u8>) =
-                postcard::from_bytes(&record.body).map_err(|error| {
-                    format!(
-                        "{}: a store record of segment {} does not read: {error}",
-                        log.dir().display(),
-                        record.at.segment
-                    )
-                })?;
-            if logged_at.get(&doc).is_some_and(|at| *at >= record.at) {
-                continue;
-            }
-            let tail = tails.entry(doc).or_default();
-            tail.0 = record.at;
-            tail.1.extend_from_slice(&bytes);
-        }
-        for (doc, (at, tail)) in tails {
-            // The changes follow the document as its file holds it; one the file never held is
-            // in the log whole.
-            let path = docs.join(file_name(&doc));
-            let mut bytes = match fs::read(&path) {
-                Ok(bytes) => bytes,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-                Err(error) => return Err(format!("{}: {error}", path.display())),
-            };
-            bytes.extend_from_slice(&tail);
-            store.load(&doc, &bytes).map_err(|error| {
-                format!(
-                    "{doc}: the document does not read with the changes the log kept of it: \
-                     {error}"
-                )
-            })?;
+        for doc in take_logged(&log, &docs, &mut store, &mut logged_at)? {
             used.insert(doc.clone(), tilo_clock::now());
-            unsnapshotted.insert(doc.clone());
-            logged_at.insert(doc, at);
+            unsnapshotted.insert(doc);
         }
-        Ok(Self {
+        let writes = log.writes();
+        let mut opened = Self {
             store: std::sync::Arc::new(std::sync::Mutex::new(store)),
             root,
             log,
             logged_at,
+            filed: file_heads,
             used,
             unsnapshotted,
             declared: BTreeMap::new(),
@@ -454,7 +423,16 @@ impl Resources {
             actions: BTreeMap::new(),
             batch: None,
             apps_moved: false,
-        })
+        };
+        // What the log kept past the files is written into them now, and the documents read for
+        // it let go: the next start reads their snapshots, and the log's segments are removed
+        // once the host's copy holds what it kept of them too.
+        if writes {
+            let compaction = opened.compaction();
+            let compacted = compaction.write();
+            opened.compacted(compacted, true);
+        }
+        Ok(opened)
     }
 
     /// The workspace's change log, which a write is flushed to before it is answered.
@@ -651,12 +629,13 @@ impl Resources {
         let append = !before.is_empty() && path.exists();
         // The document is saved while the store's lock is held: what is written is what the
         // store has now, not what it had when the lock was taken.
-        let bytes = {
+        let (bytes, heads) = {
             let store = self.store_mut();
             let Some(document) = store.document(doc) else {
                 return Ok(());
             };
-            if document.get_heads() == before {
+            let heads = document.get_heads();
+            if heads == before {
                 return Ok(());
             }
             let bytes = if append {
@@ -673,12 +652,12 @@ impl Resources {
                 document.save()
             };
             drop(store);
-            bytes
+            (bytes, heads)
         };
         let body = postcard::to_stdvec(&(doc, &bytes)).map_err(|error| error.to_string())?;
-        let (_, at) = self
-            .log
-            .append(&change_log::frame(change_log::Kind::Documents, &body)?)?;
+        let framed = change_log::frame(change_log::Kind::Documents, &body)?;
+        let (_, at) = self.log.append(&framed)?;
+        self.log.uncompacted(framed.len());
         self.logged_at.insert(doc.to_owned(), at);
         // The snapshot goes before the change it no longer holds: a write killed between
         // them leaves the document whole for the next start to read.
@@ -696,6 +675,7 @@ impl Resources {
             write_whole(&path, &bytes)
         }
         .map_err(|error| error.to_string())?;
+        self.filed.insert(doc.to_owned(), heads);
         self.used.insert(doc.to_owned(), tilo_clock::now());
         if let Some(changed) = &mut self.batch {
             // A start that finds no snapshot reads the document whole, as it is now.
@@ -814,6 +794,100 @@ impl Resources {
         }
     }
 
+    /// What writing the store's documents into their files takes, read under the workspace's
+    /// lock: every document whose file or snapshot is older than it is, as it stands now, with
+    /// the log sealed behind them. [`Compaction::write`] writes it without the lock, and
+    /// [`Self::compacted`] takes back what it wrote.
+    pub(super) fn compaction(&self) -> Compaction {
+        use tilo_lock::MutexRecover as _;
+        let upto = self.log.compacting();
+        let store = self.store.lock_recover();
+        let documents = self
+            .unsnapshotted
+            .iter()
+            .filter_map(|doc| {
+                // A document out of memory is in its file as it stands.
+                let document = store.document(doc)?;
+                let heads = document.get_heads();
+                let (bytes, whole) = match self.filed.get(doc) {
+                    Some(filed) if *filed == heads => (Vec::new(), false),
+                    Some(filed) => (document.save_after(filed), false),
+                    None => (document.save(), true),
+                };
+                let snapshot_heads: Vec<[u8; 32]> = store
+                    .index()
+                    .heads(doc)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|head| head.0)
+                    .collect();
+                Some(Compacted {
+                    doc: doc.clone(),
+                    bytes,
+                    whole,
+                    heads,
+                    snapshot: store
+                        .snapshot(doc)
+                        .map(|snapshot| (snapshot_heads, snapshot)),
+                    at: self.logged_at.get(doc).copied().unwrap_or_default(),
+                })
+            })
+            .collect();
+        drop(store);
+        Compaction {
+            root: self.root.clone(),
+            log: self.log.clone(),
+            upto,
+            documents,
+        }
+    }
+
+    /// Take back what a [`Compaction`] wrote: each document whose file and snapshot hold it as
+    /// it stands now is clean, and may leave memory once nobody wrote it for [`IDLE`], or at
+    /// once when `all` (a start, which read them only to write them).
+    pub(super) fn compacted(&mut self, written: Written, all: bool) {
+        for (doc, at, heads) in written.kept {
+            if self.logged_at.get(&doc) == Some(&at) {
+                self.unsnapshotted.remove(&doc);
+            }
+            self.filed.insert(doc, heads);
+        }
+        for doc in written.failed {
+            self.filed.remove(&doc);
+        }
+        let now = tilo_clock::now();
+        let clean: Vec<String> = self
+            .used
+            .iter()
+            .filter(|(doc, used)| {
+                !self.unsnapshotted.contains(*doc)
+                    && (all || now.saturating_duration_since(**used) >= IDLE)
+            })
+            .map(|(doc, _)| doc.clone())
+            .collect();
+        for doc in clean {
+            self.used.remove(&doc);
+            self.evict(&doc);
+        }
+    }
+
+    /// Lets `doc`, whose file holds it as it stands, go from memory, with the records whose
+    /// model it held.
+    fn evict(&self, doc: &str) {
+        // A device keeps no more records than it holds documents, so each goes as the document
+        // it was read from goes.
+        let records: Vec<String> = self
+            .store_mut()
+            .index()
+            .held(doc)
+            .map(|(_, record)| record.to_owned())
+            .collect();
+        drop(self.store_mut().evict(doc));
+        for record in records {
+            tilo_resource::action::forget_record(&record);
+        }
+    }
+
     /// Keeps `doc` whole with its snapshot, and lets it go from memory.
     fn let_go(&mut self, doc: &str) {
         self.used.remove(doc);
@@ -862,6 +936,96 @@ impl Resources {
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         write_whole(&index.join(file_name(doc)), &kept)?;
         self.unsnapshotted.remove(doc);
+        Ok(())
+    }
+}
+
+/// The store's documents to write into their files, as they stood under the workspace's lock
+/// ([`Resources::compaction`]), and the log segment they hold every record up to.
+pub(super) struct Compaction {
+    root: PathBuf,
+    log: ChangeLog,
+    upto: u64,
+    documents: Vec<Compacted>,
+}
+
+/// A document as a [`Compaction`] writes it.
+struct Compacted {
+    doc: String,
+    /// What its file takes: the document whole, or what it took since the heads its file holds.
+    bytes: Vec<u8>,
+    whole: bool,
+    /// The heads its file holds once written.
+    heads: Vec<ChangeHash>,
+    /// The index's snapshot of it, with the heads the index has it at.
+    snapshot: Option<(Vec<[u8; 32]>, Vec<u8>)>,
+    /// Where the log's newest record of it ends.
+    at: Position,
+}
+
+/// What a [`Compaction`] wrote, by document, and what it did not.
+pub(super) struct Written {
+    kept: Vec<(String, Position, Vec<ChangeHash>)>,
+    failed: Vec<String>,
+}
+
+impl Compaction {
+    /// Write each document into its file and its snapshot beside it, each written whole beside
+    /// the old and put in its place, then let the log's segments it holds go: no step leaves a
+    /// file half written, and a segment goes only once every file holding what it kept is on
+    /// disk. A document not written stays in the log for the next.
+    pub(super) fn write(self) -> Written {
+        let mut written = Written {
+            kept: Vec::with_capacity(self.documents.len()),
+            failed: Vec::new(),
+        };
+        for document in self.documents {
+            match document.write(&self.root) {
+                Ok(()) => written
+                    .kept
+                    .push((document.doc, document.at, document.heads)),
+                Err(error) => {
+                    tracing::warn!(doc = %document.doc, %error, "a resource document was not written into its file; the change log keeps it");
+                    written.failed.push(document.doc);
+                }
+            }
+        }
+        let kept = written.failed.is_empty();
+        if kept
+            && let Err(error) = change_log::step("removing what the store's files hold")
+                .and_then(|()| self.log.release(change_log::Holder::Store, self.upto))
+        {
+            tracing::warn!(%error, "the change log's segments the store's files hold were not let go");
+        }
+        self.log.compacted(kept);
+        written
+    }
+}
+
+impl Compacted {
+    fn write(&self, root: &Path) -> Result<(), String> {
+        let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
+        if self.whole || !self.bytes.is_empty() {
+            let path = root.join(DOCS).join(file_name(&self.doc));
+            let bytes = if self.whole {
+                std::borrow::Cow::Borrowed(&self.bytes)
+            } else {
+                let mut held = fs::read(&path).map_err(|error| failed(&path, error))?;
+                held.extend_from_slice(&self.bytes);
+                std::borrow::Cow::Owned(held)
+            };
+            change_log::step("writing a document's file")?;
+            tilo_files::native::atomic::write_creating_parent(&path, &bytes)
+                .map_err(|error| failed(&path, error))?;
+        }
+        if let Some((heads, snapshot)) = &self.snapshot {
+            let path = root.join(INDEX).join(file_name(&self.doc));
+            let kept = postcard::to_stdvec(&(heads, snapshot, self.at))
+                .map_err(|error| error.to_string())?;
+            change_log::step("writing a document's snapshot")?;
+            tilo_files::native::atomic::write_creating_parent(&path, &kept)
+                .map_err(|error| failed(&path, error))?;
+        }
         Ok(())
     }
 }
@@ -929,6 +1093,65 @@ fn read_snapshots(root: &Path, docs: &[(String, PathBuf)]) -> Vec<Option<Snapsho
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+/// Take what `log` kept of each document past its snapshot (where `logged_at` says the log's
+/// record it holds ends) into `store`, with the document it follows, read from `docs`: a write
+/// is answered once it is in the log, before its document's file or snapshot holds it. Answers
+/// the documents taken.
+///
+/// # Errors
+/// A record does not read, or a document does not read with the changes the log kept of it.
+fn take_logged(
+    log: &ChangeLog,
+    docs: &Path,
+    store: &mut Store,
+    logged_at: &mut BTreeMap<String, Position>,
+) -> Result<Vec<String>, String> {
+    let mut taken = Vec::new();
+    // What the log kept of each document past its snapshot, taken in with the document it
+    // follows: a write is answered once it is in the log, before its document's file or
+    // snapshot holds it.
+    let mut tails: BTreeMap<String, (Position, Vec<u8>)> = BTreeMap::new();
+    for record in log.records()? {
+        if record.kind != change_log::Kind::Documents {
+            continue;
+        }
+        let (doc, bytes): (String, Vec<u8>) =
+            postcard::from_bytes(&record.body).map_err(|error| {
+                format!(
+                    "{}: a store record of segment {} does not read: {error}",
+                    log.dir().display(),
+                    record.at.segment
+                )
+            })?;
+        if logged_at.get(&doc).is_some_and(|at| *at >= record.at) {
+            continue;
+        }
+        let tail = tails.entry(doc).or_default();
+        tail.0 = record.at;
+        tail.1.extend_from_slice(&bytes);
+    }
+    for (doc, (at, tail)) in tails {
+        // The changes follow the document as its file holds it; one the file never held is
+        // in the log whole.
+        let path = docs.join(file_name(&doc));
+        let mut bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        bytes.extend_from_slice(&tail);
+        store.load(&doc, &bytes).map_err(|error| {
+            format!(
+                "{doc}: the document does not read with the changes the log kept of it: \
+                 {error}"
+            )
+        })?;
+        logged_at.insert(doc.clone(), at);
+        taken.push(doc);
+    }
+    Ok(taken)
 }
 
 /// Whether `app` is the system's own, whose records every workspace keeps whatever apps it
@@ -3368,6 +3591,7 @@ impl Workspaces {
             let result = result.and_then(|reply| kept.map(|()| reply).map_err(Unkept::Refused));
             workspaces.wrote_action(&workspace, &app, &writes);
             let _ = complete.send(result);
+            Self::compact_when_due(&shared, &log);
         });
         match self.record_writes_runtime() {
             Some(runtime) => drop(runtime.spawn(retained)),
