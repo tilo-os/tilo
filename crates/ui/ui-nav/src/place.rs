@@ -532,14 +532,17 @@ fn place_header(
     // renderer that paints the words shapes them a hair wider than the measure that sized the
     // box. The column a status message stands beside is the exception: the message starts where
     // the title ends, so that title keeps to what it says and leaves the rest of the row to the message.
+    // A title the row first gave no width at all — its actions asked for words the row could not
+    // hold — takes that room back once the actions stand as icons: the words beside them read
+    // again, rather than the column going unnamed with room left empty in its row.
     if let Some((index, width, tw, th)) = title
-        && width > 0.0
         && index_of(Part::Leading(column)).is_none()
         && column != g.status_column()
     {
         let end = if total > 0.0 { actions_x0 - gap } else { trail };
         let spare = (end - lead).clamp(0.0, avail);
-        if spare > width + 0.5 {
+        let opens = width > 0.0 || spare + 0.5 >= least;
+        if opens && spare > width + 0.5 {
             if let Some(slot) = placed.get_mut(index) {
                 *slot = Some(centred(lead, spare, th));
             }
