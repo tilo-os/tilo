@@ -2071,9 +2071,12 @@ tilo_test_env::scenario! {
         // callers name: a task one step made is there for the next step to act on, as the
         // Migrations app's record its engine makes is there for a person to start.
         let (app, bundle) = shipped(&shipped_dir().join("tasks"));
-        let (mut host, sent, inbox, _) = running_with_no_view("ada", &app, bundle);
+        let (mut host, sent, inbox, workspace) = running_with_no_view("ada", &app, bundle);
         settle_with_no_view(&mut host);
         let new_task = published_as(&host, "New task");
+        // Opening listed the app's records, asking the store once for each kind it declares.
+        let listed: std::collections::BTreeSet<String> = workspace.queried().into_iter().collect();
+        let opened = workspace.queried().len();
         for id in 1..=2 {
             let (actor, context) = agent_step("scribe", "ada");
             deliver_as(&inbox, id, tilo_actions::InvocationId::new(), &new_task, actor, context);
@@ -2097,6 +2100,16 @@ tilo_test_env::scenario! {
             renamed.len(),
             2,
             "each task a step made offers its own actions: {renamed:?}"
+        );
+        // The tasks came as the changes that made them: offering them listed nothing again.
+        let stepped: std::collections::BTreeSet<String> =
+            workspace.queried().split_off(opened).into_iter().collect();
+        // A listing asks about every kind; what the step's own code reads asks about a few.
+        let again = listed.intersection(&stepped).count();
+        assert!(
+            again * 2 < listed.len(),
+            "the steps asked again about {again} of the {} kinds opening listed: {stepped:?}",
+            listed.len()
         );
     }
 

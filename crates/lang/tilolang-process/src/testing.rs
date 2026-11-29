@@ -49,6 +49,8 @@ pub struct Workspace {
     /// The app whose own process the writes come from, when a test says so
     /// ([`Self::writes_as_process_of`]).
     process_of: RefCell<Option<String>>,
+    /// The kind each query a connection asked was of, oldest first.
+    queried: RefCell<Vec<String>>,
 }
 
 impl Default for Workspace {
@@ -66,6 +68,7 @@ impl Default for Workspace {
             members_held: std::cell::Cell::default(),
             declared: std::cell::Cell::default(),
             process_of: RefCell::default(),
+            queried: RefCell::default(),
         }
     }
 }
@@ -138,6 +141,9 @@ impl Workspace {
                 }
                 (None, None) => Turn::Take,
             }));
+        }
+        if let Command::Query(query) = &command {
+            self.queried.borrow_mut().push(query.kind.clone());
         }
         match command {
             // The app's records, as the workspace keeps them.
@@ -217,6 +223,12 @@ impl Workspace {
         {
             let _ = store.declare(tilo_resource_store::Schema::of_app(&host.app, &surface));
         }
+    }
+
+    /// The kind each query a connection asked was of, oldest first: what reading the workspace's
+    /// listings cost.
+    pub fn queried(&self) -> Vec<String> {
+        self.queried.borrow().clone()
     }
 
     /// The workspace's members' resource, as its governance has them now: what the store answers
