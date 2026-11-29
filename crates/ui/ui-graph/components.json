@@ -10533,6 +10533,21 @@
           }
         },
         {
+          "name": "over",
+          "doc": "What a floating body covers: the content under it (the default), or the shell's wallpaper for a dock or a floating bar, whose body then steps up off the wallpaper and keeps a 3:1 edge against it.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "ChromeGround",
+                "cases": [
+                  "content",
+                  "wallpaper"
+                ]
+              }
+            }
+          }
+        },
+        {
           "name": "reserve",
           "doc": "Keep the band the body rests in, and let what it holds grow over it: a dock's item under the pointer stands above the band's edge rather than pushing the band, and the windows under it, up.",
           "type": "bool"

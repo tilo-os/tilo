@@ -41,6 +41,20 @@ tilo_ui_base::choice!(ChromeEdge, "ChromeEdge", {
     Trailing => "trailing",
 });
 
+/// What a floating chrome body covers: the content under it (the default) or the shell's
+/// wallpaper, which a dock or a floating bar stands over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChromeGround {
+    #[default]
+    Content,
+    Wallpaper,
+}
+
+tilo_ui_base::choice!(ChromeGround, "ChromeGround", {
+    Content => "content",
+    Wallpaper => "wallpaper",
+});
+
 /// A bar or a dock's body: the theme's bar finish behind what the body holds.
 #[derive(Component, Default)]
 #[component(name = "Chrome", role = "Group", label = "name")]
@@ -54,6 +68,10 @@ pub struct ChromeProps {
     /// What the body is made of: the theme's bar body (the default), the theme's glass, or that glass made
     /// calm.
     pub material: Option<ChromeMaterial>,
+    /// What a floating body covers: the content under it (the default), or the shell's wallpaper
+    /// for a dock or a floating bar, whose body then steps up off the wallpaper and keeps a 3:1
+    /// edge against it.
+    pub over: Option<ChromeGround>,
     /// Keep the band the body rests in, and let what it holds grow over it: a dock's item under
     /// the pointer stands above the band's edge rather than pushing the band, and the windows
     /// under it, up.
@@ -68,6 +86,8 @@ pub struct ChromeBody {
     shape: ChromeShape,
     edge: ChromeEdge,
     material: ChromeMaterial,
+    /// The ground a floating body covers.
+    over: ChromeGround,
     /// The band the body keeps while what it holds magnifies: its across size at rest (height on
     /// a top or foot edge, width up a side).
     reserve: bool,
@@ -88,6 +108,7 @@ impl Described for ChromeBody {
             shape,
             edge,
             material,
+            over,
             reserve,
             body,
         } = props;
@@ -108,6 +129,7 @@ impl Described for ChromeBody {
             shape,
             edge: edge.unwrap_or_default(),
             material: material.unwrap_or_default(),
+            over: over.unwrap_or_default(),
             reserve,
             rest_across: None,
             resting_style: None,
@@ -129,6 +151,7 @@ impl Described for ChromeBody {
         self.shape = props.shape.unwrap_or_default();
         self.edge = props.edge.unwrap_or_default();
         self.material = props.material.unwrap_or_default();
+        self.over = props.over.unwrap_or_default();
         if self.reserve != props.reserve {
             self.reserve = props.reserve;
             self.resting_style = None;
@@ -241,6 +264,34 @@ impl ChromeBody {
             scene.pop_layer();
         }
         let finish = theme.chrome_material(self.material);
+        // A rounded body over the shell's wallpaper — a dock, a floating bar — is a floating
+        // surface a person must see above the picture: it stands one level up off the wallpaper,
+        // keeps the finish the person chose over that lift (so translucent still reads as glass
+        // and calm as calm), and draws the 3:1 rest edge a control's boundary needs over the
+        // wallpaper itself.
+        if matches!(self.shape, ChromeShape::Rounded) && self.over == ChromeGround::Wallpaper {
+            let ground = theme.tokens.colors.surfaces.base;
+            let lift = theme.tokens.colors.raised_on(ground);
+            scene.fill(vello::peniko::Fill::NonZero, transform, lift, None, &body);
+            tilo_ui_base::part_paint::backdrop::fill_role_flush(
+                scene,
+                transform,
+                &body,
+                SurfaceRole::Bar,
+                &finish,
+                theme,
+                lift,
+                self.flush_sides(),
+            );
+            scene.stroke(
+                &Stroke::new(1.0),
+                transform,
+                tilo_ui_base::surface::edge_on_ground(lift, ground),
+                None,
+                &RoundedRect::from_rect(rect.inset(-0.5), radius + 0.5),
+            );
+            return;
+        }
         tilo_ui_base::part_paint::backdrop::fill_role_flush(
             scene,
             transform,

@@ -368,6 +368,7 @@ fn a_dock_body_keeps_its_band_while_an_item_grows_over_it() {
             shape: Some(ChromeShape::Rounded),
             edge: Some(ChromeEdge::Bottom),
             material: None,
+            over: None,
             reserve: true,
             body: Some(Box::new(magnify)),
         },
