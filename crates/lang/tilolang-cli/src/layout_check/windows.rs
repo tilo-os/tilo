@@ -1967,6 +1967,100 @@ fn a_task_that_changed_since_you_looked_says_so_on_its_page() {
     );
 }
 
+/// Chat's header offers one way to make a channel, and it says so: the window's primary action,
+/// named "New channel", in the row's actions. Every other control the row holds names itself
+/// too, so no bare glyph stands beside it where a person reads it as a second "add".
+#[test]
+fn chats_header_offers_one_named_way_to_make_a_channel() {
+    tilo_app_window::i18n::ensure();
+    tilo_ui_base::clock::freeze_for_capture();
+    let packages = app_packages("chat");
+    for dark in [false, true] {
+        let theme = if dark {
+            tilo_ui_base::Theme::dark()
+        } else {
+            tilo_ui_base::Theme::light()
+        };
+        let mut chat = stage::Staged::over(
+            "so.tilo.chat",
+            &packages,
+            "no channels yet",
+            (1280, 800),
+            theme.clone(),
+            None,
+            &[],
+        )
+        .expect("the scenario stages");
+        chat.lay_out(
+            (1280, 800),
+            theme,
+            tilo_ui_base::interaction::InteractionEnvironment::POINTER,
+            1.0,
+        )
+        .expect("the app lays out");
+        let tree = chat.composed().expect("the window composes");
+        let name = |node: &tilo_app_window::UiNode| {
+            node.props.get("name").and_then(|value| match value {
+                tilo_render_protocol::patch::Value::Text(name) => Some(name.clone()),
+                _ => None,
+            })
+        };
+        let header = tree
+            .of_kind("part")
+            .into_iter()
+            .find(|part| name(part).as_deref() == Some("actions"))
+            .unwrap_or_else(|| panic!("the window's header row stands: {tree:?}"));
+        let controls: Vec<&tilo_app_window::UiNode> = header
+            .children
+            .iter()
+            .filter(|node| {
+                matches!(
+                    node.kind.as_str(),
+                    "ui.Button" | "ui.MenuButton" | "ui.PopoverButton"
+                )
+            })
+            .collect();
+        let reaches = |node: &tilo_app_window::UiNode, action: &str| {
+            node.events.values().any(|event| {
+                event
+                    .invokes
+                    .as_ref()
+                    .is_some_and(|invoked| invoked.action == action)
+            })
+        };
+        let new_channel: Vec<&&tilo_app_window::UiNode> = controls
+            .iter()
+            .filter(|node| reaches(node, "new_channel"))
+            .collect();
+        assert_eq!(
+            new_channel.len(),
+            1,
+            "one control makes a channel: {controls:?}"
+        );
+        let label = |node: &tilo_app_window::UiNode| match node.props.get("label") {
+            Some(tilo_render_protocol::patch::Value::Text(label)) => Some(label.clone()),
+            _ => None,
+        };
+        assert_eq!(
+            label(new_channel[0]).as_deref(),
+            Some("New channel"),
+            "the one control says what it makes: {new_channel:?}"
+        );
+        assert_eq!(
+            new_channel[0].props.get("role"),
+            Some(&tilo_render_protocol::patch::Value::text("primary")),
+            "it is the window's primary action, not one more among its menu"
+        );
+        for control in &controls {
+            let named = label(control).is_some_and(|label| !label.trim().is_empty());
+            assert!(
+                named,
+                "every control the row holds says what it does, never a bare glyph: {control:?}"
+            );
+        }
+    }
+}
+
 /// What a channel says of the messages the person has not seen, from one build of chat and one
 /// window of "a team's channels" at 1280×800: its header counts them, and no message carries a
 /// mark of its own. Both parts read the tree the window composed once it was laid out; the first

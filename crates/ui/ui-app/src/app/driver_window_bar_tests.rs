@@ -824,6 +824,53 @@ fn every_bar_gives_every_part_its_own_place_at_every_width() {
     }
 }
 
+/// A row that is the app's own header row holding the window's bar keeps the window's controls
+/// and its search at its trailing end, and no new-tab API: a new tab is made from the window's own
+/// bar, so a second bare "+" here would stand among the app's actions, where a person reads it as
+/// one of them and it announces nothing of its own.
+#[test]
+fn a_row_holding_the_bar_keeps_no_new_tab_beside_the_apps_actions() {
+    use crate::testing::TestLeaf;
+    use crate::widget::window_header::{
+        FurnitureControls, merged_row_width_holding, merged_row_width_with,
+    };
+    let shell = tilo_ui_nav::NavShell::new()
+        .sidebar(TestLeaf::fill("sidebar").boxed().0)
+        .content(TestLeaf::fill("content").boxed().0)
+        .sidebar_header("Channels", Vec::new())
+        .content_header(
+            "Design review",
+            vec![
+                Box::new(crate::widget::Button::new("new", "New channel").on_open(|| {}))
+                    as crate::widget::Element,
+            ],
+        );
+    let mut driver = Driver::for_root(
+        crate::State::new(),
+        shell,
+        (1280, 800),
+        tilo_ui_base::theme::Theme::light().with_reduce_motion(true),
+    );
+    driver.present_in_window_bar();
+    driver.resize((1280, 800)).expect("layout");
+    let kept = driver
+        .root::<tilo_ui_nav::NavShell>()
+        .geometry()
+        .window_controls
+        .width();
+    // The driver's window is one the desktop frames: its row keeps the window's search.
+    let kind = FurnitureControls::Desktop;
+    assert!(
+        (kept - merged_row_width_holding(1280.0, kind)).abs() < 0.5,
+        "the row keeps the window's search and controls, no new-tab chip: kept {kept}"
+    );
+    assert!(
+        kept < merged_row_width_with(1280.0, kind),
+        "a row that draws no new tab keeps no room for one: kept {kept}, with a chip {}",
+        merged_row_width_with(1280.0, kind)
+    );
+}
+
 // A capture takes its pictures one after another, switching theme and size in the same driver: the
 // window's controls are painted on the row the app's header draws, at the end of the size the
 // frame just laid out, never the one before it.

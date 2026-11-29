@@ -221,7 +221,10 @@ impl PartBar {
         // trailing end, and no row of parts stands above it.
         if may_hold {
             let bar = crate::widget::WindowBar {
-                controls_width: crate::widget::window_header::merged_row_width_with(
+                // The row the app draws keeps the window's controls and its search, not its
+                // new-tab API: a new tab is made from the window's own bar, which the host
+                // draws, so the app's row offers no second bare "+" under its own actions.
+                controls_width: crate::widget::window_header::merged_row_width_holding(
                     size.0,
                     self.controls,
                 ),
@@ -281,10 +284,10 @@ impl PartBar {
     }
 
     /// The furniture the app's header row holding the bar carries at its trailing end: the
-    /// window's controls and its search.
+    /// window's controls and its search, and no new-tab API of its own.
     pub(super) fn held_furniture(&self) -> Option<crate::widget::window_header::RowFurniture> {
         self.held.map(|part| {
-            crate::widget::window_header::RowFurniture::with_controls(part, self.controls)
+            crate::widget::window_header::RowFurniture::holding_controls(part, self.controls)
         })
     }
 
