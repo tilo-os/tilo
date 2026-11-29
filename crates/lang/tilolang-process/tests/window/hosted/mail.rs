@@ -4772,7 +4772,14 @@ fn the_composer_offers_more_headers_and_formatting_and_sends_on_the_chord() {
         .expect("the draft opens");
     let mut shown = Vec::new();
     texts_in(view.tree(), &mut shown);
-    for offered in ["Cc/Bcc", "Heading", "Numbered list", "Quote"] {
+    for offered in [
+        "Cc/Bcc",
+        "Heading",
+        "Numbered list",
+        "Quote",
+        "Plain text",
+        "Private notes",
+    ] {
         assert!(
             shown.iter().any(|text| text == offered),
             "the composer offers {offered}: {shown:?}"
@@ -4987,6 +4994,7 @@ fn an_agents_drafting_reaches_the_workspace_mail() {
                 "to": "bo@chen.example",
                 "subject": "Re: Dinner on Friday?",
                 "body": "Friday works for me.",
+                "notes": "Check the date before sending.",
             })
             .as_object()
             .expect("an object"),
@@ -5004,6 +5012,11 @@ fn an_agents_drafting_reaches_the_workspace_mail() {
     .expect("a draft");
     assert_eq!(session.text(&draft, "to"), "bo@chen.example");
     assert_eq!(session.text(&draft, "subject"), "Re: Dinner on Friday?");
+    assert_eq!(
+        session.text(&draft, "notes"),
+        "Check the date before sending.",
+        "the agent's review stays with the draft"
+    );
     assert!(
         session.refs(&root, "drafts").contains(&draft),
         "the person finds the agent's draft in Drafts"
@@ -5185,5 +5198,181 @@ fn the_recipient_field_says_the_address_the_account_and_what_conflicts() {
     assert!(
         shown.iter().any(|text| text == "It is a recipient already"),
         "the field says it is written already: {shown:#?}"
+    );
+}
+
+// USER REQUIREMENT: a message written as plain text goes as its words alone: no formatted
+// alternative is written beside them, as a person writing plain words asks.
+#[test]
+fn a_message_written_as_plain_text_goes_with_its_words_alone() {
+    let servers = servers();
+    let (_connector, mut session) = window_of(account(&servers));
+    synced(&mut session);
+    session.hold_for(0);
+    let root = session.mail_root();
+    let draft = session.made(
+        "draft_message",
+        &root,
+        &json!({ "to": "bo@chen.example", "subject": "Plain", "body": "Just the words." }),
+    );
+    session.call("plain_text", &draft, &json!({ "on": true }));
+    assert!(session.flag(&draft, "plain"), "it is written as plain text");
+    session.call("send", &draft, &json!({}));
+    session.until("the message to go", |_| servers.smtp.sent().len() == 1);
+    let delivered = String::from_utf8_lossy(&servers.smtp.sent()[0]).to_ascii_lowercase();
+    assert!(
+        delivered.contains("just the words."),
+        "it carries its words: {delivered}"
+    );
+    assert!(
+        !delivered.contains("text/html"),
+        "and no formatted alternative beside them: {delivered}"
+    );
+}
+
+// USER REQUIREMENT: an agent finds the mail it needs by message, not by the whole conversation:
+// every word of a query, whose sender or subject names whom and what, after or before a day, and
+// whether it carries a file.
+#[test]
+fn an_agents_search_narrows_messages_by_sender_subject_date_and_file() {
+    let servers = servers();
+    let (_connector, mut session) = window_of(account(&servers));
+    synced(&mut session);
+    let root = session.mail_root();
+    let resource = tilolang_tilo::naming::resource_id(APP, &root.id_string());
+    let (agent, ambient) = super::agent_session();
+    let found = |session: &mut Session, arguments: Json| -> usize {
+        session
+            .invoke(
+                Some(agent.clone()),
+                Some(&ambient),
+                &resource,
+                "search_messages",
+                arguments.as_object().expect("an object"),
+            )
+            .expect("the agent searches the mail")
+            .resources
+            .len()
+    };
+    assert_eq!(
+        found(&mut session, json!({})),
+        3,
+        "nothing narrows to the three messages"
+    );
+    assert_eq!(
+        found(&mut session, json!({ "subject": "Dinner" })),
+        1,
+        "the dinner message alone is called that"
+    );
+    assert_eq!(
+        found(
+            &mut session,
+            json!({ "from": "grace@hopper.example", "since": "2026-01-01T09:00:00" })
+        ),
+        1,
+        "Grace's message came after June"
+    );
+    assert_eq!(
+        found(
+            &mut session,
+            json!({ "from": "grace@hopper.example", "until": "2026-01-01T09:00:00" })
+        ),
+        0,
+        "and none before"
+    );
+    assert_eq!(
+        found(
+            &mut session,
+            json!({ "query": "draft plan", "has_attachment": false })
+        ),
+        1,
+        "the plan's words are found, and it carries no file"
+    );
+    assert_eq!(
+        found(
+            &mut session,
+            json!({ "query": "draft plan", "has_attachment": true })
+        ),
+        0,
+        "a file it does not carry is not found"
+    );
+}
+
+// USER REQUIREMENT: a mail list steps on j and k, as a mail client's keys: the list asks the
+// toolkit for those letters, and every other list keeps the type-ahead a letter starts.
+#[test]
+fn the_conversation_list_steps_on_j_and_k() {
+    let servers = servers();
+    let (_connector, session) = window_of(account(&servers));
+    let account = session.accounts().remove(0);
+    let view = session
+        .instance_host()
+        .open_resource(&account, None)
+        .expect("the account's window opens");
+    let list = view
+        .tree()
+        .of_kind("ui.VirtualList")
+        .first()
+        .copied()
+        .expect("the window lists its conversations");
+    assert!(
+        matches!(
+            list.props.get("j_k_steps"),
+            Some(RtValue::Bool(true) | RtValue::Int(1))
+        ),
+        "the list asks for the j and k keys: {:#?}",
+        list.props
+    );
+}
+
+// USER REQUIREMENT: an account's window says what that account's mail waits in its outbox, beside
+// the way to the page that says what the account is.
+#[test]
+fn an_accounts_window_says_what_its_mail_waits_to_send_and_the_way_to_its_settings() {
+    let servers = servers();
+    let second = second_account();
+    let connector = MailConnector::new(move || vec![account(&servers), work_account(&second)]);
+    let mut session = connector.window();
+    session.until("both accounts", |session| session.accounts().len() == 2);
+    let accounts = session.accounts();
+    let work = accounts
+        .iter()
+        .find(|account| session.text(account, "address") == "work@rivera.example")
+        .expect("the work account")
+        .clone();
+    // A message sent from the work account waits in that account's outbox alone.
+    session.hold_for(30);
+    let root = session.mail_root();
+    let key = session.text(&work, "key");
+    let draft = session.made(
+        "draft_message",
+        &root,
+        &json!({ "to": "hiring@rivera.example", "subject": "Welcome", "body": "See you.", "from": key }),
+    );
+    session.call("send", &draft, &json!({}));
+    let mut view = session
+        .instance_host()
+        .open_resource(&work, None)
+        .expect("the account's window opens");
+    let outbox = find_kind(view.tree(), "ui.NavItem", "label", "Outbox")
+        .expect("the account offers its outbox");
+    assert_eq!(
+        labelled_prop(view.tree(), "ui.NavItem", "Outbox", "count"),
+        Some(&RtValue::Int(1)),
+        "the message waiting to go counts: {outbox:#?}"
+    );
+    assert!(
+        find_kind(view.tree(), "ui.NavItem", "label", "Account in Settings").is_some(),
+        "and the way to what the account is"
+    );
+    let place = outbox.key.clone();
+    view.fire(&place, "select").expect("the outbox opens");
+    view.poll_patches().expect("the window shows it");
+    assert!(
+        view.tree()
+            .of_kind("ui.VirtualList")
+            .iter()
+            .any(|list| view.list_len(&list.key).unwrap_or(0) == 1),
+        "the account's outbox lists the one message"
     );
 }

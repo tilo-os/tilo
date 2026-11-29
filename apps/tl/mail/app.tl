@@ -9,6 +9,7 @@ app so.tilo.mail "Mail" (
 
 use so.tilo.contacts as contacts
 use so.tilo.device as device
+use so.tilo.session as session
 use tilo.workspace as workspace
 use tilo.accounts as accounts
 
@@ -184,6 +185,12 @@ type Draft (title: subject, untitled: "New message", readers: author until sent)
     /// The calendar invitation it carries (iCalendar), which goes beside what it says so the
     /// guest's calendar can answer it: empty for none.
     invitation: Text = ""
+    /// It goes as plain text: nothing formatted is written beside its words for a mail program
+    /// to show instead, as a person writing plain words asks.
+    plain: Bool = false
+    /// What the person or agent reviewing it wrote about it, never sent: what the person reads
+    /// before they send it, and what an agent leaves for them to check.
+    notes: Text = ""
     /// The files it takes along.
     attachments: List<File>
 
@@ -196,6 +203,9 @@ type Draft (title: subject, untitled: "New message", readers: author until sent)
         hide send_at
         hide leaves_at
         hide invitation
+        hide plain
+        // What a reviewer wrote about the message is for its author, never a word search finds.
+        hide notes
     }
 }
 
@@ -429,6 +439,18 @@ action set_signature(a: Account, signature: Text) (icon: .pen_tool, label: "Sign
     a.signature = signature
 }
 
+/// Writes the message as plain text, or as formatted again: a plain message goes as its words
+/// alone, with no formatted alternative beside them.
+action plain_text(d: Draft, on: Bool = not d.plain) (
+    icon: .file_text,
+    label: "Plain text",
+    on: d.plain,
+    did: "changed a message between plain and formatted",
+) {
+    require open_to_change(d) "This message went already"
+    d.plain = on
+}
+
 /// Sets how many seconds a sent message waits before it goes, so it can be taken back: no wait
 /// at all at zero.
 action set_hold(m: Mail, seconds: Int) (icon: .clock, label: "Undo send time") {
@@ -441,6 +463,18 @@ action set_hold(m: Mail, seconds: Int) (icon: .clock, label: "Undo send time") {
 /// how it stands once it answers.
 action check_now(a: Account) (icon: .refresh, label: "Check now", key: "F5") {
     outside("imap.check", a.key)
+}
+
+/// Opens the page that says what an account is and how its server is reached, where it is
+/// changed: what a person does about the account a window shows.
+action open_account_settings() (icon: .settings, label: "Account in Settings") {
+    session.open_settings(link: "settings://accounts")
+}
+
+/// Opens the system's search over the mail app: what a person presses to find mail in the place
+/// they are reading, with the search scoped to it rather than to a field of the app's own.
+action find() (icon: .search, label: "Search mail", key: "/") {
+    session.shortcut(action: "search")
 }
 
 /// Asks the account's server for the messages older than the oldest this workspace holds in the
@@ -474,15 +508,82 @@ action search_server(a: Account, text: Text) (icon: .search, label: "Search the 
     outside("imap.search", (a.key, text))
 }
 
+/// Finds the messages the filters name, newest first, in the mail this workspace holds of its
+/// accounts and the mail kept outside them: those whose sender, recipients, subject or words hold
+/// every word of `query`, in the mailbox `folder` when it names one, from a sender `from` names,
+/// with a subject `subject` names, come on or after `since` and before `until`, and carrying a
+/// file when `has_attachment` says so. Changes nothing: what a window narrows and an agent asks
+/// for both find the same mail.
+agents action search_messages(
+    m: Mail,
+    query: Text = "",
+    folder: Text = "",
+    from: Text = "",
+    subject: Text = "",
+    since: Text = "",
+    until: Text = "",
+    has_attachment: Option<Bool> = .none,
+) -> List<Message> uses time (icon: .search, label: "Search messages") {
+    let words = query.trim().lower().split(" ").filter(w -> w != "")
+    // A day or a moment as RFC 3339 names it: what the mail came on or after, and before.
+    let after: Option<Time> = if since.trim() == "" {
+        .none
+    } else { Time.parse(since.trim(), near: now) }
+    let before: Option<Time> = if until.trim() == "" {
+        .none
+    } else { Time.parse(until.trim(), near: now) }
+    let all: List<Message> = []
+    for a in m.accounts {
+        for t in a.threads {
+            all = [all, t.messages].flat_map(x -> x)
+        }
+    }
+    for t in m.recovered_mail {
+        all = [all, t.messages].flat_map(x -> x)
+    }
+    all
+        .filter(x -> words.all(w -> message_says(x, w)))
+        .filter(x -> folder.trim() == "" or x.mailbox == folder.trim())
+        .filter(x -> from.trim() == "" or message_from(x, from))
+        .filter(
+            x -> subject.trim() == "" or x.subject.lower().contains(subject.trim().lower()),
+        )
+        .filter(x -> if let s = after { x.received >= s } else { true })
+        .filter(x -> if let u = before { x.received < u } else { true })
+        .filter(
+            x -> if let h = has_attachment { x.attachments.is_empty() != h } else { true },
+        )
+        .sort_by(x -> x.key)
+        .sort_by(x -> x.received, desc)
+        .take(512)
+}
+
+/// Whether `m` says `word`, in any of the words a message is read by: who wrote it, who it went
+/// to, what it is called and what it says.
+fn message_says(m: Message, word: Text) -> Bool {
+    m.from.lower().contains(word)
+        or m.from_name.lower().contains(word)
+        or m.to.lower().contains(word)
+        or m.cc.lower().contains(word)
+        or m.subject.lower().contains(word)
+        or m.body.lower().contains(word)
+}
+
+/// Whether `m` came from what `said` names: a part of the sender's address or of their name.
+fn message_from(m: Message, said: Text) -> Bool {
+    let wanted = said.trim().lower()
+    m.from.lower().contains(wanted) or m.from_name.lower().contains(wanted)
+}
+
 /// Starts a message from the account.
-primary action new_message(a: Account) -> Draft (icon: .pencil, label: "New message") {
+primary action new_message(a: Account) -> Draft (icon: .pencil, label: "New message", key: "c") {
     let m = root Mail
     m.drafts.insert(Draft(from: a.key, body: signature_of(m, a.key)))
 }
 
 /// Starts a message. A message is written before the workspace has an account to send it from:
 /// it waits in Drafts, and goes once the person adds one.
-primary action new_draft(m: Mail) -> Draft (icon: .pencil, label: "New message") {
+primary action new_draft(m: Mail) -> Draft (icon: .pencil, label: "New message", key: "c") {
     let from = m.accounts.first()?.key ?? ""
     m.drafts.insert(Draft(from: from, body: signature_of(m, from)))
 }
@@ -527,6 +628,7 @@ action draft_message(
     cc: Text = "",
     in_reply_to: Text = "",
     from: Text = "",
+    notes: Text = "",
 ) -> Draft (icon: .pencil, label: "Draft a message") {
     require to != "" "It goes to nobody yet"
     let account = if from != "" and has_account(m, from) {
@@ -541,6 +643,7 @@ action draft_message(
             body: body,
             in_reply_to: in_reply_to,
             references: in_reply_to,
+            notes: notes,
         ),
     )
 }
@@ -1364,7 +1467,11 @@ destructive action junk(t: Thread) (icon: .shield, label: "Mark as junk") {
 /// conversation with them when no message of it is left. This is the one deletion there is no
 /// trash to take back from: what is deleted for good is gone from the server, and this app's
 /// record of it leaves once the server says it is.
-destructive action purge(t: Thread) (icon: .trash, label: "Delete permanently") {
+destructive action purge(t: Thread) (
+    icon: .trash,
+    label: "Delete permanently",
+    key: "Shift+Delete",
+) {
     require t.boxes.any(b -> b == "trash") "It is not in the trash"
     require t.messages.any(x -> x.mailbox == "trash") "Nothing of it is in the trash"
     let m = root Mail
@@ -1515,6 +1622,7 @@ action send_later(d: Draft, at: Time) uses time (icon: .clock, label: "Send late
             d.in_reply_to,
             d.references,
             d.invitation,
+            d.plain,
             d.attachments,
         ),
         at: at,
@@ -1623,6 +1731,7 @@ action save_to_drafts(m: Mail, d: Draft) (icon: .cloud, label: "Save in Drafts")
             d.in_reply_to,
             d.references,
             d.invitation,
+            d.plain,
         ),
     )
 }
@@ -1648,6 +1757,7 @@ action retry(d: Draft) uses time (icon: .refresh, label: "Try again") {
             d.in_reply_to,
             d.references,
             d.invitation,
+            d.plain,
             d.attachments,
         ),
     )
@@ -1734,6 +1844,7 @@ primary action send(d: Draft) uses time (
             d.in_reply_to,
             d.references,
             d.invitation,
+            d.plain,
             d.attachments,
         ),
         at: at,
@@ -2050,14 +2161,21 @@ view without_accounts(m: Mail) {
 /// each account's own places under it. A conversation shows which account it came to.
 view unified(m: Mail) {
     state query: Text = "is:inbox"
+    // What the window's search narrows the place to, as the person types it: the mail in the
+    // place they are reading, never a field of the app's own.
+    state searched: Text = ""
     let places = filters(Thread).filter(f -> f.toggle)
     let drafts = m.drafts.matching("is:drafts")
     let title = if query == "is:drafts" {
         "Drafts"
     } else if query == "trusted" { "Trusted senders" } else { place_title(m, query) }
-    let shown: List<Thread> = if query == "is:drafts" or query == "recovered" or query == "trusted" {
+    let here: List<Thread> = if query == "is:drafts"
+        or query == "recovered"
+        or query == "trusted"
+        or query == "outbox" {
         []
     } else { everywhere(m, query) }
+    let shown: List<Thread> = if searched.is_empty() { here } else { here.matching(searched) }
     let waiting = waiting_to_go(m)
     ui.NavShell(
         content_kind: .document,
@@ -2079,6 +2197,7 @@ view unified(m: Mail) {
         } else if query == "trusted" { m.trusted.len() } else { shown.len() },
         actions: [new_draft],
     ) {
+        on search(q: Text): set(searched, q)
         sidebar_actions: {
             // The accounts whose server does not stand well, beside the name of the accounts
             // they are: each mark names its own account on hover, so none is passed over.
@@ -2401,17 +2520,23 @@ view account_threads(a: Account, shown: List<Thread>, query: Text) {
 /// where the person reads it.
 view mailboxes(a: Account) {
     state query: Text = "is:inbox"
+    // What the window's search narrows the place to, as the person types it: the mail in the
+    // place they are reading, never a field of the app's own.
+    state searched: Text = ""
     let m = root Mail
     let places = filters(Thread).filter(f -> f.toggle)
-    let shown = newest_first(a.threads.matching(query))
-    let title = place_title(m, query)
+    let here = newest_first(a.threads.matching(query))
+    let shown = if searched.is_empty() { here } else { here.matching(searched) }
+    let waiting = waiting_to_go(m).filter(d -> d.from == a.key)
+    let title = if query == "outbox" { "Outbox" } else { place_title(m, query) }
     ui.NavShell(
         content_kind: .document,
         title: a.address,
         sidebar_title: a.address,
         overview_title: title,
-        overview_count: shown.len(),
+        overview_count: if query == "outbox" { waiting.len() } else { shown.len() },
     ) {
+        on search(q: Text): set(searched, q)
         sidebar_actions: {
             if let mine = this_row(a) {
                 std.service_mark(a.address, false, mine.words)
@@ -2428,6 +2553,13 @@ view mailboxes(a: Account) {
                 ui.NavItem("all", "All mail", icon: .mail) {
                     on select: set(query, "")
                 }
+                // What this account's messages wait in the outbox to go: the places the account
+                // reads and the one its mail leaves from.
+                if not waiting.is_empty() {
+                    ui.NavItem("outbox", "Outbox", icon: .send, count: waiting.len()) {
+                        on select: set(query, "outbox")
+                    }
+                }
                 if not m.labels.is_empty() {
                     ui.NavSection("Labels") {
                         for l in m.labels {
@@ -2442,6 +2574,9 @@ view mailboxes(a: Account) {
                         }
                     }
                 }
+                ui.NavItem("settings", "Account in Settings", icon: .settings) {
+                    on select: open_account_settings()
+                }
             }
         }
         overview: {
@@ -2450,6 +2585,8 @@ view mailboxes(a: Account) {
                     trash_bar(a)
                     account_threads(a, shown, query)
                 }
+            } else if query == "outbox" {
+                draft_list(waiting)
             } else {
                 account_threads(a, shown, query)
             }
@@ -2492,7 +2629,12 @@ view thread_list(shown: List<Thread>, end: Action, nothing: Text) {
     if shown.is_empty() {
         ui.EmptyState(nothing, icon: .inbox)
     } else {
-        ui.VirtualList(selection_follows_focus: true, multi_select: true, in_column: true) {
+        ui.VirtualList(
+            selection_follows_focus: true,
+            multi_select: true,
+            j_k_steps: true,
+            in_column: true,
+        ) {
             on select(x: Thread): open(x, front: false)
             on activate(x: Thread): open(x)
             on end: end
@@ -3088,6 +3230,9 @@ view editor(d: Draft) {
     // Whether the Cc and Bcc fields show: a draft that came with addresses in them shows them at
     // once, and a message to a few people grows them at the press that asks.
     state headers_open: Bool = false
+    // Whether the private notes show: a draft an agent left notes on opens with them beside what
+    // it says, and one without grows them at the press that asks.
+    state notes_open: Bool = false
     std.document(d) {
         if not open_to_change(d) or d.recalled {
             field("Status") {
@@ -3231,31 +3376,45 @@ view editor(d: Draft) {
         input(bind: d.subject, placeholder: "Subject")
         // The formatting the shared editor applies, asked of it by these controls: what a person
         // presses reaches the words as formatting, which the message carries to its recipients
-        // as its formatted alternative beside the words themselves.
+        // as its formatted alternative beside the words themselves. A message written as plain
+        // text keeps its words alone: its formatting controls stand away until it is formatted
+        // again.
         row(gap: .tight, align: .center) {
-            ui.Button("Bold", icon: .bold, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "bold:{formats}"))
+            ui.Button(
+                "Plain text",
+                icon: .file_text,
+                role: .plain,
+                size: .small,
+                toggled: d.plain,
+            ) {
+                on press: plain_text(d)
             }
-            ui.Button("Italic", icon: .italic, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "italic:{formats}"))
-            }
-            ui.Button("Underline", icon: .underline, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "underline:{formats}"))
-            }
-            ui.Button("Bulleted list", icon: .list, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "bullets:{formats}"))
-            }
-            ui.Button("Numbered list", icon: .list_ordered, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "numbers:{formats}"))
-            }
-            ui.Button("Heading", icon: .heading_2, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "heading:2:{formats}"))
-            }
-            ui.Button("Quote", icon: .quote, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "style:quote:{formats}"))
-            }
-            ui.Button("Link", icon: .link, icon_only: true) {
-                on press: set(link_open, not link_open)
+            if not d.plain {
+                ui.Button("Bold", icon: .bold, icon_only: true) {
+                    on press: set(formats, formats + 1).then(set(format_ask, "bold:{formats}"))
+                }
+                ui.Button("Italic", icon: .italic, icon_only: true) {
+                    on press: set(formats, formats + 1).then(set(format_ask, "italic:{formats}"))
+                }
+                ui.Button("Underline", icon: .underline, icon_only: true) {
+                    on press: set(formats, formats + 1).then(set(format_ask, "underline:{formats}"))
+                }
+                ui.Button("Bulleted list", icon: .list, icon_only: true) {
+                    on press: set(formats, formats + 1).then(set(format_ask, "bullets:{formats}"))
+                }
+                ui.Button("Numbered list", icon: .list_ordered, icon_only: true) {
+                    on press: set(formats, formats + 1).then(set(format_ask, "numbers:{formats}"))
+                }
+                ui.Button("Heading", icon: .heading_2, icon_only: true) {
+                    on press: set(formats, formats + 1).then(set(format_ask, "heading:2:{formats}"))
+                }
+                ui.Button("Quote", icon: .quote, icon_only: true) {
+                    on press: set(formats, formats + 1)
+                        .then(set(format_ask, "style:quote:{formats}"))
+                }
+                ui.Button("Link", icon: .link, icon_only: true) {
+                    on press: set(link_open, not link_open)
+                }
             }
             spacer()
         }
@@ -3280,6 +3439,19 @@ view editor(d: Draft) {
             }
         }
         ui.BlockEditor(bind: d.body, placeholder: "Write your message", format: format_ask)
+        // What a person or an agent reviewing the message wrote about it: beside what it says,
+        // and never sent. A draft an agent left notes on shows them at once.
+        row(gap: .tight, align: .center) {
+            ui.Button("Private notes", icon: .file_text, role: .plain, size: .small) {
+                on press: set(notes_open, not notes_open)
+            }
+            spacer()
+        }
+        if notes_open or d.notes != "" {
+            field("Private notes") {
+                ui.TextInput(bind: d.notes, placeholder: "What to check before sending", lines: 3)
+            }
+        }
         if not d.attachments.is_empty() {
             row(gap: .tight, wrap: true) {
                 for f in d.attachments {

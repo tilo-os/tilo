@@ -64,8 +64,9 @@ pub const CAPABILITIES: &[(&str, &str)] = &[
         "smtp.send",
         "Sends a message from a mail account of the workspace's settings: (account, the name and \
          address it goes from, to, cc, bcc, subject, body, the Message-ID it answers, the \
-         References it continues, its calendar invitation). What it says goes out as the words \
-         alone and as the formatted alternative of them.",
+         References it continues, its calendar invitation, whether it goes as plain text, the \
+         files it takes). What it says goes out as the words alone and, unless it asks for plain \
+         text, as the formatted alternative of them.",
     ),
     (
         "imap.check",
@@ -87,7 +88,8 @@ pub const CAPABILITIES: &[(&str, &str)] = &[
         "imap.save_draft",
         "Keeps a draft in a mail account's Drafts folder on its server: (the account's key, to, \
          cc, subject, body, the Message-ID it answers, the References it continues, the calendar \
-         invitation or nothing), so another mail client of the account sees it.",
+         invitation or nothing, whether it goes as plain text), so another mail client of the \
+         account sees it.",
     ),
     (
         "imap.purge",

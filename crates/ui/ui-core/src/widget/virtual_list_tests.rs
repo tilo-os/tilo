@@ -1542,3 +1542,28 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_list_asked_for_j_and_k_steps_on_those_letters_before_its_type_ahead;
+
+    phase j_and_k_walk_the_rows_and_leave_every_other_letter_to_the_type_ahead;
+    {
+        // A mail list's keys: `j` one row down, `k` one row up, from the row the keyboard is on
+        // and from none at all.
+        let mut list = plain_rows(4).j_k_steps(true);
+        let (taffy, node) = lay_out(&mut list, 300.0);
+        list.set_focus(true);
+        let step = |list: &mut VirtualList<VecListModel<u32, u32>>, letter: &str| {
+            Dispatch::new()
+                .layout(&taffy, node)
+                .send(list, &tilo_ui_base::synthetic_input::char_key(letter))
+                .handled
+        };
+        assert!(step(&mut list, "j"), "the list takes the letter");
+        assert_eq!(list.focused_key(), Some(&0), "the first row from nowhere");
+        assert!(step(&mut list, "j"));
+        assert_eq!(list.focused_key(), Some(&1), "one row down");
+        assert!(step(&mut list, "k"));
+        assert_eq!(list.focused_key(), Some(&0), "and one row up");
+    }
+}

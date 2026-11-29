@@ -1647,9 +1647,10 @@ fn files(parts: &[Part]) -> Value {
 /// The files a send takes along, as the package hands them (`d.attachments`, each a `File` as
 /// it is stored): what each is called, its media type, its size and its reference.
 /// The message an `outside` payload carries: `(account, from, to, cc, bcc, subject, body, the
-/// Message-ID it answers, the References it continues, the calendar invitation[, files])`, what
-/// `smtp.send` and `imap.save_draft` take. The formatted alternative is written from the words,
-/// as every mail keeps one beside them.
+/// Message-ID it answers, the References it continues, the calendar invitation, whether it goes
+/// as plain text[, files])`, what `smtp.send` and `imap.save_draft` take. The formatted
+/// alternative is written from the words, as every mail keeps one beside them, unless the message
+/// asks for plain text.
 fn outgoing(payload: &Json) -> Outgoing {
     let field = |i: usize| -> String {
         payload
@@ -1659,18 +1660,30 @@ fn outgoing(payload: &Json) -> Outgoing {
             .to_owned()
     };
     let body = field(6);
+    // A message written as plain text goes as its words alone: no formatted alternative is
+    // written beside them, as a person writing plain words asks. A page hands a flag as `true`
+    // or as one, and either says so.
+    let plain = payload.get(10).is_some_and(|flag| match flag {
+        Json::Bool(on) => *on,
+        Json::Number(number) => number.as_i64().is_some_and(|on| on != 0),
+        _ => false,
+    });
     Outgoing {
         from: field(1),
         to: field(2),
         cc: field(3),
         bcc: field(4),
         subject: field(5),
-        html_body: crate::html::of_markdown(&body),
+        html_body: if plain {
+            String::new()
+        } else {
+            crate::html::of_markdown(&body)
+        },
         body,
         in_reply_to: field(7),
         references: field(8),
         calendar_ics: field(9),
-        files: parts_of(payload.get(10)),
+        files: parts_of(payload.get(11)),
     }
 }
 

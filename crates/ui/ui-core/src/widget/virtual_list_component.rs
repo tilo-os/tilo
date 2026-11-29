@@ -261,6 +261,9 @@ pub struct VirtualListProps {
     /// away the row it lands on, one with shift takes the range from the last row chosen, and
     /// Escape puts the selection away. Without it a click chooses the one row the window shows.
     pub multi_select: bool,
+    /// `j` steps a row down and `k` up, as a mail list's keys, in place of the type-ahead those
+    /// two letters would start.
+    pub j_k_steps: bool,
     /// The item where the person looking has seen nothing yet (`first_unseen(c)`): the toolkit's
     /// [`SectionDivider`](crate::widget::section_divider::SectionDivider) stands over the row that shows
     /// it, and while that is above the view a pill at the foot offers the way back to it
@@ -1763,6 +1766,7 @@ impl Described for DescribedList {
             view_count,
             most,
             multi_select,
+            j_k_steps,
             unseen_from,
             mut rows,
             removed,
@@ -1869,6 +1873,9 @@ impl Described for DescribedList {
         }
         if multi_select {
             list = list.multi_select(true);
+        }
+        if j_k_steps {
+            list = list.j_k_steps(true);
         }
         list = list
             .with_id(key)
@@ -1991,6 +1998,7 @@ impl Described for DescribedList {
             view_count,
             most,
             multi_select,
+            j_k_steps,
             unseen_from,
             mut rows,
             removed,
@@ -2043,6 +2051,7 @@ impl Described for DescribedList {
             return false;
         };
         list.set_multi_select(multi_select);
+        list.set_j_k_steps(j_k_steps);
         list.set_tail_title(tail_title);
         let count = view_count.map(|count| usize::try_from(count.max(0)).unwrap_or(usize::MAX));
         list.set_view_title(view_title, count);

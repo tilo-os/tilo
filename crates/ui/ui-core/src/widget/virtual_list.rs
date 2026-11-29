@@ -330,6 +330,9 @@ pub struct VirtualRows {
     letting_go: Vec<(usize, LaidOutRow)>,
     selection: KeySelection<ListKey>,
     multi_select: bool,
+    /// `j` steps a row down and `k` up, as a mail list's keys, in place of the type-ahead those
+    /// letters would start.
+    j_k_steps: bool,
     reading: bool,
     follow_focus: bool,
     focused_key: Option<ListKey>,
@@ -549,6 +552,7 @@ impl VirtualRows {
             letting_go: Vec::new(),
             selection: KeySelection::new(),
             multi_select: false,
+            j_k_steps: false,
             reading: false,
             follow_focus: false,
             focused_key: None,
@@ -1020,6 +1024,16 @@ impl VirtualRows {
 
     pub fn set_multi_select(&mut self, enabled: bool) {
         self.multi_select = enabled;
+    }
+
+    #[must_use]
+    pub fn j_k_steps(mut self, enabled: bool) -> Self {
+        self.j_k_steps = enabled;
+        self
+    }
+
+    pub fn set_j_k_steps(&mut self, enabled: bool) {
+        self.j_k_steps = enabled;
     }
 
     pub fn set_on_selected(&mut self, callback: impl FnMut(&[ListKey]) + 'static) {

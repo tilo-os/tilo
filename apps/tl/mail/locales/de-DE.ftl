@@ -644,8 +644,10 @@ d-tfom3oeo = Unterhaltungen des Kontos
     .w-show-older-messages = Ältere Nachrichten anzeigen
 
 d-gka45our = Postfächer
+    .w-outbox = Postausgang
     .w-all-mail = Alle Mails
     .w-labels = Labels
+    .w-account-in-settings = Konto in den Einstellungen
 
 d-zp2cy2sc = Posteingang
     .w-is = is:{ $key }
@@ -742,6 +744,9 @@ d-oqpazwvc = Schreiben
     .w-https-example-org = https://example.org
     .w-add-link = Link hinzufügen
     .w-write-your-message = Schreib deine Nachricht
+    .w-plain-text = Nur Text
+    .w-private-notes = Private Notizen
+    .w-what-to-check-before-sending = Was vor dem Senden zu prüfen ist
     .w-attach = Anhängen
     .w-discard = Verwerfen
     .w-send = Senden
@@ -968,3 +973,36 @@ d-taeh5q5z = Sekunden
     .doc = Wie viele Sekunden es her ist, dass es abgerufen hat.
 
 d-5kggz5hr-filter-seconds = Sekunden
+
+d-gsns76j3 = Klartext
+    .doc = Sie geht als reiner Text: neben ihren Worten wird nichts Formatiertes geschrieben, das ein Mailprogramm stattdessen zeigt, wie es eine Person will, die schlichte Worte schreibt.
+
+d-jjw6ptwc = Notizen
+    .doc = Was die Person oder der Agent, der sie prüft, dazu geschrieben hat, wird nie gesendet: was die Person vor dem Senden liest und was ein Agent ihr zum Prüfen hinterlässt.
+
+d-ba5os4mo = Nur Text
+    .doc = Schreibt die Nachricht als reinen Text oder wieder als formatiert: eine reine Nachricht geht als ihre Worte allein, ohne formatierte Alternative daneben.
+    .did = hat eine Nachricht zwischen reinem und formatiertem Text gewechselt
+    .w-this-message-went-already = Diese Nachricht ist schon raus
+
+d-ba5os4mo-on = An
+
+d-qsjjpsmi = Konto in den Einstellungen
+    .doc = Öffnet die Seite, die sagt, was ein Konto ist und wie sein Server erreicht wird, wo es geändert wird: was eine Person mit dem Konto tut, das ein Fenster zeigt.
+
+d-doerfi5h = Mail durchsuchen
+    .doc = Öffnet die Suche des Systems über die Mail-App: was eine Person drückt, um Mail an der Stelle zu finden, die sie liest, mit der Suche darauf beschränkt statt auf ein Feld der App.
+
+d-zxrowfbf = Nachrichten durchsuchen
+    .doc = Findet die Nachrichten, die die Filter nennen, neueste zuerst, in der Mail, die dieser Arbeitsbereich von seinen Konten hält, und der Mail, die außerhalb ihrer aufbewahrt wird: die, deren Absender, Empfänger, Betreff oder Worte jedes Wort von `query` enthalten, im Postfach `folder`, wenn es eins nennt, von einem Absender, den `from` nennt, mit einem Betreff, den `subject` nennt, ab `since` und vor `until` gekommen sind und eine Datei tragen, wenn `has_attachment` es sagt.
+d-zxrowfbf-query = Abfrage
+d-zxrowfbf-folder = Ordner
+d-zxrowfbf-from = Von
+d-zxrowfbf-subject = Betreff
+d-zxrowfbf-since = Seit
+d-zxrowfbf-until = Bis
+d-zxrowfbf-has_attachment = Mit Anhang
+
+d-mwweagkm = Nur Text~present
+
+d-lnhvmglv-notes = Notizen

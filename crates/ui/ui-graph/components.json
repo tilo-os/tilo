@@ -4361,6 +4361,11 @@
           "type": "bool"
         },
         {
+          "name": "j_k_steps",
+          "doc": "`j` steps a row down and `k` up, as a mail list's keys, in place of the type-ahead those two letters would start.",
+          "type": "bool"
+        },
+        {
           "name": "unseen_from",
           "doc": "The item where the person looking has seen nothing yet (`first_unseen(c)`): the toolkit's [`SectionDivider`](crate::widget::section_divider::SectionDivider) stands over the row that shows it, and while that is above the view a pill at the foot offers the way back to it ([`VirtualList::following_end`]). `None` draws neither.",
           "type": {

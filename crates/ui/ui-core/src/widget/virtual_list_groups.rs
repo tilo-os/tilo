@@ -753,6 +753,22 @@ impl VirtualRows {
 
     pub(super) fn move_stop(&mut self, key: &winit::keyboard::Key, extend: bool) -> Option<bool> {
         use winit::keyboard::{Key, NamedKey};
+        // A list that steps on `j` and `k` takes those letters before the type-ahead that would
+        // start on them: one row down, one row up.
+        if self.j_k_steps
+            && let Key::Character(text) = key
+            && matches!(text.as_str(), "j" | "J" | "k" | "K")
+        {
+            let down = text.as_str().eq_ignore_ascii_case("j");
+            let stop = if self.keyboard_stop().is_none() {
+                self.first_stop()
+            } else if down {
+                self.next_stop()
+            } else {
+                self.prev_stop()
+            };
+            return Some(stop.is_some_and(|stop| self.focus_stop(stop, extend)));
+        }
         let stop = match key {
             Key::Named(NamedKey::ArrowDown) => {
                 if self.keyboard_stop().is_some() {
