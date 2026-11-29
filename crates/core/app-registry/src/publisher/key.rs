@@ -69,11 +69,17 @@ fn decode(read: Result<Option<Secret>, SecretError>) -> Result<Option<SigningKey
     let Some(secret) = read.context("read the publisher key from the secret store")? else {
         return Ok(None);
     };
-    let seed: [u8; 32] = secret
-        .expose()
-        .try_into()
-        .map_err(|_| anyhow!("the secret store's publisher key is not 32 bytes"))?;
-    Ok(Some(SigningKey::from_bytes(&seed)))
+    let bytes = secret.expose();
+    // A store that keeps bytes, as an OS keychain does, may hold the seed itself; the
+    // workspace's vault keeps text only, so a key made today is the key file's own words.
+    if let Ok(seed) = <[u8; 32]>::try_from(bytes) {
+        return Ok(Some(SigningKey::from_bytes(&seed)));
+    }
+    let text = std::str::from_utf8(bytes)
+        .context("the secret store's publisher key is neither a seed nor a key file")?;
+    key_file::parse(text)
+        .map(Some)
+        .context("the secret store's publisher key is not a key file")
 }
 
 /// Create a new key in `store`. Never replaces a key already there.
@@ -86,8 +92,10 @@ pub fn create(store: &SecretStore) -> Result<SigningKey> {
         bail!("this machine already has a publisher key; a publisher key is never replaced");
     }
     let key = SigningKey::generate(&mut UnwrapErr(SysRng));
+    // The key file is how this key is read everywhere else, and it is text: a store that keeps
+    // text, as the workspace's vault does, holds it without complaint.
     secret(store)
-        .put_blocking(&key.to_bytes())
+        .put_blocking(encode(&key).as_bytes())
         .context("store the publisher key in the secret store")?;
     Ok(key)
 }

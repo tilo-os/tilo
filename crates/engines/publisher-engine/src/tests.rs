@@ -23,9 +23,14 @@ struct Machine {
 
 impl Machine {
     fn new() -> Self {
+        Self::over(SecretStore::memory(APP))
+    }
+
+    /// A machine whose secrets are kept in `store`.
+    fn over(store: SecretStore) -> Self {
         let mut home = tilo_test_env::TestHome::new().expect("a test home");
         home.env().remove(key::KEY_ENV);
-        let engine = Publisher::with_store(SecretStore::memory(APP));
+        let engine = Publisher::with_store(store);
         Self {
             _home: home,
             engine,
@@ -170,6 +175,86 @@ fn the_key_is_made_once_and_only_its_public_half_answers() {
     let after = machine.call("key-state", "").expect("the state");
     assert_eq!(after["state"], "present");
     assert_eq!(after["public"], public.as_str());
+}
+
+/// A store that keeps text, as the workspace's vault does: a value that is not UTF-8 has no
+/// item to be kept as.
+#[derive(Default)]
+struct TextOnly(Mutex<std::collections::BTreeMap<String, String>>);
+
+impl tilo_secrets::SecretBackend for TextOnly {
+    fn protection(&self) -> tilo_secrets::Protection {
+        tilo_secrets::Protection::WorkspaceVault
+    }
+
+    fn get(
+        &self,
+        _app: &str,
+        key: &str,
+    ) -> Result<Option<tilo_secrets::Secret>, tilo_secrets::SecretError> {
+        Ok(self
+            .0
+            .lock()
+            .expect("the test's store")
+            .get(key)
+            .cloned()
+            .map(|text| tilo_secrets::Secret::new(text.into_bytes())))
+    }
+
+    fn put(
+        &self,
+        _app: &str,
+        key: &str,
+        value: &[u8],
+        _label: &str,
+    ) -> Result<(), tilo_secrets::SecretError> {
+        let value = std::str::from_utf8(value).map_err(|_| {
+            tilo_secrets::SecretError::Failed("a secret the vault keeps is text".to_owned())
+        })?;
+        self.0
+            .lock()
+            .expect("the test's store")
+            .insert(key.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    fn delete(&self, _app: &str, key: &str) -> Result<(), tilo_secrets::SecretError> {
+        self.0.lock().expect("the test's store").remove(key);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_key_is_made_and_read_back_in_a_store_that_keeps_text() {
+    let machine = Machine::over(SecretStore::with_backend(
+        APP,
+        Arc::new(TextOnly::default()),
+    ));
+    assert_eq!(
+        machine.call("key-state", "").expect("the state")["state"],
+        "missing"
+    );
+
+    let made = machine
+        .call("create", "")
+        .expect("a key is made in a store that keeps text");
+    assert_eq!(made["state"], "present");
+    let public = made["public"].as_str().expect("the public key").to_owned();
+    assert_eq!(public.len(), 64, "an Ed25519 public key, as hex");
+
+    let after = machine.call("key-state", "").expect("the state");
+    assert_eq!(after["state"], "present");
+    assert_eq!(after["public"], public.as_str());
+
+    let file = machine
+        .call("key-file", "")
+        .expect("the key file")
+        .get("text")
+        .and_then(Value::as_str)
+        .expect("its text")
+        .to_owned();
+    let read = key::parse(&file).expect("the key file reads");
+    assert_eq!(key::public_hex(&read), public, "the key file is the key");
 }
 
 #[test]
