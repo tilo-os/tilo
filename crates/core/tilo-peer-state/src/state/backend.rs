@@ -17,6 +17,18 @@ pub(super) use revocations::restore as restore_revocation_union;
 mod roster;
 pub(super) use roster::restore as restore_certificate_roster;
 
+/// The encodings of the writes a record keeps beside its history ([`PeerDocument::resealed`]
+/// and [`PeerDocument::checkpoint_writes`]), in parts of [`SealedLog::BESIDE_PART`] writes, as
+/// the runs grow: a fold adds writes and the parts before it keep their bytes, so a publication
+/// encodes only what it added. Each run's covered count is the writes its parts hold.
+#[derive(Clone, Default)]
+pub(super) struct Beside {
+    pub(super) resealed: Arc<[Arc<[u8]>]>,
+    pub(super) resealed_covered: usize,
+    pub(super) checkpoint: Arc<[Arc<[u8]>]>,
+    pub(super) checkpoint_covered: usize,
+}
+
 pub(super) struct PeerDocument {
     pub(super) doc: CachedDocument,
     pub(super) channel: InboundState,
@@ -43,6 +55,8 @@ pub(super) struct PeerDocument {
     /// checked the checkpoint before them, which then leads them; until then a checkpoint that
     /// folds this one keeps them too. Never history to replay or merge as writes of their own.
     pub(super) checkpoint_writes: Arc<[collab_types::SignedOp]>,
+    /// The encodings of the two runs above, kept as they grow.
+    pub(super) beside: Beside,
     /// The record's stored sealed history that its checks refused at restore, kept as it was
     /// stored and never read ([`super::quarantine`]); `None` for every record whose history
     /// restored.
@@ -61,7 +75,7 @@ impl PeerDocument {
         history: SealedLog,
         before_reader_sets: impl Fn(&collab_types::SignedOp) -> bool,
         checked: bool,
-    ) {
+    ) -> Result<(), String> {
         let kept: std::collections::HashSet<[u8; 64]> =
             history.iter().map(|op| op.signature.0).collect();
         let folded: Vec<collab_types::SignedOp> = self
@@ -82,6 +96,14 @@ impl PeerDocument {
             let leads = folded
                 .first()
                 .is_some_and(super::checkpoints::is_checkpoint);
+            // Whether the writes kept before lead what is kept now, or a checkpoint checked by
+            // every device with the record's keys takes their place: then the encodings kept of
+            // them are of another run, and go.
+            let kept_before = !(leads && checked);
+            if !kept_before {
+                self.beside.checkpoint = Arc::default();
+                self.beside.checkpoint_covered = 0;
+            }
             self.checkpoint_writes = if leads && checked {
                 folded.into()
             } else if leads && self.checkpoint_writes.is_empty() {
@@ -105,6 +127,105 @@ impl PeerDocument {
             };
         }
         self.sealed = history;
+        self.extend_beside()
+    }
+
+    /// Encode the writes of [`Self::resealed`] and [`Self::checkpoint_writes`] the parts kept so
+    /// far do not cover, in whole parts of [`SealedLog::BESIDE_PART`] writes: what a fold added,
+    /// never the runs again.
+    ///
+    /// # Errors
+    ///
+    /// A write does not encode.
+    pub(super) fn extend_beside(&mut self) -> Result<(), String> {
+        let resealed = SealedLog::encoded_whole(&self.resealed, self.beside.resealed_covered)?;
+        if !resealed.is_empty() {
+            self.beside.resealed = self
+                .beside
+                .resealed
+                .iter()
+                .cloned()
+                .chain(resealed)
+                .collect();
+            self.beside.resealed_covered = (self.resealed.len() / SealedLog::BESIDE_PART)
+                .saturating_mul(SealedLog::BESIDE_PART);
+        }
+        let checkpoint =
+            SealedLog::encoded_whole(&self.checkpoint_writes, self.beside.checkpoint_covered)?;
+        if !checkpoint.is_empty() {
+            self.beside.checkpoint = self
+                .beside
+                .checkpoint
+                .iter()
+                .cloned()
+                .chain(checkpoint)
+                .collect();
+            self.beside.checkpoint_covered = (self.checkpoint_writes.len()
+                / SealedLog::BESIDE_PART)
+                .saturating_mul(SealedLog::BESIDE_PART);
+        }
+        Ok(())
+    }
+
+    /// The writes the record keeps beside its sealed history: its originals of writes sealed
+    /// again, then the writes its checkpoint stands in for.
+    pub(super) fn beside_len(&self) -> usize {
+        self.resealed
+            .len()
+            .saturating_add(self.checkpoint_writes.len())
+    }
+
+    /// The parts the writes beside the history encode to: each run's whole parts kept, and what
+    /// either run holds past them.
+    ///
+    /// # Errors
+    ///
+    /// A write does not encode.
+    pub(super) fn beside_parts(&self) -> Result<Vec<Arc<[u8]>>, String> {
+        let mut parts: Vec<Arc<[u8]>> = self.beside.resealed.iter().cloned().collect();
+        parts.extend(SealedLog::encoded(
+            self.resealed
+                .get(self.beside.resealed_covered..)
+                .unwrap_or_default(),
+        )?);
+        parts.extend(self.beside.checkpoint.iter().cloned());
+        parts.extend(SealedLog::encoded(
+            self.checkpoint_writes
+                .get(self.beside.checkpoint_covered..)
+                .unwrap_or_default(),
+        )?);
+        Ok(parts)
+    }
+
+    /// The lengths and digests of [`Self::beside_parts`], taken without keeping them.
+    ///
+    /// # Errors
+    ///
+    /// A write does not encode.
+    fn beside_digests(&self) -> Result<Vec<super::StretchDigest>, String> {
+        let mut digests: Vec<super::StretchDigest> = self
+            .beside
+            .resealed
+            .iter()
+            .chain(self.beside.checkpoint.iter())
+            .map(|part| {
+                (
+                    u64::try_from(part.len()).unwrap_or(u64::MAX),
+                    *blake3::hash(part).as_bytes(),
+                )
+            })
+            .collect();
+        digests.extend(SealedLog::digests(
+            self.resealed
+                .get(self.beside.resealed_covered..)
+                .unwrap_or_default(),
+        )?);
+        digests.extend(SealedLog::digests(
+            self.checkpoint_writes
+                .get(self.beside.checkpoint_covered..)
+                .unwrap_or_default(),
+        )?);
+        Ok(digests)
     }
 
     /// Whether the record keeps anything of a sealed history: writes to replay, originals of
@@ -124,13 +245,16 @@ impl PeerDocument {
     /// ([`SealedLog::encode_parts`]), when it has one: the history set aside, while there is one.
     pub(super) fn sealed_entry(&self, route: &Route) -> Result<Option<Vec<Arc<[u8]>>>, String> {
         if let Some(quarantine) = &self.quarantine {
-            return quarantine.history.encode_parts(route, &[]).map(Some);
+            return quarantine.history.encode_parts(route).map(Some);
         }
         if self.keeps_sealed() {
-            return self
-                .sealed
-                .encode_parts(route, &self.kept_beside())
-                .map(Some);
+            let mut parts = vec![
+                SealedLog::head_of(route, self.sealed.len().saturating_add(self.beside_len()))?
+                    .into(),
+            ];
+            parts.extend(self.beside_parts()?);
+            self.sealed.append_encoded(&mut parts)?;
+            return Ok(Some(parts));
         }
         Ok(None)
     }
@@ -141,10 +265,18 @@ impl PeerDocument {
         route: &Route,
     ) -> Result<Vec<super::StretchDigest>, String> {
         if let Some(quarantine) = &self.quarantine {
-            return quarantine.history.digested_parts(route, &[]);
+            return quarantine.history.digested_parts(route);
         }
         if self.keeps_sealed() {
-            return self.sealed.digested_parts(route, &self.kept_beside());
+            let head =
+                SealedLog::head_of(route, self.sealed.len().saturating_add(self.beside_len()))?;
+            let mut digests = vec![(
+                u64::try_from(head.len()).unwrap_or(u64::MAX),
+                *blake3::hash(&head).as_bytes(),
+            )];
+            digests.extend(self.beside_digests()?);
+            self.sealed.append_digests(&mut digests)?;
+            return Ok(digests);
         }
         Ok(Vec::new())
     }
@@ -307,83 +439,62 @@ impl SealedLog {
             })),
         }
     }
-    /// The head of a document's entry of the durable sealed histories, `(route, count)` as postcard
-    /// writes it, and the encoding of `resealed`, which lead the writes held in the entry. A
-    /// restore tells them apart by what they are ([`super::sealed_history::restore`]): writes
-    /// sealed before reader sets ahead of a compaction sealed since.
-    fn head(
-        route: &Route,
-        held: usize,
-        resealed: &[collab_types::SignedOp],
-    ) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
-        let count = held.saturating_add(resealed.len());
-        let route_and_count = postcard::to_allocvec(&(route, count)).map_err(err)?;
-        if resealed.is_empty() {
-            return Ok((route_and_count, None));
-        }
-        let mut originals = Vec::new();
-        for op in resealed {
-            originals = postcard::to_extend(op, originals).map_err(err)?;
-        }
-        Ok((route_and_count, Some(originals)))
+    /// Writes one part of the runs a record keeps beside its sealed history holds.
+    pub(super) const BESIDE_PART: usize = 64;
+
+    /// The head of a document's entry of the durable sealed histories, `(route, count)` as
+    /// postcard writes it. A restore tells the writes after it apart by what they are
+    /// ([`super::sealed_history::restore`]): writes sealed before reader sets ahead of a
+    /// compaction sealed since.
+    pub(super) fn head_of(route: &Route, count: usize) -> Result<Vec<u8>, String> {
+        postcard::to_allocvec(&(route, count)).map_err(err)
     }
 
-    /// What `postcard` makes of `(route, every write held)`, in parts: the
-    /// route and count, then each chunk, encoded once per state of it and
-    /// the same allocation while it lasts. A write changes the last chunk
-    /// alone.
-    /// The lengths and digests of [`Self::encode_parts`], taken without keeping the parts: a
-    /// session that stores nothing hashes its records' histories instead of holding a second
-    /// copy of every one.
-    pub(super) fn digested_parts(
-        &self,
-        route: &Route,
-        resealed: &[collab_types::SignedOp],
-    ) -> Result<Vec<super::StretchDigest>, String> {
-        let (head, originals) = Self::head(route, self.len, resealed)?;
-        let mut parts = Vec::with_capacity(self.chunks.len().saturating_add(2));
-        parts.push((
-            u64::try_from(head.len()).unwrap_or(u64::MAX),
-            *blake3::hash(&head).as_bytes(),
-        ));
-        if let Some(originals) = originals {
-            parts.push((
-                u64::try_from(originals.len()).unwrap_or(u64::MAX),
-                *blake3::hash(&originals).as_bytes(),
-            ));
-        }
-        for chunk in &self.chunks {
-            if let Some(stretch) = chunk.digest.get() {
-                parts.push(*stretch);
-                continue;
-            }
-            let mut encoded = Vec::new();
-            for op in &chunk.ops {
-                encoded = postcard::to_extend(op, encoded).map_err(err)?;
-            }
-            let stretch = (
-                u64::try_from(encoded.len()).unwrap_or(u64::MAX),
-                *blake3::hash(&encoded).as_bytes(),
-            );
-            // The digest is the whole of what is kept here: a chunk's bytes are grown again
-            // whenever a hash asks, and kept only when something stores them.
-            let _ = chunk.digest.set(stretch);
-            parts.push(stretch);
-        }
-        Ok(parts)
+    /// `ops` in parts of [`Self::BESIDE_PART`] writes each, encoded: the writes past the parts a
+    /// run already holds.
+    pub(super) fn encoded(ops: &[collab_types::SignedOp]) -> Result<Vec<Arc<[u8]>>, String> {
+        ops.chunks(Self::BESIDE_PART)
+            .map(|chunk| {
+                let mut encoded = Vec::new();
+                for op in chunk {
+                    encoded = postcard::to_extend(op, encoded).map_err(err)?;
+                }
+                Ok(encoded.into())
+            })
+            .collect()
     }
 
-    pub(super) fn encode_parts(
-        &self,
-        route: &Route,
-        resealed: &[collab_types::SignedOp],
+    /// The whole parts of `ops` past `covered`, encoded: what a run gained since its last part.
+    pub(super) fn encoded_whole(
+        ops: &[collab_types::SignedOp],
+        covered: usize,
     ) -> Result<Vec<Arc<[u8]>>, String> {
-        let (head, originals) = Self::head(route, self.len, resealed)?;
-        let mut parts = Vec::with_capacity(self.chunks.len().saturating_add(2));
-        parts.push(head.into());
-        if let Some(originals) = originals {
-            parts.push(originals.into());
+        let whole = (ops.len() / Self::BESIDE_PART).saturating_mul(Self::BESIDE_PART);
+        if whole <= covered {
+            return Ok(Vec::new());
         }
+        Self::encoded(ops.get(covered..whole).unwrap_or_default())
+    }
+
+    /// The lengths and digests of [`Self::encoded`]'s parts.
+    pub(super) fn digests(
+        ops: &[collab_types::SignedOp],
+    ) -> Result<Vec<super::StretchDigest>, String> {
+        Self::encoded(ops).map(|parts| {
+            parts
+                .iter()
+                .map(|part| {
+                    (
+                        u64::try_from(part.len()).unwrap_or(u64::MAX),
+                        *blake3::hash(part).as_bytes(),
+                    )
+                })
+                .collect()
+        })
+    }
+
+    /// Append the parts of the writes held to `parts`.
+    fn append_encoded(&self, parts: &mut Vec<Arc<[u8]>>) -> Result<(), String> {
         for chunk in &self.chunks {
             if let Some(encoded) = chunk.encoded.get() {
                 parts.push(Arc::clone(encoded));
@@ -399,6 +510,52 @@ impl SealedLog {
             ));
             parts.push(Arc::clone(chunk.encoded.get_or_init(|| encoded.into())));
         }
+        Ok(())
+    }
+
+    /// Append the lengths and digests of the writes held to `digests`.
+    fn append_digests(&self, digests: &mut Vec<super::StretchDigest>) -> Result<(), String> {
+        for chunk in &self.chunks {
+            if let Some(stretch) = chunk.digest.get() {
+                digests.push(*stretch);
+                continue;
+            }
+            let mut encoded = Vec::new();
+            for op in &chunk.ops {
+                encoded = postcard::to_extend(op, encoded).map_err(err)?;
+            }
+            let stretch = (
+                u64::try_from(encoded.len()).unwrap_or(u64::MAX),
+                *blake3::hash(&encoded).as_bytes(),
+            );
+            let _ = chunk.digest.set(stretch);
+            digests.push(stretch);
+        }
+        Ok(())
+    }
+
+    /// The lengths and digests of [`Self::encode_parts`], taken without keeping the parts: a
+    /// session that stores nothing hashes its records' histories instead of holding a second
+    /// copy of every one.
+    pub(super) fn digested_parts(
+        &self,
+        route: &Route,
+    ) -> Result<Vec<super::StretchDigest>, String> {
+        let head = Self::head_of(route, self.len)?;
+        let mut digests = vec![(
+            u64::try_from(head.len()).unwrap_or(u64::MAX),
+            *blake3::hash(&head).as_bytes(),
+        )];
+        self.append_digests(&mut digests)?;
+        Ok(digests)
+    }
+
+    /// What `postcard` makes of `(route, every write held)`, in parts: the route and count, then
+    /// each chunk, encoded once per state of it and the same allocation while it lasts. A write
+    /// changes the last chunk alone.
+    pub(super) fn encode_parts(&self, route: &Route) -> Result<Vec<Arc<[u8]>>, String> {
+        let mut parts: Vec<Arc<[u8]>> = vec![Self::head_of(route, self.len)?.into()];
+        self.append_encoded(&mut parts)?;
         Ok(parts)
     }
 }
@@ -489,7 +646,8 @@ impl StoredDocument {
         document.sealed = sealed;
         document.resealed = resealed;
         document.checkpoint_writes = checkpoint_writes;
-        Ok(())
+        document.beside = Beside::default();
+        document.extend_beside()
     }
     /// The record's durable encoding as `encode` makes it for `route`,
     /// made once per state of the record.
@@ -547,6 +705,7 @@ impl Clone for PeerDocument {
             sealed: self.sealed.clone(),
             resealed: std::sync::Arc::clone(&self.resealed),
             checkpoint_writes: std::sync::Arc::clone(&self.checkpoint_writes),
+            beside: self.beside.clone(),
             quarantine: self.quarantine.clone(),
         }
     }

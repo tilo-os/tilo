@@ -330,6 +330,7 @@ impl StatePeer {
                 sealed: backend::SealedLog::default(),
                 resealed: std::sync::Arc::default(),
                 checkpoint_writes: std::sync::Arc::default(),
+                beside: backend::Beside::default(),
                 quarantine: None,
             }
             .into()
@@ -1004,6 +1005,9 @@ impl StatePeer {
             .cloned()
             .chain([envelope.clone()])
             .collect();
+        if let Err(error) = document.extend_beside() {
+            return Some(Err(crate::AdmissionError::malformed(error)));
+        }
         self.core.documents.insert(route.clone(), document);
         Some(Ok(AdmissionReport::new(
             InputDisposition::Accepted(admitted),
@@ -1037,18 +1041,20 @@ impl StatePeer {
             if !history.within_bounds() {
                 return Err(full());
             }
-            candidate.fold_sealed(
-                history,
-                |op| {
-                    collab_types::sealed_before_reader_sets(
-                        &route.app,
-                        workspace,
-                        &route.record,
-                        op,
-                    )
-                },
-                checked,
-            );
+            candidate
+                .fold_sealed(
+                    history,
+                    |op| {
+                        collab_types::sealed_before_reader_sets(
+                            &route.app,
+                            workspace,
+                            &route.record,
+                            op,
+                        )
+                    },
+                    checked,
+                )
+                .map_err(crate::AdmissionError::malformed)?;
         } else {
             if !Self::has_room(&candidate.sealed, &envelope) {
                 return Err(full());

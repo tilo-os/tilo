@@ -496,11 +496,13 @@ impl PeerPublicationMut<'_> {
         if !history.within_bounds() {
             return Err("the record's history exceeds its bound".into());
         }
-        document.fold_sealed(
-            history,
-            |op| route.sealed_before_reader_sets(&workspace, op),
-            checked,
-        );
+        document
+            .fold_sealed(
+                history,
+                |op| route.sealed_before_reader_sets(&workspace, op),
+                checked,
+            )
+            .map_err(|error| format!("a compacted write does not encode: {error}"))?;
         let floors = &mut document.channel.last_seq_per_author;
         for (author, seq) in wrapper
             .covers

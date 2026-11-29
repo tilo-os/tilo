@@ -1053,6 +1053,19 @@ run = "cargo test --locked --profile fast -p tilo-workspace-service --features d
 timeout_secs = 1800
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
+heavy = true
+
+# What a write costs the device that makes it, built optimised as a device runs it: the CPU a
+# write takes stays under half again what a short history's does with a long sealed history
+# behind it, and the last write survives a restart. A debug build measures the compiler's
+# leftovers, not the device's, so the test is ignored in the suites.
+[[check]]
+name = "client-write-cost"
+run = "cargo test --locked --profile fast -p tilo-peer-state --lib -- --ignored --exact --nocapture owner::tests::sealed_history::a_clients_write_costs_the_same_at_a_long_history_as_at_a_short\n"
+timeout_secs = 1800
+needs = ["font-seed", "test-assets"]
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
+heavy = true
 
 # Pictures of a window filling the room the shell's bar and dock leave, on the foot and up the
 # leading edge, in both themes: the captures of the session tests that hold the front window's

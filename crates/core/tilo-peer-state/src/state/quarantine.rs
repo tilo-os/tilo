@@ -102,6 +102,7 @@ impl StatePeer {
         document.sealed = SealedLog::default();
         document.resealed = Arc::default();
         document.checkpoint_writes = Arc::default();
+        document.beside = super::backend::Beside::default();
         set(route, document, reason.into(), history);
     }
 }

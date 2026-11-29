@@ -77,6 +77,7 @@ pub(super) fn hold_covered_empty_documents(
                 sealed: backend::SealedLog::default(),
                 resealed: std::sync::Arc::default(),
                 checkpoint_writes: std::sync::Arc::default(),
+                beside: backend::Beside::default(),
                 quarantine: None,
             }
             .into(),

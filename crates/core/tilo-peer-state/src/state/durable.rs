@@ -874,6 +874,7 @@ impl StatePeer {
                     sealed: backend::SealedLog::default(),
                     resealed: std::sync::Arc::default(),
                     checkpoint_writes: std::sync::Arc::default(),
+                    beside: backend::Beside::default(),
                     quarantine: None,
                 }
                 .into(),

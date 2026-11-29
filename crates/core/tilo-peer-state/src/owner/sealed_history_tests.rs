@@ -201,6 +201,77 @@ async fn a_device_alone_takes_every_change_to_one_sealed_record_past_its_bound()
     );
 }
 
+/// A write costs the device that makes it the same with a long sealed history behind it as with
+/// a short one: the writes a compaction keeps as its originals are encoded once as they join,
+/// never the whole run again, and the journal's delta of them costs what was added. Measured in
+/// CPU time, not wall time. The last write is still there after a restart. Built optimised, as a
+/// device runs: `t test client-write-cost`.
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "measured in an optimised build, by the client-write-cost check"]
+async fn a_clients_write_costs_the_same_at_a_long_history_as_at_a_short() {
+    let joined = enrolled();
+    let (owner, workspace, now) = (&joined.owner, joined.workspace, joined.now);
+    let (_, keys) = rotated_channel();
+    owner.keep_sealed_histories(Arc::new(Held(keys.clone())));
+    let invoker = owner
+        .with_current(workspace, |view| {
+            Ok(crate::owner::testing::person_of(
+                view.peer(),
+                member_key().verifying_key().to_bytes(),
+            ))
+        })
+        .unwrap();
+    let mut typist = Typist::over(&base(owner, workspace), 1, invoker);
+    let mut costs = Vec::new();
+    for key in keys_typed('k', 800) {
+        let changes = typist.change(&key);
+        let started = tilo_test_env::thread_cpu_time();
+        write(owner, workspace, &keys, changes, now)
+            .await
+            .unwrap_or_else(|refusal| panic!("{key} is taken: {refusal}"));
+        costs.push(tilo_test_env::thread_cpu_time().saturating_sub(started));
+    }
+    let start = median(&costs[..150]);
+    let end = median(&costs[650..]);
+    // The last write is kept: a device that reports it written keeps it across a restart.
+    let path = joined.path.clone();
+    drop(joined.owner);
+    let reopened = open_file(&path).unwrap();
+    let document = reopened
+        .with_current(workspace, |view| {
+            let mut opener = |write: &collab_types::SignedOp| open(&keys, write);
+            let record = view
+                .peer()
+                .publication()
+                .opened_document(APP, "", &mut opener)
+                .unwrap()
+                .expect("the chat is held");
+            Ok(AutoCommit::load(&record.document).unwrap())
+        })
+        .unwrap();
+    assert!(
+        typed(&document).contains("k799"),
+        "the last write survives a restart"
+    );
+    eprintln!("a client's write: median {start:?} at 150 writes, {end:?} at 800");
+    // A ratio, never a bound in seconds: the half again allows a busy node's cache state and the
+    // one fold between the windows, where a write that re-encodes the history costs several
+    // times the short one.
+    let bound = start.saturating_mul(3) / 2;
+    assert!(
+        end <= bound,
+        "a write at 800 costs what one at 150 does: median {end:?} against {start:?}, bound {bound:?}"
+    );
+}
+
+/// The median of `costs`.
+fn median(costs: &[std::time::Duration]) -> std::time::Duration {
+    let mut costs = costs.to_vec();
+    costs.sort_unstable();
+    costs[costs.len() / 2]
+}
+
 /// A device given no keys to compact with does not rewrite a full history: its
 /// writes wait, and say so; given the keys, its history is compacted and the
 /// write past its bound lands and reads after a restart.

@@ -1073,6 +1073,7 @@ tilo_test_env::scenario! {
             ),
             resealed: std::sync::Arc::default(),
             checkpoint_writes: std::sync::Arc::default(),
+            beside: backend::Beside::default(),
             quarantine: None,
         };
         let missing = "32cc8086d6eb9538799a44d9b6e5229f22d7626ef79e2d3ec867898a01224cf1";
