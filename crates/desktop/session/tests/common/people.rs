@@ -2171,10 +2171,24 @@ impl Device {
                 self.read_line_of_log(),
             );
         }
+        // An answer is one line of JSON: a control socket that closed before answering says which
+        // socket it was, what was asked of it, and how the session it belonged to ended — the
+        // daemon writes the session's own last words and its exit to the same log.
+        if line.trim().is_empty() {
+            panic!(
+                "{}'s control socket {} answered nothing to {request}: it closed before answering. \
+                 What its session last said and how it ended:\n{}\nIts threads:\n{}",
+                self.label,
+                self.control.display(),
+                self.sessions_own_lines(),
+                threads_of(&self.control),
+            );
+        }
         serde_json::from_str(&line).unwrap_or_else(|error| {
             panic!(
-                "{}'s answer {line:?}: {error}\n{}",
+                "{}'s control socket {} answered {line:?} to {request}: {error}\n{}",
                 self.label,
+                self.control.display(),
                 self.read_line_of_log()
             )
         })
