@@ -534,7 +534,14 @@ impl ServiceWorkspaces {
             let heard = kept.notified();
             tokio::pin!(heard);
             heard.as_mut().enable();
-            if self.keeps_now(workspace) {
+            // What the service holds, as the call that opens the workspace reads it, never a
+            // reading that can outlive the copy it read.
+            if self
+                .copies()
+                .workspace(&workspace.to_string())
+                .await
+                .is_ok()
+            {
                 return true;
             }
             let left = deadline.saturating_duration_since(std::time::Instant::now());

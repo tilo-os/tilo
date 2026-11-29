@@ -2153,10 +2153,7 @@ impl Daemon {
                 // it brings is here, never refused as not held for the moment before: what the
                 // login's step reports reach.
                 let entering = (self.workspace.as_str(), self.login_workspace.as_deref());
-                let arriving = (workspace == entering.0 || entering.1 == Some(workspace))
-                    && WorkspaceId::parse(workspace)
-                        .is_some_and(|id| !self.workspaces.keeps_now(id));
-                if arriving {
+                if workspace == entering.0 || entering.1 == Some(workspace) {
                     wait_while_joining(&self.workspaces, entering, workspace);
                 }
                 self.admitted_connection_tree(workspace)
@@ -2254,6 +2251,13 @@ impl Daemon {
                 .or_else(|_| self.account_tree_for(caller));
         };
         if workspace == self.workspace {
+            // A call that arrives as this computer's login enters the person's own workspace
+            // waits for the copy it brings before the workspace is opened as theirs: what an
+            // agent's login reports reach as it goes.
+            let entering = (self.workspace.as_str(), self.login_workspace.as_deref());
+            if workspace == entering.0 || entering.1 == Some(workspace) {
+                wait_while_joining(&self.workspaces, entering, workspace);
+            }
             crate::RuntimeServices::workspace(self.as_ref())
                 .map_err(|why| io::Error::other(why.to_string()))?;
         }
@@ -5413,11 +5417,21 @@ pub(super) fn wait_while_joining(
     workspace: &str,
 ) {
     let (workspaces, workspace) = (Arc::clone(workspaces), workspace.to_owned());
+    let named = workspace.clone();
     let (own, login) = (entering.0.to_owned(), entering.1.map(str::to_owned));
+    let begun = std::time::Instant::now();
     block_on_owned(async move {
         let entering = (own.as_str(), login.as_deref());
         kept_while_joining(&workspaces, entering, &workspace).await;
     });
+    // A login whose workspace is a while in coming is worth saying: the call was held for it.
+    if begun.elapsed() > std::time::Duration::from_secs(5) {
+        tracing::warn!(
+            workspace = %named,
+            waited = ?begun.elapsed(),
+            "a call waited for the workspace its login is entering"
+        );
+    }
 }
 
 impl PersonDispatch {
@@ -5481,6 +5495,13 @@ impl PersonDispatch {
         caller: Caller,
         (pressed, own_shell): (Option<runtime_collab::wire::shell::ShellPress>, bool),
     ) -> io::Result<RuntimeActionProvider> {
+        // A call that arrives as this computer's login enters the workspace waits for the copy
+        // it brings before the workspace is settled and opened as the person's own: what an
+        // agent's login reports reach as it goes.
+        let entering = (self.workspace.as_str(), self.login_workspace.as_deref());
+        if workspace == entering.0 || entering.1 == Some(workspace) {
+            wait_while_joining(&self.workspaces, entering, workspace);
+        }
         // A person's first call in their own workspace starts its settling beside this one: the
         // device is listed in it when that lands, and this call waits for the workspace held,
         // never for the listing.
