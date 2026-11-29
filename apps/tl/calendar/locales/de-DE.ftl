@@ -1302,8 +1302,11 @@ d-n6ekez6z = Diesen Kalender abgleichen
     .doc = Fragt das Konto, dessen Server einen Kalender hält, was er jetzt hält.
 
 d-kgtghb5q = Die Kommenden benachrichtigen
-    .doc = Sagt den Menschen, um die es bei einem Termin geht, dass das beginnende Datum anfängt: wie er heißt, seine Stunden oder dass er den ganzen Tag dauert, und wo er ist.
+    .doc = Sagt den Menschen, um die es bei einem Termin geht, dass das beginnende Datum anfängt: wie er heißt, seine Stunden oder dass er den ganzen Tag dauert, und wo er ist. Die Mitglieder des Arbeitsbereichs werden durch eine Benachrichtigung informiert; Gäste sind Adressen, denen das verbundene Mailkonto je eine kurze Nachricht schickt. Ohne verbundenes Mailkonto sagt der Termin selbst, dass sie nicht benachrichtigt wurden.
     .w-all-day = Ganztägig
+    .w-no-mail-account-is-connected-so = Kein Mailkonto ist verbunden, daher wurden die Gäste nicht benachrichtigt.
+    .w-reminder = Erinnerung: { $title }
+    .w-a-reminder-that-is-at = Eine Erinnerung: { $title } ist um { $when }.
 
 d-kgtghb5q-at = Um
 
@@ -1394,3 +1397,20 @@ d-t4ua5zqk-filter-at = Um
 
 d-po3e54mi = Termin der Agenda
     .w-all-day = Ganztägig
+
+d-s7um6sin = Kalender
+    .doc = Wie viele Kalender die letzte Synchronisierung des Kontos auf seinem Server gefunden hat.
+
+d-bju66az4 = Termine
+    .doc = Wie viele Einträge diese Synchronisierung hereingebracht hat: neue für den Arbeitsbereich oder seit dem letzten Mal geänderte.
+
+d-odmyabgk-filter-calendars = Kalender
+d-odmyabgk-filter-events = Termine
+
+d-z2abbpnc = Kalenderwort
+    .w-calendar = { $n } Kalender
+    .w-calendars = { $n } Kalender
+
+d-7dmt6nti = Terminwort
+    .w-event = { $n } Termin
+    .w-events = { $n } Termine

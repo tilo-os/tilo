@@ -45,6 +45,10 @@ type Account (origin: caldav.account) {
     /// When the account's calendars were last taken in from its server, as the clock the person
     /// read it at: 1970 when they never were.
     fetched: Time = Time("1970-01-01T00:00:00Z")
+    /// How many calendars the account's last sync found on its server.
+    calendars: Int = 0
+    /// How many entries that sync brought in: new to the workspace or changed since it saw them.
+    events: Int = 0
 }
 
 /// How much a task matters, most urgent last.
@@ -1498,7 +1502,9 @@ action remind_now(e: Event) uses notify, time {
 }
 
 /// Tells the people an event concerns that the date starting at `at` begins: what it is called,
-/// its hours or that it takes the whole day, and where it is.
+/// its hours or that it takes the whole day, and where it is. The workspace's members are told
+/// by a notification; a guest is an address, so the connected mail account sends them each a
+/// short note. With no mail account connected the event itself says they were not told.
 action tell(e: Event, at: Time) uses notify, time (icon: .bell, label: "Tell the people coming") {
     let when = if e.all_day {
         std.say("All day")
@@ -1508,6 +1514,25 @@ action tell(e: Event, at: Time) uses notify, time (icon: .bell, label: "Tell the
     let body = if e.location.trim() == "" { when } else { "{when}\n{e.location.trim()}" }
     for who in reminded(e) {
         notify(to: who, title: e.title, body: body, opens: e)
+    }
+    if not e.attendees.is_empty() {
+        if mail.mail.accounts.is_empty() {
+            let said = std.say("No mail account is connected, so the guests were not told.")
+            if e.notes.find(said) == .none {
+                e.notes = if e.notes.trim() == "" { said } else { "{e.notes}\n{said}" }
+            }
+        } else {
+            for g in e.attendees {
+                let note = mail.prepare_calendar_invitation(
+                    mail.mail,
+                    g.email,
+                    std.say("Reminder: {e.title}"),
+                    std.say("A reminder that {e.title} is at {when}."),
+                    invitation(e, g),
+                )
+                mail.send(note)
+            }
+        }
     }
 }
 
@@ -2746,7 +2771,26 @@ view window(c: Calendars) {
                     }
                 }
                 for a in c.accounts {
-                    ui.NavSection(account_name(a)) {
+                    // The account's heading wears the colour of the first calendar it holds, so
+                    // a window of several accounts says which colour is whose. A toolkit prop's
+                    // enum has no name in the language, so the chain is written here too.
+                    let first_color = c.calendars.find(k -> k.account == a.key)?.color ?? ""
+                    ui.NavSection(
+                        account_heading(a),
+                        tone: if first_color == "emerald" {
+                            .second
+                        } else if first_color == "amber" {
+                            .third
+                        } else if first_color == "red" {
+                            .fourth
+                        } else if first_color == "blue" {
+                            .fifth
+                        } else if first_color == "violet" {
+                            .sixth
+                        } else if first_color == "slate" {
+                            .seventh
+                        } else if first_color == "indigo" { .first } else { .neutral },
+                    ) {
                         for k in c.calendars.filter(k -> k.account == a.key) {
                             calendar_place(c, k, chosen, hidden)
                         }
@@ -2938,6 +2982,24 @@ fn book_has_email(book: contacts.Book) -> Bool {
 /// What an account is called: its name, or the address it signs in with when it has none.
 fn account_name(a: Account) -> Text {
     if a.name != "" { a.name } else { a.address }
+}
+
+/// The heading of an account's calendars: its name, and what its last sync brought in, so the
+/// window says the server was heard from even when its calendars changed nothing on screen.
+fn account_heading(a: Account) -> Text {
+    if a.calendars > 0 or a.events > 0 {
+        "{account_name(a)} · {calendars_word(a.calendars)}, {events_word(a.events)}"
+    } else { account_name(a) }
+}
+
+/// How many calendars, in the person's words: one is a calendar, more are calendars.
+fn calendars_word(n: Int) -> Text {
+    if n == 1 { std.say("{n} calendar") } else { std.say("{n} calendars") }
+}
+
+/// How many entries, in the person's words: one is an event, more are events.
+fn events_word(n: Int) -> Text {
+    if n == 1 { std.say("{n} event") } else { std.say("{n} events") }
 }
 
 /// When an account's calendars were last taken in, as the clock the person reads: empty while

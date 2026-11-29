@@ -1401,6 +1401,49 @@ mod cases {
             assert_eq!(s.raised.notices().len(), 1, "nothing is told twice");
         }
 
+        phase a_reminder_says_when_no_mailbox_can_reach_the_guests;
+        // A member is told by a notice; a guest is an address, and with no mailbox connected
+        // the event itself says the guests were not told, rather than failing in silence.
+        {
+            let s = sheet();
+            let e = s.make("Standup", "2026-11-25");
+            s.call(
+                "invite",
+                &[
+                    ("e", Value::resource(&e)),
+                    ("name", Value::text("Ada")),
+                    ("email", Value::text("ada@example.org")),
+                ],
+            );
+            s.call("remind_at_start", &[("e", Value::resource(&e))]);
+            s.call("remind_now", &[("e", Value::resource(&e))]);
+            assert_eq!(s.raised.notices().len(), 1, "the member is told");
+            let notes = s.text(&e, "notes");
+            assert!(
+                notes.contains("No mail account is connected"),
+                "the event says the guests were not told: {notes}"
+            );
+            assert!(
+                s.sink.delivered().is_empty(),
+                "nothing went to a server: {:?}",
+                s.sink.delivered()
+            );
+            // Told again on another date, the sentence is not written twice.
+            s.call(
+                "tell",
+                &[
+                    ("e", Value::resource(&e)),
+                    ("at", Value::text("2026-11-25T09:00:00Z")),
+                ],
+            );
+            assert_eq!(
+                s.text(&e, "notes").matches("No mail account is connected").count(),
+                1,
+                "the event says it once: {}",
+                s.text(&e, "notes")
+            );
+        }
+
         phase a_line_that_names_only_a_day_makes_an_all_day_event;
         // A quick-add line that names only a day makes an event of the whole day; one that names
         // a time is timed, and a day's own entry names the hour it starts at, so it is timed too.
