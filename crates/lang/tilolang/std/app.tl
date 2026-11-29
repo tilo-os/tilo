@@ -648,7 +648,9 @@ template view tree<R, T>(
             head(opened)
         }
         sidebar: {
-            stack {
+            // The column fills the room the shell gives it, so a tree taller than the window
+            // scrolls inside it rather than pushing the pane past the window's foot.
+            stack(fill) {
                 // The shelves a search shows rows of its own in place of: a match stands where
                 // the tree puts it, not again over it.
                 for f in above {
@@ -674,7 +676,7 @@ template view tree<R, T>(
                 }
                 // The tree takes the room a map of the open item leaves under it, so a few
                 // headings never push the tree past the foot of the sidebar.
-                ui.Docked {
+                ui.Docked(fill: 1.0) {
                     foot: {
                         if found.is_empty() {
                             below
