@@ -688,9 +688,19 @@ fn a_role_the_people_tab_sets_is_the_workspaces_own() {
         Some("commenter"),
         "the sheet's row says what the workspace now has her as"
     );
+    // The sheet shows the change before the daemon's reading of the workspace reaches the view,
+    // which is where its people are read: wait for it there.
     let workspace_id = session.workspace_id;
+    let deadline = tilo_test_env::hang_deadline();
+    let held = loop {
+        let held = held_role(&session.session().people(workspace_id), &ada);
+        if held == Some(Role::Commenter) || std::time::Instant::now() >= deadline {
+            break held;
+        }
+        session.frames();
+    };
     assert_eq!(
-        held_role(&session.session().people(workspace_id), &ada),
+        held,
         Some(Role::Commenter),
         "the workspace's own people have the role the person set here"
     );
