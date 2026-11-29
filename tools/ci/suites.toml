@@ -1069,6 +1069,7 @@ readers = [
   "crates/lang/tilolang-tilo/src/shell.rs",
   "crates/lang/tilolang-tilo/tests/agent_queries.rs",
   "crates/lang/tilolang-tilo/tests/activity.rs",
+  "crates/lang/tilolang-tilo/tests/assistant.rs",
   "crates/lang/tilolang-tilo/tests/backups.rs",
   "crates/lang/tilolang-tilo/tests/block_search.rs",
   "crates/lang/tilolang-tilo/tests/bundle.rs",
