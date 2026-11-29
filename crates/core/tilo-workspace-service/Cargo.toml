@@ -34,7 +34,7 @@ files = ["content", "dep:tilo-archive", "dep:tempfile", "dep:tilo-fs", "dep:fs-p
 session-pages = ["device-keys", "dep:tilo-session-client"]
 
 # A device serves its apps: their wire, launch, actions, invocation journal and consent.
-apps = ["dep:launcher", "dep:browser-continuity-core", "tilo-actions/asks", "dep:rustix", "dep:tilo-app-package", "content", "dep:tilo-identity", "device-keys", "dep:collaboration", "postcard/alloc", "tilo-files/json"]
+apps = ["dep:launcher", "dep:browser-continuity-core", "tilo-actions/asks", "dep:rustix", "content", "dep:tilo-identity", "device-keys", "dep:collaboration", "postcard/alloc", "tilo-files/json"]
 
 [dependencies]
 tilo-local-time = { version = "0.1.0", path = "../../platform/local-time" }
@@ -118,7 +118,8 @@ tilo-app-id = { version = "0.1.0", path = "../tilo-app-id" }
 
 # The apps a device serves ([features] apps).
 zeroize.workspace = true
-tilo-app-package = { path = "../tilo-app-package", optional = true }
+# Reads the surface an installed version's package file carries.
+tilo-app-package = { path = "../tilo-app-package" }
 tilo-rt.workspace = true
 futures = { workspace = true, default-features = true }
 runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", features = ["settings-host"] }

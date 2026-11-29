@@ -95,6 +95,29 @@ pub fn install_arguments(release: &AppRelease) -> serde_json::Map<String, serde_
     argument
 }
 
+/// The surface the package `bytes` of the package root `package` carry, with its BLAKE3
+/// address: none for a package that publishes none.
+fn carried_surface(bytes: &[u8], package: &str) -> Result<Option<(String, Vec<u8>)>, String> {
+    let mut blobs = BTreeMap::new();
+    let tapp = tilo_app_package::tapp::read(bytes, &mut blobs)
+        .map_err(|error| format!("the package file: {error}"))?;
+    let root = hex::encode(tapp.meta.id.0);
+    if root != package {
+        return Err(format!(
+            "the package file is package `{root}`, not `{package}`"
+        ));
+    }
+    let Some(hash) = tapp.meta.collection.entries.get("surface.json") else {
+        return Ok(None);
+    };
+    let file = blobs
+        .remove(hash)
+        .ok_or("the package file names a surface.json it does not carry")?;
+    collab_types::surface::SurfaceFile::compiled(&file)
+        .map_err(|error| format!("the package file's surface.json: {error}"))?;
+    Ok(Some((blake3::hash(&file).to_hex().to_string(), file)))
+}
+
 impl Workspaces {
     /// Follow a change of the apps `hosted` runs its store took in since this last asked: its
     /// replica reads them again, the link this device serves tells them to the devices that keep
@@ -418,11 +441,36 @@ impl Workspaces {
                 &"the workspace's host does not have this package file: hand it over with `upload-app-file` first",
             ));
         }
+        let named = args.text("surface")?.unwrap_or_default();
+        let surface = match &file {
+            // A version with a package file runs the surface that file carries: the workspace
+            // judges the app's writes by it, so it is kept here before the version is recorded.
+            Some(file) => {
+                let bytes = self.app_file(workspace, file).ok_or_else(|| {
+                    refused(&"the workspace's host could not read this package file")
+                })?;
+                let carried = carried_surface(&bytes, &package).map_err(|error| refused(&error))?;
+                let hash = carried
+                    .as_ref()
+                    .map(|(hash, _)| hash.as_str())
+                    .unwrap_or_default();
+                if !named.is_empty() && named != hash {
+                    return Err(refused(&format!(
+                        "the package file carries surface `{hash}`, not `{named}`"
+                    )));
+                }
+                if let Some((hash, bytes)) = &carried {
+                    crate::surfaces::keep(hash, bytes);
+                }
+                hash.to_owned()
+            }
+            // A version that publishes no surface names none.
+            None => named.to_owned(),
+        };
         Ok(AppRelease {
             app: app.to_owned(),
             version: args.required_text("version")?.to_owned(),
-            // A version that publishes no surface names none.
-            surface: args.text("surface")?.unwrap_or_default().to_owned(),
+            surface,
             package,
             publisher,
             file,
