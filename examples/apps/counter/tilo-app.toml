@@ -28,8 +28,8 @@ mode = "off"
 [sandbox.portals]
 
 [sandbox.services]
-collab = "optional@60"
-tilo-fs = "optional@60"
+collab = "optional@63"
+tilo-fs = "optional@63"
 
 [entrypoint]
 bin = "bin/example-counter"
