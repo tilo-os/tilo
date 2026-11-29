@@ -221,6 +221,15 @@ impl AppBrokerState {
         actor: InvocationOwner,
         update: tilo_actions::InvocationUpdate,
     ) {
+        // The device's own record of the invocations it was asked for ends here, before the
+        // caller is answered: a call that continues this one reads it ended from then on, never
+        // as still running until a provider asked after the answer says otherwise.
+        if let Some(records) = self.invocations.get() {
+            records.answered(tilo_actions::remote::InvocationState::new(
+                update.invocation(),
+                update.clone(),
+            ));
+        }
         if let Ok(mut completed) = self.completed_invocations.lock() {
             completed.insert(id, (actor, update));
             self.invocation_changed();
