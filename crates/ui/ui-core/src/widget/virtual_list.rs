@@ -394,6 +394,19 @@ pub struct VirtualRows {
     gutter: f64,
     corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners,
     bleed: f64,
+    /// The column's content gutter at a wide and at a narrow column
+    /// ([`tilo_ui_base::chrome::column_gutter`]): a list takes the narrow one when it stands at
+    /// [`Metrics::list_min_width`] or under, where the words need the pixels.
+    wide_gutter: f64,
+    narrow_gutter: f64,
+    /// Where the narrow gutter starts: a column this wide or narrower takes it.
+    narrow_at: f64,
+    /// Whether the list stands at the narrow gutter now.
+    narrow_column: bool,
+    /// The room the first group's band keeps over the list's own top, as a page keeps it over
+    /// its first block: the heading starts a page's content gutter below the edge, and the row
+    /// it heads follows it.
+    band_lead: f64,
     lead: f64,
     chevron_column: f64,
     disclosure: f64,
@@ -602,6 +615,12 @@ impl VirtualRows {
             gutter: f64::from(tilo_ui_base::tokens::Metrics::BASE.scrollbar_gutter),
             corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners::default(),
             bleed: f64::from(tilo_ui_base::tokens::Spacing::BASE.s2),
+            wide_gutter: f64::from(tilo_ui_base::tokens::Spacing::BASE.rhythm.group),
+            narrow_gutter: f64::from(tilo_ui_base::tokens::Spacing::BASE.rhythm.group)
+                - f64::from(tilo_ui_base::tokens::Spacing::BASE.s1) / 2.0,
+            narrow_at: f64::from(tilo_ui_base::tokens::Metrics::BASE.list_min_width),
+            narrow_column: false,
+            band_lead: 0.0,
             lead: 0.0,
             chevron_column: 0.0,
             disclosure: f64::from(
@@ -924,6 +943,16 @@ impl VirtualRows {
     pub fn with_edges(mut self, edges: impl ListEdges + 'static) -> Self {
         self.edges = Some(Box::new(edges));
         self
+    }
+
+    /// The column's content gutter at the width the list stands at: the theme's, or the tightened
+    /// one where the column is as narrow as [`Metrics::list_min_width`].
+    fn column_gutter(&self) -> f64 {
+        if self.narrow_column {
+            self.narrow_gutter
+        } else {
+            self.wide_gutter
+        }
     }
 
     fn update_edges(&mut self) -> bool {
@@ -2008,14 +2037,18 @@ impl Widget for VirtualRows {
         if let Some(bar) = &mut self.overlay_bar {
             bar.set_theme(theme);
         }
+        self.wide_gutter = tilo_ui_base::chrome::column_gutter(theme);
+        self.narrow_gutter = tilo_ui_base::chrome::narrow_column_gutter(theme);
+        self.narrow_at = f64::from(theme.tokens.metrics.list_min_width);
+        self.narrow_column = self.rect.width() > 0.0 && self.rect.width() <= self.narrow_at + 0.5;
         self.bleed = match self.stance {
             RowStance::Flush => 0.0,
             RowStance::Bleed => tilo_ui_base::chrome::row_bleed(theme),
-            RowStance::Column => tilo_ui_base::chrome::column_gutter(theme),
+            RowStance::Column => self.column_gutter(),
         };
         self.lift = tilo_ui_base::chrome::row_bleed(theme);
         self.content_gutter = match self.stance {
-            RowStance::Column => tilo_ui_base::chrome::column_gutter(theme),
+            RowStance::Column => self.column_gutter(),
             RowStance::Bleed | RowStance::Flush => 0.0,
         };
         let disclosure = tilo_ui_base::chrome::disclosure_gutter(theme);
@@ -2045,6 +2078,13 @@ impl Widget for VirtualRows {
         self.jump_focused &= self.jump().is_some();
         self.motion = self.feel.over(theme.motion());
         self.groups.theme(theme, self.interaction);
+        // A page's content stands one content gutter in from its edge: the band over a list's
+        // first group keeps that room itself, so a list that heads its rows starts where a
+        // page's first block starts. A list drawn edge to edge keeps none.
+        self.band_lead = match self.stance {
+            RowStance::Bleed | RowStance::Column => tilo_ui_base::chrome::column_gutter(theme),
+            RowStance::Flush => 0.0,
+        };
         if let Some(edges) = self.edges.as_mut() {
             edges.theme(theme);
         }
@@ -2184,6 +2224,17 @@ impl Widget for VirtualRows {
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        // A column that crossed into the narrow gutter places its rows again, where the new
+        // gutter lets them stand.
+        let narrow = self.rect.width() > 0.0 && self.rect.width() <= self.narrow_at + 0.5;
+        if narrow != self.narrow_column {
+            self.narrow_column = narrow;
+            if self.stance == RowStance::Column {
+                self.bleed = self.column_gutter();
+                self.content_gutter = self.bleed;
+            }
+            self.layout_dirty = true;
+        }
         if !self.in_place {
             self.set_open(None);
         }

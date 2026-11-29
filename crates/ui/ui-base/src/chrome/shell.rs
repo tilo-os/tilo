@@ -275,6 +275,12 @@ pub fn column_gutter(theme: &Theme) -> f64 {
     f64::from(theme.tokens.spacing.rhythm.group)
 }
 
+/// The same edge where the column stands at its narrowest ([`crate::tokens::Metrics::list_min_width`]):
+/// two pixels tighter, so a phone's list keeps its words the room and still stops clear of the glass.
+pub fn narrow_column_gutter(theme: &Theme) -> f64 {
+    column_gutter(theme) - f64::from(theme.tokens.spacing.s1) / 2.0
+}
+
 /// Paint the selection of one row of a list: the hover or active lift of `ground`
 /// ([`selection_tier_on`]) on `rect` with the item radius (`radii.item`), and nothing for an idle row.
 pub fn paint_row_selection(

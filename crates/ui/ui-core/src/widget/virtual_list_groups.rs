@@ -319,10 +319,16 @@ impl VirtualRows {
 
     pub(super) fn band_gap(&self, index: usize) -> f64 {
         if self.row_starts(index) {
-            self.groups.height
+            self.groups.height + self.band_lead_at(index)
         } else {
             0.0
         }
+    }
+
+    /// The room the band over `index` keeps over the list's own top: a page's content gutter
+    /// before the first group, and nothing before any other band.
+    pub(super) fn band_lead_at(&self, index: usize) -> f64 {
+        if index == 0 { self.band_lead } else { 0.0 }
     }
 
     /// The box the row `index` itself takes: the list's width, one bleed in from its edges, at
@@ -373,15 +379,17 @@ impl VirtualRows {
         starts.sort_unstable();
         starts.dedup();
         for index in starts {
-            let top = self.viewport.item_view_top(index).unwrap_or_default();
+            let top =
+                self.viewport.item_view_top(index).unwrap_or_default() + self.band_lead_at(index);
             self.place_band(index, top);
         }
     }
 
     pub(super) fn bands_in_view(&mut self) -> Vec<Band> {
+        let lead = self.band_lead;
         for band in &mut self.groups.bands {
             if let Some(top) = self.viewport.item_view_top(band.index) {
-                band.top = top;
+                band.top = top + if band.index == 0 { lead } else { 0.0 };
             }
         }
         let held = self.viewport.hit_test(0.0).and_then(|top| {

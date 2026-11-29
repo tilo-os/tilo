@@ -132,20 +132,23 @@ tilo_test_env::scenario! {
 
     phase a_grouped_list_heads_each_run_and_opens_and_closes_them;
     {
-        // Each run of rows under one heading is a band, and the done tail is folded.
+        // Each run of rows under one heading is a band, and the done tail is folded. The first
+        // band keeps the page's content gutter over the list's own top, standing where a page's
+        // first block stands.
         let mut list = week();
         let _ = settle(&mut list);
         let band = band_height(&Theme::dark());
+        let lead = tilo_ui_base::chrome::column_gutter(&Theme::dark());
         let row = f64::from(ROW);
         assert_eq!(
             bands(&list),
             vec![
-                ("Monday".to_owned(), 0.0, false),
-                ("Tuesday".to_owned(), 2.0 * row + band, false),
-                ("Done".to_owned(), 4.0 * row + 2.0 * band, true),
+                ("Monday".to_owned(), lead, false),
+                ("Tuesday".to_owned(), 2.0 * row + lead + band, false),
+                ("Done".to_owned(), 4.0 * row + lead + 2.0 * band, true),
             ]
         );
-        let done = 4.0 * row + 2.0 * band;
+        let done = 4.0 * row + lead + 2.0 * band;
         assert!((list.viewport.content_extent() - (done + band)).abs() < 0.5);
         let mounted = mounted_indexes(&list);
         assert!(
@@ -163,7 +166,7 @@ tilo_test_env::scenario! {
             mounted_indexes(&list)
         );
         let (taffy, node) = settle(&mut list);
-        assert!(press(&mut list, band / 2.0, &taffy, node));
+        assert!(press(&mut list, lead + band / 2.0, &taffy, node));
         let _ = settle(&mut list);
         assert!(
             bands(&list)
@@ -184,7 +187,8 @@ tilo_test_env::scenario! {
             "the band is a target a finger presses: {} of {target}",
             list.groups.height
         );
-        let middle = list.groups.height / 2.0;
+        let lead = tilo_ui_base::chrome::column_gutter(&Theme::dark());
+        let middle = lead + list.groups.height / 2.0;
         assert!(press(&mut list, middle, &taffy, node));
         let _ = settle(&mut list);
         assert!(
@@ -576,7 +580,7 @@ tilo_test_env::scenario! {
         );
         let row = f64::from(ROW);
         assert_eq!(mounted_indexes(&list), vec![0, 1], "both rows are built");
-        let inset = tilo_ui_base::chrome::column_gutter(&Theme::dark());
+        let inset = tilo_ui_base::chrome::narrow_column_gutter(&Theme::dark());
         assert!(
             (list.band_gap(0) - 0.0).abs() < 0.5,
             "the list keeps no heading's area over its first row: {}",
@@ -773,7 +777,9 @@ fn the_heading_holding_the_keyboard_wears_a_focus_ring() {
     let (taffy, node) = settle(&mut list);
     let band = list.groups.height;
     let unfocused = painted(&mut list, &theme);
-    let middle = tilo_ui_base::num::usize_of_f64(band / 2.0);
+    // The first band keeps the page's content gutter over the list's top.
+    let lead = tilo_ui_base::chrome::column_gutter(&Theme::dark());
+    let middle = tilo_ui_base::num::usize_of_f64(lead + band / 2.0);
     assert_eq!(
         ring_pixels(&unfocused, &theme, middle),
         0,
@@ -788,4 +794,81 @@ fn the_heading_holding_the_keyboard_wears_a_focus_ring() {
         ring_pixels(&focused, &theme, middle) >= 2,
         "the heading the keyboard is on wears its ring on both its sides"
     );
+}
+
+tilo_test_env::scenario! {
+    fn a_list_takes_the_narrow_gutter_and_the_page_inset_above_its_first_group;
+
+    phase a_list_takes_the_narrow_gutter_and_the_page_inset_above_its_first_group;
+    {
+        let theme = Theme::dark();
+        // A column at the narrowest width the toolkit lays a list at stands its rows closer in:
+        // the words keep the pixels a phone cannot spare.
+        let mut narrow = grouped(vec![None, None]).in_column();
+        let _ = super::test_support::lay_out(&mut narrow, 320.0);
+        let _ = super::test_support::lay_out(&mut narrow, 320.0);
+        let close = tilo_ui_base::chrome::narrow_column_gutter(&theme);
+        let first = narrow.row_box(0).expect("a mounted first row");
+        assert!(
+            (first.y0 - close).abs() < 0.5,
+            "a 320 px column stands its row {close} in: {}",
+            first.y0
+        );
+        assert!(
+            (close - (tilo_ui_base::chrome::column_gutter(&theme) - 2.0)).abs() < 0.5,
+            "the narrow gutter is the theme's, two pixels tighter: {close}"
+        );
+        // A wide column keeps the theme's gutter.
+        let mut wide = grouped(vec![None, None]).in_column();
+        let _ = super::test_support::lay_out(&mut wide, 900.0);
+        let _ = super::test_support::lay_out(&mut wide, 900.0);
+        let far = tilo_ui_base::chrome::column_gutter(&theme);
+        let first = wide.row_box(0).expect("a mounted first row");
+        assert!(
+            (first.y0 - far).abs() < 0.5,
+            "a 900 px column stands its row {far} in: {}",
+            first.y0
+        );
+
+        // A list in a page keeps the page's content gutter over its first group's band, so the
+        // heading stands where a page's first block stands, and the band keeps its whole height
+        // as a control a person presses.
+        let mut page = week();
+        let _ = super::test_support::lay_out(&mut page, 700.0);
+        let _ = super::test_support::lay_out(&mut page, 700.0);
+        let inset = tilo_ui_base::chrome::column_gutter(&theme);
+        assert!(inset > 0.0);
+        assert!(
+            (page.band_gap(0) - (page.groups.height + inset)).abs() < 0.5,
+            "the first group's band keeps the page's {inset} px: {} of {}",
+            page.band_gap(0),
+            page.groups.height
+        );
+        let first = bands(&page).first().cloned().expect("the first group's band");
+        assert!(
+            (first.1 - inset).abs() < 0.5,
+            "the first heading starts {inset} px below the list's top: {}",
+            first.1
+        );
+        let first_band = page.band_rect(first.1);
+        assert!(
+            (first_band.height() - page.groups.height).abs() < 0.5,
+            "the whole band a person presses: {}",
+            first_band.height()
+        );
+        assert!(
+            (page.band_gap(2) - page.groups.height).abs() < 0.5,
+            "the next group keeps its whole band: {}",
+            page.band_gap(2)
+        );
+        // A list whose first row starts nothing keeps its rows where they are.
+        let mut plain = grouped(vec![None, heading("Tuesday"), heading("Tuesday")]);
+        let _ = super::test_support::lay_out(&mut plain, 700.0);
+        let _ = super::test_support::lay_out(&mut plain, 700.0);
+        assert!(
+            (plain.band_gap(0) - 0.0).abs() < 0.5,
+            "no band stands over a row that starts nothing: {}",
+            plain.band_gap(0)
+        );
+    }
 }

@@ -311,7 +311,7 @@ impl VirtualRows {
                 // heading's band stands where its first row would (placed with the bands).
                 if self.row_starts(index) {
                     self.groups.fold(index);
-                    let band = self.groups.height;
+                    let band = self.groups.height + self.band_lead_at(index);
                     self.viewport.measure(index, key, band);
                 } else {
                     self.viewport.collapse(index, key);
