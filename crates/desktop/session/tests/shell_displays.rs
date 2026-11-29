@@ -1271,3 +1271,44 @@ fn identifying_the_displays_says_each_one_its_own_number() {
         "a display says only its own number: {first_words:?} {second_words:?}"
     );
 }
+
+/// A window that opened before the device had a display is not left off every output: the first
+/// display that comes takes it, as one that opened after does. An app opened at boot, or while a
+/// monitor is away, shows up when the display does.
+#[test]
+fn a_window_that_opened_before_any_display_stands_on_the_first_one_that_comes() {
+    use crate::common::window::window_of;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = Session::headless(options(), &[]).expect("a session with no display");
+    let mut client = Client::connect(session.compositor());
+    client.pump(&mut session, |_, seen| {
+        seen.wm_base.is_some() && seen.shm.is_some()
+    });
+    client.map_plain(&mut session, "early", (300, 200));
+    let (_, waiting) = window_of(session.compositor(), "early").expect("the window is open");
+    assert!(
+        waiting.0 < 0,
+        "no display has it yet: it waits off every output: {waiting:?}"
+    );
+
+    // The first display comes.
+    session
+        .compositor()
+        .add_output(&OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT))
+        .unwrap();
+    until(&mut session, |session| {
+        window_of(session.compositor(), "early").is_some_and(|(_, rect)| {
+            rect.0 >= 0
+                && rect.1 >= 0
+                && rect.2 > 0
+                && rect.3 > 0
+                && rect.0 + rect.2 <= WIDTH
+                && rect.1 + rect.3 <= HEIGHT
+        })
+    });
+    let (_, placed) = window_of(session.compositor(), "early").expect("the window is open");
+    assert!(
+        placed.0 >= 0 && placed.1 >= 0 && placed.2 > 0 && placed.3 > 0,
+        "the display that came has the window, at a whole place: {placed:?}"
+    );
+}
