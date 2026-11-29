@@ -236,7 +236,6 @@ action rename(c: Contact, name: Text) (icon: .pencil, label: "Rename", did: "ren
 /// Adds a contact to favorites, or takes them off.
 action favorite(c: Contact, on: Bool = not c.favorite) (
     label: if on { "Add to favorites" } else { "Remove from favorites" },
-    icon: .star,
     on: c.favorite,
 ) {
     c.favorite = on
@@ -1860,11 +1859,12 @@ view book_window(book: Book) {
 /// The letters the cards stand under, each a press that brings the first card under it up: the
 /// list moves at its own motion, and the ask is taken back once it has. One letter is no rail —
 /// a short book reads whole.
-view letter_rail(found: List<Contact>, revealing: State<Text>) {
+template view letter_rail(found: List<Contact>, revealing: State<Text>) {
     let at = first_by_letter(found)
     let letters = at.keys().sort_by(letter -> letter)
     if letters.len() > 1 {
-        stack(gap: .none, align: .center) {
+        // The rail hugs its letters beside the list: no weight in the row leaves the list the rest.
+        stack(gap: .none, align: .center, fill: 0.0) {
             for letter in letters {
                 ui.Button(letter, role: .plain, size: .small) {
                     on press: set(revealing, at.get(letter) ?? "")
