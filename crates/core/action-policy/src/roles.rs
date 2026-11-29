@@ -574,6 +574,14 @@ pub fn own_records(workspace: &str, person: &str) -> Vec<(TreePath, KindSet)> {
     own
 }
 
+/// The id of `app`'s long-lived connection in a workspace, the one the system takes turns on and
+/// runs the app's program for: what its turn's lease is claimed under, and what a delegation of
+/// it names ([`crate::Change::SetDelegation`]).
+#[must_use]
+pub fn connection_id(app: &str) -> String {
+    format!("connection/{app}")
+}
+
 /// The id of the grant that lets `app` keep its own records ([`app_records_grant`]).
 #[must_use]
 pub fn app_records_grant_id(app: &str) -> GrantId {

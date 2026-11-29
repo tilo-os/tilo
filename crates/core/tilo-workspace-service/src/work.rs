@@ -253,7 +253,7 @@ pub enum Turn {
 /// The lease `app`'s connection turn in a workspace is claimed under ([`Turn::Connection`]).
 #[must_use]
 pub fn connection_lease(app: &str) -> String {
-    format!("connection/{app}")
+    tilo_action_policy::roles::connection_id(app)
 }
 
 /// The device that holds `app`'s connection in `workspace` now, as this device reads the

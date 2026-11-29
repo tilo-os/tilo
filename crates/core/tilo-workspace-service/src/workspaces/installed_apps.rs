@@ -369,6 +369,7 @@ impl Workspaces {
             .as_ref()
             .is_some_and(|release| release.pending.is_none());
         let dev = release.as_ref().is_some_and(|release| release.dev);
+        let uninstalls = release.is_none();
         let key = self.inner.host.key.clone();
         let done = self
             .administer(
@@ -378,6 +379,8 @@ impl Workspaces {
                 |peer| {
                     if installs_a_version && !dev {
                         peer.grant_app_records(device, &app, &key, system_time(now))
+                    } else if uninstalls {
+                        peer.uninstall_app_records(device, &app, &key, system_time(now))
                     } else {
                         peer.revoke_app_records(device, &app, &key, system_time(now))
                     }

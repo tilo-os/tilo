@@ -220,14 +220,17 @@ impl WorkspaceMembershipCommand {
                     allowed,
                 }
             }
-            DELEGATE => Self::Member {
-                change: Change::SetDelegation {
-                    holder: args.text("person")?.trim().to_ascii_lowercase(),
-                    app: args.text("app")?.to_owned(),
-                    connection: args.text("connection")?.to_owned(),
-                    live: args.flag_or("live", true)?,
-                },
-            },
+            DELEGATE => {
+                let app = args.text("app")?.to_owned();
+                Self::Member {
+                    change: Change::SetDelegation {
+                        holder: args.text("person")?.trim().to_ascii_lowercase(),
+                        connection: tilo_action_policy::roles::connection_id(&app),
+                        app,
+                        live: args.flag_or("live", true)?,
+                    },
+                }
+            }
             SET_DEVICE_WORK => Self::Member {
                 change: Change::SetDeviceWork {
                     person: args.text("person")?.to_ascii_lowercase(),

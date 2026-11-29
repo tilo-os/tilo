@@ -1,7 +1,9 @@
 //! A person's connection run for them by an app's program: the holder records it as they connect
 //! it, every host lists it from the workspace's own copy, and it ends when they take it back, the
-//! workspace revokes it, or they leave. Nobody records one for anyone else.
+//! workspace revokes it, or they leave. Nobody records one for anyone else, and one person holds
+//! an app's connection at a time.
 
+use tilo_action_policy::roles::connection_id;
 use tilo_peer_state::signed_actions::DELEGATE;
 use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
 use tilo_user_identity::DeviceCert;
@@ -9,22 +11,22 @@ use tilo_user_identity::DeviceCert;
 use super::tests::{hosting_device, test_host};
 use super::*;
 
-const APP: &str = "so.tilo.discord";
+const DISCORD: &str = "so.tilo.discord";
+const MAIL: &str = "so.tilo.mail";
 
-/// `by`'s device signs the delegation of `holder`'s connection `connection` to [`APP`] (`live`), as
-/// the governance action asks for it.
+/// `by`'s device signs the delegation of `holder`'s hold on `app`'s connection (`live`), as the
+/// governance action asks for it.
 async fn delegate(
     workspaces: &Workspaces,
     workspace: &str,
     by: &DeviceCert,
     holder: &DeviceCert,
-    connection: &str,
+    app: &str,
     live: bool,
 ) -> Result<GovernanceCompletion, CollaborationError> {
     let arguments = serde_json::json!({
         "person": hex::encode(holder.user_public_key),
-        "app": APP,
-        "connection": connection,
+        "app": app,
         "live": live,
     });
     let command = WorkspaceMembershipCommand::of_action(
@@ -36,22 +38,32 @@ async fn delegate(
     super::fixtures::made_as(workspaces, workspace, by, command).await
 }
 
-/// The connections the workspace lists as kept for their holders, by holder and connection.
+/// The connections the workspace lists as kept for their holders, by holder and app, sorted.
 async fn listed(workspaces: &Workspaces, workspace: &str) -> Vec<(String, String)> {
-    workspaces
+    let mut listed: Vec<_> = workspaces
         .policy_of(workspace)
         .await
         .expect("the workspace has a policy")
         .delegations()
         .map(|delegation| {
-            assert_eq!(delegation.app, APP);
-            (delegation.holder.clone(), delegation.connection.clone())
+            assert_eq!(
+                delegation.connection,
+                connection_id(&delegation.app),
+                "a delegation names its app's own connection"
+            );
+            (delegation.holder.clone(), delegation.app.clone())
         })
-        .collect()
+        .collect();
+    listed.sort();
+    listed
 }
 
 fn person(cert: &DeviceCert) -> String {
     hex::encode(cert.user_public_key)
+}
+
+fn held(cert: &DeviceCert, app: &str) -> (String, String) {
+    (person(cert), app.to_owned())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -65,74 +77,75 @@ async fn a_connection_is_delegated_by_its_holder_alone_and_ends_when_taken_back(
     assert_ne!(person(&member), person(&owner));
 
     // Connecting the account records the delegation, signed by the holder's own device.
-    delegate(workspaces, &workspace, &member, &member, "guild-1", true)
+    delegate(workspaces, &workspace, &member, &member, DISCORD, true)
         .await
         .expect("the holder hands their connection to the app");
     let policy = workspaces.policy_of(&workspace).await.unwrap();
     assert!(
         policy
-            .delegation(&person(&member), APP, "guild-1")
+            .delegation(&person(&member), DISCORD, &connection_id(DISCORD))
             .is_some(),
         "the workspace keeps the holder's delegation"
     );
 
     // Every connection the workspace's people handed over is listed, whoever holds it.
-    delegate(workspaces, &workspace, &owner, &owner, "guild-2", true)
+    delegate(workspaces, &workspace, &owner, &owner, MAIL, true)
         .await
         .unwrap();
+    let mut both = vec![held(&member, DISCORD), held(&owner, MAIL)];
+    both.sort();
     assert_eq!(
         listed(workspaces, &workspace).await,
-        {
-            let mut both = vec![
-                (person(&member), "guild-1".to_owned()),
-                (person(&owner), "guild-2".to_owned()),
-            ];
-            both.sort();
-            both
-        },
-        "both delegations are listed"
+        both,
+        "both are listed"
     );
 
     // Nobody records a delegation of another's connection: not the workspace's owner, not a
     // member naming the owner.
     for (by, holder) in [(&owner, &member), (&member, &owner)] {
-        let refused = delegate(workspaces, &workspace, by, holder, "guild-3", true).await;
+        let refused = delegate(workspaces, &workspace, by, holder, "so.tilo.chat", true).await;
         assert!(
             refused.is_err(),
             "only the holder delegates their connection: {refused:?}"
         );
     }
+    // One person holds an app's connection: the owner does not take the member's over.
+    let refused = delegate(workspaces, &workspace, &owner, &owner, DISCORD, true).await;
+    assert!(refused.is_err(), "the connection is held: {refused:?}");
     assert_eq!(
-        listed(workspaces, &workspace).await.len(),
-        2,
-        "nothing was added"
+        listed(workspaces, &workspace).await,
+        both,
+        "nothing changed"
     );
 
     // The holder takes theirs back: it is gone, and the other stays.
-    delegate(workspaces, &workspace, &member, &member, "guild-1", false)
+    delegate(workspaces, &workspace, &member, &member, DISCORD, false)
         .await
         .expect("the holder takes their delegation back");
     assert_eq!(
         listed(workspaces, &workspace).await,
-        vec![(person(&owner), "guild-2".to_owned())],
+        vec![held(&owner, MAIL)],
         "the delegation the holder took back is gone"
     );
 
     // A member who may not revoke in the workspace does not end another's delegation.
-    let refused = delegate(workspaces, &workspace, &member, &owner, "guild-2", false).await;
+    let refused = delegate(workspaces, &workspace, &member, &owner, MAIL, false).await;
     assert!(refused.is_err(), "{refused:?}");
-    assert_eq!(listed(workspaces, &workspace).await.len(), 1);
+    assert_eq!(
+        listed(workspaces, &workspace).await,
+        vec![held(&owner, MAIL)]
+    );
 
     // The workspace's revoke ends one: the owner takes the member's delegation back.
-    delegate(workspaces, &workspace, &member, &member, "guild-1", true)
+    delegate(workspaces, &workspace, &member, &member, DISCORD, true)
         .await
         .unwrap();
-    delegate(workspaces, &workspace, &owner, &member, "guild-1", false)
+    delegate(workspaces, &workspace, &owner, &member, DISCORD, false)
         .await
         .expect("whoever may revoke in the workspace ends a delegation");
     assert_eq!(
         listed(workspaces, &workspace).await,
-        vec![(person(&owner), "guild-2".to_owned())],
+        vec![held(&owner, MAIL)],
         "the revoked delegation is gone"
     );
     host.shutdown().await;
@@ -146,10 +159,13 @@ async fn a_delegation_is_gone_with_its_holder_s_place_in_the_workspace() {
     let workspaces = host.workspaces();
     let workspace = workspaces.create("Shared").await.unwrap().workspace;
     let (_, member) = super::fixtures::admit_device(workspaces, &workspace, &owner, 7).await;
-    delegate(workspaces, &workspace, &member, &member, "guild-1", true)
+    delegate(workspaces, &workspace, &member, &member, DISCORD, true)
         .await
         .unwrap();
-    assert_eq!(listed(workspaces, &workspace).await.len(), 1);
+    assert_eq!(
+        listed(workspaces, &workspace).await,
+        vec![held(&member, DISCORD)]
+    );
 
     // Removed from the workspace, the holder holds no connection there, and no program acts for
     // them.

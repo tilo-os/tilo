@@ -1269,13 +1269,36 @@ async fn a_developer_chooses_the_version_of_an_app_the_whole_workspace_runs() {
         "{refused:?}"
     );
 
-    let uninstalled = ask(&owner, super::UNINSTALL_APP, notes).await.unwrap();
+    // The owner hands Notes' connection to its program; uninstalling the app ends that in the
+    // same change, though the member who uninstalls it may not revoke anyone's delegation.
+    let holder = hex::encode(owner.user_public_key);
+    ask(
+        &owner,
+        governance::DELEGATE,
+        json!({ "person": holder, "app": "so.tilo.notes" }),
+    )
+    .await
+    .unwrap();
+    let delegated = async || {
+        workspaces
+            .policy_of(&workspace)
+            .await
+            .unwrap()
+            .delegations()
+            .any(|delegation| delegation.app == "so.tilo.notes")
+    };
+    assert!(delegated().await, "the owner holds Notes' connection");
+    let uninstalled = ask(&ada, super::UNINSTALL_APP, notes).await.unwrap();
     assert!(
         !versions()
             .await
             .iter()
             .any(|row| row.release.app == "so.tilo.notes"),
         "the uninstalled app runs no version"
+    );
+    assert!(
+        !delegated().await,
+        "the uninstalled app's connection is no one's to run"
     );
     // Undo takes the uninstall back: the version the workspace ran runs again.
     let undo = json!({ "invocation": uninstalled["invocation"] });

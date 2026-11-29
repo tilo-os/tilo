@@ -788,11 +788,10 @@ fn delegation_params() -> Vec<ActionParam> {
             ParamType::Text,
             "Who holds the connection, by person id: you, unless you are taking another's back.",
         ),
-        ActionParam::required("app", ParamType::Text, "The app whose program keeps it."),
         ActionParam::required(
-            "connection",
+            "app",
             ParamType::Text,
-            "The connection, as the app names it.",
+            "The app whose program keeps its connection in the workspace for them.",
         ),
         ActionParam::optional(
             "live",

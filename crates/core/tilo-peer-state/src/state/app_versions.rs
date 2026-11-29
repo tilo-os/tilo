@@ -248,6 +248,43 @@ impl StatePeer {
         self.write_app_grant(Change::Revoke(roles::app_records_grant_id(app)), key, now)
     }
 
+    /// The change of the workspace's authority uninstalling `app` makes, as `caller`, a member the workspace lets
+    /// install apps: its records grant revoked where the workspace's operations keep one
+    /// ([`Self::revoke_app_records`]), and its connection's delegation ended, in the same change,
+    /// so no moment is left where its program still acts for the person who held it. Whether it
+    /// changed anything.
+    ///
+    /// # Errors
+    /// The caller may not install apps, or the workspace refused the change.
+    pub fn uninstall_app_records(
+        &mut self,
+        caller: &DeviceCert,
+        app: &str,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        self.check_app_governance(caller, now)?;
+        let mut changes: Vec<Change> = self
+            .governance()
+            .member_policy()?
+            .delegations()
+            .filter(|delegation| delegation.app == app)
+            .map(|delegation| Change::SetDelegation {
+                holder: delegation.holder.clone(),
+                app: delegation.app.clone(),
+                connection: delegation.connection.clone(),
+                live: false,
+            })
+            .collect();
+        if self.stored_app_grant(app) {
+            changes.insert(0, Change::Revoke(roles::app_records_grant_id(app)));
+        }
+        if changes.is_empty() {
+            return Ok(false);
+        }
+        self.write_app_changes(changes, key, now)
+    }
+
     /// Whether the workspace's operations keep the grant of `app`'s own records: as they keep it,
     /// never as admission reads it.
     fn stored_app_grant(&self, app: &str) -> bool {
@@ -267,6 +304,17 @@ impl StatePeer {
         key: &dyn DeviceSigner,
         now: SystemTime,
     ) -> Result<bool, String> {
+        self.write_app_changes(vec![change], key, now)
+    }
+
+    /// Record `changes` an install or uninstall makes as this device's operation: one change of
+    /// the workspace's governance.
+    fn write_app_changes(
+        &mut self,
+        changes: Vec<Change>,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
         let mut doc = self
             .core
             .workspace_doc
@@ -278,9 +326,7 @@ impl StatePeer {
             &before,
             key,
             now,
-            Some(crate::members::MembershipOpCommand::Project {
-                changes: vec![change],
-            }),
+            Some(crate::members::MembershipOpCommand::Project { changes }),
         )
     }
 

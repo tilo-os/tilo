@@ -213,9 +213,10 @@ pub enum Change {
         runs: bool,
     },
     /// Let `app`'s program keep `holder`'s connection `connection` for them (`live`), acting as
-    /// them through the app, or stop it. The holder alone records one, of their own connection;
-    /// they, or whoever may revoke in the workspace, take it back
-    /// ([`WorkspacePolicy::delegation`]).
+    /// them through the app, or stop it. The connection is the app's system connection in the
+    /// workspace ([`roles::connection_id`]), which one person holds at a time. The holder alone
+    /// records one, of their own connection; they, whoever may revoke in the workspace, or whoever
+    /// uninstalls the app take it back ([`WorkspacePolicy::delegation`]).
     SetDelegation {
         holder: String,
         app: String,
@@ -1299,7 +1300,10 @@ impl WorkspacePolicy {
                 (false, true) => Err(Refusal::NotPermitted(format!(
                     "only {holder} hands their connection to an app"
                 ))),
-                (false, false) => self.admit_action(actor, governance::REVOKE, cx, approved),
+                // Uninstalling an app ends its connection with it, in the same change.
+                (false, false) => self
+                    .admit_action(actor, governance::REVOKE, cx, approved)
+                    .or_else(|_| self.admit_action(actor, governance::INSTALL_APP, cx, approved)),
             };
         }
         // A person may always write what their own agent may do, and what it
@@ -1768,8 +1772,11 @@ impl WorkspacePolicy {
             } => self.check_scoped_role(actor, grantee, scope, *role, cx),
             Change::SetDeviceWork { device, .. } => Self::check_device_key(device),
             Change::SetDelegation {
-                app, connection, ..
-            } => Self::check_delegation(app, connection),
+                holder,
+                app,
+                connection,
+                live,
+            } => self.check_delegation(holder, app, connection, *live),
         }
     }
 
@@ -1979,12 +1986,29 @@ impl WorkspacePolicy {
         }
     }
 
-    /// A delegation names the app whose program keeps the connection, and the connection.
-    fn check_delegation(app: &str, connection: &str) -> Result<(), Refusal> {
-        if app.trim().is_empty() || connection.trim().is_empty() {
+    /// A delegation names an app and that app's system connection ([`roles::connection_id`]),
+    /// which one person holds at a time.
+    fn check_delegation(
+        &self,
+        holder: &str,
+        app: &str,
+        connection: &str,
+        live: bool,
+    ) -> Result<(), Refusal> {
+        if app.trim().is_empty() || connection != roles::connection_id(app) {
             return Err(Refusal::NotPermitted(
-                "a delegation names its app and its connection".to_owned(),
+                "a delegation names an app and that app's connection".to_owned(),
             ));
+        }
+        if live
+            && let Some(held) = self.delegations.iter().find(|held| {
+                held.app == app && held.connection == connection && held.holder != holder
+            })
+        {
+            return Err(Refusal::NotPermitted(format!(
+                "{} holds this connection already",
+                held.holder
+            )));
         }
         Ok(())
     }
