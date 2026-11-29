@@ -327,6 +327,8 @@ mod surface_input_frames;
 mod surface_lifted;
 #[path = "targets_of_the_drawn_page.rs"]
 mod targets_of_the_drawn_page;
+#[path = "tasks_done.rs"]
+mod tasks_done;
 #[path = "test_control.rs"]
 mod test_control;
 #[path = "theme_package.rs"]

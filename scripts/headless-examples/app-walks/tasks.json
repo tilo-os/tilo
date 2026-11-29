@@ -100,7 +100,7 @@
         },
         {
           "holds": [
-            "\"status\": \"done\""
+            "\"status\": {\"variant\": \"done\"}"
           ]
         },
         {

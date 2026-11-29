@@ -838,15 +838,16 @@ impl Host {
         Ok(Json::Object(out))
     }
 
-    /// A resource as a page of a collection lists it: its type, id, published id and label, and
-    /// who made it.
+    /// A resource as a page of a collection lists it: its type, id, published id and label, who
+    /// made it, and what it holds as a read of it shows that: a page is the app's own answer
+    /// about its items, never their names alone.
     fn row(&self, at: &ResourceRef, app: &str, reads: &dyn Fn(&ResourceRef) -> bool) -> Json {
         let mut row = self.runtime().project_with(
             &tilolang_runtime::Value::resource(at),
             tilolang_runtime::project::ProjectOptions {
                 max_items: READ_ITEMS,
                 max_text_chars: READ_TEXT_CHARS,
-                depth: 0,
+                depth: 1,
             },
         );
         withheld(&mut row, self, reads);
