@@ -21,8 +21,12 @@
 //! it. Nothing here remembers a setting of its own: what a server is is what
 //! its entry says.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use futures::future::BoxFuture;
+use tilo_workspace_service::workspaces::servers::attach::retry_after;
 use tilo_workspace_service::workspaces::{ResourceWrite, Workspaces};
 
 use super::policy;
@@ -235,41 +239,150 @@ pub fn follow(
 ) -> Following {
     let workspaces = workspaces.clone();
     let admin = person_workspace_id(&workspaces.device_cert().user_public_key);
-    let mut writes = workspaces.document_writes();
-    let mut governance = workspaces.governance_changes();
-    // A revocation of this device's key changes no document: it reaches the
-    // list every admission reads, which announces the change itself.
     let mut authority = tilo_workspace_service::authority_epoch::subscribe();
     authority.mark_unchanged();
+    let hears = Changes {
+        writes: workspaces.document_writes(),
+        governance: workspaces.governance_changes(),
+        authority,
+        admin,
+    };
     Following(Some(tokio::spawn(async move {
-        apply_now(&workspaces, &requests, endpoint.as_ref(), &state_root).await;
-        loop {
-            let ours = tokio::select! {
-                write = writes.recv() => match write {
-                    // The app keeps one document, so any write to it is this one.
-                    Ok(ResourceWrite { workspace, app, .. }) => {
-                        Ok(workspace == admin && app == SERVERS.0)
-                    }
-                    Err(error) => Err(error),
-                },
-                change = governance.recv() => change.map(|workspace| workspace == admin),
-                // What this device refuses may have narrowed: apply the
-                // document as it stands, which asks again whether its own key
-                // is revoked.
-                _ = authority.changed() => Ok(true),
-            };
-            match ours {
-                Ok(true) => apply_now(&workspaces, &requests, endpoint.as_ref(), &state_root).await,
-                Ok(false) => {}
-                // A device that fell behind applies the document as it
-                // stands, which is what every change asked for anyway.
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    apply_now(&workspaces, &requests, endpoint.as_ref(), &state_root).await;
+        following(
+            move || {
+                let (workspaces, requests, endpoint, state_root) = (
+                    workspaces.clone(),
+                    requests.clone(),
+                    endpoint.clone(),
+                    state_root.clone(),
+                );
+                async move {
+                    apply_now(&workspaces, &requests, endpoint.as_ref(), &state_root).await
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            },
+            hears,
+        )
+        .await;
+    })))
+}
+
+/// A change that wakes the pass applying the servers' document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heard {
+    /// The document, a workspace's governance, or what this device refuses changed: apply it as
+    /// it stands.
+    Changed,
+    /// A change to something the document says nothing of.
+    Unchanged,
+    /// What this follows ended.
+    Closed,
+}
+
+/// What wakes the following of the servers' document.
+trait Hears {
+    /// The next change, once one comes.
+    fn heard(&mut self) -> BoxFuture<'_, Heard>;
+
+    /// Forget what a failed pass heard: what it changed itself, and what changed meanwhile,
+    /// which the pass made now reads.
+    fn reset(&mut self);
+}
+
+/// The changes a server following the document hears.
+struct Changes {
+    writes: tokio::sync::broadcast::Receiver<ResourceWrite>,
+    governance: tokio::sync::broadcast::Receiver<String>,
+    /// A revocation of this device's key changes no document: it reaches the list every
+    /// admission reads, which announces the change itself.
+    authority: tokio::sync::watch::Receiver<u64>,
+    admin: String,
+}
+
+impl Changes {
+    async fn heard(&mut self) -> Heard {
+        let admin = self.admin.as_str();
+        let ours = tokio::select! {
+            write = self.writes.recv() => match write {
+                // The app keeps one document, so any write to it is this one.
+                Ok(ResourceWrite { workspace, app, .. }) => {
+                    Some(workspace == admin && app == SERVERS.0)
+                }
+                // A device that fell behind applies the document as it stands, which is what
+                // every change asked for anyway.
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => Some(true),
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => None,
+            },
+            change = self.governance.recv() => match change {
+                Ok(workspace) => Some(workspace == admin),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => Some(true),
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => None,
+            },
+            // What this device refuses may have narrowed: apply the document as it stands,
+            // which asks again whether its own key is revoked.
+            _ = self.authority.changed() => Some(true),
+        };
+        match ours {
+            Some(true) => Heard::Changed,
+            Some(false) => Heard::Unchanged,
+            None => Heard::Closed,
+        }
+    }
+}
+
+impl Hears for Changes {
+    fn heard(&mut self) -> BoxFuture<'_, Heard> {
+        Box::pin(Changes::heard(self))
+    }
+
+    fn reset(&mut self) {
+        self.writes = self.writes.resubscribe();
+        self.governance = self.governance.resubscribe();
+    }
+}
+
+/// Follow the servers' document, `document` applying it, for as long as `hears` hears: a pass
+/// now, then one after each change it hears. A pass that failed is made again after a wait that
+/// grows with each failure and is spread ([`retry_after`]), and is not made again on each change
+/// heard meanwhile: a peer that is away would otherwise be dialled as fast as the document
+/// changes, and what a failed pass changed itself would start the next at once. A pass that
+/// applied resets the wait.
+///
+/// Nothing here says a server is reachable again: a member copy watches the device serving it
+/// ([`tilo_workspace_service::workspaces::Workspaces::member_up`]), but a server is reached
+/// through the servers' document, which carries no link of its own. The wait grows and is
+/// spread until the pass applies.
+async fn following<A, F, H>(mut document: A, mut hears: H)
+where
+    A: FnMut() -> F,
+    F: Future<Output = Result<(), String>>,
+    H: Hears,
+{
+    let mut failed = Duration::ZERO;
+    loop {
+        match document().await {
+            Ok(()) => failed = Duration::ZERO,
+            Err(error) => {
+                failed = retry_after(failed, false);
+                tracing::warn!(
+                    %error,
+                    retry_in_s = failed.as_secs().max(1),
+                    "the servers' document was not applied"
+                );
             }
         }
-    })))
+        if !failed.is_zero() {
+            tokio::time::sleep(failed).await;
+            hears.reset();
+            continue;
+        }
+        loop {
+            match hears.heard().await {
+                Heard::Changed => break,
+                Heard::Unchanged => {}
+                Heard::Closed => return,
+            }
+        }
+    }
 }
 
 /// The task following the Servers workspace's document, which reaches the device over the
@@ -303,14 +416,15 @@ impl Drop for Following {
 
 /// [`reconcile_into`], with what it did in the log rather than in an answer,
 /// and a changed machine configuration confirmed once the device is reached
-/// again.
+/// again. Answers why the document was not applied, for the wait before the
+/// next pass.
 async fn apply_now(
     workspaces: &Workspaces,
     requests: &Requests,
     endpoint: Option<&iroh::Endpoint>,
     state_root: &Path,
-) {
-    match reconcile_into(workspaces, requests).await {
+) -> Result<(), String> {
+    let applied = match reconcile_into(workspaces, requests).await {
         Ok(applied) if applied != Applied::default() => {
             // Finding its own entry changes nothing: every apply finds it, and the document is
             // applied at each write to it.
@@ -340,13 +454,13 @@ async fn apply_now(
                     revision,
                 ));
             }
+            Ok(())
         }
-        Ok(_) => {}
-        Err(error) => {
-            tracing::warn!(%error, "the servers' document was not applied");
-        }
-    }
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    };
     apply_web(workspaces).await;
+    applied
 }
 
 /// Apply this server's own entry's web UI setting: a server whose person turned it off
@@ -363,5 +477,49 @@ async fn apply_web(workspaces: &Workspaces) {
     let serving = entry.web != tilo_workspace_service::workspaces::servers::WEB_SERVED[1];
     if let Err(error) = workspaces.serve_web(serving) {
         tracing::debug!(%error, "this server's web UI did not follow its entry");
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::{Heard, Hears, following};
+    use futures::future::BoxFuture;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    /// A wake source that always has a change ready, as a document changing under a pass that
+    /// keeps failing would.
+    struct Flood;
+
+    impl Hears for Flood {
+        fn heard(&mut self) -> BoxFuture<'_, Heard> {
+            Box::pin(std::future::ready(Heard::Changed))
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// A peer that refuses every pass is dialled a bounded number of times: the pass is made
+    /// again after a wait that grows with each failure, never on each change it hears. Without
+    /// the wait it would be dialled as fast as the changes come — hundreds of times in seconds.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_peer_is_dialled_a_bounded_number_of_times() {
+        let dials = Arc::new(AtomicUsize::new(0));
+        let counting = Arc::clone(&dials);
+        let following = tokio::spawn(following(
+            move || {
+                counting.fetch_add(1, Ordering::Relaxed);
+                std::future::ready(Err("a peer that refuses".to_owned()))
+            },
+            Flood,
+        ));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        following.abort();
+        let dialled = dials.load(Ordering::Relaxed);
+        assert!(
+            (2..=4).contains(&dialled),
+            "a refused peer was dialled {dialled} times in five seconds"
+        );
     }
 }

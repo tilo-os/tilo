@@ -174,6 +174,30 @@ fn retry_wait(failed: Duration, arriving: bool) -> Duration {
     }
 }
 
+/// [`retry_wait`] spread by up to a quarter either way, so the devices of a workspace whose
+/// server is away do not all dial again in the same moment; never above [`LAST_RETRY`].
+///
+/// A pass that failed is not made again on the next change it hears: what it changed itself
+/// (a server named, then named no more) would start the next at once, and a peer that is away
+/// would be dialled as fast as the changes come.
+#[must_use]
+pub fn retry_after(failed: Duration, arriving: bool) -> Duration {
+    let wait = retry_wait(failed, arriving);
+    let spread = wait.as_nanos() / 4;
+    if spread == 0 {
+        return wait;
+    }
+    let span = spread.saturating_mul(2).saturating_add(1);
+    let towards = u128::from(tilo_clock::unix_now_ns())
+        .checked_rem(span)
+        .unwrap_or(0);
+    let jittered = wait
+        .as_nanos()
+        .saturating_sub(spread)
+        .saturating_add(towards);
+    Duration::from_nanos(u64::try_from(jittered).unwrap_or(u64::MAX)).min(LAST_RETRY)
+}
+
 impl Workspaces {
     /// Apply the servers' document to the workspaces this device hosts now
     /// and again after each change to it or to a workspace's keeping devices,
@@ -209,11 +233,11 @@ impl Workspaces {
                         }
                     }
                     Err(error) => {
-                        failed = retry_wait(failed, arriving);
+                        failed = retry_after(failed, arriving);
                         if failed.is_zero() {
                             tracing::debug!(%error, "the servers' document is still arriving; the next pass waits for it");
                         } else {
-                            tracing::warn!(%error, retry_in_s = failed.as_secs(), "the servers' document was not applied");
+                            tracing::warn!(%error, retry_in_s = failed.as_secs().max(1), "the servers' document was not applied");
                         }
                     }
                 }
@@ -247,7 +271,7 @@ impl Workspaces {
 
 #[cfg(test)]
 mod retry_tests {
-    use super::{FIRST_RETRY, LAST_RETRY, retry_wait};
+    use super::{FIRST_RETRY, LAST_RETRY, retry_after, retry_wait};
     use std::time::Duration;
 
     /// A pass that could not read a servers document still arriving waits for its last write,
@@ -263,5 +287,30 @@ mod retry_tests {
         assert_eq!(retry_wait(Duration::ZERO, false), FIRST_RETRY);
         assert_eq!(retry_wait(FIRST_RETRY, false), Duration::from_secs(2));
         assert_eq!(retry_wait(LAST_RETRY, false), LAST_RETRY);
+    }
+
+    /// The wait a pass makes is that one spread by up to a quarter either way, so the devices of
+    /// a workspace whose server is away do not dial again together, and never above the longest
+    /// wait.
+    #[test]
+    fn a_failed_pass_waits_a_spread_of_its_growing_time() {
+        for _ in 0..20 {
+            let wait = retry_after(Duration::ZERO, false);
+            assert!(
+                wait >= Duration::from_millis(750) && wait <= Duration::from_millis(1250),
+                "a first wait is one second, spread: {wait:?}"
+            );
+        }
+        let longest = retry_after(LAST_RETRY, false);
+        assert!(
+            longest <= LAST_RETRY && longest >= Duration::from_secs(225),
+            "never longer than the longest wait, and spread no further down than a quarter: \
+             {longest:?}"
+        );
+        assert_eq!(
+            retry_after(Duration::ZERO, true),
+            Duration::ZERO,
+            "a document still arriving waits on no timer"
+        );
     }
 }
