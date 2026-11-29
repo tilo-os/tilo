@@ -37,8 +37,8 @@ pub use names::{
     BOUND_PREFIX, app_meant, bind_choices, bound_key, close_matches, folded, path_name,
 };
 pub use node::{
-    Level, LevelPages, Names, Node, PageMark, distinct_children, level_of, row_offset,
-    shared_names, spanned,
+    Level, LevelPages, Names, Node, PageMark, Titles, distinct_children, level_after, level_of,
+    row_offset, shared_names, spanned,
 };
 pub use pick::{
     TypeNames, action_rank, is_program_form, named_beyond_its_start, not_allowed, only_by_id, pick,

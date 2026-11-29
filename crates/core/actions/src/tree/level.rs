@@ -5,7 +5,7 @@ use super::walk::{
     LEVEL_PAGES, LEVEL_WAIT, Levels, PAGE_ROWS, ROOT_PEEK, Tree, Unresolved, as_the_service,
     cannot_be_read_now, is_chain, restart_pause,
 };
-use super::{Level, LevelPages, Node, PageMark, distinct_children, level_of};
+use super::{Level, LevelPages, Node, PageMark, distinct_children, level_after};
 use crate::ActionDescriptor;
 use crate::remote::{ActionProvider, CatalogueLimits, CatalogueQuery, CatalogueRow};
 
@@ -103,7 +103,9 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
     }
 
     /// The directory under `parent` from the page `mark` names on, until it
-    /// holds more than `children` resources or ends.
+    /// holds more than `children` resources or ends. `before` counts the resources of each
+    /// title the directory holds ahead of that page, as the cursor naming it counted them, so
+    /// the level names each resource as a read from its start does.
     ///
     /// A directory that moved on since `mark` was read is read on from the same row at the
     /// revision it stands at now, as often as it moves on meanwhile ([`RESUMES`]): writes
@@ -117,6 +119,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         provider: &str,
         parent: &str,
         mark: PageMark,
+        before: super::Titles,
         children: usize,
     ) -> Result<Option<Level>, Unresolved> {
         let mut level = Level {
@@ -125,6 +128,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
                 rest: Some(mark),
                 ..LevelPages::default()
             }),
+            before: std::sync::Arc::new(before),
             ..Level::default()
         };
         let mut resumed = 0_u32;
@@ -241,6 +245,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         from: Level,
         reach: usize,
     ) -> Result<Result<Level, Unread>, Unresolved> {
+        let before = std::sync::Arc::clone(&from.before);
         let LevelPages {
             mut rows,
             first,
@@ -329,7 +334,8 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             revision = Some(asked.revision);
             cursor = asked.next_cursor;
         }
-        let mut read = level_of(&rows, parent);
+        let mut read = level_after(&rows, parent, &before);
+        read.before = before;
         read.revision = read_at;
         read.pages = std::sync::Arc::new(LevelPages {
             rows,

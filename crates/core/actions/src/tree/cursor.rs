@@ -1,7 +1,7 @@
 //! Where a listing goes on from: the cursor handed out with one page of a
 //! level, which reads the next from the directory page it starts in.
 
-use super::PageMark;
+use super::{PageMark, Titles};
 
 /// How a resume mark with no source cursor is written: the page a level started in when it
 /// was read from the directory's start, which is asked for with no cursor.
@@ -11,8 +11,9 @@ const NO_CURSOR: &str = "~";
 /// for a resource's listing, the directory page the next one starts in and
 /// how many resources that page holds before it, so the next page reads
 /// from there instead of every page before it. Written
-/// `<offset>` or `<offset>.<skip>.<revision hex>.<cursor hex>[.<after hex>]`,
-/// the cursor hex being `~` when the page is the directory's start.
+/// `<offset>` or `<offset>.<skip>.<revision hex>.<cursor hex>[.<after hex>[.<titles hex>]]`,
+/// the cursor hex being `~` when the page is the directory's start, the after hex `~` when
+/// titles follow and no resource does, and the titles `<title hex>-<count>` joined by `_`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct LsCursor {
     /// Entries the listing is past.
@@ -24,6 +25,10 @@ pub struct LsCursor {
     /// read on from the same row once the directory moved on, a page that finds it again
     /// starts after it, so what writes put before it never lists a resource twice.
     pub after: Option<String>,
+    /// How many resources of each title the directory holds ahead of the page the next entry
+    /// starts in: the page read from there places each resource among those of its title as a
+    /// read from the directory's start does, so a name it lists resolves to the same resource.
+    pub titles: Titles,
 }
 
 impl LsCursor {
@@ -37,6 +42,7 @@ impl LsCursor {
                 offset,
                 resume: None,
                 after: None,
+                titles: Titles::new(),
             });
         };
         let skip = skip.parse().ok()?;
@@ -52,8 +58,21 @@ impl LsCursor {
             }
         };
         let after = match parts.next() {
+            Some(NO_CURSOR) | None => None,
             Some(after) => Some(String::from_utf8(hex::decode(after).ok()?).ok()?),
-            None => None,
+        };
+        let titles = match parts.next() {
+            Some(titles) => titles
+                .split('_')
+                .map(|counted| {
+                    let (title, count) = counted.split_once('-')?;
+                    Some((
+                        String::from_utf8(hex::decode(title).ok()?).ok()?,
+                        count.parse().ok()?,
+                    ))
+                })
+                .collect::<Option<Titles>>()?,
+            None => Titles::new(),
         };
         if parts.next().is_some() {
             return None;
@@ -69,6 +88,7 @@ impl LsCursor {
                 skip,
             )),
             after,
+            titles,
         })
     }
 
@@ -88,9 +108,21 @@ impl LsCursor {
                     self.offset,
                     hex::encode(mark.revision.as_bytes()),
                 );
-                if let Some(after) = &self.after {
+                if self.after.is_some() || !self.titles.is_empty() {
                     written.push('.');
-                    written.push_str(&hex::encode(after.as_bytes()));
+                    written.push_str(&self.after.as_ref().map_or_else(
+                        || NO_CURSOR.to_owned(),
+                        |after| hex::encode(after.as_bytes()),
+                    ));
+                }
+                if !self.titles.is_empty() {
+                    let counted: Vec<String> = self
+                        .titles
+                        .iter()
+                        .map(|(title, count)| format!("{}-{count}", hex::encode(title.as_bytes())))
+                        .collect();
+                    written.push('.');
+                    written.push_str(&counted.join("_"));
                 }
                 written
             }
@@ -117,6 +149,7 @@ mod tests {
                 7,
             )),
             after: Some("message 6".to_owned()),
+            titles: [("tasks".to_owned(), 1)].into_iter().collect(),
         };
         assert_eq!(LsCursor::parse(&cursor.write()), Some(cursor));
     }

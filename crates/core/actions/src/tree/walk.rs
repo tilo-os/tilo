@@ -1254,6 +1254,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
                 children: vec![only],
                 revision: root.revision,
                 pages: Arc::default(),
+                before: Arc::default(),
             }));
         }
         // A name the app's own level carries is asked of the app by name
@@ -1268,6 +1269,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
                 children: vec![only.clone()],
                 revision: among.revision,
                 pages: Arc::default(),
+                before: Arc::default(),
             }));
         }
         let root = self.level(provider, "", levels).await?;
@@ -1293,6 +1295,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
                     children: vec![(**only).clone()],
                     revision,
                     pages: Arc::default(),
+                    before: Arc::default(),
                 }));
             }
         }
@@ -1320,6 +1323,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             children: pool,
             revision,
             pages: Arc::default(),
+            before: Arc::default(),
         }))
     }
 
@@ -2339,5 +2343,217 @@ mod tests {
             matches!(reference, AppRef::Running { ref provider, .. } if provider == "2"),
             "a path naming it resolves where it runs"
         );
+    }
+
+    /// A notebook of twenty notes, two of them titled `Todo` (the second and the fourteenth),
+    /// each holding one part, served four rows a page under cursors of the provider's own: a
+    /// listing of more than a page reads on from where the page before stopped.
+    #[derive(Clone, Default)]
+    struct Notebook;
+
+    /// The notes [`Notebook`] holds: `(id, title)`.
+    fn notes() -> Vec<(String, String)> {
+        (0..20)
+            .map(|at| {
+                let title = if at == 1 || at == 13 {
+                    "Todo".to_owned()
+                } else {
+                    format!("Note {at}")
+                };
+                (format!("note-{at}"), title)
+            })
+            .collect()
+    }
+
+    fn resource_row(
+        parent: &str,
+        id: &str,
+        kind: &str,
+        label: &str,
+    ) -> crate::remote::CatalogueRow {
+        crate::remote::CatalogueRow {
+            provider: "1".into(),
+            app_id: "so.tilo.notes".into(),
+            parent_resource: parent.to_owned(),
+            resource: crate::remote::CatalogueResource {
+                id: id.to_owned(),
+                kind: kind.to_owned(),
+                label: label.to_owned(),
+                presentation: None,
+            },
+            has_children: true,
+            ..crate::remote::CatalogueRow::default()
+        }
+    }
+
+    impl ActionProvider for Notebook {
+        fn query(
+            &self,
+            _caller: &Caller,
+            query: CatalogueQuery,
+        ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            if query.provider.is_none() {
+                return Pending::ready(Ok(CataloguePage {
+                    revision: "1".into(),
+                    providers: vec![CatalogueProvider {
+                        provider: "1".into(),
+                        app_id: "so.tilo.notes".into(),
+                        workspace: "acme".into(),
+                        document_id: String::new(),
+                        browsable: true,
+                    }],
+                    ..CataloguePage::default()
+                }));
+            }
+            let parent = query.parent_resource.clone().unwrap_or_default();
+            let mut rows: Vec<crate::remote::CatalogueRow> = match parent.as_str() {
+                "" => vec![resource_row("", "notebook", "notes.Notebook", "Notebook")],
+                "notebook" => notes()
+                    .iter()
+                    .map(|(id, title)| resource_row("notebook", id, "notes.Note", title))
+                    .collect(),
+                note => vec![resource_row(
+                    note,
+                    &format!("{note}/part"),
+                    "notes.Part",
+                    "Part",
+                )],
+            };
+            if let Some(name) = &query.resource_name {
+                rows.retain(|row| row.resource.label.eq_ignore_ascii_case(name));
+            } else if !query.needle.is_empty() {
+                rows.clear();
+            }
+            let from: usize = String::from_utf8_lossy(&query.cursor)
+                .strip_prefix('p')
+                .and_then(|from| from.parse().ok())
+                .unwrap_or(0);
+            let end = from.saturating_add(4).min(rows.len());
+            let more = end < rows.len();
+            Pending::ready(Ok(CataloguePage {
+                revision: "r1".into(),
+                rows: rows.get(from..end).unwrap_or_default().to_vec(),
+                exhausted: !more,
+                next_cursor: if more {
+                    format!("p{end}").into_bytes()
+                } else {
+                    Vec::new()
+                },
+                ..CataloguePage::default()
+            }))
+        }
+
+        fn invoke(
+            &self,
+            _caller: &Caller,
+            request: InvokeRequest,
+        ) -> Pending<Result<crate::remote::InvocationReceipt, ActionCallError>> {
+            Pending::ready(Ok(crate::remote::InvocationReceipt {
+                invocation: request.invocation,
+                status: ReceiptStatus::Completed {
+                    output: ActionOutput::default(),
+                },
+            }))
+        }
+
+        fn observe(&self, _caller: &Caller, _id: &InvocationId) -> Option<InvocationState> {
+            None
+        }
+
+        fn cancel(
+            &self,
+            _caller: &Caller,
+            _id: &InvocationId,
+        ) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Ok(()))
+        }
+    }
+
+    /// The notebook's notes as a listing of `limit` rows a page names them, page after page, by
+    /// id: what each row is called and the path that names it.
+    async fn listed_notes(
+        walk: &Walk<Arc<Notebook>>,
+        limit: usize,
+    ) -> Vec<(String, String, String)> {
+        let mut named = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let listing = walk
+                .ls(
+                    LsAsk {
+                        path: Some("notes/Notebook"),
+                        cursor: cursor.as_deref(),
+                        limit: Some(limit),
+                        kind: Some("resources"),
+                    },
+                    std::future::ready(None::<PlainForms>),
+                )
+                .await
+                .unwrap()
+                .listing
+                .unwrap();
+            named.extend(listing.rows.iter().map(|row| {
+                (
+                    row.id.clone().unwrap_or_default(),
+                    row.name.clone(),
+                    row.path.clone(),
+                )
+            }));
+            match listing.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => return named,
+            }
+        }
+    }
+
+    /// Two notes sharing a title on either side of where a listing's page ends are named alike
+    /// whether the listing is read in pages or whole, and each name reaches the note it was
+    /// listed for: the page read on from a cursor places each note among those of its title
+    /// as a read from the start does.
+    #[tokio::test]
+    async fn a_title_shared_across_a_page_boundary_names_the_same_rows_paged_and_whole() {
+        let walk = Walk::new(Tree::new(
+            Arc::new(Notebook),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ));
+        let whole = listed_notes(&walk, 100).await;
+        let paged = listed_notes(&walk, 5).await;
+        assert_eq!(whole.len(), 20, "every note is listed: {whole:?}");
+        assert_eq!(
+            paged, whole,
+            "a listing in pages names each note as the whole one does"
+        );
+        let todo = |id: &str| {
+            whole
+                .iter()
+                .find(|(listed, _, _)| listed == id)
+                .map(|(_, name, path)| (name.clone(), path.clone()))
+                .unwrap()
+        };
+        assert_eq!(todo("note-1").0, "Todo", "the first of the title keeps it");
+        assert_eq!(todo("note-13").0, "Todo 2", "the second wears its place");
+        for (id, _, path) in &paged {
+            let listing = walk
+                .ls(
+                    LsAsk {
+                        path: Some(path),
+                        ..LsAsk::default()
+                    },
+                    std::future::ready(None::<PlainForms>),
+                )
+                .await
+                .unwrap()
+                .listing
+                .unwrap();
+            let parts: Vec<Option<&str>> =
+                listing.rows.iter().map(|row| row.id.as_deref()).collect();
+            assert_eq!(
+                parts,
+                [Some(format!("{id}/part").as_str())],
+                "{path} reaches the note it was listed for"
+            );
+        }
     }
 }

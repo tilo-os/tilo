@@ -1,7 +1,7 @@
 //! The directory model an address is read through: one resource as a caller
 //! names it, and the resources and actions one listing holds under a parent.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ActionDescriptor;
 use crate::api::ActionAddress;
@@ -206,11 +206,12 @@ impl Node {
         // A page and the body published beside it share a title but not a
         // level: only what sits beside this one takes its title.
         let twin = !label.is_empty()
-            && siblings.titled(label).any(|other| {
+            && (siblings.titled(label).any(|other| {
                 other.id != self.id
                     && other.parent == self.parent
                     && other.label.trim().eq_ignore_ascii_case(label)
-            });
+            }) || (self.ordinal > 1
+                && !siblings.titled(label).any(|other| other.ordinal == 1)));
         if !label.is_empty() && (apart(label) || twin) {
             // The one a title names first keeps it; the others wear their
             // place among them, which the path accepts back.
@@ -237,6 +238,20 @@ pub struct Level {
     pub revision: String,
     /// The pages it was read from ([`LevelPages`]).
     pub pages: std::sync::Arc<LevelPages>,
+    /// How many resources of each title the directory holds before the rows it was read from:
+    /// none when it was read from the start, and what the cursor it was read on from counted
+    /// else, so each resource wears the place among those of its title a read from the start
+    /// gives it.
+    pub before: std::sync::Arc<Titles>,
+}
+
+/// How many resources hold each title, by the title as places among them count it
+/// ([`title_of`]).
+pub type Titles = BTreeMap<String, usize>;
+
+/// A title as the places among resources sharing it count it: trimmed, in lower case.
+fn title_of(label: &str) -> String {
+    label.trim().to_lowercase()
 }
 
 /// The level under `parent` that `rows`, one listing's rows, hold: its own
@@ -244,6 +259,13 @@ pub struct Level {
 /// among the resources beside it that share its title.
 #[must_use]
 pub fn level_of(rows: &[CatalogueRow], parent: &str) -> Level {
+    level_after(rows, parent, &Titles::new())
+}
+
+/// [`level_of`] for rows read on from a mark, `before` counting the resources of each title the
+/// directory holds ahead of them: each takes its place among those of its title from there.
+#[must_use]
+pub fn level_after(rows: &[CatalogueRow], parent: &str, before: &Titles) -> Level {
     let mut level = Level::default();
     let mut at: HashMap<&str, usize> = HashMap::new();
     // The actions a page of compact rows described whole, by provider, kind and id: each row
@@ -322,10 +344,9 @@ pub fn level_of(rows: &[CatalogueRow], parent: &str) -> Level {
     }
     // Where each item stands among the siblings sharing its title: what a
     // path names it by when its title alone would name several.
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut seen: Titles = before.clone();
     for node in &mut level.children {
-        let title = node.label.trim().to_lowercase();
-        let count = seen.entry(title).or_insert(0);
+        let count = seen.entry(title_of(&node.label)).or_insert(0);
         *count = count.saturating_add(1);
         node.ordinal = *count;
     }
@@ -424,7 +445,41 @@ impl Level {
     /// resources before it that page holds. A resource past the rows read
     /// starts at the page the level goes on from; `None` only when the rows
     /// read cover the directory whole, so there is nowhere to go on from.
-    pub fn row_mark(&self, parent: &str, child: usize) -> Option<(Vec<u8>, String, usize)> {
+    ///
+    /// With them, how many resources of each title the directory holds ahead of where that
+    /// cursor reads from ([`Level::before`]), which the page read from it counts on from.
+    pub fn row_mark(&self, parent: &str, child: usize) -> Option<(Vec<u8>, String, usize, Titles)> {
+        let (cursor, revision, skip, start) = self.row_mark_at(parent, child)?;
+        Some((cursor, revision, skip, self.titles_before(parent, start)))
+    }
+
+    /// How many resources of each title the directory holds ahead of the row `start` of those
+    /// read: what the level counted before its rows, and each resource the rows before `start`
+    /// hold whose rows all stand there, by its first.
+    fn titles_before(&self, parent: &str, start: usize) -> Titles {
+        let rows = &self.pages.rows;
+        let mut titles = (*self.before).clone();
+        let read_on: HashSet<&str> = rows
+            .get(start..)
+            .unwrap_or_default()
+            .iter()
+            .map(|row| row.resource.id.as_str())
+            .collect();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for row in rows.get(..start).unwrap_or_default() {
+            let id = row.resource.id.as_str();
+            if (!parent.is_empty() && id == parent) || read_on.contains(id) || !seen.insert(id) {
+                continue;
+            }
+            let count = titles.entry(title_of(&row.resource.label)).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+        titles
+    }
+
+    /// [`Self::row_mark`]'s cursor, revision and skip, with the row of those read the cursor
+    /// reads from.
+    fn row_mark_at(&self, parent: &str, child: usize) -> Option<(Vec<u8>, String, usize, usize)> {
         let rows = &self.pages.rows;
         let mut seen: HashSet<&str> = HashSet::new();
         let mut at = None;
@@ -444,7 +499,7 @@ impl Level {
             // page the directory goes on from, if it does, and else after
             // every row read, where the directory holds nothing more.
             if let Some(rest) = self.pages.rest.as_ref() {
-                return Some((rest.cursor.clone(), rest.revision.clone(), 0));
+                return Some((rest.cursor.clone(), rest.revision.clone(), 0, rows.len()));
             }
             if !by_offset {
                 // A provider whose cursor is its own cannot be asked for a row
@@ -462,6 +517,7 @@ impl Level {
                     .to_vec(),
                 mark.revision.clone(),
                 0,
+                rows.len(),
             ));
         };
         // The marks a level leaves are pages of it, each with the provider's
@@ -486,12 +542,14 @@ impl Level {
                             .to_vec(),
                         first.revision.clone(),
                         0,
+                        at,
                     ));
                 }
                 return (!first.revision.is_empty()).then_some((
                     first.cursor.clone(),
                     first.revision.clone(),
                     skip,
+                    0,
                 ));
             }
             if !by_offset {
@@ -499,7 +557,7 @@ impl Level {
                 // the page read: a page that reads on from it is refused as stale once the
                 // directory moves on.
                 return (!self.revision.is_empty())
-                    .then(|| (Vec::new(), self.revision.clone(), skip));
+                    .then(|| (Vec::new(), self.revision.clone(), skip, 0));
             }
             if self.revision.is_empty() {
                 return None;
@@ -512,6 +570,7 @@ impl Level {
                     .to_vec(),
                 self.revision.clone(),
                 0,
+                at,
             ));
         };
         if !by_offset {
@@ -519,6 +578,7 @@ impl Level {
                 mark.cursor.clone(),
                 mark.revision.clone(),
                 distinct_children(rows.get(mark.row..at).unwrap_or_default(), parent),
+                mark.row,
             ));
         }
         let offset = row_offset(&mark.cursor)
@@ -530,6 +590,7 @@ impl Level {
                 .to_vec(),
             mark.revision.clone(),
             0,
+            at,
         ))
     }
 }

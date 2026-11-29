@@ -11,9 +11,9 @@ use serde_json::Value;
 use super::answers::{ActionRow, Listing, Param, Row};
 use super::pick::{pick_action_anywhere, published_on};
 use super::{
-    Address, AppRef, Level, LsCursor, Names, Node, PageMark, Resolved, Tree, TypeNames, Unresolved,
-    action_rank, app_names, app_of, below_app, named_beyond_its_start, names_files, not_allowed,
-    only_by_id, pick_action, reads_action, shared_names,
+    Address, AppRef, Level, LsCursor, Names, Node, PageMark, Resolved, Titles, Tree, TypeNames,
+    Unresolved, action_rank, app_names, app_of, below_app, named_beyond_its_start, names_files,
+    not_allowed, only_by_id, pick_action, reads_action, shared_names,
 };
 use crate::remote::{ActionProvider, CatalogueQuery};
 use crate::{ActionDescriptor, ActionParam};
@@ -280,6 +280,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 offset: 0,
                 resume: None,
                 after: None,
+                titles: Titles::new(),
             },
             Some(cursor) => LsCursor::parse(cursor).ok_or("cursor is not one tilo_ls issued")?,
         };
@@ -509,6 +510,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                         &resolved.provider,
                         &node.id,
                         mark.clone(),
+                        cursor.titles.clone(),
                         skip.saturating_add(limit),
                     )
                     .await?
@@ -703,21 +705,24 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         // The next page starts at the directory page its first resource was read in, when one
         // was.
         let next = (page_end < total || unread).then(|| {
-            let resume = read.as_ref().and_then(|(level, first)| {
+            let marked = read.as_ref().and_then(|(level, first)| {
                 let node = resolved.node.as_ref()?;
-                level.row_mark(&node.id, page_end.checked_sub(*first)?).map(
-                    |(cursor, revision, skip)| {
-                        (
+                level.row_mark(&node.id, page_end.checked_sub(*first)?)
+            });
+            let (resume, titles) =
+                marked.map_or((None, Titles::new()), |(cursor, revision, skip, titles)| {
+                    (
+                        Some((
                             PageMark {
                                 row: 0,
                                 cursor,
                                 revision,
                             },
                             skip,
-                        )
-                    },
-                )
-            });
+                        )),
+                        titles,
+                    )
+                });
             let after = read.as_ref().and_then(|(level, first)| {
                 let last = page_end.checked_sub(first.saturating_add(1))?;
                 Some(level.children.get(last)?.id.clone())
@@ -725,6 +730,11 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             LsCursor {
                 offset: page_end,
                 after: resume.as_ref().and(after),
+                titles: if resume.is_some() {
+                    titles
+                } else {
+                    Titles::new()
+                },
                 resume,
             }
         });
