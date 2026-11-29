@@ -582,21 +582,47 @@ fn accent_fill(palette: &Palette, hue: f32) -> ([f32; 3], f32, bool) {
     if bright_hue(hue) {
         // Orange through cyan only look like themselves light: a deep fill of them is
         // brown or olive. They take a light fill under a dark label. On a dark window
-        // any light fill stands out; on a light one it is the lightest that still
-        // stands off the window (WCAG 1.4.11, with a margin for the temperature).
+        // any light fill stands out; on a light one it is the lightest that still stands
+        // off every ground it is set on (WCAG 1.4.11, with a margin for the temperature):
+        // the window, a card or a sheet, a raised face, and the accent's own selection
+        // wash, where a chosen row's mark stands. Its dark label reads on it (4.5:1).
         if palette.dark {
             return ([0.80, 0.84, 0.76], LIGHT_CHROMA, false);
         }
-        let window = oklch(palette.surfaces.content, 0.0, 0.0);
+        let (tone_hue, tone_chroma) = palette.temperature();
+        let ladder = palette.surfaces;
+        let grounds = [
+            oklch(ladder.content, tone_chroma, tone_hue),
+            oklch(ladder.overlay, tone_chroma, tone_hue),
+            oklch(ladder.raised, tone_chroma, tone_hue),
+            oklch(ladder.content + palette.lift(), TINTED_LIFT_CHROMA, hue),
+        ];
+        let label = oklch(palette.ink.primary, tone_chroma, tone_hue);
+        let fill = |lightness: f32| oklch(lightness, LIGHT_CHROMA, hue);
+        let seen = |rest: f32| {
+            grounds
+                .iter()
+                .all(|g| crate::a11y::contrast_ratio(*g, fill(rest)) >= NON_TEXT_MIN_CONTRAST + 0.1)
+        };
+        let reads = |lightness: f32| {
+            crate::a11y::contrast_ratio(label, fill(lightness))
+                >= super::contrast::BODY_TEXT_MIN_CONTRAST + 0.05
+        };
         let mut rest = 0.76_f32;
-        while rest > 0.50
-            && crate::a11y::contrast_ratio(window, oklch(rest, LIGHT_CHROMA, hue))
-                < NON_TEXT_MIN_CONTRAST + 0.1
-        {
+        while rest > 0.40 && !(seen(rest) && reads(rest)) {
             rest -= 0.005;
         }
-        // A press darkens only a little: the dark label has to read on it too.
-        return ([rest, rest + 0.03, rest - 0.02], LIGHT_CHROMA, false);
+        if seen(rest) && reads(rest) {
+            // A press darkens only a little, and no further than the label still reads.
+            let mut pressed = rest - 0.02;
+            while pressed < rest && !reads(pressed) {
+                pressed += 0.005;
+            }
+            return ([rest, rest + 0.03, pressed.min(rest)], LIGHT_CHROMA, false);
+        }
+        // A palette whose grounds and ink leave no light fill both standing off the grounds
+        // and under a readable dark label (a warm paper's) takes the hue's deep fill under a
+        // white label, as every other hue does.
     }
     // The lightest fill of the hue a white label still reads on (WCAG AA, 4.5:1).
     let mut rest = 0.62_f32;
@@ -1686,6 +1712,47 @@ mod tests {
                     assert!(mark >= 3.0, "the knob on the on state is {mark:.2}:1");
                 }
             }
+        }
+
+        phase the_accent_fill_stands_off_every_ground_it_is_set_on;
+        {
+            // A primary button, a chosen radio and a chosen mark are the accent itself, on the
+            // window, a card or a raised face, and in light on the accent's own selection
+            // wash: 3:1 on each. A dark palette's
+            // deep fill is held by its white label (4.5:1) to a lightness its selection wash
+            // sits close under, so it is measured on the grounds it stands on as a button.
+            let mut misses = Vec::new();
+            for (label, palette) in palettes() {
+                for hue in std::iter::once(None).chain(hues().map(Some)) {
+                    let palette = Palette { hue, ..palette };
+                    let mut emphases = vec![Emphasis::Inverted, Emphasis::You];
+                    emphases.extend(hues().map(|tint| Emphasis::Tinted { hue: tint }));
+                    for emphasis in emphases {
+                        let c = Colors::of_palette(
+                            &palette,
+                            emphasis,
+                            palette.stock_presence(),
+                            PresenceHue::Blue,
+                        );
+                        let s = &c.surfaces;
+                        for (ground, colour) in [
+                            ("window", s.content),
+                            ("card", s.overlay),
+                            ("raised", s.raised),
+                            ("selection", c.intent.selection),
+                        ] {
+                            if ground == "selection" && palette.dark {
+                                continue;
+                            }
+                            let r = contrast_ratio(c.intent.accent, colour);
+                            if r < NON_TEXT_MIN_CONTRAST {
+                                misses.push(format!("{label}@{hue:?} {emphasis:?} on {ground}: {r:.2}"));
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(misses.is_empty(), "accent under 3:1:\n  {}", misses.join("\n  "));
         }
 
         phase readable_pairings_and_legible_fills_always_clear_aa;
