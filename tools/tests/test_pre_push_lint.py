@@ -177,18 +177,22 @@ case "$1" in
     fi
     for check in "$@"; do
       case "$check" in --*) continue ;; esac
+      outcome="${STUB_T_OUTCOME:-pass}"
+      case " ${STUB_T_PASS:-} " in *" $check "*) outcome=pass ;; esac
       blame=""
-      for named in ${STUB_T_INHERITED:-}; do
-        [ "$named" = "$check" ] && blame='"blame":{"inherited":{"since":"abcdef0123456789","claimed_by":"someone"}},'
-      done
-      for named in ${STUB_T_UNKNOWN:-}; do
-        [ "$named" = "$check" ] && blame='"blame":"unknown",'
-      done
-      for named in ${STUB_T_NEW:-}; do
-        [ "$named" = "$check" ] && blame='"blame":"new",'
-      done
+      if [ "$outcome" != pass ]; then
+        for named in ${STUB_T_INHERITED:-}; do
+          [ "$named" = "$check" ] && blame='"blame":{"inherited":{"since":"abcdef0123456789","claimed_by":"someone"}},'
+        done
+        for named in ${STUB_T_UNKNOWN:-}; do
+          [ "$named" = "$check" ] && blame='"blame":"unknown",'
+        done
+        for named in ${STUB_T_NEW:-}; do
+          [ "$named" = "$check" ] && blame='"blame":"new",'
+        done
+      fi
       printf '{"seq":2,"body":{"finished":{%s"check":"%s","outcome":"%s","cached":%s,"log":"5eed","excerpt":"%s","findings":%s,"duration_ms":61000}}}\\n' \\
-        "$blame" "$check" "${STUB_T_OUTCOME:-pass}" "${STUB_T_CACHED:-null}" "${STUB_T_EXCERPT:-}" "${STUB_T_FINDINGS:-[]}"
+        "$blame" "$check" "$outcome" "${STUB_T_CACHED:-null}" "${STUB_T_EXCERPT:-}" "${STUB_T_FINDINGS:-[]}"
     done
     printf '{\\n  "results": [],\\n  "run": "r1"\\n}\\n'
     [ "${STUB_T_OUTCOME:-pass}" = pass ] && exit 0
@@ -236,6 +240,9 @@ name = "app-surfaces"
 run = "fixture"
 fix = "fixture"
 """
+# The check that compiles and packs every tilolang app: a push that changes apps/tl runs it
+# beside the surface checks, and it passes wherever the app compiles.
+APP_COMPILES = "lounge-check-apps"
 ARCH = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
 # The toolchain's installed targets, which say whether the page build can be linted here.
 RUSTFMT_STUB = """#!/bin/sh
@@ -395,6 +402,7 @@ class PrePushLintTests(unittest.TestCase):
     def environment(self, page=True, status=0, sleep=0, drop_in=False, unformatted=False,
                     agent=False, t_outcome="pass", t_cached=None, t_excerpt="", t_error="",
                     t_scope=None, t_scope_status=2, t_inherited="", t_unknown="", t_new="",
+                    t_pass="",
                     t_exit3=False, t_findings=None, t_board=None, t_board_status=0,
                     t_log="", t_log_status=0, t_cargo_exit=None, t_fix_status=0,
                     t_fix_error="") -> dict:
@@ -405,6 +413,8 @@ class PrePushLintTests(unittest.TestCase):
         (2: it cannot, which a machine without its scope cache is). `t_inherited`, `t_unknown`
         and `t_new` are checks whose t result carries that blame, `t_findings` its `findings`,
         and `t_exit3` makes a failing t run exit 3, as t does when every failure is main's.
+        `t_pass` names checks that pass although the run says `fail`: t answers each check of a
+        run on its own, and a push asks for several.
         `t_board` is what `t main --json` answers and `t_log` what `t log --verbose` does.
         `t_fix_status` makes `t fix --rev` fail, and `t_fix_error` says why.
         """
@@ -427,6 +437,7 @@ class PrePushLintTests(unittest.TestCase):
                    STUB_T_EXCERPT=t_excerpt, STUB_T_ERROR=t_error,
                    STUB_T_SCOPE=t_scope or "", STUB_T_SCOPE_STATUS=str(t_scope_status),
                    STUB_T_INHERITED=t_inherited, STUB_T_UNKNOWN=t_unknown, STUB_T_NEW=t_new,
+                   STUB_T_PASS=t_pass,
                    STUB_T_EXIT3="1" if t_exit3 else "",
                    STUB_T_FINDINGS=json.dumps(t_findings or []),
                    STUB_BOARD=t_board or "", STUB_BOARD_STATUS=str(t_board_status),
@@ -834,7 +845,7 @@ class PrePushLintTests(unittest.TestCase):
         self.fix_patch(head, generated_patch("sdk/a.py", "a0", "A"))
         stale = "not current: sdk/a.py"
         result = self.push(t_scope="app-surfaces", t_scope_status=0, t_outcome="fail",
-                           t_excerpt=stale,
+                           t_excerpt=stale, t_pass=APP_COMPILES,
                            t_board=self.board(self.base, check="app-surfaces", owner="someone"),
                            t_log=stale)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -896,7 +907,7 @@ class PrePushLintTests(unittest.TestCase):
         self.commit("feat: an app's surface file")
         stale = "not current: sdk/a.py"
         result = self.push(t_scope="sdk-policy", t_scope_status=0, t_outcome="fail",
-                           t_excerpt=stale,
+                           t_excerpt=stale, t_pass=APP_COMPILES,
                            t_board=self.board(self.base, check="sdk-policy", owner="someone"),
                            t_log=stale)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -910,7 +921,7 @@ class PrePushLintTests(unittest.TestCase):
         self.commit("feat: an app's surface file")
         stale = "not current: sdk/a.py"
         result = self.push(t_scope="app-surfaces", t_scope_status=0, t_outcome="fail",
-                           t_excerpt=stale,
+                           t_excerpt=stale, t_pass=APP_COMPILES,
                            t_board=self.board(self.base, check="app-surfaces", owner="someone"),
                            t_log=stale, t_fix_status=2,
                            t_fix_error="the server failed: no such check")
@@ -929,7 +940,7 @@ class PrePushLintTests(unittest.TestCase):
         first = self.commit("feat: an app's surface file")
         self.fix_patch(first, generated_patch("sdk/a.py", "a0", "A"))
         result = self.push(t_scope="app-surfaces", t_scope_status=0, t_outcome="fail",
-                           t_excerpt=stale, t_board=board, t_log=stale)
+                           t_excerpt=stale, t_pass=APP_COMPILES, t_board=board, t_log=stale)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([call for call in self.calls() if call.startswith("t fix")],
                          [f"t fix --rev {self.base} app-surfaces",
@@ -938,7 +949,7 @@ class PrePushLintTests(unittest.TestCase):
         second = self.commit("feat: the app's entry says more")
         self.fix_patch(second, generated_patch("sdk/a.py", "a0", "A"))
         result = self.push(t_scope="app-surfaces", t_scope_status=0, t_outcome="fail",
-                           t_excerpt=stale, t_board=board, t_log=stale)
+                           t_excerpt=stale, t_pass=APP_COMPILES, t_board=board, t_log=stale)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([call for call in self.calls() if call.startswith("t fix")],
                          [f"t fix --rev {second} app-surfaces"])
