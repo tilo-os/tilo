@@ -144,6 +144,9 @@ pub struct Daemon {
     pub(crate) old_secrets: std::sync::atomic::AtomicBool,
     _identity: IdentityBrokerHandle,
     workspace: String,
+    /// The workspace the login that made this computer one of the person's devices named: the
+    /// one its entry is entering here, beside the person's own workspace.
+    login_workspace: Option<String>,
     actor: String,
     #[cfg(unix)]
     identity_socket: PathBuf,
@@ -2976,6 +2979,7 @@ impl Daemon {
             });
         }
         let entering = entered.clone();
+        let login_workspace = entering.as_ref().map(|login| login.workspace.clone());
         let home = Arc::new(super::home::Home::new(
             Arc::clone(&workspaces),
             identity.cert.clone(),
@@ -3977,6 +3981,7 @@ impl Daemon {
             old_secrets: std::sync::atomic::AtomicBool::new(false),
             _identity: identity_broker,
             workspace: workspace_id,
+            login_workspace,
             actor,
             #[cfg(unix)]
             identity_socket,
@@ -5380,6 +5385,8 @@ impl Daemon {
             kept: Arc::clone(&self.kept),
             asked: Arc::clone(&self.asked),
             first: Arc::clone(&self.first),
+            workspace: self.workspace.clone(),
+            login_workspace: self.login_workspace.clone(),
         })
     }
 }
@@ -5400,6 +5407,43 @@ pub(super) struct PersonDispatch {
     asked: Arc<super::asked::DeviceAsked>,
     /// The person's own workspace here, settled the first time a call of theirs reaches it.
     first: Arc<super::first_workspace::FirstWorkspace>,
+    /// The workspaces the login that made this computer one of the person's devices is entering:
+    /// the person's own one, and the one its ticket named.
+    workspace: String,
+    login_workspace: Option<String>,
+}
+
+/// Wait until this device keeps `workspace`, while the login that made this computer a device of
+/// its person's is entering it, at most [`WAITED_WITHIN`](crate::daemon::WAITED_WITHIN): a call
+/// that arrives as that entry is under way is owed the copy it brings. `own` is the person's
+/// workspace and `login` the one their ticket named; any other workspace is not waited for.
+async fn kept_while_joining(
+    workspaces: &ServiceWorkspaces,
+    (own, login): (&str, Option<&str>),
+    workspace: &str,
+) -> bool {
+    let Some(id) = WorkspaceId::parse(workspace) else {
+        return false;
+    };
+    (workspace == own || login == Some(workspace))
+        && workspaces
+            .kept_within(id, crate::daemon::WAITED_WITHIN)
+            .await
+}
+
+/// Admit a run of the person in `workspace`, waiting for it first while the login that made this
+/// computer a device of theirs is entering it.
+///
+/// # Errors
+/// As [`ServiceWorkspaces::admit_execution`].
+pub(super) async fn admit_while_joining(
+    workspaces: &ServiceWorkspaces,
+    entering: (&str, Option<&str>),
+    workspace: &str,
+    actor: &str,
+) -> Result<Arc<tilo_workspace_service::workspaces::SessionAdmission>, String> {
+    kept_while_joining(workspaces, entering, workspace).await;
+    workspaces.admit_execution(workspace, actor).await
 }
 
 impl PersonDispatch {
@@ -5468,11 +5512,14 @@ impl PersonDispatch {
             .settle_if_theirs(workspace)
             .map_err(io::Error::other)?;
         let workspaces = Arc::clone(&self.workspaces);
+        let (own, login) = (self.workspace.clone(), self.login_workspace.clone());
         let actor = self.actor.clone();
         let named = workspace.to_owned();
-        let admission =
-            block_on_owned(async move { workspaces.admit_execution(&named, &actor).await })
-                .map_err(io::Error::other)?;
+        let admission = block_on_owned(async move {
+            let entering = (own.as_str(), login.as_deref());
+            admit_while_joining(&workspaces, entering, &named, &actor).await
+        })
+        .map_err(io::Error::other)?;
         let provider = self
             .broker
             .certified_local_action_provider(
@@ -5910,15 +5957,11 @@ impl tilo_api::session::Here for Daemon {
             if self.workspaces.keeps(id).await {
                 return Ok(());
             }
-            // The workspace this computer enters through is entered beside its person's part,
-            // from the login that made it one of their devices: a call that arrives as that
-            // entry is under way waits for it, rather than being told it is not here.
-            if workspace == self.workspace
-                && self
-                    .workspaces
-                    .kept_within(id, crate::daemon::WAITED_WITHIN)
-                    .await
-            {
+            // The workspace the login named, and the person's own one, are entered by the login
+            // that made this computer one of their devices: a call that arrives as that entry is
+            // under way waits for the copy it brings, rather than being told it is not here.
+            let entering = (self.workspace.as_str(), self.login_workspace.as_deref());
+            if kept_while_joining(&self.workspaces, entering, &workspace).await {
                 return Ok(());
             }
             // One of the person's list is kept here by showing it here again: this device's

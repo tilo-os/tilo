@@ -3483,3 +3483,76 @@ async fn two_computers_logged_in_from_one_device_each_join_and_write() {
     }
     let _ = router.shutdown().await;
 }
+
+/// A run of the person's in the workspace the login named is admitted once that workspace is
+/// here, and one for a workspace the login names nowhere is refused at once: a call that arrives
+/// as the login enters a workspace is owed the copy it brings, never a refusal for the moment
+/// before it lands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_asked_for_as_the_login_enters_waits_for_its_workspace() {
+    let (root, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let state = tempfile::tempdir().unwrap();
+    let Studio {
+        server,
+        hosted,
+        laptop_key,
+        laptop_cert,
+        server_cert,
+        ..
+    } = studio(&root, state.path()).await;
+    // The person's own workspace, which the laptop's login names: its copy comes from the server
+    // as the laptop enters.
+    let workspace = tilo_workspace_service::workspaces::person_workspace::found(&hosted)
+        .await
+        .expect("the person's own workspace is on their server");
+    let login = login_to(&server, &workspace, (&laptop_cert, &server_cert));
+    let copies = super::workspaces::ServiceWorkspaces::open_for_test(
+        &state.path().join("laptop-service"),
+        &laptop_key,
+        &laptop_cert,
+        &tilo_api::daemon::enter::server_of(&login)
+            .await
+            .expect("the login names its server"),
+    )
+    .await
+    .expect("the laptop's service opens");
+    let actor = hex::encode(laptop_cert.user_public_key);
+
+    // A run asked for as the login enters the workspace waits for its copy.
+    let asked = {
+        let (copies, workspace, actor) = (Arc::clone(&copies), workspace.clone(), actor.clone());
+        tokio::spawn(async move {
+            let entering = (workspace.as_str(), Some(workspace.as_str()));
+            super::services::admit_while_joining(&copies, entering, &workspace, &actor).await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        !asked.is_finished(),
+        "the run waits for the workspace its login is entering"
+    );
+    // The laptop enters its person's workspace at the server, and the copy it brings lands here.
+    let home =
+        crate::device::home::Home::new(Arc::clone(&copies), laptop_cert.clone(), Some(login));
+    tilo_test_env::within("the laptop enters its person's workspace", home.get())
+        .await
+        .expect("the laptop enters");
+    tilo_test_env::within("the run is admitted once it lands", asked)
+        .await
+        .expect("the run's task")
+        .expect("the run is admitted once its workspace lands");
+
+    // A workspace the login names nowhere has no copy on its way: it is refused at once.
+    let begun = Instant::now();
+    let refused = super::services::admit_while_joining(
+        &copies,
+        (workspace.as_str(), Some(workspace.as_str())),
+        &tilo_desktop_model::WorkspaceId::new().to_string(),
+        &actor,
+    )
+    .await;
+    assert!(
+        refused.is_err() && begun.elapsed() < Duration::from_secs(5),
+        "a workspace the login is not entering is refused without waiting"
+    );
+}
