@@ -2659,7 +2659,7 @@ impl Daemon {
         serving: Serving,
         (locked, entered): (Option<[u8; 32]>, Option<Device>),
         founding: Option<&Arc<super::unclaimed::Founding>>,
-        reused: Option<iroh::Endpoint>,
+        bound: Option<iroh::Endpoint>,
     ) -> io::Result<Self> {
         // Every listing it answers names its actions in the language its caller reads.
         ui::i18n::install_resource_words();
@@ -2772,15 +2772,13 @@ impl Daemon {
         // asks for and answers: what their shell shows as a device nearby, and how two of their
         // devices on one network meet without a relay.
         let lan = super::lan::Lan::new(identity.cert.clone());
-        // The endpoint the part that ended bound is handed to the part that starts next, so
-        // its socket is the port this device is reached at and is never bound a second time,
-        // whatever the part that ended still has to let go of.
-        let (endpoint, relay) = match (reused, keeping.as_mut()) {
-            // A server binds its own endpoint with the packet relay it runs, so it takes no
-            // handover: what the part that ended bound is let go of first, so the address it
-            // bound can be bound again with the relay.
-            (Some(reused), Some(keeping)) => {
-                drop(reused);
+        // The device's endpoint, which its daemon keeps from its first part on, is the one every
+        // part serves on: the device is reached at one port with one connection for its key.
+        let (endpoint, relay) = match (bound, keeping.as_mut()) {
+            // A server binds its own endpoint with the packet relay it runs: the one its last
+            // part bound is let go of first, so the address can be bound again with the relay.
+            (Some(bound), Some(keeping)) => {
+                drop(bound);
                 let (endpoint, relay) = keeping.bind(&identity.key, port)?;
                 (endpoint, Some(relay))
             }
@@ -5064,7 +5062,7 @@ impl Daemon {
         dev: bool,
         (device, entered): ([u8; 32], Option<Device>),
         founding: &Arc<super::unclaimed::Founding>,
-        reused: Option<iroh::Endpoint>,
+        bound: Option<iroh::Endpoint>,
     ) -> io::Result<Self> {
         let serving = if dev { Serving::Dev } else { Serving::Profile };
         Self::start(
@@ -5073,7 +5071,7 @@ impl Daemon {
             serving,
             (Some(device), entered),
             Some(founding),
-            reused,
+            bound,
         )
     }
 }
@@ -6359,6 +6357,7 @@ async fn workspace_verb(
     let pending = workspaces
         .service()
         .actions()
+        .ok_or_else(|| ServerError::Unavailable("this device's part is ending".into()))?
         .serve_certified(
             id,
             &caller,
@@ -9571,10 +9570,6 @@ fn endpoint_reach(
 /// ([`tilo_endpoint_reachability::relays`]) on a computer that logged in to nothing, and the
 /// server's own (`relay`) on one that did: a runtime relays and resolves as its person's other
 /// devices do, and a member as the server that reaches it does.
-/// How long the person's part that starts again waits for the one that ended to let go of the
-/// workspaces' port.
-const PORT_LET_GO: std::time::Duration = std::time::Duration::from_secs(10);
-
 pub(super) fn listen_endpoint(
     key: &SigningKey,
     listen: Option<u16>,
@@ -9599,47 +9594,18 @@ pub(super) fn listen_endpoint(
     }
     if let Some(port) = listen {
         // One program on a computer takes its workspaces' work on this port: a second runtime of a
-        // login here is told so, not left with the socket layer's words. The person's part that
-        // ended in this process lets go of it as its endpoint's last task ends, which the part
-        // starting now waits for, a while.
-        let started = std::time::Instant::now();
-        let waits = if super::serve::PART_ENDED.load(std::sync::atomic::Ordering::Relaxed) {
-            PORT_LET_GO
-        } else {
-            std::time::Duration::ZERO
-        };
-        let mut waited = false;
-        while let Err(error) = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, port))
+        // login here is told so, not left with the socket layer's words.
+        if let Err(error) = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, port))
             && error.kind() == io::ErrorKind::AddrInUse
         {
-            if started.elapsed() >= waits {
-                let holder = if waits.is_zero() {
-                    "most likely another `tilo-runtime` of a Tilo login here. Stop it, then start \
-                     this one again."
-                        .to_owned()
-                } else {
-                    format!(
-                        "this daemon's person's part that ended still held it after {} seconds",
-                        waits.as_secs()
-                    )
-                };
-                return Err(io::Error::new(
-                    io::ErrorKind::AddrInUse,
-                    format!(
-                        "another program on this computer holds UDP port {port}, where a \
-                         logged-in Tilo runtime takes its workspaces' work: {holder}"
-                    ),
-                ));
-            }
-            waited = true;
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        if waited {
-            tracing::info!(
-                waited_ms = started.elapsed().as_millis(),
-                port,
-                "the person's part that ended let go of the workspaces' port"
-            );
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!(
+                    "another program on this computer holds UDP port {port}, where a logged-in \
+                     Tilo runtime takes its workspaces' work: most likely another `tilo-runtime` \
+                     of a Tilo login here. Stop it, then start this one again."
+                ),
+            ));
         }
         builder =
             tilo_server_client::host::listening_on(builder, port).map_err(io::Error::other)?;

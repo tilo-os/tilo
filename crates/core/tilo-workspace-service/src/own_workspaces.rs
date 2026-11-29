@@ -65,6 +65,9 @@ impl WorkspaceService {
     ) -> Result<Value, OwnError> {
         let pending = self
             .actions()
+            .ok_or_else(|| {
+                OwnError::Failed("this workspace service answers nothing while it ends".into())
+            })?
             .serve_host(
                 &local_caller(caller),
                 caller,

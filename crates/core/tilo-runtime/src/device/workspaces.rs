@@ -24,6 +24,7 @@ use tilo_device_identity::login::Device as Login;
 use tilo_identity::broker::WorkspaceMembership;
 use tilo_identity::identity_store::DeviceIdentity;
 use tilo_invocations::Invocations;
+use tilo_lock::MutexRecover as _;
 use tilo_peer_state::StatePeer;
 use tilo_peer_state::actions::{ReadFuture, Workspaces as PeerWorkspaces};
 use tilo_session_client::device::Device as Entered;
@@ -66,10 +67,12 @@ pub(crate) struct ServiceWorkspaces {
     /// The device's key service, which settles the keys of every group the device takes part in.
     keys: Option<KeyService>,
     /// The session this device entered with, once a holder ran: what the device's own actions are
-    /// asked of its host through.
-    session: std::sync::OnceLock<Entered>,
-    /// The action service the daemon answers device actions on ([`Self::answer_with`]).
-    answers: std::sync::OnceLock<tilo_peer_state::actions::ActionService>,
+    /// asked of its host through. Cleared as the part ends, so nothing of it keeps
+    /// the service.
+    session: Mutex<Option<Entered>>,
+    /// The action service the daemon answers device actions on ([`Self::answer_with`]). Cleared
+    /// with the session, which it carries.
+    answers: Mutex<Option<tilo_peer_state::actions::ActionService>>,
     /// Whether this device takes its server's work, and so is one of its person's servers.
     takes_work: std::sync::atomic::AtomicBool,
     /// The record content service of these workspaces, once it is made, and the shelf it keeps
@@ -200,8 +203,8 @@ impl ServiceWorkspaces {
             endpoint,
             bound,
             keys: None,
-            session: std::sync::OnceLock::new(),
-            answers: std::sync::OnceLock::new(),
+            session: Mutex::new(None),
+            answers: Mutex::new(None),
             takes_work: std::sync::atomic::AtomicBool::new(false),
             content: OnceLock::new(),
             keepers: Mutex::new(Vec::new()),
@@ -349,14 +352,14 @@ impl ServiceWorkspaces {
     /// Answer what other devices ask this device through its host with `actions`, the service
     /// the daemon answers at the device's own address.
     pub(crate) fn answer_with(&self, actions: tilo_peer_state::actions::ActionService) {
-        let _ = self.answers.set(actions);
+        *self.answers.lock_recover() = Some(actions);
     }
 
     /// The daemon's action service once it chose one, the workspaces' own until then.
     fn answers(&self) -> tilo_peer_state::actions::ActionService {
         self.answers
-            .get()
-            .cloned()
+            .lock_recover()
+            .clone()
             .unwrap_or_else(|| self.copies().action_service())
     }
 
@@ -369,13 +372,16 @@ impl ServiceWorkspaces {
     pub(crate) async fn hold(&self, device: &Entered) {
         // A device confined to one workspace keeps no copy of it, nor of the person's own: its
         // host keeps them, and answers what it asks there.
+        let first = {
+            let mut session = self.session.lock_recover();
+            let first = session.is_none();
+            *session = Some(device.clone());
+            first
+        };
         if self.confined().is_some() {
-            let _ = self.session.set(device.clone());
             return;
         }
-        if self.session.set(device.clone()).is_ok()
-            && self.takes_work.load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if first && self.takes_work.load(std::sync::atomic::Ordering::Relaxed) {
             let me = (Some(device), &self.identity.device_cert);
             let at = Some(self.endpoint.addr());
             if let Err(error) = super::ticket::server_entry(self.copies(), me, at).await {
@@ -402,21 +408,18 @@ impl ServiceWorkspaces {
     #[cfg(test)]
     pub(crate) async fn shutdown(&self) {
         self.shutdown_service().await;
-        self.close_endpoint().await;
+        self.endpoint.close().await;
     }
 
     /// Close the service alone, as the person's part that ends does: what it holds is kept, and
-    /// the next part opens the same stores. The endpoint it ran on is handed to that part
-    /// rather than closed with it, so the port this device is reached at is never bound again.
+    /// the next part opens the same stores. What this part registered on it is let go of here,
+    /// with the session and action service it entered with, so nothing of the part keeps it.
     pub(crate) async fn shutdown_service(&self) {
         self.service.shutdown().await;
-    }
-
-    /// Close the device's endpoint, awaited: the socket it bound is the one the part that starts
-    /// next binds, so it goes before what the part still has to let go of behind it — a folder
-    /// whose mount will not unmount, a service still saving — rather than with it.
-    pub(crate) async fn close_endpoint(&self) {
-        self.endpoint.close().await;
+        self.copies().providers().clear();
+        *self.session.lock_recover() = None;
+        *self.answers.lock_recover() = None;
+        self.keepers.lock_recover().clear();
     }
 
     /// This device takes its server's work: its first session enters it among its person's servers.
@@ -427,8 +430,8 @@ impl ServiceWorkspaces {
 
     /// The session this device entered with, once a holder ran: its own actions are asked of its
     /// host through it.
-    pub(crate) fn session(&self) -> Option<&Entered> {
-        self.session.get()
+    pub(crate) fn session(&self) -> Option<Entered> {
+        self.session.lock_recover().clone()
     }
 
     /// The workspace service this device runs.

@@ -455,9 +455,11 @@ impl Issuer for Fleet {
                 // this device's own view of the server, never one the server claims.
                 Role::Server => {
                     let reached = reached_of(&self.endpoint, cert).await;
-                    server_entry(service.copies(), (session, cert), reached).await
+                    server_entry(service.copies(), (session.as_ref(), cert), reached).await
                 }
-                Role::Plan(plan) => plan_entry(service.copies(), session, plan, cert).await,
+                Role::Plan(plan) => {
+                    plan_entry(service.copies(), session.as_ref(), plan, cert).await
+                }
             }
         })
     }

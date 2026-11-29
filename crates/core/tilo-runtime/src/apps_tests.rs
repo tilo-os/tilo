@@ -172,10 +172,18 @@ fn canonical_temp() -> (tempfile::TempDir, PathBuf) {
     (temp, root)
 }
 
+/// Hand `apps` `source` as what it reads its launches' grants from, kept for the test's life: the
+/// apps reach their grants weakly, since the workspace service that grants them is the one that
+/// keeps them.
+fn granting(apps: &Apps, source: Arc<dyn LaunchGrantsSource>) {
+    apps.keep_launch_grants(Arc::clone(&source));
+    std::mem::forget(source);
+}
+
 /// The apps installed in `store`, launched into [`WORKSPACE`] with no grants.
 fn apps(store: &Store, root: &Path, candidates: Vec<PathBuf>) -> Apps {
     let apps = installed(store, root, candidates);
-    apps.keep_launch_grants(Arc::new(Granted::new(Vec::new())));
+    granting(&apps, Arc::new(Granted::new(Vec::new())));
     apps
 }
 
@@ -293,7 +301,7 @@ tilo_test_env::scenario! {
             Access::Write,
         )
         .through(VIEWER);
-        apps.keep_launch_grants(Arc::new(Granted::new(vec![granted])));
+        granting(&apps, Arc::new(Granted::new(vec![granted])));
         let app = apps.launchable(VIEWER).unwrap();
         let manifest = launcher::manifest::read_manifest(&app.manifest_path).unwrap();
         let (plan, egress) = apps.launch_capabilities(&app, WORKSPACE, &manifest);
@@ -948,7 +956,7 @@ tilo_test_env::scenario! {
             Access::Write,
         )
         .through(of);
-        apps.keep_launch_grants(Arc::new(Granted::new(vec![to_the_app])));
+        granting(&apps, Arc::new(Granted::new(vec![to_the_app])));
         assert!(
             !apps.app_grants(&installed_app, WORKSPACE).sandbox.is_empty(),
             "the installed app keeps its grant"
@@ -965,7 +973,7 @@ tilo_test_env::scenario! {
             Access::Write,
         )
         .through(dev.id.as_str());
-        apps.keep_launch_grants(Arc::new(Granted::new(vec![to_the_dev])));
+        granting(&apps, Arc::new(Granted::new(vec![to_the_dev])));
         assert_eq!(
             apps.app_grants(&dev_app, WORKSPACE).sandbox.len(),
             1,
@@ -1154,7 +1162,7 @@ view value(v: Value) {
             Access::Write,
         )
         .through(of);
-        apps.keep_launch_grants(Arc::new(Granted::new(vec![to_the_app])));
+        granting(&apps, Arc::new(Granted::new(vec![to_the_app])));
         let dev = apps
             .launchable(&id)
             .expect("the device launches the build it installed");
@@ -2319,7 +2327,7 @@ fn an_apps_origin_connector_starts_nowhere_the_workspace_will_not_let_it_keep_it
     )
     .unwrap();
     let apps = installed(&store, &root, vec![launcher.path().to_owned()]);
-    apps.keep_launch_grants(Arc::new(Granted::new(Vec::new()).keeps_no_records()));
+    granting(&apps, Arc::new(Granted::new(Vec::new()).keeps_no_records()));
     let (_ours, socket) = runtime_portal::origin_connector::pair().unwrap();
 
     let refused = apps

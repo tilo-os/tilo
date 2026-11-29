@@ -1197,7 +1197,9 @@ struct WorkspacesInner {
     records: crate::workspace_documents::WorkspaceDocuments,
     /// The apps this host serves, when its embedder serves any: what a request
     /// handed to another device is reported to ([`crate::app_serving::Hand`]).
-    applications: Option<Arc<dyn crate::app_serving::AppActionServer>>,
+    /// The app server the embedder handed these workspaces: it reaches the device's apps, which
+    /// reach back here, so it is let go of as the part that filled it ends.
+    applications: std::sync::RwLock<Option<Arc<dyn crate::app_serving::AppActionServer>>>,
     /// The member copies this device holds ([`member`]).
     member: member::Members,
     /// The runs admitted to this service's workspaces, whose calls are
@@ -1851,7 +1853,7 @@ impl Workspaces {
                 record_writes: std::sync::OnceLock::new(),
                 #[cfg(not(target_arch = "wasm32"))]
                 own_writes: std::sync::OnceLock::new(),
-                applications: host.apps.clone(),
+                applications: std::sync::RwLock::new(host.apps.clone()),
                 workspaces,
                 readings: readings::Readings::default(),
                 once_claims: once_grants::OnceClaims::default(),
@@ -2317,7 +2319,25 @@ impl Workspaces {
     /// link that device holds to it ([`crate::app_serving::Hand`]).
     #[must_use]
     pub fn hand(&self) -> crate::app_serving::Hand {
-        crate::app_serving::Hand::new(self.action_service(), self.inner.applications.clone())
+        crate::app_serving::Hand::new(
+            self.action_service(),
+            self.inner
+                .applications
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        )
+    }
+
+    /// Let go of the app server the embedder handed these workspaces, as the part that filled it
+    /// ends: it reaches the device's apps, which reach back here, so these workspaces keep it
+    /// only while they serve.
+    pub fn drop_applications(&self) {
+        *self
+            .inner
+            .applications
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// Take the turns of work this device may for its workspaces' devices over

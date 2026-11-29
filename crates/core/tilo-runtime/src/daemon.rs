@@ -934,7 +934,7 @@ fn not_started(
 /// found or awaited, their services started, and the device held.
 #[expect(
     clippy::too_many_lines,
-    reason = "one daemon's life read top to bottom: each part, its end, and the endpoint handed on"
+    reason = "one daemon's life read top to bottom: each part, its end, and the device's endpoint"
 )]
 fn serve_device(
     profile: &Path,
@@ -970,12 +970,10 @@ fn serve_device(
     // What a founding call waits on for the first tickets it asked for.
     let founding = device.founding();
     let device_key = device.device_key();
-    // The endpoint the part that ends hands to the part that starts: this device is reached at
-    // one port for as long as the daemon runs, whichever server its person's parts enter through.
-    let mut handed = LEFT
-        .lock_recover()
-        .take()
-        .and_then(|(key, left)| (key == device_key).then_some(left));
+    // This device's endpoint, bound by its first part and kept for every part after: the device
+    // is reached at one port, with one connection for its key, for as long as the daemon runs,
+    // whichever server its person's parts enter through. It closes as the daemon ends.
+    let mut endpoint = DeviceEndpoint(None);
     let _lock = device.device_lock();
     loop {
         // A stop heard while this computer waited for its person ends the daemon without
@@ -999,7 +997,7 @@ fn serve_device(
             watched = Some(tilo_rt::stall::doing(what));
         };
         // What this part spawns runs on a runtime of its own, which ends with it: nothing of the
-        // part outlives it to keep its stores or its workspaces.
+        // part outlives it to hold its stores, its workspaces or the device's endpoint.
         let part = tilo_rt::Part::begin()?;
         let session = match Daemon::start_locked(
             profile,
@@ -1007,7 +1005,7 @@ fn serve_device(
             dev,
             (device_key, entered.take()),
             &founding,
-            handed.take(),
+            endpoint.0.take(),
         ) {
             Ok(session) => Arc::new(session),
             // The identity went away before its services could start: keep answering the
@@ -1038,6 +1036,7 @@ fn serve_device(
         // host that is away for a part that holds them already.
         person.starting(&session);
         drop(watched);
+        endpoint.0 = Some(session.serving().endpoint());
         tracing::info!("this daemon's person's part started");
         // A login the device's own actions answer while this part runs is taken in by it, rather
         // than at its next start.
@@ -1055,13 +1054,15 @@ fn serve_device(
         stop.serving(false);
         person.set(None);
         device.stopped_serving();
+        // What this part made for a founding is let go of here too: a founding that asks after
+        // this part ends waits for the next one.
+        founding.ended_serving();
         native.forget_the_person();
         if stop.told() {
-            // The part ended because it was told to stop: what it served is let go by the
-            // process ending, as a kill would let go of it, rather than closed for a start that
-            // will not come. Its endpoint is left for a daemon of the same device started again in
-            // this process, which still holds the port the endpoint bound.
-            *LEFT.lock_recover() = Some((device_key, session.serving().endpoint()));
+            // The part ended because it was told to stop: the device's endpoint closes while the
+            // part's connections on it still run, and what the part served is let go with its
+            // runtime rather than closed for a start that will not come.
+            drop(DeviceEndpoint(endpoint.0.take()));
             drop(session);
             part.end(PART_ENDS);
             return Ok(());
@@ -1070,25 +1071,11 @@ fn serve_device(
         tracing::info!(closed, "the person's part closed the connections it served");
         let held = held.map_err(|error| io::Error::other(format!("{error:#}")))?;
         // The endpoint outlives the part that served on it: the part that starts next takes it
-        // as it is, so the port this device is reached at is never bound a second time, and no
-        // cleanup behind the part that ended can keep it.
-        let restarting = matches!(held, crate::device::Ended::LoggedIn(_));
-        if restarting {
-            handed = Some(session.serving().endpoint());
-        } else {
-            // Ending for good: its endpoint goes first, and is awaited here, so the address it
-            // bound is free before what the part still has to let go of runs.
-            let endpoint = Arc::clone(session.serving());
-            crate::device::serve::ending_step(
-                Some(stop),
-                "the person's part's endpoint",
-                CLOSING_ENDPOINT,
-                move || {
-                    crate::device::workspaces::block_on_owned(async move {
-                        endpoint.close_endpoint().await;
-                    });
-                },
-            );
+        // as it is, so the port this device is reached at is never bound a second time. Ending
+        // for good, it goes first, and is awaited here, so the address it bound is free before
+        // what the part still has to let go of runs.
+        if matches!(held, crate::device::Ended::Stopped) {
+            drop(DeviceEndpoint(endpoint.0.take()));
         }
         // Its workspace service stops answering before the next part opens the same stores and
         // enters as the same device: what it held is already written through, every change kept
@@ -1144,11 +1131,26 @@ fn serve_device(
     }
 }
 
-/// The endpoint a part told to stop left in this process, with the device key it was bound for:
-/// a daemon of that device started again here takes it up, as the part after a sign-in does,
-/// rather than binding a port the stopped part's tasks still hold. A runtime of each part's own,
-/// shut down with the part, would let go of the port and make this slot unneeded.
-static LEFT: std::sync::Mutex<Option<([u8; 32], iroh::Endpoint)>> = std::sync::Mutex::new(None);
+/// This device's endpoint as the daemon keeps it between its person's parts: closed as the daemon
+/// ends, before the last part's runtime ends with the connections on it, so its port is free for
+/// a daemon started next, in this process or another.
+struct DeviceEndpoint(Option<iroh::Endpoint>);
+
+impl Drop for DeviceEndpoint {
+    fn drop(&mut self) {
+        let Some(endpoint) = self.0.take() else {
+            return;
+        };
+        crate::device::serve::ending_step(
+            None,
+            "this device's endpoint",
+            CLOSING_ENDPOINT,
+            move || {
+                drop(tilo_rt::app().block_on(endpoint.close()));
+            },
+        );
+    }
+}
 
 /// In a build that is not a release, a test can hold the daemon between its person's parts, where
 /// a step of the part that ended does not return: what a folder that will not unmount does. The
@@ -1468,9 +1470,9 @@ fn the_persons(
     }
 }
 
-/// How long the endpoint of a person's part that ended may take to close before the next part
-/// starts without waiting for it: the port it bound is the one the next part binds.
-const CLOSING_ENDPOINT: Duration = Duration::from_secs(5);
+/// How long this device's endpoint may take to close as the daemon ends, saying it goes to those
+/// connected rather than leaving them to wait out a silence.
+pub(crate) const CLOSING_ENDPOINT: Duration = Duration::from_secs(5);
 
 /// How long the workspace service of a person's part that ended may take to save what it took
 /// in and close before the next part starts without waiting for it.

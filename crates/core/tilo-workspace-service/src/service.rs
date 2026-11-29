@@ -684,7 +684,10 @@ impl ProtocolHandler for Shared {
 pub struct WorkspaceService {
     sessions: ServiceSessions,
     workspaces: crate::workspaces::Workspaces,
-    actions: Arc<dyn AppActionServer>,
+    /// The app server the embedder handed the service, let go of as the part that opened it
+    /// ends: it reaches the device's apps, which reach back here, so the service keeps it only
+    /// while it serves.
+    actions: std::sync::RwLock<Option<Arc<dyn AppActionServer>>>,
     handlers: Vec<(&'static [u8], Arc<dyn DynProtocolHandler>)>,
     /// The thread the service makes its writes on, once it made one.
     writes: std::sync::OnceLock<Option<crate::workspaces::WritesThread>>,
@@ -745,7 +748,7 @@ impl WorkspaceService {
         let service = Self {
             sessions,
             workspaces,
-            actions,
+            actions: std::sync::RwLock::new(Some(actions)),
             handlers,
             writes: std::sync::OnceLock::new(),
         };
@@ -816,8 +819,21 @@ impl WorkspaceService {
     /// governance) and its embedder's apps, for in-process callers. A
     /// caller is named by [`local_caller`] and its certificate.
     #[must_use]
-    pub fn actions(&self) -> Arc<dyn AppActionServer> {
-        Arc::clone(&self.actions)
+    pub fn actions(&self) -> Option<Arc<dyn AppActionServer>> {
+        self.actions
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Let go of the app server the embedder handed this service, as the part that opened it
+    /// ends: it reaches the device's apps, which reach back here, so the service holds it only
+    /// while it serves.
+    pub fn drop_app_server(&self) {
+        *self
+            .actions
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// The workspace join service of the workspaces served here, for a joining
@@ -881,6 +897,8 @@ impl WorkspaceService {
     pub async fn shutdown(&self) {
         self.workspaces.stop();
         self.sessions.shutdown();
+        self.drop_app_server();
+        self.workspaces.drop_applications();
     }
 }
 

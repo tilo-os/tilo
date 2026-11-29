@@ -332,6 +332,16 @@ impl Providers {
         self.0.invocations.read_recover().clone()
     }
 
+    /// Let go of every provider and answer registered here, as what registered them ends: a
+    /// provider keeps what it answers over, which keeps this registry.
+    pub fn clear(&self) {
+        self.0.provided.write_recover().clear();
+        self.0.taken.lock_recover().clear();
+        *self.0.hosts.write_recover() = None;
+        *self.0.devices.write_recover() = None;
+        *self.0.seat.write_recover() = None;
+    }
+
     /// This registry, by weak reference ([`WeakProviders`]): what a provider it holds keeps to
     /// answer its own calls without keeping the registry alive.
     #[must_use]

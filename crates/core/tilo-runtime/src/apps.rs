@@ -183,8 +183,9 @@ pub struct Apps {
     /// once the runtime opened it.
     device_grants: tilo_peer_state::DeviceGrants,
     /// What a launch into this profile's workspace is granted, once the
-    /// workspace service that holds the person's grants is open.
-    grants: OnceLock<Arc<dyn LaunchGrantsSource>>,
+    /// workspace service that holds the person's grants is open. Reached by a weak reference: the
+    /// service keeps this device's apps, and what it grants is read only while it runs.
+    grants: OnceLock<std::sync::Weak<dyn LaunchGrantsSource>>,
     /// The tilolang instances this daemon starts itself, with no session.
     instances: instances::Instances,
     /// The origin connectors this device runs for its tilolang apps' instances.
@@ -477,8 +478,8 @@ impl Apps {
     /// Read what a launch into this runtime's workspace is granted from
     /// `source` from now on: the workspace service, once it is open.
     pub(crate) fn keep_launch_grants(&self, source: Arc<dyn LaunchGrantsSource>) {
-        self.instances.read_trust_from(Arc::clone(&source));
-        let _ = self.grants.set(source);
+        let _ = self.grants.set(Arc::downgrade(&source));
+        self.instances.read_trust_from(source);
     }
 
     /// What `workspace` trusts for packages ([`LaunchGrantsSource::package_trust`]): nothing
@@ -489,6 +490,7 @@ impl Apps {
     ) -> crate::device::package_runs::PackageTrust {
         self.grants
             .get()
+            .and_then(std::sync::Weak::upgrade)
             .map(|source| source.package_trust(workspace))
             .unwrap_or_default()
     }
@@ -611,6 +613,7 @@ impl Apps {
     fn launch_grants(&self, workspace: &str) -> tilo_permissions::caps::LaunchGrants {
         self.grants
             .get()
+            .and_then(std::sync::Weak::upgrade)
             .map_or_else(tilo_permissions::caps::LaunchGrants::default, |source| {
                 source.launch_grants(workspace)
             })
@@ -917,7 +920,7 @@ impl Apps {
         // The app's own records are what its connector keeps in step, and the workspace grants
         // them to it alone. One that runs no version of the app, or one whose members took the
         // grant back, refuses every change the connector makes: it starts nothing there.
-        let Some(source) = self.grants.get() else {
+        let Some(source) = self.grants.get().and_then(std::sync::Weak::upgrade) else {
             return Err(format!(
                 "workspace {workspace} is not served by this runtime"
             ));
@@ -1098,6 +1101,7 @@ impl Apps {
     pub(crate) fn launches_into(&self, workspace: &str) -> bool {
         self.grants
             .get()
+            .and_then(std::sync::Weak::upgrade)
             .is_some_and(|source| source.serves(workspace))
     }
 

@@ -3208,7 +3208,7 @@ fn a_hosting_daemon_answers_its_environments_media_key_ask() {
                 .is_some(),
             "the host placed the workspace's VM"
         );
-        let actions = service.actions();
+        let actions = service.actions().expect("the service keeps its app server");
         let runtime = tilo_rt::daemon("environment-ask-test").build().unwrap();
         // Asked from this device's runtime, as the host asks its app action server: what the
         // Browser spawns runs while the answer is waited on.

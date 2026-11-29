@@ -114,11 +114,15 @@ async fn post(copies: &Workspaces, own: [u8; 32], person: [u8; 32], device: [u8;
 /// peer protocol version the daemon refused: the person reads which side updates.
 pub(crate) fn watch(workspaces: &Arc<ServiceWorkspaces>) {
     let reported = Arc::new(Reported::default());
-    let told = Arc::clone(workspaces);
+    // The hook is kept by the workspaces it watches: it reaches them back only while they run.
+    let told = Arc::downgrade(workspaces);
     let hook: Arc<tilo_peer_state::direct::Versions> = Arc::new(move |device, theirs| {
         if !reported.first(device, theirs) {
             return;
         }
+        let Some(told) = told.upgrade() else {
+            return;
+        };
         let cert = told.device_cert();
         let copies = told.copies().clone();
         tilo_rt::part().spawn(async move {

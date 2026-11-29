@@ -176,6 +176,15 @@ impl Founding {
         self.announced.notify_waiters();
     }
 
+    /// The part that served ended, and what it left was let go of: nothing it made is kept for a
+    /// founding that asks after it. A call still waiting for the part hears of the next one.
+    pub(crate) fn ended_serving(&self) {
+        self.running
+            .store(false, std::sync::atomic::Ordering::Release);
+        *self.serving.lock_recover() = None;
+        *self.enrolling.lock_recover() = None;
+    }
+
     /// End the founding that waits for this device's person with `why`, as what it was founded
     /// for did not happen: their own workspace is not bound here, so no call of theirs in it would
     /// be admitted.
