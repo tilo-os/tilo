@@ -321,6 +321,11 @@ impl Web {
         Ok(wait_list)
     }
 
+    /// The origin a page asks this host's own HTTP routes at (`page_origin`).
+    fn page_origin(&self) -> Option<&str> {
+        page_origin(self.site.as_ref(), self.server_info.origin.as_deref())
+    }
+
     /// What `/host` answers: who this host is, and where its endpoint is dialled now. A
     /// device dials the host at this address, so it follows the endpoint: a relay the endpoint
     /// reached only after the listener started (its first network report found none, as when
@@ -405,6 +410,15 @@ impl Site {
             .and_then(|host| host.to_str().ok())
             .is_some_and(|host| without_default_port(host).eq_ignore_ascii_case(&self.authority))
     }
+}
+
+/// The origin a page asks this host's own HTTP routes at (`/host`, `/envelope`, the directory
+/// and the rest): the site the deployment serves the page from, which routes those paths to
+/// this host, else this host's own origin. A page arrives from the site, so asking it there
+/// keeps the page's calls on the origin the browser opened and trusts; a host serving its pages
+/// itself answers at its own name.
+fn page_origin<'a>(site: Option<&'a Site>, own_origin: Option<&'a str>) -> Option<&'a str> {
+    site.map_or(own_origin, |site| Some(site.origin.as_str()))
 }
 
 /// `authority` without the port its scheme implies (`tilo.sh:443` is
@@ -678,8 +692,11 @@ async fn serve_parts(parts: WebParts) -> Result<WebHandle, ServerError> {
         // The short links of the invitations the workspaces issue name
         // this host, which answers a page for the invitation a link names
         // (`OPEN_INVITATION_PATH`): the link a member hands over and the
-        // one the mail to an address carries are the same.
-        if let Some(origin) = &public_origin {
+        // one the mail to an address carries are the same. Named where its
+        // pages are reached, the deployment's site when it has one: a link
+        // names the origin a browser opens and trusts, and the site routes
+        // the host's paths.
+        if let Some(origin) = web.page_origin() {
             let _ = workspaces.invitations_at(origin);
         }
     }
@@ -1235,7 +1252,7 @@ async fn handle(web: &Web, request: Request<hyper::body::Incoming>) -> Response<
             let address = web.server_info.address.as_ref()?;
             address.web.clone()
         });
-        return page::answer(&address, link.as_ref(), web.server_info.origin.as_deref());
+        return page::answer(&address, link.as_ref(), web.page_origin());
     }
     // A person's picture, which a place outside Tilo fetches at the public
     // address a bridged post names.

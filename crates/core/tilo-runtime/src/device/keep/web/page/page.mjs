@@ -551,7 +551,10 @@ function start() {
   };
   const pageCalls = () => {
     callsStarted ??= (async () => {
-      const {origin} = config.link;
+      // The host's own routes are asked where the page and its membership are: the site the
+      // deployment serves it from, not the WebTransport listener's origin, which a browser
+      // reaches only as the link pins it.
+      const origin = peer ?? config.link.origin;
       const {chosenDisplayName, keptMembership} = await siteModule('workspaces.mjs');
       const membership = keptMembership({host: {origin}});
       if (!membership?.userPublicKey) throw new Error('this browser kept no membership here');
@@ -659,6 +662,22 @@ function start() {
     }
     said.textContent = words ?? '';
     if (state) said.dataset.state = state; else delete said.dataset.state;
+  };
+  // A link the workspace answered for one press to hand over (a row that copies it): the page
+  // writes it to the clipboard, and where the browser takes no write, the notice itself shows it
+  // to copy by hand. One link is written once, however often the page is patched.
+  let copiedLink = null;
+  const copyOffered = () => {
+    const link = page.querySelector('.tilo-search-notice[data-copy]')?.dataset.copy;
+    if (!link || link === copiedLink) return;
+    copiedLink = link;
+    if (!navigator.clipboard?.writeText) {
+      sayOnPage('Copy the invite link above to hand it on.', 'failed');
+      return;
+    }
+    navigator.clipboard.writeText(link).then(
+      () => sayOnPage('An invite link is on your clipboard.'),
+      () => sayOnPage('Copy the invite link above to hand it on.', 'failed'));
   };
   // Offer the browser's rows once the page can run them: a person already
   // kept with a passkey has nothing to keep, and one kept at all has no
@@ -949,6 +968,7 @@ function start() {
     follow();
     armBrowserRows();
     signAsked();
+    copyOffered();
     // An element the patch brought in is new: it wears what the call says now, and its canvas
     // gets the next frame.
     paintCallTiles();
@@ -1077,6 +1097,7 @@ function start() {
     if (kept && (kept.dataset.a === 'value' || kept.dataset.a === 'edit')) typed(kept);
     follow();
     armBrowserRows();
+    copyOffered();
     // The view came whole: the page asks for the look this browser reads pages in, if it has
     // not been drawn in it yet.
     tellLook();

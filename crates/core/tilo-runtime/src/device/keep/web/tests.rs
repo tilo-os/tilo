@@ -1536,3 +1536,20 @@ async fn a_closed_iphone_app_is_told_through_the_key_the_configuration_names() {
 
     server.shutdown().await;
 }
+
+/// A page asks its host's own HTTP routes at the site its deployment serves it from, when the
+/// host knows one, so the browser opens and trusts the origin it came from (and the site routes
+/// the host's paths); a host serving its own pages answers at its own name.
+#[test]
+fn a_page_asks_its_host_at_the_site_that_serves_it() {
+    let site = Site::new("https://tilo.sh/").expect("a site");
+    assert_eq!(
+        page_origin(Some(&site), Some("https://eu1.tilo.sh")),
+        Some("https://tilo.sh")
+    );
+    assert_eq!(
+        page_origin(None, Some("https://eu1.tilo.sh")),
+        Some("https://eu1.tilo.sh")
+    );
+    assert_eq!(page_origin(None, None), None);
+}

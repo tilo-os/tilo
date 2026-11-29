@@ -30,7 +30,8 @@ use std::time::Duration;
 use tilo_actions::remote::native_media::{Request, Snapshot};
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, Caller, CatalogueQuery, InvocationReceipt, InvokeArgument,
-    InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget, SIGNED_ARGUMENT, SignFacts, pending,
+    InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget, SIGNED_ARGUMENT, SignFacts,
+    WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_INVITE, pending,
 };
 use tilo_actions::{ActionAddress, ActionOutput, InvocationId, InvocationUpdate};
 use tilo_lock::MutexRecover as _;
@@ -290,6 +291,7 @@ impl Inner {
                 rows: Vec::new(),
                 notes: None,
                 notice: None,
+                copy: None,
                 asking: None,
                 pending: None,
                 signing: None,
@@ -1195,6 +1197,27 @@ const SEARCH_SIGN: u32 = 5;
 /// The element number of that action's first field: past every row.
 const SEARCH_FIRST_FIELD: u32 = 1 << 20;
 
+/// The row that hands an invitation over in one press: the workspace makes a short link at the
+/// editor's part, and the page copies it.
+const COPY_INVITE_LABEL: &str = "Copy an invite link";
+/// What that row says it gives.
+const COPY_INVITE_HINT: &str = "Anyone with it joins as an editor";
+
+/// Whether what the person typed is about handing an invitation over in one press: every word
+/// they typed begins a word of the row's own.
+fn hands_invite(typed: &str) -> bool {
+    let words = format!("{COPY_INVITE_LABEL} {COPY_INVITE_HINT}").to_lowercase();
+    let words: Vec<&str> = words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let typed = typed.trim().to_lowercase();
+    !typed.is_empty()
+        && typed
+            .split_whitespace()
+            .all(|typed| words.iter().any(|word| word.starts_with(typed)))
+}
+
 /// The workspace's search page, as its person left it.
 struct Search {
     workspace_id: WorkspaceId,
@@ -1205,6 +1228,9 @@ struct Search {
     notes: Option<String>,
     /// What the last action answered.
     notice: Option<String>,
+    /// The link the last answer offers to hand over in one press: the page copies it, where the
+    /// browser takes the write, and shows it to copy by hand where it does not.
+    copy: Option<String>,
     /// The fields of the action the person chose, while they fill them.
     asking: Option<Asking>,
     /// The action the page ran and waits on.
@@ -1312,6 +1338,9 @@ struct RowRun {
     /// confirmation is shown and refused at.
     revision: String,
     fields: Vec<RowField>,
+    /// The arguments the person asked for by pressing the row itself (a row that hands
+    /// something over at a part it names), before any its fields fill.
+    preset: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One thing a row's action needs typed: the parameter it fills, as the action describes it.
@@ -1391,6 +1420,7 @@ impl Search {
         let typed = needle.trim();
         let query = typed.to_lowercase();
         self.rows.clear();
+        self.copy = None;
         let mut notes: Vec<&str> = Vec::new();
         // The apps stand first and always: with nothing typed the page is the way in to all
         // of them.
@@ -1540,6 +1570,55 @@ impl Search {
                         target,
                         revision: page.revision.clone(),
                         fields,
+                        preset: serde_json::Map::new(),
+                    }),
+                    browser: None,
+                    app: false,
+                });
+            }
+        }
+        // One press hands an invitation over: the workspace makes a short link at the editor's
+        // part (the link the mail to an address carries), and the page copies it. Offered to
+        // whoever the workspace lets invite, which its own catalogue says by listing the action.
+        if hands_invite(typed) {
+            let invite = waited(self.dispatch.query(
+                &self.caller,
+                CatalogueQuery {
+                    needle: WORKSPACE_INVITE.to_owned(),
+                    provider: Some(WORKSPACE_GOVERNANCE_PROVIDER.to_owned()),
+                    max_results: 10,
+                    ..CatalogueQuery::default()
+                },
+            ))
+            .ok()
+            .and_then(Result::ok);
+            if let Some(page) = invite
+                && page.rows.iter().any(|row| {
+                    row.action
+                        .as_ref()
+                        .is_some_and(|action| action.address.action == WORKSPACE_INVITE)
+                })
+            {
+                let id = self.next_id();
+                self.rows.push(SearchRow {
+                    id,
+                    label: COPY_INVITE_LABEL.to_owned(),
+                    secondary: COPY_INVITE_HINT.to_owned(),
+                    href: None,
+                    run: Some(RowRun {
+                        target: RemoteActionTarget {
+                            provider: WORKSPACE_GOVERNANCE_PROVIDER.to_owned(),
+                            address: ActionAddress::new(
+                                self.workspace_id.to_string(),
+                                WORKSPACE_INVITE,
+                            ),
+                        },
+                        revision: page.revision,
+                        fields: Vec::new(),
+                        preset: serde_json::Map::from_iter([(
+                            "role".to_owned(),
+                            serde_json::Value::String("editor".to_owned()),
+                        )]),
                     }),
                     browser: None,
                     app: false,
@@ -1606,7 +1685,13 @@ impl Search {
             return;
         };
         if run.fields.is_empty() {
-            self.invoke(label, run, InvokeArgument::None);
+            let mut run = run;
+            let argument = if run.preset.is_empty() {
+                InvokeArgument::None
+            } else {
+                InvokeArgument::Json(std::mem::take(&mut run.preset))
+            };
+            self.invoke(label, run, argument);
         } else {
             self.asking = Some(Asking {
                 label,
@@ -1622,7 +1707,7 @@ impl Search {
         let Some(asking) = self.asking.take() else {
             return;
         };
-        let mut arguments = serde_json::Map::new();
+        let mut arguments = asking.run.preset.clone();
         for (field, typed) in asking.run.fields.iter().zip(&asking.values) {
             let Some(value) = field.value(typed) else {
                 self.notice = Some(format!(
@@ -1664,6 +1749,7 @@ impl Search {
     fn ask(&mut self, label: String, request: InvokeRequest, signed_on: Option<&SignFacts>) {
         let invocation = request.invocation;
         self.signing = None;
+        self.copy = None;
         let answered = waited(self.dispatch.invoke(&self.caller, request.clone()));
         // The host answers it in its receipt or as its refusal, as the way the call took decides.
         if let Ok(
@@ -1702,7 +1788,14 @@ impl Search {
                 self.pending = Some(PendingRun { invocation, label });
                 running
             }
-            Ok(InvocationReceipt { status, .. }) => said_of_status(&label, status),
+            Ok(InvocationReceipt { status, .. }) => {
+                if label == COPY_INVITE_LABEL
+                    && let ReceiptStatus::Completed { output } = &status
+                {
+                    self.copy = invite_link_of(output);
+                }
+                said_of_status(&label, status)
+            }
             Err(refusal) => format!("{label}: {}", refused_words(&refusal)),
         });
     }
@@ -1744,25 +1837,32 @@ impl Search {
     /// Whether the action the page waits on has settled: what it answered is then the page's
     /// notice.
     fn settled(&mut self) -> bool {
-        let Some(run) = &self.pending else {
+        let Some(run) = self.pending.as_ref() else {
             return false;
         };
-        let notice = match self
+        let label = run.label.clone();
+        let update = self
             .dispatch
             .observe(&self.caller, &run.invocation)
-            .map(|state| state.update)
-        {
-            Some(InvocationUpdate::Succeeded { output, .. }) => said_of(&run.label, &output),
-            Some(InvocationUpdate::Failed { error, .. }) => {
-                format!("{}: {}", run.label, error.message)
+            .map(|state| state.update);
+        let notice = match update {
+            Some(InvocationUpdate::Succeeded { output, .. }) => {
+                if label == COPY_INVITE_LABEL {
+                    self.copy = invite_link_of(&output);
+                }
+                said_of(&label, &output)
             }
-            Some(InvocationUpdate::Cancelled { message, .. }) => format!(
-                "{}: {}",
-                run.label,
-                message.unwrap_or_else(|| "stopped.".to_owned())
-            ),
+            Some(InvocationUpdate::Failed { error, .. }) => {
+                format!("{label}: {}", error.message)
+            }
+            Some(InvocationUpdate::Cancelled { message, .. }) => {
+                format!(
+                    "{label}: {}",
+                    message.unwrap_or_else(|| "stopped.".to_owned())
+                )
+            }
             Some(_) => return false,
-            None => format!("{}: the device no longer knows of it.", run.label),
+            None => format!("{label}: the device no longer knows of it."),
         };
         self.notice = Some(notice);
         self.pending = None;
@@ -1771,7 +1871,12 @@ impl Search {
 
     /// The results as they stand, under the field.
     fn results(&self) -> String {
-        let mut html = results_html(&self.rows, self.notice.as_deref(), self.notes.as_deref());
+        let mut html = results_html(
+            &self.rows,
+            self.notice.as_deref(),
+            self.notes.as_deref(),
+            self.copy.as_deref(),
+        );
         if let Some(asking) = &self.asking {
             html = asking_html(&asking.label, &asking.run.fields, &asking.values) + &html;
         }
@@ -1819,12 +1924,25 @@ fn field_title(name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The link an invitation's answer offers to hand over in one press: the short link the
+/// workspace keeps the invitation under, the one its mail to an address carries, else the
+/// invitation's own.
+fn invite_link_of(output: &ActionOutput) -> Option<String> {
+    let Some(serde_json::Value::Object(fields)) = &output.value else {
+        return None;
+    };
+    ["short_link", "link"]
+        .iter()
+        .find_map(|key| fields.get(*key).and_then(serde_json::Value::as_str))
+        .map(str::to_owned)
+}
+
 /// What the action `label` answered, as a person reads it: the value it answered with, when it
 /// names something readable, or that it is done.
 fn said_of(label: &str, output: &ActionOutput) -> String {
     let said = match &output.value {
         Some(serde_json::Value::String(text)) => Some(text.clone()),
-        Some(serde_json::Value::Object(fields)) => ["link", "url", "text", "message"]
+        Some(serde_json::Value::Object(fields)) => ["short_link", "link", "url", "text", "message"]
             .iter()
             .find_map(|key| fields.get(*key).and_then(serde_json::Value::as_str))
             .map(str::to_owned),
@@ -1874,14 +1992,33 @@ fn asking_html(label: &str, fields: &[RowField], values: &[String]) -> String {
 /// The rows of the search page, grouped: the apps, then what the workspace holds and what its
 /// actions offer. `notice` says what the last action answered, and `notes` what could not be
 /// searched here.
-fn results_html(rows: &[SearchRow], notice: Option<&str>, notes: Option<&str>) -> String {
+fn results_html(
+    rows: &[SearchRow],
+    notice: Option<&str>,
+    notes: Option<&str>,
+    copy: Option<&str>,
+) -> String {
     let mut out = String::new();
     if let Some(notice) = notice {
-        let _ = write!(
-            out,
-            "<p class=\"tilo-search-notice\" role=\"status\">{}</p>",
-            escape(notice)
-        );
+        // A link answered to be handed over in one press: the page copies it (`page.mjs`), and
+        // the notice shows it for a person whose browser takes no write.
+        match copy {
+            Some(link) => {
+                let _ = write!(
+                    out,
+                    "<p class=\"tilo-search-notice\" role=\"status\" data-copy=\"{}\">{}</p>",
+                    escape(link),
+                    escape(notice)
+                );
+            }
+            None => {
+                let _ = write!(
+                    out,
+                    "<p class=\"tilo-search-notice\" role=\"status\">{}</p>",
+                    escape(notice)
+                );
+            }
+        }
     }
     if let Some(notes) = notes {
         let _ = write!(out, "<p class=\"tilo-search-note\">{}</p>", escape(notes));
@@ -2051,3 +2188,35 @@ border-radius:8px;background:var(--tilo-ground);color:var(--tilo-text);font:inhe
 .tilo-search-form-actions button{padding:7px 14px;border:0;border-radius:8px;font:inherit;font-size:14px;\
 background:var(--tilo-hover);color:var(--tilo-text);}\
 .tilo-search-form-actions button[type=submit]{background:var(--tilo-accent);color:var(--tilo-on-accent);}";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_for_copying_an_invite_finds_the_one_press_row() {
+        assert!(hands_invite("copy invite"));
+        assert!(hands_invite("Copy an invite"));
+        assert!(!hands_invite("set your name"));
+        assert!(!hands_invite("invitations"));
+    }
+
+    #[test]
+    fn an_invitation_answers_the_short_link_a_person_hands_over() {
+        let output = ActionOutput {
+            value: Some(serde_json::json!({
+                "link": "https://site.example/#/w/abc?invite=long",
+                "short_link": "https://site.example/#/w/abc?invite=short",
+            })),
+            resources: Vec::new(),
+        };
+        assert_eq!(
+            invite_link_of(&output).as_deref(),
+            Some("https://site.example/#/w/abc?invite=short")
+        );
+        assert_eq!(
+            said_of(COPY_INVITE_LABEL, &output),
+            format!("{COPY_INVITE_LABEL}: https://site.example/#/w/abc?invite=short")
+        );
+    }
+}
