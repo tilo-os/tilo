@@ -303,8 +303,92 @@ class ICloudDouble(LocalMailServer):
 
 def until_value(what: str, check, deadline: float = 30.0, step: float = 0.1):
     """`until`, with the deadline named per call: every step here is bounded by
-    what a person would wait, and a control that never comes is a finding."""
+    what a person would wait, and a control that never comes is a finding. A wait
+    for what a failed step of the walk already waited out does not wait again."""
+    waited_by = never_came.get(what)
+    if waited_by is not None:
+        raise Failed(f"not reached: step {waited_by!r} waited for {what} and it never came")
     return until(what, check, deadline, step)
+
+
+#: How long a step waits for a control or words once a step before it in the walk failed. A walk
+#: is most often run on an app that is broken, again and again until it is not, and a failed step
+#: tends to leave what the steps after it look for unmade: each would wait out its whole patience
+#: for it. A step that does not hang on the failure still finds what it looks for in this time.
+CUT_PATIENCE = 5.0
+
+#: The step whose failure cut the patience of the steps after it (`CUT_PATIENCE`), or None.
+patience_cut_by: str | None = None
+
+#: What a failed step of the walk timed out waiting for, each by that step: an app that never
+#: published its actions, a window that never opened. A later wait for the same thing fails at once.
+never_came: dict[str, str] = {}
+
+#: How `until` words a wait that ran out, before the wait's own words.
+TIMED_OUT = "timed out waiting for "
+
+
+def patience(seconds: float) -> float:
+    """A wait for what a person looks for: `seconds`, or less once a step of the walk failed."""
+    return seconds if patience_cut_by is None else min(seconds, CUT_PATIENCE)
+
+
+def until_shown(what: str, check, deadline: float = 30.0, step: float = 0.1):
+    """`until_value` for what a person looks for on screen: a control, a row, a search's
+    answer. Its patience is cut once a step of the walk failed (`patience`)."""
+    return until_value(what, check, patience(deadline), step)
+
+
+#: The shortest words a later step looks for that are matched against what a failed step typed:
+#: shorter ones ("OK", "Hi") stand for too much else to say one step hangs on another.
+SHORTEST_HELD_WORDS = 4
+
+
+def typed_by(ops: list, variant: str) -> list[str]:
+    """What a step's ops type: the state it makes that a step after it may look for."""
+    typed = []
+    for op in ops:
+        if isinstance(op, dict) and "type" in op:
+            with contextlib.suppress(Failed):
+                text = pick(op["type"], variant)
+                if isinstance(text, str):
+                    typed.append(text)
+    return typed
+
+
+def looked_for(ops: list) -> list[str]:
+    """Every word a step's ops name but what they type and the keys they press: the controls,
+    rows, words and searches the step looks for."""
+    words: list[str] = []
+
+    def gather(value, key=None):
+        if key in ("type", "key"):
+            return
+        if isinstance(value, str):
+            words.append(value)
+        elif isinstance(value, dict):
+            for inner, held in value.items():
+                gather(held, inner)
+        elif isinstance(value, list):
+            for held in value:
+                gather(held)
+
+    for op in ops:
+        gather(op)
+    return words
+
+
+def hangs_on(looked: list[str], unmade: dict[str, str]) -> tuple[str, str] | None:
+    """The first word of `looked` that is part of text a step failed to type (`unmade`, each
+    text by the step that should have typed it), with that step; None when the step looks for
+    nothing a failed step should have made."""
+    for word in looked:
+        if len(word) < SHORTEST_HELD_WORDS:
+            continue
+        for typed, by in unmade.items():
+            if word in typed or (len(typed) >= SHORTEST_HELD_WORDS and typed in word):
+                return word, by
+    return None
 
 
 def held_workspace(session: Session) -> str | None:
@@ -1481,7 +1565,7 @@ def press(session: Session, selector, verb: str = "activate") -> dict:
 def hover(session: Session, selector: str, deadline: float = 20.0) -> dict:
     """Rest the pointer on the control `selector` names: what a row's own
     controls appear for."""
-    target = until_value(f"the control {selector!r} to rest on",
+    target = until_shown(f"the control {selector!r} to rest on",
                          lambda: control(session, selector), deadline)
     x, y, w, h = target["rect"]
     session.control({"op": "pointer_move", "x": x + w / 2, "y": y + h / 2})
@@ -2395,7 +2479,7 @@ class Walk:
         control whose own press the walk cannot address by name. One past the
         window's edge is wheeled into it first, as a person reaches it."""
         selector = pick(value, self.variant)
-        target = until_value(f"the control {selector!r}", lambda: control(self.session, selector))
+        target = until_shown(f"the control {selector!r}", lambda: control(self.session, selector))
         target = into_view(self.session, selector, self.window_of(), target)
         x, y, w, h = target["rect"]
         self.session.click_at(x + w / 2, y + h / 2)
@@ -2424,7 +2508,7 @@ class Walk:
         name = pick(value, self.variant)
         window = self.window_of()
         show_sidebar(self.session, window, name)
-        target = until_value(f"the row {name!r} in the window",
+        target = until_shown(f"the row {name!r} in the window",
                              lambda: row_of(self.session, self.window_of(), name), 30)
         x, y, w, h = target["rect"]
         self.session.click_at(x + w / 2, y + h / 2)
@@ -2436,7 +2520,7 @@ class Walk:
         name = pick(value, self.variant)
         window = self.window_of()
         show_sidebar(self.session, window, name)
-        target = until_value(f"the row {name!r} in the window",
+        target = until_shown(f"the row {name!r} in the window",
                              lambda: row_of(self.session, self.window_of(), name), 30)
         x, y, w, h = target["rect"]
         self.session.right_click_at(x + w / 2, y + h / 2)
@@ -2446,7 +2530,7 @@ class Walk:
         """A second-button press where the control `selector` names is drawn: a
         row's or an area's own menu, opened the way a person opens it."""
         selector = pick(value, self.variant)
-        target = until_value(f"the control {selector!r}", lambda: control(self.session, selector))
+        target = until_shown(f"the control {selector!r}", lambda: control(self.session, selector))
         x, y, w, h = target["rect"]
         self.session.right_click_at(x + w / 2, y + h / 2)
         return {"right_clicked": selector, "rect": target["rect"]}
@@ -2663,14 +2747,14 @@ class Walk:
             # A control the window draws: a menu's item stands nowhere until its
             # menu opens, and a press aimed at it before then lands on nothing.
             wanted = value["shown"]
-            until_value(
+            until_shown(
                 f"the control {wanted!r} to be drawn",
                 lambda: (lambda target: target if target is not None and drawn(target) else None)(
                     control(self.session, wanted)),
                 30)
             return {"shown": wanted}
         selector = pick(value, self.variant)
-        until_value(f"the control {selector!r}", lambda: control(self.session, selector), 30)
+        until_shown(f"the control {selector!r}", lambda: control(self.session, selector), 30)
         return {"control": selector}
 
     def op_tree(self, value) -> dict:
@@ -2681,7 +2765,7 @@ class Walk:
         the note it was made in. A row that is not drawn is the finding: the app
         may hold what its window does not show."""
         def row(name: str) -> dict:
-            return until_value(
+            return until_shown(
                 f"the row {name!r} in the window",
                 lambda: row_of(self.session, self.window_of(), name), 30)
 
@@ -2714,7 +2798,7 @@ class Walk:
                 ]
                 return min(drawn_under, key=lambda target: target["rect"][1]) if drawn_under else None
 
-            child = until_value(
+            child = until_shown(
                 f"the row {child_name!r} under {parent_name!r}", under, 30)
             return {"under": value["under"], "child": child["rect"], "parent": parent["rect"]}
         rows = [row(name) for name in value["rows"]]
@@ -2733,7 +2817,7 @@ class Walk:
         answered = {}
         if "field" in value:
             name = value["field"]
-            target = until_value(
+            target = until_shown(
                 f"the form's field {name!r}", lambda: control(self.session, name), 30)
             x, y, w, h = target["rect"]
             self.session.click_at(x + w / 2, y + h / 2)
@@ -2746,7 +2830,7 @@ class Walk:
                          if t.get("name") == name]
                 return max(found, key=lambda t: t["rect"][1]) if found else None
 
-            target = until_value(f"the form's submit {name!r}", button, 30)
+            target = until_shown(f"the form's submit {name!r}", button, 30)
             x, y, w, h = target["rect"]
             self.session.click_at(x + w / 2, y + h / 2)
             answered["submit"] = {"name": name, "rect": target["rect"]}
@@ -2771,7 +2855,7 @@ class Walk:
                         ("Search the web for", "Send to Assistant"))]
             return hits or None
 
-        hits = until_value(f"the search for {query!r} to find it", found, 45)
+        hits = until_shown(f"the search for {query!r} to find it", found, 45)
         return {"query": query, "rows": hits}
 
     def op_actions(self, value) -> dict:
@@ -2829,7 +2913,7 @@ class Walk:
         of selectors of which one is enough — the same thing, named differently
         by the versions. One missing is the step's failure, named."""
         wanted = value.get("see") if isinstance(value, dict) else value
-        deadline = float(value.get("within", 10)) if isinstance(value, dict) else 10.0
+        deadline = patience(float(value.get("within", 10)) if isinstance(value, dict) else 10.0)
         entries = [alternative(entry, self.variant) for entry in wanted]
         entries = [entry for entry in entries if entry is not None]
 
@@ -2871,7 +2955,7 @@ class Walk:
         so a list still filling in is given its time."""
         selector = pick(value["see"], self.variant)
         wanted = int(value["is"])
-        deadline = float(value.get("within", 10))
+        deadline = patience(float(value.get("within", 10)))
 
         def held() -> int:
             return sum(1 for target in targets_of(self.session, [selector])
@@ -2894,7 +2978,7 @@ class Walk:
         """What must be gone now: a sheet closed, a banner dismissed. Each
         selector named must stop being drawn within the patience given."""
         wanted = value.get("see") if isinstance(value, dict) else value
-        deadline = float(value.get("within", 10)) if isinstance(value, dict) else 10.0
+        deadline = patience(float(value.get("within", 10)) if isinstance(value, dict) else 10.0)
         entries = [e for e in (alternative(entry, self.variant) for entry in wanted) if e]
 
         def still() -> list:
@@ -3330,13 +3414,13 @@ class Walk:
     def op_result(self, value) -> dict:
         """The open search lists a row of `value`'s words, within ten seconds."""
         text = pick(value, self.variant)
-        index, row = until_value(f"a search row of {text!r}", lambda: self.search_hit(text), 10, 0.02)
+        index, row = until_shown(f"a search row of {text!r}", lambda: self.search_hit(text), 10, 0.02)
         return {"row": index, "title": row.get("title")}
 
     def op_choose_result(self, value) -> dict:
         """Choose the open search's row of `value`'s words, as Enter on it does."""
         text = pick(value, self.variant)
-        index, row = until_value(f"a search row of {text!r}", lambda: self.search_hit(text), 10, 0.02)
+        index, row = until_shown(f"a search row of {text!r}", lambda: self.search_hit(text), 10, 0.02)
         self.session.invoke(SHELL, SHELL_RESOURCE, "choose-search-row", {"row": index})
         return {"chose": row.get("title"), "row": index}
 
@@ -3441,7 +3525,7 @@ class Walk:
         if value is None:
             return {}
         wanted = {k: v for k, v in value.items() if k != "within"}
-        deadline = float(value.get("within", 10))
+        deadline = patience(float(value.get("within", 10)))
 
         def read(dump: dict, path: str):
             return at_path(dump, path)
@@ -3545,7 +3629,7 @@ class Walk:
         dy = float(value["dy"])
         at = value.get("at")
         if at:
-            target = until_value(f"the control {at!r}", lambda: control(self.session, at))
+            target = until_shown(f"the control {at!r}", lambda: control(self.session, at))
             x, y, w, h = target["rect"]
             x, y = x + w / 2, y + h / 2
         else:
@@ -3696,7 +3780,7 @@ class Walk:
                     return target
             return None
 
-        target = until_value(f"one of {offered!r}", shown, deadline)
+        target = until_shown(f"one of {offered!r}", shown, deadline)
         x, y, w, h = target["rect"]
         self.session.click_at(x + w / 2, y + h / 2)
         return {"pressed": target.get("name")}
@@ -4019,6 +4103,7 @@ class Walk:
     # -- a step ---------------------------------------------------------------------------
 
     def step(self, index: int, step: dict) -> dict:
+        global patience_cut_by
         began = time.monotonic()
         self.step_index, self.step_id = index, step["id"]
         theme_waited_before = self.theme_waited_ms
@@ -4034,6 +4119,21 @@ class Walk:
         self.frames_seen = {}
         self.shots_held = []
         self.step_on = step.get("on")
+        cut_by = patience_cut_by
+        # A step that looks for what a failed step should have typed cannot find it: it fails at
+        # once, saying which step it hangs on, instead of waiting out its patience.
+        hung = hangs_on(looked_for(ops), self.unmade)
+        if hung is not None:
+            word, by = hung
+            record["failed"] = (f"not reached: it looks for {word!r}, which step {by!r} should "
+                                f"have made, and {by!r} failed")
+            record["not_reached_for"] = by
+            record["took_ms"] = 0
+            for typed in typed_by(ops, self.variant):
+                self.unmade.setdefault(typed, step["id"])
+            self.steps.append(record)
+            print(f"  {record['id']}: failed — {record['failed']} (0 ms)", file=sys.stderr)
+            return record
         try:
             for op in ops:
                 # Each op's own time, so a step over its budget says where the time went, and
@@ -4138,6 +4238,8 @@ class Walk:
                                          and "/" not in t["name"] and "~" not in t["name"]})
         except Failed as error:
             record["failed"] = str(error)
+            if record["failed"].startswith(TIMED_OUT):
+                never_came.setdefault(record["failed"][len(TIMED_OUT):], step["id"])
             # Where the time went is the finding of a step over its budget.
             spent = [f"{next(iter(op))} {op['took_ms']} ms" for op in record["ops"]
                      if "took_ms" in op]
@@ -4145,6 +4247,14 @@ class Walk:
                 spent.append(f"shots {record['shots_ms']} ms")
             if spent and "budget" in record["failed"]:
                 record["failed"] += f" ({', '.join(spent)})"
+            if cut_by is not None:
+                record["failed"] += (f" (its waits cut to {CUT_PATIENCE:g} s after step "
+                                     f"{cut_by!r} failed)")
+            # What it should have typed is unmade, and the steps after it wait less.
+            for typed in typed_by(ops, self.variant):
+                self.unmade.setdefault(typed, step["id"])
+            if patience_cut_by is None:
+                patience_cut_by = step["id"]
             record["took_ms"] = record.get("took_ms") or round((time.monotonic() - began) * 1000)
             # What a failed step looks like is the finding: shoot it, and go on.
             # What the app offered instead is the finding too, so a step that
@@ -4194,10 +4304,17 @@ class Walk:
             self.set_dark(False)
         began = time.monotonic()
         self.began_epoch = time.time()
+        global patience_cut_by
+        patience_cut_by = None
+        never_came.clear()
+        # What a failed step should have typed, each text by that step.
+        self.unmade: dict[str, str] = {}
         try:
             for index, step in enumerate(spec["steps"], start=1):
                 self.step(index, step)
         finally:
+            patience_cut_by = None
+            never_came.clear()
             found = {"variant": self.variant, "app": self.v.get("id") or self.variant,
                      "session_start_ms": started,
                      "walk_ms": round((time.monotonic() - began) * 1000),

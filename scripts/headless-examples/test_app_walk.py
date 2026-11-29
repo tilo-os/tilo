@@ -1653,5 +1653,60 @@ class HoldingEachOpenToTheBar(unittest.TestCase):
         page = walk.write_report(report, out).read_text()
         self.assertIn("**tl** cold: 412 ms over the bar", page)
 
+class FailingFastAfterAFailedStep(unittest.TestCase):
+    """A walk run on a broken app: after one step fails, the steps that look for what it should
+    have made fail at once, and the others wait less."""
+
+    def walker(self):
+        spec = {"tl": {"id": "chat", "package": "chat"}, "steps": []}
+        walked = walk.Walk(spec, "tl", Path("/nonexistent"), Path("/nonexistent"), session=None)
+        walked.unmade = {}
+        return walked
+
+    def test_a_step_looking_for_what_a_failed_step_typed_is_not_reached(self):
+        walked = self.walker()
+        walked.unmade = {"Hello team": "send"}
+        record = walked.step(5, {"id": "reply", "said": "Reply to the message",
+                                 "ops": {"tl": [{"hover": {"prefix": "Hello"}}]}})
+        self.assertEqual(record["not_reached_for"], "send")
+        self.assertIn("'send' failed", record["failed"])
+        self.assertEqual((record["took_ms"], walked.steps), (0, [record]))
+
+    def test_what_a_step_not_reached_types_is_unmade_too(self):
+        walked = self.walker()
+        walked.unmade = {"Hello team": "send"}
+        walked.step(5, {"id": "reply", "said": "Reply", "ops": [
+            {"click": {"prefix": "Hello"}}, {"type": "Thanks all"}]})
+        self.assertEqual(walked.unmade, {"Hello team": "send", "Thanks all": "reply"})
+
+    def test_a_step_that_types_its_own_words_does_not_hang_on_another(self):
+        ops = [{"type": "Hello"}, {"key": "Enter"}, {"must": ["Hello again"]}]
+        self.assertIsNone(walk.hangs_on(walk.looked_for(ops), {"Hello team": "send"}))
+        self.assertEqual(walk.typed_by(ops, "tl"), ["Hello"])
+
+    def test_short_words_hang_on_nothing(self):
+        self.assertIsNone(walk.hangs_on(["OK", "Hi"], {"Hi there, OK?": "send"}))
+
+    def test_a_wait_a_failed_step_waited_out_does_not_wait_again(self):
+        walk.never_came["calc to publish its actions"] = "open"
+        try:
+            began = time.monotonic()
+            with self.assertRaisesRegex(walk.Failed, "step 'open' waited for calc"):
+                walk.until_value("calc to publish its actions", lambda: None, 120)
+            self.assertLess(time.monotonic() - began, 1)
+            self.assertEqual(walk.until_value("something else", lambda: 7, 1), 7)
+        finally:
+            walk.never_came.clear()
+
+    def test_a_failure_cuts_the_patience_of_what_follows_until_the_walk_ends(self):
+        self.assertEqual(walk.patience(20), 20)
+        walk.patience_cut_by = "send"
+        try:
+            self.assertEqual(walk.patience(20), walk.CUT_PATIENCE)
+            self.assertEqual(walk.patience(1), 1)
+        finally:
+            walk.patience_cut_by = None
+
+
 if __name__ == "__main__":
     unittest.main()
