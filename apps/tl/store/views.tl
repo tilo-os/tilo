@@ -42,7 +42,7 @@ view catalogue(s: Store) {
             sidebar_title: "App Store",
         ) {
             on search(q: Text): set(searched, q)
-            actions: {
+            overview_actions: {
                 catalogue_actions(s, page)
             }
             sidebar: {
