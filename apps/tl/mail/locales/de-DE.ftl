@@ -702,7 +702,7 @@ d-n2xgxnbw = Nachricht
     .w-one-link-in-this-message = Ein Link dieser Nachricht
     .w-links-in-this-message = { $len } Links dieser Nachricht
     .w-copy-link = Link kopieren
-
+    .w-add-to-calendar = Zum Kalender hinzufügen
 d-llqqdcy5 = Anhang-Chip
     .w-save = Speichern
     .w-not-downloaded = { $name }, nicht heruntergeladen

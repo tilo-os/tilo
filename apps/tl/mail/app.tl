@@ -3157,6 +3157,17 @@ view message(m: Message) {
                     }
                 }
             }
+            // An invitation the message came with is one press from the calendar: Calendar opens
+            // the file and takes the event in.
+            for f in m.attachments {
+                if f.name.lower().ends_with(".ics") {
+                    row(gap: .tight) {
+                        ui.Button(std.say("Add to calendar"), icon: .calendar) {
+                            on press: open_attachment(m, f.name)
+                        }
+                    }
+                }
+            }
         }
     }
 }

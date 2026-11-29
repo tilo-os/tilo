@@ -2904,6 +2904,15 @@ view account_notices(c: Calendars) {
     }
     // A calendar kept by an account the workspace no longer configures said nothing of its
     // server: its events stand as they were last read.
+    // A workspace with no calendar account yet says where one is added, under the other notices.
+    if c.accounts.is_empty() {
+        stack(padding: .group, gap: .tight) {
+            ui.Link(
+                "settings://external_accounts",
+                label: std.say("Add a calendar account in Settings"),
+            )
+        }
+    }
     for k in c.calendars {
         if k.account != "" and not c.accounts.any(a -> a.key == k.account) {
             stack(padding: .group, gap: .tight) {

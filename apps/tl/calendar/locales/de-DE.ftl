@@ -1107,6 +1107,7 @@ d-kergju7m = Account notices
     .w-is-no-longer-kept = { $name } wird nicht mehr geführt
     .w-its-account-is-not-configured-any = Ihr Konto ist nicht mehr eingerichtet. Richte es in den Einstellungen wieder ein, sonst bleiben die Termine, wie sie sind.
     .w-open-account-settings = Kontoeinstellungen öffnen
+    .w-add-a-calendar-account-in-settings = Füge ein Kalenderkonto in den Einstellungen hinzu
 d-uc6iwdpn = Agenda
     .w-new-event = Neuer Termin
     .w-nothing-scheduled-in-the-next-three = In den nächsten drei Wochen ist nichts geplant
