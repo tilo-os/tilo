@@ -1325,6 +1325,13 @@ impl Driver {
     }
 
     fn press_at(&mut self, point: Point, button: winit::event::MouseButton) {
+        let _ = self.press_handled_at(point, button);
+    }
+
+    /// [`Self::press_at`], and whether a widget or the app's own input took the press: the answer
+    /// an assistive technology's activation reports, so a control that answers nothing is refused
+    /// rather than reported as acted on ([`Self::perform_a11y_action`]).
+    fn press_handled_at(&mut self, point: Point, button: winit::event::MouseButton) -> bool {
         let (x, y) = self.device(point.x, point.y);
         // A press and its release are one interaction: the frame the pointer move asks for runs
         // after both reach the app, as a window's next frame takes them up together, so a widget
@@ -1334,7 +1341,7 @@ impl Driver {
             self.set_coalesce_input_frames(true);
         }
         self.send(&tilo_ui_base::synthetic_input::cursor_moved(x, y));
-        self.send(&tilo_ui_base::synthetic_input::mouse_input(
+        let took = self.send_handled(&tilo_ui_base::synthetic_input::mouse_input(
             ElementState::Pressed,
             button,
         ));
@@ -1346,6 +1353,7 @@ impl Driver {
             self.set_coalesce_input_frames(false);
             let _ = self.poll_frame();
         }
+        took
     }
 
     /// Move the pointer to logical `(x, y)` and press and release the left button there.
@@ -2573,7 +2581,20 @@ impl Driver {
             return Ok(());
         }
         if let Some((x, y)) = self.app.dispatch_a11y_action_checked(target, action)? {
-            self.click_at(x, y);
+            // The widget left the action to the pointer: what the press does is the answer, not
+            // that it was aimed. A control that answers nothing — no widget under the press takes
+            // it and no action is queued — refuses, so an assistive technology hears that its
+            // request was not acted on instead of a success nothing answered.
+            let took = self.press_handled_at(Point::new(x, y), winit::event::MouseButton::Left);
+            let queued = tilo_ui_base::widget::controls::has_pending_control_invocation(
+                self.app.root_widget.as_ref(),
+            );
+            if !took && !queued {
+                self.run_frame();
+                return Err(format!(
+                    "the control {target:?} answered nothing: nothing under the press took it"
+                ));
+            }
         }
         self.run_frame();
         Ok(())

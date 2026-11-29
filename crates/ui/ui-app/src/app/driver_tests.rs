@@ -1020,3 +1020,47 @@ fn a_line_of_text_stands_on_a_device_pixel_row_at_every_scale() {
         assert!(ink[foot + 1] * 10 < ink[foot], "{scale}×: {ink:?}");
     }
 }
+
+/// An assistive technology's activation of a control nothing answers — no widget under the press
+/// takes it and no action is queued — is refused, naming the control: the person hears that their
+/// request was not acted on, never a success nothing answered.
+#[test]
+fn activating_a_control_nothing_answers_is_refused() {
+    use tilo_ui_base::widget::Identified;
+    let text = crate::widget::Text::new("Nothing answers this");
+    let identified = Identified::new(Box::new(text), "test:nothing");
+    let mut driver = Driver::new(State::new(), Box::new(identified), (WIDTH, HEIGHT));
+    let node = driver
+        .a11y_nodes()
+        .into_iter()
+        .find(|(_, node)| node.author_id() == Some("test:nothing"))
+        .map(|(id, _)| id)
+        .expect("the control is in the tree");
+    let refused = driver.perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate);
+    assert!(
+        refused.is_err(),
+        "nothing under the press answers: {refused:?}"
+    );
+}
+
+/// A control a widget draws, whose activation the widget leaves to the pointer, still works: the
+/// press lands on the control drawn under it, which answers.
+#[test]
+fn activating_a_painted_control_still_presses_it() {
+    use tilo_ui_base::widget::Identified;
+    let presses = Rc::new(Cell::new(0));
+    let counted = presses.clone();
+    let button = Button::new("press", "Press").on_click(move || counted.set(counted.get() + 1));
+    let identified = Identified::new(Box::new(button), "test:painted");
+    let mut driver = Driver::new(State::new(), Box::new(identified), (WIDTH, HEIGHT));
+    let node = driver
+        .a11y_nodes()
+        .into_iter()
+        .find(|(_, node)| node.author_id() == Some("test:painted"))
+        .map(|(id, _)| id)
+        .expect("the control is in the tree");
+    driver
+        .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)
+        .expect("a painted control answers the press");
+    assert_eq!(presses.get(), 1, "the painted control was pressed once");
+}
