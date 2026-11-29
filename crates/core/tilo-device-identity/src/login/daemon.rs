@@ -424,7 +424,7 @@ impl DeviceActions {
         reason = "the caller builds the answer's arguments for this one call"
     )]
     pub fn ask(&self, action: &str, args: Value) -> Result<Value, DeviceRefusal> {
-        let (typed, text, failed) = self.call(action, &args, None).map_err(|refusal| {
+        let (typed, text, failed) = self.call(action, &args, None, false).map_err(|refusal| {
             if refusal.code == UNANSWERED {
                 DeviceRefusal {
                     code: refusal.code,
@@ -458,7 +458,7 @@ impl DeviceActions {
         // reported that": what a caller is told when it stops reporting.
         let mut stage: Option<String> = None;
         loop {
-            let (typed, text, failed) = match self.call(action, &args, following.as_deref()) {
+            let (typed, text, failed) = match self.call(action, &args, following.as_deref(), true) {
                 Ok(answer) => answer,
                 Err(refusal) if refusal.code == UNANSWERED => {
                     return Err(DeviceRefusal {
@@ -504,20 +504,28 @@ impl DeviceActions {
     }
 
     /// The call `action` with `args`, or the read of the call `following` names: the daemon's
-    /// typed answer, its words, and whether it says it failed.
+    /// typed answer, its words, and whether it says it failed. A call that is `followed` names
+    /// the wait each read has, so the daemon answers it as under way within that wait rather
+    /// than holding it for the longest a caller waits on one answer, which a call that takes
+    /// longer would outlast.
     fn call(
         &self,
         action: &str,
         args: &Value,
         following: Option<&str>,
+        followed: bool,
     ) -> Result<(Value, String, bool), DeviceRefusal> {
         let mut arguments = serde_json::json!({
             "path": format!("{RESOURCE}#{action}"),
             "args": args,
         });
-        if let (Some(invocation), Some(fields)) = (following, arguments.as_object_mut()) {
-            fields.insert("invocation_id".into(), invocation.into());
-            fields.insert("wait_ms".into(), FOLLOW_WAIT_MS.into());
+        if let Some(fields) = arguments.as_object_mut() {
+            if let Some(invocation) = following {
+                fields.insert("invocation_id".into(), invocation.into());
+            }
+            if followed {
+                fields.insert("wait_ms".into(), FOLLOW_WAIT_MS.into());
+            }
         }
         self.tool("tilo_do", &arguments)
     }
