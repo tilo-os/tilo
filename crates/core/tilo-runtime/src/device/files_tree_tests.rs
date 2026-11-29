@@ -1009,3 +1009,89 @@ async fn a_folder_waits_for_the_files_service_until_a_mount_links_or_says_goodby
     })
     .await;
 }
+
+/// A mount reaching the daemon is told the workspace this device's session shows, once the
+/// device holds it: the folder a mount serves is the session's, and it opens that tree.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_linked_mount_is_told_the_workspace_the_session_shows() {
+    let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
+    let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server = crate::device::keep::server::KeptServer::start(
+        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+        state.path().join("server"),
+        crate::device::keep::server::ServerIdentity {
+            user_public_key: ada.verifying_key().to_bytes(),
+            device_signing_key: server_key,
+            device_cert: server_cert.clone(),
+            revocations: RevocationList::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let hosted = server
+        .workspaces()
+        .expect("the server has workspaces")
+        .clone();
+    let workspace = hosted.create("Studio").await.unwrap().workspace;
+    hosted
+        .enter(&workspace, (&ada_cert, &ada_key))
+        .await
+        .expect("Ada's laptop lists itself in the workspace");
+    let site = Site {
+        server,
+        cert: server_cert.clone(),
+        workspace: workspace.clone(),
+    };
+    let laptop = laptop(&state.path().join("ada"), (&ada_key, &ada_cert), &site).await;
+    // The device's records, where its session keeps what it shows: what the daemon reads to name
+    // the workspace a mount serves.
+    let place = state.path().join("ada").join("own");
+    let records = Arc::new(crate::device::records::DeviceRecords::at(
+        &place,
+        laptop.device,
+    ));
+    records
+        .set(
+            tilo_session_client::device_records::SHOWN,
+            serde_json::json!({ "active": workspace.clone() }),
+        )
+        .expect("the session's shown workspace is kept");
+    laptop.own.hold_device_records(records);
+    // The mount dials as the files daemon does, with no workspace of its own yet.
+    let content = Arc::new(
+        tilo_fs::ContentStore::open(state.path().join("mount-content"))
+            .await
+            .unwrap(),
+    );
+    let service = tilo_fs::tree_sync::remote::link(
+        laptop.socket.clone(),
+        (laptop.device, laptop.person),
+        content,
+    );
+    let mut shown = service.shown();
+    let told = tilo_test_env::within("the mount is told the workspace the session shows", async {
+        loop {
+            let now = shown.borrow_and_update().clone();
+            if let Some(shown) = now {
+                return shown;
+            }
+            shown.changed().await.expect("the daemon keeps the link");
+        }
+    })
+    .await;
+    assert_eq!(told, workspace);
+    // The mount opens that tree: the folder it serves is the session's.
+    let tree = service
+        .attach(
+            told,
+            state.path().join("tree"),
+            None,
+            None,
+            state.path().join("mount"),
+        )
+        .await
+        .expect("the mount's tree opens");
+    drop(tree);
+}
