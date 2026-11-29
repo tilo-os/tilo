@@ -145,6 +145,11 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                 }
             }
         }
+        // Who is here on a phone: the sheet fills the shell's own room and stands at its foot,
+        // over the dock's band, where a sheet in the band under the bar would stop above it.
+        if device.overlays.here == "people" and space.compact and sheet_here() {
+            people(fill)
+        }
         // The hardware keys' answer stands over all of it, at the foot of the screen, for the
         // moment after the last key. The call carries the anchor: a view call is a layer of its
         // own, so where its foot sits is the caller's to say, not the view's root.
@@ -242,12 +247,16 @@ template view band(content: View) {
         // stay where they were under it, so their windows stay in sight, and the others'
         // pointers over them say where each person is while the roster lists them. The
         // panel stands in the band's own scroll, as every surface of the shell's does: a
-        // press on the bar is the bar's, never one off the panel.
+        // press on the bar is the bar's, never one off the panel. On a phone it stands at the
+        // shell's own foot instead (`shell_around`): the band ends above the dock's band, and
+        // a sheet there would stop short of the edge the person reaches for.
         over_band {
             layers(fill) {
                 content
-                scroll(fill) {
-                    surface(fill)
+                if not space.compact {
+                    scroll(fill) {
+                        surface(fill)
+                    }
                 }
             }
         }
