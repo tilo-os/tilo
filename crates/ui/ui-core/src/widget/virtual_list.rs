@@ -330,6 +330,10 @@ pub struct VirtualRows {
     letting_go: Vec<(usize, LaidOutRow)>,
     selection: KeySelection<ListKey>,
     multi_select: bool,
+    /// The person chose rows by choosing a mode: a plain click takes a row into the choice or
+    /// out of it, and none is opened until the mode is left. `x` turns it on and off in a
+    /// multi-selecting list.
+    selecting: bool,
     /// `j` steps a row down and `k` up, as a mail list's keys, in place of the type-ahead those
     /// letters would start.
     j_k_steps: bool,
@@ -565,6 +569,7 @@ impl VirtualRows {
             letting_go: Vec::new(),
             selection: KeySelection::new(),
             multi_select: false,
+            selecting: false,
             j_k_steps: false,
             reading: false,
             follow_focus: false,
@@ -1063,6 +1068,12 @@ impl VirtualRows {
 
     pub fn set_j_k_steps(&mut self, enabled: bool) {
         self.j_k_steps = enabled;
+    }
+
+    /// Whether the list is in the choice mode `x` toggles.
+    #[must_use]
+    pub fn choosing(&self) -> bool {
+        self.selecting
     }
 
     pub fn set_on_selected(&mut self, callback: impl FnMut(&[ListKey]) + 'static) {
@@ -1709,6 +1720,32 @@ impl VirtualRows {
             return false;
         }
         let current = self.keyboard_row();
+        // A multi-selecting list takes `x` as the choice mode: a plain click then takes a row
+        // into the choice or out of it, as a mail list's X did, and none is opened until it is
+        // left. The row the keyboard is on is taken in as the mode starts, so what the choice
+        // is shows at once.
+        if self.multi_select
+            && !toggle
+            && !extend
+            && let Key::Character(text) = key
+            && text.as_str().eq_ignore_ascii_case("x")
+        {
+            self.selecting = !self.selecting;
+            if self.selecting {
+                if let Some(row) = self.focused_row_key() {
+                    self.apply_selection(row, true, false, Choosing::ByHand);
+                }
+            } else {
+                self.report_selection(Choosing::ByHand);
+            }
+            return true;
+        }
+        if self.selecting && matches!(key, Key::Named(NamedKey::Escape)) {
+            self.selecting = false;
+            self.selection.clear();
+            self.report_selection(Choosing::ByHand);
+            return true;
+        }
         if let Some(moved) = self.move_stop(key, extend) {
             return moved;
         }

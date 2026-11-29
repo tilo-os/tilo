@@ -10,12 +10,17 @@ use winit::keyboard::{Key, NamedKey};
 impl VirtualRows {
     pub(super) fn click_row(&mut self, key: ListKey, modifiers: winit::event::Modifiers) {
         let state = modifiers.state();
-        let toggle = state.control_key() || state.super_key();
+        // In the choice mode `x` starts, a plain click takes the row into the choice or out of
+        // it instead of opening it; Shift still takes the range.
+        let toggle = self.selecting || state.control_key() || state.super_key();
         let extend = state.shift_key();
-        let opens = self
-            .model
-            .index_of(&key)
-            .is_some_and(|index| self.opens_item(index));
+        let opens = if self.selecting {
+            false
+        } else {
+            self.model
+                .index_of(&key)
+                .is_some_and(|index| self.opens_item(index))
+        };
         if opens && !toggle && !extend {
             self.focus_row(key.clone());
             self.activate_key(key);

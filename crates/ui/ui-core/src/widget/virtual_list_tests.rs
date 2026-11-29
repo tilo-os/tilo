@@ -1646,4 +1646,47 @@ fn a_row_below_the_fold_is_named_and_pressed() {
         bounds.y0 >= 0.0 && bounds.y1 <= 100.0,
         "pressing it scrolled it into view: {bounds:?}"
     );
+tilo_test_env::scenario! {
+    fn a_multi_selecting_list_chooses_rows_in_the_mode_x_toggles;
+
+    phase x_takes_plain_clicks_into_the_choice_and_leaves_none_opened;
+    {
+        let opened = Rc::new(RefCell::new(Vec::<u32>::new()));
+        let opens = Rc::clone(&opened);
+        let mut list = plain_rows(4)
+            .multi_select(true)
+            .on_select(move |key, chosen| {
+                if chosen {
+                    opens.borrow_mut().push(key);
+                }
+            });
+        let _ = lay_out(&mut list, 300.0);
+        list.set_focus(true);
+        let x = winit::keyboard::Key::Character("x".into());
+        let choice_mode = |list: &mut VirtualList<VecListModel<u32, u32>>| list.on_key(&x, false, false);
+        assert!(choice_mode(&mut list), "the list takes x");
+        click_row(&mut list, 1, winit::keyboard::ModifiersState::empty());
+        assert!(
+            list.selection().is_selected(&1),
+            "a plain click takes the row into the choice"
+        );
+        click_row(&mut list, 2, winit::keyboard::ModifiersState::empty());
+        assert!(
+            list.selection().is_selected(&2),
+            "and the next one joins it"
+        );
+        assert!(
+            opened.borrow().is_empty(),
+            "none of them was opened: {:?}",
+            opened.borrow()
+        );
+        assert!(choice_mode(&mut list), "x leaves the mode");
+        assert!(!list.choosing(), "the choice mode is left");
+        click_row(&mut list, 0, winit::keyboard::ModifiersState::empty());
+        assert_eq!(
+            &*opened.borrow(),
+            &[0],
+            "a plain click chooses and opens its row again"
+        );
+    }
 }
