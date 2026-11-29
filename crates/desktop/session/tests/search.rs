@@ -2229,3 +2229,98 @@ fn the_searches_field_takes_typing_and_asks_for_the_glass_keyboard() {
     assert!(entry.on_the_glass, "the last typing was on the glass");
     assert!(entry.touch_available, "the glass can be typed on again");
 }
+
+/// Whether the window of `app` stands on the display, whole: where the person sees it, not
+/// waiting off every output.
+fn on_the_display(session: &mut Session, app: &str) -> bool {
+    crate::common::window::window_of(session.compositor(), app).is_some_and(|(_, (x, y, w, h))| {
+        x >= 0 && y >= 0 && x + w <= crate::common::WIDTH && y + h <= crate::common::HEIGHT
+    })
+}
+
+/// An app's action chosen from the shell's search by its published `choose-search-row`, as an
+/// agent or a script chooses it, runs in the app and takes the launcher with it. The window of the
+/// app stands on the display the whole time: under the launcher while the person searches, and in
+/// front again once the launcher goes.
+#[test]
+fn an_apps_action_chosen_from_search_closes_the_launcher_and_its_window_stays_on_screen() {
+    const CHAT: &str = "so.tilo.chat";
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let asked = Rc::new(Asked::default());
+    let mut session = session(Rc::clone(&asked));
+    session.step(Duration::from_millis(1)).expect("step");
+    let workspace = session.handle().read(|tree| {
+        tree.active_workspace()
+            .map(|workspace| workspace.id().to_string())
+            .expect("a workspace")
+    });
+    asked.publishing.borrow_mut().push(PublishedActions::of(
+        CHAT,
+        &workspace,
+        &[
+            ResourceSpec::new("conversations", "tl.so.tilo.chat.Conversations", "Chat")
+                .with_action(tilo_actions::ActionSpec::immediate_encoded(
+                    "new_channel",
+                    "New channel",
+                    tilo_actions::ExecutionLocus::ClientLocal,
+                    tilo_actions::EncodedAction {
+                        type_id: "so.tilo.chat.new_channel".into(),
+                        payload: Vec::new(),
+                    },
+                )),
+        ],
+    ));
+
+    // Chat's window, in its place on the display.
+    let mut client = crate::common::window::Client::connect(session.compositor());
+    client.pump(&mut session, |_, seen| {
+        seen.wm_base.is_some() && seen.shm.is_some() && seen.seat.is_some()
+    });
+    client.map_plain(&mut session, CHAT, (560, 520));
+    client.pump(&mut session, |session, _| on_the_display(session, CHAT));
+
+    // The search, drawn in the launcher over the windows: Chat's window keeps its place under it.
+    search_for(&mut session, "New channel");
+    client.pump(&mut session, |session, _| {
+        crate::common::shell_here(session) == "launcher"
+    });
+    for _ in 0..8 {
+        client.exchange();
+        session.step(Duration::from_millis(16)).expect("step");
+        assert!(
+            on_the_display(&mut session, CHAT),
+            "Chat's window stays on the display under the launcher: {:?}",
+            session.compositor().windows()
+        );
+    }
+
+    let row = titled(&session, "New channel").unwrap_or_else(|| {
+        panic!(
+            "the search finds Chat's action: {:?}",
+            rows(&session)
+                .into_iter()
+                .map(|row| row.label)
+                .collect::<Vec<_>>()
+        )
+    });
+    invoke(
+        &mut session,
+        row.id.as_str(),
+        "choose-search-row",
+        serde_json::json!({}),
+    );
+    until(&mut session, |_| !asked.invoked.borrow().is_empty());
+    assert_eq!(
+        asked.invoked.borrow()[0].0,
+        application_action_target(&workspace, CHAT, "conversations", "new_channel"),
+        "the row runs Chat's own action by its address"
+    );
+    client.pump(&mut session, |session, _| {
+        crate::common::shell_here(session) != "launcher"
+    });
+    assert!(
+        find(&session.resources(), SEARCH_RESOURCE).is_none(),
+        "the search is over"
+    );
+    client.pump(&mut session, |session, _| on_the_display(session, CHAT));
+}

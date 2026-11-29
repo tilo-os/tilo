@@ -321,6 +321,10 @@ pub struct Shared {
     pub rebuild: Vec<TabId>,
     pub search_request: Option<search::SearchRequest>,
     pub search_open: bool,
+    /// How often the open search closed on a row it carried out since the host last looked
+    /// ([`DesktopHandle::take_search_chosen`]): the surface the host draws the search in goes
+    /// with it, whoever chose the row.
+    pub search_chosen: u32,
     /// What the person typed while the search they asked for was not up yet.
     pub typed_ahead: search::TypedAhead,
     /// The search palette itself, shared with the host that draws it over the windows

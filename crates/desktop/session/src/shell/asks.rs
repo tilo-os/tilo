@@ -195,6 +195,13 @@ impl Shared {
     /// Carry out the rows the person chose in search. A row that asks the session for something of
     /// its own leaves it on the shell's asks, which the pass answers in its next round.
     fn follow_search_choices(&self, look: &mut tilo_session_core::surfaces::Look<'_>) {
+        let launcher = tilo_session_core::desktop::overlays::Overlay::Launcher.name();
+        // The search closed on the row it carried out: the launcher that draws it goes too,
+        // whether the person's press, a key, an agent or a script chose the row, so the window
+        // the row acted on is what stands in front again.
+        if self.handle.take_search_chosen() {
+            self.surfaces.close(launcher);
+        }
         let refused = self.search.perform_choices(&self.handle, &mut |own| {
             self.published
                 .invoke(&own.address, &own.arguments, look)
@@ -202,12 +209,14 @@ impl Shared {
         });
         for (choice, error) in refused {
             // The row the person chose did not happen: search opens again where it stood, saying
-            // why on that row. A row whose search is gone has nothing to answer on, and says it as
-            // a notice.
-            if !self
+            // why on that row, in the launcher that draws it. A row whose search is gone has
+            // nothing to answer on, and says it as a notice.
+            if self
                 .handle
                 .answer_search(&choice, crate::search::why_in_words(&error))
             {
+                self.surfaces.open(launcher);
+            } else {
                 self.answer_failed(&t("action-failed-that-row"), &error);
             }
         }

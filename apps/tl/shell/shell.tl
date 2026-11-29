@@ -270,6 +270,16 @@ template view band(content: View) {
                     if device.overlays.place == .none {
                         quick_settings(fill)
                     }
+                } else if device.overlays.here == "launcher" {
+                    // The launcher is a page over the places, which stay laid out under it: each
+                    // window keeps its well, and with it its place on the display, while the person
+                    // searches, so the window a row acts on is there as the launcher goes.
+                    layers(fill) {
+                        content
+                        scroll(fill) {
+                            surface(fill)
+                        }
+                    }
                 } else if device.overlays.here == "centre" or device.overlays.here == "history" {
                     // The centre and the history are panels at an edge: the band's own
                     // height reaches them and their bodies scroll what does not fit. A

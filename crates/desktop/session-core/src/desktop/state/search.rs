@@ -239,6 +239,14 @@ impl DesktopHandle {
         self.shared.borrow().search_open
     }
 
+    /// Whether the open search closed on a row it carried out since the last call: what draws
+    /// the search (the shell's launcher) goes down with it, as it does when the person's own press
+    /// chose the row, so a row an agent or a script chose leaves no search standing over the
+    /// windows.
+    pub fn take_search_chosen(&self) -> bool {
+        std::mem::take(&mut self.shared.borrow_mut().search_chosen) > 0
+    }
+
     /// Who holds the keyboard: `"system-search"` while the search palette is up (it takes the
     /// keyboard, the pointer and Escape), else the application of the active workspace's focused
     /// window. `None` while no window does — an empty shell, or one whose windows are all gone.
@@ -382,14 +390,17 @@ impl DesktopHandle {
 
     /// Choose the open search's row `index` ([`Self::search_rows`]), with `argument` the line its
     /// action asks for and `way` the modifier it was chosen with (`here`, `beside` or `more`), on
-    /// the next update pass: as the person's press on the system's own surfaces that chooses it
-    /// now, when one does.
+    /// the next update pass, which this asks for: as the person's press on the system's own
+    /// surfaces that chooses it now, when one does. The desktop runs a pass only when one is asked
+    /// for, so a choice that asked for none waited for whatever came next, and the search stood
+    /// open over a row that never ran.
     pub fn choose_search_row(&self, index: usize, argument: Option<String>, way: Option<String>) {
         let press = tilo_actions::remote::press_points::handled();
         self.shared
             .borrow_mut()
             .search_asks
             .push((index, argument, way, press));
+        self.wake();
     }
 
     /// Narrow the open search's rows to `kinds`, each a kind's id or the name its chip shows, on

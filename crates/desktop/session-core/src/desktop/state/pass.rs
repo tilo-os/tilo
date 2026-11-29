@@ -818,7 +818,8 @@ impl DesktopPass {
             }
         }
         let choice = open.take_choice();
-        let usage = choice.is_some().then(|| open.usage().clone());
+        let chose = choice.is_some();
+        let usage = chose.then(|| open.usage().clone());
         drop(open);
         if let Some((usage, host)) = usage.zip(self.handle.shared.borrow().search_host.clone()) {
             host.chose(&usage);
@@ -859,6 +860,9 @@ impl DesktopPass {
             self.new_tab_into = None;
         }
         let mut shared = self.handle.shared.borrow_mut();
+        if chose && !open {
+            shared.search_chosen = shared.search_chosen.saturating_add(1);
+        }
         if shared.search_open != open {
             shared.search_open = open;
             shared.search_revision = shared.search_revision.wrapping_add(1);

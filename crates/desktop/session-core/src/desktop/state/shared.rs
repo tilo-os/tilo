@@ -118,6 +118,7 @@ impl Shared {
             rebuild: Vec::new(),
             search_request: None,
             search_open: false,
+            search_chosen: 0,
             typed_ahead: super::search::TypedAhead::default(),
             search: Rc::clone(search),
             search_revision: 0,
