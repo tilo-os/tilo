@@ -345,9 +345,14 @@ async fn the_servers_person_shares_through_its_host_actions_and_a_member_cannot(
     let state = tempfile::tempdir().unwrap();
     let server = start(state.path(), &alice, &host).await;
 
-    // Before it holds any workspace, Alice's laptop asks her server directly: it
-    // creates the workspace with Bob's invitation, finds it listed and enters it,
-    // answered the invitation it redeems itself.
+    // The server founded Alice's own workspace, so it founds the ones she makes. Before it
+    // holds any other, her laptop asks it directly: it creates the workspace with Bob's
+    // invitation, finds it listed and enters it, answered the invitation it redeems itself.
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        server.workspaces().unwrap(),
+    )
+    .await
+    .expect("the server founds its person's own workspace");
     let home = asking(&server, &laptop, "").await;
     let created: CreatedWorkspace = host_action(
         &home,
@@ -492,7 +497,22 @@ async fn the_servers_person_shares_through_its_host_actions_and_a_member_cannot(
         [LIST_WORKSPACES],
         "a member is offered the listing, and none of the host's own operations"
     );
-    assert_eq!(server.workspaces().unwrap().list().await.len(), 1);
+    // The member made nothing: the server keeps Alice's own workspace and the one she made.
+    let mut kept: Vec<String> = server
+        .workspaces()
+        .unwrap()
+        .list()
+        .await
+        .into_iter()
+        .map(|kept| kept.workspace)
+        .collect();
+    kept.sort();
+    let mut made = vec![
+        tilo_server_protocol::servers::person_workspace_id(&alice.user_pk),
+        created.workspace.workspace.clone(),
+    ];
+    made.sort();
+    assert_eq!(kept, made);
     drop(member);
     server.shutdown().await;
 }

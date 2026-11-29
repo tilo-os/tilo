@@ -1050,6 +1050,10 @@ async fn an_agents_make_on_its_persons_device_is_made_once_on_their_yes() {
             SigningKey::from_bytes(&[1; 32]),
         )))
         .unwrap();
+    // It founded its person's own workspace, so it founds the ones they make here too.
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the site founds its person's own workspace");
     let (owner, here) = (&site.owner, site.owner.user_public_key);
     let reached = create_own(host, owner, json!({"name": "Home"}))
         .await
@@ -1194,6 +1198,10 @@ async fn an_ask_the_agent_did_not_sign_makes_nothing() {
             SigningKey::from_bytes(&[1; 32]),
         )))
         .unwrap();
+    // It founded its person's own workspace, so it founds the ones they make here too.
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the site founds its person's own workspace");
     let (owner, here) = (&site.owner, site.owner.user_public_key);
     let reached = create_own(host, owner, json!({"name": "Home"}))
         .await
@@ -1264,6 +1272,10 @@ async fn a_make_is_placed_only_where_the_question_named() {
             SigningKey::from_bytes(&[1; 32]),
         )))
         .unwrap();
+    // It founded its person's own workspace, so it founds the ones they make here too.
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the site founds its person's own workspace");
     let (owner, here) = (&site.owner, site.owner.user_public_key);
     let reached = create_own(host, owner, json!({"name": "Home"}))
         .await

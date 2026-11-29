@@ -46,6 +46,17 @@ use tilo_server_protocol::WorkspaceId;
 mod founding;
 mod machine;
 
+/// Who founds a person's workspaces, as a host knows it from their own workspace's governance.
+enum Founding {
+    /// This host: it founded their own workspace.
+    Here,
+    /// Another device, the one named where the governance names it, or this host is no device
+    /// of theirs.
+    Elsewhere(Option<[u8; 32]>),
+    /// This host, a device of theirs, holds no copy of their own workspace yet.
+    NotKnownYet,
+}
+
 /// Whether `caller` is `device`'s person's own device asking itself, or a key they made for their
 /// own programs: an agent's grant from their consent is neither.
 fn persons_own((caller, device): (&Caller, &DeviceCert)) -> bool {
@@ -1327,7 +1338,7 @@ impl Workspaces {
         if name.is_none()
             && moving.is_none()
             && labels.is_none()
-            && self.founding_here(&person).await.is_ok()
+            && !matches!(self.founder_of(&person).await, Founding::Elsewhere(_))
         {
             let workspace = tilo_server_protocol::servers::person_workspace_id(&person);
             let summary = self.summary(&workspace).await.map_err(|_| {
@@ -1545,20 +1556,62 @@ impl Workspaces {
         .map_err(ActionCallError::refused)
     }
 
-    /// Whether this host founds `person`'s workspaces, being theirs and the device that founded
-    /// their own workspace (or theirs where they have none yet); else the refusal naming it.
-    async fn founding_here(&self, person: &[u8; 32]) -> Result<(), ActionCallError> {
+    /// Who founds `person`'s workspaces, as the governance of their own workspace held here
+    /// names its founder. Not known yet while this host, a device of theirs, holds no copy of
+    /// it: a server they just added is handed it after it already answers them.
+    async fn founder_of(&self, person: &[u8; 32]) -> Founding {
         let here = self.device_cert();
         let founder = self
             .state(&tilo_server_protocol::servers::person_workspace_id(person))
             .await
-            .map(|theirs| theirs.governance().founder());
-        if *person == here.user_public_key
-            && founder.is_none_or(|theirs| theirs == Some(here.device_public_key))
-        {
-            return Ok(());
+            .and_then(|theirs| theirs.governance().founder());
+        match founder {
+            Some(founder)
+                if *person == here.user_public_key && founder == here.device_public_key =>
+            {
+                Founding::Here
+            }
+            None if *person == here.user_public_key => Founding::NotKnownYet,
+            founder => Founding::Elsewhere(founder),
         }
-        let devices = founder.flatten().iter().map(hex::encode).collect();
+    }
+
+    /// [`Self::founder_of`] once it is known: as soon as the person's own workspace reaches this
+    /// host and names its founder, or still not known after `within`.
+    async fn founder_known(&self, person: &[u8; 32], within: std::time::Duration) -> Founding {
+        use tokio::sync::broadcast::error::RecvError;
+        // Subscribed before the first look, so the copy arriving in between is not missed.
+        let mut governance = self.governance_changes();
+        let mut holds = self.holds_changed();
+        let known = async {
+            loop {
+                let founding = self.founder_of(person).await;
+                if !matches!(founding, Founding::NotKnownYet) {
+                    return founding;
+                }
+                tokio::select! {
+                    heard = governance.recv() => if matches!(heard, Err(RecvError::Closed)) {
+                        std::future::pending::<()>().await;
+                    },
+                    moved = holds.changed() => if moved.is_err() {
+                        std::future::pending::<()>().await;
+                    },
+                }
+            }
+        };
+        tokio::time::timeout(within, known)
+            .await
+            .unwrap_or(Founding::NotKnownYet)
+    }
+
+    /// Whether this host founds `person`'s workspaces, being theirs and the device their own
+    /// workspace names as its founder; else the refusal naming that device, where known.
+    async fn founding_here(&self, person: &[u8; 32]) -> Result<(), ActionCallError> {
+        let devices = match self.founder_of(person).await {
+            Founding::Here => return Ok(()),
+            Founding::Elsewhere(founder) => founder.iter().map(hex::encode).collect(),
+            Founding::NotKnownYet => Vec::new(),
+        };
         Err(ActionCallError::refused(
             tilo_action_services::server_account::Refusal::found_on_your_device(devices)
                 .to_reason(),

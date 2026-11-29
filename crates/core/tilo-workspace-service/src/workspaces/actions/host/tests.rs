@@ -105,6 +105,10 @@ async fn the_servers_person_creates_and_lists_workspaces_as_actions() {
     let dir = tempfile::tempdir().unwrap();
     let (key, owner) = hosting_device();
     let server = test_host(dir.path(), &key, &owner).await;
+    // The server founded its person's own workspace, so it founds the ones they make.
+    crate::workspaces::person_workspace::found_named_by_the_fixture(server.workspaces())
+        .await
+        .expect("the server founds its person's own workspace");
     let workspaces = server.workspaces();
     let host = super::super::tests::host_dispatch(workspaces);
     let laptop = owners_laptop();
@@ -197,6 +201,10 @@ async fn a_workspace_a_device_makes_is_recorded_as_its_persons_own_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let (key, owner) = hosting_device();
     let server = test_host(dir.path(), &key, &owner).await;
+    // The server founded its person's own workspace, so it founds the ones they make.
+    crate::workspaces::person_workspace::found_named_by_the_fixture(server.workspaces())
+        .await
+        .expect("the server founds its person's own workspace");
     let workspaces = server.workspaces();
     assert!(
         workspaces
@@ -229,6 +237,10 @@ async fn the_servers_person_creates_a_workspace_with_an_administrators_invitatio
     let dir = tempfile::tempdir().unwrap();
     let (key, owner) = hosting_device();
     let server = test_host(dir.path(), &key, &owner).await;
+    // The server founded its person's own workspace, so it founds the ones they make.
+    crate::workspaces::person_workspace::found_named_by_the_fixture(server.workspaces())
+        .await
+        .expect("the server founds its person's own workspace");
     let host = super::super::tests::host_dispatch(server.workspaces());
     let laptop = owners_laptop();
 

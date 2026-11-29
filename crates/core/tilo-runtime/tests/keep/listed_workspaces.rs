@@ -68,10 +68,15 @@ async fn start_at(
 }
 
 /// Alice's `device` creates a workspace named `name` on her relay and enters it
-/// as its owner, through the server's own host actions asked of it: before it holds any
-/// workspace, the host answers them for a device of its own person.
+/// as its owner, through the server's own host actions asked of it: the server founded her own
+/// workspace, so it founds the ones she makes.
 async fn create_and_enter(server: &Server, device: &TestDevice, name: &str) -> WorkspaceListing {
     use governance_actions::{asking, host_action};
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        server.workspaces().unwrap(),
+    )
+    .await
+    .expect("the server founds its person's own workspace");
     let home = asking(server, device, "").await;
     let created: CreatedWorkspace = host_action(
         &home,
@@ -444,11 +449,16 @@ async fn an_invited_person_joins_a_listed_workspace_edits_sees_presence_and_is_r
     drop(bob_link);
     server.shutdown().await;
     let server = start_at(state.path(), &alice, &host, iroh_listen).await;
+    // It keeps Alice's own workspace beside the one she made, which is restored as it was.
     let workspaces = server.workspaces().unwrap().list().await;
-    let [restored] = workspaces.as_slice() else {
-        panic!("one hosted workspace: {workspaces:?}")
+    let [restored] = workspaces
+        .iter()
+        .filter(|kept| kept.workspace == workspace.workspace)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("the workspace she made is hosted again: {workspaces:?}")
     };
-    assert_eq!(restored.workspace, workspace.workspace);
+    assert_eq!(workspaces.len(), 2, "{workspaces:?}");
     // A host names its own address in a workspace's governance when it opens it
     // (`Workspaces::hosts`), out of the address its endpoint reports — which names the relay
     // it is reached through once it has reached it ([`iroh::Endpoint::addr`]). The host waits
@@ -481,8 +491,28 @@ async fn a_restarted_host_names_its_server_before_its_first_invitation() {
     let laptop = alice.enrol("alice-laptop", DeviceCapabilities::primary());
     let state = tempfile::tempdir().unwrap();
     let server = start(state.path(), &alice, &host).await;
-    let workspace = create_and_enter(&server, &laptop, "Design review").await;
-    let generation = server.workspaces().unwrap().list().await[0].generation;
+    // The workspace is the server's own, made in process for Alice, with her laptop let in as
+    // her device: what a restart names is the server's address alone.
+    let workspace = server
+        .workspaces()
+        .unwrap()
+        .create_for("Design review", None, alice.user_pk)
+        .await
+        .expect("the server makes the workspace for Alice");
+    server
+        .workspaces()
+        .unwrap()
+        .enter(&workspace.workspace, (&laptop.cert, &laptop.sk))
+        .await
+        .expect("Alice's laptop enters her workspace");
+    let generation_of = |listed: Vec<tilo_server_protocol::workspaces::WorkspaceSummary>| {
+        listed
+            .into_iter()
+            .find(|kept| kept.workspace == workspace.workspace)
+            .expect("the server hosts the workspace she made")
+            .generation
+    };
+    let generation = generation_of(server.workspaces().unwrap().list().await);
     assert!(
         server.node_addr().relay_urls().next().is_some(),
         "a started host names the relay it is reached through"
@@ -525,9 +555,9 @@ async fn a_restarted_host_names_its_server_before_its_first_invitation() {
         "an invitation minted right after start names the relay: {:?}",
         hint.endpoint_addr
     );
-    let restored = server.workspaces().unwrap().list().await;
     assert_eq!(
-        restored[0].generation, generation,
+        generation_of(server.workspaces().unwrap().list().await),
+        generation,
         "a restart at the same address names the address it had, changing nothing"
     );
     server.shutdown().await;

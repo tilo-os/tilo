@@ -316,6 +316,10 @@ async fn what_its_person_allows_under_agents_runs_unasked_within_their_account()
     let (key, owner) = hosting_device();
     let server = test_host(dir.path(), &key, &owner).await;
     let workspaces = server.workspaces();
+    // The device that founded its person's own workspace founds the ones they make.
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the device founds its person's own workspace");
     let (workspace, workspace_id, actions) = hosted(workspaces).await;
     let here = (workspace.as_str(), workspace_id);
     let ada = admit(workspaces, &workspace, &owner, 1).await;
@@ -388,6 +392,10 @@ async fn an_agents_create_is_founded_on_its_persons_device_and_names_the_agent()
     let (key, owner) = hosting_device();
     let device = test_host(dir.path(), &key, &owner).await;
     let workspaces = device.workspaces();
+    // The device that founded its person's own workspace founds the ones they make.
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the device founds its person's own workspace");
     let (_, workspace_id, actions) = hosted(workspaces).await;
     let agent = agent_of(&owner);
     let approving = Answering::approving();

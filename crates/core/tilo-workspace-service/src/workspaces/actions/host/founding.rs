@@ -52,8 +52,13 @@ impl Workspaces {
         if caller.forwarder().is_some()
             || !as_here
             || caller.is_in_process()
-            || self.founding_here(&person).await.is_ok()
             || !self.let_in(&person, now).await
+        {
+            return Ok(None);
+        }
+        if !self
+            .founded_elsewhere(&person, args.text("name")?.is_none() && labels.is_none())
+            .await?
         {
             return Ok(None);
         }
@@ -130,6 +135,38 @@ impl Workspaces {
         })
         .map(Answered::Value)
         .map(Some)
+    }
+
+    /// Whether another device of `person`'s founds the workspace asked for here, as their own
+    /// workspace's governance names it: `false` where this host founds it, or where a `plain`
+    /// ask (one naming nothing) is answered here with their own workspace, which needs no
+    /// founder.
+    ///
+    /// # Errors
+    /// This host is theirs and holds no copy of their own workspace yet, which alone says who
+    /// founds theirs, and none reached it in time.
+    async fn founded_elsewhere(
+        &self,
+        person: &[u8; 32],
+        plain: bool,
+    ) -> Result<bool, ActionCallError> {
+        // A plain ask answers their own workspace: where this host does not hold it yet, it
+        // answers that it doesn't.
+        if plain && !matches!(self.founder_of(person).await, super::Founding::Elsewhere(_)) {
+            return Ok(false);
+        }
+        // Only the person's own workspace says which device founds theirs. A server they just
+        // added answers them before it is handed that workspace: it waits for it rather than
+        // founding the workspace itself.
+        match self.founder_known(person, REACHED_WITHIN).await {
+            super::Founding::Here => Ok(false),
+            super::Founding::Elsewhere(_) => Ok(true),
+            super::Founding::NotKnownYet => Err(ActionCallError::Unavailable {
+                reason: "this server doesn't hold your own workspace yet, which says which of \
+                         your devices makes your workspaces"
+                    .into(),
+            }),
+        }
     }
 
     /// Whether what `args` asks of `person` is theirs already, and answered here: a workspace
