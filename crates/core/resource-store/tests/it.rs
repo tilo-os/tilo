@@ -202,6 +202,28 @@ fn several_values_asked_together_find_their_holders_in_either_order() {
 }
 
 #[test]
+fn one_value_is_listed_and_paged_in_either_order() {
+    // A filter on one value an indexed field holds lists its holders alone, in the kind's order
+    // and the reverse, page after page; a value nothing holds lists nothing.
+    let index = board();
+    let mut ascending = Query::of(ISSUE, 2);
+    ascending.filters = vec![Filter::Is("state".into(), "open".into())];
+    assert_eq!(
+        listed(&index, &ascending, &anyone),
+        ["i0", "i2", "i4", "i6", "i8"]
+    );
+    let mut descending = ascending.clone();
+    descending.order = Order::default().descending();
+    assert_eq!(
+        listed(&index, &descending, &anyone),
+        ["i8", "i6", "i4", "i2", "i0"]
+    );
+    let mut none = ascending;
+    none.filters = vec![Filter::Is("state".into(), "nothing holds this".into())];
+    assert_eq!(listed(&index, &none, &anyone), Vec::<String>::new());
+}
+
+#[test]
 fn a_listing_kept_across_writes_answers_as_one_read_after_them() {
     use collab_types::store::Absent;
     use tilo_resource_store::Change;

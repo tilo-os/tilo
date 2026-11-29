@@ -496,6 +496,62 @@ impl Table {
         }
     }
 
+    /// [`Self::scan`] of the entries holding one value of a field, the entries from `lower` or to
+    /// `upper` of them alone: the entries sort by value first, so the value's stretch of them is
+    /// found by its place and a value nothing holds costs that place, not the rest of the table.
+    fn scan_value(
+        entries: &Ranked<Entry>,
+        lower: Bound<&Entry>,
+        upper: Bound<&Entry>,
+        descending: bool,
+        wanted: usize,
+        value: &Value,
+        mut keep: impl FnMut(&&Entry) -> bool,
+    ) -> Vec<Entry> {
+        let from = entries.partition_point(|(held, _, _)| held < value);
+        let to = entries.partition_point(|(held, _, _)| held <= value);
+        // The entry a page resumes after, on the side its order walks from.
+        let resumes: Option<&Entry> = match (descending, lower, upper) {
+            (false, Bound::Excluded(resume), _) | (true, _, Bound::Excluded(resume)) => {
+                Some(resume)
+            }
+            _ => None,
+        };
+        let mut keys = Vec::new();
+        let mut take = |at: usize, keys: &mut Vec<Entry>| {
+            let Some(entry) = entries.get(at) else {
+                return false;
+            };
+            let holds_on = resumes.is_none_or(|resume| {
+                if descending {
+                    entry < resume
+                } else {
+                    entry > resume
+                }
+            });
+            if holds_on && keep(&entry) {
+                keys.push(entry.clone());
+            }
+            keys.len() < wanted
+        };
+        if descending {
+            let mut at = to;
+            while at > from {
+                at = at.saturating_sub(1);
+                if !take(at, &mut keys) {
+                    break;
+                }
+            }
+        } else {
+            for at in from..to {
+                if !take(at, &mut keys) {
+                    break;
+                }
+            }
+        }
+        keys
+    }
+
     /// The resources `ids` names that hold to `query`'s filters, in its order from `from` on,
     /// `wanted` at most.
     fn sorted(
@@ -579,18 +635,17 @@ impl Table {
                         Bound::Unbounded,
                     )
                 };
-                let keep =
-                    |(held, _, id): &&Entry| held == value && self.rows.get(id).is_some_and(holds);
-                Self::scan(
+                let keep = |(_, _, id): &&Entry| self.rows.get(id).is_some_and(holds);
+                Self::scan_value(
                     entries,
                     lower.as_ref(),
                     upper.as_ref(),
                     order.descending,
                     wanted,
+                    value,
                     keep,
                 )
                 .into_iter()
-                .filter(|(held, _, _)| held == value)
                 .map(|(_, place, id)| (place, Value::Null, id))
                 .collect()
             } else {
