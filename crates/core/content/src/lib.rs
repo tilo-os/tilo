@@ -284,6 +284,37 @@ pub trait ContentBackend: Send + Sync {
             .collect()
     }
 
+    /// Store `bytes`, which the caller read and checked to be the content `hash` names: a host
+    /// keeping content it received and verified does not hash it a second time to name it.
+    ///
+    /// This is the one write that trusts its caller instead of the address, so it is only for
+    /// bytes a caller has itself hashed and compared: a backend may keep them under `hash`
+    /// without reading them again.
+    ///
+    /// # Errors
+    /// Quota or I/O failures, and [`ContentError::HashMismatch`] for a backend that still names
+    /// other bytes under `hash`. Nothing is stored on error.
+    fn put_verified(&self, hash: &str, bytes: &[u8], mime: &str) -> Result<Stored, ContentError> {
+        let stored = self.put(&mut &bytes[..], mime)?;
+        if stored.hash.eq_ignore_ascii_case(hash) {
+            Ok(stored)
+        } else {
+            Err(ContentError::HashMismatch)
+        }
+    }
+
+    /// [`Self::put_verified`] for many items, each with its address, `bytes` and media type: what
+    /// [`Self::put_many`] does together, for content the caller already checked.
+    fn put_verified_many(
+        &self,
+        items: &[(&str, &[u8], &str)],
+    ) -> Vec<Result<Stored, ContentError>> {
+        items
+            .iter()
+            .map(|(hash, bytes, mime)| self.put_verified(hash, bytes, mime))
+            .collect()
+    }
+
     fn open(&self, hash: &str) -> Result<Option<ContentReader>, ContentError>;
 
     /// The content at `hash` read from `offset` on: a backend that keeps it in a file seeks
@@ -415,6 +446,17 @@ struct OneWorkspace(Arc<dyn ContentBackend>);
 impl ContentBackend for OneWorkspace {
     fn put(&self, reader: &mut dyn Read, mime: &str) -> Result<Stored, ContentError> {
         self.0.put(reader, mime)
+    }
+
+    fn put_verified(&self, hash: &str, bytes: &[u8], mime: &str) -> Result<Stored, ContentError> {
+        self.0.put_verified(hash, bytes, mime)
+    }
+
+    fn put_verified_many(
+        &self,
+        items: &[(&str, &[u8], &str)],
+    ) -> Vec<Result<Stored, ContentError>> {
+        self.0.put_verified_many(items)
     }
 
     fn open(&self, hash: &str) -> Result<Option<ContentReader>, ContentError> {
@@ -637,6 +679,52 @@ impl ContentStore {
             .put_many(&with_mime)
             .into_iter()
             .map(|stored| stored.map(|stored| stored.hash))
+            .collect()
+    }
+
+    /// Keep `bytes`, which the caller read and checked to be the content `hash` names: content a
+    /// host received and verified is stored without hashing it again to name it.
+    ///
+    /// A store that seals names its content by sealing it, not by an address a caller names, so
+    /// bytes go there as [`Self::put_as`] keeps them.
+    ///
+    /// # Errors
+    /// [`ContentError::InvalidHash`] for what is no address, and what [`ContentBackend::put`]
+    /// refuses.
+    pub fn put_verified(&self, hash: &str, bytes: &[u8]) -> Result<(), ContentError> {
+        if !valid_hash(hash) {
+            return Err(ContentError::InvalidHash(hash.to_owned()));
+        }
+        if self.seals {
+            return self.put_as(hash, bytes);
+        }
+        self.backend
+            .put_verified(hash, bytes, &sniff(bytes).mime)
+            .map(|_| ())
+    }
+
+    /// [`Self::put_verified`] for many items, each with its address: one store write where the
+    /// backend can make it.
+    ///
+    /// # Errors
+    /// Each item its own, as [`Self::put_verified`] refuses it.
+    pub fn put_verified_many(&self, items: &[(&str, &[u8])]) -> Vec<Result<(), ContentError>> {
+        if self.seals {
+            return items
+                .iter()
+                .map(|(hash, bytes)| self.put_verified(hash, bytes))
+                .collect();
+        }
+        let mimes: Vec<String> = items.iter().map(|(_, bytes)| sniff(bytes).mime).collect();
+        let with_mime: Vec<(&str, &[u8], &str)> = items
+            .iter()
+            .zip(&mimes)
+            .map(|((hash, bytes), mime)| (*hash, *bytes, mime.as_str()))
+            .collect();
+        self.backend
+            .put_verified_many(&with_mime)
+            .into_iter()
+            .map(|stored| stored.map(|_| ()))
             .collect()
     }
 

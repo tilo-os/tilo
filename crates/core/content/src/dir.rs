@@ -379,12 +379,11 @@ impl DirBackend {
     fn put_packed(
         &self,
         outcomes: &mut [Option<Result<Stored, ContentError>>],
-        small: &[(usize, &[u8])],
+        small: &[HashedItem<'_>],
     ) -> Result<(), String> {
         if small.is_empty() {
             return Ok(());
         }
-        let hashed = hash_all(small);
         let mut index = self
             .state
             .lock()
@@ -401,7 +400,7 @@ impl DirBackend {
         let mut first: HashMap<&str, usize> = HashMap::new();
         let mut again: Vec<(usize, usize)> = Vec::new();
         let mut fresh: Vec<(usize, &str, &[u8])> = Vec::new();
-        for (at, hash, bytes) in &hashed {
+        for (at, hash, bytes) in small {
             if let Some(earlier) = first.get(hash.as_str()) {
                 again.push((*at, *earlier));
                 continue;
@@ -518,6 +517,26 @@ impl DirBackend {
         reader: &mut dyn Read,
         sync: bool,
     ) -> Result<(PathBuf, String, usize), ContentError> {
+        self.receive_as(reader, sync, None)
+    }
+
+    /// [`Self::receive`] for bytes the caller checked to be the content `known` names: the file
+    /// is written without hashing it again.
+    fn receive_known(
+        &self,
+        reader: &mut dyn Read,
+        sync: bool,
+        known: &str,
+    ) -> Result<(PathBuf, String, usize), ContentError> {
+        self.receive_as(reader, sync, Some(known))
+    }
+
+    fn receive_as(
+        &self,
+        reader: &mut dyn Read,
+        sync: bool,
+        known: Option<&str>,
+    ) -> Result<(PathBuf, String, usize), ContentError> {
         std::fs::create_dir_all(&self.root)?;
         let serial = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let tmp = self
@@ -528,7 +547,7 @@ impl DirBackend {
                 .write(true)
                 .create_new(true)
                 .open(&tmp)?;
-            let mut hasher = blake3::Hasher::new();
+            let mut hasher = known.is_none().then(blake3::Hasher::new);
             let mut len = 0usize;
             let mut buf = vec![0u8; 64 * 1024];
             loop {
@@ -546,7 +565,9 @@ impl DirBackend {
                     });
                 }
                 let chunk = buf.get(..n).unwrap_or_default();
-                hasher.update(chunk);
+                if let Some(hasher) = &mut hasher {
+                    hasher.update(chunk);
+                }
                 file.write_all(chunk)?;
             }
             if sync {
@@ -554,7 +575,12 @@ impl DirBackend {
                 #[cfg(test)]
                 self.probes.file_syncs.fetch_add(1, Ordering::Relaxed);
             }
-            Ok((hasher.finalize().to_hex().to_string(), len))
+            let hash = match (hasher, known) {
+                (Some(hasher), _) => hasher.finalize().to_hex().to_string(),
+                (None, Some(known)) => known.to_owned(),
+                (None, None) => return Err(ContentError::Io("no address to keep by".into())),
+            };
+            Ok((hash, len))
         })();
         match result {
             Ok((hash, len)) => Ok((tmp, hash, len)),
@@ -759,8 +785,8 @@ enum BatchFlush {
     None,
 }
 
-/// Items of a batch, each with its place in it.
-type Placed<'a> = Vec<(usize, &'a [u8])>;
+/// An item of a batch, with its place in it, the address it is kept under, and its bytes.
+type HashedItem<'a> = (usize, String, &'a [u8]);
 
 /// Each of `items`, with its place in the batch, its address and its bytes: hashed a few at once.
 fn hash_all<'a>(items: &[(usize, &'a [u8])]) -> Vec<(usize, String, &'a [u8])> {
@@ -800,11 +826,20 @@ fn note(
     }
 }
 
-impl ContentBackend for DirBackend {
-    fn put(&self, reader: &mut dyn Read, _mime: &str) -> Result<Stored, ContentError> {
+impl DirBackend {
+    /// Receive `reader`, hash it unless `known` names its content, and admit it to the store.
+    fn put_received(
+        &self,
+        reader: &mut dyn Read,
+        known: Option<&str>,
+    ) -> Result<Stored, ContentError> {
         // Flushed only once it is known to be new: content already here, as most of what a
         // warm start puts again, costs no wait on the disk.
-        let (tmp, hash, len) = self.receive(reader, false)?;
+        let received = match known {
+            Some(known) => self.receive_known(reader, false, known),
+            None => self.receive(reader, false),
+        };
+        let (tmp, hash, len) = received?;
         let stored = Stored {
             hash: hash.clone(),
             len: u64::try_from(len).unwrap_or(u64::MAX),
@@ -875,23 +910,28 @@ impl ContentBackend for DirBackend {
         let _ = std::fs::remove_file(&tmp);
         result.map(|()| stored)
     }
+}
 
-    /// Store `items` together: the small ones appended to a pack and flushed
-    /// once for the batch ([`packs`]), each larger one received as
-    /// [`Self::put`] does, and the index, its generation and each shard
-    /// directory written once for the whole set instead of once per item.
-    fn put_many(&self, items: &[(&[u8], &str)]) -> Vec<Result<Stored, ContentError>> {
+impl DirBackend {
+    /// Store items whose addresses are already known, in the order given: the small ones
+    /// appended to a pack and flushed once for the batch, each larger one received as
+    /// [`Self::put`] does, and the index, its generation and each shard directory written once
+    /// for the whole set instead of once per item.
+    fn put_hashed(
+        &self,
+        hashed: &[(usize, String, &[u8])],
+        count: usize,
+    ) -> Vec<Result<Stored, ContentError>> {
         let started = tilo_clock::now();
         let mut outcomes: Vec<Option<Result<Stored, ContentError>>> =
-            (0..items.len()).map(|_| None).collect();
+            (0..count).map(|_| None).collect();
         // The small items go into a pack together; each larger one is a file of its own.
-        let (small, large): (Placed<'_>, Placed<'_>) = items
+        let (small, large): (Vec<HashedItem<'_>>, Vec<HashedItem<'_>>) = hashed
             .iter()
-            .map(|(bytes, _)| *bytes)
-            .enumerate()
-            .partition(|(_, bytes)| bytes.len() <= PACKED_AT_MOST);
+            .map(|(at, hash, bytes)| (*at, hash.clone(), *bytes))
+            .partition(|(_, _, bytes)| bytes.len() <= PACKED_AT_MOST);
         if let Err(why) = self.put_packed(&mut outcomes, &small) {
-            for (at, _) in &small {
+            for (at, _, _) in &small {
                 if outcomes.get(*at).is_some_and(Option::is_none) {
                     note(&mut outcomes, *at, Err(ContentError::Io(why.clone())));
                 }
@@ -917,10 +957,10 @@ impl ContentBackend for DirBackend {
             for chunk in large.chunks(per) {
                 handles.push(scope.spawn(move || {
                     let mut done = Vec::new();
-                    for (index, bytes) in chunk {
+                    for (index, hash, bytes) in chunk {
                         let index = *index;
                         let entry = self
-                            .receive(&mut &bytes[..], flush == BatchFlush::Each)
+                            .receive_known(&mut &bytes[..], flush == BatchFlush::Each, hash)
                             .map_err(|error| (index, error));
                         done.push((index, entry));
                     }
@@ -956,7 +996,7 @@ impl ContentBackend for DirBackend {
             admitted
         };
         tracing::debug!(
-            items = items.len(),
+            items = count,
             packed = small.len(),
             received_ms,
             admitted_ms = started.elapsed().as_millis().saturating_sub(received_ms),
@@ -980,6 +1020,60 @@ impl ContentBackend for DirBackend {
                 outcome.unwrap_or_else(|| Err(ContentError::Io("no item was received".into())))
             })
             .collect()
+    }
+}
+
+impl ContentBackend for DirBackend {
+    fn put(&self, reader: &mut dyn Read, _mime: &str) -> Result<Stored, ContentError> {
+        self.put_received(reader, None)
+    }
+
+    fn put_verified(&self, hash: &str, bytes: &[u8], _mime: &str) -> Result<Stored, ContentError> {
+        if !valid_hash(hash) {
+            return Err(ContentError::InvalidHash(hash.to_owned()));
+        }
+        self.put_received(&mut &bytes[..], Some(hash))
+    }
+
+    /// Store `items` together: the small ones appended to a pack and flushed
+    /// once for the batch ([`packs`]), each larger one received as
+    /// [`Self::put`] does, and the index, its generation and each shard
+    /// directory written once for the whole set instead of once per item.
+    fn put_many(&self, items: &[(&[u8], &str)]) -> Vec<Result<Stored, ContentError>> {
+        let placed: Vec<(usize, &[u8])> =
+            items.iter().map(|(bytes, _)| *bytes).enumerate().collect();
+        self.put_hashed(&hash_all(&placed), items.len())
+    }
+
+    /// [`Self::put_many`] for content the caller checked against its address: each item with the
+    /// address it was checked to have, stored without hashing it again.
+    fn put_verified_many(
+        &self,
+        items: &[(&str, &[u8], &str)],
+    ) -> Vec<Result<Stored, ContentError>> {
+        let mut hashed: Vec<(usize, String, &[u8])> = Vec::with_capacity(items.len());
+        let mut outcomes: Vec<Option<Result<Stored, ContentError>>> =
+            (0..items.len()).map(|_| None).collect();
+        for (at, (hash, bytes, _)) in items.iter().enumerate() {
+            if valid_hash(hash) {
+                hashed.push((at, (*hash).to_owned(), *bytes));
+            } else {
+                note(
+                    &mut outcomes,
+                    at,
+                    Err(ContentError::InvalidHash((*hash).to_owned())),
+                );
+            }
+        }
+        let mut stored = self.put_hashed(&hashed, items.len());
+        for (at, outcome) in outcomes.into_iter().enumerate() {
+            if let Some(outcome) = outcome
+                && let Some(slot) = stored.get_mut(at)
+            {
+                *slot = outcome;
+            }
+        }
+        stored
     }
 
     fn open(&self, hash: &str) -> Result<Option<ContentReader>, ContentError> {

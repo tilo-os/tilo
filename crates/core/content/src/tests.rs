@@ -314,6 +314,34 @@ fn stores_keep_refuse_and_repair_what_people_and_peers_put_in_them() {
             assert_eq!(store.read(kept.as_ref().unwrap()), Some(item.clone()));
         }
         assert!(store.put_public_many(&refs).iter().all(Result::is_ok));
+
+        // Content the caller checked is kept under the address it was checked against, one or
+        // many at a time, and read back as it was stored.
+        let checked: Vec<Vec<u8>> = (0..8)
+            .map(|n| format!("checked item {n}").into_bytes())
+            .collect();
+        let addressed: Vec<(String, &[u8])> = checked
+            .iter()
+            .map(|item| (hash_bytes(item), item.as_slice()))
+            .collect();
+        let named: Vec<(&str, &[u8])> = addressed
+            .iter()
+            .map(|(address, item)| (address.as_str(), *item))
+            .collect();
+        let kept = store.put_verified_many(&named);
+        assert_eq!(kept.len(), addressed.len(), "one answer for each item");
+        for ((address, item), kept) in addressed.iter().zip(&kept) {
+            kept.as_ref().unwrap();
+            assert_eq!(store.read(address), Some(item.to_vec()));
+        }
+        let single = b"one more checked item";
+        let address = hash_bytes(single);
+        store.put_verified(&address, single).unwrap();
+        assert_eq!(store.read(&address), Some(single.to_vec()));
+        assert!(matches!(
+            store.put_verified("not an address", single),
+            Err(ContentError::InvalidHash(_))
+        ));
     }
 
     // A torn item is never observable, and the next write of the right bytes repairs it.

@@ -244,6 +244,24 @@ impl ContentBackend for RoomChecked {
         }
     }
 
+    fn put_verified(&self, hash: &str, bytes: &[u8], mime: &str) -> Result<Stored, ContentError> {
+        self.free_disk()?;
+        self.inner.put_verified(hash, bytes, mime)
+    }
+
+    fn put_verified_many(
+        &self,
+        items: &[(&str, &[u8], &str)],
+    ) -> Vec<Result<Stored, ContentError>> {
+        match self.free_disk() {
+            Ok(()) => self.inner.put_verified_many(items),
+            Err(_) => items
+                .iter()
+                .map(|(hash, bytes, mime)| self.put_verified(hash, bytes, mime))
+                .collect(),
+        }
+    }
+
     fn open(&self, hash: &str) -> Result<Option<ContentReader>, ContentError> {
         self.inner.open(hash)
     }

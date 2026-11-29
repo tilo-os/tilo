@@ -1198,8 +1198,13 @@ impl KeptContent {
         };
         let writing = store.clone();
         let Ok((arrived, outcomes)) = tokio::task::spawn_blocking(move || {
-            let items: Vec<&[u8]> = allowed.iter().map(|blob| blob.bytes.as_slice()).collect();
-            let outcomes = writing.put_public_many(&items);
+            // Each was checked against its address as it was taken in: the store keeps it under
+            // that address rather than hashing it again to name it.
+            let items: Vec<(&str, &[u8])> = allowed
+                .iter()
+                .map(|blob| (blob.hash.as_str(), blob.bytes.as_slice()))
+                .collect();
+            let outcomes = writing.put_verified_many(&items);
             (allowed, outcomes)
         })
         .await
