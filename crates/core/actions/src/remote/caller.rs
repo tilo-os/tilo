@@ -667,12 +667,18 @@ impl Caller {
     }
 
     /// Whether this caller may follow or cancel an invocation `owner` started: as
-    /// [`Self::continues`], or it is the device that brought `owner`'s call, in the run it brought
-    /// it in, which hands the caller what became of the call as it handed them its first receipt.
-    /// Never whether it may ask the invocation again as its own.
+    /// [`Self::continues`], or `owner` is this caller working through an app (a step the app took
+    /// for what this caller asked of it), or it is the device that brought `owner`'s call, in the
+    /// run it brought it in, which hands the caller what became of the call as it handed them its
+    /// first receipt. Never whether it may ask the invocation again as its own.
     #[must_use]
     pub fn follows(&self, owner: &Self) -> bool {
         self.continues(owner)
+            || (self.acting.app().is_none()
+                && owner
+                    .acting
+                    .app()
+                    .is_some_and(|app| self.clone().through_app(app.as_str()).continues(owner)))
             || (self.forwarded_by.is_none()
                 && owner
                     .forwarded_by
