@@ -1593,10 +1593,15 @@ impl Search {
             .ok()
             .and_then(Result::ok);
             if let Some(page) = invite
-                && page.rows.iter().any(|row| {
-                    row.action
-                        .as_ref()
-                        .is_some_and(|action| action.address.action == WORKSPACE_INVITE)
+                && let Some(target) = page.rows.iter().find_map(|row| {
+                    let action = row.action.as_ref()?;
+                    (action.address.action == WORKSPACE_INVITE).then(|| RemoteActionTarget {
+                        provider: row.provider.clone(),
+                        address: ActionAddress::new(
+                            row.resource.id.clone(),
+                            action.address.action.clone(),
+                        ),
+                    })
                 })
             {
                 let id = self.next_id();
@@ -1606,13 +1611,7 @@ impl Search {
                     secondary: COPY_INVITE_HINT.to_owned(),
                     href: None,
                     run: Some(RowRun {
-                        target: RemoteActionTarget {
-                            provider: WORKSPACE_GOVERNANCE_PROVIDER.to_owned(),
-                            address: ActionAddress::new(
-                                self.workspace_id.to_string(),
-                                WORKSPACE_INVITE,
-                            ),
-                        },
+                        target,
                         revision: page.revision,
                         fields: Vec::new(),
                         preset: serde_json::Map::from_iter([(
