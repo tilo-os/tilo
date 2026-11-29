@@ -285,7 +285,15 @@ pub fn item_menu(placed: Vec<MenuPart>, offered: Vec<MenuPart>) -> Vec<MenuPart>
     menu
 }
 
-#[must_use]
+/// The rows `parts` offers as menu items, each running what the view bound to it: a window's
+/// More stands the app's rows before its own.
+pub fn menu_items(parts: &[MenuPart]) -> Vec<tilo_ui_controls::widget::MenuItem> {
+    menu_entries(parts.to_vec())
+        .iter()
+        .map(MenuEntry::menu_item)
+        .collect()
+}
+
 pub fn menu_entries(parts: Vec<MenuPart>) -> Vec<MenuEntry> {
     let mut entries: Vec<MenuEntry> = Vec::with_capacity(parts.len());
     for part in parts {

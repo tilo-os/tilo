@@ -153,7 +153,7 @@ pub use swipe_row::SwipeRow;
 pub use {
     attached::Attachments, attached::ContextMenuProps, attached::EmojiBarProps,
     attached::HoverToolbarProps, attached::MenuPart, attached::MenuSeparatorProps,
-    attached::SwipeProps,
+    attached::SwipeProps, attached::menu_items,
 };
 mod pacer;
 pub use pacer::Pacer;

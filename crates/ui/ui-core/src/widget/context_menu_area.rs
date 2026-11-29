@@ -73,6 +73,20 @@ pub struct MenuEntry {
 }
 
 impl MenuEntry {
+    /// The same row as a menu item, its press kept: a window's More offers the app's rows and the
+    /// menu runs the action the view bound to each, as the app's own menu does.
+    #[must_use]
+    pub fn menu_item(&self) -> MenuItem {
+        let mut item = self.item.clone();
+        if !self.press.is_none() {
+            item = item.for_press(self.press.clone());
+        } else if let Some(run) = &self.run {
+            let run = Rc::clone(run);
+            item = MenuItem::action(self.item.label().unwrap_or_default(), move || run());
+        }
+        item
+    }
+
     /// A command that presses what the view bound to it (`press`): the row runs the action
     /// itself, and the menu names it as the row's binding. Every command row is one of these —
     /// an app's action — or a widget's own action ([`Self::own`]): a row an agent is offered
@@ -477,6 +491,9 @@ pub struct ContextMenuArea {
     /// comes.
     pending: Option<(Rect, Option<Point>)>,
     menu: ContextMenu,
+    /// The rows a view placed in the `ui.ContextMenu`, when it declared them rather than a menu
+    /// built each time: the window's More offers them before its own.
+    parts: Option<Vec<super::attached::MenuPart>>,
     /// What opened the open menu, and so where it stands.
     opening: Option<Opening>,
     runs: Vec<Option<Rc<dyn Fn()>>>,
@@ -515,14 +532,25 @@ impl ContextMenuArea {
     /// built each time it opens, so they say what is true then, as a row's menu does.
     #[must_use]
     pub fn of_menu(content: Element, menu: Vec<super::attached::MenuPart>) -> Self {
-        Self::new(content, move |_| {
+        let kept = menu.clone();
+        let mut area = Self::new(content, move |_| {
             super::attached::menu_entries(menu.clone())
-        })
+        });
+        area.parts = Some(kept);
+        area
+    }
+
+    /// The rows the view placed in the `ui.ContextMenu`, when it declared them: what a window's
+    /// More offers before its own actions.
+    #[must_use]
+    pub fn menu_parts(&self) -> Option<&[super::attached::MenuPart]> {
+        self.parts.as_deref()
     }
 
     /// The menu it offers, replaced: what a view that gave the element it summarizes another menu
     /// offers now, the element kept where it stands.
     pub fn set_menu(&mut self, menu: Vec<super::attached::MenuPart>) {
+        self.parts = Some(menu.clone());
         self.entries = Box::new(move |_, _| super::attached::menu_entries(menu.clone()));
     }
 
@@ -538,6 +566,7 @@ impl ContextMenuArea {
             waits: None,
             pending: None,
             menu: ContextMenu::new(),
+            parts: None,
             opening: None,
             runs: Vec::new(),
             presses: Vec::new(),
