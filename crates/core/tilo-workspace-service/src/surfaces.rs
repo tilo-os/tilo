@@ -68,14 +68,86 @@ pub fn kept(app: &str, hash: &str) -> Option<Vec<u8>> {
 /// The signed surface of an app this device installed whose address is `hash`, read from the
 /// package store the device keeps. A package another process installed while this daemon ran is
 /// one this daemon never named: every change of that app would wait for a surface no one brings.
+///
+/// Every content a device reads may be an app's own code, so this is asked for nearly every hash
+/// and answers from [`InstalledIndex`], kept as packages install and uninstall, rather than from a
+/// walk of the installed packages.
 pub fn installed_surface(hash: &str) -> Option<Vec<u8>> {
     let catalog = package_store::Catalog::from_env().ok()?;
-    catalog
-        .list()
-        .ok()?
-        .into_iter()
-        .filter_map(|package| package_store::integrity::signed_surface(&package))
-        .find(|surface| blake3::hash(surface).to_hex().as_str() == hash)
+    let package = InstalledIndex::of(&catalog)?.get(hash)?;
+    package_store::integrity::signed_surface(&package)
+        .filter(|surface| blake3::hash(surface).to_hex().as_str() == hash)
+}
+
+/// The installed packages by the address of the surface each signs: what [`installed_surface`]
+/// looks a hash up in, read again when a package store's registry changes (an install or an
+/// uninstall, by this process or another).
+struct InstalledIndex {
+    /// The registries the index was read from, as they were then.
+    registries: Vec<Registry>,
+    by_surface: HashMap<String, package_store::InstalledPackage>,
+}
+
+/// A package store's registry, as far as telling it changed: its path, and its file, size and
+/// last write when it exists. A registry is saved whole into a new file, so a save within the
+/// clock's resolution still names another file.
+#[derive(PartialEq, Eq)]
+struct Registry(PathBuf, Option<(u64, u64, std::time::SystemTime)>);
+
+impl Registry {
+    fn at(path: PathBuf) -> Self {
+        let written = std::fs::metadata(&path).ok().and_then(|meta| {
+            #[cfg(unix)]
+            let file = std::os::unix::fs::MetadataExt::ino(&meta);
+            #[cfg(not(unix))]
+            let file = 0;
+            Some((file, meta.len(), meta.modified().ok()?))
+        });
+        Self(path, written)
+    }
+}
+
+/// The index of the package stores last read, read again when their registries changed.
+static INSTALLED_INDEX: Mutex<Option<Arc<InstalledIndex>>> = Mutex::new(None);
+
+impl InstalledIndex {
+    /// The index of `catalog`'s stores as they are now.
+    fn of(catalog: &package_store::Catalog) -> Option<Arc<Self>> {
+        let registries: Vec<Registry> = std::iter::once(catalog.user().registry())
+            .chain(
+                catalog
+                    .system()
+                    .map(|system| system.data_dir.join(package_store::layout::REGISTRY_FILE)),
+            )
+            .map(Registry::at)
+            .collect();
+        if let Some(index) = INSTALLED_INDEX.lock_recover().as_ref()
+            && index.registries == registries
+        {
+            return Some(Arc::clone(index));
+        }
+        // Read outside the lock: a read of the index as it stands never waits on a walk of the
+        // packages.
+        let by_surface = catalog
+            .list()
+            .ok()?
+            .into_iter()
+            .filter_map(|package| {
+                let surface = package_store::integrity::signed_surface(&package)?;
+                Some((blake3::hash(&surface).to_hex().to_string(), package))
+            })
+            .collect();
+        let index = Arc::new(Self {
+            registries,
+            by_surface,
+        });
+        *INSTALLED_INDEX.lock_recover() = Some(Arc::clone(&index));
+        Some(index)
+    }
+
+    fn get(&self, hash: &str) -> Option<package_store::InstalledPackage> {
+        self.by_surface.get(hash).cloned()
+    }
 }
 
 /// The bytes of the surface `hash` this host keeps, checked against the

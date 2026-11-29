@@ -391,6 +391,57 @@ async fn a_device_holding_a_workspace_answers_content_as_the_device_it_joined_as
     serving.shutdown().await;
 }
 
+/// An app's own code a member pushes reaches its host while the member's content store never
+/// answers: the code is read from its own path, never from behind a store that waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apps_code_is_pushed_while_the_members_content_store_never_answers() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Code", 23).await;
+    let workspace = created.workspace.clone();
+    let member = member_service(member_state.path(), device).await;
+    let copies = member.workspaces().clone();
+    let workspace_id = copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    catching_up(&copies, workspace_id).await;
+    let (answers, never) = std::sync::mpsc::channel::<()>();
+    copies.serve_content(Arc::new(NeverAnswers(std::sync::Mutex::new(never))));
+    let code = copies
+        .keep_app_file(
+            &workspace,
+            b"the package file of an app the member installed",
+        )
+        .expect("the member keeps the app's package file");
+
+    let (pushed, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let keeper: Arc<dyn super::super::ContentKeeper> = Arc::new(Heard(pushed));
+    serving.workspaces().keep_content(&keeper);
+    copies.push_content(&workspace, "test.code", &code);
+    tilo_test_env::within(
+        "the app's code reaches the host while the member's content store never answers",
+        heard.recv(),
+    )
+    .await
+    .expect("the host hears the push");
+
+    drop(answers);
+    drop(copies);
+    member.shutdown().await;
+    serving.shutdown().await;
+}
+
+/// A members' content store that never answers a read, until it is dropped.
+struct NeverAnswers(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl WorkspaceContent for NeverAnswers {
+    fn read(&self, _workspace: &str, _app: &str, _hash: &str) -> Option<Vec<u8>> {
+        let _ = self.0.lock().map(|never| never.recv());
+        None
+    }
+}
+
 /// A keeper that tells each push it is handed: the device that sent it, and the
 /// device its pieces say they come from.
 struct Heard(tokio::sync::mpsc::UnboundedSender<([u8; 32], neighbour_wire::PeerId)>);
