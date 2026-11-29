@@ -67,7 +67,7 @@ use tilo_user_identity::AgentScope;
 mod model_providers {
     tilo_resource_macros::bindings!(
         provider = "tilo.models",
-        surface = "../workspace-records/models-surface.json"
+        surface = "../workspace-records/models-package.json"
     );
 }
 

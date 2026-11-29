@@ -26,10 +26,10 @@ use zeroize::Zeroizing;
 mod model_providers {
     tilo_resource_macros::bindings!(
         provider = "tilo.models",
-        surface = "../../core/workspace-records/models-surface.json"
+        surface = "../../core/workspace-records/models-package.json"
     );
 }
-use model_providers::{Models, ProviderView, models};
+use model_providers::{ModelProviders, ProviderView, models};
 
 /// How long the terminal waits for the workspace to answer one action.
 const ANSWER_WAIT: Duration = Duration::from_secs(60);
@@ -99,7 +99,7 @@ fn provider_named(line: &dyn ActionProvider, named: Option<&str>) -> Result<Stri
     if let Some(named) = named {
         return Ok(named.to_owned());
     }
-    let listed: Models =
+    let listed: ModelProviders =
         serde_json::from_value(invoke(line, models::list(), &serde_json::Map::new())?)
             .map_err(|error| format!("the workspace's providers do not read: {error}"))?;
     let mut local: Vec<ProviderView> = listed

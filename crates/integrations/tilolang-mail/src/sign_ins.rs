@@ -27,7 +27,7 @@ pub use tilo_remote_actions::signing_in::SigningIn;
 mod workspace_accounts {
     tilo_resource_macros::bindings!(
         provider = "tilo.accounts",
-        surface = "../../core/workspace-records/accounts-surface.json"
+        surface = "../../core/workspace-records/accounts-package.json"
     );
 }
 use tilo_socket::Stream;

@@ -35,7 +35,7 @@ workspace-hack = { version = "0.1" }
 uuid = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
-# Compiles the vault's surface for the test that holds `vault-surface.json` to it.
+# Compiles each package's surface for the tests that hold the package files to it.
 tilo-surface-compile = { version = "0.1.0", path = "../tilo-surface-compile" }
 
 [lints]

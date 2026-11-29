@@ -44,7 +44,7 @@ pub mod account_actions {
 mod vault_actions {
     tilo_resource_macros::bindings!(
         provider = "tilo.vault",
-        surface = "../workspace-records/vault-surface.json"
+        surface = "../workspace-records/vault-package.json"
     );
 }
 use vault_actions::vault;

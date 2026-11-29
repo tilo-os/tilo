@@ -26,9 +26,9 @@
 //! the item: for that agent, that use and those places. [`USES`] lists the leaves beside the
 //! uses, and [`TAKE_BACK`] takes them back.
 //!
-//! What this declaration publishes ([`surface`]) is written beside this crate as
-//! `vault-surface.json`: a crate that does not depend on this one calls the actions through
-//! `tilo_resource::bindings!` of that file.
+//! What this declaration offers as a package ([`package_surface`]) is written beside this crate
+//! as `vault-package.json`: a tilolang view compiles against it, and a crate that does not depend
+//! on this one calls the actions through `tilo_resource::bindings!` of that file.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -548,12 +548,6 @@ pub fn effects(action: &str) -> Vec<tilo_actions::ActionEffect> {
         })
 }
 
-/// The workspace's vault as a view of another language reads it (`vault`): the items it keeps,
-/// the records they read as and the actions a view or another crate calls.
-#[must_use]
-pub fn surface() -> tilo_actions::surface::Surface {
-    tilo_resource::surface::reading_surface::<KeptItems, VaultAction>(RESOURCE, "Vault")
-}
 /// The resources the vault's actions are published at, as a device's catalogue lists them: the
 /// vault itself, with its actions. What a provider answering in a workspace publishes beside its
 /// rows, so a call by address (`tilo.vault/vault#add`) finds what answers it.

@@ -18,26 +18,9 @@ fn object(arguments: Value) -> Map<String, Value> {
     }
 }
 
-/// The file a crate that does not depend on this one binds its calls of the vault to is what
-/// this crate declares. `UPDATE_SNAPSHOTS=1` writes it.
-#[test]
-fn the_vault_surface_file_is_what_this_crate_publishes() {
-    let text = tilo_surface_compile::canonical(&serde_json::json!({ "resources": [surface()] }));
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vault-surface.json");
-    if std::env::var_os("UPDATE_SNAPSHOTS").is_some_and(|value| value == "1") {
-        std::fs::write(&path, &text).expect("the surface file is written");
-        return;
-    }
-    assert_eq!(
-        std::fs::read_to_string(&path).ok().as_deref(),
-        Some(text.as_str()),
-        "crates/core/workspace-records/vault-surface.json is not what this crate \
-         publishes; regenerate it with UPDATE_SNAPSHOTS=1"
-    );
-}
-
-/// The file an app compiles `use tilo.vault` against is the package this crate offers.
-/// `UPDATE_SNAPSHOTS=1` writes it.
+/// The file an app compiles `use tilo.vault` against, and a crate that does not depend on this
+/// one calls the actions through, is the package this crate offers. `UPDATE_SNAPSHOTS=1` writes
+/// it.
 #[test]
 fn the_vault_package_file_is_what_this_crate_offers() {
     let text =

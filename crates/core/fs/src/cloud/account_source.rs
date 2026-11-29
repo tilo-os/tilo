@@ -44,7 +44,7 @@ mod account {
 mod workspace_accounts {
     tilo_resource_macros::bindings!(
         provider = "tilo.accounts",
-        surface = "../workspace-records/accounts-surface.json"
+        surface = "../workspace-records/accounts-package.json"
     );
 }
 

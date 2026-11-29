@@ -962,7 +962,7 @@ APP_LINT_CHECK = "app-lints/tl/{app}"
 HOST_KEPT_INPUTS = ("crates/core/workspace-records/",)
 HOST_KEPT_SUFFIXES = ("-surface.json", "-package.json")
 # What those files are named as where code compiles against them (`use tilo.accounts as
-# accounts`): a file named for its package (`accounts-surface.json`), in the host's namespace.
+# accounts`): a file named for its package (`accounts-package.json`), in the host's namespace.
 HOST_KEPT_NAMESPACE = "tilo."
 
 
@@ -974,7 +974,7 @@ def host_kept_change(files: set[str]) -> bool:
 
 def host_kept_packages(files: set[str]) -> set[str]:
     """The package each host-kept file a push changes publishes: the file is named for it
-    (`accounts-surface.json` is `tilo.accounts`, `vault-package.json` is `tilo.vault`)."""
+    (`accounts-package.json` is `tilo.accounts`, `vault-package.json` is `tilo.vault`)."""
     packages = set()
     for path in files:
         if not path.startswith(HOST_KEPT_INPUTS):
@@ -1020,8 +1020,8 @@ def app_checks(root: Path, push: Push) -> list[str]:
     """t's per-app type-checks for the tilolang apps the push can break.
 
     A push that changes an app's package type-checks that app; one that changes a package the
-    workspace's host keeps (`crates/core/workspace-records/*-surface.json`,
-    `*-package.json`) type-checks every app whose sources `use` it. Each is one app's
+    workspace's host keeps (`crates/core/workspace-records/*-package.json`)
+    type-checks every app whose sources `use` it. Each is one app's
     type-check, not a Lounge build, so a push names the app it broke and stays quick. t keys each
     by what that app reads, so a rebase that changes none of it reuses the pass.
     """

@@ -1327,9 +1327,9 @@ class PrePushLintTests(unittest.TestCase):
                    'app so.tilo.fixture "Fixture" (icon: .star, category: .office)\n\n'
                    "use tilo.accounts as accounts\n")
         self.base = self.commit("feat: an app that uses the accounts")
-        self.write("crates/core/workspace-records/accounts-surface.json",
+        self.write("crates/core/workspace-records/accounts-package.json",
                    '{"resources":[]}\n')
-        self.commit("fix: the accounts' surface")
+        self.commit("fix: the accounts' package")
         result = self.push()  # t scope cannot answer: the package alone must select the app.
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls(), ["t test app-lints/tl/fixture --json"])
@@ -1742,7 +1742,7 @@ class AppGateTests(unittest.TestCase):
         self.assertEqual(self.names("crates/core/workspace-records/vault-package.json"),
                          ["app-lints/tl/passwords"])
         self.assertEqual(
-            self.names("crates/core/workspace-records/accounts-surface.json"),
+            self.names("crates/core/workspace-records/accounts-package.json"),
             [f"app-lints/tl/{app}" for app in
              ("backups", "files", "mail", "messages", "migrate", "settings")])
 

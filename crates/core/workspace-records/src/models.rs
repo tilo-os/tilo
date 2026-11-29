@@ -19,10 +19,10 @@
 //! pane; the model chosen there is linked here as the workspace's
 //! ([`LINK_THIS_COMPUTER`]), so a workspace keeps one choice of model.
 //!
-//! What this declaration publishes ([`surface`]) is written beside this crate as
-//! `models-surface.json`: a crate that does not depend on this one calls the actions through
-//! `tilo_resource::bindings!` of that file. A tilolang view compiles against the package
-//! ([`package`]), whose surface is [`package_surface`].
+//! What this declaration offers as a package ([`package_surface`]) is written beside this crate
+//! as `models-package.json`: a tilolang view compiles against it, and a crate that does not
+//! depend on this one calls the actions through `tilo_resource::bindings!` of that file. The
+//! resource a view reads is the root the package carries (the reading type its fields are).
 
 use serde::{Deserialize, Serialize};
 use tilo_actions::ActionAddress;
@@ -423,15 +423,6 @@ pub fn target(action: &str) -> RemoteActionTarget {
     }
 }
 
-/// The workspace's model providers as a view of another language reads and changes them
-/// (`models.models`): the reading's fields, the records it holds and the actions a view calls.
-#[must_use]
-pub fn surface() -> tilo_actions::surface::Surface {
-    tilo_resource::surface::reading_surface::<ModelProviders, ModelsAction>(
-        RESOURCE,
-        "Model providers",
-    )
-}
 /// The resources the providers' actions are published at, as a device's catalogue lists them: the
 /// providers themselves, with their actions. What a provider answering in a workspace publishes
 /// beside its rows, so a call by address (`tilo.models/models#set-key`) finds what answers it.
@@ -1042,27 +1033,9 @@ mod tests {
 
     use super::*;
 
-    /// The file a crate that does not depend on this one binds the workspace's providers' calls
-    /// to is what this crate declares. `UPDATE_SNAPSHOTS=1` writes it.
-    #[test]
-    fn the_models_surface_file_is_what_this_crate_publishes() {
-        let text =
-            tilo_surface_compile::canonical(&serde_json::json!({ "resources": [surface()] }));
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("models-surface.json");
-        if std::env::var_os("UPDATE_SNAPSHOTS").is_some_and(|value| value == "1") {
-            std::fs::write(&path, &text).expect("the surface file is written");
-            return;
-        }
-        assert_eq!(
-            std::fs::read_to_string(&path).ok().as_deref(),
-            Some(text.as_str()),
-            "crates/core/workspace-records/models-surface.json is not what this crate \
-             publishes; regenerate it with UPDATE_SNAPSHOTS=1"
-        );
-    }
-
-    /// The file an app compiles `use tilo.models` against is the package this crate offers.
-    /// `UPDATE_SNAPSHOTS=1` writes it.
+    /// The file an app compiles `use tilo.models` against, and a crate that does not depend on
+    /// this one calls the actions through, is the package this crate offers. `UPDATE_SNAPSHOTS=1`
+    /// writes it.
     #[test]
     fn the_models_package_file_is_what_this_crate_offers() {
         let text = tilo_surface_compile::canonical(

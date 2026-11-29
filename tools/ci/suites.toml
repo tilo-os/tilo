@@ -850,11 +850,11 @@ readers = [
 package = "tilo-api"
 # The sign-in tests build a host's answers from the fixture file the API's image ships, so a
 # change to either checks and tests the other. Its calls of the workspace's vault and model
-# providers bind to the surfaces their service publishes.
+# providers bind to the packages their service publishes.
 inputs = [
   "os/containers/tilo-api/host-info.json",
-  "crates/core/workspace-records/vault-surface.json",
-  "crates/core/workspace-records/models-surface.json",
+  "crates/core/workspace-records/vault-package.json",
+  "crates/core/workspace-records/models-package.json",
 ]
 readers = [
   "crates/core/tilo-api/src/tests.rs",
@@ -1046,9 +1046,7 @@ inputs = [
   "crates/desktop/session/host-account-surface.json",
   "crates/desktop/session/window-menu-surface.json",
   "crates/core/tilo-workspace-service/mcp-server-surface.json",
-  "crates/core/workspace-records/models-surface.json",
   "crates/core/tilo-workspace-service/styles-surface.json",
-  "crates/core/workspace-records/accounts-surface.json",
   "crates/core/workspace-records/vault-package.json",
   "crates/core/workspace-records/accounts-package.json",
   "crates/core/workspace-records/models-package.json",
@@ -1219,7 +1217,7 @@ inputs = [
   "crates/sdk/tilo-app-window/locales/",
   "crates/ui/ui-base/locales/",
   "scripts/headless-examples/agent-tilolang/release.json",
-  "crates/core/workspace-records/accounts-surface.json",
+  "crates/core/workspace-records/accounts-package.json",
   "crates/lang/tilolang-runtime/tests/fixtures/",
 ]
 readers = [
@@ -1618,8 +1616,8 @@ inputs = [
   "os/tests/seeded-state/var/lib/tilo/fs/capabilities.json/*",
   "tools/test-assets.py", "tools/test-assets-build.rs",
   # A mount binds its calls of the workspace's accounts and of the person's workspaces to the
-  # surfaces their services publish.
-  "crates/core/workspace-records/accounts-surface.json",
+  # packages their services publish.
+  "crates/core/workspace-records/accounts-package.json",
   "crates/core/tilo-api/account-surface.json",
 ]
 readers = [
@@ -1631,16 +1629,16 @@ readers = [
 
 [[cargo]]
 package = "tilolang-mail"
-# The connector binds its calls of the workspace's accounts to the surface their service
+# The connector binds its calls of the workspace's accounts to the package their service
 # publishes.
-inputs = ["crates/core/workspace-records/accounts-surface.json"]
+inputs = ["crates/core/workspace-records/accounts-package.json"]
 readers = ["crates/integrations/tilolang-mail/src/sign_ins.rs"]
 
 [[cargo]]
 package = "tilolang-calendar"
-# The connector binds its calls of the workspace's accounts to the surface their service
+# The connector binds its calls of the workspace's accounts to the package their service
 # publishes.
-inputs = ["crates/core/workspace-records/accounts-surface.json"]
+inputs = ["crates/core/workspace-records/accounts-package.json"]
 readers = ["crates/integrations/tilolang-calendar/src/sign_ins.rs"]
 
 [[cargo]]
@@ -1721,7 +1719,7 @@ package = "local-model-service"
 inputs = [
   "os/usr/share/tilo/system-extensions/local-model-catalog.json",
   "os/usr/share/tilo/system-extensions/local-model-keys.json",
-  "crates/core/workspace-records/models-surface.json",
+  "crates/core/workspace-records/models-package.json",
 ]
 readers = [
   "crates/engines/local-model-service/src/main.rs",
