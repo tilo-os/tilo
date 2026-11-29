@@ -33,8 +33,14 @@ use tilo_workspace_service::device_documents::{ServiceDocuments, ServiceWrites};
 
 use super::workspaces::{ServiceWorkspaces, block_on_owned};
 
-/// The provider the layout's actions are published under.
-pub const PROVIDER: &str = "so.tilo.layout";
+/// The provider the layout's actions are published under: a device's own, named apart from the
+/// app it is listed under ([`APP`]), so a change made through it shows no window of its own, as a
+/// change through `tilo.wifi` shows none.
+pub const PROVIDER: &str = "tilo.layout";
+
+/// The app the layout is listed under, whose grants decide what is asked of it, and which a
+/// path names it by (`layout#place`).
+pub const APP: &str = "so.tilo.layout";
 
 /// The resource they are published on: the layout of the workspace the call is made in.
 pub const RESOURCE: &str = "workspace:layout";
@@ -576,7 +582,7 @@ impl LayoutActions {
         let mut resource = tilo_resource::offer::<LayoutAction>(tilo_resource::typed_resource::<
             LayoutRow,
         >(RESOURCE, "Layout"));
-        resource.app_id = Some(PROVIDER.to_owned());
+        resource.app_id = Some(APP.to_owned());
         vec![resource]
     }
 

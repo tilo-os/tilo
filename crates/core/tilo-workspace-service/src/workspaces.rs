@@ -2448,6 +2448,21 @@ impl Workspaces {
             .provide(provider, provider, providers::Reach::Devices, answers);
     }
 
+    /// [`Self::provide`] for a device's own provider listed under the app `app`, whose grants
+    /// decide what is asked of it: named apart from that app, so a caller tells it from the app's
+    /// own (a change through it shows no window of the app).
+    pub fn provide_under(
+        &self,
+        provider: &'static str,
+        app: &'static str,
+        answers: Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+    ) {
+        self.inner
+            .jobs
+            .providers
+            .provide(provider, app, providers::Reach::Devices, answers);
+    }
+
     /// [`Self::provide`] for a provider that is the installed app `app`'s own code, which this
     /// device runs for it under its grants: the app's own calls of it are its own
     /// ([`providers::Providers::provide_own`]).

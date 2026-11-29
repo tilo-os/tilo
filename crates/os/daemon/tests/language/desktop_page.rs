@@ -38,7 +38,7 @@ const NOTES: &str = "so.tilo.notes";
 const SHELL: &str = "so.tilo.shell";
 /// The layout's provider and resource, whose actions place, read and close the windows of a
 /// workspace on this computer.
-const LAYOUT: (&str, &str) = ("so.tilo.layout", "workspace:layout");
+const LAYOUT: (&str, &str) = ("tilo.layout", "workspace:layout");
 const FRAMES: &str = "so.tilo.shell:frames";
 const STRIPS: &str = "so.tilo.shell:strips";
 

@@ -3821,8 +3821,9 @@ impl Daemon {
         // desktop page's shell, an agent and anyone else alike, each as the caller's.
         {
             let titled = Arc::clone(&apps);
-            workspaces.copies().provide(
+            workspaces.copies().provide_under(
                 super::layout::PROVIDER,
+                super::layout::APP,
                 Arc::new(super::layout::LayoutActions::new(
                     Arc::clone(&workspaces),
                     Arc::new(move |app: &str| titled.display_name(app)),

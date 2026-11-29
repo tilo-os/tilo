@@ -290,7 +290,7 @@ fn layout(native: &std::path::Path, workspace: &str) -> serde_json::Value {
         asks: false,
         invocation: InvocationId::new(),
         target: RemoteActionTarget {
-            provider: "so.tilo.layout".into(),
+            provider: "tilo.layout".into(),
             address: tilo_actions::ActionAddress::new("workspace:layout", "read"),
         },
         argument: InvokeArgument::None,

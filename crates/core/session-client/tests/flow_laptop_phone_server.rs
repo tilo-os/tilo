@@ -455,7 +455,7 @@ async fn flow_laptop_picks_the_canvas_shell_and_it_is_their_layout() {
         flow::ask(
             device,
             f.work_id(),
-            "so.tilo.layout",
+            "tilo.layout",
             "workspace:layout",
             action,
             arguments,
