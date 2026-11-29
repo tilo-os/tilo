@@ -175,13 +175,16 @@
     },
     {
       "id": "book",
-      "said": "An EPUB opens in Books on its first chapter",
+      "said": "An EPUB opens in Books on its first chapter, once the person lets it use the internet",
       "ops": [
         {
           "click": "walk.epub"
         },
         {
           "key": "Enter"
+        },
+        {
+          "answer": "approve"
         },
         {
           "wait_window": "so.tilo.ebook"
@@ -256,13 +259,16 @@
     },
     {
       "id": "music",
-      "said": "A song opens in Music and plays",
+      "said": "A song opens in Music and plays, once the person lets it use the internet",
       "ops": [
         {
           "click": "walk.wav"
         },
         {
           "key": "Enter"
+        },
+        {
+          "answer": "approve"
         },
         {
           "wait_window": "so.tilo.music"
@@ -363,13 +369,16 @@
     },
     {
       "id": "package",
-      "said": "A package file opens in the Store for review",
+      "said": "A package file opens in the Store for review, once the person lets it use the internet",
       "ops": [
         {
           "click": "walk.tapp"
         },
         {
           "key": "Enter"
+        },
+        {
+          "answer": "approve"
         },
         {
           "wait_window": "so.tilo.store"
