@@ -27,4 +27,9 @@ pub const RUNTIME_INTERFACE_VERSION: u32 = 64;
 /// (`[interfaces] runtime` and `[runtime] oldest`), and
 /// `tools/policy/check_interfaces.py` fails a change that moves one without
 /// the other.
-pub const OLDEST_RUNTIME_INTERFACE_VERSION: u32 = 58;
+///
+/// It is at least the version since which apps speak the device's process link at its current
+/// version (`runtime_portal::packet::SPOKEN_SINCE_RUNTIME_INTERFACE`): an app runs on the
+/// tilolang runtime it was built with, whose process this daemon no longer talks to once the
+/// link's version moved past it.
+pub const OLDEST_RUNTIME_INTERFACE_VERSION: u32 = 63;

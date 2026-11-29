@@ -58,6 +58,8 @@ tilo-socket = { version = "0.1.0", path = "../../platform/tilo-socket", features
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_System_Threading"] }
 
 [dev-dependencies]
+# The runtime interface's oldest version, which the process link's version holds up.
+tilo-runtime-interface = { path = "../runtime-interface" }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "net", "io-util", "macros", "sync", "time"] }
 tilo-test-env = { path = "../../../tools/test-env" }
 tempfile.workspace = true

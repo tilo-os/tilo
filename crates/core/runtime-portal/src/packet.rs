@@ -103,6 +103,16 @@ pub const MAX_PACKET: usize = 96 * 1024;
 /// (`tools/policy/stored_layouts.toml`, "process link"): a change to one fails until it is raised.
 pub const VERSION: u8 = 3;
 
+/// The link [`VERSION`] and the first runtime interface version whose apps speak it. An app
+/// runs on the tilolang runtime it was built with, and that runtime's process is the other side
+/// of this link, so an app built before the link's version changed cannot talk to this daemon.
+/// The runtime interface's oldest version served
+/// (`runtime_interface::OLDEST_RUNTIME_INTERFACE_VERSION`) is kept at or above this number, so
+/// such an app is refused at install with the interfaces it needs, which sends the device for a
+/// newer build, instead of starting and never answering. Version 3 landed while the runtime
+/// interface was at 62, so 63 is the first whose every app speaks it.
+pub const SPOKEN_SINCE_RUNTIME_INTERFACE: (u8, u32) = (3, 63);
+
 /// The byte a versioned packet starts with. No message variant has this index, so a packet that
 /// does not start with it was written before the link carried a version. A page has no
 /// descriptors and so no process link: only a Unix or Windows side reads and writes it.
@@ -523,6 +533,23 @@ mod tests {
             #[serde(with = "fds")]
             connections: Vec<Descriptor>,
         },
+    }
+
+    /// Raising the link's version names the runtime interface version its apps start at, and
+    /// stops serving the apps before it.
+    #[test]
+    fn apps_that_speak_an_older_link_are_not_served() {
+        let (version, since) = SPOKEN_SINCE_RUNTIME_INTERFACE;
+        assert_eq!(
+            version, VERSION,
+            "the link's version changed: name the first runtime interface version whose apps \
+             speak it in SPOKEN_SINCE_RUNTIME_INTERFACE"
+        );
+        assert!(
+            runtime_interface::OLDEST_RUNTIME_INTERFACE_VERSION >= since,
+            "apps built against runtime interface versions before {since} speak an older \
+             process link: raise OLDEST_RUNTIME_INTERFACE_VERSION to {since}"
+        );
     }
 
     impl Packet for Message {
