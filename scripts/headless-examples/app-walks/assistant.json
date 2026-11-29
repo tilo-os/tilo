@@ -7,6 +7,10 @@
     "id": "so.tilo.assistant",
     "package": "assistant"
   },
+  "packages": [
+    "settings",
+    "tasks"
+  ],
   "steps": [
     {
       "id": "setup",

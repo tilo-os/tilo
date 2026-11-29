@@ -1145,8 +1145,13 @@ class Session:
         return receipt(self.control(invocation(provider, resource, action, args, 10000)))
 
     def invoke_row(self, row: dict, args: dict | None = None) -> dict | str:
-        """Invoke what the catalogue row `row` offers (see `invoke`)."""
-        return self.invoke(row["provider"], *address(row), args)
+        """Invoke what the catalogue row `row` offers (see `invoke`). A refusal names the
+        provider that refused: two may list the same resource and action."""
+        try:
+            return self.invoke(row["provider"], *address(row), args)
+        except Refused as refused:
+            raise Refused(f"invoke of {row['provider']}",
+                          {"code": refused.code, "message": refused.message}) from None
 
     def open(self, app: str, deadline: float = 120.0) -> dict | str:
         """Open the installed app `app` (its application id) as the workspace offers it. What the
