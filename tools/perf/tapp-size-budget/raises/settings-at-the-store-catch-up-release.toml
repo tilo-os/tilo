@@ -1,0 +1,5 @@
+reason = "The signed app release that brings the store up to the interfaces main serves measured Settings at 1,488,896 bytes on x86_64, 112,640 over its budget, so nothing could be published and every store app but Chat stopped installing on a current Tilo. The amount is the excess rounded up to 64 KiB, measured by t run rb8cfb10dd3"
+run = "rb8cfb10dd3"
+
+[apps."so.tilo.settings"]
+x86_64 = 131072

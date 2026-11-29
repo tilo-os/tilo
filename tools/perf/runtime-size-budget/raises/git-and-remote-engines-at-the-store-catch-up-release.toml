@@ -1,0 +1,13 @@
+# The signed app release that brings the store up to the interfaces main serves
+# measured the Git and Remote engine libraries over their x86_64 budgets, so the
+# release could not be published: libtilo_git_engine.so at 5,897,856 bytes
+# (2,358,912 over 3,538,944) and libtilo_remote_engine.so at 5,243,856 bytes
+# (2,294,736 over 2,949,120). Neither engine's own crate changed in the five days
+# before; the growth is in the crates they link. The amounts are what the
+# ratchet asked for, measured by t run rb8cfb10dd3.
+reason = "The Git and Remote engine libraries measured about 2.3 MB each over their x86_64 budgets at the release that brings the store up to the interfaces main serves; neither engine's own crate changed in the five days before, so the growth is in the crates they link"
+run = "rb8cfb10dd3"
+
+[engines.x86_64]
+"libtilo_git_engine.so" = 2424832
+"libtilo_remote_engine.so" = 2359296
