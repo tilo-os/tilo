@@ -482,3 +482,33 @@ async fn another_members_agent_connects_for_the_workspace_and_an_app_connects_no
     );
     assert_eq!(hers.kept().await.len(), 1, "nothing more is kept");
 }
+
+/// The person connecting an account on their own device holds the workspace's connections
+/// nobody held, so Mail's program runs for them; a member connecting from a device of their own
+/// that keeps no workspace of theirs holds none here, since nobody else's device signs for them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connecting_an_account_holds_the_connections_nobody_held() {
+    use tilo_app_id::apps::MAIL;
+    use tilo_workspace_service::work::connection_delegate;
+
+    let hers = Hers::new().await;
+    hers.herself(telling(SERVER, PASSWORD))
+        .await
+        .expect("her calendar server takes the sign-in");
+    assert_eq!(
+        connection_delegate(&hers.workspaces, &hers.workspace, MAIL).await,
+        None,
+        "her connect, answered on the owner's device, holds nothing as anyone"
+    );
+
+    let mut other = telling("dav.elsewhere.example", PASSWORD);
+    other["username"] = json!("cy@example.test");
+    hers.connects((&hers.owner, &caller(&hers.owner)), other)
+        .await
+        .expect("the owner's calendar server takes the sign-in");
+    assert_eq!(
+        connection_delegate(&hers.workspaces, &hers.workspace, MAIL).await,
+        Some(hex::encode(hers.owner.user_public_key)),
+        "the owner's own connect holds Mail's connection"
+    );
+}

@@ -979,6 +979,9 @@ mod tests {
             "nothing made Chat's record yet"
         );
 
+        tilo_workspace_service::work::hold_connection(&workspaces, &workspace, CHAT, true)
+            .await
+            .expect("the person holds the app's connection");
         let turn = tilo_workspace_service::work::Turn::connection(CHAT.to_owned(), Vec::new());
         let order = tilo_workspace_service::work::Order {
             server_grace: std::time::Duration::ZERO,
@@ -1054,6 +1057,9 @@ mod tests {
             started: std::sync::Mutex::default(),
         }));
 
+        tilo_workspace_service::work::hold_connection(&workspaces, &workspace, CHAT, true)
+            .await
+            .expect("the person holds the app's connection");
         let turn = tilo_workspace_service::work::Turn::connection(CHAT.to_owned(), Vec::new());
         let order = tilo_workspace_service::work::Order {
             server_grace: std::time::Duration::ZERO,
@@ -1194,6 +1200,9 @@ action ran(b: Bridge, at: Text) {
             "nothing made the bridge's root yet"
         );
 
+        tilo_workspace_service::work::hold_connection(&workspaces, &workspace, app, true)
+            .await
+            .expect("the person holds the app's connection");
         let turn = tilo_workspace_service::work::Turn::connection(app.to_owned(), Vec::new());
         let order = tilo_workspace_service::work::Order {
             server_grace: std::time::Duration::ZERO,

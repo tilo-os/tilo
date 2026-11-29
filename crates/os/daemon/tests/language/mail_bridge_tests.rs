@@ -316,6 +316,9 @@ async fn mail_holds_its_connection(
     workspace: &str,
 ) {
     workspaces.run_connections(Arc::new(MailInstalled));
+    tilo_workspace_service::work::hold_connection(workspaces, workspace, MAIL, true)
+        .await
+        .expect("the person holds the app's connection");
     takes_turn_in(
         workspaces,
         workspace,

@@ -48,7 +48,8 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
     // to — an account's services reach further than its kind says (a mail account's calendars).
     let shown = a.accounts.filter(account -> in_scope(kind, account))
     ui.Section("Connected accounts") {
-        if shown.is_empty() and (a.connected.is_empty() or kind != .none) {
+        if shown.is_empty()
+            and (a.connected.is_empty() and a.connections.all(c -> c.held) or kind != .none) {
             ui.Text(
                 if kind == .calendar {
                     "You have no calendar accounts yet. Add one below to bring this workspace its calendars."
@@ -318,6 +319,21 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                     issuer: connected.issuer,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+            // An app's connection nobody holds runs nowhere until a person holds it again: its
+            // program acts as whoever holds it, and nobody else's device starts it for them.
+            for connection in a.connections.filter(c -> not c.held) {
+                ui.ListRow(
+                    app_name(device.apps.installed, connection.app),
+                    secondary: "nobody holds this connection",
+                    icon: .unlink,
+                ) {
+                    trailing: {
+                        ui.Button("Reconnect", size: .small) {
+                            on press: accounts.hold_connection(app: connection.app)
                         }
                     }
                 }

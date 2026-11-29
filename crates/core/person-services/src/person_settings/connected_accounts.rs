@@ -258,14 +258,22 @@ impl crate::PersonServices {
     }
 
     /// Answer `request` when it is one of a person's connected accounts' actions
-    /// ([`CONNECT_ACCOUNT`], [`FINISH_CONNECT_ACCOUNT`], [`FORGET_CONNECTED_ACCOUNT`]), asked
-    /// in a workspace `workspace_id` names; `None` for any other action.
+    /// ([`CONNECT_ACCOUNT`], [`FINISH_CONNECT_ACCOUNT`], [`FORGET_CONNECTED_ACCOUNT`]) or their
+    /// hold of an app's connection, asked in a workspace `workspace_id` names; `None` for any
+    /// other action.
     pub(super) async fn connected_accounts_invoke(
         &self,
         workspace_id: Option<collab_types::WorkspaceId>,
         caller: &Caller,
         request: &InvokeRequest,
     ) -> Option<Result<Value, ActionCallError>> {
+        // The person holding an app's connection: decided by who they are, never the store.
+        if let Some(held) = self
+            .hold_connection_invoke(workspace_id, caller, request)
+            .await
+        {
+            return Some(held);
+        }
         if !matches!(
             request.target.address.action.as_str(),
             CONNECT_ACCOUNT | FINISH_CONNECT_ACCOUNT | FORGET_CONNECTED_ACCOUNT

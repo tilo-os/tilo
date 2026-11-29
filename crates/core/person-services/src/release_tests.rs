@@ -196,6 +196,9 @@ async fn a_held_connection_is_released_the_one_item_its_person_allowed() {
     .await;
 
     workspaces.run_connections(Arc::new(Bridge));
+    tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
+        .await
+        .expect("the person holds the app's connection");
     takes_turn_in(
         workspaces,
         &workspace,
@@ -483,6 +486,9 @@ async fn every_other_caller_is_refused_a_release_saying_why() {
         release::held_elsewhere(BRIDGE)
     );
     workspaces.run_connections(Arc::new(Bridge));
+    tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
+        .await
+        .expect("the person holds the app's connection");
     takes_turn_in(
         workspaces,
         &workspace,
@@ -623,6 +629,9 @@ async fn a_kept_secret_is_adopted_once_tagged_found_and_asked_before_its_release
     );
 
     workspaces.run_connections(Arc::new(Bridge));
+    tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
+        .await
+        .expect("the person holds the app's connection");
     takes_turn_in(
         workspaces,
         &workspace,
@@ -822,6 +831,9 @@ async fn an_app_keeps_its_own_secret_renews_it_and_reads_it_back_unasked() {
     let (workspace, workspace_id, service) = hosted(workspaces).await;
     workspaces.run_connections(Arc::new(BridgeAndReader));
     for app in [BRIDGE, READER] {
+        tilo_workspace_service::work::hold_connection(workspaces, &workspace, app, true)
+            .await
+            .expect("the person holds the app's connection");
         takes_turn_in(
             workspaces,
             &workspace,
@@ -1110,6 +1122,9 @@ async fn every_other_caller_is_refused_a_keep_saying_why() {
     );
 
     workspaces.run_connections(Arc::new(Bridge));
+    tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
+        .await
+        .expect("the person holds the app's connection");
     takes_turn_in(
         workspaces,
         &workspace,
@@ -1275,6 +1290,9 @@ async fn a_tilolang_process_of_the_apps_own_keeps_and_reads_back_only_what_it_ke
     // The reader's item, lent to the bridge's held connection, is still not its tilolang
     // process's.
     workspaces.run_connections(Arc::new(BridgeAndReader));
+    tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
+        .await
+        .expect("the person holds the app's connection");
     takes_turn_in(
         workspaces,
         &workspace,
@@ -1379,6 +1397,9 @@ async fn a_read_given_once_releases_the_item_once() {
     let (workspace, workspace_id, service) = hosted(workspaces).await;
     let token = kept(&service, workspace_id, &owner, (GATEWAY, TOKEN)).await;
     workspaces.run_connections(Arc::new(Bridge));
+    tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
+        .await
+        .expect("the person holds the app's connection");
     takes_turn_in(
         workspaces,
         &workspace,

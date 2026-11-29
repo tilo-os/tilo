@@ -468,7 +468,8 @@ impl crate::PersonServices {
             root: &root,
             by: &by,
         };
-        match asked {
+        let connects = crate::held_connections::connects(&asked);
+        let answered = match asked {
             // Signing in on a provider's own page: begun, stopped, and the
             // accounts as they are.
             AccountsAction::BeginSignIn { .. }
@@ -502,7 +503,11 @@ impl crate::PersonServices {
             // What changes the accounts the workspace keeps: finding servers, adding an
             // account, signing one in again, saying what it feeds and removing it.
             asked => Box::pin(self.person_mail_action(signing, &here, &reach.acting, asked)).await,
-        }
+        };
+        // The person connecting an account themselves holds the workspace's connections nobody
+        // holds yet, so the app that keeps the account runs for them.
+        self.hold_unheld(&here, &reach, connects, &answered).await;
+        answered
     }
 
     /// Answer what a device's cloud mount reads and signs in with, from
@@ -565,7 +570,7 @@ pub(super) fn mail_effect(action: &str) -> tilo_action_types::ActionKind {
 /// The action `request` asks of the accounts, its arguments read as the action declares them.
 /// A refusal names the argument that does not read and what it takes, never what it held: it
 /// may be a password.
-pub(super) fn asked_of(request: &InvokeRequest) -> Result<AccountsAction, ActionCallError> {
+pub(crate) fn asked_of(request: &InvokeRequest) -> Result<AccountsAction, ActionCallError> {
     let arguments = match &request.argument {
         InvokeArgument::Json(arguments) => arguments.clone(),
         _ => serde_json::Map::new(),

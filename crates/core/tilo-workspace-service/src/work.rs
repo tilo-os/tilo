@@ -256,6 +256,26 @@ pub fn connection_lease(app: &str) -> String {
     tilo_action_policy::roles::connection_id(app)
 }
 
+/// What a person reads where an app's connection has no holder ([`Ineligible::NobodyHolds`]).
+pub const NOBODY_HOLDS: &str = "nobody holds this connection";
+
+/// The person who holds `app`'s connection in `workspace`, by person id: the holder of its live
+/// delegation ([`tilo_action_policy::Change::SetDelegation`]), which they recorded themselves as
+/// they connected it. Its program acts as them, wherever it runs. `None` while nobody holds it.
+pub async fn connection_delegate(
+    workspaces: &Workspaces,
+    workspace: &str,
+    app: &str,
+) -> Option<String> {
+    let connection = tilo_action_policy::roles::connection_id(app);
+    workspaces.policy_of(workspace).await.and_then(|policy| {
+        policy
+            .delegations()
+            .find(|delegation| delegation.app == app && delegation.connection == connection)
+            .map(|delegation| delegation.holder.clone())
+    })
+}
+
 /// The device that holds `app`'s connection in `workspace` now, as this device reads the
 /// workspace: where the app's long-lived connection runs, and where a call to the app goes.
 /// `None` while no device holds it.
@@ -270,6 +290,75 @@ pub async fn connection_holder(
     workspaces
         .lease_holder(workspace, &connection_lease(app))
         .await
+}
+
+/// Record that the person of this device holds `app`'s connection in `workspace`, or let it go
+/// (`live: false`): the delegation its program acts as them by, a change this device signs as
+/// theirs ([`tilo_action_policy::Change::SetDelegation`]). What a person's own connect of the app
+/// asks, never the app: the workspace takes a delegation from its holder alone, and one person
+/// holds a connection at a time.
+///
+/// # Errors
+/// The workspace is not kept here, or it refused the change (another person holds the
+/// connection, or this device's person is no member).
+pub async fn hold_connection(
+    workspaces: &Workspaces,
+    workspace: &str,
+    app: &str,
+    live: bool,
+) -> Result<(), crate::workspaces::CollaborationError> {
+    let device = workspaces.device_cert();
+    let mut arguments = serde_json::Map::new();
+    arguments.insert(
+        "person".to_owned(),
+        hex::encode(device.user_public_key).into(),
+    );
+    arguments.insert("app".to_owned(), app.into());
+    arguments.insert("live".to_owned(), live.into());
+    let command = tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::of_action(
+        tilo_peer_state::signed_actions::DELEGATE,
+        &arguments,
+    )
+    .map_err(crate::workspaces::CollaborationError::new)?
+    .ok_or_else(|| {
+        crate::workspaces::CollaborationError::new(
+            "this device signs no change that holds a connection".to_owned(),
+        )
+    })?;
+    workspaces
+        .govern(
+            workspace,
+            crate::workspaces::SignedAsk::here(device, rand::random()),
+            &command,
+        )
+        .await?
+        .done()
+        .map(drop)
+}
+
+/// Record that the person of this device holds each of `apps`' connections in `workspace` that
+/// nobody holds yet ([`hold_connection`]), answering the apps it recorded: what the person's own
+/// connect of an account, or their first start here, leaves held. A connection someone else
+/// holds stays theirs.
+///
+/// # Errors
+/// The workspace refused one of the changes; the ones recorded before it stay.
+pub async fn hold_unheld_connections(
+    workspaces: &Workspaces,
+    workspace: &str,
+    apps: impl IntoIterator<Item = String>,
+) -> Result<Vec<String>, crate::workspaces::CollaborationError> {
+    let mut held = Vec::new();
+    for app in apps {
+        if connection_delegate(workspaces, workspace, &app)
+            .await
+            .is_none()
+        {
+            hold_connection(workspaces, workspace, &app, true).await?;
+            held.push(app);
+        }
+    }
+    Ok(held)
 }
 
 /// The lease ids of every turn that runs `address` once all start with this.
@@ -438,6 +527,12 @@ pub enum Ineligible {
     /// The person runs none of their work here: they excluded this device in the workspace
     /// ([`tilo_action_policy::Change::SetDeviceWork`]).
     Excluded,
+    /// No person holds the app's connection: none recorded it as theirs
+    /// ([`tilo_action_policy::Change::SetDelegation`]), so its program starts nowhere.
+    NobodyHolds,
+    /// The person who holds the app's connection is not this device's: only a device of
+    /// theirs starts its program, since it acts as them.
+    NotHolders,
 }
 
 impl fmt::Display for Ineligible {
@@ -474,6 +569,10 @@ impl fmt::Display for Ineligible {
                 f.write_str("this device cannot read the app's sealed records")
             }
             Self::Excluded => f.write_str("no device you allow runs this work"),
+            Self::NobodyHolds => f.write_str(NOBODY_HOLDS),
+            Self::NotHolders => {
+                f.write_str("this device is not one of the person's who holds this connection")
+            }
         }
     }
 }
@@ -520,8 +619,9 @@ pub struct Claim {
     workspace: String,
     lease: String,
     device: [u8; 32],
-    /// The person who holds the turn: the person of the device whose claim
-    /// took it, by their id. What a connection's program acts for.
+    /// The person who holds the turn, by their id: for a connection, the holder of its live
+    /// delegation ([`connection_delegate`]), what its program acts for; else the person of the
+    /// device whose claim took it.
     holder: String,
     /// Whether a renewal that was not written loses the turn: a connection
     /// must not run on where no device reads that it still does.
@@ -529,9 +629,9 @@ pub struct Claim {
 }
 
 impl Claim {
-    /// The person who holds the turn ([`Self::holder`]): the person of the
-    /// device that claimed it. A connection's program runs on their behalf,
-    /// decided by what they may and the app's grants together.
+    /// The person who holds the turn ([`Self::holder`]): for a connection, the holder of its
+    /// live delegation. A connection's program runs on their behalf, decided by what they may
+    /// and the app's grants together.
     #[must_use]
     pub fn holder(&self) -> &str {
         &self.holder
@@ -650,6 +750,14 @@ pub async fn takes_turn_in(
         .flatten()
     {
         Some(holder) if holder == device => {
+            // A connection's program acts for the person its live delegation names, read again
+            // here: never whoever's device claimed the turn.
+            let person = match turn {
+                Turn::Connection { app, .. } => connection_delegate(workspaces, workspace, app)
+                    .await
+                    .ok_or(NotTaken::Ineligible(Ineligible::NobodyHolds))?,
+                _ => hex::encode(workspaces.device_cert().user_public_key),
+            };
             // The device holding an app's connection starts its program, which reaches and
             // watches the app's own record from its first moment: the record has its root
             // before that, made here as an install makes it, through the package this device
@@ -668,7 +776,7 @@ pub async fn takes_turn_in(
                 workspace: workspace.to_owned(),
                 lease,
                 device,
-                holder: hex::encode(workspaces.device_cert().user_public_key),
+                holder: person,
                 written_only: matches!(turn, Turn::Connection { .. }),
             })
         }
@@ -904,6 +1012,14 @@ async fn eligibility(
             }
         }
         Turn::Connection { app, needs, .. } => {
+            // Its program acts as the person who holds it, so it runs on a device of theirs
+            // alone, and nowhere while nobody holds it.
+            let holder = connection_delegate(workspaces, workspace, app)
+                .await
+                .ok_or(Ineligible::NobodyHolds)?;
+            if holder != hex::encode(workspaces.device_cert().user_public_key) {
+                return Err(Ineligible::NotHolders);
+            }
             let host = workspaces
                 .host_connections()
                 .ok_or(Ineligible::RunsNoConnections)?;

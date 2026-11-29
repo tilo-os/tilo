@@ -3823,6 +3823,15 @@ impl Daemon {
         workspaces.copies().run_connections(
             Arc::clone(&apps) as Arc<dyn tilo_workspace_service::work::HostConnections>
         );
+        // The connections that ran before anyone recorded holding them keep running as their
+        // workspace's owner's, once: the person's services adopt them as their first start here.
+        #[cfg(unix)]
+        {
+            let adopting = tilo_person_services::PersonServices::of(workspaces.copies());
+            tilo_rt::part()
+                .handle()
+                .spawn(async move { adopting.adopt_connections().await });
+        }
         start_triggers(&broker, &workspaces, &invocations);
         // A device that serves the workspace's pages runs its apps with no session, so nothing
         // but this daemon would carry their notices to the person: it keeps them in the record

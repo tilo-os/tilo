@@ -28,6 +28,8 @@ mod model_providers;
 pub use model_providers::OpenAiSignIn;
 /// The model a person's device runs, served to its workspaces over the device's connection.
 pub mod device_models;
+/// Who holds the apps' long-lived connections, as the person's own acts record it.
+mod held_connections;
 /// A person's own model, asked for whatever this host runs for them.
 pub mod model_answers;
 pub mod person_learned;

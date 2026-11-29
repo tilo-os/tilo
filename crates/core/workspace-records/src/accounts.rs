@@ -553,6 +553,16 @@ pub enum AccountsAction {
         )]
         cookies: String,
     },
+    /// Hold an app's connection
+    ///
+    /// Records that the person holds the app's connection in the workspace, so its program runs
+    /// on a device of theirs and acts as them: what a connection nobody holds needs before it
+    /// starts again. Only the person asks it, on a device of their own.
+    #[effect(kind = "undoable")]
+    HoldConnection {
+        #[param("The app whose connection it is.")]
+        app: String,
+    },
 }
 
 /// Each action's id, as its declaration in [`AccountsAction`] names it.
@@ -572,7 +582,8 @@ ids! {
     RESUME_SYNC, BEGIN_CLOUD_SIGN_IN, SUBMIT_SIGN_IN_CODE, TRUST_HOST_KEY, CHECK_HOST_KEY,
     CONNECT_ACCOUNT, FINISH_CONNECT_ACCOUNT,
     ADD_WEBSITE_SESSION,
-    FORGET_CONNECTED_ACCOUNT
+    FORGET_CONNECTED_ACCOUNT,
+    HOLD_CONNECTION
 }
 
 /// The declaration of the action `action`, when it is one of [`AccountsAction`].
@@ -650,9 +661,24 @@ pub struct Accounts {
     pub accounts: Vec<AccountView>,
     /// The accounts this device's person connected at issuers their apps describe.
     pub connected: Vec<ConnectedAccount>,
+    /// The apps' long-lived connections, each with whether a person holds it: one nobody holds
+    /// runs nowhere until someone holds it again ([`HOLD_CONNECTION`]).
+    pub connections: Vec<ConnectionView>,
     /// When the reading was made, in milliseconds since the Unix epoch: what a window measures
     /// how long ago a device checked an account by.
     pub now_ms: u64,
+}
+
+/// One app's long-lived connection, as the accounts reading shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionView {
+    /// The app whose connection it is.
+    pub app: String,
+    /// Whether a person holds it, so its program runs on a device of theirs.
+    pub held: bool,
+    /// Whether the person who holds it is this device's person.
+    pub mine: bool,
 }
 
 /// One account the workspace connected, without its secret.

@@ -57,9 +57,11 @@ async fn reading(workspaces: &Workspaces, workspace: &str, online: &[String]) ->
         Some(person) => workspaces.connected_accounts(person).await,
         None => Vec::new(),
     };
+    let connections = workspaces.connection_views(workspace).await;
     let reading = Accounts {
         accounts,
         connected,
+        connections,
         now_ms: tilo_clock::unix_now_ms(),
     };
     serde_json::to_value(reading).unwrap_or(Value::Null)

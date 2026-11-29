@@ -27,7 +27,7 @@ use crate::services::ConnectionActions;
 use crate::triggers::{Firing, Runner, StartRun};
 use tilo_workspace_service::work::{
     ConnectionCall, HostConnections, Ineligible, NotTaken, Order, StartRefusal, Turn,
-    connection_call, connection_holder, takes_turn,
+    connection_call, connection_delegate, connection_holder, hold_connection, takes_turn,
 };
 use tilo_workspace_service::workspaces::Workspaces;
 use tilo_workspace_service::workspaces::fixtures::{TestHost, device_cert, given};
@@ -185,7 +185,69 @@ async fn two_devices(
     laptop
         .workspaces()
         .run_connections(Arc::clone(hosts.1) as Arc<dyn HostConnections>);
+    // The desktop's person connected the app: they hold its connection, and both devices read it.
+    holds(desktop.workspaces(), &created.workspace, &hosts.0.app, true).await;
+    let person = hex::encode(desktop.workspaces().device_cert().user_public_key);
+    reads_delegate(
+        laptop.workspaces(),
+        &created.workspace,
+        &hosts.0.app,
+        Some(&person),
+    )
+    .await;
     (desktop, laptop, created.workspace)
+}
+
+/// The person of the device `workspaces` runs on holds `app`'s connection in `workspace` from now
+/// on (`live`), or lets it go: what their connect of the app records.
+async fn holds(workspaces: &Workspaces, workspace: &str, app: &str, live: bool) {
+    if let Err(error) = hold_connection(workspaces, workspace, app, live).await {
+        unreachable!("the person's own device records their hold on the connection: {error}")
+    }
+}
+
+/// Wait until `workspaces` reads `person` holding `app`'s connection (`None`: nobody).
+async fn reads_delegate(workspaces: &Workspaces, workspace: &str, app: &str, person: Option<&str>) {
+    let (workspaces, workspace, app) = (workspaces.clone(), workspace.to_owned(), app.to_owned());
+    let person = person.map(str::to_owned);
+    tilo_test_env::within("the delegation reaches the device", async move {
+        while connection_delegate(&workspaces, &workspace, &app).await != person {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+/// Wait until `workspaces` reads that its person may not read Mail's records, asking as the
+/// device it is, without claiming anything.
+async fn reads_no_mail(workspaces: &Workspaces, workspace: &str) {
+    let laptop_device = workspaces.lease_device(workspace).await;
+    let (workspaces, workspace) = (workspaces.clone(), workspace.to_owned());
+    tilo_test_env::within(
+        "the laptop reads that its person may not read Mail",
+        async move {
+            loop {
+                let Some(peer) = workspaces.state(&workspace).await else {
+                    unreachable!("the laptop holds the workspace it joined")
+                };
+                let now = tilo_clock::wall();
+                let reads = peer.permissions(laptop_device, now).is_ok_and(|access| {
+                    collab_types::validator::reads_protected_document(
+                        &workspace,
+                        MAIL,
+                        "",
+                        Some(&access),
+                        now,
+                    )
+                });
+                if !reads {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
 }
 
 /// The device the workspace, as `workspaces` reads it, says holds `app`'s lease.
@@ -332,6 +394,7 @@ async fn a_connection_runs_only_on_a_device_that_may_read_the_apps_sealed_record
     .await;
     let desktop_cert = desktop.workspaces().device_cert().clone();
     let laptop_person = hex::encode(laptop.workspaces().device_cert().user_public_key);
+    let laptop_person_id = laptop_person.clone();
     given(
         desktop.workspaces(),
         &workspace,
@@ -346,38 +409,19 @@ async fn a_connection_runs_only_on_a_device_that_may_read_the_apps_sealed_record
         )],
     )
     .await;
-    // Wait until the laptop reads that its person may not read Mail's records, asking as the
-    // device it is, without claiming anything.
-    let laptop_device = laptop.workspaces().lease_device(&workspace).await;
-    {
-        let (workspaces, workspace) = (laptop.workspaces().clone(), workspace.clone());
-        tilo_test_env::within(
-            "the laptop reads that its person may not read Mail",
-            async move {
-                loop {
-                    let Some(peer) = workspaces.state(&workspace).await else {
-                        unreachable!("the laptop holds the workspace it joined")
-                    };
-                    let now = tilo_clock::wall();
-                    let reads = peer.permissions(laptop_device, now).is_ok_and(|access| {
-                        collab_types::validator::reads_protected_document(
-                            &workspace,
-                            MAIL,
-                            "",
-                            Some(&access),
-                            now,
-                        )
-                    });
-                    if !reads {
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            },
-        )
-        .await;
-    }
+    reads_no_mail(laptop.workspaces(), &workspace).await;
 
+    // The laptop's person holds Mail's connection, so only the read stands in its way.
+    holds(desktop.workspaces(), &workspace, MAIL, false).await;
+    reads_delegate(laptop.workspaces(), &workspace, MAIL, None).await;
+    holds(laptop.workspaces(), &workspace, MAIL, true).await;
+    reads_delegate(
+        laptop.workspaces(),
+        &workspace,
+        MAIL,
+        Some(&laptop_person_id),
+    )
+    .await;
     let turn = Turn::connection(MAIL, NEEDS.map(str::to_owned).to_vec());
     assert_eq!(
         takes_turn(laptop.workspaces(), &workspace, &turn)
@@ -399,15 +443,71 @@ async fn a_connection_runs_only_on_a_device_that_may_read_the_apps_sealed_record
     assert_eq!(*laptop_has.starts.lock().unwrap(), 0);
     assert_eq!(holder(laptop.workspaces(), &workspace, MAIL).await, None);
 
-    let desktop_device = desktop.workspaces().lease_device(&workspace).await;
+    // The desktop reads Mail's records, but its person does not hold the connection: its
+    // program would act as someone else, so it runs nowhere.
+    reads_delegate(
+        desktop.workspaces(),
+        &workspace,
+        MAIL,
+        Some(&laptop_person_id),
+    )
+    .await;
+    assert_eq!(
+        takes_turn(desktop.workspaces(), &workspace, &turn)
+            .await
+            .err(),
+        Some(NotTaken::Ineligible(Ineligible::NotHolders))
+    );
     let mut on_desktop = runner(desktop.workspaces());
+    on_desktop.pass(Vec::new()).await;
+    assert!(
+        on_desktop.connections_held().is_empty() && !desktop_has.runs_app(),
+        "a device of another person than the holder starts nothing"
+    );
+    assert_eq!(*desktop_has.starts.lock().unwrap(), 0);
+}
+
+/// A connection nobody holds starts nowhere, and its device says why in the words a person
+/// reads; the moment its person connects it, recording that they hold it, it starts on their
+/// device, acting as them. Letting it go stops it at the next look.
+#[tokio::test]
+async fn a_connection_nobody_holds_starts_nowhere_until_its_person_connects_it() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (desktop_has, laptop_has) = (Device::with(Has::ALL), Device::with(Has::default()));
+    let (desktop, _laptop, workspace) = two_devices(
+        (one.path(), two.path()),
+        same_person_laptop(),
+        57,
+        (&desktop_has, &laptop_has),
+    )
+    .await;
+    holds(desktop.workspaces(), &workspace, BRIDGE, false).await;
+    reads_delegate(desktop.workspaces(), &workspace, BRIDGE, None).await;
+    let turn = Turn::connection(BRIDGE, NEEDS.map(str::to_owned).to_vec());
+    let refused = takes_turn(desktop.workspaces(), &workspace, &turn)
+        .await
+        .err();
+    assert_eq!(refused, Some(NotTaken::Ineligible(Ineligible::NobodyHolds)));
+    assert_eq!(
+        refused.map(|why| why.to_string()).as_deref(),
+        Some("nobody holds this connection")
+    );
+    let mut on_desktop = runner(desktop.workspaces());
+    on_desktop.pass(Vec::new()).await;
+    assert!(
+        on_desktop.connections_held().is_empty() && !desktop_has.runs_app(),
+        "with nobody holding it, nothing starts"
+    );
+    assert_eq!(*desktop_has.starts.lock().unwrap(), 0);
+
+    holds(desktop.workspaces(), &workspace, BRIDGE, true).await;
     on_desktop.pass(Vec::new()).await;
     assert_eq!(
         on_desktop.connections_held(),
-        [(workspace.clone(), MAIL.to_owned())]
+        [(workspace.clone(), BRIDGE.to_owned())],
+        "its person connected it, so their device holds it"
     );
-    assert!(desktop_has.runs_app(), "the desktop runs Mail's connection");
-    reads_holder(desktop.workspaces(), &workspace, desktop_device, MAIL).await;
+    assert!(desktop_has.runs_app(), "and runs its program");
 }
 
 /// Both devices can run the bridge; exactly one holds it. When that device goes silent (asleep,

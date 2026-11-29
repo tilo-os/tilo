@@ -125,6 +125,14 @@ async fn a_secret_an_app_keeps_on_one_device_is_its_own_on_the_persons_other_dev
     assert_eq!(found, kept.reference);
 
     laptop.workspaces().run_connections(Arc::new(Bridge));
+    tilo_workspace_service::work::hold_connection(
+        &crate::PersonServices::of(laptop.workspaces()),
+        &workspace,
+        BRIDGE,
+        true,
+    )
+    .await
+    .expect("the person holds the app's connection");
     takes_turn_in(
         &crate::PersonServices::of(laptop.workspaces()),
         &workspace,

@@ -156,6 +156,9 @@ async fn a_device_holds_one_key_per_app_and_purpose_answered_to_the_apps_own_pro
         refusal(key_of(workspaces, (BRIDGE, &workspace), &held, PURPOSE).await),
         release::held_elsewhere(BRIDGE)
     );
+    tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
+        .await
+        .expect("the person holds the app's connection");
     takes_turn_in(
         workspaces,
         &workspace,

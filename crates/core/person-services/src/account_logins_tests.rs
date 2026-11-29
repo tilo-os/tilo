@@ -1024,6 +1024,9 @@ async fn a_device_that_may_not_read_the_vault_releases_its_connection_nothing() 
         server_grace: std::time::Duration::ZERO,
         other_grace: std::time::Duration::ZERO,
     };
+    tilo_workspace_service::work::hold_connection(&members.member, &workspace, BRIDGE, true)
+        .await
+        .expect("the person holds the app's connection");
     takes_turn_in(
         &members.member,
         &workspace,
@@ -1216,6 +1219,9 @@ async fn an_editor_the_rules_ask_first_reads_mail_where_the_vault_is_and_holds_n
     )
     .await;
     owner.run_connections(Arc::new(MailHeld));
+    tilo_workspace_service::work::hold_connection(owner, &workspace, MAIL, true)
+        .await
+        .expect("the person holds the app's connection");
     takes_turn_in(
         owner,
         &workspace,
