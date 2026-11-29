@@ -154,6 +154,12 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
         installed.parent.mkdir()
         shutil.copy2(HOOK, installed)
         shutil.copy2(HOOK.parent / "python.sh", installed.parent / "python.sh")
+        # The hook writes the staged package and its formatter's answer back through these
+        # scripts, so they are part of the tree it runs in.
+        for name in re.findall(r'bash "\$root/(tools/hooks/[^"]+)"', hook):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, path)
         self.cargo = self.root / "fake-bin/cargo"
         self.cargo.parent.mkdir(exist_ok=True)
         self.marked = self.root / "marked"
