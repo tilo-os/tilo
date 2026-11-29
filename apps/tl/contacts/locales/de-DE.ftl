@@ -128,8 +128,6 @@ d-zwp7xkyi-name = Name
 
 d-kp6evyhz = Zu Favoriten hinzufügen
     .doc = Setzt einen Kontakt zu den Favoriten oder nimmt ihn heraus.
-    .w-add-to-favorites = Zu Favoriten hinzufügen
-    .w-remove-from-favorites = Aus Favoriten entfernen
 
 d-kp6evyhz-on = An
 

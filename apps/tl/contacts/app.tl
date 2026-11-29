@@ -234,10 +234,10 @@ action rename(c: Contact, name: Text) (icon: .pencil, label: "Rename", did: "ren
 }
 
 /// Adds a contact to favorites, or takes them off.
-action favorite(c: Contact, on: Bool = not c.favorite) (
-    label: if on { "Add to favorites" } else { "Remove from favorites" },
-    on: c.favorite,
-) {
+///
+/// The card's own star is the control; the action keeps no label of its own, so the window bar
+/// offers no second one.
+action favorite(c: Contact, on: Bool = not c.favorite) (on: c.favorite) {
     c.favorite = on
     let b = root Book
     publish_priority(b, b.contacts.filter(x -> x.favorite))
