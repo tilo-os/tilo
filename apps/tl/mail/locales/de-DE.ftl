@@ -752,6 +752,7 @@ d-77mrg5ld = Schreiben
     .w-this-answers = Dies antwortet auf { $subject }
 
 d-oqpazwvc = Senden
+    .w-add-an-account = Konto hinzufügen
     .w-attach = Anhängen
     .w-discard = Verwerfen
     .w-send = Senden

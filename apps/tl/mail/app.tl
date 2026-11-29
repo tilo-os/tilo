@@ -3517,19 +3517,25 @@ view compose_form(d: Draft) {
 /// from, the way to add one stands where Send does, and the draft stays as it is.
 template view send_row(mail: Mail, d: Draft) {
     row(wrap: true) {
-        ui.Button("Discard", icon: .trash, role: .plain) {
+        // A phone's foot is one line: the actions beside Send show their icons, so the foot never
+        // eats the room the writing needs.
+        ui.Button("Discard", icon: .trash, role: .plain, icon_only: space.compact) {
             on press: discard(mail, d)
         }
-        ui.Button("Attach", icon: .paperclip) {
+        ui.Button("Attach", icon: .paperclip, icon_only: space.compact) {
             on press: file.choose(attach(d))
         }
         if space.width >= 40.0 {
             spacer()
         }
         if mail.accounts.is_empty() {
-            ui.Link("settings://external_accounts", label: "Add an account to send", role: .label)
+            ui.Link(
+                "settings://external_accounts",
+                label: if space.compact { "Add an account" } else { "Add an account to send" },
+                role: .label,
+            )
         } else {
-            ui.Button("Save in Drafts", icon: .cloud) {
+            ui.Button("Save in Drafts", icon: .cloud, icon_only: space.compact) {
                 on press: save_to_drafts(mail, d)
             }
             ui.Button("Send", icon: .send, key: "Ctrl+Enter") {
