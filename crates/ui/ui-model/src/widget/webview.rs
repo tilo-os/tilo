@@ -111,6 +111,9 @@ pub struct WebView {
     painted_seq: u64,
     test_id: String,
     accessible_name: String,
+    /// Why the page could not be shown, as the engine said it, while the engine has no frame to
+    /// show instead: the view draws the shared failure state there rather than nothing.
+    failed: Option<String>,
     /// What this view reports the page's navigation and failure through, when its window holds
     /// the engine (`tilo_ui_webview::window_engine`).
     navigate: tilo_ui_base::component::Event,
@@ -236,6 +239,7 @@ impl WebView {
             painted_seq: 0,
             test_id: "webview".to_string(),
             accessible_name: "Web content".to_string(),
+            failed: None,
             navigate: tilo_ui_base::component::Event::None,
             fail: tilo_ui_base::component::Event::None,
             pip_closed: tilo_ui_base::component::Event::None,
@@ -416,7 +420,7 @@ impl WebView {
     }
 
     /// Tell the events what became of the page.
-    fn report_page_events(&self) {
+    fn report_page_events(&mut self) {
         if !self.reports_events {
             return;
         }
@@ -444,6 +448,11 @@ impl WebView {
                     fire(&self.navigate, tilo_ui_base::component::Value::Text(uri));
                 }
                 WebViewEvent::LoadFailed { error, .. } => {
+                    // Said where the page would be when the engine has none to show: a page that
+                    // loads after this clears it with its first frame.
+                    if !error.trim().is_empty() {
+                        self.failed = Some(error.clone());
+                    }
                     fire(&self.fail, tilo_ui_base::component::Value::Text(error));
                 }
                 _ => {}
@@ -581,6 +590,8 @@ impl WebView {
             guard.ok().and_then(|g| g.clone())
         };
         let frame = latest?;
+        // The page shows: whatever it failed at before has a picture now.
+        self.failed = None;
         if !self.retry_resize_for_stale_frame((frame.width, frame.height)) {
             if self.accepts.is_some() {
                 return None;
@@ -614,9 +625,26 @@ impl WebView {
         None
     }
 
-    /// Draws the page: its frame when the engine has one that fits, its
-    /// placeholder otherwise. Returns what it drew of a frame, for
-    /// [`Drawn::damage_since`].
+    /// The shared "couldn't be shown" state for this view: its title and the reason the engine
+    /// gave, for what is drawn where the page would be and for what assistive technology reads.
+    /// `None` while the page has a frame to show, which its failure no longer speaks for.
+    fn failure_content<'a>(
+        &'a self,
+        title: &'a str,
+    ) -> Option<tilo_ui::widget::EmptyStateContent<'a>> {
+        let reason = self
+            .failed
+            .as_deref()
+            .filter(|_| self.cached_image.is_none())?;
+        Some(tilo_ui::widget::EmptyStateContent {
+            message: Some(reason),
+            ..tilo_ui::widget::EmptyStateContent::new(title)
+        })
+    }
+
+    /// Draws the page: its frame when the engine has one that fits, the shared failure state
+    /// when it said why there is none, its placeholder otherwise. Returns what it drew of a
+    /// frame, for [`Drawn::damage_since`].
     fn draw_page(
         &mut self,
         scene: &mut Scene,
@@ -637,6 +665,7 @@ impl WebView {
         // A display list replaces pixels: draw it like any other widget
         // content, in this toolkit's own text and Vello.
         if let Some(page) = self.engine.paint_frame() {
+            self.failed = None;
             let engine = Arc::clone(&self.engine);
             let blobs = move |hash: &[u8; 32]| engine.paint_blob(hash);
             let mut canvas = tilo_ui_webview::paint::PageCanvas {
@@ -699,6 +728,19 @@ impl WebView {
             });
         }
         tilo_webview::profile::record_draw(self.rect.width(), self.rect.height(), None);
+        if self.failed.is_some() {
+            let title = tilo_ui_base::i18n::I18nManager::lookup_plain("webview-failed-title");
+            if let Some(content) = self.failure_content(&title) {
+                let mut paint =
+                    tilo_ui_base::paint::PaintCtx::new(scene, transform, text_renderer, theme);
+                tilo_ui::widget::EmptyState::paint(
+                    &mut paint,
+                    self.rect,
+                    &content,
+                    Point::new(-1.0, -1.0),
+                );
+            }
+        }
         None
     }
 
@@ -1465,6 +1507,14 @@ impl Widget for WebView {
     }
 
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        // A page that could not be shown is what it says: the state's title names the view, and
+        // the engine's reason describes it, as the same state drawn in its place reads.
+        if self.failed.is_some() {
+            let title = tilo_ui_base::i18n::I18nManager::lookup_plain("webview-failed-title");
+            if let Some(content) = self.failure_content(&title) {
+                return Some(content.access_node(self.rect, None, "", None, ""));
+            }
+        }
         Some(
             tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Document)
                 .with_name(self.accessible_name.clone())
@@ -2239,6 +2289,57 @@ mod tests {
             }
             view.place(Rect::new(0.0, 0.0, 612.0, 900.0));
             assert_eq!(sizes(&engine).last(), Some(&(1224, 1800)));
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn a_page_that_could_not_be_shown_says_so_where_it_would_be;
+
+        phase a_failed_engine_shows_the_reason_and_a_frame_clears_it;
+        // Chromium refusing to start hands the window an engine that answers every navigation
+        // with why it cannot: the view says so where the page would be, instead of nothing.
+        {
+            let reason = tilo_ui_base::i18n::I18nManager::lookup_plain("webview-unavailable");
+            let engine: SharedEngine =
+                tilo_webview::chromium::UnavailableEngine::new(reason.clone());
+            let mut view = WebView::new(engine).reporting(
+                tilo_ui_base::component::Event::None,
+                tilo_ui_base::component::Event::None,
+            );
+            place_in_column(&mut view);
+            assert!(
+                view.accessibility()
+                    .is_some_and(|shown| shown.description.is_none()),
+                "a view still waiting for its page says nothing of a failure"
+            );
+            view.open_at(Some("https://example.com/".into()));
+            view.sync(&AutoCommit::new(), &automerge::ROOT);
+            let shown = view.accessibility().expect("a page shows");
+            assert_eq!(
+                shown.name.as_deref(),
+                Some(tilo_ui_base::i18n::I18nManager::lookup_plain("webview-failed-title").as_str()),
+                "the failure state names the view"
+            );
+            assert_eq!(
+                shown.description.as_deref(),
+                Some(reason.as_str()),
+                "it says what the engine said"
+            );
+
+            let frame = tilo_webview::Frame {
+                trace_id: None,
+                rgba: Arc::new(vec![0; 400 * 300 * 4]),
+                width: 400,
+                height: 300,
+                damage: None,
+            };
+            *view.engine().frames().lock().unwrap() = Some(frame);
+            assert!(view.refresh_frame(), "the page has a picture now");
+            assert!(
+                view.accessibility()
+                    .is_some_and(|shown| shown.description.is_none()),
+                "a page that shows is what a page reads as"
+            );
         }
     }
 

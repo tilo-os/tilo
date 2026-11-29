@@ -1390,3 +1390,9 @@ stroke-preview-pixel-eraser = Pixelradierer
 ## A secret the window hid when it lost the person's focus (ui::widget::Text, PropertyList).
 
 secret-hidden = Verborgen
+
+## Eine Webseite, die eine Ansicht nicht anzeigen konnte (ui::widget::WebView): was dort steht, wo
+## die Seite wäre, und warum die Seitenanzeige nicht gestartet ist, unter dem Titel.
+
+webview-failed-title = Diese Seite konnte nicht angezeigt werden
+webview-unavailable = Webseiten lassen sich hier nicht anzeigen: Dieser Computer lässt die Anzeige von Webseiten nicht sicher starten.

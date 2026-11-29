@@ -65,17 +65,18 @@ impl Described for WebView {
         // the app, so this view takes nothing from it. The window's second page is read by the
         // window's session too, so this view shows it and reports nothing.
         let shown = tilo_ui_webview::window_surface();
-        let window_page = engine.is_none()
-            && shown == tilo_ui_webview::Surface::Page
-            && tilo_ui_webview::window_engine().is_some();
-        let engine = engine
-            .or_else(tilo_ui_webview::window_engine)
-            .unwrap_or_else(|| {
-                let missing: SharedEngine = tilo_webview::chromium::UnavailableEngine::new(
-                    tilo_ui_base::i18n::I18nManager::lookup_plain("webview-unavailable"),
-                );
-                missing
-            });
+        let window_engine = tilo_ui_webview::window_engine();
+        let window_page =
+            engine.is_none() && shown == tilo_ui_webview::Surface::Page && window_engine.is_some();
+        // An engine the view makes is one no one else reads: the app gets the page's events from
+        // this view, which is also how it hears that the page could not be shown at all.
+        let own_engine = engine.is_none() && window_engine.is_none();
+        let engine = engine.or(window_engine).unwrap_or_else(|| {
+            let missing: SharedEngine = tilo_webview::chromium::UnavailableEngine::new(
+                tilo_ui_base::i18n::I18nManager::lookup_plain("webview-unavailable"),
+            );
+            missing
+        });
         let mut view = Self::new(engine);
         view.set_surface(match surface.as_deref() {
             Some("panel") => tilo_ui_webview::Surface::Panel,
@@ -85,6 +86,8 @@ impl Described for WebView {
             view = view
                 .reporting(navigate, fail)
                 .with_page(tilo_ui_webview::window_page());
+        } else if own_engine {
+            view = view.reporting(navigate, fail);
         } else {
             view = view.keeping_events(navigate, fail);
         }

@@ -1421,3 +1421,9 @@ stroke-preview-pixel-eraser = Pixel eraser
 ## A secret the window hid when it lost the person's focus (ui::widget::Text, PropertyList).
 
 secret-hidden = Hidden
+
+## A web page a view could not show (ui::widget::WebView): what stands where the page would be,
+## and the reason the page engine failed, said under the title.
+
+webview-failed-title = This page couldn't be shown
+webview-unavailable = Web pages can't be shown here: this computer doesn't let the page engine start safely.
