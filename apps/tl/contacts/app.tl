@@ -1843,9 +1843,15 @@ view book_window(book: Book) {
                 }
             }
         }
-        // Nothing stands beside the list until a contact is chosen: with nothing chosen the
-        // window is the list, and a contact opened from it brings the content column with their
-        // card. A pane saying only that nothing is chosen would take the room the rows list in.
+        // The card stands beside the list once a contact is chosen: with none chosen the content
+        // column holds nothing and the rows have the window, and a contact opened from the list
+        // brings their page in it. A pane saying only that nothing is chosen would take the room
+        // the rows list in.
+        content: {
+            if let c = opened {
+                contact_page(c)
+            }
+        }
     }
 }
 
