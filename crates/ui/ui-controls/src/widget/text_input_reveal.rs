@@ -156,7 +156,9 @@ impl Widget for RevealToggle {
             Rect::from_center_size(self.rect.center(), (side, side)),
             f64::from(theme.tokens.radii.item),
         );
-        let glyph = f64::from(metrics.icon_md).min(side);
+        // The reveal stands beside the field's text, so its eye is as large as the glyph beside a
+        // title, not the one inside a dense control.
+        let glyph = f64::from(metrics.icon_lg).min(side);
         if self.enabled && (self.hovered || self.pressed.is_held()) {
             scene.fill(
                 vello::peniko::Fill::NonZero,

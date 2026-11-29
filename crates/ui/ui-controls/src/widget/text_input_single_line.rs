@@ -351,7 +351,7 @@ impl TextInput {
             text_renderer.draw_style(
                 scene,
                 &shown,
-                theme.tokens.colors.text_tertiary,
+                theme.tokens.colors.secondary_ink(),
                 placeholder_origin,
                 None,
                 &style,
