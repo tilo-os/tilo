@@ -616,13 +616,27 @@ impl Computer {
 
     /// Wait until the computer's layout runs the windows `apps`.
     async fn shows(&self, apps: &[&str]) {
-        tilo_test_env::within("the computer follows the layout", async {
+        let last = std::sync::Mutex::new(None);
+        let following = async {
             loop {
-                if self.window_apps().await == apps {
+                let held = self.window_apps().await;
+                if held == apps {
                     return;
                 }
+                *last.lock().unwrap() = Some(held);
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
+        };
+        // Given up on before the harness's own bound, so the failure says what the layout held.
+        tilo_test_env::within("the computer follows the layout", async {
+            tokio::time::timeout(Duration::from_secs(120), following)
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "the computer's layout runs {:?}, not {apps:?}",
+                        last.lock().unwrap()
+                    )
+                });
         })
         .await;
     }
