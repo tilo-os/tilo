@@ -123,9 +123,12 @@ fn step_2_the_repl_connects_and_lists_the_sessions_resources() {
 
     // Each action with what it takes. The chrome by its key: a window's control reads under the
     // window's name, and the session's window is another `Desktop` .
-    let chrome = repl.ls(&mut session, "session/desktop:chrome");
-    let overview = Api::action(&chrome, "overview")
-        .unwrap_or_else(|| panic!("the overview's action: {chrome}"));
+    let overview = repl
+        .listed_action(&mut session, "session/desktop:chrome", "overview")
+        .unwrap_or_else(|| {
+            let chrome = repl.ls(&mut session, "session/desktop:chrome");
+            panic!("the overview's action: {chrome}")
+        });
     assert_eq!(
         Api::param(&overview, "open")["required"],
         false,

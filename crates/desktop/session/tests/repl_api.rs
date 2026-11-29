@@ -83,9 +83,12 @@ fn the_repl_works_as_the_person(session: &mut Session, repl: &mut Api, note: &st
     // Each action is listed with what it takes, and what it may go without. The chrome by its key:
     // a window's control reads under the window's name, and the shell's window is another
     // `Desktop` .
-    let chrome = repl.ls(session, "session/desktop:chrome");
-    let overview = Api::action(&chrome, "overview")
-        .unwrap_or_else(|| panic!("the overview's action: {chrome}"));
+    let overview = repl
+        .listed_action(session, "session/desktop:chrome", "overview")
+        .unwrap_or_else(|| {
+            let chrome = repl.ls(session, "session/desktop:chrome");
+            panic!("the overview's action: {chrome}")
+        });
     let open = Api::param(&overview, "open");
     assert!(
         open["ty"] == "boolean" && open["required"] == false,
@@ -321,10 +324,11 @@ fn a_record_the_sessions_services_publish_is_found_through_the_server() {
     let tasks = path_of(&listed, "tasks.Tasks");
     // A record of the app's, a level down: listed the same way, and its path walks back to it.
     let inside = repl.ls(&mut session, &tasks);
-    let task = path_of(
-        &Api::rows(&inside).cloned().collect::<Vec<_>>(),
-        "tasks.Task",
-    );
+    let task = Api::rows(&inside)
+        .find(|row| row["kind"] == "tasks.Task")
+        .and_then(|row| row["path"].as_str())
+        .unwrap_or_else(|| panic!("{tasks} lists a tasks.Task: {inside}"))
+        .to_owned();
     let task_at = repl.ls(&mut session, &task);
     assert_eq!(
         task_at["kind"], "tasks.Task",

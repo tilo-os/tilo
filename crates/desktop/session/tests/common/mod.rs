@@ -1879,6 +1879,24 @@ impl Api {
         listed
     }
 
+    /// The action `id` of the resource under `path`, with what it takes, read page by page as the
+    /// listing's cursors read on: a resource with more actions than a page lists the rest after it.
+    ///
+    /// # Panics
+    /// The API refused a page.
+    pub fn listed_action(&self, session: &mut Session, path: &str, id: &str) -> Option<Value> {
+        let mut cursor = None;
+        for _ in 0..20 {
+            let page = (self.listing(session, path, cursor.as_deref()))
+                .unwrap_or_else(|why| panic!("{path} lists: {why}"));
+            if let Some(found) = Self::action(&page, id) {
+                return Some(found);
+            }
+            cursor = Some(page["next_cursor"].as_str()?.to_owned());
+        }
+        None
+    }
+
     /// The rows of `listing`.
     pub fn rows(listing: &Value) -> impl Iterator<Item = &Value> {
         listing["rows"].as_array().into_iter().flatten()
