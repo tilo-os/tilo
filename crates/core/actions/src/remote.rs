@@ -274,6 +274,12 @@ pub const WORKSPACE_GRANTS: &str = "grants";
 /// (`workspace/grants#set`): `person` (their root key in hex, or `everyone`), `address` (such as
 /// `<workspace>/files/**`) and `role` (none takes the share back).
 pub const WORKSPACE_GRANT_SET: &str = "grant.set";
+/// Let an app reach a part of the workspace for some kinds of action, or take that back
+/// (`workspace/grants#app`): `app`, and either `device` (a device key in hex, for the grant that
+/// lets the app drive it) or `node` (the part of the workspace, in its text form), `kinds`
+/// (`read` or `all`) and `allowed` (false takes the grant back). The change is decided as any
+/// grant is, and names the signing person as the one who gave it.
+pub const WORKSPACE_APP_GRANT: &str = "app.grant";
 /// The workspace's record of its agents, under its governance root (`workspace/agents`): who
 /// works in the workspace, changed only by the three actions published there.
 pub const WORKSPACE_AGENTS: &str = "agents";
@@ -336,7 +342,7 @@ pub fn workspace_agent_effects(operation: &str) -> Vec<crate::ActionEffect> {
 /// own name; one listed on [`WORKSPACE_MEMBER`] is published on each person, who
 /// is its `person`. One listed on [`WORKSPACE_PERMISSION`] is published on each of the
 /// workspace's grants.
-pub const WORKSPACE_MEMBER_LIST_PUBLISHED: [(&str, Option<&str>, &str); 48] = [
+pub const WORKSPACE_MEMBER_LIST_PUBLISHED: [(&str, Option<&str>, &str); 49] = [
     (
         "member.add",
         Some(WORKSPACE_MEMBERS),
@@ -400,6 +406,7 @@ pub const WORKSPACE_MEMBER_LIST_PUBLISHED: [(&str, Option<&str>, &str); 48] = [
     ),
     (WORKSPACE_SHARE_FILE, Some(WORKSPACE_MEMBERS), "share-file"),
     (WORKSPACE_GRANT_SET, Some(WORKSPACE_GRANTS), "set"),
+    (WORKSPACE_APP_GRANT, Some(WORKSPACE_GRANTS), "app"),
     (WORKSPACE_AGENT_CREATE, Some(WORKSPACE_AGENTS), "create"),
     (WORKSPACE_AGENT_UPDATE, Some(WORKSPACE_AGENTS), "update"),
     (WORKSPACE_AGENT_DELETE, Some(WORKSPACE_AGENTS), "delete"),

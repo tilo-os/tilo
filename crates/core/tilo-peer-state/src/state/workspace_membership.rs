@@ -413,7 +413,41 @@ impl PeerWorkspaceMut<'_> {
                 .peer
                 .apply_reading(caller, (grantee, resource, *reads), key, now);
         }
+        if matches!(command, WorkspaceMembershipCommand::AppGrant { .. }) {
+            return self.apply_app_grant(caller, command, key, now);
+        }
         self.peer.apply_own_row(caller, command, key, now)
+    }
+
+    /// Apply an [`WorkspaceMembershipCommand::AppGrant`] as `caller` gives it: the grant it
+    /// makes, or takes back, decided as any grant is.
+    fn apply_app_grant(
+        self,
+        caller: &DeviceCert,
+        command: &WorkspaceMembershipCommand,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        let WorkspaceMembershipCommand::AppGrant {
+            app,
+            device,
+            node,
+            kinds,
+            allowed,
+        } = command
+        else {
+            return Ok(false);
+        };
+        let change = roles::app_grant_change(
+            &self.peer.core.workspace,
+            app,
+            device.as_ref(),
+            node.as_ref(),
+            *kinds,
+            *allowed,
+            Grantee::person(hex::encode(caller.user_public_key)),
+        )?;
+        self.peer.apply_member_change(caller, &change, key, now)
     }
 }
 

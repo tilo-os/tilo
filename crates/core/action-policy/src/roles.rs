@@ -719,6 +719,70 @@ pub fn drive_grant(
     }
 }
 
+/// The device a grant node names, when it is a device's own resource ([`device_resource`]): the
+/// node a drive grant is kept on.
+#[must_use]
+pub fn driven_device(node: &TreePath) -> Option<[u8; 32]> {
+    let resource = node.id_at(Level::Resource)?;
+    let key = resource.strip_prefix("devices/")?;
+    <[u8; 32]>::try_from(hex::decode(key).ok()?).ok()
+}
+
+/// The id of the grant letting `app` reach `node`: one per app and node.
+#[must_use]
+pub fn app_grant_id(app: &str, node: &TreePath) -> GrantId {
+    GrantId(format!("{app}:{node}"))
+}
+
+/// The grant letting `app` reach `node` for `kinds` of action, given by `granted_by`: what an app
+/// reads or writes of a part of the workspace, listed and taken back as any grant is.
+#[must_use]
+pub fn app_grant(app: &str, node: TreePath, kinds: KindSet, granted_by: Grantee) -> Grant {
+    Grant {
+        id: app_grant_id(app, &node),
+        grantee: Grantee::app(app),
+        node,
+        kinds,
+        answer: Answer::Allow,
+        lifetime: Lifetime::UntilRevoked,
+        granted_by,
+    }
+}
+
+/// The change letting `app` reach a part of `workspace`, or taking that back: the drive grant on
+/// `device`'s node, or the grant on the part `node` names, exactly one of them. `granted_by` is
+/// the person giving it.
+///
+/// # Errors
+/// Neither a device nor a node, or a node of another workspace.
+pub fn app_grant_change(
+    workspace: &str,
+    app: &str,
+    device: Option<&[u8; 32]>,
+    node: Option<&TreePath>,
+    kinds: KindSet,
+    allowed: bool,
+    granted_by: Grantee,
+) -> Result<crate::Change, String> {
+    let grant = if let Some(device) = device {
+        drive_grant(workspace, app, device, kinds, granted_by)
+    } else {
+        let node = node.ok_or("an app grant names a `device` or a `node`")?;
+        if node.workspace_id() != Some(workspace) {
+            return Err("an app grant names a part of this workspace".into());
+        }
+        match driven_device(node) {
+            Some(device) => drive_grant(workspace, app, &device, kinds, granted_by),
+            None => app_grant(app, node.clone(), kinds, granted_by),
+        }
+    };
+    Ok(if allowed {
+        crate::Change::Grant(grant)
+    } else {
+        crate::Change::Revoke(grant.id)
+    })
+}
+
 /// The id of the grant that stops `app` carrying out one of its outside capabilities.
 #[must_use]
 pub fn outside_capability_grant_id(app: &str, capability: &str) -> GrantId {

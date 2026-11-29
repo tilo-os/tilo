@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use tilo_action_policy::{Grantee, Role, TreePath};
 use tilo_action_types::ActionKind;
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider as _, ReceiptStatus, WORKSPACE_GRANT_SET, WORKSPACE_READ_GRANT,
-    WORKSPACE_READ_REVOKE,
+    ActionCallError, ActionProvider as _, ReceiptStatus, WORKSPACE_APP_GRANT, WORKSPACE_GRANT_SET,
+    WORKSPACE_READ_GRANT, WORKSPACE_READ_REVOKE,
 };
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::workspaces::{WorkspacesReply, WorkspacesRequest};
@@ -347,5 +347,117 @@ async fn only_the_device_a_window_runs_on_shares_it() {
     share(bo.clone(), None).await.unwrap_err();
     assert!(share(ada.clone(), None).await.unwrap());
     assert!(shared_windows().await.is_empty(), "the share ended");
+    server.shutdown().await;
+}
+
+/// The workspace's own action lets an app reach a part of it, as the person holding that part
+/// gives it: an owner's grant admits the app's next call there, a member holding none of the
+/// workspace's grants is refused in words, and taking the grant back stops the app.
+#[tokio::test]
+async fn an_owner_lets_an_app_reach_part_of_the_workspace_and_takes_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, id, host) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    let asked = Asked {
+        workspaces,
+        workspace: workspace.clone(),
+        id,
+        host,
+    };
+    let app = "so.tilo.reader";
+    let part = TreePath::workspace(&workspace)
+        .app("so.tilo.notes")
+        .kind("notes.notebook")
+        .any(tilo_action_policy::Level::Resource);
+    let note = TreePath::workspace(&workspace)
+        .app("so.tilo.notes")
+        .kind("notes.notebook")
+        .resource("p1");
+    let call = |allowed: bool| {
+        json!({
+            "app": app,
+            "node": part.to_string(),
+            "kinds": "read",
+            "allowed": allowed,
+        })
+    };
+
+    // An Editor may read the workspace's governance, never change it: letting an app change it
+    // is refused, in words, and writes nothing.
+    let governance = TreePath::workspace(&workspace)
+        .app(tilo_actions::remote::WORKSPACE_GOVERNANCE_KIND)
+        .rest();
+    let reason = refused(
+        asked
+            .call(
+                &ada,
+                WORKSPACE_APP_GRANT,
+                json!({
+                    "app": app,
+                    "node": governance.to_string(),
+                    "kinds": "all",
+                    "allowed": true,
+                }),
+            )
+            .await,
+    );
+    assert!(reason.contains("grants"), "{reason}");
+    assert!(
+        asked
+            .policy()
+            .await
+            .grants
+            .iter()
+            .all(|held| held.grantee != Grantee::app(app)),
+        "a refused change writes nothing"
+    );
+
+    let given = asked
+        .call(&owner, WORKSPACE_APP_GRANT, call(true))
+        .await
+        .unwrap();
+    assert_eq!(given["app"], json!(app));
+    let grant = tilo_action_policy::roles::app_grant_id(app, &part);
+    let policy = asked.policy().await;
+    let held = policy
+        .grants
+        .iter()
+        .find(|held| held.id == grant)
+        .expect("the owner's grant is the workspace's");
+    assert_eq!(held.grantee, Grantee::app(app));
+    assert!(held.kinds.contains(ActionKind::Read));
+    assert!(!held.kinds.contains(ActionKind::Undoable));
+    let context = tilo_action_policy::Context::at_secs(tilo_clock::unix_now());
+    assert_eq!(
+        policy
+            .party_of(Grantee::app(app))
+            .decide(&note, ActionKind::Read, &context)
+            .answer,
+        tilo_action_policy::Answer::Allow,
+        "the app's next call there is admitted"
+    );
+
+    // Taking it back removes that grant, and the app's next call is not admitted.
+    let taken = asked
+        .call(&owner, WORKSPACE_APP_GRANT, call(false))
+        .await
+        .unwrap();
+    assert_eq!(taken["allowed"], json!(false));
+    let policy = asked.policy().await;
+    assert!(
+        policy.grants.iter().all(|held| held.id != grant),
+        "nothing of the grant is left"
+    );
+    assert_ne!(
+        policy
+            .party_of(Grantee::app(app))
+            .decide(&note, ActionKind::Read, &context)
+            .answer,
+        tilo_action_policy::Answer::Allow,
+        "the app's next call is refused"
+    );
     server.shutdown().await;
 }

@@ -38,7 +38,8 @@
 //! key that is no device of theirs to no more than the workspace leaves a device
 //! that is not theirs.
 
-use tilo_action_policy::{Change, Context, Role, roles};
+use tilo_action_policy::{Change, Context, Grantee, Role, roles};
+use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
 use tilo_user_identity::DeviceCert;
 
 use super::{CollaborationError, HostedWorkspace, MemberPlace, Workspaces, system_time};
@@ -70,6 +71,11 @@ pub(super) enum WorkspaceOp<'a> {
     MakeOwner,
     /// A change to who is in the workspace or what they hold.
     Change(&'a Change),
+    /// Let an app reach a part of the workspace, or take that back
+    /// ([`WorkspaceMembershipCommand::AppGrant`]): decided as the grant it makes, so a person
+    /// may give an app what they reach themselves and anything wider is the workspace's grant
+    /// action to allow.
+    AppGrant(&'a WorkspaceMembershipCommand),
     /// Give the person with this root key a place: a role, which adds them
     /// when they are not in yet, or the workspace's administration.
     Place([u8; 32], MemberPlace),
@@ -100,6 +106,7 @@ impl WorkspaceOp<'_> {
             Self::MakeAdministrator => "make-administrator",
             Self::MakeOwner => "make-owner",
             Self::Change(change) => change.action(),
+            Self::AppGrant(_) => "app.grant",
             Self::Place(..) | Self::Admit(_) | Self::AdmitAdministrator => {
                 roles::governance::ADD_MEMBER
             }
@@ -471,10 +478,50 @@ fn permits(
             }
         }
         WorkspaceOp::Change(change) => policy.check(who, &authority, change, cx, false),
+        WorkspaceOp::AppGrant(command) => {
+            let change = app_grant_change(policy, command, who)?;
+            policy.check(who, &authority, &change, cx, false)
+        }
         WorkspaceOp::Host(_) | WorkspaceOp::Place(..) | WorkspaceOp::Role(..) => {
             Err(tilo_action_policy::Refusal::NotAMember(who.to_owned()))
         }
     }
+}
+
+/// The change [`WorkspaceMembershipCommand::AppGrant`] `command` makes in `policy`'s workspace,
+/// given by `person`: what [`permits`] decides, as the change it is.
+fn app_grant_change(
+    policy: &tilo_action_policy::WorkspacePolicy,
+    command: &WorkspaceMembershipCommand,
+    person: &str,
+) -> Result<Change, tilo_action_policy::Refusal> {
+    let WorkspaceMembershipCommand::AppGrant {
+        app,
+        device,
+        node,
+        kinds,
+        allowed,
+    } = command
+    else {
+        return Err(tilo_action_policy::Refusal::NotPermitted(
+            "not an app grant".into(),
+        ));
+    };
+    let workspace = policy
+        .node()
+        .workspace_id()
+        .ok_or_else(|| tilo_action_policy::Refusal::NotPermitted("no workspace".into()))?
+        .to_owned();
+    roles::app_grant_change(
+        &workspace,
+        app,
+        device.as_ref(),
+        node.as_ref(),
+        *kinds,
+        *allowed,
+        Grantee::person(person.to_owned()),
+    )
+    .map_err(tilo_action_policy::Refusal::NotPermitted)
 }
 
 /// Why a key that is no device of the person's own may not do `op` in the workspace `policy`
@@ -520,6 +567,11 @@ fn a_key_may_not(
         WorkspaceOp::Govern(action) => policy.check_action(&capped, action, &cx, false).err(),
         // Who is in it and what they hold, beyond letting someone in.
         WorkspaceOp::Change(change) => policy.check(person, &capped, change, &cx, false).err(),
+        // An app grant is the change it makes, held to what a key of the person's may.
+        WorkspaceOp::AppGrant(command) => match app_grant_change(policy, command, person) {
+            Ok(change) => policy.check(person, &capped, &change, &cx, false).err(),
+            Err(refusal) => Some(refusal),
+        },
     }
 }
 

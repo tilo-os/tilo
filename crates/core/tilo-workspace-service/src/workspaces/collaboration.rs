@@ -1785,6 +1785,9 @@ pub(super) fn asked_check(command: &WorkspaceMembershipCommand) -> Option<Worksp
         Command::Grant { .. } | Command::Reading { reads: true, .. } => {
             WorkspaceOp::Govern(governance::GRANT)
         }
+        // An app grant is decided as the change it makes: a person may give an app what they
+        // reach themselves, and anything wider is the workspace's grant action to allow.
+        Command::AppGrant { .. } => WorkspaceOp::AppGrant(command),
         Command::Reading { reads: false, .. } => WorkspaceOp::Govern(governance::REVOKE),
         _ => return None,
     })

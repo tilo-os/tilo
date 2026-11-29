@@ -1855,32 +1855,59 @@ fn a_launched_apps_watch_never_carries_a_call_on_records_it_may_not_read() {
     app.wait().unwrap();
 }
 
-/// `workspace` lets `app` do `kinds` on what `node` names, as its person decides it: the grant
-/// committed as the person's own governance change, the change every place a person gives an app
-/// a grant writes, kept by the workspace and revoked there.
+/// `workspace` lets `app` do `kinds` on what `node` names, as its person decides it: the
+/// workspace's own app-grant action, asked on the person's connection, which decides the change
+/// as every grant is and keeps it in the workspace.
 pub(crate) fn grant_app(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     workspace: &str,
     app: &str,
     (node, kinds): (tilo_action_policy::TreePath, tilo_action_types::KindSet),
 ) {
-    let person = daemon.person_id();
-    let grant = tilo_action_policy::Grant::new(
-        format!("{app}:{node}"),
-        tilo_action_policy::Grantee::app(app),
-        node,
-        kinds,
-        tilo_action_policy::Answer::Allow,
-        tilo_action_policy::Grantee::person(person),
+    use tilo_actions::remote::{
+        ActionProvider as _, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionTarget,
+        WORKSPACE_APP_GRANT,
+    };
+    let (tree, caller) = daemon
+        .connection_tree_in(Some(workspace))
+        .expect("the person's own connection reaches the workspace");
+    let kinds = if kinds.contains(tilo_action_types::ActionKind::Undoable)
+        || kinds.contains(tilo_action_types::ActionKind::Outside)
+    {
+        "all"
+    } else {
+        "read"
+    };
+    let request = InvokeRequest {
+        asks: false,
+        invocation: tilo_actions::InvocationId::new(),
+        target: RemoteActionTarget::workspace_governance(workspace, WORKSPACE_APP_GRANT),
+        argument: InvokeArgument::Json(serde_json::Map::from_iter([
+            ("app".to_owned(), Value::String(app.to_owned())),
+            ("node".to_owned(), Value::String(node.to_string())),
+            ("kinds".to_owned(), Value::String(kinds.to_owned())),
+            ("allowed".to_owned(), Value::Bool(true)),
+        ])),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let receipt = tree
+        .invoke(&caller, request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the workspace answers the person's grant")
+        .expect("the workspace admits the person's grant");
+    assert!(
+        matches!(receipt.status, ReceiptStatus::Completed { .. }),
+        "the grant is committed: {:?}",
+        receipt.status
     );
-    tilo_rt::app()
-        .block_on(daemon.workspaces().commit_own_change(
-            workspace,
-            tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Grant { grant },
-            None,
-        ))
-        .expect("the runtime runs the change")
-        .expect("the workspace takes the grant its person gives");
 }
 
 const ANOTHER_APPS_GRANT_TEST: &str =

@@ -54,13 +54,14 @@ use tilo_action_services::{formats, mcp_server, server_account};
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueProvider, CatalogueQuery,
     CatalogueResource, CatalogueRow, InvocationReceipt, InvocationState, InvokeArgument,
-    InvokeRequest, Pending, RemoteActionMessage, WORKSPACE_APPS, WORKSPACE_GOVERNANCE_KIND,
-    WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_GRANT_REVOKE, WORKSPACE_GRANT_SET,
-    WORKSPACE_INVITATIONS, WORKSPACE_INVITE, WORKSPACE_MEMBER_PLACED, WORKSPACE_MEMBER_REMOVED,
-    WORKSPACE_MEMBERS, WORKSPACE_READ_GRANT, WORKSPACE_READ_REVOKE, WORKSPACE_REGISTRIES,
-    WORKSPACE_SERVERS, WORKSPACE_SHARE_FILE, WORKSPACE_TRUST, WORKSPACE_WAITING,
-    workspace_governance_address, workspace_governance_child, workspace_governance_operation,
-    workspace_governance_resource, workspace_member, workspace_named_argument,
+    InvokeRequest, Pending, RemoteActionMessage, WORKSPACE_APP_GRANT, WORKSPACE_APPS,
+    WORKSPACE_GOVERNANCE_KIND, WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_GRANT_REVOKE,
+    WORKSPACE_GRANT_SET, WORKSPACE_INVITATIONS, WORKSPACE_INVITE, WORKSPACE_MEMBER_PLACED,
+    WORKSPACE_MEMBER_REMOVED, WORKSPACE_MEMBERS, WORKSPACE_READ_GRANT, WORKSPACE_READ_REVOKE,
+    WORKSPACE_REGISTRIES, WORKSPACE_SERVERS, WORKSPACE_SHARE_FILE, WORKSPACE_TRUST,
+    WORKSPACE_WAITING, workspace_governance_address, workspace_governance_child,
+    workspace_governance_operation, workspace_governance_resource, workspace_member,
+    workspace_named_argument,
 };
 use tilo_actions::{
     ActionAddress, ActionContract, ActionDescriptor, ActionKind, ActionParam, ExecutionLocus,
@@ -217,7 +218,7 @@ pub struct Verb {
 }
 
 /// What the workspaces serve, in catalogue order.
-const VERBS: [Verb; 55] = [
+const VERBS: [Verb; 56] = [
     Verb {
         id: WORKSPACE_INVITE,
         label: "Invite",
@@ -615,6 +616,15 @@ const VERBS: [Verb; 55] = [
         check: "",
         kind: roles::GOVERNANCE_KIND,
         params: share_params,
+    },
+    Verb {
+        id: WORKSPACE_APP_GRANT,
+        label: "Let an app reach a part of the workspace",
+        // What it gives and takes back are the workspace's own grant and revoke: the change it
+        // carries is decided where it is made, so the verb itself opens nothing.
+        check: "",
+        kind: roles::GOVERNANCE_KIND,
+        params: app_grant_params,
     },
     Verb {
         id: WORKSPACE_READ_GRANT,
@@ -1027,6 +1037,36 @@ fn scope_of(workspace: &str, address: &str) -> Result<TreePath, ActionCallError>
         app
     };
     Ok(TreePath::workspace(workspace).app(app).rest())
+}
+
+/// Which app is given which part of the workspace, for which kinds of action.
+fn app_grant_params() -> Vec<ActionParam> {
+    vec![
+        ActionParam::required("app", ParamType::Text, "The app, by its package id."),
+        ActionParam::optional(
+            "device",
+            ParamType::Text,
+            "One of the person's devices, by its key in hex: lets the app drive that device. \
+             Name it or a part of the workspace, not both.",
+        ),
+        ActionParam::optional(
+            "node",
+            ParamType::Text,
+            "The part of the workspace the app may reach, in its text form, or such as \
+             `<workspace>/files/**`. Name it or a device, not both.",
+        ),
+        ActionParam::required(
+            "kinds",
+            ParamType::Text,
+            "`read` for what only reads, `all` for every kind of action.",
+        )
+        .with_choices(["read", "all"]),
+        ActionParam::required(
+            "allowed",
+            ParamType::Boolean,
+            "Whether the app may reach it; false takes the grant back.",
+        ),
+    ]
 }
 
 /// Who is given which part of the workspace, at which role.
@@ -2495,6 +2535,11 @@ impl Workspaces {
             WEBHOOKS | CREATE_WEBHOOK | DELETE_WEBHOOK => self.webhook_actions(action, call).await,
             WORKSPACE_GRANT_REVOKE => Ok(json!({ "revoked": call.args.required_text("grant")? })),
             WORKSPACE_GRANT_SET => self.set_grant(call).await,
+            WORKSPACE_APP_GRANT => Ok(json!({
+                "app": call.args.required_text("app")?,
+                "allowed": call.args.boolean("allowed")?.unwrap_or(false),
+                "generation": done.as_ref().map(|done| done.generation),
+            })),
             #[cfg(feature = "files")]
             WORKSPACE_SHARE_FILE => self.set_file_share(call).await,
             #[cfg(not(feature = "files"))]

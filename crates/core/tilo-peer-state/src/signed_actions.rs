@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Value};
 use tilo_action_policy::roles::governance;
-use tilo_action_policy::{Change, EntryPolicy, ListingPolicy};
+use tilo_action_policy::{Change, EntryPolicy, ListingPolicy, TreePath};
 
 use crate::workspace_membership::{
     AppPayload, AppRelease, MemberPlace, SettingsChange, WorkspaceMembershipCommand, flatpak_app_id,
@@ -189,6 +189,30 @@ impl WorkspaceMembershipCommand {
                 }
             }
             NAME_SELF => Self::named_self(args.text("name")?),
+            tilo_actions::remote::WORKSPACE_APP_GRANT => {
+                let app = args.text("app")?.to_owned();
+                let kinds = kinds_of(args.text("kinds")?)?;
+                let allowed = match arguments.get("allowed") {
+                    Some(Value::Bool(allowed)) => *allowed,
+                    Some(_) => return Err("`allowed` must be true or false".to_owned()),
+                    None => return Err("`allowed` is required".to_owned()),
+                };
+                let device = args.optional_text("device")?.map(device_key).transpose()?;
+                let node = args
+                    .optional_text("node")?
+                    .map(app_grant_node)
+                    .transpose()?;
+                if device.is_some() == node.is_some() {
+                    return Err("name a `device` or a `node`, exactly one".to_owned());
+                }
+                Self::AppGrant {
+                    app,
+                    device,
+                    node,
+                    kinds,
+                    allowed,
+                }
+            }
             governance::RENAME => Self::Settings(SettingsChange::Rename {
                 name: args.text("name")?.to_owned(),
             }),
@@ -315,6 +339,44 @@ pub fn named_app(app: Option<&str>, flatpak: Option<&str>) -> Result<String, Str
         (None, Some(reference)) => flatpak_app_id(reference).ok_or_else(unreadable),
         (None, None) => Err("`app` is required".to_owned()),
     }
+}
+
+/// The kinds of action a grant's `kinds` argument names: `read` or `all`.
+fn kinds_of(text: &str) -> Result<tilo_action_types::KindSet, String> {
+    match text {
+        "read" => Ok(tilo_action_types::KindSet::READ),
+        "all" => Ok(tilo_action_types::KindSet::ALL),
+        other => Err(format!("`{other}` is neither `read` nor `all`")),
+    }
+}
+
+/// The device key a grant's `device` argument names: 64 hex characters.
+fn device_key(text: &str) -> Result<[u8; 32], String> {
+    let mut key = [0; 32];
+    hex::decode_to_slice(text, &mut key)
+        .map_err(|error| format!("`device` must be 64 hex characters: {error}"))?;
+    Ok(key)
+}
+
+/// The part of a workspace a grant's `node` argument names: a node in its text form, or
+/// `<workspace>/<app>/**` for one whole app, as a share's address is read (`grant.set`).
+fn app_grant_node(text: &str) -> Result<TreePath, String> {
+    let node = tilo_failure::ignored!(
+        "a node that is not in its text form is read as `<workspace>/<app>/**`",
+        text.parse::<TreePath>().ok()
+    );
+    if let Some(node) = node
+        && node.workspace_id().is_some()
+    {
+        return Ok(node);
+    }
+    let unreadable = || format!("`{text}` names no part of a workspace");
+    let (workspace, rest) = text.split_once('/').ok_or_else(unreadable)?;
+    let app = rest.strip_suffix("/**").unwrap_or(rest);
+    if workspace.is_empty() || app.is_empty() || app.contains('/') {
+        return Err(unreadable());
+    }
+    Ok(TreePath::workspace(workspace).app(app).rest())
 }
 
 /// The change to a call the arguments of `call` ask for: `None` for `show`.

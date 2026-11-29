@@ -380,6 +380,18 @@ pub enum WorkspaceMembershipCommand {
         resource: String,
         reads: bool,
     },
+    /// Let `app` reach a part of the workspace for `kinds` of action, or take that back
+    /// (`allowed` is false): `device` names one of the person's devices to let the app drive
+    /// (`devices/<key>`), or `node` names a part of the workspace in full, exactly one of them.
+    /// The change is decided as any grant where the caller made it, and names the signing person
+    /// as the one who gave it.
+    AppGrant {
+        app: String,
+        device: Option<[u8; 32]>,
+        node: Option<TreePath>,
+        kinds: tilo_action_types::KindSet,
+        allowed: bool,
+    },
 }
 
 /// Where [`WorkspaceMembershipCommand::Place`] puts a person.
@@ -524,6 +536,10 @@ impl From<tilo_action_policy::Change> for WorkspaceMembershipCommand {
 
 impl WorkspaceMembershipCommand {
     /// Validate the canonical identifier before entering the owner turn.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one check per command: the one place every command's arguments are checked"
+    )]
     pub fn validate(&self) -> Result<(), String> {
         if let Self::Lease { id, .. } | Self::KeepDone { id, .. } = self {
             return valid_lease_id(id);
@@ -586,6 +602,25 @@ impl WorkspaceMembershipCommand {
             return Err("a grant needs an id".into());
         }
         if matches!(self, Self::Grant { .. } | Self::Revoke { .. }) {
+            return Ok(());
+        }
+        if let Self::AppGrant {
+            app,
+            device,
+            node,
+            kinds,
+            ..
+        } = self
+        {
+            if app.trim().is_empty() {
+                return Err("an app grant names an app".into());
+            }
+            if device.is_some() == node.is_some() {
+                return Err("an app grant names a `device` or a `node`, exactly one".into());
+            }
+            if kinds.is_empty() {
+                return Err("an app grant names the kinds of action it covers".into());
+            }
             return Ok(());
         }
         if let Self::Member { change } = self {
