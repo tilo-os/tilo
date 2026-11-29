@@ -968,13 +968,29 @@ view reply_banner<T>(to: T, cancel: Action) {
 /// `speakers` names who is in the conversation, newest first, which its `@` drawer offers first:
 /// a view that shows the conversation's items says so with `speakers(items)`, and a mention in
 /// it reads as the person it names wherever it lands.
-view composer(draft: State<RichText>, placeholder: Text, send: Action, speakers: List<Actor> = []) {
+///
+/// `stop` names what is working in the conversation, as [`composer_draft`] takes it: while the
+/// field is empty, the button that would send stops that instead.
+view composer(
+    draft: State<RichText>,
+    placeholder: Text,
+    send: Action,
+    speakers: List<Actor> = [],
+    stop: Option<Action> = .none,
+) {
+    let halt: Option<Action> = if draft.is_empty() { stop } else { .none }
     row(gap: .none) {
         rich_input(bind: draft, placeholder: placeholder, speakers: speakers, fill) {
             on submit: send.then(set(draft, RichText("")))
         }
-        ui.Button("Send", icon: .send, icon_only: true) {
-            on press: send.then(set(draft, RichText("")))
+        if let h = halt {
+            ui.Button(phrase("tilolang-stop"), icon: .square, icon_only: true) {
+                on press: h
+            }
+        } else {
+            ui.Button("Send", icon: .send, icon_only: true) {
+                on press: send.then(set(draft, RichText("")))
+            }
         }
     }
 }

@@ -8179,7 +8179,7 @@ timeout_secs = 2400
 on = ["dispatch", "idle", "stable"]
 dispatch_inputs = { only = "", discover = "", walk = "" }
 [check.matrix]
-walk = ["activity", "browser", "calculator", "calendar", "camera", "canvas", "chat", "chip-design", "console", "contacts", "containers", "db-client", "diffmerge", "disk-usage", "disks", "docs", "ebook", "feeds", "files", "firewall", "gallery", "hex-editor", "logs", "mail", "messages", "monitor", "pdf-viewer", "photos", "poker", "print-centre", "publisher", "sheets", "slides", "snippets", "speed-test", "tasks", "terminal", "typst-editor", "weather", "windows"]
+walk = ["activity", "assistant", "browser", "calculator", "calendar", "camera", "canvas", "chat", "chip-design", "console", "contacts", "containers", "db-client", "diffmerge", "disk-usage", "disks", "docs", "ebook", "feeds", "files", "firewall", "gallery", "hex-editor", "logs", "mail", "messages", "monitor", "pdf-viewer", "photos", "poker", "print-centre", "publisher", "sheets", "slides", "snippets", "speed-test", "tasks", "terminal", "typst-editor", "weather", "windows"]
 # Typing in a tilolang app on the headless session, key to the frame that shows it
 # (tools/ci/key-latency.sh): Notes' package built from the tree, a note opened, keys typed into it.
 # The distribution: `t outputs key-latency/notes --to DIR` (table.md, notes.json).
@@ -8205,7 +8205,8 @@ on = ["dispatch"]
 name = "app-walk/open"
 run = "python3 -I -B scripts/headless-examples/app-walk.py --opens /target/app-walk --out /target/app-walk/open"
 needs = [
-    "app-walk/apps/activity", "app-walk/apps/browser", "app-walk/apps/calculator",
+    "app-walk/apps/activity", "app-walk/apps/assistant", "app-walk/apps/browser",
+    "app-walk/apps/calculator",
     "app-walk/apps/calendar", "app-walk/apps/camera", "app-walk/apps/canvas",
     "app-walk/apps/chat", "app-walk/apps/chip-design", "app-walk/apps/console",
     "app-walk/apps/contacts", "app-walk/apps/containers", "app-walk/apps/db-client",
