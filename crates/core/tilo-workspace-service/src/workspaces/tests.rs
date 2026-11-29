@@ -449,8 +449,9 @@ async fn view_read_policy_requires_current_certified_person_and_observes_revocat
             .await
             .err()
             .unwrap(),
-        "source channel keys unavailable",
-        "the authorized reader reaches the existing-key boundary without creating channel state"
+        "existing source is not completely retained",
+        "the workspace's keys open the source, and nothing of it was written here: the read is \
+         refused and creates no channel state"
     );
     assert_eq!(
         workspaces
