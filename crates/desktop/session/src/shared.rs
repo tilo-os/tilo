@@ -333,9 +333,7 @@ impl Shared {
     /// its place.
     #[cfg(target_os = "linux")]
     pub(crate) fn seed_workspace(&self) -> Option<tilo_desktop_model::WorkspaceId> {
-        self.personal
-            .as_ref()
-            .and_then(|personal| personal.borrow().seed())
+        self.personal_seed.as_ref().and_then(|seed| seed.get())
     }
 
     /// A page keeps no workspaces of its own, so it shows none that stands in for one.

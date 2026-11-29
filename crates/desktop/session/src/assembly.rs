@@ -469,6 +469,10 @@ pub(crate) struct Shared {
     /// them: `None` when this computer has no identity to keep it for.
     #[cfg(target_os = "linux")]
     pub(crate) personal: Option<RefCell<crate::workspaces::Personal>>,
+    /// The workspace the shell started with while it stands for the person's own, read apart
+    /// from [`Self::personal`] (`Personal::seed_reading`): a pass over the list holds it.
+    #[cfg(target_os = "linux")]
+    pub(crate) personal_seed: Option<Rc<Cell<Option<tilo_desktop_model::WorkspaceId>>>>,
     /// The copies the person can paste again.
     #[cfg(target_os = "linux")]
     pub(crate) clipboard: Rc<crate::clipboard::Clipboard>,

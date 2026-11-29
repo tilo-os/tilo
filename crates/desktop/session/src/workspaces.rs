@@ -23,7 +23,7 @@
 //! the person joins is on the list too: the daemon lists it as it joins. Nothing
 //! asks the devices on a timer.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -163,8 +163,9 @@ pub(crate) struct Personal {
     told_awaiting: BTreeSet<WorkspaceId>,
     /// The workspace the shell started with on a device that kept none, while the device's daemon
     /// has not answered which workspace the person starts in ([`First`]): it stands where theirs
-    /// will, waiting, and is neither founded nor listed meanwhile.
-    seed: Option<WorkspaceId>,
+    /// will, waiting, and is neither founded nor listed meanwhile. The shell reads it while a pass
+    /// over the list holds the list ([`Self::seed_reading`]), so it is shared apart from it.
+    seed: Rc<Cell<Option<WorkspaceId>>>,
     /// The daemon's answer for the workspace the person starts in, once asked.
     first: Rc<RefCell<First>>,
     /// The writes a pass sent to the list, by action and arguments, while the daemon makes them:
@@ -255,7 +256,7 @@ impl Personal {
             devices: None,
             seen: (0, 0),
             told_awaiting: BTreeSet::new(),
-            seed: None,
+            seed: Rc::default(),
             first: Rc::default(),
             writing: RefCell::default(),
             choosing: RefCell::default(),
@@ -389,7 +390,11 @@ impl Personal {
                     workspace.name.clone_from(&listed.name);
                     changed = true;
                 }
-            } else if !id.is_nil() && self.seed != Some(id) && !self.is_own(id) && !list.went(id) {
+            } else if !id.is_nil()
+                && self.seed.get() != Some(id)
+                && !self.is_own(id)
+                && !list.went(id)
+            {
                 refused.push(id);
             }
         }
@@ -452,7 +457,7 @@ impl Personal {
     /// known whether the person has workspaces of their own ([`Self::seed`]).
     pub(crate) fn hold_seed(&mut self, workspace: WorkspaceId) {
         if !workspace.is_nil() {
-            self.seed = Some(workspace);
+            self.seed.set(Some(workspace));
         }
     }
 
@@ -468,8 +473,14 @@ impl Personal {
 
     /// The workspace the shell started with, while it is not known whether the person has
     /// workspaces of their own: it is neither founded nor listed meanwhile.
-    pub(crate) const fn seed(&self) -> Option<WorkspaceId> {
-        self.seed
+    pub(crate) fn seed(&self) -> Option<WorkspaceId> {
+        self.seed.get()
+    }
+
+    /// [`Self::seed`] as the shell reads it at any time, a pass over the list included: what the
+    /// workspace in front is asks it while the list is held for that pass.
+    pub(crate) fn seed_reading(&self) -> Rc<Cell<Option<WorkspaceId>>> {
+        Rc::clone(&self.seed)
     }
 
     /// Settle the workspace the shell started with ([`Self::seed`]) on `handle`'s shell once the
@@ -484,11 +495,11 @@ impl Personal {
         (first, name): (WorkspaceId, &str),
         held: bool,
     ) -> Option<(WorkspaceId, WorkspaceId)> {
-        let seed = self.seed?;
+        let seed = self.seed.get()?;
         if !held {
             return None;
         }
-        self.seed = None;
+        self.seed.set(None);
         if first == seed {
             tracing::info!(target: JOIN_FLOW_TARGET, %seed, "the person had no workspace: the one this shell started with was founded as their first");
             return None;
@@ -565,7 +576,7 @@ impl Personal {
         let mut writes = Vec::new();
         for (workspace, name) in &now {
             let id = *workspace;
-            if id.is_nil() || self.seed == Some(id) || self.is_own(id) {
+            if id.is_nil() || self.seed.get() == Some(id) || self.is_own(id) {
                 continue;
             }
             let held_host = self.hosts.get(&id).copied();

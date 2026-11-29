@@ -821,6 +821,9 @@ impl Session {
         if let (Some(personal), Some(seed)) = (&personal, seed) {
             personal.borrow_mut().hold_seed(seed);
         }
+        let personal_seed = personal
+            .as_ref()
+            .map(|personal| personal.borrow().seed_reading());
         // Where this device's member workspaces stand with their hosts, read at the daemon: what
         // each app window in one is told as it opens.
         let workspace_sync = crate::person_store::DaemonReading::follow(
@@ -2132,6 +2135,7 @@ impl Session {
             landings,
             telling_read: crate::notifications::telling::Reading::default(),
             personal,
+            personal_seed,
             clipboard,
             layout,
             underway: busy,
