@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use tilo_process_services::time::Instant;
 use tilo_sort::CompactSort as _;
 use tilo_ui_base::i18n::widget_text;
+use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 
 use crate::widget::code_editor::{Highlighter, Span};
@@ -54,6 +55,19 @@ use vello::peniko::BlendMode;
 use winit::event::{ElementState, KeyEvent, Modifiers, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 use zeroize::Zeroize;
+
+/// How a field's message under it reads: a hint (`neutral`) or what the field refused (`error`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MessageTone {
+    #[default]
+    Neutral,
+    Error,
+}
+
+tilo_ui_base::choice!(MessageTone, "MessageTone", {
+    Neutral => "neutral",
+    Error => "error",
+});
 
 #[path = "text_input_preparation.rs"]
 mod preparation;
@@ -446,6 +460,17 @@ pub struct TextInput {
     context_actions: Vec<Option<CtxAction>>,
     accessible_name: String,
     placeholder: String,
+    /// A sentence under the field: what is wrong with it, or a hint. It stands on the field's
+    /// own text inset, and the line it takes is reserved, so showing it never moves the field:
+    /// `Some("")` keeps the room and says nothing.
+    message: Option<String>,
+    message_tone: MessageTone,
+    message_icon: Option<Icon>,
+    /// The line the message stands in: the bottom band of the field's layout box, set as the
+    /// field is placed.
+    message_line: Option<Rect>,
+    /// The room a message line keeps below the field, from the theme's caption and rhythm.
+    message_reserve: f64,
     mono: bool,
     family: Option<FontChoice>,
     multiline: bool,
@@ -793,6 +818,11 @@ impl TextInput {
             context_actions: Vec::new(),
             accessible_name: String::new(),
             placeholder: String::new(),
+            message: None,
+            message_tone: MessageTone::Neutral,
+            message_icon: None,
+            message_line: None,
+            message_reserve: 0.0,
             mono: false,
             family: None,
             multiline: false,
@@ -3663,6 +3693,131 @@ impl TextInput {
         self
     }
 
+    /// A sentence under the field: what is wrong with what it holds, or a hint. The line is
+    /// reserved, so showing or hiding it moves nothing.
+    #[must_use]
+    pub fn with_message(mut self, message: impl Into<String>) -> Self {
+        self.message = Some(message.into());
+        self
+    }
+
+    /// Show `message` under the field from now on, in `tone`, after `icon`; whether it changed
+    /// what the field shows.
+    pub fn set_message(
+        &mut self,
+        message: Option<String>,
+        tone: MessageTone,
+        icon: Option<Icon>,
+    ) -> bool {
+        if self.message == message && self.message_tone == tone && self.message_icon == icon {
+            return false;
+        }
+        self.message = message;
+        self.message_tone = tone;
+        self.message_icon = icon;
+        self.layout_dirty = true;
+        self.repaint = true;
+        true
+    }
+
+    /// The room a message line takes under a field: one caption line and the rhythm's tight
+    /// gap between it and the field.
+    #[must_use]
+    pub fn message_room(theme: &Theme) -> f64 {
+        let line = f64::from(theme.text(TextRole::Caption).line_height_px());
+        line + f64::from(theme.tokens.spacing.rhythm.tight)
+    }
+
+    /// Where the message's words begin: the field's own text inset, past the glyph when it has
+    /// one.
+    fn message_text_x(&self, theme: &Theme) -> f64 {
+        let x = self.rect.x0 + self.field_pad_x;
+        match self.message_icon {
+            Some(_) => {
+                x + f64::from(theme.tokens.metrics.icon_sm)
+                    + f64::from(theme.tokens.spacing.rhythm.related)
+            }
+            None => x,
+        }
+    }
+
+    /// The line the message keeps, as it was placed: what a toolkit test reads to see that
+    /// showing or hiding it moves nothing.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn message_line_for_test(&self) -> Option<Rect> {
+        self.message_line
+    }
+
+    /// Where the message's words start, in the field's place: its own text inset, past the glyph
+    /// when it has one.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn message_text_x_for_test(&self, theme: &Theme) -> f64 {
+        self.message_text_x(theme)
+    }
+
+    /// The field's own text inset, as the theme gives it.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn field_pad_x_for_test(&self) -> f64 {
+        self.field_pad_x
+    }
+
+    /// Paint the field's message in the line reserved under it: the glyph, then the sentence, on
+    /// the field's own text inset, elided at the band's end.
+    fn paint_message(
+        &self,
+        scene: &mut Scene,
+        transform: Affine,
+        text: &mut TextRenderer,
+        theme: &Theme,
+    ) {
+        let Some(line) = self.message_line else {
+            return;
+        };
+        let Some(message) = self.message.as_deref().filter(|it| !it.trim().is_empty()) else {
+            return;
+        };
+        let colors = &theme.tokens.colors;
+        let style = theme.text(TextRole::Caption);
+        let (glyph_ink, ink) = if self.message_tone == MessageTone::Error {
+            (colors.semantic.danger, theme.text_primary)
+        } else {
+            let quiet = colors.secondary_ink();
+            (quiet, quiet)
+        };
+        let mut x = self.message_text_x(theme);
+        if let Some(icon) = self.message_icon {
+            let side = f64::from(theme.tokens.metrics.icon_sm);
+            let y = line.center().y - side / 2.0;
+            icon.draw(
+                scene,
+                transform,
+                Rect::new(x, y, x + side, y + side),
+                glyph_ink,
+            );
+            x += side + f64::from(theme.tokens.spacing.rhythm.related);
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a field's width is a bounded on-screen size, far inside f32"
+        )]
+        let width = (line.x1 - x).max(1.0) as f32;
+        let shown = text.elide_to_width_style(message, width, &style);
+        let (_, height) = text.measure_style(&shown, None, &style);
+        let y = line.y0 + (line.height() - f64::from(height)) / 2.0;
+        #[allow(
+            clippy::arithmetic_side_effects,
+            reason = "Affine transform composition over f64 screen coordinates"
+        )]
+        let origin = transform * Affine::translate((x, y));
+        text.draw_style(scene, &shown, ink, origin, None, &style);
+    }
+
     #[must_use]
     pub fn wants_focus(mut self) -> Self {
         self.focus_wanted = true;
@@ -4240,6 +4395,15 @@ impl TextInput {
         if (pad - self.field_pad_x).abs() > f64::EPSILON || (band - self.band_height).abs() > 0.01 {
             self.field_pad_x = pad;
             self.band_height = band;
+            self.layout_dirty |= self.multiline;
+        }
+        let reserve = if self.message.is_some() {
+            Self::message_room(theme)
+        } else {
+            0.0
+        };
+        if (reserve - self.message_reserve).abs() > f64::EPSILON {
+            self.message_reserve = reserve;
             self.layout_dirty |= self.multiline;
         }
     }
@@ -4968,12 +5132,18 @@ impl Widget for TextInput {
                 reason = "a control band is a few dozen logical pixels, far inside f32"
             )]
             let band = self.band_height as f32;
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "a message line is a caption and a gap, far inside f32"
+            )]
+            let reserve = self.message_reserve as f32;
             // A fine pointer keeps the size's band (a Small field beside a
-            // Small button); a coarse one grows it to the touch target.
+            // Small button); a coarse one grows it to the touch target. The message's line
+            // stands under the band, kept whether or not it says anything.
             if self.interaction.supports_hover() {
-                Dimension::length(band)
+                Dimension::length(band + reserve)
             } else {
-                Dimension::length(band.max(self.interaction.minimum_target()))
+                Dimension::length(band.max(self.interaction.minimum_target()) + reserve)
             }
         };
         let style = Style {
@@ -5014,7 +5184,22 @@ impl Widget for TextInput {
     }
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
-        self.apply_layout_external(tilo_ui_base::widget::layout_rect(taffy, node, origin));
+        let full = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        // The message's line is the bottom of the box the field takes in its column; the field
+        // itself is the rest, so its well, caret, selection and reveal never see the band.
+        if self.message_reserve > 0.0 {
+            let field = Rect::new(
+                full.x0,
+                full.y0,
+                full.x1,
+                (full.y1 - self.message_reserve).max(full.y0),
+            );
+            self.message_line = Some(Rect::new(full.x0, field.y1, full.x1, full.y1));
+            self.apply_layout_external(field);
+        } else {
+            self.message_line = None;
+            self.apply_layout_external(full);
+        }
     }
 
     /// Single-line keeps its fixed row height from `build_layout` (0 here)
@@ -5121,7 +5306,9 @@ impl Widget for TextInput {
                 // Taffy rounds layout boxes to pixels. Never round intrinsic
                 // text below its last row: subpixel inner overflow would eat
                 // the first wheel event instead of scrolling the outer pane.
-                height: height.max(self.multiline_floor(scale)).ceil() as f32,
+                height: (height + self.message_reserve)
+                    .max(self.multiline_floor(scale))
+                    .ceil() as f32,
             };
         }
         let avail_w = (f64::from(width) - self.ml_left() - self.ml_pad_x()).max(1.0);
@@ -5130,8 +5317,7 @@ impl Widget for TextInput {
             clippy::cast_possible_truncation,
             reason = "content height is a bounded on-screen size for taffy layout, never near f32's range"
         )]
-        let height = self
-            .content_height()
+        let height = (self.content_height() + self.message_reserve)
             .max(self.multiline_floor(self.layout_text_scale.unwrap_or(1.0)))
             as f32;
         self.layout_dirty = false;
@@ -5151,6 +5337,8 @@ impl Widget for TextInput {
             self.shake.refuse(theme.motion(), now);
         }
         // A refused field is drawn where its shake has pushed it, and nothing beside it moves.
+        // The message under it does not shake: what it says is already settled.
+        let still = transform;
         #[allow(
             clippy::arithmetic_side_effects,
             reason = "Affine * Affine is kurbo's float matrix product: it cannot overflow or panic"
@@ -5320,6 +5508,7 @@ impl Widget for TextInput {
             theme,
             env.clone(),
         ));
+        self.paint_message(scene, still, text_renderer, theme);
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
@@ -5824,6 +6013,10 @@ impl Widget for TextInput {
             }
         } else if !self.placeholder.is_empty() {
             node = node.with_name(widget_text(&self.placeholder));
+        }
+        // What the field says of itself under it is its description: a refusal, or the hint.
+        if let Some(message) = self.message.as_deref().filter(|it| !it.trim().is_empty()) {
+            node = node.with_description(message.to_owned());
         }
         if let (Some(rect), Some(accessory)) = (self.accessory_rect(), self.accessory.as_ref()) {
             let (role, checked) = match accessory.action {

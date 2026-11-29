@@ -208,7 +208,12 @@ impl TextInput {
         let delta = presented.scroll - Vec2::new(0.0, self.shown_scroll_y());
         let mut overlays = self.field_overlays(theme);
         overlays.extend_from_slice(&presented.overlays);
-        tilo_ui_base::draw_cull::Keep::scrolled(transform, self.rect, delta, &overlays)
+        // The message under the field is the field's own drawing, so the frame keeps its
+        // pixels with the field's.
+        let bounds = self
+            .message_line
+            .map_or(self.rect, |line| self.rect.union(line));
+        tilo_ui_base::draw_cull::Keep::scrolled(transform, bounds, delta, &overlays)
     }
 
     pub fn draw_gutter_line_numbers(

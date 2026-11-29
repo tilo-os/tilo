@@ -678,3 +678,84 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+/// A field's message stands on the field's own text inset, and the line it keeps is reserved:
+/// showing, changing or hiding it moves neither the field nor the words in it.
+#[test]
+fn a_fields_message_stands_on_its_inset_and_moves_nothing() {
+    use taffy::TaffyTree;
+    use vello::kurbo::Point;
+
+    let theme = Theme::dark();
+    let mut bare = TextInput::local().with_placeholder("Password");
+    let mut told = TextInput::local()
+        .with_placeholder("Password")
+        .with_message("That password did not unlock.");
+    let quiet = layout_height(&mut bare, &theme, 240.0);
+    let spoken = layout_height(&mut told, &theme, 240.0);
+    let room = TextInput::message_room(&theme);
+    assert!(
+        (f64::from(spoken) - f64::from(quiet) - room).abs() < 0.01,
+        "the message keeps one caption line under the field: {quiet} against {spoken}, room {room}"
+    );
+
+    let place = |input: &mut TextInput| {
+        let mut taffy = TaffyTree::<()>::new();
+        let mut node_map = std::collections::HashMap::new();
+        let node = Widget::build_layout(input, &mut taffy, &theme, &mut node_map);
+        taffy
+            .compute_layout(
+                node,
+                taffy::Size {
+                    width: taffy::AvailableSpace::Definite(240.0),
+                    height: taffy::AvailableSpace::MaxContent,
+                },
+            )
+            .expect("the field lays out");
+        Widget::apply_layout(input, &taffy, node, Point::ZERO);
+    };
+    place(&mut told);
+    let field = told.rect;
+    let line = told.message_line_for_test().expect("the line is kept");
+    assert!(
+        (line.height() - room).abs() < 0.01,
+        "the kept line is the caption's room, {:.1} against {room:.1}",
+        line.height()
+    );
+    assert_eq!(line.x0, field.x0, "the line spans the field");
+    let inset = told.message_text_x_for_test(&theme);
+    assert!(
+        (inset - (field.x0 + told.field_pad_x_for_test())).abs() < 1e-9,
+        "the message starts at the field's own text inset"
+    );
+    // …which is where the field's own words start: the placeholder's origin on the same frame.
+    super::draw_with_theme(&mut told, &theme);
+    assert!(
+        (inset - told.single_origin.x).abs() < 1e-9,
+        "the message starts where the field's words do: {inset} against {}",
+        told.single_origin.x
+    );
+
+    // What it says, or saying nothing, changes nothing about where the field and its line stand.
+    assert!(told.set_message(Some("A hint.".to_owned()), MessageTone::Neutral, None));
+    place(&mut told);
+    assert_eq!(told.rect, field, "a different message moves nothing");
+    assert_eq!(
+        told.message_line_for_test(),
+        Some(line),
+        "the line stays where it was"
+    );
+    assert!(told.set_message(Some(String::new()), MessageTone::Error, None));
+    place(&mut told);
+    assert_eq!(told.rect, field, "an empty message moves nothing");
+    assert_eq!(
+        told.message_line_for_test(),
+        Some(line),
+        "an empty message keeps the line"
+    );
+    assert!(told.set_message(None, MessageTone::Neutral, None));
+    assert!(
+        layout_height(&mut told, &theme, 240.0) < spoken,
+        "a field that says nothing under it keeps no line"
+    );
+}

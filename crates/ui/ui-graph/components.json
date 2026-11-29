@@ -5780,6 +5780,35 @@
           "type": "bool"
         },
         {
+          "name": "message",
+          "doc": "A sentence under the field: what is wrong with it, or a hint. It stands on the field's own text inset, and its line is kept, so showing or hiding it moves nothing. `\"\"` keeps the line and says nothing.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "message_tone",
+          "doc": "How the message reads: `neutral` (a hint) unless `error`.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "MessageTone",
+                "cases": [
+                  "neutral",
+                  "error"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "message_icon",
+          "doc": "A glyph before the message.",
+          "type": {
+            "option": "icon"
+          }
+        },
+        {
           "name": "caret",
           "doc": "A caret on a surface rather than a field in a form: no well and no fill, only as wide as what it holds, growing as the words are typed. The canvas's caret.",
           "type": "bool"

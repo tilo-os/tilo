@@ -35,11 +35,11 @@ pub mod text;
 pub use {text::Text, text::TextProps};
 pub mod text_input;
 pub use {
-    text_input::AccessoryAction, text_input::FieldFace, text_input::PlaceholderFit,
-    text_input::PromptFit, text_input::SpanHighlighter, text_input::SpellingMenu,
-    text_input::TextActionRequest, text_input::TextActionResult, text_input::TextInput,
-    text_input::TextInputKind, text_input::TextInputProps, text_input::paint_invalid_edge,
-    text_input::paint_preedit_underline,
+    text_input::AccessoryAction, text_input::FieldFace, text_input::MessageTone,
+    text_input::PlaceholderFit, text_input::PromptFit, text_input::SpanHighlighter,
+    text_input::SpellingMenu, text_input::TextActionRequest, text_input::TextActionResult,
+    text_input::TextInput, text_input::TextInputKind, text_input::TextInputProps,
+    text_input::paint_invalid_edge, text_input::paint_preedit_underline,
 };
 pub mod code_editor;
 pub use {

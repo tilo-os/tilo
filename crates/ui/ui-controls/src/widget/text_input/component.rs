@@ -2,11 +2,11 @@
 
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{
-    component::Bound, component::Component, component::Described, component::Event,
-    component::Person, component::Value,
+    component::Bound, component::Described, component::Event, component::Person, component::Value,
 };
+use tilo_ui_base::{component::Component, icons::Icon};
 
-use super::TextInput;
+use super::{MessageTone, TextInput};
 
 /// A field to type text into, bound to the text it edits. Each edit is spliced into that text,
 /// never written over it, so people typing in the same text at once all keep what they typed.
@@ -86,6 +86,14 @@ pub struct TextInputProps {
     /// What was typed was refused (a password that did not unlock): the field's edge says so, and
     /// it shakes once as it turns.
     pub invalid: bool,
+    /// A sentence under the field: what is wrong with it, or a hint. It stands on the field's own
+    /// text inset, and its line is kept, so showing or hiding it moves nothing. `""` keeps the
+    /// line and says nothing.
+    pub message: Option<String>,
+    /// How the message reads: `neutral` (a hint) unless `error`.
+    pub message_tone: Option<MessageTone>,
+    /// A glyph before the message.
+    pub message_icon: Option<Icon>,
     /// A caret on a surface rather than a field in a form: no well and no fill, only
     /// as wide as what it holds, growing as the words are typed. The canvas's caret.
     pub caret: bool,
@@ -126,6 +134,9 @@ impl Default for TextInputProps {
             blur: Event::None,
             caps_lock: Event::None,
             invalid: false,
+            message: None,
+            message_tone: None,
+            message_icon: None,
             caret: false,
             secret: false,
             verbatim: false,
@@ -199,6 +210,9 @@ impl Described for TextInput {
             blur,
             caps_lock,
             invalid,
+            message,
+            message_tone,
+            message_icon,
             caret,
             secret,
             verbatim,
@@ -276,6 +290,7 @@ impl Described for TextInput {
         if !mistakes.is_empty() {
             input = input.with_mistakes(mistake_marker(mistakes));
         }
+        input.set_message(message, message_tone.unwrap_or_default(), message_icon);
         input
     }
 
@@ -304,6 +319,9 @@ impl Described for TextInput {
             blur,
             caps_lock,
             invalid,
+            message,
+            message_tone,
+            message_icon,
             caret,
             secret,
             verbatim,
@@ -378,6 +396,7 @@ impl Described for TextInput {
         self.set_blur_event(blur);
         self.set_caps_lock_event(caps_lock);
         tilo_ui_base::widget::Widget::set_invalid(self, invalid);
+        self.set_message(message, message_tone.unwrap_or_default(), message_icon);
         true
     }
 }
