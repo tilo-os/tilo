@@ -1318,6 +1318,9 @@ d-kxopeuny = Laufworte
     .w-taken-back = Zurückgenommen
     .w-finished = Fertig
 
+d-2w43u3z2 = Warteworte
+    .w-waiting-no-device-you-allow-runs = Wartet: Kein Gerät, das du zulässt, führt ihn aus
+
 d-jpxb43yx = Auslöserworte
     .w-a-key-chord = Ein Tastenkürzel
     .w-an-app-opens = Eine App wird geöffnet

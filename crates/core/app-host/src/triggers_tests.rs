@@ -1088,6 +1088,113 @@ async fn a_paused_shortcut_fires_nothing_until_it_is_resumed() {
     host.shutdown().await;
 }
 
+/// A firing no device its person allows takes is recorded among the workspace's invocations as
+/// waiting, and why, rather than waiting silently. Once they allow this device again it runs, and
+/// the waiting record turns into the run under the same id.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_firing_no_allowed_device_takes_waits_in_sight_and_runs_once_one_is_allowed() {
+    use tilo_action_services::workspace_invocations::{Origin, WaitingReason};
+    use tilo_workspace_service::workspaces::person_workspace;
+    use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let host = test_host(dir.path(), &key, &cert).await;
+    let workspaces = host.workspaces();
+    let workspace = workspaces.create("Waiting").await.unwrap().workspace;
+    let own = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
+    workspaces
+        .create_workspace("Servers", Some(&own))
+        .await
+        .unwrap();
+    person_workspace::apply(workspaces, DEVICES, Devices::keeping(&cert).unwrap())
+        .await
+        .unwrap();
+    person_workspace::apply(
+        workspaces,
+        DEVICES,
+        Devices::setting_work(&cert.device_public_key, false),
+    )
+    .await
+    .unwrap();
+    let moment = tilo_clock::unix_now_ms_i64() - 1_000;
+    save_signed(
+        workspaces,
+        &workspace,
+        shortcut("tidy", at_a_moment(moment), Vec::new()),
+        (&key, &cert),
+    )
+    .await;
+
+    let started = Arc::new(Started::default());
+    let invocations = Arc::new(tilo_invocations::Invocations::default());
+    let mut runner = Runner::new(
+        workspaces.clone(),
+        Arc::clone(&started) as Arc<dyn StartRun>,
+        Order::WORKSPACE,
+    )
+    .watching_invocations(Arc::clone(&invocations));
+    runner.arm().await;
+    run_once(&mut runner).await;
+    assert!(
+        started.0.lock().unwrap().is_empty(),
+        "an excluded device starts nothing"
+    );
+    let listed = invocations.listed(&workspace);
+    assert_eq!(listed.len(), 1, "the firing waits in sight");
+    let waiting = listed[0].clone();
+    assert_eq!(
+        waiting.waiting_reason,
+        Some(WaitingReason::NoAllowedDevice),
+        "and says why"
+    );
+    assert_eq!(
+        waiting.origin,
+        Some(Origin {
+            kind: tilo_automation::SHORTCUT_RESOURCE_KIND.to_owned(),
+            id: "tidy".to_owned(),
+        }),
+        "as a run of its shortcut"
+    );
+    assert_eq!(
+        waiting.asked.acting().person_id(),
+        Some(hex::encode(cert.user_public_key).as_str()),
+        "asked for by the person who saved it"
+    );
+    assert!(waiting.ended_ms.is_none());
+
+    person_workspace::apply(
+        workspaces,
+        DEVICES,
+        Devices::setting_work(&cert.device_public_key, true),
+    )
+    .await
+    .unwrap();
+    run_once(&mut runner).await;
+    assert_eq!(
+        started.0.lock().unwrap().len(),
+        1,
+        "allowed again, the device runs it"
+    );
+    let listed = invocations.listed(&workspace);
+    assert_eq!(listed.len(), 1, "one record, not a second beside it");
+    let ran = &listed[0];
+    assert_eq!(
+        ran.request.invocation, waiting.request.invocation,
+        "the waiting record turned into the run"
+    );
+    assert_eq!(ran.waiting_reason, None, "it no longer waits");
+    assert!(
+        matches!(
+            ran.state.as_ref().map(|state| &state.update),
+            Some(tilo_actions::InvocationUpdate::Succeeded { .. })
+        ),
+        "and ended as its run did: {:?}",
+        ran.state
+    );
+    host.shutdown().await;
+}
+
 /// A counted shortcut's runs are kept in the workspace as counted, one per fire time, so its
 /// count carries on after a restart and reaches its multiple at the tenth and twentieth run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

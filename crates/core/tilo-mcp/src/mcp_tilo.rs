@@ -1678,10 +1678,7 @@ fn page_of(items: Vec<Invocation>, query: &InvocationsQuery) -> Invocations {
         .filter(|item| query.status.is_none_or(|status| item.status == status))
         .collect();
     let total = items.len();
-    let waiting = items
-        .iter()
-        .filter(|item| item.status == InvocationStatus::Waiting)
-        .count();
+    let waiting = items.iter().filter(|item| item.asks_person()).count();
     let offset = query
         .cursor
         .as_deref()
@@ -1946,6 +1943,9 @@ fn run_line(run: &Invocation) -> String {
     }
     let status = match run.status {
         InvocationStatus::Ended => None,
+        InvocationStatus::Waiting if run.waiting_reason.is_some() => {
+            Some("waiting for a device the person allows")
+        }
         InvocationStatus::Waiting => Some("waiting for the person"),
         InvocationStatus::Running => Some("running"),
         InvocationStatus::Failed => Some("failed"),

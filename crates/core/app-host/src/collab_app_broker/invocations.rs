@@ -318,6 +318,7 @@ fn described(recorded: &Recorded, action: String) -> Invocation {
         } else {
             status(recorded)
         },
+        waiting_reason: recorded.waiting_reason,
         failure: recorded.state.as_ref().and_then(
             |state| match EffectReceiptStatus::from_terminal(&state.update) {
                 Some(EffectReceiptStatus::Failed { code }) => Some(code),
@@ -405,7 +406,7 @@ fn status(recorded: &Recorded) -> InvocationStatus {
         Some(InvocationUpdate::Failed { .. }) => InvocationStatus::Failed,
         Some(InvocationUpdate::Cancelled { .. }) => InvocationStatus::Cancelled,
         Some(update) if update.is_terminal() => InvocationStatus::Ended,
-        _ if recorded.waiting => InvocationStatus::Waiting,
+        _ if recorded.waiting || recorded.waiting_reason.is_some() => InvocationStatus::Waiting,
         _ => InvocationStatus::Running,
     }
 }
@@ -467,7 +468,7 @@ fn page(items: Vec<Invocation>, query: &InvocationsQuery) -> Listed {
     let total = items.len();
     let waiting = items
         .iter()
-        .filter(|invocation| invocation.status == InvocationStatus::Waiting)
+        .filter(|invocation| invocation.asks_person())
         .count();
     let after = query.cursor.as_deref().and_then(|cursor| {
         let (started, name) = cursor.split_once(':')?;
@@ -528,7 +529,7 @@ impl tilo_workspace_service::workspaces::app_invocations::AppInvocations for App
             let waiting = page
                 .items
                 .iter()
-                .filter(|invocation| invocation.status == InvocationStatus::Waiting)
+                .filter(|invocation| invocation.asks_person())
                 .count();
             let total = page
                 .total

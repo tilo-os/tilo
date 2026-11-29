@@ -51,6 +51,7 @@ use tilo_automation::source_change;
 use tilo_automation::{AutomationInvocationId, InvocationReport, Shortcut, TriggerSpec};
 
 use folders::{FolderChange, FolderWatch};
+use tilo_action_services::workspace_invocations::WaitingReason;
 use tilo_workspace_service::work::{
     Actor, Claim, Ineligible, NotTaken, Order, Turn, keep_done, takes_turn_in,
 };
@@ -93,6 +94,13 @@ pub trait StartRun: Send + Sync {
 
     /// How the run `run` of `firing` ended, once it has.
     fn ended(&self, firing: &Firing, run: AutomationInvocationId) -> Option<InvocationReport>;
+
+    /// Stop the run `run` of `firing` before its next step, as its person asks from its record:
+    /// whether it was going. What it already did stands.
+    fn stop(&self, firing: &Firing, run: AutomationInvocationId) -> bool {
+        let _ = (firing, run);
+        false
+    }
 }
 
 impl StartRun for crate::collab_broker::AppActionBroker {
@@ -110,6 +118,16 @@ impl StartRun for crate::collab_broker::AppActionBroker {
 
     fn ended(&self, firing: &Firing, run: AutomationInvocationId) -> Option<InvocationReport> {
         self.shortcut_run_report(run, &firing.shortcut)
+    }
+
+    fn stop(&self, firing: &Firing, run: AutomationInvocationId) -> bool {
+        !self
+            .stop_shortcut_runs(
+                &firing.workspace,
+                &crate::automation::StopRequest::Invocation(run),
+                "its person stopped it",
+            )
+            .is_empty()
     }
 }
 
@@ -705,8 +723,9 @@ pub struct Runner {
     /// The client the looks at sources outside go through.
     #[cfg(feature = "agents")]
     outside: outside::Outside,
-    /// The device's record of the invocations it was asked for, when this runner fires a
-    /// webhook on one: what it lists to find the ones this device has not posted yet.
+    /// The device's record of the invocations it was asked for: what it lists to find the ones
+    /// this device has not posted a webhook on yet, and where a firing's run is recorded, or that
+    /// it waits because no device its person allows runs it.
     invocations: Option<Arc<tilo_invocations::Invocations>>,
     /// The invocations already fired, by workspace: a look that lists them again fires nothing.
     seen_invocations: BTreeMap<String, BTreeSet<String>>,
@@ -1367,6 +1386,7 @@ impl Runner {
             match takes_turn_in(&self.workspaces, &firing.workspace, &turn, self.order).await {
                 Ok(claim) => {
                     if self.answered_elsewhere(&firing, &turn).await {
+                        self.forget_waiting(&firing);
                         claim.release().await;
                         continue;
                     }
@@ -1385,23 +1405,79 @@ impl Runner {
                         self.going.insert(lease, going);
                     }
                 }
-                // Another device may yet start it, or the one that claimed it may go quiet; or the
-                // person runs none of their work here and no device they allow has taken it yet.
-                // It waits here meanwhile, however long no device can start it.
-                Err(
-                    NotTaken::Waiting { .. }
-                    | NotTaken::TakenBy(_)
-                    | NotTaken::Unwritten(_)
-                    | NotTaken::Ineligible(Ineligible::Excluded),
-                ) => {
+                // The person runs none of their work here and no device they allow has taken it
+                // yet: it waits, and its person reads why beside it.
+                Err(NotTaken::Ineligible(Ineligible::Excluded)) => {
+                    self.note_waiting(&firing, WaitingReason::NoAllowedDevice);
                     self.pending.insert(lease, Waiting { firing, turn });
                 }
-                Err(NotTaken::Done(_)) => {}
+                // Another device took it: its run is that device's record.
+                Err(NotTaken::TakenBy(_)) => {
+                    self.forget_waiting(&firing);
+                    self.pending.insert(lease, Waiting { firing, turn });
+                }
+                // Another device may yet start it, or the one that claimed it may go quiet. It
+                // waits here meanwhile, however long no device can start it.
+                Err(NotTaken::Waiting { .. } | NotTaken::Unwritten(_)) => {
+                    self.pending.insert(lease, Waiting { firing, turn });
+                }
+                Err(NotTaken::Done(_)) => self.forget_waiting(&firing),
                 Err(NotTaken::Ineligible(why)) => {
                     tracing::info!(shortcut = %firing.shortcut, %why, "a shortcut trigger fired for a device that may not start it");
                 }
             }
         }
+    }
+
+    /// Record that `firing` waits for `reason` with no device running it: its person reads it
+    /// among the workspace's invocations, as a run of its shortcut that waits, and why.
+    fn note_waiting(&mut self, firing: &Firing, reason: WaitingReason) {
+        let Some(invocations) = self.invocations.clone() else {
+            return;
+        };
+        let request = run_request(firing, firing.invocation);
+        self.seen_here(firing, &request);
+        invocations.record_waiting(&firing.caller(), &request, Some(&firing.workspace), reason);
+    }
+
+    /// Forget that `firing` waited here: another device runs it, or ran it.
+    fn forget_waiting(&self, firing: &Firing) {
+        if let Some(invocations) = &self.invocations {
+            invocations.forget_waiting(&tilo_actions::InvocationId(firing.invocation.0));
+        }
+    }
+
+    /// Record `firing`'s run `run`, started here: one that waited for a device turns into it.
+    fn note_run(&mut self, firing: &Firing, run: AutomationInvocationId) {
+        let Some(invocations) = self.invocations.clone() else {
+            return;
+        };
+        let request = run_request(firing, run);
+        self.seen_here(firing, &request);
+        let caller = firing.caller();
+        let route: Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync> =
+            Arc::new(FiringRun {
+                start: Arc::clone(&self.start),
+                firing: firing.clone(),
+                run,
+            });
+        invocations.record(
+            &caller,
+            &caller,
+            &request,
+            Some(&firing.workspace),
+            (route, caller.clone()),
+        );
+    }
+
+    /// Count `request`, a firing's own run, as one a webhook on invocations already saw: a run a
+    /// trigger started is never itself the event that fires a trigger, or a shortcut that posts
+    /// on invocations would fire itself without end.
+    fn seen_here(&mut self, firing: &Firing, request: &tilo_actions::remote::InvokeRequest) {
+        self.seen_invocations
+            .entry(firing.workspace.clone())
+            .or_default()
+            .insert(request.invocation.0.to_string());
     }
 
     /// Whether another device answered `firing`'s fire time while this one waited its turn.
@@ -1560,7 +1636,7 @@ impl Runner {
 
     /// Start `going`'s next attempt: `None` while it runs or waits to go again, or how the
     /// firing ended when it did not start and will not.
-    async fn begin(&self, going: &mut Going) -> Option<Ended> {
+    async fn begin(&mut self, going: &mut Going) -> Option<Ended> {
         // The first attempt is the firing's own invocation, the same on every device; each one
         // after it is a run of its own.
         let run = if going.attempt == 1 {
@@ -1582,6 +1658,7 @@ impl Runner {
         match started {
             Ok(_) => {
                 going.run = Some(run);
+                self.note_run(&going.firing, run);
                 None
             }
             Err(error) => {
@@ -1656,6 +1733,9 @@ impl Runner {
             let ended = match going.run {
                 Some(run) => match self.start.ended(&going.firing, run) {
                     Some(report) => {
+                        if let Some(invocations) = &self.invocations {
+                            invocations.answered(firing_state(run, &report));
+                        }
                         let next = retry::after_run(&report, going.attempt, now_ms);
                         self.after(&mut going, next, Some(&report))
                     }
@@ -1736,6 +1816,110 @@ impl Runner {
     #[must_use]
     pub fn connections_held(&self) -> Vec<(String, String)> {
         self.connections.held()
+    }
+}
+
+/// The invocation a firing's run `run` is recorded under: a run of its shortcut, made from the
+/// shortcut, so whoever may write the shortcut may follow it, and its app finds it by it.
+fn run_request(
+    firing: &Firing,
+    run: AutomationInvocationId,
+) -> tilo_actions::remote::InvokeRequest {
+    let resource = tilo_automation::shortcut_resource_id(&firing.shortcut);
+    let from = tilo_actions::params::MadeFrom {
+        resource: resource.clone(),
+        kind: tilo_automation::SHORTCUT_RESOURCE_KIND.to_owned(),
+    };
+    let mut arguments = Map::new();
+    arguments.insert(
+        tilo_actions::params::FROM_ARGUMENT.to_owned(),
+        from.to_json(),
+    );
+    tilo_actions::remote::InvokeRequest {
+        invocation: tilo_actions::InvocationId(run.0),
+        ..tilo_actions::remote::InvokeRequest::plain(
+            tilo_actions::remote::RemoteActionTarget {
+                provider: tilo_automation::SHORTCUTS_APP_ID.to_owned(),
+                address: tilo_actions::ActionAddress::new(resource, "run"),
+            },
+            arguments,
+        )
+    }
+}
+
+/// How the run `run` stands, as its `report` says once it ended.
+fn firing_state(
+    run: AutomationInvocationId,
+    report: &InvocationReport,
+) -> tilo_actions::remote::InvocationState {
+    let invocation = tilo_actions::InvocationId(run.0);
+    tilo_actions::remote::InvocationState::new(
+        invocation,
+        crate::automation::completion(invocation, report),
+    )
+}
+
+/// Where the record of a firing's run asks how it stands: the run engine's report of it, once
+/// it ended, and running until then.
+struct FiringRun {
+    start: Arc<dyn StartRun>,
+    firing: Firing,
+    run: AutomationInvocationId,
+}
+
+impl tilo_actions::remote::ActionProvider for FiringRun {
+    fn query(
+        &self,
+        _caller: &Caller,
+        _query: tilo_actions::remote::CatalogueQuery,
+    ) -> tilo_actions::remote::Pending<Result<tilo_actions::remote::CataloguePage, ActionCallError>>
+    {
+        tilo_actions::remote::Pending::ready(Err(ActionCallError::Unavailable {
+            reason: "a shortcut's run is no catalogue".to_owned(),
+        }))
+    }
+
+    fn invoke(
+        &self,
+        _caller: &Caller,
+        _request: tilo_actions::remote::InvokeRequest,
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::InvocationReceipt, ActionCallError>,
+    > {
+        tilo_actions::remote::Pending::ready(Err(ActionCallError::Refused {
+            reason: "a shortcut's trigger runs it again, not its record".to_owned(),
+        }))
+    }
+
+    fn observe(
+        &self,
+        _caller: &Caller,
+        _id: &tilo_actions::InvocationId,
+    ) -> Option<tilo_actions::remote::InvocationState> {
+        let invocation = tilo_actions::InvocationId(self.run.0);
+        Some(match self.start.ended(&self.firing, self.run) {
+            Some(report) => firing_state(self.run, &report),
+            None => tilo_actions::remote::InvocationState::new(
+                invocation,
+                tilo_actions::InvocationUpdate::Accepted { invocation },
+            ),
+        })
+    }
+
+    fn cancel(
+        &self,
+        _caller: &Caller,
+        _id: &tilo_actions::InvocationId,
+    ) -> tilo_actions::remote::Pending<Result<(), ActionCallError>> {
+        let stopped = self.start.stop(&self.firing, self.run)
+            || self.start.ended(&self.firing, self.run).is_some();
+        tilo_actions::remote::Pending::ready(if stopped {
+            Ok(())
+        } else {
+            Err(ActionCallError::NotCancellable {
+                reason: "this device runs that shortcut no more".to_owned(),
+            })
+        })
     }
 }
 

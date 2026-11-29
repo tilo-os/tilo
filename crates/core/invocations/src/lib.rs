@@ -24,7 +24,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tilo_action_calls::settle_with;
-use tilo_action_services::workspace_invocations::{CANCEL, Origin, PROVIDER, RETRY, Spend, UNDO};
+use tilo_action_services::workspace_invocations::{
+    CANCEL, Origin, PROVIDER, RETRY, Spend, UNDO, WaitingReason,
+};
 use tilo_actions::InvocationId;
 use tilo_actions::remote::secret_arguments::{
     SecretAnswers, SecretParameters, secret_arguments, without_secrets,
@@ -103,7 +105,11 @@ pub struct Recorded {
     /// Its answer is a secret ([`tilo_actions::SECRET_ANSWER_TAG`]): the record keeps neither what it
     /// was asked with nor what it answered, only that it was answered.
     pub secret: bool,
-    route: Route,
+    /// Why it waits with no device running it yet ([`Invocations::record_waiting`]): it has no
+    /// route until a device takes it, and then this is cleared.
+    pub waiting_reason: Option<WaitingReason>,
+    /// Where it runs: `None` while no device runs it yet ([`Self::waiting_reason`]).
+    route: Option<Route>,
     /// How often the device itself said how it stands ([`Invocations::answered`]): what its
     /// provider was asked before that says is older, and is not kept over it.
     told: u64,
@@ -381,7 +387,53 @@ impl Invocations {
         workspace: Option<&str>,
         route: Route,
     ) {
-        self.recorded(caller, asked, request, workspace, route, None);
+        self.recorded(caller, asked, request, workspace, Some(route), None);
+    }
+
+    /// Record that `caller` asked for `request` in `workspace`, and that no device runs it yet,
+    /// for `reason`: its person reads it as waiting, and why. Once a device takes it, recording it
+    /// with its route ([`Self::record`]) turns this record into the run, under the same id.
+    pub fn record_waiting(
+        &self,
+        caller: &Caller,
+        request: &InvokeRequest,
+        workspace: Option<&str>,
+        reason: WaitingReason,
+    ) {
+        self.recorded(caller, caller, request, workspace, None, None);
+        let mut kept = self.kept();
+        let Some(recorded) = kept.by_id.get_mut(&request.invocation) else {
+            return;
+        };
+        if recorded.route.is_some() || recorded.waiting_reason == Some(reason) {
+            return;
+        }
+        recorded.waiting_reason = Some(reason);
+        let woken = woken_in(&mut kept, workspace);
+        drop(kept);
+        for wake in woken {
+            wake.wake();
+        }
+    }
+
+    /// Forget `id` while no device here runs it ([`Self::record_waiting`]): another device took it,
+    /// and its run is that device's record.
+    pub fn forget_waiting(&self, id: &InvocationId) {
+        let mut kept = self.kept();
+        let Some(recorded) = kept.by_id.get(id) else {
+            return;
+        };
+        if recorded.route.is_some() {
+            return;
+        }
+        let workspace = recorded.workspace.clone();
+        kept.by_id.remove(id);
+        kept.order.retain(|kept| kept != id);
+        let woken = woken_in(&mut kept, workspace.as_deref());
+        drop(kept);
+        for wake in woken {
+            wake.wake();
+        }
     }
 
     /// [`Self::record`] for an invocation that runs `retries` again: what a retry records beside
@@ -392,7 +444,7 @@ impl Invocations {
         asked: &Caller,
         request: &InvokeRequest,
         workspace: Option<&str>,
-        route: Route,
+        route: Option<Route>,
         retries: Option<InvocationId>,
     ) {
         let id = request.invocation;
@@ -418,12 +470,25 @@ impl Invocations {
             spend: None,
             undone: false,
             secret,
+            waiting_reason: None,
             route,
             told: 0,
         };
         let mut kept = self.kept();
         if let Some(known) = kept.by_id.get_mut(&id) {
-            known.route = recorded.route;
+            // A run that waited for a device turns into the run once one takes it.
+            if let Some(route) = recorded.route {
+                let waited = known.waiting_reason.take().is_some();
+                known.route = Some(route);
+                if waited {
+                    known.started_ms = recorded.started_ms;
+                    let woken = woken_in(&mut kept, workspace);
+                    drop(kept);
+                    for wake in woken {
+                        wake.wake();
+                    }
+                }
+            }
             return;
         }
         kept.by_id.insert(id, recorded);
@@ -433,16 +498,7 @@ impl Invocations {
                 kept.by_id.remove(&oldest);
             }
         }
-        let woken: Vec<ResourceWake> = match workspace {
-            Some(workspace) => {
-                let (woken, still) = std::mem::take(&mut kept.watching)
-                    .into_iter()
-                    .partition(|(watched, _)| watched == workspace);
-                kept.watching = still;
-                woken.into_iter().map(|(_, wake)| wake).collect()
-            }
-            None => Vec::new(),
-        };
+        let woken = woken_in(&mut kept, workspace);
         drop(kept);
         for wake in woken {
             wake.wake();
@@ -477,7 +533,7 @@ impl Invocations {
                 .filter(|(_, recorded)| {
                     recorded.workspace.as_deref() == Some(workspace) && recorded.ended_ms.is_none()
                 })
-                .map(|(id, recorded)| (*id, recorded.route.clone()))
+                .filter_map(|(id, recorded)| Some((*id, recorded.route.clone()?)))
                 .collect()
         };
         if going.is_empty() {
@@ -650,10 +706,14 @@ impl Invocations {
                     let Some(recorded) = kept.by_id.get(id) else {
                         continue;
                     };
+                    // One no device runs yet has no provider to ask.
+                    let Some(route) = recorded.route.clone() else {
+                        continue;
+                    };
                     if recorded.ended_ms.is_some() {
                         continue;
                     }
-                    (recorded.route.clone(), recorded.secret, recorded.told)
+                    (route, recorded.secret, recorded.told)
                 };
                 if !kept.refreshing.insert(*id) {
                     continue;
@@ -719,7 +779,7 @@ impl Invocations {
     /// What resolves when `id` next changes, at the provider it runs at.
     #[must_use]
     pub fn next_change(&self, caller: &Caller, id: &InvocationId) -> Option<Pending<()>> {
-        let (provider, runs_as) = self.get(caller, id)?.route;
+        let (provider, runs_as) = self.get(caller, id)?.route?;
         provider.next_change(&runs_as, id)
     }
 
@@ -798,7 +858,9 @@ impl Invocations {
             return Some(answer);
         }
         let id = recorded.request.invocation;
-        let (provider, runs_as) = recorded.route;
+        let Some((provider, runs_as)) = recorded.route else {
+            return Some(Pending::ready(Err(runs_nowhere_yet())));
+        };
         let invocation = request.invocation;
         Some(provider.cancel(&runs_as, &id).map(move |stopped| {
             stopped.map(|()| InvocationReceipt {
@@ -887,11 +949,14 @@ impl Invocations {
             .rev()
             .filter(|id| serving.contains(id))
             .filter_map(|id| kept.by_id.get(id))
-            .map(|recorded| Share {
-                invocation: recorded.request.invocation.0.to_string(),
-                at: recorded.request.target.provider.clone(),
-                resource: recorded.request.target.address.resource.clone(),
-                route: recorded.route.clone(),
+            // One no device ran changed nothing to take back.
+            .filter_map(|recorded| {
+                Some(Share {
+                    invocation: recorded.request.invocation.0.to_string(),
+                    at: recorded.request.target.provider.clone(),
+                    resource: recorded.request.target.address.resource.clone(),
+                    route: recorded.route.clone()?,
+                })
             })
             .collect()
     }
@@ -931,6 +996,9 @@ impl Invocations {
                 reason: NOT_KEPT.to_owned(),
             }));
         }
+        let Some(route) = recorded.route.clone() else {
+            return Pending::ready(Err(runs_nowhere_yet()));
+        };
         let original = recorded.request.invocation;
         let mut request = recorded.request.clone();
         request.invocation = InvocationId::new();
@@ -940,10 +1008,10 @@ impl Invocations {
             &recorded.asked,
             &request,
             recorded.workspace.as_deref(),
-            recorded.route.clone(),
+            Some(route.clone()),
             Some(original),
         );
-        let (provider, runs_as) = recorded.route.clone();
+        let (provider, runs_as) = route;
         provider.invoke(&runs_as, request).map(move |result| {
             result.map(|_| InvocationReceipt {
                 invocation: asked,
@@ -1043,7 +1111,9 @@ impl Invocations {
                 recorded.origin.as_ref(),
             ))));
         }
-        let (provider, runs_as) = recorded.route;
+        let Some((provider, runs_as)) = recorded.route else {
+            return Some(Pending::ready(Err(runs_nowhere_yet())));
+        };
         Some(provider.cancel(&runs_as, id))
     }
 }
@@ -1353,6 +1423,27 @@ fn origin_of(caller: &Caller, request: &InvokeRequest) -> Option<Origin> {
     caller
         .turn()
         .and_then(|turn| Origin::parse(&turn.conversation, None))
+}
+
+/// Why an invocation that waits for a device is neither stopped nor run again from its record:
+/// no device runs it yet. Stopping their work on a device, or allowing one, is what moves it.
+fn runs_nowhere_yet() -> ActionCallError {
+    ActionCallError::Refused {
+        reason: "it waits for a device you allow, and runs on none yet".to_owned(),
+    }
+}
+
+/// The readers of `workspace`'s invocations, taken from `kept` to be woken: something there
+/// changed.
+fn woken_in(kept: &mut Kept, workspace: Option<&str>) -> Vec<ResourceWake> {
+    let Some(workspace) = workspace else {
+        return Vec::new();
+    };
+    let (woken, still) = std::mem::take(&mut kept.watching)
+        .into_iter()
+        .partition(|(watched, _)| watched == workspace);
+    kept.watching = still;
+    woken.into_iter().map(|(_, wake)| wake).collect()
 }
 
 /// Whether `caller` is the person `owner` works for, when `owner` is an agent's caller.

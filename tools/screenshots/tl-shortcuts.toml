@@ -11,3 +11,11 @@ scenario = "a shortcut being written"
 name = "a-saved-shortcut"
 title = "A saved shortcut"
 scenario = "a saved shortcut"
+
+[[situation]]
+name = "a-saved-shortcut-waiting-for-a-device"
+title = "A saved shortcut whose last run waits for a device the person allows"
+scenario = "a saved shortcut waiting for a device"
+
+[[situation.steps]]
+press = "Tidy notes"

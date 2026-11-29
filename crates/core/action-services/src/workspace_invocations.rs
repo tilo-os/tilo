@@ -108,7 +108,7 @@ pub fn tree_rows(listed: &[Invocation]) -> Vec<tilo_actions::remote::CatalogueRo
                 label.push_str(": ");
                 label.push_str(title);
             }
-            let waits = invocation.status == InvocationStatus::Waiting && !id.is_empty();
+            let waits = invocation.asks_person() && !id.is_empty();
             let own = row(RESOURCE, id.clone(), INVOCATION_TYPE, label);
             // One that waits for its person is answered by its own `resolve`.
             let resolve = waits.then(|| tilo_actions::remote::CatalogueRow {
@@ -221,7 +221,8 @@ pub struct InvocationBy {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InvocationStatus {
-    /// It asked the person, and waits for their answer.
+    /// It waits: for the person's answer to what it asked them, or, where its
+    /// [`Invocation::waiting_reason`] says, for a device to run it.
     Waiting,
     /// Admitted, and not ended yet.
     Running,
@@ -234,6 +235,16 @@ pub enum InvocationStatus {
     Cancelled,
     /// Everything it changed was taken back.
     Undone,
+}
+
+/// Why an invocation waits with no device running it yet: what its person reads beside it, so
+/// a run that waits is never silent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingReason {
+    /// Its person stopped their work on every device that would run it: it runs once they allow
+    /// one.
+    NoAllowedDevice,
 }
 
 /// A record an invocation changed.
@@ -354,6 +365,9 @@ pub struct Invocation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub status: InvocationStatus,
+    /// Why it waits with no device running it yet, typed: set only while it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_reason: Option<WaitingReason>,
     /// Why it failed, typed (`confirmation_required`, ...), never the
     /// failure's words, which may hold what it was given.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -409,6 +423,15 @@ pub struct Invocation {
     /// pressed, and the answers it offers. They answer it with `<record>#resolve`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asked: Option<Box<tilo_actions::remote::asked::Asked>>,
+}
+
+impl Invocation {
+    /// Whether it waits for its person's answer: waiting, and for no device
+    /// ([`Self::waiting_reason`]).
+    #[must_use]
+    pub fn asks_person(&self) -> bool {
+        self.status == InvocationStatus::Waiting && self.waiting_reason.is_none()
+    }
 }
 
 /// A page of a workspace's invocations, newest first.

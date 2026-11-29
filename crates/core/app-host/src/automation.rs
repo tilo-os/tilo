@@ -899,10 +899,12 @@ pub enum LibraryPlan {
     },
 }
 
-/// Which runs a stop names: one shortcut's, or every one going.
+/// Which runs a stop names: one shortcut's, one run, or every one going.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StopRequest {
     Shortcut(String),
+    /// The one run under this invocation: a triggered run its person stopped from its record.
+    Invocation(tilo_automation::AutomationInvocationId),
     All,
 }
 
@@ -1272,6 +1274,7 @@ impl RunningInvocations {
             invocation.workspace == workspace
                 && match request {
                     StopRequest::Shortcut(id) => invocation.shortcut == *id,
+                    StopRequest::Invocation(run) => invocation.invocation == *run,
                     StopRequest::All => true,
                 }
         };

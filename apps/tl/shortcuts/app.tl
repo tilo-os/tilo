@@ -3305,6 +3305,8 @@ fn when(ms: Int) -> Text {
 fn run_words(call: invocations.Invocation) -> Text {
     if call.status == .running {
         "Running"
+    } else if let why = call.waiting_reason {
+        waiting_words(why)
     } else if call.status == .waiting {
         "Waiting for you"
     } else if call.status == .failed {
@@ -3321,12 +3323,28 @@ fn run_words(call: invocations.Invocation) -> Text {
     } else { "Finished" }
 }
 
-/// The newest run of a saved shortcut this app started.
-fn last_run(s: Shortcut) -> Option<invocations.Invocation> {
-    if s.last_call == "" {
-        return .none
+/// Why a run waits with no device running it, in the person's words.
+fn waiting_words(why: invocations.WaitingReason) -> Text {
+    match why {
+        .no_allowed_device => "Waiting: no device you allow runs it",
     }
-    return query(invocations.Invocation).find(call -> call.id == s.last_call)
+}
+
+/// The newest run of a saved shortcut: one this app started, or one a trigger started or that
+/// waits for a device to run it, as the workspace's invocations name it by the shortcut.
+fn last_run(s: Shortcut) -> Option<invocations.Invocation> {
+    return query(invocations.Invocation).find(call -> runs_shortcut(call, s))
+}
+
+/// Whether `call` is a run of `s`: the one this app started, or one made from the shortcut.
+fn runs_shortcut(call: invocations.Invocation, s: Shortcut) -> Bool {
+    if s.last_call != "" and call.id == s.last_call {
+        return true
+    }
+    if let origin = call.origin {
+        return origin.kind == "shortcuts.shortcut" and origin.id == s.id
+    }
+    return false
 }
 
 /// The runs of shortcuts, newest first.
