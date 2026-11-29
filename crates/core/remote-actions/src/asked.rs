@@ -56,6 +56,12 @@ pub const ANSWERED_THERE: &str = "This question is answered on the device that a
 pub const SECRET_GONE: &str = "This was asked before the device restarted, so its secret is no \
                                longer here: ask again";
 
+/// What a call kept for a device that keeps the person's root is refused with where it carries
+/// an argument its record keeps nothing of: a secret, or any argument of an action described
+/// nowhere here.
+pub const SEALED_AT_ROOT: &str = "This carries what only this device may hold, and a device of \
+                                  yours that keeps your identity could not run it";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status {
     Asked,
@@ -430,6 +436,12 @@ impl AskedStore {
         let person = asked_person(caller).ok_or("the call acts for no person to ask")?;
         // The secret a call carries is held here alone, never kept with its record.
         let (request, sealed) = &without_secrets(request, &self.secrets_of(request));
+        // A call kept for a device that keeps the person's root runs there, from its record
+        // alone: what this device held back would never reach it, and the person's yes would
+        // run nothing.
+        if name == tilo_actions::remote::asked::AT_ROOT && !sealed.is_empty() {
+            return Err(SEALED_AT_ROOT.to_owned());
+        }
         let at = RecordRef {
             workspace: workspace.to_owned(),
             // The invocation's own id: what the workspace's invocations publish it under.

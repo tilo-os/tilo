@@ -132,6 +132,12 @@ impl Workspaces {
                 .and_then(|registered| {
                     tilo_actions::api::locate(&registered.published, &target.address)
                         .map(|(_, action)| action.params().to_vec())
+                        .or_else(|| {
+                            registered
+                                .answers
+                                .invocation(&target.address, None)
+                                .map(|action| action.params)
+                        })
                 })
                 .or_else(|| {
                     providers

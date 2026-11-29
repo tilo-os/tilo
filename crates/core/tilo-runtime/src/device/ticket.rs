@@ -721,6 +721,16 @@ pub(crate) fn descriptor(
     descriptor
 }
 
+/// The device action at `address`, as the catalogue lists it: what every device knows of each,
+/// whether or not it answers that action itself.
+pub(crate) fn described(address: &tilo_actions::ActionAddress) -> Option<ActionDescriptor> {
+    catalogue(&CatalogueQuery::default())
+        .rows
+        .into_iter()
+        .filter_map(|row| row.action)
+        .find(|action| action.address == *address)
+}
+
 /// The device actions whose answer is a secret ([`tilo_actions::SECRET_ANSWER_TAG`]): handed to
 /// the person once, and kept nowhere here.
 const SECRET_ANSWERS: [&str; 4] = [RECOVERY_WORDS, BACKUP, RELEASE_HALF, OPEN_VAULT];
@@ -1593,11 +1603,7 @@ impl Tickets {
         if !Self::answers(request) {
             return None;
         }
-        catalogue(&CatalogueQuery::default())
-            .rows
-            .into_iter()
-            .filter_map(|row| row.action)
-            .find(|action| action.address == request.target.address)
+        described(&request.target.address)
     }
 
     /// Serve a ticket for a new computer, approved by the person's root on this computer: the

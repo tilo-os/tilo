@@ -261,6 +261,18 @@ impl ActionProvider for OnThisDevice {
         })))
     }
 
+    /// Every device action as the catalogue describes it, those this device hands on to one
+    /// that keeps the person's root among them: what a call of one that waits for the person
+    /// keeps of its arguments is read from it, so a certificate this device asks for reaches
+    /// that device whole.
+    fn invocation(
+        &self,
+        address: &tilo_actions::ActionAddress,
+        _argument: Option<&str>,
+    ) -> Option<tilo_actions::api::ActionDescriptor> {
+        super::described(address)
+    }
+
     fn invoke(
         &self,
         caller: &Caller,

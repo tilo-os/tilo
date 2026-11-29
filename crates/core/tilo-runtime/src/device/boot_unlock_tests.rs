@@ -36,7 +36,9 @@ use super::ticket_tests::{endpoint, no_root, root_in, serve};
 /// How long a step the devices take between them is given.
 const WITHIN: Duration = Duration::from_secs(30);
 
-/// One device's dispatch of the person's device actions, keeping what waits in their workspace.
+/// One device's dispatch of the person's device actions, keeping what waits in their workspace
+/// and holding back what the actions it knows of take secret, every argument of one it knows
+/// nothing of, as a device's daemon does.
 fn dispatch(
     copies: &tilo_workspace_service::workspaces::Workspaces,
     key: [u8; 32],
@@ -44,6 +46,7 @@ fn dispatch(
     let keeping: Arc<dyn AskedKeeping> = copies.asked_keeping();
     let store = AskedStore::opened(None, Some(keeping), Vec::new()).unwrap();
     store.asks_on(&key);
+    store.keep_no_secrets(copies.secret_parameters());
     let invocations: Arc<Invocations> = Arc::default();
     let asked = DeviceAsked::new(
         Arc::clone(&store),

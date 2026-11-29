@@ -884,6 +884,32 @@ fn describing(state: &Arc<State>) -> Host {
     host_on(store)
 }
 
+/// A call kept for a device that keeps the person's root runs there from its record alone: one
+/// carrying an argument its record would keep nothing of is refused as it is written, never
+/// asked of the person to run without it; one whose arguments its record keeps waits.
+#[test]
+fn a_call_kept_at_the_root_carries_nothing_held_back() {
+    let state = Arc::new(State::default());
+    let host = describing(&state);
+    let weak: std::sync::Weak<dyn AskedDispatch> = std::sync::Weak::<Noted>::new();
+    let at_root = host.store.writes_for(AT_ROOT, weak);
+    let refused = at_root
+        .write_asked(WORKSPACE, &scout(), &connect(TOKEN), &facts())
+        .expect_err("a call whose token stays here is never kept for the root");
+    assert_eq!(refused, tilo_remote_actions::asked::SEALED_AT_ROOT);
+    assert!(
+        !serde_json::to_string(&state.kept())
+            .unwrap()
+            .contains(TOKEN),
+        "nothing of it is kept"
+    );
+    let alarm = set_alarm();
+    let at = at_root
+        .write_asked(WORKSPACE, &scout(), &alarm, &facts())
+        .expect("a call its record keeps whole waits for the root");
+    assert!(host.store.kept_ask(&at).unwrap().sealed.is_empty());
+}
+
 /// What the dispatch was handed, once.
 fn handed_once(host: &Host) -> InvokeRequest {
     let handed = host
