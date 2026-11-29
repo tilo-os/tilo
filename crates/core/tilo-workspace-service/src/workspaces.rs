@@ -2072,6 +2072,9 @@ impl Workspaces {
         {
             return;
         }
+        // What the part that ends filled in is let go of with it: the work it ran, which reaches
+        // the device's broker back, so the broker outlives the part while it is kept.
+        self.inner.jobs.let_go();
         self.inner.stops.send_replace(true);
     }
 

@@ -110,6 +110,15 @@ pub(crate) struct DeviceWork {
 }
 
 impl DeviceWork {
+    /// Let go of the work the part that ends filled in: the content it kept, the machines and
+    /// agents it ran, and the connections it served. They reach the device's broker back, which
+    /// serves these workspaces, so keeping them keeps the part.
+    pub(crate) fn let_go(&self) {
+        *self.content.write_recover() = None;
+        *self.linux.write_recover() = None;
+        *self.agents.write_recover() = None;
+        *self.connections.write_recover() = None;
+    }
     /// Answer the workspaces' governance actions through `governance` from now on.
     ///
     /// # Panics

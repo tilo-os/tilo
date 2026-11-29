@@ -21,10 +21,10 @@
 //! device's own ([`crate::personal_devices::this_device_only`]) stays its person's.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use tilo_actions::remote::{ActionCallError, ActionProvider, Caller, Pending, RemoteActionMessage};
-use tilo_lock::MutexRecover as _;
+use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_service::app_serving::AppActionServer;
 
@@ -75,9 +75,10 @@ pub struct KeySessions {
 /// pages its browser opens go through alike.
 #[derive(Default)]
 struct Runs {
-    /// The person's devices and the broker, once they run: a host opens
-    /// before the store and the broker it serves.
-    serving: OnceLock<Serving>,
+    /// The person's devices and the sessions the keys run in, once they run: a host opens
+    /// before the store and the broker it serves. Let go of as the part that served them ends,
+    /// since what it serves reaches the part's app broker back.
+    serving: std::sync::RwLock<Option<Serving>>,
     open: Arc<OpenSessions>,
 }
 
@@ -161,7 +162,14 @@ impl KeySessions {
     /// Answer the keys `devices` says are the person's through `sessions` from
     /// now on. A second call is ignored.
     pub fn serve(&self, devices: Arc<PersonalDevices>, sessions: Arc<dyn Sessions>) {
-        let _ = self.runs.serving.set(Serving { devices, sessions });
+        *self.runs.serving.write_recover() = Some(Serving { devices, sessions });
+    }
+
+    /// Let go of what the keys run in, as the part that started it ends: the sessions they
+    /// answer in, which reach this part's broker back, and the runs open now.
+    pub fn end(&self) {
+        *self.runs.serving.write_recover() = None;
+        self.runs.open.lock_recover().clear();
     }
 
     /// The workspaces' apps as web pages, which show apps' views through what
@@ -175,12 +183,19 @@ impl KeySessions {
 impl Runs {
     /// The workspace `workspace_id` names on this device, when it answers its actions.
     fn workspace(&self, workspace_id: WorkspaceId) -> Option<String> {
-        self.serving.get()?.sessions.workspace(workspace_id)
+        self.serving
+            .read_recover()
+            .as_ref()?
+            .sessions
+            .workspace(workspace_id)
     }
 
     /// The person's devices, once this device's actions run.
-    fn devices(&self) -> Option<&PersonalDevices> {
-        self.serving.get().map(|serving| &*serving.devices)
+    fn devices(&self) -> Option<Arc<PersonalDevices>> {
+        self.serving
+            .read_recover()
+            .as_ref()
+            .map(|serving| Arc::clone(&serving.devices))
     }
 
     /// The session `key` works in on `workspace_id`, opened now if it has none, once its scope
@@ -197,12 +212,15 @@ impl Runs {
         (caller, key): (&Caller, &DeviceCert),
         (own_only, page): (bool, bool),
     ) -> Result<Run, ActionCallError> {
-        let Serving { devices, sessions } =
-            self.serving
-                .get()
-                .ok_or_else(|| ActionCallError::Unavailable {
-                    reason: "this device's actions are not running yet".into(),
-                })?;
+        let taken = {
+            let serving = self.serving.read_recover();
+            serving
+                .as_ref()
+                .map(|serving| (Arc::clone(&serving.devices), Arc::clone(&serving.sessions)))
+        };
+        let (devices, sessions) = taken.ok_or_else(|| ActionCallError::Unavailable {
+            reason: "this device's actions are not running yet".into(),
+        })?;
         let workspace = sessions
             .workspace(workspace_id)
             .ok_or(ActionCallError::UnknownAction)?;
@@ -270,7 +288,7 @@ impl Runs {
         }
         drop(open);
         let opening = Opening {
-            sessions: Arc::clone(sessions),
+            sessions: Arc::clone(&sessions),
             workspace,
             workspace_id,
             key: key.clone(),

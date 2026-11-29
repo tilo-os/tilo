@@ -539,7 +539,9 @@ pub struct AppBrokerState {
     records: std::sync::OnceLock<Arc<dyn tilo_actions::remote::ResourceReads>>,
     /// Where a read the person is asked about waits for them, where its embedder serves it: the
     /// device's dispatch, which keeps it as its asked record ([`Self::serve_asked_reads`]).
-    asked_reads: std::sync::OnceLock<Arc<dyn tilo_actions::remote::asked::AskedReads>>,
+    /// Let go of as the part that served on this broker ends: the device's dispatch keeps a
+    /// facade of this broker to ask it, so the broker holds itself back through this.
+    asked_reads: std::sync::RwLock<Option<Arc<dyn tilo_actions::remote::asked::AskedReads>>>,
     /// The host that placed this device's window, where a host placed it: the only device whose
     /// word answers for the person at it ([`Self::placed_by`]).
     placement: std::sync::OnceLock<tilo_action_services::browser::Placement>,

@@ -1057,6 +1057,10 @@ fn serve_device(
         // What this part made for a founding is let go of here too: a founding that asks after
         // this part ends waits for the next one.
         founding.ended_serving();
+        // The keys and the shell the part served answer through its app broker: let go of them
+        // with it, so the broker is not kept by what it served.
+        session.end_key_runs();
+        session.end_shell_dispatch();
         native.forget_the_person();
         if stop.told() {
             // The part ended because it was told to stop: the device's endpoint closes while the

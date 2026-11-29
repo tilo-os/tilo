@@ -51,7 +51,20 @@ impl AppBrokerState {
     /// Keep a read the person is asked about through `asked`, the device's dispatch: what an
     /// app's join of such a record waits on from now on ([`Self::app_reads_record`]).
     pub fn serve_asked_reads(&self, asked: Arc<dyn tilo_actions::remote::asked::AskedReads>) {
-        let _ = self.asked_reads.set(asked);
+        *self
+            .asked_reads
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(asked);
+    }
+
+    /// Let go of what the part that served on this broker installed and reaches it back: the
+    /// asked reads, whose closure keeps a facade of this broker, and so of everything the broker
+    /// serves.
+    pub(crate) fn let_go_of_the_part(&self) {
+        *self
+            .asked_reads
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// Take `placement` as the host that placed this device's window: the device whose link
@@ -64,7 +77,10 @@ impl AppBrokerState {
 
     /// Where a read the person is asked about waits for them, once its embedder served it.
     pub(crate) fn asked_reads(&self) -> Option<Arc<dyn tilo_actions::remote::asked::AskedReads>> {
-        self.asked_reads.get().cloned()
+        self.asked_reads
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// The device's one record reader, once its embedder served it.

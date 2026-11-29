@@ -235,6 +235,9 @@ impl FanoutState {
         let state = self.app_broker.lock().ok().and_then(|state| state.clone());
         if let Some(state) = state {
             state.request_stop();
+            // What the part that served on this state installed and reaches it back is let go
+            // of with the part, or the state keeps itself.
+            state.let_go_of_the_part();
         }
     }
 

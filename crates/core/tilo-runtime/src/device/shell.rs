@@ -201,7 +201,9 @@ pub(crate) fn services(
 /// their own programs reach, once the daemon serves that.
 #[derive(Default)]
 pub(crate) struct Dispatching {
-    person: OnceLock<PersonDispatch>,
+    /// The one dispatch the person's own calls reach, filled as the part's broker serves it and
+    /// let go of as the part ends: it reaches the broker back, which serves these shell services.
+    person: std::sync::RwLock<Option<PersonDispatch>>,
     /// The person whose programs the API is served to, and the daemon that serves it.
     api: OnceLock<([u8; 32], std::sync::Weak<super::services::Daemon>)>,
     /// What serves an agent program's MCP connection as the person's agent for that program.
@@ -233,7 +235,13 @@ pub(crate) type AgentPrograms = Arc<
 impl Dispatching {
     /// The person's calls reach `person` from now on.
     pub(crate) fn serve(&self, person: PersonDispatch) {
-        let _ = self.person.set(person);
+        *self.person.write().unwrap_or_else(PoisonError::into_inner) = Some(person);
+    }
+
+    /// Let go of the person's dispatch, as the part that served it ends: it reaches the part's
+    /// app broker back, so the broker outlives the part while the dispatch is kept.
+    pub(crate) fn forget_person(&self) {
+        *self.person.write().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// The connections the shell of `person` takes for their programs are served by `daemon`
@@ -423,7 +431,13 @@ impl ShellActions for Actions {
                 }),
             ));
         }
-        let Some(person) = self.dispatching.person.get().cloned() else {
+        let person = self
+            .dispatching
+            .person
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(person) = person else {
             return Box::pin(std::future::ready(Err(
                 "this device's dispatch is not up yet".to_owned(),
             )));

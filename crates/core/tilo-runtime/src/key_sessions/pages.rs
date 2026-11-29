@@ -566,7 +566,7 @@ impl Inner {
             .runs
             .get()
             .and_then(|runs| runs.devices())
-            .map(crate::personal_devices::PersonalDevices::revocations)
+            .map(|devices| devices.revocations())
             .ok_or_else(|| unavailable("this device's actions are not running yet"))?;
         let cert = tilo_server_protocol::invocation::verify_page_call(
             call,

@@ -124,6 +124,9 @@ pub struct Daemon {
     /// The device's live session: the one place this device is in each workspace's call and
     /// presence, which an app's call lane joins through ([`Self::app_call_setup`]).
     live: std::sync::OnceLock<Arc<super::live_relay::Live>>,
+    /// The sessions the person's keys run in: what the part's app broker serves its pages
+    /// through, let go of as the part ends ([`Self::end_key_runs`]).
+    key_runs: std::sync::OnceLock<Arc<crate::key_sessions::KeySessions>>,
     /// How a workspace VM's daemon asks the host that placed it, where this daemon is one
     /// ([`super::vm_environment`]): its Browser's page logins come from the host's vault.
     #[cfg(target_os = "linux")]
@@ -3879,6 +3882,7 @@ impl Daemon {
             serves,
             workspaces,
             live: std::sync::OnceLock::new(),
+            key_runs: std::sync::OnceLock::new(),
             #[cfg(target_os = "linux")]
             host_asks: std::sync::OnceLock::new(),
             old_secrets: std::sync::atomic::AtomicBool::new(false),
@@ -3914,6 +3918,9 @@ impl Daemon {
             _served: identity.served,
         };
         let _ = daemon.live.set(Arc::clone(&live));
+        if let Some(key_sessions) = &key_sessions {
+            let _ = daemon.key_runs.set(Arc::clone(key_sessions));
+        }
         // A person founded while this daemon serves has this device listed in their devices
         // record and their root-only asks served here from then on, without the person's services
         // starting again: the first person a fresh computer founds and every account after it.
@@ -5380,6 +5387,21 @@ impl PersonDispatch {
 }
 
 impl Daemon {
+    /// Let go of the dispatch the person's shell is served, as the part that served it ends: it
+    /// reaches this part's app broker back, so the broker outlives the part while it is kept.
+    pub(crate) fn end_shell_dispatch(&self) {
+        self.shell_dispatch.forget_person();
+    }
+
+    /// Let go of the sessions the person's keys run in, as the part that served them ends: what
+    /// they answer in reaches this part's app broker back, so the broker outlives the part
+    /// while they are kept.
+    pub(crate) fn end_key_runs(&self) {
+        if let Some(runs) = self.key_runs.get() {
+            runs.end();
+        }
+    }
+
     /// The sessions of an account signed in on this computer as another person than the
     /// device's, each a run of `key` (certified by `cert`) in the device's workspace: its calls
     /// act as that key, and the workspace grants it what it grants its person, never what the

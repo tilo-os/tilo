@@ -791,7 +791,7 @@ impl AppBrokerState {
                 cancellation_requests: Mutex::new(std::collections::HashSet::new()),
                 invocations: std::sync::OnceLock::new(),
                 records: std::sync::OnceLock::new(),
-                asked_reads: std::sync::OnceLock::new(),
+                asked_reads: std::sync::RwLock::new(None),
                 placement: std::sync::OnceLock::new(),
                 app_asks: std::sync::OnceLock::new(),
                 invocation_id: AtomicU64::new(next_invocation),
