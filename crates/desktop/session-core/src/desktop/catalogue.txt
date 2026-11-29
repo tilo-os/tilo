@@ -64,10 +64,12 @@ desktop:chrome desktop (Desktop)
 desktop:shell desktop (Windows)
   choose-search-row Choose a search result
   close-tab Close a window
+  filter-search Narrow the search
   focus Focus a window
   focus-display Focus a display
   force-quit-app Force quit the app
   launchpad Choose a card
+  move-search-selection Move the search's selection
   move-to-display Move to another display
   search Search the desktop
   step-focus Step through the windows
