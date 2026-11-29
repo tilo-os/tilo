@@ -8149,8 +8149,9 @@ app = ["access-view", "api-tester", "backups", "capabilities", "capabilities-unu
 [[check]]
 name = "app-walk/apps/{walk}"
 run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/apps/{walk} apps --only-walk {walk} ${T_INPUT_WALK:+--only-walk \"$T_INPUT_WALK\"}"
-needs = ["font-seed", "nested-session", "tilolang-cli-binary"]
-env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_TILOLANG = "/target/debug/tilolang" }
+# The walk's apps are built with the session build's own `tilolang`, as the family's above.
+needs = ["font-seed", "nested-session"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1" }
 requires = ["arch=x86_64"]
 isolation = "vm"
 outputs = ["/target/app-walk/apps/{walk}/**"]
