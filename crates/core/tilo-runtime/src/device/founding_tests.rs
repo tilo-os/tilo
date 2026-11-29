@@ -1950,3 +1950,75 @@ fn answered_json(answer: &Value) -> Value {
         })
         .unwrap_or(Value::Null)
 }
+
+const STOPPED_PART_TEST: &str = "device::founding_tests::stopping_a_part_frees_what_it_served";
+
+/// Stopping the part frees everything it was: its workspaces are closed with the service, the
+/// port it was reached at binds again, and no task it started still runs.
+#[test]
+fn stopping_a_part_frees_what_it_served() {
+    let Some(profile) = isolated_root(STOPPED_PART_TEST) else {
+        return;
+    };
+    let port = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut environment = isolated_environment();
+    environment.set(crate::device::services::PORT_ENV, port.to_string());
+    let keys = tilo_api::calls::device_keys();
+    reset_identity(&keys);
+    let running = crate::daemon::Running::start(&profile).unwrap();
+    let socket = running.native_socket().to_owned();
+    let made = ask(
+        &socket,
+        &do_request("devices#found", &json!({"name": "Ada"})),
+    );
+    assert_ne!(
+        made["result"]["isError"], true,
+        "no person was made: {made}"
+    );
+    running
+        .wait_for_person(Duration::from_secs(120))
+        .expect("the person's services run");
+    let services = running.services(Duration::from_secs(120)).unwrap();
+    let workspaces = Arc::downgrade(services.serving());
+    let endpoint = services.serving().endpoint();
+    assert!(
+        endpoint.bound_sockets().iter().any(|at| at.port() == port),
+        "the part that serves bound {:?}, not the port {port} this computer names",
+        endpoint.bound_sockets()
+    );
+    drop(services);
+    running.stop().unwrap();
+    // What a part lets go of is let go of by tasks: give the last of them a moment.
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while workspaces.strong_count() != 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let alive = workspaces.strong_count();
+    assert_eq!(
+        alive, 0,
+        "the stopped part's workspaces are still alive: {alive} references"
+    );
+    assert_eq!(
+        tilo_rt::last_part_tasks(),
+        0,
+        "the stopped part's runtime still runs tasks it spawned"
+    );
+    drop(endpoint);
+    let bound = tilo_rt::app().block_on(async {
+        iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .secret_key(iroh::SecretKey::from_bytes(&[0x42; 32]))
+            .bind_addr((std::net::Ipv4Addr::UNSPECIFIED, port))
+            .unwrap()
+            .bind()
+            .await
+    });
+    assert!(
+        bound.is_ok(),
+        "the port the stopped part was reached at is still taken: {bound:?}"
+    );
+    drop(environment);
+}
