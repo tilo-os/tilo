@@ -32,7 +32,7 @@ use tilo_session_core::desktop::outcome::{Closed, Outcome};
 mod items;
 mod launch;
 mod reach;
-pub(crate) use reach::ReachFirst;
+pub(crate) use reach::{ReachFirst, Reached};
 #[cfg(target_os = "linux")]
 mod outdated;
 #[cfg(target_os = "linux")]

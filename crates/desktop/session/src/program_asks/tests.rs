@@ -76,6 +76,11 @@ struct Device {
     keeps: Mutex<Option<Pending<()>>>,
     /// Whether the session's provider was asked about a call the device then waits to keep.
     waits_to_keep: AtomicBool,
+    /// Whether the device's dispatch is up: a device's dispatch comes up after the shell's link,
+    /// and a call before that is answered as the device answers one that early.
+    up: AtomicBool,
+    /// How many calls the device answered while it was not up.
+    not_up: AtomicUsize,
     /// How many calls the device took up to the end: kept, or refused.
     taken_up: AtomicUsize,
 }
@@ -101,6 +106,8 @@ impl Device {
             changes: Mutex::default(),
             keeps: Mutex::default(),
             waits_to_keep: AtomicBool::default(),
+            up: AtomicBool::new(true),
+            not_up: AtomicUsize::default(),
             taken_up: AtomicUsize::default(),
         });
         let dispatch: Weak<dyn AskedDispatch> = Arc::downgrade(&device) as Weak<dyn AskedDispatch>;
@@ -187,6 +194,14 @@ impl ActionProvider for Device {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        // A device's dispatch comes up after its shell's link: what it answers a call asked
+        // before then, in its own words.
+        if !self.up.load(Ordering::SeqCst) {
+            self.not_up.fetch_add(1, Ordering::SeqCst);
+            return Pending::ready(Err(ActionCallError::Unavailable {
+                reason: "this device's dispatch is not up yet".to_owned(),
+            }));
+        }
         // As the device's shell does, a call that names no workspace is refused: an asked record
         // is kept by one.
         let Some(workspace) = caller.workspace().map(str::to_owned) else {
@@ -748,6 +763,58 @@ async fn an_apps_network_question_denied_is_no() {
         .await
         .expect("the launch is told");
     assert!(answered.is_none(), "a denied app reaches nothing");
+}
+
+/// Whether `future` has resolved yet, without waiting on it.
+fn settled(future: &mut (impl std::future::Future + Unpin)) -> bool {
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    std::future::Future::poll(std::pin::Pin::new(future), &mut context).is_ready()
+}
+
+/// A question raised before the device's dispatch is up waits there: a dispatch that cannot be
+/// asked yet is no answer the person gave, so the question is put again and again rather than its
+/// program told no, and the person's answer reaches it once the dispatch takes the call.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_raised_before_the_dispatch_is_up_waits_for_the_person() {
+    let (sender, receiver) = tilo_service::asks::channel();
+    let asks = ProgramAsks::over(&receiver, tokio::runtime::Handle::current(), || {});
+    asks.in_front(Some(WORKSPACE.to_owned()));
+    let device = Device::start(&asks);
+    device.up.store(false, Ordering::SeqCst);
+    let question = network_question("tube", "so.tilo.tube");
+    let handle = question.handle.clone();
+    let mut answer = sender.in_workspace("tube").ask(question);
+    // The session puts it more times than any waiting may end it: a device's dispatch comes up
+    // after its shell's link, and no count of tries is the person's answer.
+    tokio::time::timeout(WAIT, async {
+        while device.not_up.load(Ordering::SeqCst) <= 25 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the question is put again");
+    assert!(
+        receiver.question(&handle).is_some(),
+        "the person is still asked: no answer they did not give ended the question"
+    );
+    assert!(
+        !settled(&mut answer),
+        "the program waits for the person, and is told nothing yet"
+    );
+
+    // The dispatch is up: the call is kept as the person's asked record, and their yes reaches
+    // the program that waits.
+    device.up.store(true, Ordering::SeqCst);
+    let asked = device.asked().await;
+    device.resolve(&asked, approve(&[])).await.unwrap();
+    let answered = tokio::time::timeout(WAIT, answer)
+        .await
+        .expect("the program is answered")
+        .expect("the person allowed it");
+    assert!(
+        answered.values.is_empty(),
+        "the question takes nothing typed"
+    );
 }
 
 /// polkit asks for no workspace: its question is asked in the workspace in front, and one asked

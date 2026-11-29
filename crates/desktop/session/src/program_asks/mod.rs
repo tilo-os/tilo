@@ -11,8 +11,10 @@
 //! waits. What the person typed travels on that call alone, on this device, and reaches the
 //! program and nothing else: never the record, its history or a log.
 //!
-//! A declined question ends the call, and the program is told no. A program that stops asking
-//! (polkit cancelled, the app closed its request, the process went away) takes its question
+//! A declined question ends the call, and the program is told no. A dispatch that is still coming
+//! up, or that does not offer the asked record yet, is no answer: the question waits there and is
+//! put again, so a program is never told an answer the person did not give. A program that stops
+//! asking (polkit cancelled, the app closed its request, the process went away) takes its question
 //! back, and the session cancels its own waiting call, which ends the record.
 //!
 //! What asks nothing (a code to type on another device) is a notice instead, which stops the
@@ -57,13 +59,18 @@ pub(crate) const PROVIDER: &str = "session.asks";
 /// The action that answers a question, on the question's handle.
 pub(crate) const ANSWER: &str = "answer";
 
-/// How many times a question whose asked record the dispatch does not offer yet is put again.
-/// A device whose provider list is still settling answers no such action for a moment; that is
-/// not the person declining, so the question is put once more before its program is told no.
-const RAISE_TRIES: u8 = 20;
-
-/// How long between those tries.
+/// How long a question waits before it is put again, when the device's dispatch could not be asked
+/// yet (it is still coming up) or does not offer the asked record yet (its provider list is still
+/// settling). Neither is the person declining, so the question waits and is put again.
+#[cfg(not(test))]
 const RAISE_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
+/// The same wait in the unit tests, which count tries rather than wait for them.
+#[cfg(test)]
+const RAISE_AGAIN: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// How many tries double the wait between them: a dispatch that stays unreachable for a while is
+/// not asked four times a second, and the question is still put as soon as it can be.
+const RAISE_BACKOFF_TRIES: u8 = 4;
 
 /// What the dispatch is reached through, as the session calls it: the device's one dispatch, and
 /// who the session calls it as.
@@ -103,8 +110,8 @@ struct Inner {
     raised: Mutex<BTreeMap<String, Raised>>,
     /// What asks nothing, by its question's handle: told in a notice.
     shown: Mutex<BTreeMap<String, (Question, Shown)>>,
-    /// The questions whose asked record the dispatch answered no action for yet, by handle, and
-    /// how many times they were put.
+    /// The questions the dispatch did not take yet, by handle, and how many times they were put:
+    /// what sets the wait before the next try.
     tries: Mutex<BTreeMap<String, u8>>,
     /// The allowances the person gave beyond this session, not yet told.
     granted: Mutex<Vec<Grant>>,
@@ -334,24 +341,25 @@ impl ProgramAsks {
             }
             let admitted = dispatch.actions.invoke(&dispatch.caller, request).await;
             match &admitted {
-                Some(Ok(_)) => {
+                // The dispatch took the call: it answered already, or kept it as the person's
+                // asked record, whose answer is the record's own.
+                Some(Ok(_) | Err(ActionCallError::ConfirmationRequired(_))) => {
                     asks.inner.tries.lock_recover().remove(&handle);
                 }
-                Some(Err(ActionCallError::UnknownAction)) => {
+                // The dispatch could not be asked: its own dispatch is still coming up, or its
+                // provider list does not offer the asked record yet. That is no answer the person
+                // gave, so the question is put again; a program told no here would be told an
+                // answer nobody gave.
+                Some(Err(error)) => {
+                    tracing::info!(%error, "a program's question is put again");
                     asks.raise_again(&handle, invocation);
                     return;
                 }
-                // The dispatch kept the call as the person's asked record: the question is up,
-                // and its answer is the record's own.
-                Some(Err(ActionCallError::ConfirmationRequired(_))) => {}
-                Some(Err(error)) => {
-                    tracing::warn!(%error, "a program's question could not be put to the person");
-                    asks.ended(&handle, invocation);
-                    return;
-                }
                 None => {
-                    tracing::warn!("the dispatch did not answer a program's question");
-                    asks.ended(&handle, invocation);
+                    tracing::info!(
+                        "the dispatch did not answer a program's question, which is put again"
+                    );
+                    asks.raise_again(&handle, invocation);
                     return;
                 }
             }
@@ -384,31 +392,23 @@ impl ProgramAsks {
         });
     }
 
-    /// Put the question `handle` raised in `invocation` once more after a moment: the dispatch
-    /// did not offer the asked record yet, which is no answer the person gave. Once it has been
-    /// put as many times as it may, its program is told no.
+    /// Put the question `handle` raised in `invocation` once more after a wait: the dispatch could
+    /// not be asked, which is no answer the person gave. It is put again until the dispatch takes
+    /// it or its program stops asking; a program is never told no for want of an answer nobody
+    /// gave.
     fn raise_again(&self, handle: &str, invocation: InvocationId) {
-        let tries = {
+        let wait = {
             let mut tries = self.inner.tries.lock_recover();
             let count = tries.entry(handle.to_owned()).or_insert(0);
             *count = count.saturating_add(1);
-            let count = *count;
+            let count = (*count).min(RAISE_BACKOFF_TRIES);
             drop(tries);
-            count
+            RAISE_AGAIN.saturating_mul(2_u32.pow(u32::from(count)))
         };
-        if tries > RAISE_TRIES {
-            self.inner.tries.lock_recover().remove(handle);
-            tracing::warn!(
-                kind = handle,
-                "a program's question could not be put to the person"
-            );
-            self.ended(handle, invocation);
-            return;
-        }
         let asks = self.clone();
         let handle = handle.to_owned();
         self.runtime.spawn(async move {
-            tokio::time::sleep(RAISE_AGAIN).await;
+            tokio::time::sleep(wait).await;
             let stands = asks
                 .inner
                 .raised
@@ -478,6 +478,7 @@ impl ProgramAsks {
         {
             raised.remove(handle);
             drop(raised);
+            self.inner.tries.lock_recover().remove(handle);
             self.questions.decline(handle);
         }
     }
@@ -487,6 +488,7 @@ impl ProgramAsks {
         if self.inner.shown.lock_recover().remove(handle).is_some() {
             self.wake();
         }
+        self.inner.tries.lock_recover().remove(handle);
         let Some(was) = self.inner.raised.lock_recover().remove(handle) else {
             return;
         };
@@ -531,6 +533,7 @@ impl ProgramAsks {
             Ok(answer) => {
                 let grant = grant.filter(|_| answer.choice.is_some_and(Grant::kept_by));
                 self.inner.raised.lock_recover().remove(handle);
+                self.inner.tries.lock_recover().remove(handle);
                 if !self.questions.answer(handle, answer) {
                     return Err(gone());
                 }

@@ -1305,6 +1305,8 @@ portal-network-any = Es darf jede Seite erreichen. Alle in diesem Arbeitsbereich
 portal-network-site = Seite
 portal-network-calls = Anrufe dürfen Audio und Video an jede Internetadresse senden.
 portal-network-site-domain = jede Adresse unter { $domain }
+app-network-declined-title = { $app } wurde nicht geöffnet
+app-network-declined = Du hast es hier nicht ins Internet gelassen.
 
 ## Die weiteren Fragen des Portals
 portal-account-title = Deine Identität mit { $app } teilen?

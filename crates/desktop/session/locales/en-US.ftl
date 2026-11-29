@@ -1295,6 +1295,8 @@ portal-network-any = It may reach any site. Everyone in this workspace sees this
 portal-network-site = Site
 portal-network-calls = Calls may send audio and video to any internet address.
 portal-network-site-domain = every address under { $domain }
+app-network-declined-title = { $app } did not open
+app-network-declined = You didn't let it use the internet here.
 
 ## The portal's other questions
 portal-account-title = Share your identity with { $app }?

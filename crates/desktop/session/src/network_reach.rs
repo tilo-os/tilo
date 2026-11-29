@@ -5,7 +5,8 @@
 //! ([`launcher::egress_proxy::EgressDecision::resolve`]). So the first start of an installed app
 //! whose network nobody in the workspace answered is held while the person is asked
 //! ([`crate::apps::Apps::lend_questions`]). Allowing writes a network grant for each host it declares,
-//! kept by the workspace, which every member sees and can revoke; the app starts either way.
+//! kept by the workspace, which every member sees and can revoke, and the app starts. Declining
+//! starts nothing: the launch is refused, and says why where the person looks.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -18,7 +19,7 @@ use tilo_permissions::caps::CapOverride;
 use tilo_permissions::caps::Scope;
 use tilo_service::{AskSender, Asked, Question};
 
-use crate::apps::ReachFirst;
+use crate::apps::{ReachFirst, Reached};
 
 /// The question's kind, which the person is asked as an asked record ([`crate::program_asks`]).
 pub(crate) const KIND: &str = "app.network";
@@ -78,13 +79,20 @@ fn grants(first: &ReachFirst, person: &str) -> Vec<CapOverride> {
 
 impl crate::Shared {
     /// Start every app whose question the person answered since the last pass: with the
-    /// workspace's grants for what it declares once they stand, when the person allowed it.
+    /// workspace's grants for what it declares once they stand, when the person allowed it. What
+    /// they declined starts nothing, and says why where they look.
     pub(crate) fn follow_reach(&self) {
         let Some(apps) = &self.launch else {
             return;
         };
-        for (answer, first) in apps.answered_reach() {
-            let Some(workspace) = answer.and_then(|_| WorkspaceId::parse(&first.workspace)) else {
+        for (reached, first) in apps.answered_reach() {
+            if matches!(reached, Reached::Declined) {
+                if !apps.refuse_reached(&first) {
+                    self.tell_refused(&first);
+                }
+                continue;
+            }
+            let Some(workspace) = WorkspaceId::parse(&first.workspace) else {
                 apps.start_reached(&first);
                 continue;
             };
@@ -139,4 +147,23 @@ impl crate::Shared {
             }
         }
     }
+
+    /// Tell the person a launch did not open because they declined what its app may reach: what a
+    /// launch that held no window of its own has to say it in.
+    fn tell_refused(&self, first: &ReachFirst) {
+        let app = crate::app_names::claimant(&first.app);
+        let notice = crate::platform::notice::Notice::new(
+            app.clone(),
+            1,
+            crate::i18n::t_args("app-network-declined-title", &[("app", app.into())]),
+            crate::i18n::t("app-network-declined"),
+        );
+        self.notifications.borrow().tell(&notice);
+    }
+}
+
+/// What a launch that did not open says where the person declined its app's network: what it shows
+/// under the app's name.
+pub(crate) fn declined() -> String {
+    crate::i18n::t("app-network-declined")
 }

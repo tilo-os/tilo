@@ -7,7 +7,8 @@
 //! and the yes is drawn where a person presses it. The test walks the whole path in a light look
 //! and a dark one: the question is asked on the program's own channel, the session raises it
 //! through the device's dispatch, the record is drawn by the shell's own views, and pressing the
-//! yes answers the call the program waits on.
+//! yes answers the call the program waits on. An app the person declined the internet for starts
+//! nothing: the launch is refused, and says why where they look.
 //!
 //! `ASK_BANNER_DISPLAY` (as `WIDTHxHEIGHT`, default 1280x800) lays the whole test out on another
 //! display, so the same run proves the banner at a phone's width; `TL_SHELL_SHOTS` keeps the
@@ -621,30 +622,63 @@ fn install_reaching(store: &Path) {
 /// yes starts what waited.
 #[test]
 fn a_window_opened_while_its_apps_network_question_waits_starts_on_the_answer() {
-    use std::rc::Rc;
-    use tilo_session::apps::Apps;
-
     let _settled = tilo_ui_base::motion::testing::settled();
     let (width, height) = display();
     let runs = tempfile::tempdir().expect("a directory for the app's starts");
     // What the launcher was asked to start, one line each: the session starts other apps through
     // it too, so the app's own start is the line naming it.
     let started = runs.path().join("starts");
+    let (mut session, apps, _questions) = reaching_session(&started);
+    crate::common::wait_for(&mut session, "the shell", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        crate::common::on_screen_at(session, "Open an app", width, height).map(|_| ())
+    });
+    let at = apps.workspace_named(&workspace_in_front(&session));
+    let launch = reaching();
+    apps.start(&launch, &at).expect("its program is asked for");
+    apps.start_beside(&launch, &at, None, None)
+        .expect("its window is asked for");
+
+    until_control(&mut session, YES);
+    assert!(
+        !reaching_started(&started),
+        "nothing of the app starts before the person answers"
+    );
+    crate::common::press_at(&mut session, YES, width, height);
+    crate::common::wait_for(&mut session, "the app to start on the answer", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        reaching_started(&started).then_some(())
+    });
+}
+
+/// A session whose launches go through a stand-in launcher that records each ask in `starts`, with
+/// [`REACHING`] installed: the app's own starts are the lines naming it. The questions its programs
+/// ask are the test's to answer, on the shell as a person does.
+#[track_caller]
+fn reaching_session(
+    starts: &Path,
+) -> (Session, std::rc::Rc<tilo_session::apps::Apps>, AskReceiver) {
+    use std::rc::Rc;
+    use tilo_session::apps::Apps;
+
+    let (width, height) = display();
     let launcher = tilo_test_env::stand_in(
-        runs.path().join("tilo-launcher"),
+        starts.with_file_name("tilo-launcher"),
         &format!(
-            "printf '%s\\n' \"$*\" >> '{started}'\nhold\n",
-            started = started.display(),
+            "printf '%s\\n' \"$*\" >> '{starts}'\nhold\n",
+            starts = starts.display(),
         ),
     )
-    .unwrap();
+    .expect("the launcher program");
     let apps = Rc::new(Apps::with_launcher(
         tilo_app_launch::SessionEnvironment::from_process(),
         None,
         Some(launcher.path().to_owned()),
     ));
     let (asks, questions) = tilo_service::asks::channel();
-    let mut session = crate::common::on_its_daemon_with(
+    let session = crate::common::on_its_daemon_with(
         &[OutputConfig::new("HEADLESS-1", width, height)],
         |device| {
             install_reaching(&device.store());
@@ -657,41 +691,100 @@ fn a_window_opened_while_its_apps_network_question_waits_starts_on_the_answer() 
             }
         },
     );
-    crate::common::wait_for(&mut session, "the shell", |session| {
-        session.settle_services();
-        session.step(REFRESH).expect("step");
-        crate::common::on_screen_at(session, "Open an app", width, height).map(|_| ())
-    });
-    let workspace = session
+    (session, apps, questions)
+}
+
+/// The launch of [`REACHING`] a person or a program asks for.
+fn reaching() -> tilo_app_launch::Launch {
+    tilo_app_launch::Launch::Package {
+        app: REACHING.to_owned(),
+        open: None,
+    }
+}
+
+/// Whether any of [`REACHING`] started: a line of the launcher's asks naming it.
+fn reaching_started(starts: &Path) -> bool {
+    std::fs::read_to_string(starts)
+        .unwrap_or_default()
+        .contains(REACHING)
+}
+
+/// The workspace the shell shows, where the app's question is asked.
+#[track_caller]
+fn workspace_in_front(session: &Session) -> String {
+    session
         .handle()
         .read(|tree| {
             tree.active_workspace()
                 .map(|workspace| workspace.id().to_string())
         })
-        .expect("a workspace is in front");
-    let at = apps.workspace_named(&workspace);
-    let launch = tilo_app_launch::Launch::Package {
-        app: REACHING.to_owned(),
-        open: None,
-    };
-    apps.start(&launch, &at).expect("its program is asked for");
-    apps.start_beside(&launch, &at, None, None)
-        .expect("its window is asked for");
+        .expect("a workspace is in front")
+}
 
+/// A session that came up without its shell having drawn a frame still asks the person before an
+/// app it installed reaches the internet: the launch is held, the question stands on screen, and
+/// the app starts on the person's yes alone. A device whose dispatch is still coming up is a wait
+/// the question is put again through, never the person's no.
+#[test]
+fn an_app_launched_before_the_shell_is_up_starts_on_the_persons_answer_alone() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (width, height) = display();
+    let runs = tempfile::tempdir().expect("a directory for the app's starts");
+    let started = runs.path().join("starts");
+    let (mut session, apps, _questions) = reaching_session(&started);
+    // No frame has run yet: the shell has drawn nothing, as when a program of the login asks for
+    // its app at once.
+    let at = apps.workspace_named(&workspace_in_front(&session));
+    apps.start(&reaching(), &at)
+        .expect("its program is asked for");
     until_control(&mut session, YES);
     assert!(
-        !std::fs::read_to_string(&started)
-            .unwrap_or_default()
-            .contains(REACHING),
+        !reaching_started(&started),
         "nothing of the app starts before the person answers"
     );
     crate::common::press_at(&mut session, YES, width, height);
     crate::common::wait_for(&mut session, "the app to start on the answer", |session| {
         session.settle_services();
         session.step(REFRESH).expect("step");
-        (std::fs::read_to_string(&started)
-            .unwrap_or_default()
-            .contains(REACHING))
-        .then_some(())
+        reaching_started(&started).then_some(())
     });
+}
+
+/// The person declines what an app they installed may reach: its launch starts nothing, and the
+/// person reads why. No window came to say it, so it is a notice naming the app, and the app never
+/// ran.
+#[test]
+fn a_declined_network_question_refuses_the_launch_in_words() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (width, height) = display();
+    let runs = tempfile::tempdir().expect("a directory for the app's starts");
+    let started = runs.path().join("starts");
+    let (mut session, apps, _questions) = reaching_session(&started);
+    crate::common::wait_for(&mut session, "the shell", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        crate::common::on_screen_at(session, "Open an app", width, height).map(|_| ())
+    });
+    let at = apps.workspace_named(&workspace_in_front(&session));
+    apps.start(&reaching(), &at)
+        .expect("its program is asked for");
+    until_control(&mut session, YES);
+    crate::common::press_at(&mut session, NO, width, height);
+    crate::common::wait_for(&mut session, "the refused launch in words", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        let centre: tilo_session::hosted::NotificationCentre =
+            serde_json::from_value(session.read("session:notifications")?).ok()?;
+        centre
+            .notices
+            .iter()
+            .any(|notice| {
+                notice.title == "Reaching did not open" && notice.body.contains("use the internet")
+            })
+            .then_some(())
+    });
+    assert!(
+        !reaching_started(&started),
+        "a launch the person declined starts nothing"
+    );
 }

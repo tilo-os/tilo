@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::future::Future as _;
 
 use tilo_app_launch::{Launch, Workspace};
-use tilo_service::{Answer, AskSender, Asked};
+use tilo_service::{AskSender, Asked};
 
 use super::Apps;
 
@@ -20,6 +20,14 @@ pub(super) struct Reach {
     /// The apps, by workspace and app, whose network this session has looked at: each is asked
     /// about at most once a session, so an app the person declined starts without it.
     seen: RefCell<BTreeSet<(String, String)>>,
+}
+
+/// What became of the question a launch waited on.
+pub(crate) enum Reached {
+    /// The person allowed it, or someone in the workspace answered meanwhile: what waited starts.
+    Allowed,
+    /// The person declined it: what waited does not start, and says why where they look.
+    Declined,
 }
 
 /// A launch held until the person answered what the app it starts may reach.
@@ -115,30 +123,49 @@ impl Apps {
         true
     }
 
-    /// The held launches the person answered since the last look, with their answers: `None`
-    /// for one they declined, or one someone else in the workspace answered meanwhile. The
-    /// question about that one is withdrawn, as the answer is the workspace's: the member who
-    /// allowed it on their own device answered it for everyone, and the launch starts with
-    /// what the workspace grants now.
-    pub(crate) fn answered_reach(&self) -> Vec<(Option<Answer>, ReachFirst)> {
+    /// The held launches whose question went since the last look, with what became of it. A
+    /// question someone else in the workspace answered meanwhile is withdrawn as the workspace's
+    /// answer: the member who answered it on their own device answered it for everyone, and the
+    /// launch starts with what the workspace grants now.
+    pub(crate) fn answered_reach(&self) -> Vec<(Reached, ReachFirst)> {
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());
         let mut answered = Vec::new();
         let asked = std::mem::take(&mut *self.reach.waiting.borrow_mut());
         for (mut asked, first) in asked {
+            let answered_elsewhere = || {
+                self.workspace_named(&first.workspace)
+                    .answers_reach(&first.app)
+            };
             match std::pin::Pin::new(&mut asked).poll(&mut context) {
-                std::task::Poll::Ready(answer) => answered.push((answer, first)),
-                std::task::Poll::Pending
-                    if self
-                        .workspace_named(&first.workspace)
-                        .answers_reach(&first.app) =>
-                {
+                std::task::Poll::Ready(Some(_)) => answered.push((Reached::Allowed, first)),
+                std::task::Poll::Ready(None) if answered_elsewhere() => {
+                    answered.push((Reached::Allowed, first));
+                }
+                std::task::Poll::Ready(None) => answered.push((Reached::Declined, first)),
+                std::task::Poll::Pending if answered_elsewhere() => {
                     drop(asked);
-                    answered.push((None, first));
+                    answered.push((Reached::Allowed, first));
                 }
                 std::task::Poll::Pending => self.reach.waiting.borrow_mut().push((asked, first)),
             }
         }
         answered
+    }
+
+    /// The person declined what `first`'s app may reach here: its launches start nothing, and each
+    /// one that held a window the person opened says why in that window's place. Whether any of
+    /// them had a window to say it in.
+    pub(crate) fn refuse_reached(&self, first: &ReachFirst) -> bool {
+        let why = crate::network_reach::declined();
+        let mut said = false;
+        for held in &first.launches {
+            if held.instance.is_none() {
+                continue;
+            }
+            self.could_not_open(held.instance, held.launch.app(), None, &why);
+            said = true;
+        }
+        said
     }
 
     /// Start the launches held for `first` , now that the person answered: with what the
