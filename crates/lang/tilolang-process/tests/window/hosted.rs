@@ -394,18 +394,31 @@ impl Window {
     /// Press the control named `name` with Shift held: the person's yes to what undo takes
     /// back, said on the press itself.
     fn press_named_shifted(&mut self, name: &str) {
-        use ui::winit::keyboard::ModifiersState;
-        match self {
-            Self::Harness(window) => window.set_modifiers(&["shift".to_owned()]),
-            Self::Live(app) => app.set_surface_modifiers(ModifiersState::SHIFT.into()),
-        }
-        ui::widget::note_shift(true);
+        self.hold_shift(true);
         self.press_named(name);
-        ui::widget::note_shift(false);
+        self.hold_shift(false);
+    }
+
+    /// Hold Shift (`true`), or let it go, for the presses after: what the window says it held.
+    fn hold_shift(&mut self, held: bool) {
+        use ui::winit::keyboard::ModifiersState;
+        let names = if held {
+            vec!["shift".to_owned()]
+        } else {
+            Vec::new()
+        };
         match self {
-            Self::Harness(window) => window.set_modifiers(&[]),
-            Self::Live(app) => app.set_surface_modifiers(ModifiersState::empty().into()),
+            Self::Harness(window) => window.set_modifiers(&names),
+            Self::Live(app) => app.set_surface_modifiers(
+                if held {
+                    ModifiersState::SHIFT
+                } else {
+                    ModifiersState::empty()
+                }
+                .into(),
+            ),
         }
+        ui::widget::note_shift(held);
     }
 
     /// The named key `key` pressed and released.

@@ -644,6 +644,34 @@ impl Core {
         self.authority.decide(&ctx.invoker, &ctx.chain, info)
     }
 
+    /// `aref` as the person's press `admission` makes it: Shift held on the host's answer to an
+    /// asked invocation ([`tilolang::host::RESOLVE_ACTION`]) allows that one call, never a
+    /// standing grant, so a shifted press that names "always" answers once. Every other call is
+    /// `aref` itself, and a decline stays a decline.
+    fn answer_once_if_shifted(&self, mut aref: ActionRef, admission: Admission) -> ActionRef {
+        if !matches!(admission, Admission::Pressed { shift: true })
+            || aref.action != tilolang::host::RESOLVE_ACTION
+        {
+            return aref;
+        }
+        let host = self
+            .registry
+            .borrow()
+            .action_package(&aref.action)
+            .is_some_and(|pkg| pkg.meta.app == tilolang::HOST_APP);
+        if !host {
+            return aref;
+        }
+        // The answer's `resolution`, after the record it is on: the one argument a shift changes.
+        if let Some(Value::Text(resolution)) = aref.args.get_mut(1)
+            && matches!(resolution.as_str(), "always" | "approve_and_grant")
+        {
+            resolution.clear();
+            resolution.push_str("approve");
+        }
+        aref
+    }
+
     // ----- actions -----------------------------------------------------------------------
 
     /// See [`crate::Runtime::complete_args`].
@@ -1517,7 +1545,7 @@ impl Core {
             return self.invoke_many(identity, (invoker, app), aref, from, gesture, admission);
         }
         // What the invoker left out is computed now, on what they see, and recorded.
-        let aref = &self.completed(aref)?;
+        let aref = &self.answer_once_if_shifted(self.completed(aref)?, admission);
         // An action of an app this runtime does not run is a child invocation at that app's
         // own action API: the host sends it on with this view's author, and the API decides it
         // there (action-system.md, "One invocation path").

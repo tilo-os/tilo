@@ -555,6 +555,59 @@ fn an_agents_written_view_is_drawn_inside_its_message() {
     }
 }
 
+/// The agent's turn with a step that waits on the person: the conversation it answers, the
+/// person's message it replies to, the turn's id and the step's.
+fn a_waiting_step(
+    session: &mut Session,
+    workspace: &str,
+) -> (ResourceRef, ResourceRef, &'static str, String) {
+    open_the_agents_conversation(session);
+    send_with_the_control(session, "Send the plan to the team");
+    let direct = conversation(session, AGENT_NAME);
+    let asked = messages(session, &direct)
+        .into_iter()
+        .next()
+        .expect("the person's message");
+    let turn = "agents.agent:helper#answer:2";
+    let step = format!("{turn}/step-1");
+    agent_says(
+        session,
+        &direct,
+        "I am ready to send it.",
+        Some(&asked),
+        turn,
+    );
+    dispatch_a_turn(
+        session,
+        &turn_in(workspace, turn, "waiting", vec![step.clone()]),
+        &[step_in(workspace, &step, "waiting", "Send the plan")],
+    );
+    (direct, asked, turn, step)
+}
+
+/// The person presses the answer `name` of the question the window draws, with Shift held when
+/// `shift`: the press lands where the frame's accessibility tree puts the button, not on the
+/// words it shows.
+fn press_answer(session: &mut Session, name: &str, shift: bool) {
+    let snapshot = session.window.harness().inspection();
+    let answer = snapshot
+        .root
+        .nodes()
+        .into_iter()
+        .filter_map(|node| node.semantics.as_ref())
+        .flat_map(ui::a11y::AccessNode::nodes)
+        .find(|node| node.role == ui::a11y::Role::Button && node.answers_to(name))
+        .and_then(|node| node.bounds)
+        .unwrap_or_else(|| panic!("the window draws the answer {name:?}"));
+    session.window.hold_shift(shift);
+    session.window.click_at(
+        f64::midpoint(answer.x0, answer.x1),
+        f64::midpoint(answer.y0, answer.y1),
+    );
+    session.window.hold_shift(false);
+    session.settle();
+}
+
 /// A step of the turn waits on the person: the window draws Allow, Always and Deny, the person
 /// presses Allow, and the answer goes to the dispatch the turn waits on. What the agent writes
 /// after it stands in the conversation.
@@ -562,28 +615,7 @@ fn an_agents_written_view_is_drawn_inside_its_message() {
 fn an_agents_ask_shows_and_the_persons_answer_goes_to_the_dispatch() {
     let _settled = ui::motion::testing::settled();
     let (mut session, workspace) = chat_with_an_agent();
-    open_the_agents_conversation(&mut session);
-    send_with_the_control(&mut session, "Send the plan to the team");
-
-    let direct = conversation(&session, AGENT_NAME);
-    let asked = messages(&session, &direct)
-        .into_iter()
-        .next()
-        .expect("the person's message");
-    let turn = "agents.agent:helper#answer:2";
-    let step = "agents.agent:helper#answer:2/step-1";
-    agent_says(
-        &mut session,
-        &direct,
-        "I am ready to send it.",
-        Some(&asked),
-        turn,
-    );
-    dispatch_a_turn(
-        &mut session,
-        &turn_in(&workspace, turn, "waiting", vec![step.to_owned()]),
-        &[step_in(&workspace, step, "waiting", "Send the plan")],
-    );
+    let (direct, asked, turn, step) = a_waiting_step(&mut session, &workspace);
 
     let shown = session
         .controls()
@@ -602,26 +634,9 @@ fn an_agents_ask_shows_and_the_persons_answer_goes_to_the_dispatch() {
     }
 
     session.forget_sent();
-    // Press the button where the window laid it out, read from the frame's accessibility tree:
-    // the one node that is the button, not the words it shows.
-    let snapshot = session.window.harness().inspection();
-    let allow = snapshot
-        .root
-        .nodes()
-        .into_iter()
-        .filter_map(|node| node.semantics.as_ref())
-        .flat_map(ui::a11y::AccessNode::nodes)
-        .find(|node| node.role == ui::a11y::Role::Button && node.answers_to("Allow"))
-        .and_then(|node| node.bounds)
-        .expect("Allow stands where the step waits");
-    session.window.click_at(
-        f64::midpoint(allow.x0, allow.x1),
-        f64::midpoint(allow.y0, allow.y1),
-    );
-    session.settle();
-
+    press_answer(&mut session, "Allow", false);
     assert!(
-        resolve_asked(&session, step, "approve"),
+        resolve_asked(&session, &step, "approve"),
         "pressing Allow answers the waiting step: {:?}",
         session
             .sent
@@ -635,8 +650,8 @@ fn an_agents_ask_shows_and_the_persons_answer_goes_to_the_dispatch() {
     // the conversation, with nothing left to answer.
     dispatch_a_turn(
         &mut session,
-        &turn_in(&workspace, turn, "ended", vec![step.to_owned()]),
-        &[step_in(&workspace, step, "ended", "Sent the plan")],
+        &turn_in(&workspace, turn, "ended", vec![step.clone()]),
+        &[step_in(&workspace, &step, "ended", "Sent the plan")],
     );
     agent_says(
         &mut session,
@@ -661,6 +676,41 @@ fn an_agents_ask_shows_and_the_persons_answer_goes_to_the_dispatch() {
     assert!(
         !allowed.iter().any(|name| name == "Allow"),
         "the ask is answered and offers nothing more: {allowed:?}"
+    );
+}
+
+/// Shift held on an agent's question answers it for once: the answer is the plain approve,
+/// whichever allow the shift fell on, so a shifted press never lets the agent do the same from
+/// then on. Without Shift the answers are what they were.
+#[test]
+fn a_shifted_answer_allows_once_and_never_grants() {
+    let _settled = ui::motion::testing::settled();
+    let (mut session, workspace) = chat_with_an_agent();
+    let (_, _, _, step) = a_waiting_step(&mut session, &workspace);
+
+    session.forget_sent();
+    press_answer(&mut session, "Allow", true);
+    assert!(
+        resolve_asked(&session, &step, "approve"),
+        "Shift on Allow answers once"
+    );
+
+    session.forget_sent();
+    press_answer(&mut session, "Always", true);
+    assert!(
+        resolve_asked(&session, &step, "approve"),
+        "Shift on Always answers once"
+    );
+    assert!(
+        !resolve_asked(&session, &step, "always"),
+        "a shifted press never writes a grant"
+    );
+
+    session.forget_sent();
+    press_answer(&mut session, "Always", false);
+    assert!(
+        resolve_asked(&session, &step, "always"),
+        "a plain press of Always still lets it for good"
     );
 }
 

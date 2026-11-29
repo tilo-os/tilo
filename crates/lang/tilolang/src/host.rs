@@ -1143,7 +1143,8 @@ fn resolve_action() -> ActionMeta {
     record_action(
         RESOLVE_ACTION,
         "Resolve",
-        "Answer an invocation that waits on you: approve it, approve it and stop asking, or decline it.",
+        "Answer an invocation that waits on you: approve it, approve it and stop asking, or \
+         decline it. A press with Shift held approves it once, whichever allow it names.",
         vec![
             param("resolution", "Text", None),
             param("choice", "Option<Int>", Some(DefaultMeta::none())),
