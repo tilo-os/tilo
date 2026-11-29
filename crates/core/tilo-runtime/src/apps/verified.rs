@@ -36,6 +36,8 @@ pub(crate) fn verified_tilolang(
         app_runtime: manifest.runtime.clone().unwrap_or_default(),
         runtime,
         module,
+        manifest: installed.manifest_path.clone(),
+        payload_root: installed.payload_root.clone(),
     })
 }
 

@@ -1456,7 +1456,7 @@ impl Processes {
                 }
             }
         }
-        let mut process = self.start(key, None)?;
+        let mut process = self.start(key, None, None)?;
         send_instance(&process.socket, request, fds)?;
         process
             .instances
@@ -1495,7 +1495,7 @@ impl Processes {
             app_runtime,
         };
         let mut running = self.running();
-        let process = self.start(&key, None)?;
+        let process = self.start(&key, None, None)?;
         let (workspace, task) = (request.workspace.clone(), request.task.clone());
         ToProcess::Task { request, fds }.send(&process.socket)?;
         // It takes nothing more: it ends once its task did.
@@ -1532,8 +1532,15 @@ impl Processes {
             runtime: verified.runtime,
             app_runtime: verified.app_runtime,
         };
+        // The window shows the app's page, so it runs in the app's own sandbox: the installation
+        // it was verified from is the manifest the launcher reads the profile, network and
+        // `/proc` rule from.
+        let sandbox = launcher::run::AppSandbox {
+            manifest: verified.manifest,
+            payload_root: verified.payload_root,
+        };
         let mut running = self.running();
-        let process = self.start(&key, Some((view.patch, view.page)))?;
+        let process = self.start(&key, Some((view.patch, view.page)), Some(&sandbox))?;
         running.insert(key, process);
         drop(running);
         tracing::info!(%workspace, %app, "a view's page window started");
@@ -1622,6 +1629,7 @@ impl Processes {
         self: &Arc<Self>,
         key: &HostKey,
         page: Option<(Descriptor, Descriptor)>,
+        sandbox: Option<&launcher::run::AppSandbox>,
     ) -> std::io::Result<Host> {
         // An app's process is the spare ready on its runtimes, when one is: the next start there
         // finds another, started off its path.
@@ -1655,8 +1663,15 @@ impl Processes {
         if started_host.is_none() {
             std::fs::create_dir_all(&storage)?;
         }
-        let (ours, mut started) =
-            spawn_host(&self.launcher, started_host, key, &storage, page, &revoked)?;
+        let (ours, mut started) = spawn_host(
+            &self.launcher,
+            started_host,
+            key,
+            &storage,
+            page,
+            sandbox,
+            &revoked,
+        )?;
         let tag = format!("{} {}", key.workspace, key.app);
         let said = started.stderr.take().map(|stderr| {
             std::thread::Builder::new()
@@ -1782,6 +1797,7 @@ impl Processes {
             started_host,
             &key,
             &path,
+            None,
             None,
             &tilo_app_package::RevocationList::default(),
         );
@@ -2094,6 +2110,7 @@ fn spawn_host(
     key: &HostKey,
     storage: &Path,
     page: Option<(Descriptor, Descriptor)>,
+    sandbox: Option<&launcher::run::AppSandbox>,
     _revoked: &tilo_app_package::RevocationList,
 ) -> std::io::Result<(runtime_portal::process_link::Descriptor, Started)> {
     use std::os::fd::AsRawFd as _;
@@ -2109,16 +2126,13 @@ fn spawn_host(
         // A page window shows the app's page, so it runs in the app's own sandbox: the manifest
         // it was verified from is handed to the launcher, which reads the profile, the network
         // and the `/proc` rule from it. A host runs the app's code and keeps the default.
-        let installed = package_store::find_installed(&key.app)
-            .map_err(|error| {
-                std::io::Error::other(format!("the package store cannot be read: {error}"))
-            })?
-            .ok_or_else(|| std::io::Error::other(format!("{} is not installed", key.app)))?;
-        command
-            .arg("--manifest")
-            .arg(&installed.manifest_path)
-            .arg("--payload-root")
-            .arg(&installed.payload_root);
+        if let Some(app) = sandbox {
+            command
+                .arg("--manifest")
+                .arg(&app.manifest)
+                .arg("--payload-root")
+                .arg(&app.payload_root);
+        }
     }
     if let Some(host) = host {
         // The app host's account keeps the storage in its own data, named by the workspace and
@@ -2245,6 +2259,7 @@ fn spawn_host(
     _key: &HostKey,
     _storage: &Path,
     _page: Option<(Descriptor, Descriptor)>,
+    _sandbox: Option<&launcher::run::AppSandbox>,
     _revoked: &tilo_app_package::RevocationList,
 ) -> std::io::Result<(runtime_portal::process_link::Descriptor, Started)> {
     Err(std::io::Error::new(
@@ -2265,6 +2280,7 @@ fn spawn_host(
     key: &HostKey,
     storage: &Path,
     page: Option<(Descriptor, Descriptor)>,
+    _sandbox: Option<&launcher::run::AppSandbox>,
     revoked: &tilo_app_package::RevocationList,
 ) -> std::io::Result<(runtime_portal::process_link::Descriptor, Started)> {
     use runtime_portal::process_link::{FD_ENV, PAGE_ENV, STORAGE_ENV};
@@ -2332,6 +2348,7 @@ fn spawn_host(
     key: &HostKey,
     storage: &Path,
     page: Option<(Descriptor, Descriptor)>,
+    _sandbox: Option<&launcher::run::AppSandbox>,
     revoked: &tilo_app_package::RevocationList,
 ) -> std::io::Result<(runtime_portal::process_link::Descriptor, Started)> {
     if page.is_some() {
@@ -2867,6 +2884,8 @@ mod tests {
                             runtime: "tilolang@1".to_owned(),
                             app_runtime: "tilo@1".to_owned(),
                             module,
+                            manifest: std::path::PathBuf::new(),
+                            payload_root: std::path::PathBuf::new(),
                         })
                     }),
                 );
@@ -3656,6 +3675,8 @@ mod tests {
                     runtime: "tilolang@1".to_owned(),
                     app_runtime: "tilo@1".to_owned(),
                     module: store.lock().unwrap().clone().ok_or("it does not verify")?,
+                    manifest: std::path::PathBuf::new(),
+                    payload_root: std::path::PathBuf::new(),
                 })
             }),
         );
@@ -4033,6 +4054,8 @@ mod tests {
                     runtime: "tilolang/0.1.0+tilolang".to_owned(),
                     app_runtime: format!("tilo-runtime/2026.10.1+{app}"),
                     module: runtime_portal::process_link::Module::default(),
+                    manifest: std::path::PathBuf::from(format!("/apps/{app}/manifest.toml")),
+                    payload_root: std::path::PathBuf::from(format!("/apps/{app}")),
                 })
             }),
             {
@@ -4100,8 +4123,12 @@ mod tests {
                 "--app-runtime",
                 "tilo-runtime/2026.10.1+so.tilo.notes",
                 "--page",
+                "--manifest",
+                "/apps/so.tilo.notes/manifest.toml",
+                "--payload-root",
+                "/apps/so.tilo.notes",
             ],
-            "the launcher's tilolang process on the app's runtimes, granted nothing more"
+            "the launcher's tilolang process on the app's runtimes, in the app's own sandbox"
         );
         assert_eq!(
             lines.load(Ordering::SeqCst),
@@ -4303,6 +4330,7 @@ bin = "{}"
             None,
             &key,
             &storage,
+            None,
             None,
             &tilo_app_package::RevocationList::default(),
         )

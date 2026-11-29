@@ -16,6 +16,10 @@ pub struct Verified {
     pub app_runtime: String,
     /// Its module, from the verified payload.
     pub module: runtime_portal::process_link::Module,
+    /// The signed manifest the page window it opens runs in the sandbox of.
+    pub manifest: std::path::PathBuf,
+    /// That manifest's payload, which says whether the image ships the app.
+    pub payload_root: std::path::PathBuf,
 }
 
 /// What a workspace trusts for packages: the attestors it accepts and the publisher keys it
@@ -309,10 +313,15 @@ pub(crate) fn verified_installed(
                 verified.runtime, verified.app_runtime
             ));
         }
+        let installed = package_store::find_installed(app)
+            .map_err(|error| format!("the package store cannot be read: {error}"))?
+            .ok_or_else(|| format!("{app} is not installed"))?;
         Ok(Verified {
             runtime: verified.runtime,
             app_runtime: verified.app_runtime,
             module: verified.module,
+            manifest: installed.manifest_path,
+            payload_root: installed.payload_root,
         })
     };
     #[cfg(any(target_os = "macos", windows))]
