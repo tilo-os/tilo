@@ -1659,6 +1659,19 @@ fn installed_in(apps: &crate::WorkspaceApps) -> crate::WorkspaceApps {
     )
 }
 
+/// Install the test app as the workspace's own install action does: the grant of its own records,
+/// then the apps a copy reads. Answers the apps read and what reading them decided.
+fn install(peer: &mut StatePeer) -> (crate::WorkspaceApps, crate::AdmissionReport) {
+    let (owner_key, owner) = owner();
+    peer.grant_app_records(&owner, APP, &owner_key, at())
+        .expect("the owner installs the app");
+    let installed = installed_in(&peer.apps());
+    let read = peer
+        .read_apps(installed.clone(), at())
+        .expect("the install is news to the copy");
+    (installed, read)
+}
+
 /// A copy that keeps no store decides an app's own writes by the apps its host last told it: it
 /// takes in one the app made while installed, and sets the next one aside once the uninstall
 /// reaches it, never refusing it, as it cannot tell whether the app wrote it before.
@@ -1666,8 +1679,7 @@ fn installed_in(apps: &crate::WorkspaceApps) -> crate::WorkspaceApps {
 fn a_copy_takes_an_installed_apps_write_and_sets_one_aside_once_the_uninstall_reaches_it() {
     // An app writes no more than the member whose device runs it may, and only while installed.
     let (mut peer, key, guest) = workspace_with(Role::Editor);
-    let installed = installed_in(&peer.apps());
-    let _read = peer.read_apps(installed.clone(), at());
+    let (installed, _read) = install(&mut peer);
     let write = app_write(&peer, &key, "x", 1);
     receive(&mut peer, &guest, write).expect("an installed app keeps its own records");
     assert_eq!(value(&peer), "\"x\"");
@@ -1700,8 +1712,7 @@ fn an_apps_own_write_waits_for_the_install_a_copy_has_not_read() {
         .expect("set aside, not refused");
     assert!(held.deferred, "the copy has not read the install yet");
     assert_eq!(value(&peer), "\"seed\"");
-    let installed = installed_in(&peer.apps());
-    let _read = peer.read_apps(installed, at());
+    let _install = install(&mut peer);
     assert_eq!(value(&peer), "\"x\"", "reading the install takes it in");
 }
 
@@ -1732,7 +1743,7 @@ fn an_app_the_copy_never_read_installed_fills_no_more_than_its_writers_share() {
         let_go.extend(report.dropped.clone());
     }
     assert!(!let_go.is_empty(), "past its share a write is let go");
-    let read = peer.read_apps(installed_in(&peer.apps()), at()).unwrap();
+    let (_, read) = install(&mut peer);
     assert!(
         read.replay_wanted,
         "reading other apps asks for what was let go"
