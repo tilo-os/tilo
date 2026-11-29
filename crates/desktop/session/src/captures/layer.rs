@@ -20,11 +20,11 @@ use tilo_session_core::surface::{
 };
 use tilo_session_core::surfaces::{Look, Published};
 use tilo_ui_base::host_operation::ResourceOperationStart;
-use ui::tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
+use ui::tilo_actions::{ActionAddress, ApiError, ResourceSpec};
 
 use crate::captures::link::Studio;
 use crate::captures::presentation::Phase;
-use crate::captures::resource::{CaptureEffect, resource_spec};
+use crate::captures::resource::CaptureEffect;
 use crate::captures::surface::StudioSurface;
 use tilo_session_core::surface::SurfaceOutput;
 
@@ -44,6 +44,11 @@ pub(crate) struct Layer {
     /// scene arrived. A studio nobody sees and nothing changed for costs the
     /// loop no frame.
     dirty: Rc<std::cell::Cell<bool>>,
+    /// The compositor is reading a frame of the desktop: the studio is not drawn
+    /// for it, so nothing of the bar, its receipts or the outline of what a
+    /// recording takes is in a capture or a stream. The person's own eye never
+    /// sees the difference: the read happens between two frames.
+    hidden: std::cell::Cell<bool>,
 }
 
 std::thread_local! {
@@ -90,6 +95,7 @@ impl Layer {
             outputs: Vec::new(),
             placed: None,
             dirty,
+            hidden: std::cell::Cell::new(false),
         }
     }
 
@@ -139,6 +145,17 @@ impl Layer {
         self.widgets.set_placement(placement);
     }
 
+    /// Draw nothing of the studio until [`Self::shown`]: the compositor is
+    /// reading a frame of the desktop, and nothing of the studio is in it.
+    pub(crate) fn hide(&self) {
+        self.hidden.set(true);
+    }
+
+    /// Draw the studio again: the frame the compositor read is taken.
+    pub(crate) fn shown(&self) {
+        self.hidden.set(false);
+    }
+
     /// Carry out `effect` on the studio, as the bar's own controls do.
     ///
     /// # Errors
@@ -152,8 +169,11 @@ impl Layer {
 }
 
 impl Published for Layer {
+    /// The studio's resource is its service's ([`crate::captures::service`]):
+    /// the layer draws it and carries out what the service queues, and
+    /// publishes no actions of its own.
     fn resources(&mut self) -> Vec<ResourceSpec> {
-        vec![resource_spec()]
+        Vec::new()
     }
 
     fn revision(&self) -> Option<u64> {
@@ -163,20 +183,10 @@ impl Published for Layer {
     fn invoke(
         &mut self,
         address: &ActionAddress,
-        arguments: &serde_json::Map<String, serde_json::Value>,
+        _arguments: &serde_json::Map<String, serde_json::Value>,
         _look: &mut Look<'_>,
     ) -> Result<ResourceOperationStart, ApiError> {
-        let effect = tilo_service::decode::<CaptureEffect>(
-            &[resource_spec()],
-            &address.resource,
-            &address.action,
-            arguments,
-        )?;
-        self.effect(effect).map_err(|reason| ApiError::Refused {
-            code: "refused".to_owned(),
-            reason,
-        })?;
-        Ok(ResourceOperationStart::Completed(ActionOutput::default()))
+        Err(ApiError::Unknown(address.clone()))
     }
 
     fn accessible_labels(&mut self) -> Vec<String> {
@@ -239,7 +249,7 @@ impl Published for Layer {
 
 impl ShellSurface for Layer {
     fn layers(&self) -> Vec<SurfaceLayer> {
-        if !self.drawn() {
+        if !self.drawn() || self.hidden.get() {
             return Vec::new();
         }
         self.widgets.layers()

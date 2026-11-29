@@ -24,11 +24,14 @@
     reason = "frames are bounded by the displays' pixels, far from the integers' limits"
 )]
 
+pub(crate) mod fields;
 pub(crate) mod i18n;
 pub(crate) mod layer;
 pub(crate) mod link;
 pub(crate) mod presentation;
 pub mod resource;
+pub(crate) mod service;
+pub(crate) mod shown;
 pub(crate) mod surface;
 
 use std::cell::Cell;
@@ -93,6 +96,8 @@ pub(crate) const APP_ID: &str = crate::captures::resource::APP_ID;
 /// The capture studio as the session runs it, and what it is doing.
 pub(crate) struct CaptureStudio {
     state: Studio,
+    /// The studio's own layer, which the actions asked of it run on.
+    layer: Rc<std::cell::RefCell<crate::captures::layer::Layer>>,
     /// The folder screenshots and recordings are written to.
     directory: PathBuf,
     /// The one worker that encodes a recording and writes every capture's file.
@@ -254,9 +259,10 @@ pub(crate) fn mount(
 ) -> CaptureStudio {
     let layer = layer::layer(state.clone(), options.scale);
     compositor.add_surface(layer.clone());
-    surfaces.add(layer);
+    surfaces.add(Rc::clone(&layer) as _);
     CaptureStudio {
         state,
+        layer,
         directory: options.pictures.clone().unwrap_or_else(screenshots),
         io,
         notes,
@@ -328,6 +334,29 @@ impl CaptureStudio {
     pub(crate) fn open_asked(&self, mode: tilo_ui_capture::CaptureMode) {
         self.state.link().open_on(mode);
         self.presentation().open(false);
+    }
+
+    /// The studio as the services publish it.
+    pub(crate) const fn state(&self) -> &Studio {
+        &self.state
+    }
+
+    /// `read` a frame of the desktop the compositor draws, with nothing of the
+    /// studio in it: the studio is not drawn while the read happens, and is drawn
+    /// again at once, between two frames the person sees.
+    fn clean<T>(
+        layer: &Rc<std::cell::RefCell<crate::captures::layer::Layer>>,
+        read: impl FnOnce() -> T,
+    ) -> T {
+        layer.borrow().hide();
+        let read = read();
+        layer.borrow().shown();
+        read
+    }
+
+    /// The studio's layer, which an action asked of the studio runs on.
+    pub(crate) const fn layer(&self) -> &Rc<std::cell::RefCell<crate::captures::layer::Layer>> {
+        &self.layer
     }
 
     /// Answer what the studio asked since the last pass, feed the recorder and hand back what came
@@ -818,8 +847,9 @@ impl CaptureStudio {
             height,
             preview: preview_pixels(width, height, picture.as_raw()),
             copy: false,
-            floating: !self.presentation().is_drawn(),
-            thumb: if self.presentation().is_drawn() {
+            // A studio on its way out is not up: the receipt shows where the person is, on the floating layer.
+            floating: !self.presentation().is_open(),
+            thumb: if self.presentation().is_open() {
                 String::new()
             } else {
                 tilo_ui_base::held_images::hero(&picture, CARD_PICTURE)
@@ -1008,7 +1038,8 @@ impl CaptureStudio {
         {
             return;
         }
-        let frame = match grab(compositor, &feeding.take, place) {
+        let take = feeding.take.clone();
+        let frame = match Self::clean(&self.layer, || grab(compositor, &take, place)) {
             Ok(frame) => frame,
             Err(error) => {
                 tracing::warn!(%error, "a frame of the recording was not read");
@@ -1059,7 +1090,8 @@ impl CaptureStudio {
             let Some(asked) = self.asking.take() else {
                 return;
             };
-            let picture = match picture(compositor, take, self.presentation().place()) {
+            let place = self.presentation().place();
+            let picture = match Self::clean(&self.layer, || picture(compositor, take, place)) {
                 Ok(picture) => picture,
                 Err(error) => {
                     let _ = asked.reply.send(Err(CaptureError::Failed(error)));
@@ -1084,7 +1116,8 @@ impl CaptureStudio {
     /// Take a screenshot of `take` and keep it: a file, and the clipboard when asked, both written
     /// off the loop, so the receipt shows once its file is there.
     fn screenshot(&mut self, take: &Take, compositor: &mut Compositor) {
-        let frame = match grab(compositor, take, self.presentation().place()) {
+        let place = self.presentation().place();
+        let frame = match Self::clean(&self.layer, || grab(compositor, take, place)) {
             Ok(frame) => frame,
             Err(error) => {
                 tracing::warn!(%error, "a screenshot was not taken");
@@ -1106,8 +1139,9 @@ impl CaptureStudio {
             copy: take.destination != CaptureDestination::File,
             // A shot the person took from outside the studio has no bar to show its receipt: its
             // card shows it instead.
-            floating: !self.presentation().is_drawn(),
-            thumb: if self.presentation().is_drawn() {
+            // A studio on its way out is not up: the receipt shows where the person is, on the floating layer.
+            floating: !self.presentation().is_open(),
+            thumb: if self.presentation().is_open() {
                 String::new()
             } else {
                 tilo_ui_base::held_images::hero(&picture, CARD_PICTURE)
@@ -2213,6 +2247,10 @@ mod tests {
     /// stroke where the action put it, and the studio hands it on as the
     /// shot its receipt sends or saves as any other.
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one flow end to end: the shot, the editor, the stroke and the receipt that follows"
+    )]
     fn a_stroke_an_action_draws_is_in_the_picture_the_studio_keeps() {
         use crate::captures::resource::CaptureEffect;
 
@@ -2317,6 +2355,21 @@ mod tests {
             after.get_pixel(600, 300),
             before.get_pixel(600, 300),
             "and nowhere else"
+        );
+
+        // The receipt of the picture it kept is read and put away: nothing of the
+        // studio is drawn any more, so the desktop is back under where it stood.
+        for _ in 0..600 {
+            if !studio.presentation().is_drawn() {
+                break;
+            }
+            studio.serve(&mut compositor);
+            app.redraw();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            !studio.state.presentation().is_drawn(),
+            "the studio is away once what it kept has been read"
         );
     }
 }

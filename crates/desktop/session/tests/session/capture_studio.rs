@@ -78,6 +78,51 @@ fn run_for(session: &mut Session, time: Duration) {
     }
 }
 
+/// The studio's reading says what its view shows: the shot it kept, as a path
+/// and its size, and the failure it says nothing of, as a value rather than a
+/// sentence.
+#[test]
+fn the_studio_publishes_the_reading_its_view_shows() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    let reading = session.read(STUDIO).expect("the studio's reading");
+    assert_eq!(
+        reading["open"],
+        serde_json::json!(false),
+        "the bar is down until someone puts it up"
+    );
+    assert!(reading["kept"].is_null(), "nothing was kept yet");
+
+    ask_studio(
+        &mut session,
+        "screenshot",
+        &serde_json::json!({"source": "display"}),
+    );
+    until(&mut session, "the reading says what it kept", |session| {
+        session.read(STUDIO).is_some_and(|read| {
+            read["kept"]["path"]
+                .as_str()
+                .is_some_and(|path| !path.is_empty())
+        })
+    });
+    let reading = session.read(STUDIO).expect("the studio's reading");
+    assert_eq!(
+        reading["kept"]["saved"],
+        serde_json::json!(true),
+        "the shot was written"
+    );
+    assert!(
+        reading["kept"]["width"].as_u64().unwrap_or(0) > 0,
+        "what the view draws is the shot's own size"
+    );
+    assert!(
+        reading["failed"].is_null(),
+        "a capture that came out says nothing failed"
+    );
+}
+
 #[test]
 fn the_studio_takes_a_screenshot_of_the_display_as_the_compositor_draws_it() {
     let _settled = tilo_ui_base::motion::testing::settled();

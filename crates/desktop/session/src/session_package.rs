@@ -95,6 +95,13 @@ fn singletons() -> Vec<(ResourceSpec, Option<Declared>)> {
         // stands, what the field asks of typing and the actions its app publishes for it. Its app
         // reads it as `session.keyboard` and asks it what to type through its actions.
         (crate::keyboard::keyboard_resource(), None),
+        // The capture studio: what the bar shows, as one reading, and the actions
+        // a key, the palette, an agent and a script take. A view of the studio
+        // reads it as `session.captures`.
+        (
+            crate::captures::resource::resource_spec(),
+            Some(<crate::captures::resource::CaptureEffect as Effect>::declaration),
+        ),
         // Setup, while the person goes through it: the page its app's view draws, and the
         // actions that move it on, the same ones a script or an agent here drives setup with.
         (
@@ -286,6 +293,7 @@ fn entry(
     // kind): a named type of the same name beside them would declare that one type twice.
     let fields = match spec.kind.as_str() {
         crate::keyboard::KIND => keyboard_type_fields(&mut types),
+        crate::captures::resource::KIND => crate::captures::fields::fields(&mut types),
         tilo_onboarding_session::ceremony::KIND => setup_type_fields(),
         _ => Vec::new(),
     };

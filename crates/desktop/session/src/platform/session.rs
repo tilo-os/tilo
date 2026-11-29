@@ -1769,6 +1769,17 @@ impl Session {
             .add(Box::new(crate::keyboard::KeyboardService::new(
                 keyboard.clone(),
             )));
+        // The capture studio's resource and its reading: a key, the palette, an
+        // agent and a script take a screenshot with nothing of the studio on
+        // screen, and a view of the studio reads what it shows.
+        if let Some(studio) = &capture_studio {
+            services
+                .borrow_mut()
+                .add(Box::new(crate::captures::service::CapturesService::new(
+                    studio.state().clone(),
+                    Rc::clone(studio.layer()),
+                )));
+        }
         // Which controls Quick Settings shows, and in what order: this device's own setting, kept
         // here so the layout is the same whether the panel is drawn or not.
         services

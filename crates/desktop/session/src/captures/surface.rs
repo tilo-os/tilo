@@ -921,17 +921,20 @@ impl Widget for StudioSurface {
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         self.catch_up();
-        match self.markup.as_mut() {
-            // The editor is the whole studio while it is up: what it marks up
-            // is the picture, not the bar that kept it.
-            Some(markup) => {
-                markup
-                    .widget
-                    .draw_child(scene, transform, text_renderer, theme, &env);
-            }
-            None => self
+        // The editor is the whole studio while it is up: what it marks up is the
+        // picture, not the bar that kept it.
+        if let Some(markup) = self.markup.as_mut() {
+            markup
                 .widget
-                .draw_child(scene, transform, text_renderer, theme, &env),
+                .draw_child(scene, transform, text_renderer, theme, &env);
+        } else {
+            self.widget
+                .draw_child(scene, transform, text_renderer, theme, &env);
+            // What the bar says of what it did — a receipt, the frames a
+            // recording skipped, the scope it records — stands after the bar
+            // itself, and is read outside the frame a capture takes.
+            self.widget
+                .draw_status(scene, transform, text_renderer, theme);
         }
         self.take_markup_commands();
         self.take_intents();
