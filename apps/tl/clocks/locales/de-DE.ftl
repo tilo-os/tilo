@@ -349,6 +349,7 @@ d-7am7gxbl = Stoppuhr
 
 d-sm7xxyrn = Weltseite
     .w-add-a-city = Eine Stadt hinzufügen
+    .w-add = Hinzufügen
     .w-search-a-city-or-a-zone = Eine Stadt oder Zeitzone suchen
     .w-here = Hier
     .w-no-cities-yet-add-one-to = Noch keine Städte. Füge eine hinzu, um Zeiten auf einen Blick zu vergleichen.
@@ -356,6 +357,7 @@ d-sm7xxyrn = Weltseite
 d-inqk2nou = Weckerseite
     .w-no-alarms-yet-set-one-for = Noch keine Wecker. Stelle einen für eine kommende Zeit.
     .w-edit = { $label } bearbeiten
+    .w-edit-2 = { $label } bearbeiten
     .w-what-is-this-alarm-for = Wofür ist dieser Wecker?
     .w-hour = Stunde
     .w-h = Std.
