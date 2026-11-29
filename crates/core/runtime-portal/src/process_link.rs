@@ -569,10 +569,8 @@ pub struct InstanceRequest {
     ///
     /// Always written, as every field of a packet is.
     pub link_home: Option<String>,
-    /// What the providers this device registered publish at fixed addresses, as packages
-    /// (`tilo_actions::remote::ProvidedPackage`, as a JSON list; empty for none): a package the
-    /// app uses that is one of them is called at the addresses its provider registered.
-    pub provided: String,
+    /// How long the providers' packages in [`InstanceFds::provided`] are, in bytes.
+    pub provided_len: u64,
     /// How long the device's answers in [`InstanceFds::verdicts`] are, in bytes.
     pub verdicts_len: u64,
 }
@@ -640,6 +638,12 @@ connections! {
         /// the module does, since a shell that uses many packages declares more than one packet
         /// holds. `None` when the device decides none.
         verdicts: Option<Descriptor> [with = "crate::packet::optional_fd"],
+        /// What the providers this device registered publish at fixed addresses, as packages
+        /// (`tilo_actions::remote::ProvidedPackage`, as a JSON list), sealed: a package the app
+        /// uses that is one of them is called at the addresses its provider registered. They
+        /// travel beside the packet, as the module does: a device's providers publish more than
+        /// one packet holds. `None` when the device registered none.
+        provided: Option<Descriptor> [with = "crate::packet::optional_fd"],
     }
 }
 
@@ -694,6 +698,11 @@ impl InstanceFds {
             tools: self.tools.as_ref().map(Descriptor::try_clone).transpose()?,
             verdicts: self
                 .verdicts
+                .as_ref()
+                .map(Descriptor::try_clone)
+                .transpose()?,
+            provided: self
+                .provided
                 .as_ref()
                 .map(Descriptor::try_clone)
                 .transpose()?,
@@ -1113,7 +1122,7 @@ mod tests {
             })),
             installed: [("so.tilo.lang.tasks".into(), "so.tilo.lang.todo".into())].into(),
             link_home: None,
-            provided: String::new(),
+            provided_len: 0,
             content: String::new(),
             verdicts_len: 0,
         }
@@ -1211,6 +1220,7 @@ mod tests {
                         clipboard,
                         tools,
                         verdicts,
+                        provided: None,
                     },
                 }
                 .send(&session)
@@ -1347,6 +1357,7 @@ mod tests {
                     clipboard: None,
                     tools: None,
                     verdicts: None,
+                    provided: None,
                 },
             }
             .send(&session)

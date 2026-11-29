@@ -786,18 +786,23 @@ impl Processes {
         }
     }
 
-    /// What the registered providers publish, as an instance is handed it: a JSON list, or
-    /// nothing where none publishes a package.
-    fn provided(&self) -> std::io::Result<String> {
+    /// What the registered providers publish, as an instance is handed it: how long the JSON
+    /// list is, and the list sealed (none where no provider publishes a package). A device's
+    /// providers publish more than a packet holds, so it travels beside it, as the module does.
+    fn provided(&self) -> std::io::Result<(u64, Option<Descriptor>)> {
         let packages = self
             .provided
             .get()
             .map(tilo_workspace_service::workspaces::providers::Providers::packages)
             .unwrap_or_default();
         if packages.is_empty() {
-            return Ok(String::new());
+            return Ok((0, None));
         }
-        serde_json::to_string(&packages).map_err(std::io::Error::other)
+        let packages = serde_json::to_vec(&packages).map_err(std::io::Error::other)?;
+        let sealed = runtime_portal::process_link::descriptor_of_buffer(
+            tilo_render_protocol::shm::sealed_blob("tilo-provided", &packages)?,
+        )?;
+        Ok((packages.len() as u64, Some(sealed)))
     }
 
     fn running(&self) -> std::sync::MutexGuard<'_, HashMap<HostKey, Host>> {
@@ -1064,6 +1069,7 @@ impl Processes {
             std::collections::BTreeMap::new()
         };
         let (verdicts_len, verdicts) = self.launch_verdicts(&instance, &installed)?;
+        let (provided_len, provided) = self.provided()?;
         let request = InstanceRequest {
             app: instance.app.clone(),
             workspace: instance.workspace.clone(),
@@ -1090,7 +1096,7 @@ impl Processes {
             installed,
             content: self.content(&instance.workspace),
             link_home: instance.link_home.clone(),
-            provided: self.provided()?,
+            provided_len,
             verdicts_len,
         };
         let fds = InstanceFds {
@@ -1104,6 +1110,7 @@ impl Processes {
             clipboard: instance.clipboard,
             tools: instance.tools,
             verdicts,
+            provided,
         };
         let started = self.send(&key, &request, &fds, build)?;
         // The workspace's content is read from its store, which waits: off this call, which may
@@ -2445,6 +2452,9 @@ mod tests {
             daemon_line: bool,
             /// Where the storage it was handed as a directory descriptor stands.
             storage: String,
+            /// The app of each package the providers publish, as it read them from the sealed
+            /// buffer beside the instance.
+            provided: Vec<String>,
         }
 
         /// Run as the process the test launcher starts: read the first message on the link the
@@ -2495,6 +2505,20 @@ mod tests {
                     other => panic!("the process is handed an instance first: {other:?}"),
                 }
             };
+            let provided = fds.provided.map_or_else(Vec::new, |sealed| {
+                let mut json = Vec::new();
+                std::io::Read::read_to_end(&mut std::fs::File::from(sealed), &mut json).unwrap();
+                assert_eq!(
+                    json.len() as u64,
+                    request.provided_len,
+                    "the length it was told"
+                );
+                serde_json::from_slice::<Vec<tilo_actions::remote::ProvidedPackage>>(&json)
+                    .unwrap()
+                    .into_iter()
+                    .map(|package| package.app)
+                    .collect()
+            });
             let handed = Handed {
                 args: std::env::var("TILO_TEST_LAUNCHER_ARGS").unwrap(),
                 request: *request,
@@ -2502,6 +2526,7 @@ mod tests {
                 content: fds.content.is_some(),
                 daemon_line,
                 storage,
+                provided,
             };
             std::fs::write(says, serde_json::to_vec(&handed).unwrap()).unwrap();
             // It runs on, as a host does, until the device says nothing more comes: the test stops
@@ -3056,6 +3081,88 @@ mod tests {
             }
             device.shell().hand_over(instance, fds).unwrap();
             device.handed()
+        }
+
+        /// A provider that publishes the vault's resources as its own app's, and answers nothing.
+        struct Publishes(String);
+
+        impl tilo_actions::remote::ActionProvider for Publishes {
+            fn published(&self) -> Vec<tilo_actions::ResourceSpec> {
+                let mut resources = tilo_workspace_records::vault::resources();
+                for resource in &mut resources {
+                    resource.app_id = Some(self.0.clone());
+                }
+                resources
+            }
+
+            fn query(
+                &self,
+                _caller: &tilo_actions::remote::Caller,
+                _query: tilo_actions::remote::CatalogueQuery,
+            ) -> tilo_actions::remote::Pending<
+                Result<tilo_actions::remote::CataloguePage, tilo_actions::remote::ActionCallError>,
+            > {
+                tilo_actions::remote::Pending::ready(Ok(
+                    tilo_actions::remote::CataloguePage::default(),
+                ))
+            }
+
+            fn invoke(
+                &self,
+                _caller: &tilo_actions::remote::Caller,
+                _request: tilo_actions::remote::InvokeRequest,
+            ) -> tilo_actions::remote::Pending<
+                Result<
+                    tilo_actions::remote::InvocationReceipt,
+                    tilo_actions::remote::ActionCallError,
+                >,
+            > {
+                tilo_actions::remote::Pending::ready(Err(
+                    tilo_actions::remote::ActionCallError::UnknownAction,
+                ))
+            }
+
+            fn observe(
+                &self,
+                _caller: &tilo_actions::remote::Caller,
+                _id: &tilo_action_types::InvocationId,
+            ) -> Option<tilo_actions::remote::InvocationState> {
+                None
+            }
+
+            fn cancel(
+                &self,
+                _caller: &tilo_actions::remote::Caller,
+                _id: &tilo_action_types::InvocationId,
+            ) -> tilo_actions::remote::Pending<Result<(), tilo_actions::remote::ActionCallError>>
+            {
+                tilo_actions::remote::Pending::ready(Err(
+                    tilo_actions::remote::ActionCallError::UnknownInvocation,
+                ))
+            }
+        }
+
+        /// A device whose providers publish more than a packet holds still hands a window its
+        /// instance, and the window every package they publish.
+        #[test]
+        fn a_hand_over_carrying_many_providers_packages_opens() {
+            use tilo_workspace_service::workspaces::providers::{Providers, Reach};
+            let device = Device::new();
+            let providers = Providers::default();
+            let mut apps: Vec<String> = (0..200).map(|n| format!("test.provider.p{n}")).collect();
+            for app in &apps {
+                providers.provide(app, app, Reach::Devices, Arc::new(Publishes(app.clone())));
+            }
+            device.processes.read_provided_from(providers);
+            let mut handed = open_notes(&device, true);
+            assert!(
+                handed.request.provided_len > runtime_portal::packet::MAX_PACKET as u64,
+                "the packages are more than a packet holds: {} bytes",
+                handed.request.provided_len
+            );
+            handed.provided.sort();
+            apps.sort();
+            assert_eq!(handed.provided, apps, "every package reaches the window");
         }
 
         tilo_test_env::scenario! {

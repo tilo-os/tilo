@@ -101,7 +101,7 @@ pub const MAX_PACKET: usize = 96 * 1024;
 /// higher version, and a side of another build answers the mismatch by name instead of reading
 /// the bytes as its own message. The messages' layout is pinned under this number
 /// (`tools/policy/stored_layouts.toml`, "process link"): a change to one fails until it is raised.
-pub const VERSION: u8 = 4;
+pub const VERSION: u8 = 5;
 
 /// The link [`VERSION`] and the first runtime interface version whose apps speak it. An app
 /// runs on the tilolang runtime it was built with, and that runtime's process is the other side
@@ -109,9 +109,9 @@ pub const VERSION: u8 = 4;
 /// The runtime interface's oldest version served
 /// (`runtime_interface::OLDEST_RUNTIME_INTERFACE_VERSION`) is kept at or above this number, so
 /// such an app is refused at install with the interfaces it needs, which sends the device for a
-/// newer build, instead of starting and never answering. Version 3 landed while the runtime
-/// interface was at 62, so 63 is the first whose every app speaks it.
-pub const SPOKEN_SINCE_RUNTIME_INTERFACE: (u8, u32) = (3, 63);
+/// newer build, instead of starting and never answering. Version 5 landed while the runtime
+/// interface was at 65, so 66 is the first whose every app speaks it.
+pub const SPOKEN_SINCE_RUNTIME_INTERFACE: (u8, u32) = (5, 66);
 
 /// The byte a versioned packet starts with. No message variant has this index, so a packet that
 /// does not start with it was written before the link carried a version. A page has no

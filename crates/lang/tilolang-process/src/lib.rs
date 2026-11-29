@@ -429,6 +429,8 @@ enum Stage {
         decoded: Receiver<Result<Bundle, AdmitError>>,
         /// What the device said of the app's declared actions, handed with the instance.
         verdicts: Vec<tilo_actions::shown::ActionDecision>,
+        /// What the providers the device registered publish, handed with the instance.
+        provided: Vec<tilo_actions::remote::ProvidedPackage>,
     },
     /// The connection joining the route, in the background of its manager.
     Joining {
@@ -746,7 +748,11 @@ impl TilolangProcess {
         let (module, len, wake) = (fds.module, request.module_len, Arc::clone(&self.wake));
         let verdicts = match &fds.verdicts {
             None => Vec::new(),
-            Some(fd) => device_verdicts(fd, request.verdicts_len)?,
+            Some(fd) => sealed_json(fd, request.verdicts_len, "the device's verdicts")?,
+        };
+        let provided = match &fds.provided {
+            None => Vec::new(),
+            Some(fd) => sealed_json(fd, request.provided_len, "the provided packages")?,
         };
         let (app, instance) = (request.app.clone(), request.instance);
         let reveal = request.reveal.clone();
@@ -780,6 +786,7 @@ impl TilolangProcess {
                 broker: fds.broker,
                 decoded,
                 verdicts,
+                provided,
             },
             window,
             identity: Some(fds.identity),
@@ -843,6 +850,7 @@ impl TilolangProcess {
                     broker,
                     decoded,
                     verdicts,
+                    provided,
                 } => {
                     let bundle = match decoded.try_recv() {
                         Ok(bundle) => bundle?,
@@ -852,6 +860,7 @@ impl TilolangProcess {
                                 broker,
                                 decoded,
                                 verdicts,
+                                provided,
                             };
                             return Ok(Step::Waiting);
                         }
@@ -860,8 +869,13 @@ impl TilolangProcess {
                         }
                     };
                     opening.reached("module");
-                    opening.stage =
-                        self.join(request, broker, opening.identity.as_ref(), bundle, verdicts)?;
+                    opening.stage = self.join(
+                        request,
+                        broker,
+                        opening.identity.as_ref(),
+                        bundle,
+                        (verdicts, provided),
+                    )?;
                 }
                 Stage::Joining {
                     spec,
@@ -902,7 +916,10 @@ impl TilolangProcess {
         broker: Descriptor,
         identity: Option<&Descriptor>,
         bundle: Bundle,
-        verdicts: Vec<tilo_actions::shown::ActionDecision>,
+        (verdicts, provided): (
+            Vec<tilo_actions::shown::ActionDecision>,
+            Vec<tilo_actions::remote::ProvidedPackage>,
+        ),
     ) -> Result<Stage, AdmitError> {
         if bundle.meta.app != request.app {
             return Err(AdmitError::IdMismatch {
@@ -943,16 +960,7 @@ impl TilolangProcess {
         Ok(Stage::Joining {
             spec: Spec {
                 installed: request.installed,
-                // The daemon made this JSON from its registry: one that does not read is a
-                // daemon and a process of different builds, which never run together.
-                provided: if request.provided.is_empty() {
-                    Vec::new()
-                } else {
-                    serde_json::from_str(&request.provided).map_err(|error| {
-                        AdmitError::Module(format!("the provided packages: {error}"))
-                    })?
-                },
-                // The daemon made this JSON from its own decisions, as the provided packages.
+                provided,
                 verdicts,
                 language: request.language,
                 content: if request.content.is_empty() {
@@ -1398,25 +1406,24 @@ fn arrived_early(
     }
 }
 
-/// The bundle the immutable shared buffer `fd` holds, `len` bytes of it.
-/// What the device said of the app's declared actions, read from the sealed blob it handed
-/// beside the instance. The daemon made this JSON from its own decisions.
-fn device_verdicts(
+/// The JSON `what` the daemon sealed beside the instance in `fd`, `len` bytes of it: made from
+/// its own decisions and registry, so one that does not read is a daemon and a process of
+/// different builds, which never run together.
+fn sealed_json<T: serde::de::DeserializeOwned>(
     fd: &Descriptor,
     len: u64,
-) -> Result<Vec<tilo_actions::shown::ActionDecision>, AdmitError> {
-    let verdicts_error = |error: &dyn std::fmt::Display| {
-        AdmitError::Module(format!("the device's verdicts: {error}"))
-    };
-    let len = usize::try_from(len).map_err(|error| verdicts_error(&error))?;
-    let mapping = tilo_shm::Mapping::map_sealed(fd, true, len, len)
-        .map_err(|error| verdicts_error(&error))?;
+    what: &str,
+) -> Result<T, AdmitError> {
+    let error = |error: &dyn std::fmt::Display| AdmitError::Module(format!("{what}: {error}"));
+    let len = usize::try_from(len).map_err(|e| error(&e))?;
+    let mapping = tilo_shm::Mapping::map_sealed(fd, true, len, len).map_err(|e| error(&e))?;
     let bytes = mapping
         .get(0, len)
-        .ok_or_else(|| verdicts_error(&"shorter than they say"))?;
-    serde_json::from_slice(bytes).map_err(|error| verdicts_error(&error))
+        .ok_or_else(|| error(&"shorter than they say"))?;
+    serde_json::from_slice(bytes).map_err(|e| error(&e))
 }
 
+/// The bundle the immutable shared buffer `fd` holds, `len` bytes of it.
 fn module_bundle(fd: &Descriptor, len: u64) -> Result<Bundle, AdmitError> {
     let module_error = |error: &dyn std::fmt::Display| AdmitError::Module(error.to_string());
     let len = usize::try_from(len).map_err(|error| module_error(&error))?;
