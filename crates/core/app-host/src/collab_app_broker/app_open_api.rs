@@ -165,7 +165,7 @@ impl AppBrokerState {
         {
             return Some(Continuing::OwnApi);
         }
-        self.child_caller(peer_id, parent)
+        self.step_caller(peer_id, parent, app_id)
             .map(|caller| Continuing::Invocation(Box::new(Continued { caller, original })))
     }
 

@@ -124,12 +124,6 @@ impl AppBrokerState {
         let Some(running) = request.on_behalf_of else {
             return self.action_invoke(caller, None, None, request);
         };
-        // What proves a step was asked for is the invocation it serves, which this host attaches
-        // from its own record of that invocation while it runs; never anything the app sends.
-        let request = &tilo_actions::remote::InvokeRequest {
-            signed: None,
-            ..request.clone()
-        };
         let continued = match (caller.launched_app(), caller.workspace()) {
             (Some(app), Some(workspace)) => self
                 .running_original(app.as_str(), workspace, running)
@@ -229,6 +223,26 @@ impl AppBrokerState {
     ) -> Option<tilo_actions::remote::Caller> {
         self.running_for(peer_id, running)
             .map(|(caller, reach)| caller.within(reach))
+    }
+
+    /// Who a call application `app` makes in its window on connection `peer_id` for the
+    /// invocation `running` is decided as: that invocation's caller ([`Self::child_caller`]). An
+    /// agent's step is taken through the app, reaching only what both the agent and the app may;
+    /// it is proven by the invocation the agent signed, which the dispatch attaches while that
+    /// runs ([`Self::with_served_proof`]).
+    pub(super) fn step_caller(
+        &self,
+        peer_id: u64,
+        running: tilo_actions::InvocationId,
+        app: &str,
+    ) -> Option<tilo_actions::remote::Caller> {
+        let asked = self.child_caller(peer_id, running)?;
+        let acting = asked.acting();
+        Some(if acting.is_agent() && acting.app().is_none() {
+            asked.through_app(app)
+        } else {
+            asked
+        })
     }
 
     /// The current caller of `running` on `peer_id`, and how far it was

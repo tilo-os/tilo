@@ -681,11 +681,20 @@ impl JoinedChannel {
             // of an application, else as the person whose press it follows.
             // Anything else, including what continues an invocation the app made
             // of itself, is the app's own API's to decide.
+            let steps_into = matches!(
+                &request.message,
+                tilo_actions::remote::RemoteActionMessage::Invoke(invoke)
+                    if invoke.on_behalf_of.is_some()
+            );
+            // Whether the call continues an invocation someone else asked of this app, and is
+            // decided as them.
+            let mut asked_of_app = false;
             let (decided, continued_origin) = if let Some(made_as) =
                 state.child_call(peer_id, &request.message)
             {
                 // A call this connection made inside an invocation delivered to it is followed
                 // and cancelled as the caller it was made as.
+                asked_of_app = true;
                 (Some(Ok(made_as)), None)
             } else if page_shell {
                 // The page's person's catalogue, decided by this device as them: every other app
@@ -696,7 +705,10 @@ impl JoinedChannel {
                     .app_request_caller(peer_id, &route.app_id, &person, &request.message, press)
                     .await
                 {
-                    Some(Ok((caller, origin))) => (Some(Ok(caller)), origin),
+                    Some(Ok((caller, origin))) => {
+                        asked_of_app = steps_into;
+                        (Some(Ok(caller)), origin)
+                    }
                     Some(Err(refused)) => (Some(Err(refused)), None),
                     None => (None, None),
                 }
@@ -762,9 +774,14 @@ impl JoinedChannel {
                 || continued_origin
                     .as_ref()
                     .is_some_and(InvocationCaller::the_persons_press);
+            // An agent's step through the app is not the app reaching out by itself either: it is
+            // decided where it lands as the agent through the app, reaching only what both of
+            // them may, on the proof of the invocation the agent signed.
+            let agent_steps = asked_of_app && caller.acting().is_agent();
             if let (Some(app_id), tilo_actions::remote::RemoteActionMessage::Invoke(invoke)) =
                 (caller.acting().app(), &request.message)
                 && !their_press
+                && !agent_steps
                 && serving.is_none()
                 && let Err(refused) = state.app_action_consent(&person, app_id, invoke)
             {
