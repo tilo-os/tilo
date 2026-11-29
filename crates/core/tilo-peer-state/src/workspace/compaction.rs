@@ -106,6 +106,22 @@ pub fn nothing_past_base(doc: &mut AutoCommit) -> bool {
     past == 0 || (past == 1 && named(doc).is_some())
 }
 
+/// Whether `doc` starts from a base that names no device that made it: a
+/// history no device holding nothing of the workspace takes in
+/// ([`verified_start`]), until a device of its owner or of an administrator
+/// starts it over from a base it signs.
+#[must_use]
+pub fn names_no_maker(doc: &AutoCommit) -> bool {
+    super::base::generation(doc) > 0
+        && !matches!(
+            named(doc),
+            Some(SignedMembershipOp {
+                command: MembershipOpCommand::Compact { .. },
+                ..
+            })
+        )
+}
+
 /// The compaction `doc` starts from, as its base names it, unverified.
 fn named(doc: &AutoCommit) -> Option<SignedMembershipOp> {
     match doc.get(ROOT, COMPACTION_KEY) {

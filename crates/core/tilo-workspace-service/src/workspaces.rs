@@ -897,8 +897,12 @@ impl HostedWorkspace {
             candidate.carry_onto_base(replica, &device)?;
         }
         let arriving = !member_roots(&candidate, now).is_subset(&member_roots(replica, now));
-        let compacts = match self.compacts(&candidate, &device) {
-            Some(cert) if candidate.compaction_due(arriving) => {
+        // A history starting from a base that names no maker is one no server takes in as it is
+        // handed the workspace: any device of an administering person's starts it over from a
+        // base it signs, whichever one the governance names to make bases.
+        let restarts = candidate.base_names_no_maker();
+        let compacts = match self.compacts(&candidate, &device, restarts) {
+            Some(cert) if restarts || candidate.compaction_due(arriving) => {
                 candidate.compact_workspace(&cert, key, now)?
             }
             _ => false,
@@ -936,13 +940,18 @@ impl HostedWorkspace {
     /// one its governance names to do it
     /// ([`tilo_peer_state::PeerGovernance::base_maker`]), so two devices do not
     /// each start it over; the device the workspace was made on while its
-    /// governance names none.
-    fn compacts(&self, candidate: &StatePeer, device: &[u8; 32]) -> Option<DeviceCert> {
+    /// governance names none. Any such device does when `any_device`.
+    fn compacts(
+        &self,
+        candidate: &StatePeer,
+        device: &[u8; 32],
+        any_device: bool,
+    ) -> Option<DeviceCert> {
         let maker = candidate
             .governance()
             .base_maker()
             .unwrap_or(self.record.owner.device_public_key);
-        if maker != *device {
+        if maker != *device && !any_device {
             return None;
         }
         candidate

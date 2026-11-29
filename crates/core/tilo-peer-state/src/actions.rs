@@ -765,6 +765,23 @@ impl ActionService {
         RemoteDevice(self.device_at(endpoint, addr, workspace, None, None))
     }
 
+    /// [`Self::remote`] for a device whose answer may take up to `within`: an operation the
+    /// device runs whole before it answers, such as taking in a workspace handed to it.
+    #[must_use]
+    pub fn remote_answering_within(
+        &self,
+        endpoint: &Endpoint,
+        addr: &EndpointAddr,
+        workspace: &str,
+        within: Duration,
+    ) -> RemoteDevice {
+        let mut device = self.device_at(endpoint, addr, workspace, None, None);
+        if let Some(device) = Arc::get_mut(&mut device) {
+            device.answered_within = within;
+        }
+        RemoteDevice(device)
+    }
+
     /// [`Self::remote`] for a device this device places `workspace`'s work on: every request
     /// carries `placement`, this device's signed address for the workspace, so a device that does
     /// not hold the workspace yet holds it from here ([`Workspaces::read_for`]).
@@ -805,6 +822,7 @@ impl ActionService {
             answers: Arc::downgrade(&self.0),
             next_correlation: AtomicU64::new(1),
             follow: Following::default(),
+            answered_within: REPLY_DEADLINE,
         })
     }
 
@@ -830,6 +848,7 @@ impl ActionService {
             answers: std::sync::Weak::new(),
             next_correlation: AtomicU64::new(1),
             follow: Following::default(),
+            answered_within: REPLY_DEADLINE,
         }))
     }
 
@@ -2019,6 +2038,8 @@ struct Device {
     answers: std::sync::Weak<Inner>,
     next_correlation: AtomicU64,
     follow: Following,
+    /// How long one request waits for the device's answer.
+    answered_within: Duration,
 }
 
 /// How this device reaches the one its requests go to.
@@ -2398,7 +2419,7 @@ impl Device {
         tokio::io::AsyncWriteExt::shutdown(&mut send)
             .await
             .map_err(|error| unavailable(&error.to_string()))?;
-        tokio::time::timeout(REPLY_DEADLINE, read_frame(&mut recv))
+        tokio::time::timeout(self.answered_within, read_frame(&mut recv))
             .await
             .map_err(|_| unavailable("the device did not answer"))?
             .map_err(|error| unavailable(&error))?

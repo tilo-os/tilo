@@ -1493,7 +1493,14 @@ impl Workspaces {
         let host = &self.inner.host;
         // The host's own operations are asked naming no workspace: the other host decides them
         // by the signed invocation each one carries, not by a workspace's roster.
-        let actions = Arc::new(self.action_service().remote(&host.endpoint, &addr, ""));
+        // A host takes a workspace handed to it in whole before it answers, which for a large
+        // workspace takes longer than a plain call's answer does.
+        let actions = Arc::new(self.action_service().remote_answering_within(
+            &host.endpoint,
+            &addr,
+            "",
+            HOST_ANSWERED,
+        ));
         if actions.device() != device {
             return Err(format!(
                 "the device reached is {}, not {}",

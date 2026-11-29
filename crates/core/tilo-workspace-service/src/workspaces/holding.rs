@@ -226,13 +226,18 @@ const NOT_A_HOLDER: &str =
 const NOT_NAMED: &str = "a workspace is handed to a server only with its owner's change naming the \
      server among its holders";
 
-/// Whether `peer`'s governance names `caller`'s device among the
-/// workspace's holders, by the address it signed.
-fn names_holder(peer: &StatePeer, caller: &DeviceCert) -> bool {
-    peer.governance()
-        .keeping_devices()
-        .iter()
-        .any(|hint| hint.host.device_public_key == caller.device_public_key)
+/// Whether `caller` hands over the workspace `peer` is this server's copy of:
+/// a device its governance names among the workspace's holders, by the address
+/// it signed, or one of its owner's, whose decision whom it is held by is. The
+/// owner's device that keeps their identity is no holder, and hands the
+/// workspace over again to a server that kept a copy from an earlier hand-over.
+fn hands_over(peer: &StatePeer, caller: &DeviceCert) -> bool {
+    caller.user_public_key == peer.owner()
+        || peer
+            .governance()
+            .keeping_devices()
+            .iter()
+            .any(|hint| hint.host.device_public_key == caller.device_public_key)
 }
 
 /// That `peer`'s governance names `caller` among the workspace's holders,
@@ -339,7 +344,7 @@ impl Workspaces {
         let state = if let Some(held) = held {
             let member = {
                 let copy = held.lock().await;
-                if !names_holder(&copy.peer(), caller) {
+                if !hands_over(&copy.peer(), caller) {
                     return Err(NOT_A_HOLDER.into());
                 }
                 copy.member.is_some()
@@ -489,7 +494,7 @@ impl Workspaces {
             // Held here before and let go: its files are where it
             // stands, and the hand-over brings what it missed, from one
             // of the holders those files name.
-            if !names_holder(&hosted.peer(), caller) {
+            if !hands_over(&hosted.peer(), caller) {
                 return Err(NOT_A_HOLDER.into());
             }
             let _ = std::fs::remove_file(path.with_extension(super::RELEASED));
@@ -945,5 +950,22 @@ impl Holders {
     /// Where this device's copy stands against the other holders.
     pub(super) fn links(&self) -> &Links {
         &self.links
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tilo_peer_state::fixture::{Founding, device};
+
+    /// The owner's device hands a workspace over though no holder names it; another person's
+    /// device that is no holder does not.
+    #[test]
+    fn the_owners_device_hands_a_workspace_over_and_a_strangers_does_not() {
+        let owner = device(1, 2);
+        let copy = Founding::by(&owner).peer();
+        let (_, laptop) = device(1, 3);
+        assert!(super::hands_over(&copy, &laptop));
+        let (_, stranger) = device(5, 6);
+        assert!(!super::hands_over(&copy, &stranger));
     }
 }

@@ -9,8 +9,8 @@ impl StatePeer {
     /// is given the workspace as it stands, not what was withdrawn before.
     /// Every receiver takes it only from a device of the workspace's owner or
     /// of an administrator, so only theirs make one that reaches anyone.
-    /// Returns whether it did: a document holding nothing past its base stays
-    /// as it is.
+    /// Returns whether it did: a document holding nothing past a base its
+    /// maker signed stays as it is.
     ///
     /// # Errors
     /// `device` is not of the workspace's owner or an administrator, or the
@@ -30,7 +30,10 @@ impl StatePeer {
             );
         }
         let mut doc = (*held).clone();
-        if doc.get_heads().is_empty() || workspace::compaction::nothing_past_base(&mut doc) {
+        if doc.get_heads().is_empty()
+            || (!workspace::compaction::names_no_maker(&doc)
+                && workspace::compaction::nothing_past_base(&mut doc))
+        {
             return Ok(false);
         }
         // The base starts the workspace's history again as its next generation, so it is signed
@@ -98,6 +101,21 @@ impl StatePeer {
     }
 }
 
+impl StatePeer {
+    /// Whether the workspace's history starts from a base that names no
+    /// device that made it ([`workspace::compaction::names_no_maker`]): no
+    /// server or device that holds nothing of it yet takes it in until a device
+    /// of its owner or of an administrator starts it over
+    /// ([`Self::compact_workspace`]).
+    #[must_use]
+    pub fn base_names_no_maker(&self) -> bool {
+        self.core
+            .workspace_doc
+            .as_deref()
+            .is_some_and(workspace::compaction::names_no_maker)
+    }
+}
+
 /// Changes past a base after which the workspace's history starts over from a new one, however
 /// light they are ([`StatePeer::compaction_due`]).
 const MAX_CHANGES_PAST_BASE: usize = 256;
@@ -146,5 +164,39 @@ impl StatePeer {
                     .iter()
                     .any(|op| !op.pred.is_empty())
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::fixture::{Founding, WORKSPACE, at, device};
+    use crate::workspace::compaction;
+
+    /// A history starting from a base that names no maker is one no newcomer
+    /// takes in: the owner's device starts it over from a base it signs, even
+    /// with nothing written past the unsigned one.
+    #[test]
+    fn an_owners_device_signs_a_base_that_names_no_maker_again() {
+        let (key, owner) = device(1, 2);
+        let mut peer = Founding::by(&(key.clone(), owner.clone())).peer();
+        let held = peer.core.workspace_doc.clone().unwrap();
+        let unsigned = crate::workspace::base::rebase(
+            &held,
+            peer.workspace_actor_in(&owner.device_public_key, 1),
+        )
+        .unwrap();
+        peer.core.workspace_doc = Some(held.rebased_into(unsigned));
+        assert!(peer.base_names_no_maker());
+        assert_eq!(
+            compaction::verified_start(peer.core.workspace_doc.as_deref().unwrap(), WORKSPACE),
+            Err(compaction::CompactionRefusal::Unsigned)
+        );
+
+        assert!(peer.compact_workspace(&owner, &key, at()).unwrap());
+        assert!(!peer.base_names_no_maker());
+        assert_eq!(
+            compaction::verified_start(peer.core.workspace_doc.as_deref().unwrap(), WORKSPACE),
+            Ok(())
+        );
     }
 }
