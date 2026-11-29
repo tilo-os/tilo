@@ -1161,9 +1161,14 @@ fn the_repl_finds_what_place_found_places() {
 #[test]
 fn an_installed_apps_actions_and_root_are_named_as_it_declares_them() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    crate::common::app_store();
+    let store = crate::common::app_store().to_path_buf();
     let root = private_home();
-    let mut session = crate::common::api_session(root.path(), |_| Vec::new());
+    // The apps this run built are the store the session and its daemon read, named after the
+    // daemon's home named its own: the catalogue lists them as installed.
+    let mut session = crate::common::api_session(root.path(), |_| {
+        tilo_test_env::pin("TILO_APPS_DATA_DIR", &store);
+        Vec::new()
+    });
     until(&mut session, "the bar's controls", |session| {
         on_screen(session, "Notifications").is_some()
     });

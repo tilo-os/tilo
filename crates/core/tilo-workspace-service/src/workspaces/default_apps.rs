@@ -196,7 +196,14 @@ fn cached(catalog: &package_store::Catalog, app: &str) -> Option<AppRelease> {
     let surface = match package_store::integrity::signed_surface(&package) {
         Some(bytes) => {
             collab_types::surface::SurfaceFile::compiled(&bytes).ok()?;
-            blake3::hash(&bytes).to_hex().to_string()
+            let hash = blake3::hash(&bytes).to_hex().to_string();
+            // A workspace founded with this release runs the app from its first frame, before any
+            // member could answer for the surface: keep the bytes here, so the store that judges
+            // the app's records declares its types rather than refusing them as undeclared. A
+            // page keeps no surfaces of its own.
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::surfaces::keep(&hash, &bytes);
+            hash
         }
         None => String::new(),
     };

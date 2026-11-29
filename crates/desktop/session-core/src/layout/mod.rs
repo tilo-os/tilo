@@ -1585,28 +1585,22 @@ impl Layout {
         self.handle
             .read(|tree| {
                 tree.active_workspace()?
-                    .members
-                    .iter()
-                    .find(|member| member.id.person_id() == Some(person) && !member.name.is_empty())
-                    .map(|member| member.name.clone())
+                    .person_name(person)
+                    .map(str::to_owned)
             })
             .unwrap_or_else(|| person.to_owned())
     }
 
-    /// The person's name as the workspace in front lists them, or their id where it lists no name.
+    /// The person's name as the workspace in front lists them: empty where it lists no name,
+    /// which no view shows as their key. A person nobody named yet reads as "You".
     fn person_name(&self) -> String {
         self.handle
             .read(|tree| {
                 tree.active_workspace()?
-                    .members
-                    .iter()
-                    .find(|member| {
-                        member.id.person_id() == Some(self.person.as_str())
-                            && !member.name.is_empty()
-                    })
-                    .map(|member| member.name.clone())
+                    .person_name(&self.person)
+                    .map(str::to_owned)
             })
-            .unwrap_or_else(|| self.person.clone())
+            .unwrap_or_default()
     }
 
     /// The query `place` shows, if it shows one.
