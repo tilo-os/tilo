@@ -729,7 +729,10 @@ impl App {
             return;
         }
         let connected = self.collaboration.manager.is_connected();
-        let ended = if connected && !carried {
+        // A window opens at once and joins in the background: what waits goes out with the
+        // route, and the wait ends as it would once the route carried the surface.
+        let joining = !connected && self.collaboration.manager.is_joining();
+        let ended = if (connected && !carried) || joining {
             let Some(why) = self.held_own_invocations_ended() else {
                 return;
             };
@@ -1098,9 +1101,15 @@ impl App {
         asks: bool,
     ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
         let mut made = None;
+        // A window opens at once on its local replica and joins its workspace in the
+        // background ([`crate::launch::window_join`]): a call made meanwhile is held by
+        // [`Self::send_own_invocation`] until the route carries the surface that offers it,
+        // or refused with why when the join fails. Only a connection that has gone is offline.
+        let reachable =
+            self.collaboration.manager.is_connected() || self.collaboration.manager.is_joining();
         let started = Self::dispatch_broker_request(
             &mut self.actions.next_broker_request_id,
-            self.collaboration.manager.is_connected(),
+            reachable,
             address,
             typed_arguments,
             argument,
@@ -1121,16 +1130,18 @@ impl App {
         Ok(started)
     }
 
+    /// `reachable`: a route to the workspace's broker stands, joined or still joining, so the
+    /// call goes out now or is held until it can ([`Self::send_own_invocation`]).
     #[cfg(feature = "model")]
     fn dispatch_broker_request(
         next_request_id: &mut Option<u64>,
-        connected: bool,
+        reachable: bool,
         address: &tilo_actions::ActionAddress,
         typed_arguments: Option<&serde_json::Map<String, serde_json::Value>>,
         argument: Option<&str>,
         send: impl FnOnce(u64, tilo_actions::remote::InvokeRequest),
     ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        if !connected {
+        if !reachable {
             return Err(tilo_actions::ApiError::Unavailable {
                 code: "authoritative_host_unavailable".into(),
                 reason: "This operation requires the workspace action broker, but collaboration is offline".into(),

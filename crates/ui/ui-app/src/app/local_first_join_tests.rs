@@ -294,4 +294,57 @@ tilo_test_env::scenario! {
             app.collaboration_state().is_ready() && app.collaboration.held_requests.is_empty()
         });
     }
+
+    phase a_press_of_an_action_that_asks_waits_for_the_join_and_goes_out_with_it;
+    {
+        let mut probe = joining(runtime_collab::WorkspaceStatus::Ready);
+        let address = tilo_actions::ActionAddress::new("probe:shared", "confirm");
+        let snapshots = crate::bound_dispatch::discover_bound_resources(
+            probe.app.root_widget.as_ref(),
+            &probe.app.state.doc,
+            Some(&address),
+        )
+        .unwrap();
+        let target = crate::bound_dispatch::select_bound_target(&snapshots, &address, None)
+            .unwrap()
+            .expect("the window publishes the action its control reports");
+        assert!(probe.app.collaboration.manager.is_joining());
+        // The person presses the control while the window joins, as the app draws controls
+        // before its route is joined.
+        let intent = tilo_actions::ControlInvocation {
+            address: address.clone(),
+            arguments: serde_json::Map::new(),
+        };
+        let taken = probe.app.dispatch_bound_control_invocation(
+            &target,
+            &intent,
+            None,
+            tilo_ui_base::widget::controls::Origin::Person,
+            None,
+        );
+        assert!(taken, "the press is taken, and not refused as unreachable");
+        assert_eq!(
+            probe.app.actions.held_own_invocations.len(),
+            1,
+            "the press waits for the route that offers its action"
+        );
+        assert!(
+            probe.app.actions.refusals.is_empty(),
+            "the person is told nothing was unreachable"
+        );
+        assert_eq!(
+            probe.broker.changes_sent(),
+            0,
+            "nothing goes out before the route is joined"
+        );
+
+        probe.broker.answer();
+        probe.pump_until("the press carried on its route", |app| {
+            app.collaboration_state().is_ready() && app.actions.held_own_invocations.is_empty()
+        });
+        assert!(
+            probe.app.actions.refusals.is_empty(),
+            "the press asked the device, once the route carried it"
+        );
+    }
 }
