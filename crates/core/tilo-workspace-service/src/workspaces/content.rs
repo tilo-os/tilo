@@ -1137,15 +1137,16 @@ impl Workspaces {
         self.inner.content.owed.lock_recover().take(workspace, hash);
     }
 
-    /// The bytes of content `hash` of `app_id` this device keeps for `workspace`.
+    /// The bytes of content `hash` of `app_id` this device keeps for `workspace`: the members'
+    /// content first, since almost every hash is theirs, and an app's own code only when no
+    /// store has it. Both are named by the same hash, so either answers the same bytes.
     pub(super) fn read_kept(&self, workspace: &str, app_id: &str, hash: &str) -> Option<Vec<u8>> {
-        self.app_code(workspace, app_id, hash).or_else(|| {
-            self.inner
-                .content
-                .get()
-                .iter()
-                .find_map(|source| source.read(workspace, app_id, hash))
-        })
+        self.inner
+            .content
+            .get()
+            .iter()
+            .find_map(|source| source.read(workspace, app_id, hash))
+            .or_else(|| self.app_code(workspace, app_id, hash))
     }
 
     /// The bytes of an app's own code this device keeps for `workspace`: the package file a
