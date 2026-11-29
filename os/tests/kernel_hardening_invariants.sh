@@ -1024,9 +1024,12 @@ grep -Fq '(filecon "/var/lib/tilo/fs(/.*)?" any (system_u object_r tilo_fs_state
   || { bad 'tilo-base.cil does not type the directory fs keeps the capability list in'; fs_policy_fail=1; }
 grep -Fq '(allow tilo_fs_t tilo_fs_state_t (file (getattr open read write create rename unlink lock setattr ioctl)))' <<<"$fs_policy_active" \
   || { bad 'tilo-base.cil does not let fs keep the session capability list'; fs_policy_fail=1; }
-# tmpfiles makes the directory and seeds the list at boot, from its own domain.
+# tmpfiles makes the directory and seeds the list at boot, from its own domain: its copy clones
+# the seed into the new file where the filesystem can, which is an ioctl on the file's type.
 grep -Fq '(allow systemd_tmpfiles_t tilo_fs_state_t (dir (create getattr setattr search write add_name)))' <<<"$fs_policy_active" \
   || { bad 'tilo-base.cil does not let tmpfiles make the directory fs keeps the list in'; fs_policy_fail=1; }
+grep -Fq '(allow systemd_tmpfiles_t tilo_fs_state_t (file (create getattr setattr open write ioctl)))' <<<"$fs_policy_active" \
+  || { bad 'tilo-base.cil does not let tmpfiles seed the capability list, whose copy clones the seed'; fs_policy_fail=1; }
 if grep -Eq '\(allow tilo_fs_t var_lib_t \((dir|file) \([^)]*(write|create|add_name|remove_name|unlink|rename)' <<<"$fs_policy_active"; then
   bad 'tilo-base.cil lets tilo_fs_t write the device state root beyond its own directory'
   fs_policy_fail=1

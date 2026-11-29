@@ -145,9 +145,10 @@
 (allow tilo_fs_t tilo_fs_state_t (file (getattr open read write create rename unlink lock setattr ioctl)))
 ; tmpfiles makes that directory and seeds the shipped list into it at boot, in its own domain:
 ; the entry added to the directory it just made, and the file created and written with the
-; type the path names.
+; type the path names. Its copy clones the seed into the new file where the filesystem can
+; (an ioctl), which the file type must allow or the seed's copy is a denial.
 (allow systemd_tmpfiles_t tilo_fs_state_t (dir (create getattr setattr search write add_name)))
-(allow systemd_tmpfiles_t tilo_fs_state_t (file (create getattr setattr open write)))
+(allow systemd_tmpfiles_t tilo_fs_state_t (file (create getattr setattr open write ioctl)))
 ; --native-owner names the local person by uid; fs resolves accounts.
 (allow tilo_fs_t passwd_file_t (file (getattr open read)))
 ; fs tells whether this computer's daemon is the system's, which the unit file's name says even
