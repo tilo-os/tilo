@@ -173,8 +173,8 @@ pub trait MetaExt {
     fn resource_type(&self) -> String;
 
     /// The kinds the package's own records are of, as its signed manifest declares them: each
-    /// root's, the kind of each of its sealed records (Mail's mailbox, the vault), and each
-    /// person's own state of it. An app reads and acts
+    /// root's, each record type's it keeps itself, the kind of each of its sealed records (Mail's
+    /// mailbox, the vault), and each person's own state of it. An app reads and acts
     /// in its own node only within the kinds it declares, so a record it keeps of a kind left out
     /// would be refused to it.
     fn declared_kinds(&self) -> Vec<String>;
@@ -330,6 +330,14 @@ impl MetaExt for Meta {
                 .find(|declared| declared.id == *id)
                 .map(|declared| self.kind_of(&declared.name))
         });
+        // Every record the package keeps under its roots is of a kind of its own: an action on
+        // one (a migration's `review`) is the app's, as an action on its root is. A type another
+        // provider keeps (`origin:`) is not the package's to declare.
+        let records = self
+            .types
+            .iter()
+            .filter(|declared| declared.origin.is_none())
+            .map(|declared| self.kind_of(&declared.name));
         // Its sealed records: the package's own, and those the system keeps for it at a fixed id.
         let kept_apart = collab_types::sealed_kind(&self.app, "")
             .into_iter()
@@ -341,6 +349,7 @@ impl MetaExt for Meta {
             )
             .map(std::borrow::Cow::into_owned);
         for kind in roots
+            .chain(records)
             .chain(kept_apart)
             .chain([tilolang::PERSONAL_RESOURCE_TYPE.to_owned()])
         {
@@ -420,5 +429,15 @@ type Note {
             task.field(&id_of(task, "due")).map(|f| f.kind),
             Some(MergeKind::Register)
         );
+    }
+    /// A record the package keeps of its own type is of a kind its manifest declares, so an
+    /// action published on it (a task's `complete`) is the app's to run, as one on its root is.
+    #[test]
+    fn every_record_type_of_the_package_is_a_declared_kind() {
+        let meta = meta();
+        let kinds = meta.declared_kinds();
+        for ty in ["Task", "Note"] {
+            assert!(kinds.contains(&meta.kind_of(ty)), "{ty}: {kinds:?}");
+        }
     }
 }
