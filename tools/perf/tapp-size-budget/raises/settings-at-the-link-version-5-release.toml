@@ -1,0 +1,5 @@
+reason = "The signed app release that brings the store up to process link version 5 and runtime interface 66 measured Settings at 1,918,464 bytes on x86_64, 411,136 over its budget, so no app could be published for a Tilo that refuses every earlier build. The amount is the excess rounded up to 64 KiB, measured by t run r962cc82ef1"
+run = "r962cc82ef1"
+
+[apps."so.tilo.settings"]
+x86_64 = 458752
