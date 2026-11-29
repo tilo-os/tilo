@@ -593,7 +593,7 @@ impl Env {
                     if !crate::checker::is_template(&view) {
                         continue;
                     }
-                    templates::qualify(&mut view, &meta.app, &meta.app, &names);
+                    templates::qualify(&mut view, &meta.app, &names);
                     self.templates.push(Template {
                         ns: Some(meta.app.clone()),
                         decl: view,

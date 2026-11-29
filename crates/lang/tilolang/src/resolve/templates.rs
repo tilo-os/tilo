@@ -57,10 +57,10 @@ impl PackageNames {
 }
 
 /// Rewrite `view`'s body so every unqualified reference to one of `names` — a top-level item of the
-/// package it came from — is qualified with the package's id `package`, marked
+/// package it came from — is qualified with the id of that package `package`, marked
 /// [`ast::Ident::from_template_of`] with `package`. A name bound inside the template is left as
 /// written, as are built-ins and `std`'s names.
-pub fn qualify(view: &mut ast::ViewDecl, alias: &str, package: &str, names: &PackageNames) {
+pub fn qualify(view: &mut ast::ViewDecl, package: &str, names: &PackageNames) {
     let mut scope = Scope::new();
     // The parameters are the template's own names, before its body reads any of them.
     for p in &view.params {
@@ -69,12 +69,12 @@ pub fn qualify(view: &mut ast::ViewDecl, alias: &str, package: &str, names: &Pac
     // The parameters' types name the package's types too (`a: Layout`), and their defaults read the
     // parameters before them, which are bound already.
     for p in &mut view.params {
-        qualify_type(&mut p.ty, alias, package, names);
+        qualify_type(&mut p.ty, package, names);
         if let Some(default) = &mut p.default {
-            qualify_expr(default, alias, package, names, &mut scope);
+            qualify_expr(default, package, names, &mut scope);
         }
     }
-    qualify_ui(&mut view.body, alias, package, names, &mut scope);
+    qualify_ui(&mut view.body, package, names, &mut scope);
 }
 
 /// The names bound so far, innermost last: a plain name found here is the template's own and is never
@@ -112,20 +112,14 @@ impl Scope {
     }
 }
 
-fn qualify_ui(
-    body: &mut [UiStmt],
-    alias: &str,
-    package: &str,
-    names: &PackageNames,
-    scope: &mut Scope,
-) {
+fn qualify_ui(body: &mut [UiStmt], package: &str, names: &PackageNames, scope: &mut Scope) {
     scope.push();
     for stmt in body.iter_mut() {
         match &mut stmt.kind {
             UiKind::Call(call) => {
                 // The call's own expression is read with the names around it; the block's opening names are
                 // bound only inside the block.
-                qualify_expr(&mut call.call, alias, package, names, scope);
+                qualify_expr(&mut call.call, package, names, scope);
                 let opens = !call.params.is_empty();
                 if opens {
                     scope.push();
@@ -134,72 +128,72 @@ fn qualify_ui(
                     }
                 }
                 if let Some(block) = &mut call.block {
-                    qualify_ui(block, alias, package, names, scope);
+                    qualify_ui(block, package, names, scope);
                 }
                 if opens {
                     scope.pop();
                 }
             }
             UiKind::For { var, iter, body } => {
-                qualify_expr(iter, alias, package, names, scope);
+                qualify_expr(iter, package, names, scope);
                 scope.push();
                 scope.bind(var.name.clone());
-                qualify_ui(body, alias, package, names, scope);
+                qualify_ui(body, package, names, scope);
                 scope.pop();
             }
             UiKind::If { cond, then, els } => {
-                qualify_expr(cond, alias, package, names, scope);
-                qualify_ui(then, alias, package, names, scope);
+                qualify_expr(cond, package, names, scope);
+                qualify_ui(then, package, names, scope);
                 if let Some(els) = els {
-                    qualify_ui(els, alias, package, names, scope);
+                    qualify_ui(els, package, names, scope);
                 }
             }
             UiKind::Match { scrutinee, arms } => {
-                qualify_expr(scrutinee, alias, package, names, scope);
+                qualify_expr(scrutinee, package, names, scope);
                 for arm in arms {
                     scope.push();
                     for b in &arm.pattern.binds {
                         scope.bind(b.name.clone());
                     }
-                    qualify_ui(&mut arm.body, alias, package, names, scope);
+                    qualify_ui(&mut arm.body, package, names, scope);
                     scope.pop();
                 }
             }
             UiKind::Let { name, ty, value } => {
-                qualify_expr(value, alias, package, names, scope);
+                qualify_expr(value, package, names, scope);
                 if let Some(ty) = ty {
-                    qualify_type(ty, alias, package, names);
+                    qualify_type(ty, package, names);
                 }
                 scope.bind(name.name.clone());
             }
             UiKind::IfLet { binds, then, els } => {
                 // The bindings' values are read before the names are bound.
                 for b in binds.iter_mut() {
-                    qualify_expr(&mut b.value, alias, package, names, scope);
+                    qualify_expr(&mut b.value, package, names, scope);
                 }
                 scope.push();
                 for b in binds.iter() {
                     scope.bind(b.name.name.clone());
                 }
-                qualify_ui(then, alias, package, names, scope);
+                qualify_ui(then, package, names, scope);
                 scope.pop();
                 if let Some(els) = els {
-                    qualify_ui(els, alias, package, names, scope);
+                    qualify_ui(els, package, names, scope);
                 }
             }
             UiKind::State(state) => {
-                qualify_type(&mut state.ty, alias, package, names);
+                qualify_type(&mut state.ty, package, names);
                 if let Some(default) = &mut state.default {
-                    qualify_expr(default, alias, package, names, scope);
+                    qualify_expr(default, package, names, scope);
                 }
                 scope.bind(state.name.name.clone());
             }
             UiKind::Fact { label, value, .. } => {
-                qualify_expr(label, alias, package, names, scope);
-                qualify_expr(value, alias, package, names, scope);
+                qualify_expr(label, package, names, scope);
+                qualify_expr(value, package, names, scope);
             }
             UiKind::Part { body, .. } => {
-                qualify_ui(body, alias, package, names, scope);
+                qualify_ui(body, package, names, scope);
             }
             UiKind::On {
                 param, at, action, ..
@@ -207,11 +201,11 @@ fn qualify_ui(
                 scope.push();
                 for p in [param.as_mut(), at.as_deref_mut()].into_iter().flatten() {
                     if let Some(ty) = &mut p.ty {
-                        qualify_type(ty, alias, package, names);
+                        qualify_type(ty, package, names);
                     }
                     scope.bind(p.name.name.clone());
                 }
-                qualify_expr(action, alias, package, names, scope);
+                qualify_expr(action, package, names, scope);
                 scope.pop();
             }
         }
@@ -219,12 +213,12 @@ fn qualify_ui(
     scope.pop();
 }
 
-fn qualify_type(ty: &mut TypeExpr, alias: &str, package: &str, names: &PackageNames) {
+fn qualify_type(ty: &mut TypeExpr, package: &str, names: &PackageNames) {
     match &mut ty.kind {
         TypeExprKind::Named(path) => {
             if path.len() == 1 && names.holds(&path[0].name) {
                 let span = path[0].span;
-                path.insert(0, ast::Ident::plain(alias.to_owned(), span));
+                path.insert(0, ast::Ident::plain(package.to_owned(), span));
                 if let Some(last) = path.last_mut() {
                     last.from_template_of = Some(package.to_owned());
                 }
@@ -232,37 +226,31 @@ fn qualify_type(ty: &mut TypeExpr, alias: &str, package: &str, names: &PackageNa
         }
         TypeExprKind::Generic(_, args) => {
             for a in args {
-                qualify_type(a, alias, package, names);
+                qualify_type(a, package, names);
             }
         }
         TypeExprKind::Tuple(items) | TypeExprKind::Union(items) => {
             for a in items {
-                qualify_type(a, alias, package, names);
+                qualify_type(a, package, names);
             }
         }
         TypeExprKind::Fn(params, result) => {
             for a in params {
-                qualify_type(a, alias, package, names);
+                qualify_type(a, package, names);
             }
-            qualify_type(result, alias, package, names);
+            qualify_type(result, package, names);
         }
     }
 }
 
-fn qualify_expr(
-    expr: &mut Expr,
-    alias: &str,
-    package: &str,
-    names: &PackageNames,
-    scope: &mut Scope,
-) {
+fn qualify_expr(expr: &mut Expr, package: &str, names: &PackageNames, scope: &mut Scope) {
     match &mut expr.kind {
         ExprKind::Ident(name) => {
             if !scope.holds(name) && names.holds(name) {
-                // `alias.name`: a field of the alias, marked as the template's own.
+                // `package.name`: a field of the package, marked as the template's own.
                 let span = expr.span;
                 let base = Expr {
-                    kind: ExprKind::Ident(alias.to_owned()),
+                    kind: ExprKind::Ident(package.to_owned()),
                     span,
                 };
                 let name_ident = ast::Ident {
@@ -277,35 +265,35 @@ fn qualify_expr(
             }
         }
         ExprKind::Field { base, .. } => {
-            qualify_expr(base, alias, package, names, scope);
+            qualify_expr(base, package, names, scope);
         }
-        ExprKind::OptChain { base, .. } => qualify_expr(base, alias, package, names, scope),
+        ExprKind::OptChain { base, .. } => qualify_expr(base, package, names, scope),
         ExprKind::Call { callee, args, .. } => {
-            qualify_expr(callee, alias, package, names, scope);
+            qualify_expr(callee, package, names, scope);
             for a in args {
-                qualify_expr(&mut a.value, alias, package, names, scope);
+                qualify_expr(&mut a.value, package, names, scope);
             }
         }
         ExprKind::Str(parts) => {
             for part in parts.iter_mut() {
                 if let ast::StrPart::Interp(inner) = part {
-                    qualify_expr(inner, alias, package, names, scope);
+                    qualify_expr(inner, package, names, scope);
                 }
             }
         }
         ExprKind::Range { lo, hi } => {
             for e in [lo, hi].into_iter().flatten() {
-                qualify_expr(e, alias, package, names, scope);
+                qualify_expr(e, package, names, scope);
             }
         }
         ExprKind::Match { scrutinee, arms } => {
-            qualify_expr(scrutinee, alias, package, names, scope);
+            qualify_expr(scrutinee, package, names, scope);
             for arm in arms.iter_mut() {
                 scope.push();
                 for b in &arm.pattern.binds {
                     scope.bind(b.name.clone());
                 }
-                qualify_expr(&mut arm.body, alias, package, names, scope);
+                qualify_expr(&mut arm.body, package, names, scope);
                 scope.pop();
             }
         }
@@ -313,78 +301,72 @@ fn qualify_expr(
             args: Some(args), ..
         } => {
             for a in args {
-                qualify_expr(&mut a.value, alias, package, names, scope);
+                qualify_expr(&mut a.value, package, names, scope);
             }
         }
-        ExprKind::Unary { operand, .. } => qualify_expr(operand, alias, package, names, scope),
+        ExprKind::Unary { operand, .. } => qualify_expr(operand, package, names, scope),
         ExprKind::Binary { lhs, rhs, .. } => {
-            qualify_expr(lhs, alias, package, names, scope);
-            qualify_expr(rhs, alias, package, names, scope);
+            qualify_expr(lhs, package, names, scope);
+            qualify_expr(rhs, package, names, scope);
         }
         ExprKind::Tuple(items) | ExprKind::List(items) => {
             for x in items {
-                qualify_expr(x, alias, package, names, scope);
+                qualify_expr(x, package, names, scope);
             }
         }
         ExprKind::If { cond, then, els } => {
-            qualify_expr(cond, alias, package, names, scope);
-            qualify_block(then, alias, package, names, scope);
+            qualify_expr(cond, package, names, scope);
+            qualify_block(then, package, names, scope);
             if let Some(els) = els {
-                qualify_expr(els, alias, package, names, scope);
+                qualify_expr(els, package, names, scope);
             }
         }
         ExprKind::IfLet { binds, then, els } => {
             // The bindings' values are read before the names are bound.
             for b in binds.iter_mut() {
-                qualify_expr(&mut b.value, alias, package, names, scope);
+                qualify_expr(&mut b.value, package, names, scope);
             }
             scope.push();
             for b in binds.iter() {
                 scope.bind(b.name.name.clone());
             }
-            qualify_block(then, alias, package, names, scope);
+            qualify_block(then, package, names, scope);
             scope.pop();
             if let Some(els) = els {
-                qualify_expr(els, alias, package, names, scope);
+                qualify_expr(els, package, names, scope);
             }
         }
-        ExprKind::Block(block) => qualify_block(block, alias, package, names, scope),
+        ExprKind::Block(block) => qualify_block(block, package, names, scope),
         ExprKind::Lambda { params, body } => {
             // A lambda's parameters are its own names: `x -> ...` reads `x` as itself.
             scope.push();
             for p in params {
                 scope.bind(p.name.clone());
             }
-            qualify_expr(body, alias, package, names, scope);
+            qualify_expr(body, package, names, scope);
             scope.pop();
         }
         ExprKind::Try(inner) | ExprKind::Suggest(inner) => {
-            qualify_expr(inner, alias, package, names, scope);
+            qualify_expr(inner, package, names, scope);
         }
-        ExprKind::Root(ty) => qualify_type(ty, alias, package, names),
+        ExprKind::Root(ty) => qualify_type(ty, package, names),
         _ => {}
     }
 }
 
-fn qualify_block(
-    block: &mut ast::Block,
-    alias: &str,
-    package: &str,
-    names: &PackageNames,
-    scope: &mut Scope,
-) {
+fn qualify_block(block: &mut ast::Block, package: &str, names: &PackageNames, scope: &mut Scope) {
     scope.push();
     for stmt in &mut block.stmts {
         match &mut stmt.kind {
             ast::StmtKind::Let { name, value, ty } => {
-                qualify_expr(value, alias, package, names, scope);
+                qualify_expr(value, package, names, scope);
                 if let Some(ty) = ty {
-                    qualify_type(ty, alias, package, names);
+                    qualify_type(ty, package, names);
                 }
                 scope.bind(name.name.clone());
             }
             ast::StmtKind::Assign { value, place, .. } => {
-                qualify_expr(value, alias, package, names, scope);
+                qualify_expr(value, package, names, scope);
                 for seg in &mut place.segs {
                     if !scope.holds(&seg.name) && names.holds(&seg.name) {
                         seg.from_template_of = Some(package.to_owned());
@@ -392,18 +374,18 @@ fn qualify_block(
                 }
             }
             ast::StmtKind::For { var, iter, body } => {
-                qualify_expr(iter, alias, package, names, scope);
+                qualify_expr(iter, package, names, scope);
                 scope.push();
                 scope.bind(var.name.clone());
-                qualify_block(body, alias, package, names, scope);
+                qualify_block(body, package, names, scope);
                 scope.pop();
             }
             ast::StmtKind::Return(e) => {
                 if let Some(e) = e {
-                    qualify_expr(e, alias, package, names, scope);
+                    qualify_expr(e, package, names, scope);
                 }
             }
-            ast::StmtKind::Expr(e) => qualify_expr(e, alias, package, names, scope),
+            ast::StmtKind::Expr(e) => qualify_expr(e, package, names, scope),
         }
     }
     scope.pop();
