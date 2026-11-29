@@ -599,40 +599,28 @@ pub fn target(action: &str) -> RemoteActionTarget {
     }
 }
 
-/// The resources the accounts' actions are published at, as a device's catalogue lists them: the
-/// accounts themselves, with their actions. What a provider answering in a workspace publishes
-/// beside its rows, so a call by address (`tilo.accounts/accounts#sign-ins`) finds what answers it.
+/// The package `tilo.accounts`, declared once: its resource tree, the surface code compiles
+/// `use tilo.accounts` against and the package a device whose host keeps it publishes all come
+/// from [`AccountsAction`] answered at [`RESOURCE`].
+pub const PACKAGE: tilo_resource::surface::Package<Accounts, AccountsAction> =
+    tilo_resource::surface::Package::new(RESOURCE, PROVIDER, "Connected accounts");
+
+/// The resources the package's actions are published at ([`PACKAGE`]).
 #[must_use]
 pub fn resources() -> Vec<tilo_actions::ResourceSpec> {
-    let mut spec = tilo_actions::ResourceSpec::new(RESOURCE, PROVIDER, "Connected accounts");
-    spec.app_id = Some(PROVIDER.to_owned());
-    vec![tilo_resource::effect::offer::<AccountsAction>(spec)]
+    PACKAGE.resources()
 }
 
-/// The accounts' actions as the package `tilo.accounts` offers them to code that holds no
-/// resource of its own (`use tilo.accounts as accounts`): every verb stands alone, and the
-/// reading stays a type. A build reads this package from the declaration itself, and a device
-/// whose host keeps the accounts publishes it beside its resources.
+/// The package's actions as code that holds no resource of its own calls them ([`PACKAGE`]).
 #[must_use]
 pub fn package_surface() -> tilo_actions::surface::Surface {
-    tilo_resource::surface::offered_surface::<Accounts, AccountsAction>(
-        RESOURCE,
-        "Connected accounts",
-    )
+    PACKAGE.surface()
 }
 
-/// The accounts' actions as the package `tilo.accounts`: its resource with the surface it
-/// offers. A device whose host keeps the accounts publishes this beside its resources.
+/// The package as a device whose host keeps it publishes it ([`PACKAGE`]).
 #[must_use]
 pub fn package() -> tilo_actions::remote::ProvidedPackage {
-    tilo_actions::remote::ProvidedPackage {
-        app: PROVIDER.to_owned(),
-        title: "Connected accounts".to_owned(),
-        resources: vec![tilo_actions::remote::ProvidedResource {
-            address: RESOURCE.to_owned(),
-            surface: package_surface(),
-        }],
-    }
+    PACKAGE.provided()
 }
 
 /// The id of the grant a device hands an app's own connection for the workspace's accounts:

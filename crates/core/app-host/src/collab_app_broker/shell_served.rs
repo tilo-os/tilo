@@ -71,7 +71,7 @@ impl Served {
                 }) as Arc<dyn ResourceReads>
             }),
             published: runtime_collab::wire::shell::device_app(&provider)
-                .map(|app| published(app, &catalogue))
+                .map(|app| catalogue.handed_on(app))
                 .unwrap_or_default(),
             provider: provider.clone(),
             catalogue: RwLock::new(catalogue),
@@ -151,51 +151,6 @@ impl Served {
         }
         self.link.close();
     }
-}
-
-/// The resources `catalogue` lists under fixed addresses, as the app `app`'s: where a call naming
-/// one of those addresses finds the provider ([`ActionProvider::published`]).
-pub(super) fn published(app: &str, catalogue: &CataloguePage) -> Vec<tilo_actions::ResourceSpec> {
-    let mut resources: Vec<tilo_actions::ResourceSpec> = Vec::new();
-    let actions = catalogue.rows.iter().filter_map(|row| row.action.as_ref());
-    // A document's edit is its record's, never at an address of its own.
-    for action in actions.filter(|action| action.kind != tilo_actions::OperationKind::Document) {
-        // The call itself reaches the provider over the shell's link: the spec says what the
-        // action is (its contract, its parameters) for the dispatch to admit it, and builds
-        // nothing of its own.
-        let type_id = format!("{app}.{}", action.address.action);
-        let built = type_id.clone();
-        let mut spec = tilo_actions::ActionSpec::typed_operation(
-            action.address.action.clone(),
-            action.action_label.clone(),
-            "",
-            action.kind,
-            type_id,
-            action.params.clone(),
-            move |_| tilo_actions::EncodedAction {
-                type_id: built.clone(),
-                payload: Vec::new(),
-            },
-        );
-        spec.type_mut().contract = action.contract.clone();
-        let resource = &action.address.resource;
-        if let Some(held) = resources
-            .iter_mut()
-            .find(|held| held.id.as_str() == resource)
-        {
-            held.actions.push(spec);
-        } else {
-            let mut held = tilo_actions::ResourceSpec::new(
-                resource.clone(),
-                action.resource_kind.clone(),
-                action.resource_label.clone(),
-            )
-            .with_action(spec);
-            held.app_id = Some(app.to_owned());
-            resources.push(held);
-        }
-    }
-    resources
 }
 
 /// `catalogue`, what the shell says `provider` offers.

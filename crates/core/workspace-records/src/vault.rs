@@ -548,38 +548,28 @@ pub fn effects(action: &str) -> Vec<tilo_actions::ActionEffect> {
         })
 }
 
-/// The resources the vault's actions are published at, as a device's catalogue lists them: the
-/// vault itself, with its actions. What a provider answering in a workspace publishes beside its
-/// rows, so a call by address (`tilo.vault/vault#add`) finds what answers it.
+/// The package `tilo.vault`, declared once: its resource tree, the surface code compiles
+/// `use tilo.vault` against and the package a device whose host keeps it publishes all come
+/// from [`VaultAction`] answered at [`RESOURCE`].
+pub const PACKAGE: tilo_resource::surface::Package<KeptItems, VaultAction> =
+    tilo_resource::surface::Package::new(RESOURCE, VAULT_KIND, "Vault");
+
+/// The resources the package's actions are published at ([`PACKAGE`]).
 #[must_use]
 pub fn resources() -> Vec<tilo_actions::ResourceSpec> {
-    let mut spec = tilo_actions::ResourceSpec::new(RESOURCE, VAULT_KIND, "Vault");
-    spec.app_id = Some(PROVIDER.to_owned());
-    vec![tilo_resource::effect::offer::<VaultAction>(spec)]
+    PACKAGE.resources()
 }
 
-/// The vault's actions as the package `tilo.vault` offers them to code that holds no resource of
-/// its own (`use tilo.vault as vault`): every verb stands alone, and the reading a verb answers
-/// (`list` answers [`KeptItems`]) stays a type. A build reads this package from the declaration
-/// itself, and a device whose host keeps the vault publishes it beside its resources.
+/// The package's actions as code that holds no resource of its own calls them ([`PACKAGE`]).
 #[must_use]
 pub fn package_surface() -> tilo_actions::surface::Surface {
-    tilo_resource::surface::offered_surface::<KeptItems, VaultAction>(RESOURCE, "Vault")
+    PACKAGE.surface()
 }
 
-/// The vault's actions as the package `tilo.vault`: its resource with the surface it offers.
-/// A device whose host keeps the vault publishes this beside its resources, so an app's `use`
-/// resolves to the actions the host answers.
+/// The package as a device whose host keeps it publishes it ([`PACKAGE`]).
 #[must_use]
 pub fn package() -> tilo_actions::remote::ProvidedPackage {
-    tilo_actions::remote::ProvidedPackage {
-        app: PROVIDER.to_owned(),
-        title: "Vault".to_owned(),
-        resources: vec![tilo_actions::remote::ProvidedResource {
-            address: RESOURCE.to_owned(),
-            surface: package_surface(),
-        }],
-    }
+    PACKAGE.provided()
 }
 
 /// The page login actions, which only a window of an app's own is answered.

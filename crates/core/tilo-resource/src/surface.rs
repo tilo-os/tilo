@@ -333,6 +333,61 @@ pub fn offered_surface<R: crate::JsonSchema, E: crate::Effect>(kind: &str, label
     }
 }
 
+/// A service's package (`tilo.vault`, `tilo.accounts`, `tilo.models`): the vocabulary `E` it
+/// answers at its one root resource, receiverless (`vault.list()`), and the reading `R` a verb
+/// answers. Its app is the vocabulary's operation. The resource tree a device publishes, the
+/// surface code compiles `use` against and the package a host offers all come from this one
+/// declaration, so none of them can drift from the others.
+pub struct Package<R, E> {
+    address: &'static str,
+    kind: &'static str,
+    title: &'static str,
+    declared: std::marker::PhantomData<fn() -> (R, E)>,
+}
+
+impl<R: crate::JsonSchema, E: crate::Effect> Package<R, E> {
+    /// The package whose root resource is `address`, of the kind `kind`, named `title`.
+    #[must_use]
+    pub const fn new(address: &'static str, kind: &'static str, title: &'static str) -> Self {
+        Self {
+            address,
+            kind,
+            title,
+            declared: std::marker::PhantomData,
+        }
+    }
+
+    /// The resources the package's actions are published at, as a device's catalogue lists
+    /// them: the root resource, offering every action of `E`, so a call by address
+    /// (`tilo.vault/vault#add`) finds what answers it.
+    #[must_use]
+    pub fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
+        let mut root = tilo_actions::ResourceSpec::new(self.address, self.kind, self.title);
+        root.app_id = Some(E::OPERATION.to_owned());
+        vec![crate::effect::offer::<E>(root)]
+    }
+
+    /// The package's actions as code that holds no resource of its own calls them
+    /// ([`offered_surface`]).
+    #[must_use]
+    pub fn surface(&self) -> Surface {
+        offered_surface::<R, E>(self.address, self.title)
+    }
+
+    /// The package as a device whose host keeps the service publishes it beside its resources.
+    #[must_use]
+    pub fn provided(&self) -> tilo_actions::remote::ProvidedPackage {
+        tilo_actions::remote::ProvidedPackage {
+            app: E::OPERATION.to_owned(),
+            title: self.title.to_owned(),
+            resources: vec![tilo_actions::remote::ProvidedResource {
+                address: self.address.to_owned(),
+                surface: self.surface(),
+            }],
+        }
+    }
+}
+
 /// The surface of the row type `R`, whose rows a reading carries with their
 /// addresses ([`crate::Handle`]): its kind, its name, and the effects `E` it
 /// offers on each row, called on the row's address. Its fields are the

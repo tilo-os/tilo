@@ -423,40 +423,28 @@ pub fn target(action: &str) -> RemoteActionTarget {
     }
 }
 
-/// The resources the providers' actions are published at, as a device's catalogue lists them: the
-/// providers themselves, with their actions. What a provider answering in a workspace publishes
-/// beside its rows, so a call by address (`tilo.models/models#set-key`) finds what answers it.
+/// The package `tilo.models`, declared once: its resource tree, the surface code compiles
+/// `use tilo.models` against and the package a device whose host keeps it publishes all come
+/// from [`ModelsAction`] answered at [`RESOURCE`].
+pub const PACKAGE: tilo_resource::surface::Package<ModelProviders, ModelsAction> =
+    tilo_resource::surface::Package::new(RESOURCE, PROVIDER, "Model providers");
+
+/// The resources the package's actions are published at ([`PACKAGE`]).
 #[must_use]
 pub fn resources() -> Vec<tilo_actions::ResourceSpec> {
-    let mut spec = tilo_actions::ResourceSpec::new(RESOURCE, PROVIDER, "Model providers");
-    spec.app_id = Some(PROVIDER.to_owned());
-    vec![tilo_resource::effect::offer::<ModelsAction>(spec)]
+    PACKAGE.resources()
 }
 
-/// The providers' actions as the package `tilo.models` offers them to code that holds no
-/// resource of its own (`use tilo.models as models`): every verb stands alone, and the reading
-/// stays a type. A build reads this package from the declaration itself, and a device whose host
-/// keeps the providers publishes it beside its resources.
+/// The package's actions as code that holds no resource of its own calls them ([`PACKAGE`]).
 #[must_use]
 pub fn package_surface() -> tilo_actions::surface::Surface {
-    tilo_resource::surface::offered_surface::<ModelProviders, ModelsAction>(
-        RESOURCE,
-        "Model providers",
-    )
+    PACKAGE.surface()
 }
 
-/// The providers' actions as the package `tilo.models`: its resource with the surface it offers.
-/// A device whose host keeps the providers publishes this beside its resources.
+/// The package as a device whose host keeps it publishes it ([`PACKAGE`]).
 #[must_use]
 pub fn package() -> tilo_actions::remote::ProvidedPackage {
-    tilo_actions::remote::ProvidedPackage {
-        app: PROVIDER.to_owned(),
-        title: "Model providers".to_owned(),
-        resources: vec![tilo_actions::remote::ProvidedResource {
-            address: RESOURCE.to_owned(),
-            surface: package_surface(),
-        }],
-    }
+    PACKAGE.provided()
 }
 
 /// How a provider is spoken to over HTTP.

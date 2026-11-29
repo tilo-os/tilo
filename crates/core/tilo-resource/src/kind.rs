@@ -512,6 +512,14 @@ impl ResourceKind {
     /// The tree published for the resource `doc` holds, under `id`: every
     /// declared and state-bound action, the generic `apply` and `group`
     /// actions, its views and its nested resources — what
+    /// The resource of this kind at `id` as a call names it before anything of it is read: its
+    /// kind and name, offering none of the actions a reading of it would. What a record whose
+    /// app answers its actions elsewhere publishes in the workspace, beside the read of it.
+    #[must_use]
+    pub fn unread(&self, id: &str) -> tilo_actions::ResourceSpec {
+        tilo_actions::ResourceSpec::new(id, self.kind, self.label)
+    }
+
     /// [`publish`](crate::publish) builds for the typed resource.
     ///
     /// # Errors

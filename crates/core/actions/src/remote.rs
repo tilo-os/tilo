@@ -55,6 +55,7 @@ mod confirmation;
 mod content_get;
 mod content_link;
 mod content_put;
+mod handed_on;
 mod pending;
 pub mod session_actions;
 mod vault;

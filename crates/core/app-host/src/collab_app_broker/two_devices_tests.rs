@@ -141,7 +141,7 @@ impl tilo_actions::remote::Admits for Desktop {
                 .collect(),
             ..tilo_actions::remote::CataloguePage::default()
         };
-        super::shell_served::published(device_offers::APP, &listing)
+        listing.handed_on(device_offers::APP)
     }
 
     fn start(

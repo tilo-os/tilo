@@ -317,7 +317,7 @@ impl Surface {
                     package
                         .resources
                         .iter()
-                        .map(|resource| provided_resource(resource, &package.title))
+                        .map(|resource| resource.resource(&package.title))
                 })
                 .collect(),
             provided_by: provided
@@ -529,104 +529,6 @@ impl Publication for Held {
 
     fn unavailable(&self) -> tilolang_tilo::runtime::Unavailable {
         self.0.publications.borrow().unavailable()
-    }
-}
-
-/// What an app's surface offers of one resource a device's provider publishes: the resource at
-/// the address the provider answers at, with the actions its surface declares. Its actions are
-/// the provider's to answer: what they encode as names the provider's own operation, which this
-/// host hands on rather than runs.
-fn provided_resource(
-    resource: &tilo_actions::remote::ProvidedResource,
-    title: &str,
-) -> ResourceSpec {
-    let surface = &resource.surface;
-    // The resource's own label is not carried in the surface its provider publishes: the
-    // package's title names it, as the provider lists it.
-    let label = if surface.label.is_empty() {
-        title.to_owned()
-    } else {
-        surface.label.clone()
-    };
-    let mut spec = ResourceSpec::new(resource.address.clone(), surface.kind.clone(), label);
-    for verb in surface.verbs.iter().filter(|verb| !verb.is_platform()) {
-        let id = verb.offered().to_owned();
-        let operation = format!("{}/{}", surface.kind, id);
-        let params: Vec<tilo_actions::ActionParam> = verb
-            .params
-            .iter()
-            .map(|param| {
-                let mut held = tilo_actions::ActionParam::optional_owned(
-                    param.name.clone(),
-                    param_type(&param.ty),
-                    tilo_actions::field_type::label_of(&param.name),
-                );
-                held.required = param.required;
-                held.schema =
-                    (!param.schema.is_null()).then(|| std::sync::Arc::new(param.schema.clone()));
-                held
-            })
-            .collect();
-        let label = if verb.label.is_empty() {
-            tilo_actions::field_type::label_of(&id)
-        } else {
-            verb.label.clone()
-        };
-        let kind = match verb.kind {
-            tilo_actions::ActionKind::Read => tilo_actions::OperationKind::View,
-            tilo_actions::ActionKind::Undoable | tilo_actions::ActionKind::Outside => {
-                tilo_actions::OperationKind::Effect
-            }
-        };
-        let encoded = operation.clone();
-        let mut action = tilo_actions::ActionSpec::typed_operation(
-            id,
-            label,
-            verb.description.clone().unwrap_or_default(),
-            kind,
-            operation,
-            params,
-            move |_| EncodedAction {
-                type_id: encoded.clone(),
-                payload: Vec::new(),
-            },
-        );
-        action.type_mut().contract.kind = verb.kind;
-        if let Some(returns) = &verb.returns {
-            action.type_mut().contract.result = tilo_actions::ResultSpec::Json {
-                schema: returns.schema.clone(),
-            };
-        }
-        spec = spec.with_action(action);
-    }
-    spec
-}
-
-/// The wire type of a parameter whose surface gives its field type: the schema a provider
-/// publishes carries only for values no field names, so the field type is what a call is read by.
-fn param_type(ty: &tilo_actions::surface::FieldType) -> tilo_actions::ParamType {
-    use tilo_actions::ParamType;
-    use tilo_actions::surface::FieldType;
-    match ty {
-        FieldType::Text | FieldType::RichText | FieldType::Identifier | FieldType::Actor => {
-            ParamType::Text
-        }
-        FieldType::Secret => ParamType::Secret,
-        FieldType::Int => ParamType::Integer,
-        FieldType::Float => ParamType::Number,
-        FieldType::Bool => ParamType::Boolean,
-        FieldType::Date | FieldType::Time => ParamType::DateTime,
-        FieldType::Resource(_) => ParamType::Resource,
-        FieldType::Option(inner) => param_type(inner),
-        FieldType::List(_) | FieldType::Set(_) | FieldType::Collection(_) => ParamType::Array,
-        FieldType::Any
-        | FieldType::Named(_)
-        | FieldType::Json
-        | FieldType::Map(_)
-        | FieldType::Union(_)
-        | FieldType::Reactions
-        | FieldType::Outbox(_)
-        | FieldType::Duration => ParamType::Object,
     }
 }
 

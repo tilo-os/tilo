@@ -211,8 +211,7 @@ impl Declared {
         let read = tilo_resource::read::spec(None);
         let kind = self.kind.kind();
         if !self.answers {
-            let label = self.kind.label();
-            return Some(tilo_actions::ResourceSpec::new(kind, kind, label).with_action(read));
+            return Some(self.kind.unread(kind).with_action(read));
         }
         let mut doc = automerge::AutoCommit::new();
         self.kind.initialize(&mut doc).ok()?;
