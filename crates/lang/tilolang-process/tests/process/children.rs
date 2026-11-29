@@ -942,3 +942,115 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+/// A package a workspace's host keeps for a person, as the device hands it to an app: the one
+/// resource the committed package declares, published at the address its kind names.
+fn host_kept(file: &str, app: &str, title: &str) -> tilo_actions::remote::ProvidedPackage {
+    use tilo_actions::remote::{ProvidedPackage, ProvidedResource};
+    let surface = tilolang_tilo::catalogue::parse_surfaces(file)
+        .unwrap_or_else(|why| panic!("{app} reads: {why}"))
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("{app} publishes a resource"));
+    let address = surface.kind.clone();
+    ProvidedPackage {
+        app: app.to_owned(),
+        title: title.to_owned(),
+        resources: vec![ProvidedResource { address, surface }],
+    }
+}
+
+/// An app that signs an account in again through the package the workspace's host keeps, which
+/// offers the verb without a receiver.
+const RENEWING_APP: &str = "test.renewing";
+
+const RENEWING: &str = r#"app test.renewing "Renewing"
+
+use tilo.accounts as accounts
+
+type Counter {
+    value: Int merge counter
+}
+
+root Counter
+
+default view counter for Counter
+
+view counter(c: Counter) {
+    row(gap: .related) {
+        text("{c.value}")
+    }
+}
+
+action renew(c: Counter) -> Int {
+    c.value += 1
+    accounts.reconnect(account: "ada")
+    c.value
+}
+"#;
+
+/// The device's accounts package, and the app that uses it compiled against it.
+fn renewing() -> (Bundle, Vec<tilo_actions::remote::ProvidedPackage>) {
+    let accounts = host_kept(
+        include_str!("../../../../core/workspace-records/accounts-package.json"),
+        "tilo.accounts",
+        "Connected accounts",
+    );
+    let (meta, _) = tilolang_tilo::catalogue::provided(&accounts);
+    let compiled = compile(
+        RENEWING,
+        &tilolang::IdsLock::new(),
+        std::slice::from_ref(&meta),
+    )
+    .unwrap_or_else(|diagnostics| panic!("the app compiles: {diagnostics:#?}"));
+    (Bundle::new(&compiled, &[]), vec![accounts])
+}
+
+tilo_test_env::scenario! {
+    fn a_receiverless_package_verb_is_a_call_on_the_root_resource;
+
+    // USER REQUIREMENT: an app calls the accounts' `reconnect` without a receiver, and the call
+    // the dispatch records names the provider, the root resource and the action, so history,
+    // permissions and undo name the record it changed.
+    phase a_verb_the_package_offers_alone_is_recorded_on_the_root_its_package_names;
+    {
+        let route = RouteSpec::app(RENEWING_APP, uuid::Uuid::new_v4());
+        let mut host = TilolangProcess::new(wake());
+        let mut attributes = spec(1, "ada", &route).showing(Shows::Nothing);
+        let (bundle, provided) = renewing();
+        attributes.provided = provided;
+        let (mut window, sent, inbox) = instance_on(
+            &mut host,
+            attributes,
+            bundle,
+            &route,
+            Rc::default(),
+            &Rc::default(),
+        );
+        settle(&mut host, &mut window);
+        let address = published_at(host.instances().next().expect("the instance runs"), "renew");
+        let served = InvocationId::new();
+        serve(&inbox, 9, served, &(address.resource, address.action));
+        settle(&mut host, &mut window);
+
+        let child = child_sent(&sent).expect("the call went through the dispatch");
+        assert_eq!(
+            child.on_behalf_of,
+            Some(served),
+            "the call continues the invocation being served: {child:?}"
+        );
+        let (workspace, app) = tilo_actions::remote::application_provider(&child.target.provider)
+            .unwrap_or_else(|| panic!("the call names the app it is for: {child:?}"));
+        assert_eq!(app, "tilo.accounts", "the provider the record names");
+        assert_eq!(
+            workspace,
+            route.cluster_id.to_string(),
+            "in the workspace the app is in"
+        );
+        assert_eq!(
+            child.target.address,
+            tilo_actions::ActionAddress::new("accounts", "reconnect"),
+            "the package's root resource and its verb, not the app's own document: {child:?}"
+        );
+    }
+}
