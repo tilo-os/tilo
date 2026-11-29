@@ -616,6 +616,9 @@ d-4fjgzcq6 = Zusammengeführt
     .w-drafts = Entwürfe
     .w-outbox = Postausgang
     .w-trusted-senders = Vertrauenswürdige Absender
+    .w-empty-the-trash = Papierkorb leeren
+    .w-every-conversation-in-it-is-deleted = Jede Unterhaltung darin wird aus diesem Postfach und vom Server gelöscht.
+    .w-empty-trash = Papierkorb leeren
 
 d-3k7hkyhl = Übernommene Mail
     .w-nothing-here = Nichts hier
