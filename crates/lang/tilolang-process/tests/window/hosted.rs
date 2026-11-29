@@ -284,6 +284,41 @@ impl Window {
         }
     }
 
+    /// A second-button press at `(x, y)`: the move, the press and the release, as a person opens
+    /// a menu on what stands there.
+    fn right_click_at(&mut self, x: f64, y: f64) {
+        match self {
+            Self::Harness(window) => {
+                window.send(&ui::synthetic_input::cursor_moved(x, y));
+                window.send(&ui::synthetic_input::mouse_input(
+                    ui::winit::event::ElementState::Pressed,
+                    ui::winit::event::MouseButton::Right,
+                ));
+                window.send(&ui::synthetic_input::mouse_input(
+                    ui::winit::event::ElementState::Released,
+                    ui::winit::event::MouseButton::Right,
+                ));
+            }
+            Self::Live(app) => {
+                Self::live_input(app, ui::synthetic_input::cursor_moved(x, y));
+                Self::live_input(
+                    app,
+                    ui::synthetic_input::mouse_input(
+                        ui::winit::event::ElementState::Pressed,
+                        ui::winit::event::MouseButton::Right,
+                    ),
+                );
+                Self::live_input(
+                    app,
+                    ui::synthetic_input::mouse_input(
+                        ui::winit::event::ElementState::Released,
+                        ui::winit::event::MouseButton::Right,
+                    ),
+                );
+            }
+        }
+    }
+
     /// The window gained (`true`) or lost (`false`) the person's focus, as its surface reports it.
     fn focus(&mut self, focused: bool) {
         match self {
@@ -384,12 +419,21 @@ impl Window {
     /// Press the menu command or control named `name` where it stands, as a tool or a screen
     /// reader does: a press at the place the window draws it, a menu's own row first.
     fn press_named(&mut self, name: &str) {
-        let node = self
-            .menu_item(name)
+        // A menu's item is pressed where the open menu draws it: a shut menu's row, or one the
+        // view placed, names the same words and stands nowhere.
+        let drawn = self.a11y().into_iter().find(|(_, node)| {
+            node.label().map(str::trim) == Some(name)
+                && node.role() == ui::accesskit::Role::MenuItem
+                && node.bounds().is_some()
+        });
+        let node = drawn
+            .or_else(|| self.menu_item(name))
             .or_else(|| self.node_named(name))
             .unwrap_or_else(|| panic!("the window draws no control named {name:?}"))
             .1;
-        let rect = node.bounds().expect("what the person presses is laid out");
+        let rect = node
+            .bounds()
+            .unwrap_or_else(|| panic!("the window draws {name:?} nowhere"));
         self.click_at(
             f64::midpoint(rect.x0, rect.x1),
             f64::midpoint(rect.y0, rect.y1),

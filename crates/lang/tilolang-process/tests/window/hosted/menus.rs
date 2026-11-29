@@ -249,6 +249,116 @@ fn every_command_of_a_tasks_menu_acts_by_its_name() {
     );
 }
 
+/// A task planned for a day stands in Upcoming, and its row's menu opens there whichever way it
+/// is asked for: the row's own accessibility action and a second-button press on the row. A place
+/// switched to renders its rows afresh, so the menu a row is asked for is built for the row
+/// standing there, and its Priority command runs.
+#[test]
+fn a_tasks_row_menu_opens_in_upcoming_by_its_action_and_a_second_press() {
+    let _settled = ui::motion::testing::settled();
+    let surface = package(package_of(TASKS))
+        .surface()
+        .expect("the package has a surface");
+    collab_types::app_surface::register_package(TASKS, &surface);
+    let mut session = live_task("Call the landlord");
+
+    // A day planned from the row's own menu, as a person gives one: Plan, Tomorrow.
+    assert!(
+        row_menu(&mut session, "Call the landlord").contains(&"Plan".to_owned()),
+        "the row offers a day to plan"
+    );
+    session.window.press_named("Plan");
+    session.settle();
+    session.window.press_named("Tomorrow");
+    session.settle();
+
+    // Upcoming, chosen in the sidebar: the task stands there.
+    let place = session
+        .window
+        .node_named("Upcoming")
+        .and_then(|(_, node)| node.bounds())
+        .expect("the sidebar shows Upcoming");
+    session.window.click_at(
+        f64::midpoint(place.x0, place.x1),
+        f64::midpoint(place.y0, place.y1),
+    );
+    session.settle();
+    assert!(
+        session.window.node_named("Call the landlord").is_some(),
+        "the task stands in Upcoming: {:?}",
+        session.titles()
+    );
+
+    // Asked for by the row's own accessibility action.
+    session.window.show_context_menu("Call the landlord");
+    session.settle();
+    let drawn = menu_commands(&mut session);
+    assert!(
+        drawn.contains(&"Priority".to_owned()),
+        "the row's menu opens with its Priority commands: {drawn:?}"
+    );
+    // The command from it runs: High sets the task's priority.
+    session.window.press_named("Priority");
+    session.settle();
+    session.window.press_named("High");
+    session.settle();
+    assert_eq!(
+        priority_in_workspace(&session, "Call the landlord").as_deref(),
+        Some("high"),
+        "High from the row's menu set its priority"
+    );
+
+    // And by a second-button press on the row, as a person opens it.
+    let rect = session
+        .window
+        .a11y()
+        .into_iter()
+        .find(|(_, node)| {
+            node.label() == Some("Call the landlord")
+                && node.role() == ui::accesskit::Role::TreeItem
+        })
+        .and_then(|(_, node)| node.bounds())
+        .expect("the row is laid out");
+    session
+        .window
+        .right_click_at(rect.x0 + 48.0, f64::midpoint(rect.y0, rect.y1));
+    session.settle();
+    let drawn = menu_commands(&mut session);
+    assert!(
+        drawn.contains(&"Priority".to_owned()),
+        "a second-button press on the row opens its menu: {drawn:?}"
+    );
+}
+
+/// The task `title`'s priority, as the case it names (`high`).
+fn priority_in_workspace(session: &Session, title: &str) -> Option<String> {
+    use tilolang_tilo::runtime::Value;
+    let host = session.instance_host();
+    let root = host.root_of(TASKS).expect("the tasks root");
+    let Ok(Value::List(items)) = host.runtime().read(&root, "items") else {
+        return None;
+    };
+    let item = items.into_iter().find_map(|item| {
+        let Value::Ref(item) = item else {
+            return None;
+        };
+        matches!(
+            host.runtime().read(&item.target, "title"),
+            Ok(Value::Text(said)) if said == title
+        )
+        .then_some(item.target)
+    })?;
+    let Value::Enum(case) = host.runtime().read(&item, "priority").ok()? else {
+        return None;
+    };
+    let meta = &host.package(TASKS)?.meta;
+    let ty = meta.enums.iter().find(|ty| ty.id == case.ty)?;
+    ty.variants
+        .iter()
+        .find(|variant| variant.id == case.variant)
+        .map(|variant| variant.name.clone())
+}
+
 /// The commands of the menu the window shows now, as a tool and a screen reader read them: the
 /// rows of the menus that are open, never those a shut menu offers by name alone, drawn nowhere.
 fn menu_commands(session: &mut Session) -> Vec<String> {

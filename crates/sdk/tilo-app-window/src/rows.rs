@@ -182,7 +182,19 @@ impl RemoteRows {
     /// The app's rows: the list has `len`, the keys from `start` on are `keys`, and `rows` are
     /// rendered.
     pub fn rows(&mut self, len: usize, start: usize, keys: Vec<String>, rows: Vec<UiNode>) {
+        let answered = self.awaiting;
         self.awaiting = false;
+        // Rows the app sends without being asked are a list it built afresh — the view turned to
+        // another place, or a row's page closed — and no row of a fresh list carries the menu a
+        // row of the list before it was asked for. Keeping that ask would make the window believe
+        // the row's menu had come when the app never built one, so a row's menu asked for next
+        // would never be answered.
+        if !answered && self.wanted.is_none() {
+            self.menu = None;
+            if let Some(asked) = &mut self.asked {
+                asked.menu = None;
+            }
+        }
         self.resize(len);
         // The app forgot the rows outside the range it answers for: so does the window.
         if let Some(asked) = &self.asked {
@@ -687,6 +699,54 @@ mod tests {
             reconciler,
             Rc::default(),
         )
+    }
+
+    /// A list the view built afresh carries none of the menus the list before it was asked for:
+    /// the window asks for the row's menu again, and the app hears an ask it answers, rather
+    /// than one it believes it already answered.
+    #[test]
+    fn a_rows_menu_is_asked_for_again_after_the_list_is_built_afresh() {
+        let mut rows = rows();
+        rows.rows(
+            2,
+            0,
+            vec!["v/a".into(), "v/b".into()],
+            vec![
+                UiNode::empty(&kind("ListItem"), "v/a"),
+                UiNode::empty(&kind("ListItem"), "v/b"),
+            ],
+        );
+        // The first ask, answered with the row it was for.
+        rows.ask_menu("v/a");
+        let asked = rows.take_wanted().expect("the row's menu is asked for");
+        assert_eq!(asked.2.menu.as_deref(), Some("v/a"));
+        rows.rows(
+            2,
+            0,
+            vec!["v/a".into(), "v/b".into()],
+            vec![UiNode::empty(&kind("ListItem"), "v/a")],
+        );
+        // The view turns to another place and sends the list afresh, unasked: the menu asked of
+        // the list before it is gone with it.
+        rows.rows(
+            2,
+            0,
+            vec!["v/a".into(), "v/b".into()],
+            vec![
+                UiNode::empty(&kind("ListItem"), "v/a"),
+                UiNode::empty(&kind("ListItem"), "v/b"),
+            ],
+        );
+        // The row still says it offers a menu it does not carry: asking for it must reach the app.
+        rows.ask_menu("v/a");
+        let asked = rows
+            .take_wanted()
+            .expect("the row's menu is asked for again");
+        assert_eq!(
+            asked.2.menu.as_deref(),
+            Some("v/a"),
+            "the ask names the row whose menu the app must build"
+        );
     }
 
     #[test]
