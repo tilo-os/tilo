@@ -817,6 +817,29 @@ pub fn settings_view(host: &Host, name: &str) -> ViewInstance {
     view
 }
 
+/// The view `name` of the loaded Settings opened as the window opens it, on the window's root:
+/// a pane that takes the window's own record (`appearance_pane(s)`) reads what the whole window
+/// reads, as it does beside the sidebar.
+pub fn settings_view_on_root(host: &Host, name: &str) -> ViewInstance {
+    let id = host
+        .package("so.tilo.settings")
+        .expect("the app is loaded")
+        .meta
+        .views
+        .iter()
+        .find(|view| view.name == name)
+        .unwrap_or_else(|| panic!("the app declares the view `{name}`"))
+        .id
+        .clone();
+    let root = host.root_of("so.tilo.settings").expect("the app's root");
+    let mut view = host
+        .runtime()
+        .open_view(&person("ada"), &id, vec![Value::resource(&root)])
+        .unwrap_or_else(|why| panic!("{name} opens: {why}"));
+    view.poll_patches().expect("the view draws");
+    view
+}
+
 /// Hand `host` the reading `json` of the resource `doc` of `ty`, as the session publishes it.
 pub fn reading_at(host: &Host, doc: &str, ty: &str, json: serde_json::Value) {
     reading_of(

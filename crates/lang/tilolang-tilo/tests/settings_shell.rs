@@ -129,7 +129,7 @@ fn appearance_readings(host: &Host) {
 fn the_widgets_section_keeps_and_shapes_the_shell_widgets() {
     let (host, _) = settings();
     appearance_readings(&host);
-    let view = open(&host, "appearance_pane");
+    let view = crate::fixtures::settings_view_on_root(&host, "appearance_pane");
 
     let shown = texts(&view);
     for word in ["Widgets", "Music", "People here", "Calendar", "System load"] {
