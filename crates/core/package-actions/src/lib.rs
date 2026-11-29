@@ -698,14 +698,20 @@ fn fetch_runtime(
 /// Whether `caller` may ask a device to install a development build: the person on this
 /// device's own daemon connection, as its seats admitted them.
 ///
-/// A key another person's account acts as on this device, a visitor, an agent and the operating
-/// system act for somebody else (or for nobody), and a confined device's person is not their own
-/// connection either: all are refused. `personal` is the cache's: this computer's own daemon for
-/// its account (not the system's), where that account reaches the daemon alone and the device
-/// answers for it before its person's services run.
+/// A key another person's account acts as on this device, a visitor, an agent's session, and the
+/// operating system, on this computer's daemon and the system's alike, act for somebody else (or
+/// for nobody), and a confined device's person is not their own connection either: all are
+/// refused. `personal` is the cache's: this computer's own daemon for its account (not the
+/// system's).
+///
+/// A program the person ran in one of this device's seats is the person's own too: the daemon
+/// that took its connection stamps that seat ([`Caller::handed_by_seat`]), and no key, link or
+/// over-a-link call carries one, so only a local program reaches this. An agent's session is
+/// stamped the same way by the shell that keeps it, and is never admitted: the person's yes to
+/// running a program is no yes to unsigned code, and an agent installs none on their behalf.
 ///
 /// # Errors
-/// The caller is not the person on this device's own connection: why.
+/// The caller is not the person on this device's own connection, or is an agent's session: why.
 pub fn dev_build_admitted(
     caller: &tilo_actions::remote::Caller,
     personal: bool,
@@ -713,10 +719,18 @@ pub fn dev_build_admitted(
     if caller.is_own_connection() && !caller.is_system() {
         return Ok(());
     }
-    // The account running this computer's own daemon is the device, before its person's
-    // services run and after: the daemon's socket is that account's alone.
-    if personal && caller.is_system() {
-        return Ok(());
+    if personal && !caller.is_system() && caller.handing_seat().is_some() {
+        if caller.acting().is_agent() {
+            return Err(
+                "a development build is installed by the person's own program, never by an \
+                 agent's session: an agent installs no unsigned code, whatever its person said \
+                 yes to when they ran it"
+                    .into(),
+            );
+        }
+        if caller.acting().is_person() && caller.device_public_key().is_none() {
+            return Ok(());
+        }
     }
     Err(
         "a development build is installed by the person on this device's own daemon \
@@ -1544,16 +1558,57 @@ mod tests {
                 );
             }
         }
-        // The system daemon serves accounts it is no person for, and its system caller is not
-        // one: only a daemon this computer's own account runs answers its system caller for the
-        // device.
+        // The system is nobody's person, on this computer's daemon and the system's alike: it
+        // installs no development build for an account, and a seat it stamps changes nothing.
+        for personal in [true, false] {
+            assert!(
+                super::dev_build_admitted(&Caller::local_system(), personal).is_err(),
+                "the system installs no development build for an account"
+            );
+            assert!(
+                super::dev_build_admitted(
+                    &Caller::local_system().handed_by_seat(3, "/bin/sh"),
+                    personal
+                )
+                .is_err(),
+                "no system caller installs one on a seat"
+            );
+        }
+    }
+
+    /// The person's own program, run in a seat of this device, is the person's: it installs a
+    /// development build on their own computer, and an agent's session handed over by the same
+    /// seat does not, whatever its person said yes to when they ran it.
+    #[test]
+    fn the_persons_own_program_in_a_seat_installs_one_and_an_agents_session_does_not() {
+        let program = Caller::local_person(String::from("person"))
+            .from_program("tilo-install")
+            .handed_by_seat(7, "tilo-install");
         assert!(
-            super::dev_build_admitted(&Caller::local_system(), false).is_err(),
-            "the system daemon installs no development build for an account"
+            super::dev_build_admitted(&program, true).is_ok(),
+            "the person's own program in a seat of their computer installs one"
         );
         assert!(
-            super::dev_build_admitted(&Caller::local_system(), true).is_ok(),
-            "this computer's own daemon answers its account as the device"
+            super::dev_build_admitted(&program, false).is_err(),
+            "and the system daemon installs none for an account"
         );
+        let agent = Caller::local_agent(String::from("an-agent"), String::from("person"))
+            .handed_by_seat(7, "an-agent");
+        let refused = super::dev_build_admitted(&agent, true)
+            .expect_err("an agent's session is refused, its seat notwithstanding");
+        assert!(
+            refused.contains("agent") && refused.contains("never by an agent's session"),
+            "the agent reads why: {refused}"
+        );
+        // A key or another person's device, carrying no seat, stays refused as it was.
+        for over_a_link in [
+            Caller::authenticated([7; 32], [8; 32]),
+            Caller::visitor([9; 32]),
+        ] {
+            assert!(
+                super::dev_build_admitted(&over_a_link, true).is_err(),
+                "a key or a visitor over a link installs none: {over_a_link:?}"
+            );
+        }
     }
 }

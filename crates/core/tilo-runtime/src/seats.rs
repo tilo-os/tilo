@@ -1560,6 +1560,20 @@ pub(crate) fn seat_id(uid: u32, pid: u32) -> u64 {
     (u64::from(uid) << 32) | u64::from(pid)
 }
 
+/// The seat of this device a program dialled the daemon from, when its account is one this daemon
+/// admits: the account and process the kernel names, as [`seat_id`] binds them. A daemon this
+/// account runs itself admits it as the device ([`Admitted::Device`]), which is the person its
+/// services run for; the computer's daemon admits its own account too, and what a call may do
+/// with a seat there is decided where it is judged (`personal` in
+/// [`package_actions::dev_build_admitted`]). `None` for a seat the daemon withheld, for one it
+/// admits as a key or a stranger, and for a connection whose peer the kernel names not.
+pub(crate) fn seat_of_a_program(seat: &Seat) -> Option<u64> {
+    match (&seat.admitted, seat.pid) {
+        (Admitted::Device | Admitted::Person(_), Some(pid)) => Some(seat_id(seat.uid, pid)),
+        _ => None,
+    }
+}
+
 /// The account a seats request names.
 fn uid_in(request: &Value) -> Result<u32, String> {
     request

@@ -1984,4 +1984,66 @@ mod tests {
             "a package the cache lacks is the follower's to fetch"
         );
     }
+
+    /// This device answers a development build only to the person's own program: a link caller,
+    /// the system, and an agent's session handed over by a seat each read why they install none.
+    #[test]
+    fn only_the_persons_own_program_is_answered_a_development_build() {
+        let directory = tempfile::tempdir().unwrap();
+        let key = SigningKey::from_bytes(&[6; 32]);
+        let cache = PackageCache::new(
+            &key,
+            true,
+            &directory.path().join("packages"),
+            Arc::new(DeviceContent::at(&directory.path().join("content"))),
+        );
+        let target = tilo_actions::remote::RemoteActionTarget {
+            provider: PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(
+                resource(&key.verifying_key().to_bytes()),
+                "install-dev",
+            ),
+        };
+        let request = || InvokeRequest {
+            asks: false,
+            on_behalf_of: None,
+            invocation: InvocationId::new(),
+            target: target.clone(),
+            argument: InvokeArgument::Json(serde_json::Map::new()),
+            context: None,
+            confirmation: None,
+            revision: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        };
+        for (who, refused) in [
+            (
+                "a link caller",
+                Caller::authenticated([7; 32], [8; 32]).in_workspace("w"),
+            ),
+            ("the system", Caller::local_system()),
+            (
+                "an agent's session",
+                Caller::local_agent(String::from("an-agent"), String::from("person"))
+                    .handed_by_seat(3, "an-agent"),
+            ),
+        ] {
+            let answer = cache
+                .invoke(&refused, request())
+                .wait_timeout(std::time::Duration::from_secs(10))
+                .ok()
+                .flatten()
+                .expect("the device answers")
+                .expect_err("no development build is installed for it");
+            let ActionCallError::Refused { reason } = answer else {
+                panic!("{who} is refused: {answer:?}");
+            };
+            assert!(
+                reason.contains("never by a key, a visitor, an agent or the system")
+                    || reason.contains("never by an agent's session"),
+                "{who} reads why: {reason}"
+            );
+        }
+    }
 }

@@ -21,7 +21,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tilo_api::daemon::admission::{Admitted, ROOT};
+use tilo_api::daemon::admission::{Admission, Admitted, ROOT};
 use tilo_lock::MutexRecover as _;
 use tilo_mcp::McpServer;
 use tilo_mcp::lines::{Answer, mcp_answer, serve_lines, spawn_reader};
@@ -2652,11 +2652,18 @@ impl<H: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static> En
                 .map(|connections| connections as &dyn tilo_action_line_serve::Ending);
             // Only the session's own connection, the seat that redeemed its shell link, is the
             // person's own act: any other process that dialled the socket is a program of theirs.
+            // A program whose account this seat admits as the person is that seat's: what tells
+            // a program the person ran on this device from one no seat here knows. The computer's
+            // daemon stamps none: no process of an account is the person there whatever its seat.
+            let personal = !tilo_api::daemon::admission::installed().is_some_and(Admission::system);
+            let seat = seated
+                .and_then(|seated| crate::seats::seat_of_a_program(&seated.seat))
+                .filter(|_| personal);
             let program = match seated {
                 Some(seated) if seated.seat.linked => None,
                 _ => self
                     .frames
-                    .for_a_program(seated.and_then(|seated| seated.seat.pid)),
+                    .for_a_program(seated.and_then(|seated| seated.seat.pid), seat),
             };
             return program
                 .as_ref()
