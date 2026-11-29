@@ -110,10 +110,11 @@ async fn push(shared: Weak<Shared>, workspaces: Workspaces, workspace: Workspace
             return;
         };
         let moved = workspaces.content_moved();
-        let due = held
-            .files
-            .lock_recover()
-            .due(|content| workspaces.any_content_going(&name, content));
+        // The whole run of pushes is decided under the state's lock once, not once each.
+        let due = {
+            let going = workspaces.going_now(&name);
+            held.files.lock_recover().due(|content| going.any(content))
+        };
         if due.is_empty() {
             tokio::select! {
                 () = held.wrote.notified() => {}

@@ -488,15 +488,15 @@ impl Workspaces {
             .map_or(0, BTreeMap::len)
     }
 
-    /// Whether any of `hashes`, content this device pushed to the host of `workspace`, is still
-    /// going: not yet kept there, refused or let go.
+    /// The pushes of `workspace` still going, for a caller deciding many of them at once: each
+    /// answer takes the state's lock once for the whole run instead of once for every push
+    /// ([`GoingNow::any`]).
     #[must_use]
-    pub fn any_content_going(&self, workspace: &str, hashes: &[String]) -> bool {
-        let state = self.inner.content.pushes.state.lock_recover();
-        state
-            .going
-            .get(workspace)
-            .is_some_and(|going| hashes.iter().any(|hash| going.contains_key(hash)))
+    pub fn going_now<'a>(&'a self, workspace: &'a str) -> GoingNow<'a> {
+        GoingNow {
+            state: self.inner.content.pushes.state.lock_recover(),
+            workspace,
+        }
     }
 
     /// Resolves once something this device pushed is kept, refused or let go, or a push starts:
@@ -652,6 +652,25 @@ impl Workspaces {
                 now,
             )
         })
+    }
+}
+
+/// The pushes of a workspace still going, asked many at once under the state's lock
+/// ([`Workspaces::going_now`]): whether any of the content a push was made of is still going.
+pub struct GoingNow<'a> {
+    state: std::sync::MutexGuard<'a, Pushed>,
+    workspace: &'a str,
+}
+
+impl GoingNow<'_> {
+    /// Whether any of `hashes`, content this device pushed to the host of the workspace, is
+    /// still going: not yet kept there, refused or let go.
+    #[must_use]
+    pub fn any(&self, hashes: &[String]) -> bool {
+        self.state
+            .going
+            .get(self.workspace)
+            .is_some_and(|going| hashes.iter().any(|hash| going.contains_key(hash)))
     }
 }
 
