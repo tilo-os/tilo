@@ -748,6 +748,86 @@ fn a_stop_the_person_asked_for_before_the_window_came_closes_its_tab() {
     );
 }
 
+/// A launch a service asked for and the device's daemon refused leaves no tab behind: the tab the
+/// shell held for its window goes as the refusal reaches the service that asked, instead of
+/// standing in the strip as a placeholder the desktop saves and restores.
+#[test]
+fn a_refused_launch_a_service_asked_for_leaves_no_tab() {
+    let apps = Apps::with_launcher(SessionEnvironment::from_process(), None, None);
+    let desktop = shell();
+    apps.attach(desktop.clone());
+    desktop
+        .with_policy(|policy| {
+            policy.handle().dispatch(
+                tilo_session_core::desktop::navigation::ChromeEffect::OpenApp {
+                    app: "example.Canvas".into(),
+                    beside: None,
+                    background: None,
+                    float: None,
+                },
+            )
+        })
+        .unwrap();
+    desktop.pass();
+    let asked = desktop.take_launches();
+    let tab = asked[0].tab.expect("the shell holds a tab for the launch");
+
+    // A service asks for the launch, and the daemon refuses it.
+    let launches = std::sync::Arc::new(crate::Launches::default());
+    let (handed, over) = std::sync::mpsc::channel();
+    launches.waking(std::sync::Arc::new(move || {
+        let _ = handed.send(());
+    }));
+    let asking = {
+        let launches = std::sync::Arc::clone(&launches);
+        std::thread::spawn(move || {
+            launches.launch_in("example.Canvas", WORKSPACE, None, &LaunchPlace::Focus)
+        })
+    };
+    over.recv_timeout(ASKED_FOR)
+        .expect("the service's launch reaches the session");
+    let request = launches
+        .take_waiting()
+        .pop()
+        .expect("the service's launch waits for the session");
+    apps.state.borrow_mut().deciding.insert(
+        7,
+        Deciding {
+            again: Box::new(|_| Ok(true)),
+            app: "example.Canvas".to_owned(),
+            tab: Some(tab),
+            asker: Some(request),
+        },
+    );
+    let (answered, decided) = std::sync::mpsc::channel();
+    launches
+        .decided
+        .ask(
+            7,
+            async { Err("the device's daemon refused it".to_owned()) },
+            std::sync::Arc::new(move || {
+                let _ = answered.send(());
+            }),
+        )
+        .expect("the session's runtime answers a decision");
+    decided
+        .recv_timeout(ASKED_FOR)
+        .expect("the daemon's answer reaches the session");
+    apps.start_decided(&launches);
+
+    assert!(
+        asking.join().expect("the asking thread ends").is_err(),
+        "the service that asked hears the refusal"
+    );
+    assert!(
+        !desktop.with_policy(|policy| policy.handle().read(|tree| tree.tab(tab).is_some())),
+        "the tab the shell held for the refused launch is gone"
+    );
+}
+
+/// How long a test waits for the session's own threads before it is a fault.
+const ASKED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// A hosted window's instance is handed the file its launch opened as the content it is: the same
 /// `File` a chooser gives the app, its hash and its name, never a path its process has nowhere to
 /// read.

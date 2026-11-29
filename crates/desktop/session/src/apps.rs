@@ -1284,7 +1284,14 @@ impl Apps {
                 tracing::warn!(%app, %error, "a launch the daemon decided did not start");
             }
             match (deciding.asker, made) {
-                (Some(asker), made) => asker.answer(made.map(|_| ()).map_err(|e| e.to_string())),
+                (Some(asker), made) => {
+                    // The tab waits for a window this launch made: one it did not make, or could
+                    // not, is no tab the person keeps.
+                    if !matches!(made, Ok(true)) {
+                        self.release_tab(tab);
+                    }
+                    asker.answer(made.map(|_| ()).map_err(|e| e.to_string()));
+                }
                 (None, Ok(true)) => {}
                 (None, Ok(false)) => self.release_tab(tab),
                 (None, Err(error)) => self.could_not_open(tab, &app, None, &error.to_string()),
