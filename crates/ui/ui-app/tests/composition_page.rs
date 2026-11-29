@@ -185,34 +185,6 @@ fn a_window_well_holds_what_its_host_shows_for_the_window() {
     );
 }
 
-/// The screenshot being marked up is its picture on the page, and each of the editor's tools
-/// stands over it as a control a press acts on.
-#[test]
-fn a_screenshot_being_marked_up_is_its_picture_with_its_tools_over_it() {
-    let rgba: std::sync::Arc<[u8]> = std::sync::Arc::from(vec![20_u8; 64 * 64 * 4]);
-    let mut frame = tilo_ui_app::headless::Driver::for_root(
-        tilo_ui_app::State::new(),
-        tilo_ui_capture::ScreenshotMarkup::new(rgba, 64, 64),
-        (900, 700),
-        tilo_ui_base::Theme::dark().with_reduce_motion(true),
-    );
-    frame.relayout();
-    let html = Page::new().render(&shown(&mut frame));
-    assert!(
-        html.contains("<img class=\"tilo-paint\" src=\"data:image/png;base64,"),
-        "the screenshot is a picture: {html:.2000}"
-    );
-    let tools = html.matches("class=\"tilo-over\"").count();
-    assert!(
-        tools >= 3,
-        "the tools stand over it, {tools} do: {html:.2000}"
-    );
-    assert!(
-        element_with(&html, "class=\"tilo-over\"").contains("data-a="),
-        "a tool acts on a press: {html:.2000}"
-    );
-}
-
 /// A menu button's menu, drawn over the window from the button's own draw, stands on the page as
 /// a layer of its own: opening it puts the menu in and changes the button alone, so the window
 /// keeps every element it had (its scroll, the button's focus), and the menu grows from the

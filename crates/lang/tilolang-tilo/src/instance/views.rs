@@ -110,7 +110,7 @@ impl Instance {
             self.run_opened(&target, 0);
             self.commit_planned();
         }
-        match host.open_layer_at(&self.app, &self.root_view) {
+        match host.open_layer_beside(&self.app, &self.root_view, &self.root_beside) {
             Ok((target, view)) => {
                 self.root = Some(Shown::new(target, self.spaced(Level::Root, view)));
                 self.leave_history();

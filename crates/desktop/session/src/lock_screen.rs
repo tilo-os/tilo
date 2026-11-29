@@ -59,6 +59,7 @@ impl LockLayer {
                 app: tilolang_tilo::lock::LOCK_APP.to_owned(),
                 view: tilolang_tilo::lock::LOCK_VIEW.to_owned(),
                 dir,
+                root: None,
                 surface: PartSurface {
                     id: lock_service::LOCK.to_owned(),
                     kind: lock_service::LOCK.to_owned(),

@@ -38,11 +38,13 @@ impl CapturesService {
 
     /// What the studio shows now.
     fn shown(&self) -> Shown {
-        shown(
+        let mut reading = shown(
             &self.studio.link().scene(),
             self.studio.presentation(),
             &self.studio.link().choice(),
-        )
+        );
+        reading.markup = self.layer.borrow().markup_shown();
+        reading
     }
 }
 

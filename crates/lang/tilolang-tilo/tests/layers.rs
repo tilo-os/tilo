@@ -22,6 +22,10 @@ view board(b: Board) {
   text("board {b.title}")
 }
 
+view pair(b: Board, also: Board) {
+  text("pair {b.title} {also.title}")
+}
+
 view phone() {
   text("phone")
 }
@@ -78,6 +82,30 @@ fn a_view_that_takes_the_root_still_opens_with_it() {
             .iter()
             .any(|said| said.starts_with("board")),
         "the view took the root: {:?}",
+        texts(view.tree())
+    );
+}
+
+#[test]
+fn a_view_reads_the_resources_a_host_passes_beside_its_root() {
+    let ada = host();
+    let chosen = RootView {
+        root: Some("Board".to_owned()),
+        view: Some("pair".to_owned()),
+    };
+    let board = ada
+        .host
+        .root_of_layer(APP, &chosen)
+        .expect("the root is made");
+    let (_, view) = ada
+        .host
+        .open_layer_beside(APP, &chosen, std::slice::from_ref(&board))
+        .expect("the view reads its root and the resource beside it");
+    assert!(
+        texts(view.tree())
+            .iter()
+            .any(|said| said.starts_with("pair")),
+        "the view read both resources: {:?}",
         texts(view.tree())
     );
 }

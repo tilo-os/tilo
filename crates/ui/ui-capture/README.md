@@ -1,9 +1,5 @@
 # tilo-ui-capture
 
-The capture studio of the Tilo UI toolkit (`ui.CaptureStudio`): taking a screenshot, recording
-the screen or a window, and marking a screenshot up before it is kept or sent. It sits above the
-toolkit (`tilo-ui`); Tilo apps reach it as `ui::capture`.
-
-```rust
-use tilo_ui_capture::{CaptureMode, CaptureStudio, ScreenshotMarkup};
-```
+The capture studio's value types: what a screenshot or a recording is of, where what it takes
+goes, and what a view of the studio reads of it. The studio is the system's own tilolang
+package (`apps/tl/captures`), run by the session; apps reach the types as `ui::capture`.

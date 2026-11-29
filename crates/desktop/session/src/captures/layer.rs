@@ -10,11 +10,11 @@
 //! lends it what only it knows: the windows, the displays and what came of every
 //! capture.
 //!
-//! The markup editor is still the toolkit's shared editor, on a layer of its own
-//! above the view while it is up ([`ScreenshotMarkup`]): the picture read back
-//! from a screenshot, its toolbar, its tools. Its Save, Copy, Open and Cancel
-//! reach the session as the studio's own asks, and what it keeps is a capture
-//! like any other.
+//! The markup editor is this build's own view too (`apps/tl/captures`): a part
+//! over the picture read back from a screenshot whose marks are its own record,
+//! so every stroke is a change history and the person's undo know. Its Save,
+//! Copy, Open and Cancel reach the session as the studio's own actions, and what
+//! it keeps is a capture like any other.
 //!
 //! The layer takes the pointer and the keys while the studio is drawn — a press
 //! beside the bar is the bar's, as it was on a sheet — and it answers the
@@ -34,22 +34,29 @@ use tilo_session_core::surface::{
 };
 use tilo_session_core::surfaces::{Look, Published};
 use tilo_ui_base::host_operation::ResourceOperationStart;
-use tilo_ui_capture::{
-    AudioCaptureMode, CaptureDestination, MarkupExport, MarkupStroke, MarkupTool, ScreenshotMarkup,
-    ScreenshotMarkupCommand, SourceMode,
-};
+use tilo_ui_capture::{AudioCaptureMode, CaptureDestination, SourceMode};
 use ui::tilo_actions::{ActionAddress, ApiError, ResourceSpec};
 use ui::vello::kurbo::{Point, Rect};
 
 use crate::captures::link::{Ask, Output, Selection, Studio, Take};
 use crate::captures::presentation::Phase;
+use crate::captures::raster::{self, MarkupExport, Stroke, Tool};
 use crate::captures::resource::{CaptureEffect, resource_spec};
-use crate::captures::shown::shown;
-use crate::platform::surfaces::WidgetSurface;
+use crate::captures::shown::{MarkupShown, shown};
 use crate::shell::part_view::{PartSurface, PartView, Spec};
 
 /// The studio's part, as the overlay stack and assistive technology name it.
 const PART: &str = "captures";
+
+/// The markup editor's part, beside the bar's.
+const MARKUP_PART: &str = "captures-markup";
+
+/// The picture the markup editor draws on, as the session read it back.
+struct MarkupPicture {
+    rgba: std::sync::Arc<[u8]>,
+    width: u32,
+    height: u32,
+}
 
 /// The studio's layer over the desktop, drawn by this build's view.
 #[allow(
@@ -80,22 +87,27 @@ pub(crate) struct Layer {
     /// The theme the person chose: what the view and the editor draw in.
     theme: tilo_ui_base::Theme,
     /// The markup editor, while the last screenshot is being marked up.
-    markup: Option<WidgetSurface>,
+    markup: Option<PartView>,
+    /// The picture the editor draws on, as the session read it back: its pixels, its own size
+    /// and the file it is.
+    markup_picture: Option<MarkupPicture>,
     /// The file the editor opened: keeping its marks writes a screenshot of its own, which is
     /// what tells the editor its work is done.
     markup_path: PathBuf,
     /// The session is still reading the picture the editor draws on.
     markup_wanted: bool,
-    /// Where the editor grows from: the receipt's thumbnail the person pressed.
-    markup_from: Option<Rect>,
     /// The marks an action asked for before the picture was there to draw them
     /// on.
-    pending_marks: Vec<MarkupStroke>,
+    pending_marks: Vec<Stroke>,
     /// The marked picture is to be kept once its marks are on.
     keeping: bool,
     /// The marked picture is on its way to its file: a second Save while that
     /// runs asks for no second file.
     saving: bool,
+    /// The picture as the editor's view reads it: the address its bytes are read at, and its
+    /// size. Built once when the editor opens, so the reading carries it and not a new encode
+    /// every frame.
+    markup_shown: Option<MarkupShown>,
     /// Something of the studio changed: the bar was put up or taken down, or a
     /// scene arrived. A studio nobody sees and nothing changed for costs the
     /// loop no frame.
@@ -141,6 +153,7 @@ impl Layer {
                 app: tilolang_tilo::captures::CAPTURES_APP.to_owned(),
                 view: tilolang_tilo::captures::CAPTURES_VIEW.to_owned(),
                 dir,
+                root: None,
                 surface: PartSurface {
                     id: crate::captures::resource::RESOURCE.to_owned(),
                     kind: crate::captures::resource::KIND.to_owned(),
@@ -173,12 +186,13 @@ impl Layer {
             },
             theme: tilo_ui_base::Theme::dark(),
             markup: None,
+            markup_picture: None,
             markup_path: PathBuf::new(),
             markup_wanted: false,
-            markup_from: None,
             pending_marks: Vec::new(),
             keeping: false,
             saving: false,
+            markup_shown: None,
             dirty,
             hidden: Cell::new(false),
         }
@@ -211,12 +225,13 @@ impl Layer {
 
     /// The reading the view shows now.
     fn current_reading(&self) -> String {
-        tilo_service::reading(&shown(
+        let mut reading = shown(
             &self.state.link().scene(),
             self.state.presentation(),
             &self.state.link().choice(),
-        ))
-        .to_string()
+        );
+        reading.markup.clone_from(&self.markup_shown);
+        tilo_service::reading(&reading).to_string()
     }
 
     /// Stand the layer on the display the person works on, as the sheet stood:
@@ -263,7 +278,7 @@ impl Layer {
             self.part.outputs_changed(&[chosen]);
         }
         if let Some(markup) = self.markup.as_mut() {
-            markup.set_placement(placement);
+            markup.place_at(placement);
         }
     }
 
@@ -642,6 +657,39 @@ impl Layer {
             CaptureEffect::Dismiss => {
                 self.state.presentation().close();
             }
+            CaptureEffect::MarkupUndo => {
+                self.markup_open()?;
+                let person = self.person.clone();
+                let undone = self
+                    .markup
+                    .as_mut()
+                    .is_some_and(|markup| markup.undo_root(&person));
+                if !undone {
+                    return Err("there is no mark to undo".to_owned());
+                }
+            }
+            CaptureEffect::MarkupRedo => {
+                self.markup_open()?;
+                let person = self.person.clone();
+                let redone = self
+                    .markup
+                    .as_mut()
+                    .is_some_and(|markup| markup.redo_root(&person));
+                if !redone {
+                    return Err("there is no mark to redo".to_owned());
+                }
+            }
+            CaptureEffect::MarkupKeep => {
+                self.markup_open()?;
+                self.keeping = true;
+                self.keep_markup_when_asked();
+            }
+            CaptureEffect::MarkupCopy => {
+                self.markup_open()?;
+                let export = self.flatten_markup()?;
+                self.state.link().ask(Ask::CopyMarkup(export));
+            }
+            CaptureEffect::MarkupCancel => self.close_markup(),
             effect @ CaptureEffect::Annotate { .. } => return self.annotate(effect),
         }
         Ok(())
@@ -675,6 +723,15 @@ impl Layer {
         Ok(())
     }
 
+    /// The editor is open, or why the action cannot mark a picture up.
+    fn markup_open(&self) -> Result<(), String> {
+        if self.markup.is_some() {
+            Ok(())
+        } else {
+            Err("there is no picture being marked up: annotate one first".to_owned())
+        }
+    }
+
     /// Mark the last screenshot up, as the action `effect` names: the editor
     /// opens on it, and the stroke it gives is drawn on it as a drag with that
     /// tool is.
@@ -693,11 +750,12 @@ impl Layer {
             return Err("there is no screenshot to mark up: take one first".into());
         }
         if let Some(stroke) =
-            stroke_of(shape.as_deref(), color.as_deref(), width, points.as_deref())
+            raster::stroke_of(shape.as_deref(), color.as_deref(), width, points.as_deref())
         {
-            match self.markup.as_mut() {
-                Some(markup) => add_stroke(markup, stroke),
-                None => self.pending_marks.push(stroke),
+            if self.markup.is_some() {
+                self.add_markup_stroke(&stroke)?;
+            } else {
+                self.pending_marks.push(stroke);
             }
         }
         if keep == Some(true) {
@@ -711,71 +769,242 @@ impl Layer {
         Ok(())
     }
 
+    /// Draw `stroke` on the editor's record, through the package's own action, so the mark is the
+    /// change the view's drag makes: attributed, history's, and one the person's undo takes back.
+    fn add_markup_stroke(&mut self, stroke: &Stroke) -> Result<(), String> {
+        let Some(markup) = self.markup.as_mut() else {
+            return Ok(());
+        };
+        let tool = match stroke.tool {
+            Tool::Pen => "pen",
+            Tool::Highlighter => "highlighter",
+            Tool::Arrow => "arrow",
+            Tool::Rectangle => "rectangle",
+            Tool::Redact => "redact",
+        };
+        let points: Vec<tilolang_tilo::runtime::Value> = stroke
+            .points
+            .iter()
+            .flat_map(|point| {
+                [
+                    tilolang_tilo::runtime::Value::Float(point.x),
+                    tilolang_tilo::runtime::Value::Float(point.y),
+                ]
+            })
+            .collect();
+        markup.invoke_root(
+            &self.person,
+            "add_stroke",
+            vec![
+                tilolang_tilo::runtime::Value::Text(tool.to_owned()),
+                tilolang_tilo::runtime::Value::Text(ink_hex(stroke.colour)),
+                tilolang_tilo::runtime::Value::Float(stroke.width_px),
+                tilolang_tilo::runtime::Value::List(points),
+            ],
+        )
+    }
+
     /// Show the picture the session read back for the markup editor, once: the
-    /// editor draws on it, with the marks an action queued for it.
+    /// editor's view draws on it, with the marks an action queued for it.
     fn take_markup_picture(&mut self) {
         let Some(image) = self.state.link().take_markup() else {
             return;
         };
-        let markup = ScreenshotMarkup::new(image.rgba, image.width, image.height)
-            .with_spawn_from(self.markup_from.take());
-        let mut widgets =
-            WidgetSurface::new(Box::new(markup), self.placement, false).named("Captures markup");
-        widgets.set_theme(self.theme.clone());
-        for stroke in std::mem::take(&mut self.pending_marks) {
-            add_stroke(&mut widgets, stroke);
+        let Some(picture) = picture_address(&image.rgba, image.width, image.height) else {
+            tracing::error!("the screenshot could not be encoded for the markup editor");
+            self.close_markup();
+            return;
+        };
+        let spec = Spec {
+            app: tilolang_tilo::captures::CAPTURES_APP.to_owned(),
+            view: "editor".to_owned(),
+            dir: {
+                let Some(dir) = tilolang_tilo::captures::compile()
+                    .ok()
+                    .and_then(|compiled| crate::parts::shipped_package(&compiled, PART))
+                else {
+                    tracing::error!("this build's markup editor could not be written to run");
+                    self.close_markup();
+                    return;
+                };
+                dir
+            },
+            root: Some("markup".to_owned()),
+            surface: PartSurface {
+                id: crate::captures::resource::RESOURCE.to_owned(),
+                kind: crate::captures::resource::KIND.to_owned(),
+                app: tilolang_tilo::platform::SESSION_APP.to_owned(),
+                title: "Captures markup".to_owned(),
+                text: String::new(),
+            },
+        };
+        self.markup_picture = Some(MarkupPicture {
+            rgba: image.rgba,
+            width: image.width,
+            height: image.height,
+        });
+        self.markup_shown = Some(MarkupShown {
+            picture,
+            width: image.width,
+            height: image.height,
+        });
+        // The editor stands over the display the studio works on: its view turns its own
+        // fractions into that display's pixels by the place the reading names.
+        let (x, y) = self.placement.origin;
+        let (w, h) = self.placement.size;
+        self.state.presentation().place_at(Some((
+            x,
+            y,
+            i32::try_from(w).unwrap_or(i32::MAX),
+            i32::try_from(h).unwrap_or(i32::MAX),
+        )));
+        let reading = self.current_reading();
+        let waker = self.waker.clone();
+        let mut part = PartView::new(MARKUP_PART, self.placement.scale, Rc::new(|| true));
+        part.set_theme(self.theme.clone());
+        part.place_at(self.placement);
+        if let Err(why) = part.open(
+            &spec,
+            &self.person,
+            std::sync::Arc::new(move || waker.wake_by_ref()),
+            &reading,
+        ) {
+            tracing::error!(%why, "the markup editor did not run");
+            self.markup_picture = None;
+            self.markup_shown = None;
+            self.close_markup();
+            return;
         }
-        self.markup = Some(widgets);
+        self.markup = Some(part);
         self.markup_path = image.path;
         self.markup_wanted = false;
         self.saving = false;
         // The editor is the studio now: the bar stays down under it.
         self.part.close();
+        let pending = std::mem::take(&mut self.pending_marks);
+        for stroke in pending {
+            if let Err(why) = self.add_markup_stroke(&stroke) {
+                tracing::warn!(%why, "a mark an action asked for was not drawn");
+            }
+        }
         self.keep_markup_when_asked();
     }
 
-    /// Take up the markup editor's own Save, Copy, Open and Cancel.
-    fn take_markup_commands(&mut self) {
-        let Some(markup) = self.markup.as_mut() else {
-            return;
-        };
-        let commands = markup
-            .host_mut()
-            .with_widget_mut::<ScreenshotMarkup, _>(ScreenshotMarkup::take_commands)
-            .unwrap_or_default();
-        for command in commands {
-            match command {
-                ScreenshotMarkupCommand::Save(export) => {
-                    self.keeping = true;
-                    self.save_markup(export);
-                }
-                ScreenshotMarkupCommand::Copy(export) => {
-                    self.state.link().ask(Ask::CopyMarkup(export));
-                }
-                ScreenshotMarkupCommand::OpenExternal => {
-                    if let Some(kept) = self.state.link().scene().kept {
-                        self.state.link().ask(Ask::Open(kept.path));
-                    }
-                }
-                ScreenshotMarkupCommand::Cancel => self.close_markup(),
+    /// Run what the editor's view asked through the studio's own actions, as its buttons, a key
+    /// or an agent asks them.
+    fn take_markup_effects(&mut self) {
+        let published = [resource_spec()];
+        let mut effects = Vec::new();
+        if let Some(markup) = self.markup.as_mut() {
+            markup.serve(|ask| {
+                let arguments: serde_json::Map<String, serde_json::Value> = ask
+                    .arguments
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect();
+                let effect = tilo_service::decode::<CaptureEffect>(
+                    &published,
+                    &ask.resource,
+                    &ask.action,
+                    &arguments,
+                )
+                .map_err(|error| error.to_string())?;
+                effects.push(effect);
+                Ok(())
+            });
+        }
+        for effect in effects {
+            if let Err(why) = self.effect(effect) {
+                tracing::warn!(%why, "the markup editor refused what its view asked");
             }
         }
+    }
+
+    /// The marks the editor's record holds, as the picture's pixels are drawn through.
+    fn markup_strokes(&self) -> Result<Vec<Stroke>, String> {
+        let Some(markup) = self.markup.as_ref() else {
+            return Err("the markup editor is not open".to_owned());
+        };
+        let Some(tilolang_tilo::runtime::Value::List(items)) = markup.read_root("strokes") else {
+            return Err("the editor's marks could not be read".to_owned());
+        };
+        let mut strokes = Vec::with_capacity(items.len());
+        for item in items {
+            let tilolang_tilo::runtime::Value::Ref(stroke) = item else {
+                continue;
+            };
+            let text = |field: &str| match markup.read(&stroke.target, field) {
+                Some(tilolang_tilo::runtime::Value::Text(text)) => Some(text),
+                _ => None,
+            };
+            let number = |field: &str| match markup.read(&stroke.target, field) {
+                Some(tilolang_tilo::runtime::Value::Float(number)) => Some(number),
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "a width written as a whole number"
+                )]
+                Some(tilolang_tilo::runtime::Value::Int(number)) => Some(number as f64),
+                _ => None,
+            };
+            let Some(tool) = text("tool").and_then(|tool| Tool::of(&tool)) else {
+                continue;
+            };
+            let colour = text("colour")
+                .and_then(|colour| raster::ink_of(&colour))
+                .unwrap_or([244, 84, 92, 255]);
+            let width_px = number("width").unwrap_or(4.0);
+            let Some(tilolang_tilo::runtime::Value::List(points)) =
+                markup.read(&stroke.target, "points")
+            else {
+                continue;
+            };
+            let points: Vec<Point> = points
+                .chunks_exact(2)
+                .filter_map(|pair| match pair {
+                    [
+                        tilolang_tilo::runtime::Value::Float(x),
+                        tilolang_tilo::runtime::Value::Float(y),
+                    ] => Some(Point::new(*x, *y)),
+                    _ => None,
+                })
+                .collect();
+            if points.is_empty() {
+                continue;
+            }
+            strokes.push(Stroke {
+                tool,
+                colour,
+                width_px,
+                points,
+            });
+        }
+        Ok(strokes)
+    }
+
+    /// The picture with its marks on it, as a file or the clipboard keeps it.
+    fn flatten_markup(&self) -> Result<MarkupExport, String> {
+        let picture = self
+            .markup_picture
+            .as_ref()
+            .ok_or_else(|| "the markup editor has no picture".to_owned())?;
+        let strokes = self.markup_strokes()?;
+        Ok(raster::flatten(
+            &picture.rgba,
+            picture.width,
+            picture.height,
+            &strokes,
+        ))
     }
 
     /// Keep the marked picture once it has its marks: the person pressed Save,
     /// or an action asked for the picture to be kept now.
     fn keep_markup_when_asked(&mut self) {
-        if !self.keeping {
+        if !self.keeping || self.markup.is_none() {
             return;
         }
-        let Some(markup) = self.markup.as_mut() else {
-            return;
-        };
-        let export = markup
-            .host_mut()
-            .with_widget_mut::<ScreenshotMarkup, _>(|markup| markup.flattened());
-        if let Some(export) = export {
-            self.save_markup(export);
+        match self.flatten_markup() {
+            Ok(export) => self.save_markup(export),
+            Err(why) => tracing::warn!(%why, "the marked picture was not written"),
         }
     }
 
@@ -793,7 +1022,8 @@ impl Layer {
             return;
         }
         self.markup_wanted = false;
-        self.markup_from = None;
+        self.markup_picture = None;
+        self.markup_shown = None;
         self.pending_marks.clear();
         self.keeping = false;
         self.saving = false;
@@ -809,6 +1039,11 @@ impl Layer {
         if kept.is_some_and(|kept| kept.path != self.markup_path) {
             self.close_markup();
         }
+    }
+
+    /// The picture as the editor's view reads it, if the editor is open.
+    pub(crate) fn markup_shown(&self) -> Option<MarkupShown> {
+        self.markup_shown.clone()
     }
 
     /// Whether the markup editor stands over the studio.
@@ -865,13 +1100,23 @@ fn region_of(region: &str) -> Option<Rect> {
     (width > 0.0 && height > 0.0).then(|| Rect::new(x, y, x + width, y + height))
 }
 
-/// Add `stroke` to the editor's picture.
-fn add_stroke(markup: &mut WidgetSurface, stroke: MarkupStroke) {
-    let _ = markup
-        .host_mut()
-        .with_widget_mut::<ScreenshotMarkup, _>(|markup| {
-            markup.add_stroke(stroke);
-        });
+/// The picture as the editor's view reads it: a PNG carried in its own address, so the view
+/// needs no store to read it and it travels in the reading once.
+fn picture_address(rgba: &[u8], width: u32, height: u32) -> Option<String> {
+    use base64::Engine as _;
+    let png = tilo_ui_base::png::encode_rgba8(width, height, rgba).ok()?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png)
+    ))
+}
+
+/// The ink `colour` as the view's record writes it, `#rrggbbaa`.
+fn ink_hex(colour: [u8; 4]) -> String {
+    format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        colour[0], colour[1], colour[2], colour[3]
+    )
 }
 
 /// Whether `take` asks for the window in front and there is none to take: the
@@ -900,68 +1145,6 @@ fn destination_of(destination: &str) -> CaptureDestination {
         "both" => CaptureDestination::FileAndClipboard,
         _ => CaptureDestination::File,
     }
-}
-
-/// The stroke an action names, in the picture's own pixels: its shape, ink,
-/// width and points. The tool's own colour and width stand where the action
-/// names none, as the toolbar would have them.
-fn stroke_of(
-    shape: Option<&str>,
-    color: Option<&str>,
-    width: Option<f32>,
-    points: Option<&[String]>,
-) -> Option<MarkupStroke> {
-    let tool = match shape?.trim().to_ascii_lowercase().as_str() {
-        "" | "pen" => MarkupTool::Pen,
-        "highlighter" => MarkupTool::Highlighter,
-        "arrow" => MarkupTool::Arrow,
-        "rectangle" => MarkupTool::Rectangle,
-        "redact" => MarkupTool::Redact,
-        _ => return None,
-    };
-    let points: Vec<Point> = points
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|point| point_of(point))
-        .collect();
-    if points.is_empty() {
-        return None;
-    }
-    let (width_px, alpha) = match tool {
-        MarkupTool::Highlighter => (18.0, 92),
-        MarkupTool::Redact => (0.0, 255),
-        MarkupTool::Pen | MarkupTool::Arrow | MarkupTool::Rectangle => (4.0, 255),
-    };
-    let mut ink = match tool {
-        // What a redaction covers with: the tool picks its own ink.
-        MarkupTool::Redact => [18, 18, 22, 255],
-        _ => color.and_then(ink_of).unwrap_or([244, 84, 92, 255]),
-    };
-    ink[3] = alpha;
-    Some(MarkupStroke {
-        tool,
-        color: ink,
-        width_px: width
-            .filter(|width| width.is_finite() && *width >= 0.0)
-            .unwrap_or(width_px),
-        points,
-    })
-}
-
-/// The ink an action names, as `#rrggbb`.
-fn ink_of(ink: &str) -> Option<[u8; 4]> {
-    let hex = ink.trim().strip_prefix('#')?;
-    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let byte = |range: std::ops::Range<usize>| u8::from_str_radix(hex.get(range)?, 16).ok();
-    Some([byte(0..2)?, byte(2..4)?, byte(4..6)?, 255])
-}
-
-/// One of an action's points, as `x,y` in the picture's own pixels.
-fn point_of(point: &str) -> Option<Point> {
-    let (x, y) = point.split_once(',')?;
-    Some(Point::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
 impl ShellSurface for Layer {
@@ -1098,9 +1281,38 @@ impl ShellSurface for Layer {
     }
 
     fn key(&mut self, key: &SurfaceKey) {
-        if let Some(markup) = self.markup.as_mut() {
-            markup.key(key);
-            self.take_markup_commands();
+        if self.markup.is_some() {
+            if key.pressed {
+                let chord = key.modifiers.ctrl || key.modifiers.logo;
+                match key.unmodified_keysym {
+                    xkeysym::key::Escape => {
+                        let _ = self.effect(CaptureEffect::MarkupCancel);
+                        return;
+                    }
+                    xkeysym::key::Return if !chord => {
+                        let _ = self.effect(CaptureEffect::MarkupKeep);
+                        return;
+                    }
+                    xkeysym::key::z if chord => {
+                        let effect = if key.modifiers.shift {
+                            CaptureEffect::MarkupRedo
+                        } else {
+                            CaptureEffect::MarkupUndo
+                        };
+                        let _ = self.effect(effect);
+                        return;
+                    }
+                    xkeysym::key::y if chord => {
+                        let _ = self.effect(CaptureEffect::MarkupRedo);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(markup) = self.markup.as_mut() {
+                markup.key(key);
+            }
+            self.take_markup_effects();
             return;
         }
         if key.pressed && self.drawn() {
@@ -1191,7 +1403,7 @@ impl ShellSurface for Layer {
         self.close_when_marked();
         if let Some(markup) = self.markup.as_mut() {
             let drew = markup.prepare_frame();
-            self.take_markup_commands();
+            self.take_markup_effects();
             return drew || changed;
         }
         if !self.drawn() {
@@ -1341,7 +1553,7 @@ impl Published for Layer {
     ) -> Result<(), String> {
         if let Some(markup) = self.markup.as_mut() {
             let pressed = Published::press_action(markup, name, action);
-            self.take_markup_commands();
+            self.take_markup_effects();
             return pressed;
         }
         if !self.drawn() {

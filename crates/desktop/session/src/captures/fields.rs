@@ -98,6 +98,12 @@ pub(crate) fn fields(types: &mut TypeSet) -> Vec<TypeField> {
         "The recording that runs.",
         vec![flag("paused"), int("skipped"), int("seconds")],
     );
+    let markup = declare(
+        types,
+        "CapturesMarkup",
+        "The picture the markup editor draws on.",
+        vec![text("picture"), int("width"), int("height")],
+    );
     let finished = declare(
         types,
         "CapturesFinished",
@@ -119,6 +125,7 @@ pub(crate) fn fields(types: &mut TypeSet) -> Vec<TypeField> {
         field("devices", FieldType::List(Box::new(device))),
         field("sent", FieldType::Option(Box::new(sent))),
         field("failed", FieldType::Option(Box::new(failed))),
+        field("markup", FieldType::Option(Box::new(markup))),
         field("recording", FieldType::Option(Box::new(recording))),
         field("finished", FieldType::Option(Box::new(finished))),
         int("replay"),

@@ -323,6 +323,91 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_pen_presses_and_middles_pan;
+    {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+        let heard: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let mut drawing = Drawing {
+            rect: Rect::new(0.0, 0.0, 100.0, 50.0),
+            ..Drawing::default()
+        };
+        let pair = |label: &'static str| {
+            let heard = Rc::clone(&heard);
+            Box::new(move |x: f64, y: f64| {
+                heard.borrow_mut().push(format!("{label} {x:.2} {y:.2}"));
+            }) as Box<dyn FnMut(f64, f64)>
+        };
+        let pen = {
+            let heard = Rc::clone(&heard);
+            Box::new(move |pressure: f64| {
+                heard.borrow_mut().push(format!("pen {pressure:.2}"));
+            }) as Box<dyn FnMut(f64)>
+        };
+        drawing.on_press_at = Some(pair("press"));
+        drawing.on_pan_start = Some(pair("pan_start"));
+        drawing.on_pan_at = Some(pair("pan"));
+        drawing.on_pan_end = Some(pair("pan_end"));
+        drawing.on_pen = Some(pen);
+
+        let moved = |x: f64, y: f64| WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(x, y),
+        };
+        let click = |state: ElementState, button: MouseButton| WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button,
+        };
+
+        // A stylus presses as the left button does, and its pressure comes with the press.
+        // The pointer is over the drawing before it presses.
+        assert!(!drawing.gesture(&moved(50.0, 25.0), 1.0));
+        let mut input = tilo_ui_base::pen::PenInput::default();
+        let _ = input.route(&WindowEvent::PenSample {
+            device_id: DeviceId::dummy(),
+            pressure: 0.6,
+            tilt: (10.0, -20.0),
+            eraser: false,
+        });
+        let press = click(ElementState::Pressed, MouseButton::Left);
+        let release = click(ElementState::Released, MouseButton::Left);
+        {
+            let _pen = input.route(&press);
+            assert!(!drawing.gesture(&press, 1.0));
+        }
+        assert!(drawing.gesture(&release, 1.0));
+
+        // The middle button holds the drawing and pans it; releasing it ends the pan.
+        assert!(!drawing.gesture(&moved(50.0, 25.0), 1.0));
+        assert!(drawing.gesture(&click(ElementState::Pressed, MouseButton::Middle), 1.0));
+        assert!(drawing.gesture(&moved(75.0, 25.0), 1.0));
+        assert!(drawing.gesture(&click(ElementState::Released, MouseButton::Middle), 1.0));
+        assert_eq!(
+            *heard.borrow(),
+            [
+                "pen 0.60",
+                "press 0.50 0.50",
+                "pan_start 0.50 0.50",
+                "pan 0.75 0.50",
+                "pan_end 0.75 0.50",
+            ]
+        );
+    }
+
+    phase a_clipped_drawing_keeps_the_radius_it_is_given;
+    {
+        use tilo_ui_base::component::Described as _;
+        let props = super::drawing_component::DrawingProps {
+            clip: Some(8.0),
+            ..Default::default()
+        };
+        let drawing = Drawing::from_props("", props);
+        assert_eq!(drawing.clip, Some(8.0));
+    }
+
     phase the_first_reading_and_a_new_form_land_at_once;
     {
         let start = tilo_ui::time::now();

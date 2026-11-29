@@ -13,6 +13,11 @@
 //! through the same action API every other caller uses: the host queues each invocation
 //! ([`Asked`]), its arguments in the shapes the verb declares, and the session runs it.
 //!
+//! A part whose state is its own record opens over its package's root instead (`Spec::root`),
+//! with the part's reading beside it: the capture studio's markup editor draws on a picture the
+//! session lent it and keeps its marks in a record of its own, so every mark is a change the
+//! system's undo and history see.
+//!
 //! The pointer and the keys reach the view while its surface is the one over the desktop, which
 //! the session answers ([`PartView::new`]'s `focused`); a press away from what the view drew
 //! closes the part, as a press outside a menu does. A package that does not load, or whose view
@@ -75,6 +80,10 @@ pub struct Spec {
     pub view: String,
     /// The package's payload directory.
     pub dir: PathBuf,
+    /// The root of the package's own this view opens over, when it opens over one
+    /// (`markup`): a part whose state is its own record, like the capture studio's editor.
+    /// `None` opens the view over the part's reading, as a bar of the session's state does.
+    pub root: Option<String>,
     /// The part's state, as the view reads it.
     pub surface: PartSurface,
 }
@@ -245,6 +254,14 @@ struct Open {
     moved: tilolang_tilo::resources::Watch,
     /// The part's resource, as the view reads it.
     target: ResourceRef,
+    /// The package's own root, when the view opens over one: what its actions change and
+    /// what the session writes the state only it knows into.
+    root: Option<ResourceRef>,
+    /// The package's actions, by the name it declares them under.
+    actions: BTreeMap<String, String>,
+    /// The change the last action the session ran on the root made, by the store's name for it:
+    /// the step Undo takes back while it is still the newest.
+    last_change: Option<String>,
     /// What the view asked the session since it last ran it.
     asked: Rc<RefCell<Vec<Asked>>>,
     /// A reading the view has not read yet.
@@ -447,6 +464,10 @@ impl PartView {
     ///
     /// # Errors
     /// As above.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one part's whole opening: its package, its record or reading, its window"
+    )]
     pub fn open(
         &mut self,
         spec: &Spec,
@@ -482,6 +503,16 @@ impl PartView {
         );
         let target = ResourceRef::parse_id(&spec.surface.id, ty)
             .ok_or_else(|| format!("`{}` is not a resource", spec.surface.id))?;
+        // A view of the package's own record opens over that root, with the part's reading
+        // beside it; one of another app's state opens over no root at all.
+        let root_mode = spec.root.as_deref().is_some_and(|root| !root.is_empty());
+        let app = bundle.meta.app.clone();
+        let actions: BTreeMap<String, String> = bundle
+            .meta
+            .actions
+            .iter()
+            .map(|action| (action.name.clone(), action.id.clone()))
+            .collect();
         tilo_app_window::i18n::ensure();
         let why = Rc::new(RefCell::new(None));
         let asked = Rc::new(RefCell::new(Vec::new()));
@@ -495,7 +526,14 @@ impl PartView {
                 device: None,
                 store: store.clone(),
                 sink: None,
-                root: tilolang_tilo::host::RootView::default(),
+                root: if root_mode {
+                    tilolang_tilo::host::RootView {
+                        root: spec.root.clone(),
+                        view: Some(spec.view.clone()),
+                    }
+                } else {
+                    tilolang_tilo::host::RootView::default()
+                },
                 // The session's shell draws no links of its own: a resource's is minted where
                 // its workspace's page is known.
                 link_home: None,
@@ -511,8 +549,13 @@ impl PartView {
             Rc::new(tilolang_tilo::names::Installed),
             Box::new(app_end),
         );
-        // A package whose whole view is another app's state has no root of its own to open.
-        instance.without_root();
+        // A package whose whole view is another app's state has no root of its own to open; one
+        // whose view is its own record opens it, reading the part's state beside it.
+        if root_mode {
+            instance.open_root_beside(std::slice::from_ref(&target));
+        } else {
+            instance.without_root();
+        }
         instance.sync();
         if let Some(reason) = why.borrow().clone() {
             return Err(reason);
@@ -524,7 +567,8 @@ impl PartView {
         // it invokes of the session's state goes to the session's API, in the shapes the verbs
         // declare. The package's own actions (what a key press means, the word it composes) run
         // here, over what it keeps of its own.
-        host.runtime()
+        let fresh = host
+            .runtime()
             .set_reading(&target, reading)
             .map_err(|error| error.to_string())?;
         host.runtime().set_foreign_invoker(PartInvoker {
@@ -532,10 +576,21 @@ impl PartView {
             target: ResourceRef::clone(&target),
             asked: Rc::clone(&asked),
         });
-        instance.open_with(&resource(&target), &view);
-        if instance.detail_target().is_none() {
-            return Err(format!("its view `{}` did not run", spec.view));
-        }
+        let root = if root_mode {
+            let root = host
+                .root_of_layer(&app, instance.root_view())
+                .map_err(|error| error.to_string())?;
+            if instance.root_tree().is_none() {
+                return Err(format!("its view `{}` did not run", spec.view));
+            }
+            Some(root)
+        } else {
+            instance.open_with(&resource(&target), &view);
+            if instance.detail_target().is_none() {
+                return Err(format!("its view `{}` did not run", spec.view));
+            }
+            None
+        };
         let window = AppWindow::part(Box::new(window_end));
         let mut widgets = WidgetSurface::new(
             Box::new(window),
@@ -557,8 +612,11 @@ impl PartView {
             widgets,
             moved: store.watch(),
             target,
+            root,
+            actions,
+            last_change: None,
             asked,
-            fresh: false,
+            fresh,
             press: None,
         });
         self.place();
@@ -566,6 +624,147 @@ impl PartView {
             open.turn();
         }
         Ok(())
+    }
+
+    /// The package's own root, when the view opens over one.
+    #[must_use]
+    pub fn root(&self) -> Option<ResourceRef> {
+        self.open.as_ref()?.root.clone()
+    }
+
+    /// Read a field of a resource of the view's own package as its type reads it.
+    #[must_use]
+    pub fn read(&self, at: &ResourceRef, field: &str) -> Option<tilolang_tilo::runtime::Value> {
+        self.open
+            .as_ref()?
+            .instance
+            .host()?
+            .runtime()
+            .read(at, field)
+            .ok()
+    }
+
+    /// Read the root's field `field` as its type reads it.
+    #[must_use]
+    pub fn read_root(&self, field: &str) -> Option<tilolang_tilo::runtime::Value> {
+        self.read(self.open.as_ref()?.root.as_ref()?, field)
+    }
+
+    /// Run the package's own action `action` on its root as `person`, with `args` after it: what
+    /// a script or an agent asks as the view's control does.
+    ///
+    /// # Errors
+    /// The package declares no such action, or the action refused.
+    pub fn invoke_root(
+        &mut self,
+        person: &str,
+        action: &str,
+        args: Vec<tilolang_tilo::runtime::Value>,
+    ) -> Result<(), String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("the view is not open".to_owned());
+        };
+        let id = open
+            .actions
+            .get(action)
+            .cloned()
+            .ok_or_else(|| format!("the view declares no action `{action}`"))?;
+        let root = open
+            .root
+            .clone()
+            .ok_or_else(|| "the view has no record to change".to_owned())?;
+        let mut all = vec![tilolang_tilo::runtime::Value::resource(&root)];
+        all.extend(args);
+        let outcome = {
+            let host = open
+                .instance
+                .host()
+                .ok_or_else(|| "the view has no runtime".to_owned())?;
+            host.runtime()
+                .invoke_action(
+                    &tilolang_tilo::personal::actor(person),
+                    tilolang_tilo::runtime::ActionRef::new(id, all),
+                )
+                .map_err(|error| error.to_string())?
+        };
+        // The action's writes are planned until the instance commits them: the change it made is
+        // the store's last once they are.
+        open.instance.commit_planned();
+        open.last_change = open
+            .instance
+            .host()
+            .and_then(|host| host.store().last_written());
+        match outcome {
+            tilolang_tilo::runtime::InvokeOutcome::Done(_) => {}
+            other => {
+                return Err(format!(
+                    "the view's action `{action}` was not carried out: {other:?}"
+                ));
+            }
+        }
+        open.instance.sync();
+        Ok(())
+    }
+
+    /// Take the root's last step back, as the person's undo at a window does, over the record's
+    /// own log: the system's undo, not a stack the editor keeps. Whether there was one.
+    pub fn undo_root(&mut self, person: &str) -> bool {
+        self.step_back(person, false)
+    }
+
+    /// Bring back the root's last undo, as the person's redo at a window does. Whether there was
+    /// one.
+    pub fn redo_root(&mut self, person: &str) -> bool {
+        self.step_back(person, true)
+    }
+
+    fn step_back(&mut self, person: &str, redo: bool) -> bool {
+        let Some(open) = self.open.as_mut() else {
+            return false;
+        };
+        let Some(host) = open.instance.host() else {
+            return false;
+        };
+        let invoker = tilolang_tilo::personal::actor(person);
+        let stepped = if redo {
+            host.store().redo_last(Some(&invoker))
+        } else if open
+            .last_change
+            .as_deref()
+            .is_some_and(|change| host.store().last_written().as_deref() == Some(change))
+        {
+            // The last action the session ran on the root is still its newest change: Undo takes
+            // that step back, and not a view-state write that followed it.
+            let change = open.last_change.take().unwrap_or_default();
+            host.store().undo(&change, Some(&invoker)).map(|_| true)
+        } else {
+            host.store().undo_last(Some(&invoker))
+        };
+        match stepped {
+            Ok(stepped) => {
+                if stepped {
+                    open.instance.sync();
+                }
+                stepped
+            }
+            Err(error) => {
+                tracing::warn!(%error, "a part's step was not taken back");
+                false
+            }
+        }
+    }
+
+    /// Stand the view over exactly the display `placement` names, in the desktop's coordinates:
+    /// a part that covers the output the person works on, taking the pointer and the keys there.
+    pub fn place_at(&mut self, placement: Placement) {
+        self.outputs = Some((
+            placement.origin.0,
+            placement.origin.1,
+            placement.size.0,
+            placement.size.1,
+        ));
+        self.scale = placement.scale;
+        self.place();
     }
 
     /// Stop the view: the part is drawn by what the session ships with again, or draws

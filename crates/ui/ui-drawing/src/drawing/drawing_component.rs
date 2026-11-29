@@ -65,6 +65,23 @@ pub struct DrawingProps {
     /// The pointer came up over the drawing, at (x, y) in fractions of its box.
     #[component(event(value = Vec<f64>))]
     pub release_at: Event,
+    /// The pen behind the pointer pressed or moved while pressed: how hard its tip is down,
+    /// `0..=1`. A mouse reports none.
+    #[component(event(value = f64))]
+    pub pen: Event,
+    /// The middle button went down over the drawing, at (x, y) in fractions of its box: where a
+    /// panning gesture began.
+    #[component(event(value = Vec<f64>))]
+    pub pan_start: Event,
+    /// The pointer moved with the middle button down, to (x, y) in fractions of its box.
+    #[component(event(value = Vec<f64>))]
+    pub pan_at: Event,
+    /// The middle button came up over the drawing, at (x, y) in fractions of its box.
+    #[component(event(value = Vec<f64>))]
+    pub pan_end: Event,
+    /// A radius in logical pixels its shapes are clipped to, so a picture a view zooms past the
+    /// drawing's box never paints over what stands beside it. Nothing clips nothing.
+    pub clip: Option<f64>,
     /// The wheel turned over the drawing: across it and down it, in logical pixels, positive
     /// down and to the end.
     #[component(event(value = f64, at = f64))]
@@ -100,6 +117,11 @@ impl Default for DrawingProps {
             press_at: Event::None,
             drag_at: Event::None,
             release_at: Event::None,
+            pen: Event::None,
+            pan_start: Event::None,
+            pan_at: Event::None,
+            pan_end: Event::None,
+            clip: None,
             wheel: Event::None,
             pinch: Event::None,
             enabled: true,
@@ -135,6 +157,7 @@ impl Described for Drawing {
             .theme
             .as_deref()
             .and_then(tilo_ui_base::theme::Theme::named);
+        self.clip = props.clip;
         self.set_shapes(props.shapes);
         self.meaning = props.meaning;
         self.label = props.label;
@@ -157,7 +180,19 @@ impl Described for Drawing {
             })
         };
         // Shadowing the props so the closure can take the event by value.
-        let (pointer, drag_start, drag, drag_end, wheel, press_at, drag_at, release_at) = (
+        let (
+            pointer,
+            drag_start,
+            drag,
+            drag_end,
+            wheel,
+            press_at,
+            drag_at,
+            release_at,
+            pan_start,
+            pan_at,
+            pan_end,
+        ) = (
             &props.pointer,
             &props.drag_start,
             &props.drag,
@@ -166,6 +201,9 @@ impl Described for Drawing {
             &props.press_at,
             &props.drag_at,
             &props.release_at,
+            &props.pan_start,
+            &props.pan_at,
+            &props.pan_end,
         );
         self.on_pointer = pair(pointer);
         self.on_drag_start = pair(drag_start);
@@ -175,6 +213,14 @@ impl Described for Drawing {
         self.on_press_at = pair(press_at);
         self.on_drag_at = pair(drag_at);
         self.on_release_at = pair(release_at);
+        self.on_pan_start = pair(pan_start);
+        self.on_pan_at = pair(pan_at);
+        self.on_pan_end = pair(pan_end);
+        self.on_pen = (!props.pen.is_none()).then(|| {
+            let pen = props.pen.clone();
+            Box::new(move |pressure: f64| pen.fire(Some(Value::Float(pressure))))
+                as Box<dyn FnMut(f64)>
+        });
         self.on_pinch = (!props.pinch.is_none()).then(|| {
             let pinch = props.pinch.clone();
             Box::new(move |scale: f64| pinch.fire(Some(Value::Float(scale)))) as Box<dyn FnMut(f64)>

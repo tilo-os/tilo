@@ -287,8 +287,6 @@ pub use {
     media_grid_component::DescribedCards, media_grid_component::MediaCardProps,
     media_grid_component::MediaGridProps,
 };
-pub mod capture_button;
-pub use {capture_button::CaptureButtonFace, capture_button::CaptureKind};
 pub mod media_transport;
 mod media_transport_component;
 pub use {

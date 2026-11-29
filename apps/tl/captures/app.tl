@@ -7,6 +7,50 @@ app so.tilo.captures "Captures" (
 
 use so.tilo.session as session
 
+// ---------------------------------------------------------------- the marks
+/// One mark on the picture: a pen or highlighter line, an arrow, a box, or a redaction.
+type Stroke (title: tool) {
+    /// `pen`, `highlighter`, `arrow`, `rectangle` or `redact`.
+    tool: Text = "pen"
+    /// Its colour, `#rrggbb` or `#rrggbbaa`.
+    colour: Text = "#ff545c"
+    /// Its width in the picture's own pixels.
+    width: Float = 4.0
+    /// Its points, x and y in turn, in the picture's own pixels.
+    points: List<Float>
+}
+
+/// The picture being marked up and the marks on it: the editor's own record, so every mark is a
+/// change history and the person's undo see, never a stack the editor keeps.
+type Markup {
+    /// Its marks, oldest first: each is one change, which an undo takes back whole.
+    strokes: Collection<Stroke>
+}
+
+root markup: Markup
+
+/// Marks the picture with one stroke.
+action add_stroke(m: Markup, tool: Text, colour: Text, width: Float, points: List<Float>) (
+    label: "Mark up",
+    did: "marked the picture up",
+) {
+    m.strokes.insert(Stroke(tool: tool, colour: colour, width: width, points: points))
+}
+
+/// What the studio's own window shows when a person opens Captures from the Store: the studio
+/// itself comes from the shortcut or the bar, and its editor stands over a shot.
+default view home for Markup
+
+view home(m: Markup) {
+    std.page(m) {
+        ui.EmptyState(
+            "Screenshots are marked up from the capture studio",
+            message: "Take a screenshot, then choose Mark up on its card.",
+            icon: .camera,
+        )
+    }
+}
+
 // The capture studio is a view of the session's `captures` reading: the bar the
 // person takes a screenshot or a recording with, and what came of each capture.
 // The session draws this view over the display the person works on, and takes
@@ -40,7 +84,7 @@ view bar(c: session.Captures) {
     state to_y: Float = -1.0
     state dragging: Bool = false
     state drag_kind: Text = "new"
-    layers {
+    layers(fill) {
         // What the person is choosing: the display dimmed around the rectangle they drag,
         // the windows to pick outlined, and the area a recording takes outlined while it
         // runs.
@@ -94,7 +138,7 @@ view bar(c: session.Captures) {
             )
         }
         if c.open and c.asking == "" {
-            stack(align: .center) {
+            stack(at: .center) {
                 spacer()
                 if let recording = c.recording {
                     ui.Card {
@@ -304,7 +348,7 @@ view bar(c: session.Captures) {
             }
         }
         if let kept = c.kept {
-            stack(align: .center) {
+            stack(at: .center) {
                 spacer()
                 ui.Card(title: "Screenshot") {
                     stack(gap: .related) {
@@ -380,7 +424,7 @@ view bar(c: session.Captures) {
             }
         }
         if let finished = c.finished {
-            stack(align: .center) {
+            stack(at: .center) {
                 spacer()
                 ui.Card(title: "Recording") {
                     stack(gap: .related) {
@@ -418,11 +462,576 @@ view bar(c: session.Captures) {
             }
         }
         if let failed = c.failed {
-            stack(align: .center) {
+            stack(at: .center) {
                 spacer()
                 ui.Badge(failed_words(failed), tone: .danger)
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------- the editor
+/// The picture being marked up, over the desktop: the shot the session read back, the marks on
+/// it, and the tools. The view fills the display the person works on.
+view editor(m: Markup, c: session.Captures) {
+    state tool: Text = "pen"
+    state ink: Text = "#f4545c"
+    // The zoom over the fitted picture, and how far it is dragged from the middle.
+    state zoom: Float = 1.0
+    state pan_x: Float = 0.0
+    state pan_y: Float = 0.0
+    // The points of the stroke the hand is drawing, x and y in turn.
+    state drawing: List<Float> = []
+    // How hard the pen is down, and where the pointer was last: what a pan is measured from.
+    state pressure: Float = 1.0
+    state pointer_x: Float = 0.5
+    state pointer_y: Float = 0.5
+    layers(fill) {
+        ui.Drawing(
+            [ui.Shape.area(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.0, colour: "#000000b3")],
+            meaning: .decoration,
+            width: .some(dimension(c, 2)),
+            height: .some(dimension(c, 3)),
+        )
+        let width = marked_width(c)
+        let height = marked_height(c)
+        if width >= 1.0 and height >= 1.0 {
+            stack(
+                at: .top_leading,
+                x: marked_x(c),
+                y: marked_y(c),
+                min: width * 1dp,
+                max: width * 1dp,
+                height: height * 1dp,
+            ) {
+                ui.Drawing(
+                    canvas_of(m, c, tool, ink, drawing, zoom, pan_x, pan_y),
+                    meaning: .picture,
+                    label: "Screenshot being marked up",
+                    width: .some(width),
+                    height: .some(height),
+                    clip: .some(8.0),
+                ) {
+                    on pointer(x, y): set(pointer_x, x).then(set(pointer_y, y))
+                    on pen(p): set(pressure, p)
+                    on press_at(at: List<Float>): set(drawing, at)
+                    on drag_at(at: List<Float>): set(drawing, drawing + at)
+                    on release_at: {
+                        if drawing.len() >= 2 {
+                            add_stroke(
+                                    m,
+                                    tool,
+                                    stroke_colour(tool, ink),
+                                    stroke_width(tool, pressure),
+                                    drawing,
+                                )
+                                .then(set(drawing, []))
+                        } else { set(drawing, []) }
+                    }
+                    on wheel(across, down): set(
+                            zoom,
+                            (zoom * 1.18.pow((down / 40.0).clamp(-4.0, 4.0))).clamp(1.0, 8.0),
+                        )
+                        .then(
+                            set(pan_x, panned(pan_x, across / 400.0, width, zoom)),
+                        )
+                    on pinch(scale): set(zoom, (zoom * scale).clamp(1.0, 8.0))
+                    on pan_start(at: List<Float>): set(pointer_x, at.at(0) ?? 0.5)
+                        .then(set(pointer_y, at.at(1) ?? 0.5))
+                    on pan_at(at: List<Float>): set(
+                            pan_x,
+                            panned(pan_x, (at.at(0) ?? 0.0) - pointer_x, width, zoom),
+                        )
+                        .then(
+                            set(pan_y, panned(pan_y, (at.at(1) ?? 0.0) - pointer_y, height, zoom)),
+                        )
+                        .then(set(pointer_x, at.at(0) ?? 0.5))
+                        .then(set(pointer_y, at.at(1) ?? 0.5))
+                    on pan_end(at: List<Float>): set(pointer_x, at.at(0) ?? 0.5)
+                        .then(set(pointer_y, at.at(1) ?? 0.5))
+                }
+            }
+        }
+        stack(at: .top, fill, padding: .group) {
+            ui.Card {
+                row(fill, align: .center, gap: .related) {
+                    ui.Text("Markup", role: .heading)
+                    if dimension(c, 2) >= 620.0 {
+                        ui.Text(picture_words(c), role: .caption, secondary: true)
+                    }
+                    spacer()
+                    ui.Text(zoom_words(c, zoom), role: .caption, secondary: true)
+                }
+            }
+        }
+        stack(at: .bottom, fill, padding: .group) {
+            ui.Card(fill: true) {
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.Button("Close", icon: .x, icon_only: true, key: "Esc") {
+                        on press: session.markup_cancel(c)
+                    }
+                    ui.Button("Undo", icon: .arrow_left, icon_only: true, key: "Ctrl+Z") {
+                        on press: session.markup_undo(c)
+                    }
+                    ui.Button("Redo", icon: .arrow_right, icon_only: true, key: "Ctrl+Shift+Z") {
+                        on press: session.markup_redo(c)
+                    }
+                    ui.ToggleGroup(selected: .some(tool_index(tool)), label: "Pen tools") {
+                        ui.Segment("Pen", icon: .pencil) {
+                            on press: set(tool, "pen")
+                        }
+                        ui.Segment("Highlight", icon: .pen_tool) {
+                            on press: set(tool, "highlighter")
+                        }
+                        ui.Segment("Arrow", icon: .arrow_right) {
+                            on press: set(tool, "arrow")
+                        }
+                        ui.Segment("Rectangle", icon: .square) {
+                            on press: set(tool, "rectangle")
+                        }
+                        ui.Segment("Redact", icon: .ban) {
+                            on press: set(tool, "redact")
+                        }
+                    }
+                    ui.ColorSwatchPicker(
+                        swatches: mark_swatches(),
+                        columns: 5,
+                        selected: colour_index(ink),
+                        label: "Colour",
+                    ) {
+                        on change(index): set(ink, swatch_at(index))
+                    }
+                    ui.Button("Fit", icon: .maximize_2, icon_only: true) {
+                        on press: set(zoom, 1.0).then(set(pan_x, 0.0)).then(set(pan_y, 0.0))
+                    }
+                    if tool == "redact" {
+                        ui.Badge("Opaque", tone: .neutral)
+                    }
+                    spacer()
+                    ui.Button("Open", icon: .external_link, icon_only: true) {
+                        on press: session.open_last(c)
+                    }
+                    ui.Button("Copy", icon: .copy, icon_only: true) {
+                        on press: session.markup_copy(c)
+                    }
+                    ui.Button("Save copy", icon: .download, role: .primary) {
+                        on press: session.markup_keep(c)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the editor's geometry
+/// The five inks a mark is drawn in.
+fn mark_swatches() -> List<Text> {
+    ["#f4545c", "#ffbe46", "#52a0ff", "#6fdda6", "#f5f5f7"]
+}
+
+/// The ink at `index` of the swatches, and the first when there is none.
+fn swatch_at(index: Int) -> Text {
+    mark_swatches().at(index) ?? "#f4545c"
+}
+
+/// The swatch `ink` is, and none when it is not one.
+fn colour_index(ink: Text) -> Int {
+    mark_swatches().index_of(ink) ?? 0
+}
+
+/// The tool's place in the tools, for the picker's selection.
+fn tool_index(tool: Text) -> Int {
+    if tool == "highlighter" {
+        1
+    } else if tool == "arrow" {
+        2
+    } else if tool == "rectangle" { 3 } else if tool == "redact" { 4 } else { 0 }
+}
+
+/// The colour a stroke of `tool` is drawn in: a redaction picks its own, and a highlighter is
+/// laid on at `0x5c` so what it covers still reads.
+fn stroke_colour(tool: Text, ink: Text) -> Text {
+    if tool == "redact" {
+        "#121216ff"
+    } else if tool == "highlighter" { ink + "5c" } else { ink + "ff" }
+}
+
+/// The width a stroke of `tool` is drawn in: the pen swells with `pressure`, and a redaction is
+/// an area.
+fn stroke_width(tool: Text, pressure: Float) -> Float {
+    if tool == "highlighter" {
+        18.0
+    } else if tool == "redact" {
+        0.0
+    } else if tool == "pen" {
+        4.0 * (0.35 + 0.65 * pressure.clamp(0.0, 1.0))
+    } else { 4.0 }
+}
+
+/// The picture's own width in pixels: nothing until the session read one back.
+fn picture_width(c: session.Captures) -> Int {
+    if let picture = c.markup { picture.width } else { 0 }
+}
+
+/// The picture's own height in pixels.
+fn picture_height(c: session.Captures) -> Int {
+    if let picture = c.markup { picture.height } else { 0 }
+}
+
+/// Where the picture's bytes are read at: empty until the session read one back.
+fn picture_address(c: session.Captures) -> Text {
+    if let picture = c.markup { picture.picture } else { "" }
+}
+
+/// What the header says the picture is.
+fn picture_words(c: session.Captures) -> Text {
+    "{picture_width(c)} × {picture_height(c)} · original pixels"
+}
+
+/// What the header says the zoom is, and how to work it: the gestures are said where there is
+/// room for them, and the number alone on a phone.
+fn zoom_words(c: session.Captures, zoom: Float) -> Text {
+    if dimension(c, 2) >= 620.0 {
+        "{zoomed_percent(c, zoom)}% · wheel zoom · middle-drag"
+    } else { "{zoomed_percent(c, zoom)}%" }
+}
+
+/// How much the picture is scaled into the space between the header and the toolbar: never
+/// larger than one screen pixel per picture pixel.
+fn mark_fit(c: session.Captures) -> Float {
+    let width = picture_width(c)
+    let height = picture_height(c)
+    if width <= 0 or height <= 0 {
+        1.0
+    } else {
+        let space_w = (dimension(c, 2) - 48.0).max(1.0)
+        let space_h = (dimension(c, 3) - header_band(c) - footer_band(c)).max(1.0)
+        (space_w / width.to_float()).min(space_h / height.to_float()).min(1.0)
+    }
+}
+
+/// The picture's width on screen when it is fitted.
+fn marked_width(c: session.Captures) -> Float {
+    picture_width(c).to_float() * mark_fit(c)
+}
+
+/// The picture's height on screen when it is fitted.
+fn marked_height(c: session.Captures) -> Float {
+    picture_height(c).to_float() * mark_fit(c)
+}
+
+/// Where the fitted picture's left edge stands in the display.
+fn marked_x(c: session.Captures) -> Float {
+    (dimension(c, 2) - marked_width(c)) / 2.0
+}
+
+/// Where the fitted picture's top edge stands: the header above it, and the toolbar's room
+/// below.
+fn marked_y(c: session.Captures) -> Float {
+    header_band(c)
+        + ((dimension(c, 3) - header_band(c) - footer_band(c)).max(1.0) - marked_height(c)) / 2.0
+}
+
+/// The room the header card takes above the picture.
+fn header_band(c: session.Captures) -> Float {
+    84.0
+}
+
+/// The room the toolbar takes below the picture: its rows wrap on a phone, so it stands taller.
+fn footer_band(c: session.Captures) -> Float {
+    if dimension(c, 2) < 620.0 { 200.0 } else { 96.0 }
+}
+
+/// The zoom as the person reads it, of the picture as it really is on screen.
+fn zoomed_percent(c: session.Captures, zoom: Float) -> Int {
+    (mark_fit(c) * zoom * 100.0).round()
+}
+
+/// How far the picture may be dragged from the middle at `zoom`, so its edge never leaves the
+/// frame.
+fn clamped_pan(pan: Float, side: Float, zoom: Float) -> Float {
+    let reach = (side * (zoom - 1.0) / 2.0).max(0.0)
+    pan.clamp(-reach, reach)
+}
+
+/// Where a picture point `fraction` of the way across stands in the frame, at `zoom` and `pan`.
+fn zoomed_fraction(fraction: Float, zoom: Float, pan: Float, side: Float) -> Float {
+    (1.0 - zoom) / 2.0 + clamped_pan(pan, side, zoom) / side.max(1.0) + fraction * zoom
+}
+
+/// How far the picture moves with a pan of `fraction` of the frame, kept inside it.
+fn panned(pan: Float, fraction: Float, side: Float, zoom: Float) -> Float {
+    clamped_pan(pan + fraction * side, side, zoom)
+}
+
+/// The picture and its marks, as the frame draws them.
+fn canvas_of(
+    m: Markup,
+    c: session.Captures,
+    tool: Text,
+    ink: Text,
+    drawing: List<Float>,
+    zoom: Float,
+    pan_x: Float,
+    pan_y: Float,
+) -> List<ui.Shape> {
+    let width = marked_width(c)
+    let height = marked_height(c)
+    let address = picture_address(c)
+    let picture: List<ui.Shape> = if address == "" {
+        []
+    } else {
+        [
+            ui.Shape.picture(
+                x: (1.0 - zoom) / 2.0 + clamped_pan(pan_x, width, zoom) / width.max(1.0),
+                y: (1.0 - zoom) / 2.0 + clamped_pan(pan_y, height, zoom) / height.max(1.0),
+                w: zoom,
+                h: zoom,
+                src: address,
+            ),
+        ]
+    }
+    let marks = m.strokes.flat_map(
+        s -> mark_shapes(s.tool, s.colour, s.width, s.points, zoom, pan_x, pan_y, c),
+    )
+    let going: List<ui.Shape> = if drawing.len() < 2 {
+        []
+    } else {
+        mark_shapes(
+            tool,
+            stroke_colour(tool, ink),
+            stroke_width(tool, 1.0),
+            drawing,
+            zoom,
+            pan_x,
+            pan_y,
+            c,
+        )
+    }
+    picture
+        + marks
+        + going
+        + [
+            ui.Shape.area(
+                x: 0.0,
+                y: 0.0,
+                w: 1.0,
+                h: 1.0,
+                round: 0.0,
+                colour: "#00000000",
+                stroke_colour: "#80808066",
+                stroke_width: 0.0015,
+            ),
+        ]
+}
+
+/// One mark, as the frame draws it, in fractions of the frame.
+fn mark_shapes(
+    tool: Text,
+    colour: Text,
+    width_px: Float,
+    points: List<Float>,
+    zoom: Float,
+    pan_x: Float,
+    pan_y: Float,
+    c: session.Captures,
+) -> List<ui.Shape> {
+    let frame_w = marked_width(c).max(1.0)
+    let frame_h = marked_height(c).max(1.0)
+    let pictures_w = picture_width(c).to_float().max(1.0)
+    let pictures_h = picture_height(c).to_float().max(1.0)
+    // A stroke's width in pixels becomes a fraction of the frame's shorter side, as a drawing
+    // measures every line.
+    let line = width_px * (frame_w / pictures_w) * zoom / frame_w.min(frame_h)
+    let count = points.len() / 2
+    if count == 0 {
+        []
+    } else if tool == "redact" {
+        if count < 2 {
+            []
+        } else {
+            let x0 = points.at(0) ?? 0.0
+            let y0 = points.at(1) ?? 0.0
+            let x1 = points.at(points.len() - 2) ?? x0
+            let y1 = points.at(points.len() - 1) ?? y0
+            let left = zoomed_fraction(x0.min(x1) / pictures_w, zoom, pan_x, frame_w)
+            let top = zoomed_fraction(y0.min(y1) / pictures_h, zoom, pan_y, frame_h)
+            let right = zoomed_fraction(x0.max(x1) / pictures_w, zoom, pan_x, frame_w)
+            let bottom = zoomed_fraction(y0.max(y1) / pictures_h, zoom, pan_y, frame_h)
+            [
+                ui.Shape.area(
+                    x: left,
+                    y: top,
+                    w: (right - left).max(0.0),
+                    h: (bottom - top).max(0.0),
+                    round: 0.0,
+                    colour: colour,
+                ),
+            ]
+        }
+    } else if tool == "arrow" and count >= 2 {
+        arrow_shapes(points, colour, width_px, line, zoom, pan_x, pan_y, c)
+    } else if tool == "rectangle" and count >= 2 {
+        let x0 = points.at(0) ?? 0.0
+        let y0 = points.at(1) ?? 0.0
+        let x1 = points.at(points.len() - 2) ?? x0
+        let y1 = points.at(points.len() - 1) ?? y0
+        let left = zoomed_fraction(x0.min(x1) / pictures_w, zoom, pan_x, frame_w)
+        let top = zoomed_fraction(y0.min(y1) / pictures_h, zoom, pan_y, frame_h)
+        let right = zoomed_fraction(x0.max(x1) / pictures_w, zoom, pan_x, frame_w)
+        let bottom = zoomed_fraction(y0.max(y1) / pictures_h, zoom, pan_y, frame_h)
+        [
+            ui.Shape.stroke(
+                points: [left, top, right, top, right, bottom, left, bottom, left, top],
+                colour: colour,
+                width: line,
+            ),
+        ]
+    } else if count == 1 {
+        let x = zoomed_fraction((points.at(0) ?? 0.0) / pictures_w, zoom, pan_x, frame_w)
+        let y = zoomed_fraction((points.at(1) ?? 0.0) / pictures_h, zoom, pan_y, frame_h)
+        let dot = line.max(0.0005)
+        [
+            ui.Shape.oval(
+                cx: x,
+                cy: y,
+                rx: dot,
+                ry: dot,
+                colour: colour,
+                stroke_colour: "",
+                stroke_width: 0.0,
+            ),
+        ]
+    } else {
+        [
+            ui.Shape.stroke(
+                points: flat_points(
+                    points,
+                    0,
+                    zoom,
+                    pan_x,
+                    pan_y,
+                    pictures_w,
+                    pictures_h,
+                    frame_w,
+                    frame_h,
+                ),
+                colour: colour,
+                width: line,
+            ),
+        ]
+    }
+}
+
+/// The arrow's shaft and its head, drawn in fractions of the frame.
+fn arrow_shapes(
+    points: List<Float>,
+    colour: Text,
+    width_px: Float,
+    line: Float,
+    zoom: Float,
+    pan_x: Float,
+    pan_y: Float,
+    c: session.Captures,
+) -> List<ui.Shape> {
+    let pictures_w = picture_width(c).to_float().max(1.0)
+    let pictures_h = picture_height(c).to_float().max(1.0)
+    let frame_w = marked_width(c).max(1.0)
+    let frame_h = marked_height(c).max(1.0)
+    let start_x = points.at(0) ?? 0.0
+    let start_y = points.at(1) ?? 0.0
+    let end_x = points.at(points.len() - 2) ?? start_x
+    let end_y = points.at(points.len() - 1) ?? start_y
+    let head = arrow_head(start_x, start_y, end_x, end_y, width_px)
+    let shaft = [
+        zoomed_fraction(start_x / pictures_w, zoom, pan_x, frame_w),
+        zoomed_fraction(start_y / pictures_h, zoom, pan_y, frame_h),
+        zoomed_fraction(end_x / pictures_w, zoom, pan_x, frame_w),
+        zoomed_fraction(end_y / pictures_h, zoom, pan_y, frame_h),
+    ]
+    if head.len() < 4 {
+        [ui.Shape.stroke(points: shaft, colour: colour, width: line)]
+    } else {
+        [
+            ui.Shape.stroke(points: shaft, colour: colour, width: line),
+            ui.Shape.stroke(
+                points: [
+                    zoomed_fraction((head.at(0) ?? 0.0) / pictures_w, zoom, pan_x, frame_w),
+                    zoomed_fraction((head.at(1) ?? 0.0) / pictures_h, zoom, pan_y, frame_h),
+                    zoomed_fraction(end_x / pictures_w, zoom, pan_x, frame_w),
+                    zoomed_fraction(end_y / pictures_h, zoom, pan_y, frame_h),
+                    zoomed_fraction((head.at(2) ?? 0.0) / pictures_w, zoom, pan_x, frame_w),
+                    zoomed_fraction((head.at(3) ?? 0.0) / pictures_h, zoom, pan_y, frame_h),
+                ],
+                colour: colour,
+                width: line,
+            ),
+        ]
+    }
+}
+
+/// The two ends of an arrow's head, `[left_x, left_y, right_x, right_y]` in picture pixels, or
+/// none for a distance too short to point.
+fn arrow_head(
+    start_x: Float,
+    start_y: Float,
+    end_x: Float,
+    end_y: Float,
+    width_px: Float,
+) -> List<Float> {
+    let dx = end_x - start_x
+    let dy = end_y - start_y
+    let distance = (dx * dx + dy * dy).sqrt()
+    if distance < 0.5 {
+        []
+    } else {
+        let length = (14.0 + width_px * 1.5).min(distance * 0.45)
+        let unit_x = dx / distance
+        let unit_y = dy / distance
+        let perp_x = -unit_y
+        let perp_y = unit_x
+        let base_x = end_x - unit_x * length
+        let base_y = end_y - unit_y * length
+        let spread = length * 0.52
+        [
+            base_x + perp_x * spread,
+            base_y + perp_y * spread,
+            base_x - perp_x * spread,
+            base_y - perp_y * spread,
+        ]
+    }
+}
+
+/// The points `points` from `at`, x and y in turn, mapped into the frame.
+fn flat_points(
+    points: List<Float>,
+    at: Int,
+    zoom: Float,
+    pan_x: Float,
+    pan_y: Float,
+    pictures_w: Float,
+    pictures_h: Float,
+    frame_w: Float,
+    frame_h: Float,
+) -> List<Float> {
+    if at + 1 >= points.len() {
+        []
+    } else {
+        [
+            zoomed_fraction((points.at(at) ?? 0.0) / pictures_w, zoom, pan_x, frame_w),
+            zoomed_fraction((points.at(at + 1) ?? 0.0) / pictures_h, zoom, pan_y, frame_h),
+        ]
+            + flat_points(
+                points,
+                at + 2,
+                zoom,
+                pan_x,
+                pan_y,
+                pictures_w,
+                pictures_h,
+                frame_w,
+                frame_h,
+            )
     }
 }
 

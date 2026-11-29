@@ -39,7 +39,6 @@ fn toolkit() -> Registry {
         &tilo_ui_conversation::COMPONENTS,
         &tilo_ui_keypad::COMPONENTS,
         &tilo_ui_timeline::COMPONENTS,
-        &tilo_ui_capture::COMPONENTS,
         &tilo_ui_video::COMPONENTS,
         &tilo_ui_secret::COMPONENTS,
         &tilo_ui_search::COMPONENTS,

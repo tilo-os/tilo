@@ -14,9 +14,11 @@ use std::sync::Arc;
 use crate::captures::presentation::Presentation;
 use tilo_ui_capture::CaptureMode;
 use tilo_ui_capture::{
-    AudioCaptureMode, CaptureDestination, CapturePreview, CaptureTarget, MarkupExport,
-    RegionAnchor, ScreenshotKept, ScreenshotSendDevice, SourceMode,
+    AudioCaptureMode, CaptureDestination, CapturePreview, CaptureTarget, RegionAnchor,
+    ScreenshotKept, ScreenshotSendDevice, SourceMode,
 };
+
+use crate::captures::raster::MarkupExport;
 use ui::vello::kurbo::Rect;
 
 /// What the bar is making.

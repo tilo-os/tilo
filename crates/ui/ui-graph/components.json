@@ -9387,6 +9387,13 @@
           }
         },
         {
+          "name": "clip",
+          "doc": "A radius in logical pixels its shapes are clipped to, so a picture a view zooms past the drawing's box never paints over what stands beside it. Nothing clips nothing.",
+          "type": {
+            "option": "float"
+          }
+        },
+        {
           "name": "enabled",
           "doc": "Whether a press on it runs now.",
           "type": "bool"
@@ -9453,6 +9460,32 @@
         {
           "name": "release_at",
           "doc": "The pointer came up over the drawing, at (x, y) in fractions of its box.",
+          "value": {
+            "list": "float"
+          }
+        },
+        {
+          "name": "pen",
+          "doc": "The pen behind the pointer pressed or moved while pressed: how hard its tip is down, `0..=1`. A mouse reports none.",
+          "value": "float"
+        },
+        {
+          "name": "pan_start",
+          "doc": "The middle button went down over the drawing, at (x, y) in fractions of its box: where a panning gesture began.",
+          "value": {
+            "list": "float"
+          }
+        },
+        {
+          "name": "pan_at",
+          "doc": "The pointer moved with the middle button down, to (x, y) in fractions of its box.",
+          "value": {
+            "list": "float"
+          }
+        },
+        {
+          "name": "pan_end",
+          "doc": "The middle button came up over the drawing, at (x, y) in fractions of its box.",
           "value": {
             "list": "float"
           }

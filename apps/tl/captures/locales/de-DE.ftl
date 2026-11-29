@@ -93,3 +93,75 @@ d-523katv3 = Die Leiste
     .w-recording-not-saved = Aufnahme nicht gespeichert: { $failure }
     .w-frames-were-skipped-the-file-is = { $skipped } Bilder wurden übersprungen: die Datei ist so viel kürzer
     .w-play = Abspielen
+
+d-plq26l5h = Startseite
+    .w-screenshots-are-marked-up-from-the = Bildschirmfotos werden im Aufnahmestudio markiert
+    .w-take-a-screenshot-then-choose-mark = Nimm ein Bildschirmfoto auf und wähle dann „Markieren“ auf seiner Karte.
+
+d-sw6vbin2 = Editor
+    .w-screenshot-being-marked-up = Bildschirmfoto wird markiert
+    .w-markup = Markieren
+    .w-close = Schließen
+    .w-undo = Rückgängig
+    .w-redo = Wiederholen
+    .w-pen-tools = Stiftwerkzeuge
+    .w-pen = Stift
+    .w-highlight = Marker
+    .w-arrow = Pfeil
+    .w-rectangle = Rechteck
+    .w-redact = Schwärzen
+    .w-colour = Farbe
+    .w-fit = Einpassen
+    .w-opaque = Deckend
+    .w-open = Öffnen
+    .w-copy = Kopieren
+    .w-save-copy = Kopie speichern
+
+d-4woz3ppd = Markierung
+    .doc = Eine Markierung auf dem Bild: eine Stift- oder Markerlinie, ein Pfeil, ein Kästchen oder eine Schwärzung.
+    .noun = { $count ->
+        [one] Markierung
+       *[other] Markierungen
+    }
+
+d-4woz3ppd-filter-width = Breite
+
+d-d6l5heqm = Werkzeug
+    .doc = `pen`, `highlighter`, `arrow`, `rectangle` oder `redact`.
+
+d-gk4igery = Farbe
+    .doc = Ihre Farbe, `#rrggbb` oder `#rrggbbaa`.
+
+d-hv5ge7cb = Breite
+    .doc = Ihre Breite in Pixeln des Bildes.
+
+d-a4hthh3m = Punkte
+    .doc = Ihre Punkte, x und y abwechselnd, in Pixeln des Bildes.
+
+d-2w7ass6o = Markierung
+    .doc = Das Bild, das markiert wird, und seine Markierungen: der eigene Datensatz des Editors, sodass jede Markierung eine Änderung ist, die Verlauf und Rückgängig sehen, kein Stapel im Editor.
+    .noun = { $count ->
+        [one] Markierung
+       *[other] Markierungen
+    }
+
+d-r7i265of = Markierungen
+    .doc = Seine Markierungen, älteste zuerst: jede ist eine Änderung, die ein Rückgängig ganz zurücknimmt.
+
+d-xxh343uu = Markieren
+    .doc = Markiert das Bild mit einem Strich.
+    .did = hat das Bild markiert
+
+d-xxh343uu-tool = Werkzeug
+
+d-xxh343uu-colour = Farbe
+
+d-xxh343uu-width = Breite
+
+d-xxh343uu-points = Punkte
+
+d-oly2kjr5 = Bildworte
+    .w-original-pixels = { $picture_width } × { $picture_height } · Originalpixel
+
+d-cnckb273 = Zoomworte
+    .w-wheel-zoom-middle-drag = { $zoomed_percent } % · Rad zoomt · mittlere Taste verschiebt

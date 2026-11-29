@@ -2454,6 +2454,18 @@ impl Host {
         app: &str,
         chosen: &RootView,
     ) -> Result<(ResourceRef, ViewInstance), HostError> {
+        self.open_layer_beside(app, chosen, &[])
+    }
+
+    /// [`Self::open_layer_at`] with the resources the view reads beside its root, passed after it
+    /// in the order it declares them: a view of a package's own record that also reads the
+    /// session's state (`view editor(m: Markup, c: session.Captures)`) opens with both.
+    pub fn open_layer_beside(
+        &self,
+        app: &str,
+        chosen: &RootView,
+        beside: &[ResourceRef],
+    ) -> Result<(ResourceRef, ViewInstance), HostError> {
         let package = self
             .package(app)
             .ok_or_else(|| HostError::NotFound(format!("package {app}")))?;
@@ -2469,16 +2481,23 @@ impl Host {
                 chosen.view.as_deref().unwrap_or("the root")
             ))
         })?;
-        let takes_nothing = package
+        let declared = package
             .meta
             .views
             .iter()
             .find(|meta| meta.id == view)
-            .is_some_and(|meta| meta.params.is_empty());
-        let args = if takes_nothing {
+            .map_or(0, |meta| meta.params.len());
+        let args = if declared == 0 {
             Vec::new()
         } else {
-            vec![Value::resource(&root)]
+            let mut args = vec![Value::resource(&root)];
+            args.extend(
+                beside
+                    .iter()
+                    .take(declared.saturating_sub(1))
+                    .map(Value::resource),
+            );
+            args
         };
         let opened = self
             .inner

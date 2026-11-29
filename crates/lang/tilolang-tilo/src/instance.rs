@@ -399,6 +399,9 @@ pub struct Instance {
     app: String,
     /// The root and the view the window opens over, by name.
     root_view: RootView,
+    /// Resources the root view reads beside its root, in the order it declares them: the
+    /// session's state a part's own record's view shows (`view editor(m: Markup, c: Captures)`).
+    root_beside: Vec<ResourceRef>,
     me: PersonId,
     /// Whether the window took its first place from the person's own state: where its own place
     /// was kept, or, for a window that has none yet, where they last were in the app
@@ -630,6 +633,7 @@ impl Instance {
         Self {
             app: config.app,
             root_view: config.root,
+            root_beside: Vec::new(),
             me: config.me,
             placed: false,
             mode: config.mode,
@@ -738,6 +742,12 @@ impl Instance {
     /// starts.
     pub fn without_root(&mut self) {
         self.rootless = true;
+    }
+
+    /// Open the root with the resources `beside` after it, in the order the root view declares
+    /// them: the session's state a part's own record's view shows. Before the host starts.
+    pub fn open_root_beside(&mut self, beside: &[ResourceRef]) {
+        self.root_beside = beside.to_vec();
     }
 
     /// Run with no window, for whoever invokes the app's actions: the root is opened for them to
@@ -1800,7 +1810,8 @@ impl Instance {
         };
         let (Ok(target), Ok(view)) = (
             host.root_of_layer(&self.app, &self.root_view),
-            host.open_layer(&self.app, &self.root_view),
+            host.open_layer_beside(&self.app, &self.root_view, &self.root_beside)
+                .map(|(_, view)| view),
         ) else {
             tracing::warn!(app = self.app, "the new build has no root to open");
             return;

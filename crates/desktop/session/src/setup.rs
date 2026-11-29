@@ -183,6 +183,7 @@ impl Drawn {
             app: tilolang_tilo::onboarding::SETUP_APP.to_owned(),
             view: tilolang_tilo::onboarding::SETUP_VIEW.to_owned(),
             dir,
+            root: None,
             surface: PartSurface {
                 id: ceremony::RESOURCE.to_owned(),
                 kind: ceremony::KIND.to_owned(),

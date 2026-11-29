@@ -1318,7 +1318,7 @@ doc = false
 "tilo-ui-app" = { path = "../../crates/ui/ui-app", default-features = false, features = ["broker-transport", "content", "default", "host", "host-portals", "local-daemons", "model", "mpris", "native", "portal", "test-support", "webview"] }
 "tilo-ui-assistant" = { path = "../../crates/ui/ui-assistant", default-features = false, features = ["test-support"] }
 "tilo-ui-base" = { path = "../../crates/ui/ui-base", default-features = false, features = ["broker-transport", "default", "dmabuf-import", "gpu-video", "local-daemons", "model", "native", "syntax-definitions", "test-support"] }
-"tilo-ui-capture" = { path = "../../crates/ui/ui-capture", default-features = false, features = ["test-support"] }
+"tilo-ui-capture" = { path = "../../crates/ui/ui-capture", default-features = false, features = [] }
 "tilo-ui-charts" = { path = "../../crates/ui/ui-charts", default-features = false, features = ["test-support"] }
 "tilo-ui-choosers" = { path = "../../crates/ui/ui-choosers", default-features = false, features = ["test-support"] }
 "tilo-ui-chrome" = { path = "../../crates/ui/ui-chrome", default-features = false, features = ["default", "local-daemons", "model", "native", "test-support"] }
@@ -3816,7 +3816,7 @@ doc = false
 "tilo-ui-app" = { path = "../../crates/ui/ui-app", default-features = false, features = ["broker-transport", "content", "default", "host", "host-portals", "local-daemons", "model", "mpris", "native", "portal", "test-support", "webview"] }
 "tilo-ui-assistant" = { path = "../../crates/ui/ui-assistant", default-features = false, features = ["test-support"] }
 "tilo-ui-base" = { path = "../../crates/ui/ui-base", default-features = false, features = ["broker-transport", "default", "dmabuf-import", "gpu-video", "local-daemons", "model", "native", "syntax-definitions", "test-support"] }
-"tilo-ui-capture" = { path = "../../crates/ui/ui-capture", default-features = false, features = ["test-support"] }
+"tilo-ui-capture" = { path = "../../crates/ui/ui-capture", default-features = false }
 "tilo-ui-charts" = { path = "../../crates/ui/ui-charts", default-features = false, features = ["test-support"] }
 "tilo-ui-choosers" = { path = "../../crates/ui/ui-choosers", default-features = false, features = ["test-support"] }
 "tilo-ui-chrome" = { path = "../../crates/ui/ui-chrome", default-features = false, features = ["default", "local-daemons", "model", "native", "test-support"] }

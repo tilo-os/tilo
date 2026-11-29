@@ -171,6 +171,7 @@ impl Session {
             app,
             view,
             dir,
+            root: None,
             surface: state,
         };
         let waker = std::sync::Arc::new({

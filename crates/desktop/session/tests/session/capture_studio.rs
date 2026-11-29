@@ -341,13 +341,13 @@ fn the_shots_card_and_the_markup_editor_name_the_controls_a_screen_reader_reache
     until(&mut session, "the editor shows its toolbar", |s| {
         published_control(s, "Save copy").is_some() && published_control(s, "Pen tools").is_some()
     });
-    // Its tool menu opens from the published control, and its options are
-    // controls by name while it is open.
+    // Each tool is a control by name a person reaches: choosing the pen from
+    // assistive technology marks the picture in it.
     session
-        .press_action("Pen tools", ui::window_targets::TargetAction::Activate)
-        .expect("the tool menu opens");
-    until(&mut session, "the tool menu names its options", |s| {
-        published_control(s, "Pen").is_some()
+        .press_action("Pen", ui::window_targets::TargetAction::Activate)
+        .expect("the pen is chosen");
+    until(&mut session, "the tools stay controls by name", |s| {
+        published_control(s, "Rectangle").is_some() && published_control(s, "Redact").is_some()
     });
 }
 
@@ -501,6 +501,14 @@ fn the_studios_open_action_puts_the_bar_over_the_desktop() {
         let frame = session.compositor().screenshot("HEADLESS-1").expect("shot");
         frame.rgba != shell
     });
+    // The bar stands inside the display it works on, not below it: its controls are a person's
+    // to press where the display ends.
+    let take = published_control(&session, "Take screenshot").expect("the bar's primary action");
+    assert!(
+        take.rect.1 >= 0.0 && take.rect.1 + take.rect.3 <= f64::from(HEIGHT),
+        "the bar's takeover stands inside the display, not at {:?}",
+        take.rect
+    );
     capture(&mut session, "capture-studio");
 }
 
@@ -1209,4 +1217,241 @@ fn choosing_adds_and_replaces_the_areas() {
     until(&mut session, "the last area is replaced", |session| {
         selection(session) == serde_json::json!([100, 100, 50, 50, 300, 100, 50, 50])
     });
+}
+
+/// One pixel of the picture `path` keeps, as R, G, B, A.
+fn picture_at(path: &std::path::Path, x: u32, y: u32) -> [u8; 4] {
+    let picture = image::open(path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+        .to_rgba8();
+    picture.get_pixel(x, y).0
+}
+
+/// The kept picture that is none of `known`: the file a keep wrote.
+fn kept_new(directory: &std::path::Path, known: &[std::path::PathBuf]) -> std::path::PathBuf {
+    kept(directory, "png")
+        .into_iter()
+        .find(|path| !known.contains(path))
+        .expect("a picture the keep wrote")
+}
+
+/// The studio's editor open on a fresh shot, its picture read back: the file the shot is, and
+/// the controls that say the editor runs.
+fn editing(session: &mut Session, pictures: &std::path::Path) -> std::path::PathBuf {
+    ask_studio(
+        session,
+        "screenshot",
+        &serde_json::json!({ "source": "display" }),
+    );
+    until(session, "the shot's card offers to mark it up", |s| {
+        published_control(s, "Mark up").is_some()
+    });
+    let shot = kept(pictures, "png")
+        .pop()
+        .expect("the shot is written before it is marked up");
+    ask_studio(session, "annotate", &serde_json::json!({}));
+    until(session, "the editor shows its toolbar", |s| {
+        published_control(s, "Save copy").is_some()
+    });
+    shot
+}
+
+/// Whether a picture none of `known` is has been kept.
+fn kept_new_exists(pictures: &std::path::Path, known: &[std::path::PathBuf]) -> bool {
+    kept(pictures, "png")
+        .iter()
+        .any(|path| !known.contains(path))
+}
+
+/// The editor's toolbar stands inside a phone's display: its rows wrap rather than run off the
+/// screen's sides, so every tool a person reaches is where the display ends.
+#[test]
+fn the_editors_toolbar_stands_inside_a_phones_display() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = crate::common::headless_on(
+        &[OutputConfig::new("HEADLESS-1", 390, 844)],
+        Options {
+            pictures: Some(pictures.path().to_path_buf()),
+            ..Options::default()
+        },
+    );
+    settle(&mut session, 4);
+    // A phone's floating receipt card is the shell's, and it stands nowhere this display shows:
+    // the editor opens on the kept shot all the same.
+    ask_studio(
+        &mut session,
+        "screenshot",
+        &serde_json::json!({ "source": "display" }),
+    );
+    until(&mut session, "the shot is kept so the editor opens", |s| {
+        s.invoke(STUDIO, "annotate", &serde_json::Map::new())
+            .is_ok()
+    });
+    until(&mut session, "the editor shows its toolbar", |s| {
+        published_control(s, "Save copy").is_some()
+    });
+    for name in ["Close", "Undo", "Redo", "Redact", "Fit", "Save copy"] {
+        let control =
+            published_control(&session, name).unwrap_or_else(|| panic!("the toolbar names {name}"));
+        assert!(
+            control.rect.0 >= 0.0
+                && control.rect.1 >= 0.0
+                && control.rect.0 + control.rect.2 <= 390.0
+                && control.rect.1 + control.rect.3 <= 844.0,
+            "{name} stands inside the phone's display, not at {:?}",
+            control.rect
+        );
+    }
+}
+
+/// A mark the person drew is in the picture the editor keeps.
+#[test]
+fn a_mark_is_on_the_picture_the_editor_keeps() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    let shot = editing(&mut session, pictures.path());
+
+    // A redaction is opaque, so the pixel it covers says whether it is there at all.
+    ask_studio(
+        &mut session,
+        "annotate",
+        &serde_json::json!({ "shape": "redact", "points": ["40,40", "400,200"] }),
+    );
+    ask_studio(&mut session, "markup-keep", &serde_json::json!({}));
+    until(&mut session, "the marked picture is written", |_| {
+        kept_new_exists(pictures.path(), std::slice::from_ref(&shot))
+    });
+    let marked = kept_new(pictures.path(), std::slice::from_ref(&shot));
+    assert_ne!(marked, shot);
+    assert_eq!(
+        picture_at(&marked, 200, 120),
+        [18, 18, 22, 255],
+        "the mark is on the picture the editor keeps"
+    );
+}
+
+/// A mark the person undid is not in the picture the editor keeps: the store's own undo took the
+/// change back.
+#[test]
+fn an_undone_mark_is_not_on_the_kept_picture() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    let shot = editing(&mut session, pictures.path());
+
+    ask_studio(
+        &mut session,
+        "annotate",
+        &serde_json::json!({ "shape": "redact", "points": ["40,40", "400,200"] }),
+    );
+    ask_studio(&mut session, "markup-undo", &serde_json::json!({}));
+    ask_studio(&mut session, "markup-keep", &serde_json::json!({}));
+    until(&mut session, "the undone picture is written", |_| {
+        kept_new_exists(pictures.path(), std::slice::from_ref(&shot))
+    });
+    let undone = kept_new(pictures.path(), std::slice::from_ref(&shot));
+    assert_eq!(
+        picture_at(&shot, 200, 120),
+        picture_at(&undone, 200, 120),
+        "the mark is undone: the picture is as the shot was"
+    );
+}
+
+/// A mark the person undid and redid is in the picture the editor keeps.
+#[test]
+fn a_redone_mark_is_on_the_kept_picture() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    let shot = editing(&mut session, pictures.path());
+
+    ask_studio(
+        &mut session,
+        "annotate",
+        &serde_json::json!({ "shape": "redact", "points": ["40,40", "400,200"] }),
+    );
+    ask_studio(&mut session, "markup-undo", &serde_json::json!({}));
+    ask_studio(&mut session, "markup-redo", &serde_json::json!({}));
+    ask_studio(&mut session, "markup-keep", &serde_json::json!({}));
+    until(&mut session, "the redone picture is written", |_| {
+        kept_new_exists(pictures.path(), std::slice::from_ref(&shot))
+    });
+    let redone = kept_new(pictures.path(), std::slice::from_ref(&shot));
+    assert_eq!(
+        picture_at(&redone, 200, 120),
+        [18, 18, 22, 255],
+        "the redo brought the mark back"
+    );
+}
+
+/// A mark the person draws with the pointer is the editor's record's, and the editor's own Undo
+/// control takes it back: the store's undo of the change the view made.
+#[test]
+fn a_drawn_mark_undoes_from_the_editors_own_control() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+
+    let mut known: Vec<std::path::PathBuf> = Vec::new();
+    let shot = editing(&mut session, pictures.path());
+    known.push(shot.clone());
+    session
+        .press_action("Redact", ui::window_targets::TargetAction::Activate)
+        .expect("the redaction tool is chosen");
+    draw(&mut session, (200.0, 120.0), (400.0, 200.0));
+    session
+        .press_action("Undo", ui::window_targets::TargetAction::Activate)
+        .expect("the mark is undone");
+    ask_studio(&mut session, "markup-keep", &serde_json::json!({}));
+    until(&mut session, "the picture is written", |_| {
+        kept_new_exists(pictures.path(), &known)
+    });
+    let kept = kept_new(pictures.path(), &known);
+    assert_eq!(
+        picture_at(&shot, 200, 120),
+        picture_at(&kept, 200, 120),
+        "the drawn mark is undone: the picture is as the shot was"
+    );
+}
+
+/// An agent marks, undoes and keeps through the studio's own actions, and gets the picture a
+/// person's presses make: the same verbs, the same record, the same file.
+#[test]
+fn an_agent_marks_and_undoes_through_the_studios_own_actions() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    let shot = editing(&mut session, pictures.path());
+
+    ask_studio(
+        &mut session,
+        "annotate",
+        &serde_json::json!({ "shape": "pen", "color": "#ff0000", "width": 6, "points": ["100,300", "900,300"] }),
+    );
+    ask_studio(&mut session, "markup-undo", &serde_json::json!({}));
+    ask_studio(&mut session, "markup-keep", &serde_json::json!({}));
+    until(&mut session, "the agent's picture is written", |_| {
+        kept(pictures.path(), "png").len() == 2
+    });
+    let marked = kept(pictures.path(), "png")
+        .pop()
+        .expect("the kept picture");
+    assert_eq!(
+        picture_at(&shot, 500, 300),
+        picture_at(&marked, 500, 300),
+        "the agent's undo took its stroke back, as a person's does"
+    );
 }

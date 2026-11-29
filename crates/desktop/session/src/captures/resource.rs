@@ -220,6 +220,36 @@ pub enum CaptureEffect {
         #[param("Whether to keep the marked picture now, rather than open the editor")]
         keep: Option<bool>,
     },
+    /// Undo the last mark
+    ///
+    /// Takes the last mark off the picture the editor draws on, as the person's own undo does:
+    /// the record's change is taken back, and the view shows it without it.
+    #[effect(kind = "outside")]
+    #[effect(own_device, attended, icon = "arrow-left")]
+    MarkupUndo,
+    /// Redo the last undone mark
+    #[effect(kind = "outside")]
+    #[effect(own_device, attended, icon = "arrow-right")]
+    MarkupRedo,
+    /// Keep the marked picture
+    ///
+    /// Writes the picture with every mark on it as a screenshot of its own, as the editor's Save
+    /// does, and puts the editor away.
+    #[effect(kind = "outside")]
+    #[effect(own_device, attended, icon = "download")]
+    MarkupKeep,
+    /// Copy the marked picture
+    ///
+    /// Copies the picture with every mark on it, as the editor's Copy does.
+    #[effect(kind = "outside")]
+    #[effect(own_device, attended, icon = "copy")]
+    MarkupCopy,
+    /// Close the markup editor
+    ///
+    /// Puts the editor away and keeps nothing of what was marked, as its Close does.
+    #[effect(kind = "outside")]
+    #[effect(own_device, attended, icon = "x")]
+    MarkupCancel,
 }
 
 /// The capture studio's resource, as the session publishes it: the actions a
@@ -281,6 +311,11 @@ mod tests {
                 points: None,
                 keep: None,
             },
+            CaptureEffect::MarkupUndo,
+            CaptureEffect::MarkupRedo,
+            CaptureEffect::MarkupKeep,
+            CaptureEffect::MarkupCopy,
+            CaptureEffect::MarkupCancel,
         ]
         .iter()
         .map(Effect::id)
@@ -303,7 +338,12 @@ mod tests {
                 "open-last",
                 "reveal-last",
                 "dismiss",
-                "annotate"
+                "annotate",
+                "markup-undo",
+                "markup-redo",
+                "markup-keep",
+                "markup-copy",
+                "markup-cancel"
             ]
         );
     }

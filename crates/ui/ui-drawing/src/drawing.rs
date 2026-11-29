@@ -565,8 +565,20 @@ pub struct Drawing {
     pub(crate) on_wheel: Option<Box<dyn FnMut(f64, f64)>>,
     /// A pinch over the drawing: the scale factor it asks for (1 is none).
     pub(crate) on_pinch: Option<Box<dyn FnMut(f64)>>,
+    /// The stylus behind a press or a move while pressed, how hard its tip is down (`0..=1`).
+    pub(crate) on_pen: Option<Box<dyn FnMut(f64)>>,
+    /// The middle button went down over the drawing, moved while down, and came up, each at
+    /// fractions of its box: how a drawing placed on a picture is panned.
+    pub(crate) on_pan_start: Option<Box<dyn FnMut(f64, f64)>>,
+    pub(crate) on_pan_at: Option<Box<dyn FnMut(f64, f64)>>,
+    pub(crate) on_pan_end: Option<Box<dyn FnMut(f64, f64)>>,
     /// Whether a drag is under way: the pointer moves it until the button comes up.
     dragging: bool,
+    /// Whether the middle button is holding the drawing while it is panned.
+    panning: bool,
+    /// A radius, in logical pixels, its shapes are clipped to, so what a view zooms past its box
+    /// never paints over what stands beside it. `None` clips nothing.
+    pub(crate) clip: Option<f64>,
 }
 
 /// How far a wheel notch scrolls, in logical pixels: what a line of a mouse wheel is worth here.
@@ -937,14 +949,25 @@ impl Drawing {
                 {
                     pointer(x, y);
                 }
-                // A drag goes on where the pointer goes, past the drawing's edge as well: what
-                // it moves follows the hand.
+                // A pan goes on where the pointer goes, and a drag with it, past the drawing's
+                // edge as well: what it moves follows the hand.
+                if self.panning {
+                    if let Some(pan) = self.on_pan_at.as_mut() {
+                        pan(x, y);
+                    }
+                    return true;
+                }
                 if self.dragging {
                     if let Some(drag) = self.on_drag.as_mut() {
                         drag(x, y);
                     }
                     if let Some(drag_at) = self.on_drag_at.as_mut() {
                         drag_at(x, y);
+                    }
+                    if let Some(pressure) = tilo_ui_base::pen::current().map(|pen| pen.pressure)
+                        && let Some(pen) = self.on_pen.as_mut()
+                    {
+                        pen(pressure);
                     }
                     return true;
                 }
@@ -957,6 +980,11 @@ impl Drawing {
             } if self.rect.contains(self.last_cursor) => {
                 self.dragging = true;
                 let (x, y) = self.fraction(self.last_cursor);
+                if let Some(pressure) = tilo_ui_base::pen::current().map(|pen| pen.pressure)
+                    && let Some(pen) = self.on_pen.as_mut()
+                {
+                    pen(pressure);
+                }
                 if let Some(start) = self.on_drag_start.as_mut() {
                     start(x, y);
                 }
@@ -965,6 +993,33 @@ impl Drawing {
                 }
                 // A press is also the shape under the pointer's: what `press` reports.
                 false
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Middle,
+                ..
+            } if self.rect.contains(self.last_cursor) => {
+                self.panning = true;
+                let (x, y) = self.fraction(self.last_cursor);
+                if let Some(start) = self.on_pan_start.as_mut() {
+                    start(x, y);
+                }
+                true
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Middle,
+                ..
+            } => {
+                if !self.panning {
+                    return false;
+                }
+                self.panning = false;
+                let (x, y) = self.fraction(self.last_cursor);
+                if let Some(end) = self.on_pan_end.as_mut() {
+                    end(x, y);
+                }
+                true
             }
             WindowEvent::MouseInput {
                 state: ElementState::Released,
@@ -1052,7 +1107,22 @@ impl Widget for Drawing {
         let theme = self.drawn_theme(running);
         let motion = theme.motion();
         let shapes = moved.as_deref().unwrap_or(&self.shapes);
+        // A drawing that clips its shapes keeps what a view puts past its box (a picture zoomed
+        // into it) inside it, so nothing paints over what stands beside it.
+        if let Some(radius) = self.clip {
+            let clip = RoundedRect::from_rect(self.rect, radius.max(0.0));
+            scene.push_layer(
+                Fill::NonZero,
+                vello::peniko::BlendMode::default(),
+                1.0,
+                transform,
+                &clip,
+            );
+        }
         let text_boxes = Self::paint(scene, transform, self.rect, shapes, theme, text_renderer);
+        if self.clip.is_some() {
+            scene.pop_layer();
+        }
         self.motion = Some(motion);
         self.text_boxes = text_boxes;
     }

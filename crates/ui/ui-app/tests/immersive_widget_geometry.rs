@@ -25,8 +25,6 @@
     reason = "in a test these are the assertion, not a hazard"
 )]
 
-use std::sync::Arc;
-
 use accesskit::Role;
 use vello::Scene;
 use vello::kurbo::Affine;
@@ -38,7 +36,6 @@ use tilo_ui_base::offscreen::OffscreenRenderer;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
-use tilo_ui_capture::{CaptureMode, CaptureStudio, ScreenshotMarkup};
 use tilo_ui_video::PlayerSetting;
 use tilo_ui_video::VideoPlayer;
 
@@ -58,21 +55,6 @@ fn evidence(name: &str, width: u32, height: u32, rgba: &[u8]) {
 
 fn harness_evidence(harness: &Driver, name: &str, viewport: (u32, u32)) {
     evidence(name, viewport.0, viewport.1, &harness.render_rgba());
-}
-
-/// A 640×400 two-tone gradient so the markup editor has a real capture to
-/// frame; the content is irrelevant, the geometry around it is the point.
-fn capture_rgba(w: u32, h: u32) -> Arc<[u8]> {
-    let mut px = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            px.push((x * 255 / w) as u8);
-            px.push((y * 255 / h) as u8);
-            px.push(160);
-            px.push(255);
-        }
-    }
-    Arc::from(px)
 }
 
 #[allow(
@@ -246,67 +228,6 @@ fn immersive_widgets_render_reachable_geometry_at_every_size() {
             let rgba = OffscreenRenderer::new(w, h)
                 .render_resilient(&scene, theme.tokens.colors.surfaces.content);
             evidence(&format!("presence-pills-{scale}x"), w, h, &rgba);
-        }
-    }
-
-    {
-        for (name, viewport) in [
-            ("wide", (1200_u32, 800_u32)),
-            ("narrow", (440_u32, 700_u32)),
-        ] {
-            let markup = ScreenshotMarkup::new(capture_rgba(640, 400), 640, 400);
-            let harness = Driver::new_with_theme(
-                State::new(),
-                Box::new(markup),
-                viewport,
-                Theme::dark().with_reduce_motion(true),
-            );
-            harness_evidence(&harness, &format!("screenshot-markup-{name}"), viewport);
-        }
-    }
-
-    {
-        let theme = Theme::dark().with_reduce_motion(true);
-
-        let mut studio = CaptureStudio::default();
-        studio.open();
-        let harness =
-            Driver::new_with_theme(State::new(), Box::new(studio), (1400, 900), theme.clone());
-        harness_evidence(&harness, "capture-studio-selector", (1400, 900));
-
-        // The recording bar is painted by the shell on top of the frame,
-        // not by the widget's own `draw`; paint it the way the shell does,
-        // at 1× and at 2× type.
-        for scale in [1.0_f32, 2.0] {
-            let mut s = CaptureStudio::default();
-            let mut taffy = taffy::TaffyTree::new();
-            let mut map = std::collections::HashMap::new();
-            let node = s.build_layout(&mut taffy, &theme, &mut map);
-            taffy
-                .compute_layout(
-                    node,
-                    taffy::Size {
-                        width: taffy::AvailableSpace::Definite(1400.0),
-                        height: taffy::AvailableSpace::Definite(200.0),
-                    },
-                )
-                .expect("layout");
-            s.apply_layout(&taffy, node, vello::kurbo::Point::ORIGIN);
-            s.open();
-            s.set_mode(CaptureMode::Recording);
-            s.set_recording_active(true);
-            let mut tr = TextRenderer::new();
-            tr.set_text_scale(scale);
-            let mut scene = Scene::new();
-            s.draw_status(&mut scene, Affine::IDENTITY, &mut tr, &theme);
-            let rgba = OffscreenRenderer::new(1400, 200)
-                .render_resilient(&scene, theme.tokens.colors.surfaces.content);
-            evidence(
-                &format!("capture-studio-recording-bar-{scale}x"),
-                1400,
-                200,
-                &rgba,
-            );
         }
     }
 }

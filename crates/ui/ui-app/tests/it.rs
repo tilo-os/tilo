@@ -198,8 +198,6 @@ mod slide_box;
 mod arrival_failure_tests;
 #[path = "widgets/button_touch_tests.rs"]
 mod button_touch_tests;
-#[path = "widgets/capture_studio_semantics_tests.rs"]
-mod capture_studio_semantics_tests;
 #[path = "widgets/context_menu_area_tests.rs"]
 mod context_menu_area_tests;
 #[path = "widgets/control_hand_on_tests.rs"]

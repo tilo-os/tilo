@@ -22208,16 +22208,8 @@ dependencies = [
 name = "tilo-ui-capture"
 version = "0.1.0"
 dependencies = [
- "tilo-automerge-fork",
- "tilo-component-scan",
- "tilo-taffy",
- "tilo-test-env",
  "tilo-ui",
- "tilo-ui-base",
  "tilo-ui-chrome",
- "tilo-ui-controls",
- "tilo-vello",
- "tilo-winit",
  "workspace-hack",
 ]
 

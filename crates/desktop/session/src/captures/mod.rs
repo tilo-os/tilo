@@ -28,6 +28,7 @@ pub(crate) mod fields;
 pub(crate) mod layer;
 pub(crate) mod link;
 pub(crate) mod presentation;
+pub(crate) mod raster;
 pub mod resource;
 pub(crate) mod service;
 pub(crate) mod shown;
@@ -44,6 +45,7 @@ use crate::captures::link::{
     Ask, Failed, Failure, Finished, Kept, MarkupImage, Recording, Refusal, Scene, Selection, Sent,
     Studio, Take, WriteCause,
 };
+use crate::captures::raster::MarkupExport;
 use tilo_captures::audio::{Availability, Track as AudioTrack};
 use tilo_captures::{Frame, REPLAY_FPS};
 use tilo_compositor::capture::Target;
@@ -52,8 +54,8 @@ use tilo_compositor::{Compositor, Screenshot};
 use tilo_portal::CaptureError;
 use tilo_session_core::surfaces::Surfaces;
 use tilo_ui_capture::{
-    AudioCaptureMode, CaptureDestination, CapturePreview, CaptureTarget, MarkupExport,
-    ScreenshotKept, ScreenshotSendDevice, SourceMode,
+    AudioCaptureMode, CaptureDestination, CapturePreview, CaptureTarget, ScreenshotKept,
+    ScreenshotSendDevice, SourceMode,
 };
 use ui::vello::kurbo::Rect;
 

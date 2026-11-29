@@ -58,11 +58,23 @@ pub struct Shown {
     pub recording: Option<RecordingShown>,
     /// The recording that ended, while its receipt says what it made of it.
     pub finished: Option<FinishedShown>,
+    /// The picture the markup editor draws on, while it is up.
+    pub markup: Option<MarkupShown>,
     /// Seconds of the last half minute kept ready to clip; 0 while none is.
     pub replay: u8,
     /// Which sound the buffer records: `none`, `system`, `microphone` or
     /// `system-and-microphone`.
     pub replay_audio: String,
+}
+
+/// The picture the markup editor marks up, as its view reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkupShown {
+    /// The picture, as the address its bytes are read at (`data:image/png;base64,`).
+    pub picture: String,
+    /// Its width and height in its own pixels.
+    pub width: u32,
+    pub height: u32,
 }
 
 /// One window a capture may take.
@@ -236,6 +248,7 @@ pub(crate) fn shown(scene: &Scene, presentation: &Presentation, choice: &Choice)
         }),
         recording: scene.recording.as_ref().map(RecordingShown::of),
         finished: scene.finished.as_ref().map(finished_shown),
+        markup: None,
         replay: scene.replay.unwrap_or(0),
         replay_audio: audio_word(scene.replay_audio),
     }
