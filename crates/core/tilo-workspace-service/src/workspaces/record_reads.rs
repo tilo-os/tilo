@@ -801,11 +801,11 @@ impl RecordReads {
             };
         }
         // A workspace's invocations are the calls this dispatch here kept, not a document of the
-        // workspace it may hold: read here, without asking that workspace's state where it goes.
+        // workspace it may hold: read here, without asking that workspace's state where it goes,
+        // whether or not this device serves apps. A device that serves none reads the calls that
+        // wait for its person ([`Self::invocations`]).
         #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
-        if address.app == tilo_action_services::workspace_invocations::PROVIDER
-            && self.kept_invocations(&address.workspace).await.is_some()
-        {
+        if address.app == tilo_action_services::workspace_invocations::PROVIDER {
             return tilo_action_calls::answer_read(self, caller, correlation, read).await;
         }
         // A device placed for records of one workspace keeps no copy of it: its host reads them,

@@ -3,8 +3,10 @@
 //!
 //! However the device is asked about an invocation afterwards (on the connection that started it,
 //! from another device of the person, over `/v1` or MCP, or as one of [`PROVIDER`]'s actions),
-//! it answers from this record, and the record asks the provider the call went to. A host that
-//! hands a call on to another host records where it went ([`Invocations::record`] again), so
+//! it answers from this record, and the record asks the provider the call went to — on a thread
+//! of its own ([`Invocations::refresh`]), never on the thread that answers that provider: a
+//! provider the person's shell serves is reached over the link that reads these records. A host
+//! that hands a call on to another host records where it went ([`Invocations::record`] again), so
 //! following, cancelling and waiting reach the host that runs it with no map of its own.
 //!
 //! [`PROVIDER`]: tilo_action_services::workspace_invocations::PROVIDER
@@ -262,7 +264,7 @@ impl ActionProvider for ToolRoute {
 /// The invocations one device was asked for.
 #[derive(Default)]
 pub struct Invocations {
-    kept: Mutex<Kept>,
+    kept: Arc<Mutex<Kept>>,
     /// What each call's action declares secret, as the device's dispatch reads it from its
     /// registry of actions ([`Self::keep_no_secrets`]): no record here keeps those arguments.
     secrets: std::sync::OnceLock<SecretParameters>,
@@ -276,8 +278,11 @@ struct Kept {
     by_id: HashMap<InvocationId, Recorded>,
     order: VecDeque<InvocationId>,
     /// Readers of a workspace's invocations, by the workspace: each woken once by the next
-    /// invocation recorded there ([`Invocations::watch`]).
+    /// invocation recorded there or heard to change ([`Invocations::watch`]).
     watching: Vec<(String, ResourceWake)>,
+    /// The records [`Invocations::refresh`] asks a provider about now: each is asked once at a
+    /// time, so a reader that reads again while its answer is on the way asks no second time.
+    refreshing: std::collections::HashSet<InvocationId>,
 }
 
 impl Invocations {
@@ -417,6 +422,11 @@ impl Invocations {
     /// one that has not ended changes at the provider it runs at. What a reader that follows a
     /// workspace's invocations waits on before it reads them again; watched before that read,
     /// so nothing recorded between the two is missed.
+    ///
+    /// Each provider is asked for its next change on a thread of its own: one a person's shell
+    /// serves is reached over the link that reads these records, and asking it there would wait
+    /// on the read it answers. A change landing before its ask is taken up reads at the
+    /// deadline the reader named, never later.
     pub fn watch(&self, workspace: &str, wake: &ResourceWake) {
         let going: Vec<(InvocationId, Route)> = {
             let mut kept = self.kept();
@@ -430,12 +440,18 @@ impl Invocations {
                 .map(|(id, recorded)| (*id, recorded.route.clone()))
                 .collect()
         };
-        for (id, (provider, runs_as)) in going {
-            if let Some(changed) = provider.next_change(&runs_as, &id) {
-                let wake = wake.clone();
-                changed.then(move |_| wake.wake());
-            }
+        if going.is_empty() {
+            return;
         }
+        let wake = wake.clone();
+        std::thread::spawn(move || {
+            for (id, (provider, runs_as)) in going {
+                if let Some(changed) = provider.next_change(&runs_as, &id) {
+                    let wake = wake.clone();
+                    changed.then(move |_| wake.wake());
+                }
+            }
+        });
     }
 
     /// `caller`'s session starts the tool `tool` under `id` in `workspace`: kept as a call of
@@ -490,15 +506,20 @@ impl Invocations {
             .cloned()
     }
 
-    /// How `id` stands, asked of the provider it runs at.
+    /// How `id` stands, as the device last heard it: its caller follows it, and anyone else
+    /// reads nothing. What the provider says now is asked behind this answer
+    /// ([`Self::refresh`]): the next read carries it.
     #[must_use]
     pub fn observe(&self, caller: &Caller, id: &InvocationId) -> Option<InvocationState> {
-        self.get(caller, id)?;
-        self.refreshed(id)?.state
+        let recorded = self.get(caller, id)?;
+        self.refresh(&[*id]);
+        recorded.state
     }
 
-    /// Every invocation this device was asked for in `workspace`, oldest first, its state asked
-    /// again of the provider it runs at: what a listing of the workspace's invocations reads.
+    /// Every invocation this device was asked for in `workspace`, oldest first, each as the
+    /// device last heard it stands: what a listing of the workspace's invocations reads. The
+    /// providers are asked behind this answer ([`Self::refresh`]), and a reader following the
+    /// workspace hears of what they say through [`Self::watch`].
     ///
     /// This is the records alone, as the device keeps them. Which of them a caller may read is
     /// not decided here: the reader of a listing admits its caller and checks each record's
@@ -517,7 +538,8 @@ impl Invocations {
                 .copied()
                 .collect()
         };
-        ids.iter().filter_map(|id| self.refreshed(id)).collect()
+        self.refresh(&ids);
+        ids.iter().filter_map(|id| self.recorded_of(id)).collect()
     }
 
     /// Note that the model call `id` made cost `spend`: what the model endpoint writes as it
@@ -566,29 +588,84 @@ impl Invocations {
         }
     }
 
-    /// `id`'s record, its state asked of the provider it runs at and kept.
-    fn refreshed(&self, id: &InvocationId) -> Option<Recorded> {
-        let (provider, runs_as) = self.kept().by_id.get(id)?.route.clone();
-        let state = provider.observe(&runs_as, id);
-        let ended = state
-            .as_ref()
-            .is_some_and(|state| state.update.is_terminal());
-        let mut kept = self.kept();
-        let recorded = kept.by_id.get_mut(id)?;
-        if recorded.state.as_ref() != state.as_ref() {
-            recorded.changes = recorded.changes.saturating_add(1);
-        }
-        if ended && recorded.ended_ms.is_none() {
-            recorded.ended_ms = Some(tilo_clock::unix_now_ms());
-        }
-        recorded.state = if recorded.secret {
-            state.map(given)
-        } else {
-            state
+    /// `id`'s record as the device keeps it now: its state is what its provider was last heard
+    /// to say ([`Self::refresh`]).
+    fn recorded_of(&self, id: &InvocationId) -> Option<Recorded> {
+        self.kept().by_id.get(id).cloned()
+    }
+
+    /// Ask each of `ids` how it stands at the provider it runs at, on a thread of its own: the
+    /// reader is answered from the store now ([`Self::listed`], [`Self::observe`]), what the
+    /// provider says is kept here, and the workspace's readers are woken ([`Self::watch`]).
+    ///
+    /// Never asked on the thread that answered it: a provider a person's shell serves is reached
+    /// over the very link that reads these records, so asking it there would wait on the read it
+    /// answers. A record already ended, or already being asked about, is not asked again.
+    fn refresh(&self, ids: &[InvocationId]) {
+        let going: Vec<(InvocationId, Route, bool)> = {
+            let mut kept = self.kept();
+            let mut going = Vec::new();
+            for id in ids {
+                let asking = {
+                    let Some(recorded) = kept.by_id.get(id) else {
+                        continue;
+                    };
+                    if recorded.ended_ms.is_some() {
+                        continue;
+                    }
+                    (recorded.route.clone(), recorded.secret)
+                };
+                if !kept.refreshing.insert(*id) {
+                    continue;
+                }
+                going.push((*id, asking.0, asking.1));
+            }
+            drop(kept);
+            going
         };
-        let recorded = recorded.clone();
-        drop(kept);
-        Some(recorded)
+        if going.is_empty() {
+            return;
+        }
+        let kept = Arc::clone(&self.kept);
+        std::thread::spawn(move || {
+            for (id, (provider, runs_as), secret) in going {
+                let state = provider.observe(&runs_as, &id);
+                let ended = state
+                    .as_ref()
+                    .is_some_and(|state| state.update.is_terminal());
+                let mut held = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                held.refreshing.remove(&id);
+                let mut moved = false;
+                let workspace = if let Some(recorded) = held.by_id.get_mut(&id) {
+                    let state = if secret { state.map(given) } else { state };
+                    moved = recorded.state.as_ref() != state.as_ref();
+                    if moved {
+                        recorded.changes = recorded.changes.saturating_add(1);
+                    }
+                    if ended && recorded.ended_ms.is_none() {
+                        recorded.ended_ms = Some(tilo_clock::unix_now_ms());
+                    }
+                    recorded.state = state;
+                    recorded.workspace.clone()
+                } else {
+                    None
+                };
+                let woken: Vec<ResourceWake> = match (workspace, moved) {
+                    (Some(workspace), true) => {
+                        let (woken, still) = std::mem::take(&mut held.watching)
+                            .into_iter()
+                            .partition(|(watched, _)| *watched == workspace);
+                        held.watching = still;
+                        woken.into_iter().map(|(_, wake)| wake).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                drop(held);
+                for wake in woken {
+                    wake.wake();
+                }
+            }
+        });
     }
 
     /// What resolves when `id` next changes, at the provider it runs at.
@@ -1445,6 +1522,36 @@ mod tests {
         }
     }
 
+    /// How `id` stands once the device heard its provider: a listing answers from the store and
+    /// asks the provider behind that answer ([`Invocations::refresh`]), so a test waits for what
+    /// it asked for.
+    fn heard(
+        invocations: &Invocations,
+        workspace: &str,
+        id: &InvocationId,
+        until: impl Fn(&InvocationState) -> bool,
+    ) -> InvocationState {
+        let deadline = std::time::Instant::now()
+            .checked_add(std::time::Duration::from_secs(10))
+            .expect("ten seconds fits in an Instant");
+        loop {
+            let state = invocations
+                .listed(workspace)
+                .into_iter()
+                .find(|recorded| recorded.request.invocation == *id)
+                .and_then(|recorded| recorded.state)
+                .filter(&until);
+            if let Some(state) = state {
+                return state;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the device never heard how {id:?} stood"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     /// A tool call an agent's session runs is an invocation of the agent's: listed while it
     /// runs, and stopped when its person stops the agent, which the session answers cancelled.
     #[test]
@@ -1453,7 +1560,8 @@ mod tests {
         let root = [1u8; 32];
         let agent = Caller::delegated_agent("claude", root, [2u8; 32]).in_workspace("w1");
         let person = Caller::local_person(hex::encode(root)).in_workspace("w1");
-        let mut run = invocations.tool_started(&agent, "w1", InvocationId::new(), "tilo_watch");
+        let id = InvocationId::new();
+        let mut run = invocations.tool_started(&agent, "w1", id, "tilo_watch");
 
         let listed = invocations.listed("w1");
         assert_eq!(listed.len(), 1, "the agent's call is listed");
@@ -1462,15 +1570,8 @@ mod tests {
             agent.acting().member_id(),
             "as the agent's"
         );
-        assert!(
-            !listed[0]
-                .state
-                .as_ref()
-                .expect("a running call says so")
-                .update
-                .is_terminal(),
-            "and it is still running"
-        );
+        let running = heard(&invocations, "w1", &id, |state| !state.update.is_terminal());
+        assert!(!running.update.is_terminal(), "and it is still running");
 
         // The person stops the agent: what it was running is stopped, and the session answers it
         // cancelled.
@@ -1493,15 +1594,17 @@ mod tests {
         ));
         run.ended(true);
 
-        let settled = invocations.listed("w1");
+        let settled = heard(&invocations, "w1", &id, |state| state.update.is_terminal());
         assert!(
-            matches!(
-                settled[0].state.as_ref().map(|state| &state.update),
-                Some(InvocationUpdate::Cancelled { .. })
-            ),
+            matches!(settled.update, InvocationUpdate::Cancelled { .. }),
             "the call ended cancelled"
         );
-        assert!(settled[0].ended_ms.is_some(), "and says when");
+        let ended = invocations
+            .listed("w1")
+            .into_iter()
+            .find(|recorded| recorded.request.invocation == id)
+            .expect("the call is still kept");
+        assert!(ended.ended_ms.is_some(), "and says when");
     }
 
     /// A call a person's own connection made for the agent it runs is the agent's too: stopping
@@ -1925,10 +2028,12 @@ mod tests {
 
         // Its caller follows it where it runs; someone else, or another execution of the same
         // person, reads nothing of it.
-        let running = invocations
-            .observe(&asked, &id)
-            .expect("its caller follows it");
+        let running = heard(&invocations, "w1", &id, |state| !state.update.is_terminal());
         assert!(!running.update.is_terminal());
+        assert!(
+            invocations.get(&asked, &id).is_some(),
+            "its caller follows it"
+        );
         for stranger in [
             Caller::local_person("bob"),
             asked.clone().in_new_execution(),
@@ -1956,7 +2061,7 @@ mod tests {
             there.stopped.load(Ordering::SeqCst),
             "stopped where it runs"
         );
-        let ended = invocations.observe(&asked, &id).unwrap();
+        let ended = heard(&invocations, "w1", &id, |state| state.update.is_terminal());
         assert!(ended.update.is_terminal());
         let recorded = invocations.get(&asked, &id).unwrap();
         assert_eq!(recorded.workspace.as_deref(), Some("w1"));

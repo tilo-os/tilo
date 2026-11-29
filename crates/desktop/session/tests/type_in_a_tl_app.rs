@@ -231,3 +231,31 @@ fn a_person_types_an_app_id_and_adds_a_trigger() {
         "the draft's trigger carries the app the person named: {shown}"
     );
 }
+
+/// A tl app's file chooser is the person's question: the app asks for a file, and the person's
+/// own read of the workspace's invocations shows it waiting, with the files it takes.
+#[test]
+fn a_tl_apps_file_choice_is_the_persons_question() {
+    let ada = Person::new("Ada");
+    let mut device = ada.device("Ada's laptop");
+    device.install_dev_apps();
+    device.start();
+    let workspace = tilo_test_env::wait_for("a workspace in front", || device.showing());
+    device.open("so.tilo.mail");
+    press(&device, "Allow");
+    device.wait_for_window("so.tilo.mail");
+    press(&device, "New message");
+    press(&device, "Attach");
+    let asked = tilo_test_env::wait_for("the person's file question", || {
+        let reading = device
+            .read(&workspace, ("tilo.invocations", ""), None, None)
+            .ok()?;
+        let calls = tilo_server_protocol::devices::record_value(&reading);
+        calls["items"]
+            .as_array()?
+            .iter()
+            .find(|row| row["status"] == "waiting" && row["asked"]["files"]["mode"] == "open")
+            .cloned()
+    });
+    assert!(asked.is_object(), "{asked}");
+}

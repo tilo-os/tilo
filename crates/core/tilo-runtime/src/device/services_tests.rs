@@ -1349,6 +1349,58 @@ fn the_shell_the_daemon_starts_reaches_its_workspaces_and_no_other_process_of_th
                 .as_deref(),
             Some("shell")
         );
+        // The workspace's invocations — the calls that wait for its person — and another app's
+        // record are read on the shell's one link: both answer, so no one read holds the link
+        // while it waits.
+        let ask = |app: &str| {
+            let frame = tilo_actions::remote::RemoteActionFrame::new(
+                tilo_actions::remote::RemoteActionMessage::ResourceRead {
+                    correlation: 0,
+                    on_behalf_of: None,
+                    read: tilo_actions::remote::ResourceReadRequest {
+                        workspace: workspace.clone(),
+                        app: app.to_owned(),
+                        record: String::new(),
+                        joined: false,
+                        after: None,
+                        wait_ms: None,
+                        answer: tilo_actions::remote::ReadAnswer::Reading,
+                    },
+                },
+            )
+            .encode()
+            .unwrap();
+            ShellCall::Action {
+                workspace: None,
+                frame,
+                caller: None,
+                pressed: None,
+            }
+        };
+        let (invocations, layout) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(
+                shell_asks(
+                    &shell,
+                    ask(tilo_action_services::workspace_invocations::PROVIDER)
+                ),
+                shell_asks(&shell, ask(DESKTOP_APP)),
+            )
+        })
+        .await
+        .expect("the daemon answers both of the shell's reads: one holds nothing of the other");
+        for (app, reply) in [("invocations", invocations), (DESKTOP_APP, layout)] {
+            let ShellReply::Action(frame) = reply else {
+                panic!("the daemon answers the shell's read of {app}: {reply:?}");
+            };
+            let tilo_actions::remote::RemoteActionMessage::ResourceReading { result, .. } =
+                tilo_actions::remote::RemoteActionFrame::decode(&frame)
+                    .expect("a read's answer decodes")
+                    .message
+            else {
+                panic!("the daemon answers the shell's read of {app} with its readings");
+            };
+            assert!(result.is_ok(), "the shell reads {app}: {:?}", result.err());
+        }
         // The resources of an app the shell runs itself, and the workspace's accounts.
         let counted = shell_asks(
             &shell,
