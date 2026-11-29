@@ -78,9 +78,10 @@ pub fn checkout_session(dir: &std::path::Path) -> Option<PathBuf> {
         let ready = std::fs::read_to_string(dir.join(CHECKOUT_SESSION)).ok()?;
         let ready: serde_json::Value = serde_json::from_str(&ready).ok()?;
         let control = PathBuf::from(ready.get("control")?.as_str()?);
-        // A session that stopped leaves its file; its socket went with its runtime directory.
-        std::os::unix::fs::FileTypeExt::is_socket(&std::fs::metadata(&control).ok()?.file_type())
-            .then_some(control)
+        // A session that stopped leaves its file; its socket went with its runtime directory. The
+        // socket crate reads a socket file on Unix and a live pipe on Windows, so this stays in a
+        // crate the CLI builds for both.
+        tilo_files::native::socket::is_bound(&control).then_some(control)
     })
 }
 
