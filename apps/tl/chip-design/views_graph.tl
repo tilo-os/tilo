@@ -24,11 +24,7 @@ view graph_body(p: Project, node: Text, output_node: State<Text>, output_port: S
             ui.Button("Zoom out", icon: .minus) {
                 on press: set(zoom, if zoom > 25 { zoom - 25 } else { 25 })
             }
-            ui.Text(
-                if zoom == 100 { "Fit to window" } else { "{zoom}%" },
-                role: .caption,
-                numeric: true,
-            )
+            ui.Text("{zoom}%", role: .caption, numeric: true)
             ui.Button("Zoom in", icon: .plus) {
                 on press: set(zoom, if zoom < 400 { zoom + 25 } else { 400 })
             }
