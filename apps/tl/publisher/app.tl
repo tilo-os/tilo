@@ -581,37 +581,38 @@ view namespaces_section(p: Publisher) {
             secondary: true,
         )
         ui.ControlRow(label: "Domain") {
-            ui.TextInput(bind: p.domain, placeholder: "example.com", fill: 1.0)
+            ui.TextInput(
+                bind: p.domain,
+                placeholder: "example.com",
+                message: "Proved with a DNS TXT record or a .well-known file on the domain.",
+                fill: 1.0,
+            )
         }
-        ui.Text(
-            "Proved with a DNS TXT record or a .well-known file on the domain.",
-            role: .caption,
-            secondary: true,
-        )
         ui.ControlRow(label: "Forge account") {
-            ui.TextInput(bind: p.forge_account, placeholder: "github:ada", fill: 1.0)
+            ui.TextInput(
+                bind: p.forge_account,
+                placeholder: "github:ada",
+                message: "Proved with a tilo-publisher repository on that account.",
+                fill: 1.0,
+            )
         }
-        ui.Text(
-            "Proved with a tilo-publisher repository on that account.",
-            role: .caption,
-            secondary: true,
-        )
         ui.ControlRow(label: "Contact") {
-            ui.TextInput(bind: p.contact, placeholder: "you@example.com", fill: 1.0)
+            ui.TextInput(
+                bind: p.contact,
+                placeholder: "you@example.com",
+                message: "How the registry’s owner can reach you about the application.",
+                fill: 1.0,
+            )
         }
-        ui.Text(
-            "How the registry’s owner can reach you about the application.",
-            role: .caption,
-            secondary: true,
-        )
         ui.ControlRow(label: "Registry") {
-            ui.TextInput(bind: p.registry, placeholder: "https://apps.tilo.so", fill: 1.0)
-        }
-        if not registry_ok(p.registry) {
-            ui.Text(
-                "A registry is reached over credential-free https, or plain http on this machine alone.",
-                role: .caption,
-                secondary: true,
+            ui.TextInput(
+                bind: p.registry,
+                placeholder: "https://apps.tilo.so",
+                message: if not registry_ok(p.registry) {
+                    "A registry is reached over credential-free https, or plain http on this machine alone."
+                } else { "" },
+                message_tone: .error,
+                fill: 1.0,
             )
         }
     }
