@@ -11,14 +11,25 @@
 //! does is the app runtime's.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// Which connector: the app, its origin and the workspace.
 pub type Key = (String, String, String);
 
-/// The connectors the session's services reach now, by app, origin and workspace.
-#[derive(Default)]
-pub(crate) struct Reached(RefCell<BTreeSet<Key>>);
+/// The connectors the session's services reach now, by app, origin and workspace; the ones it
+/// asked the daemon for and waits on; and when each refusal it heard was said, so a connector the
+/// daemon answers no for is asked again after a while, never on every pass.
+#[derive(Clone, Default)]
+pub(crate) struct Reached {
+    held: Rc<RefCell<BTreeSet<Key>>>,
+    asking: Rc<RefCell<BTreeSet<Key>>>,
+    refused: Rc<RefCell<BTreeMap<Key, Instant>>>,
+}
+
+/// How long a connector the daemon refused is left alone before the session asks again.
+const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 /// Start the connectors the session's services keep records in step with
 /// (`docs/architecture/apps.md` §1, §8): for each origin a service names, the process of the app
@@ -100,15 +111,25 @@ pub(crate) fn reconcile(session: &crate::Session) {
     // the app's instances, and a workspace that shows the app again reaches it once more.
     session
         .origins
-        .0
+        .held
         .borrow_mut()
         .retain(|key| needed.contains(key));
+    session
+        .origins
+        .asking
+        .borrow_mut()
+        .retain(|key| needed.contains(key));
+    session
+        .origins
+        .refused
+        .borrow_mut()
+        .retain(|key, _| needed.contains(key));
     let processes = match apps.device_processes() {
         Ok(processes) => processes,
         Err(error) => {
             if needed
                 .iter()
-                .any(|key| !session.origins.0.borrow().contains(key))
+                .any(|key| !session.origins.held.borrow().contains(key))
             {
                 tracing::warn!(%error, "no outside origin is reached: its records stand as they are");
             }
@@ -116,33 +137,86 @@ pub(crate) fn reconcile(session: &crate::Session) {
         }
     };
     for key in needed {
-        // A connector already reached needs nothing: its service was reached then, and attaching
-        // to it again every pass would make a connection no reader holds.
-        if session.origins.0.borrow().contains(&key) {
-            continue;
+        reach(
+            key,
+            &processes,
+            &session.origins,
+            &session.shared.services,
+            &session.shared.landings,
+        );
+    }
+}
+
+/// Ask the device's daemon for the connector `key` names, off the loop, and reach the service
+/// through it once the answer lands: the loop never waits on its device. A connector already
+/// reached needs nothing; one already asked for is not asked again; and one the daemon refused is
+/// asked again only once [`ASK_AGAIN`] went by, so a connector that cannot run says so once in a
+/// while rather than every pass.
+fn reach(
+    key: Key,
+    processes: &runtime_portal::device_processes::Device,
+    origins: &Reached,
+    services: &Rc<RefCell<tilo_service::Services>>,
+    landings: &crate::landing::Landings,
+) {
+    if origins.held.borrow().contains(&key) {
+        return;
+    }
+    {
+        let mut asking = origins.asking.borrow_mut();
+        if asking.contains(&key) {
+            return;
         }
-        let (app, origin, workspace) = &key;
-        let reached = processes
-            .origin(app, origin, workspace)
+        let refused = origins.refused.borrow();
+        if refused
+            .get(&key)
+            .is_some_and(|at| Instant::now().saturating_duration_since(*at) < ASK_AGAIN)
+        {
+            return;
+        }
+        drop(refused);
+        asking.insert(key.clone());
+    }
+    // The ask blocks on the device's answer, so it runs on a thread of its own; its answer lands
+    // on the loop, where the connection reaches the service that keeps the origin's records.
+    let (done, answer) = tilo_actions::remote::pending();
+    let asked = key.clone();
+    let processes = processes.clone();
+    std::thread::spawn(move || {
+        let (app, origin, workspace) = asked;
+        done.complete(processes.origin(&app, &origin, &workspace));
+    });
+    let origins = origins.clone();
+    let services = Rc::clone(services);
+    landings.then(answer, move |answer| {
+        origins.asking.borrow_mut().remove(&key);
+        let Some(reached) = answer else {
+            return;
+        };
+        let (app, origin, workspace) = (&key.0, &key.1, &key.2);
+        let reached = reached
             .map_err(|error| format!("{app}'s {origin} is not reached: {error}"))
             .and_then(|connection| {
-                let mut services = session.shared.services.borrow_mut();
-                tilo_service::Service::connect(&mut *services, origin, connection)
+                tilo_service::Service::connect(&mut *services.borrow_mut(), origin, connection)
                     .map_err(|error| format!("{app}'s {origin} is not reached: {error}"))
             });
         match reached {
             Ok(()) => {
-                session.origins.0.borrow_mut().insert(key);
+                origins.refused.borrow_mut().remove(&key);
+                origins.held.borrow_mut().insert(key);
             }
-            Err(error) => tracing::warn!(
-                app = %app,
-                origin = %origin,
-                workspace = %workspace,
-                %error,
-                "an outside origin's connector does not run: its records stand as they are"
-            ),
+            Err(error) => {
+                tracing::warn!(
+                    app = %app,
+                    origin = %origin,
+                    workspace = %workspace,
+                    %error,
+                    "an outside origin's connector does not run: its records stand as they are"
+                );
+                origins.refused.borrow_mut().insert(key, Instant::now());
+            }
         }
-    }
+    });
 }
 
 /// The app the record `resource` belongs to, when it is one the shell holds: `tl:<app>:<id>` names
@@ -181,4 +255,88 @@ fn keeps_its_records(session: &crate::Session, workspace: &str, app: &str) -> bo
             )
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::arithmetic_side_effects,
+        reason = "test fixtures: a failed step is the assertion"
+    )]
+
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::{Key, Reached, reach};
+
+    /// A device slow to answer is never waited on: asking for a connector returns at once, the
+    /// answer lands on a later pass, and a refusal it brought is not asked for again at once. A
+    /// desktop whose loop waited on its device would freeze for the person.
+    #[test]
+    fn a_connector_the_device_is_slow_to_answer_is_asked_for_off_the_loop() {
+        let woke = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&woke);
+        let landings = crate::landing::Landings::new(Arc::new(move || {
+            flag.store(true, Ordering::Release);
+        }));
+        let services = std::rc::Rc::new(std::cell::RefCell::new(tilo_service::Services::default()));
+        let origins = Reached::default();
+        let slow = runtime_portal::device_processes::Device::over(Arc::new(|| {
+            std::thread::sleep(super::ASK_AGAIN / 60);
+            Err(std::io::Error::other("this device serves no connector"))
+        }));
+        let key: Key = (
+            "so.tilo.mail".to_owned(),
+            "imap".to_owned(),
+            "w1".to_owned(),
+        );
+
+        let began = std::time::Instant::now();
+        reach(key.clone(), &slow, &origins, &services, &landings);
+        assert!(
+            began.elapsed() < super::ASK_AGAIN / 30,
+            "asking the device returns at once, not after {:?}",
+            began.elapsed()
+        );
+        assert!(
+            origins.asking.borrow().contains(&key),
+            "the loop waits for the answer on a later pass"
+        );
+
+        // The answer lands with the loop's next pass.
+        let deadline = std::time::Instant::now()
+            .checked_add(std::time::Duration::from_secs(10))
+            .expect("ten seconds fits");
+        while !origins.refused.borrow().contains_key(&key) {
+            landings.land();
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the device's answer lands"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            !origins.asking.borrow().contains(&key),
+            "the connector is no longer asked for"
+        );
+        assert!(
+            woke.load(Ordering::Acquire),
+            "the loop is woken with the answer"
+        );
+
+        // The refusal stands for a while: the device is not asked again on every pass.
+        let began = std::time::Instant::now();
+        reach(key.clone(), &slow, &origins, &services, &landings);
+        assert!(
+            began.elapsed() < super::ASK_AGAIN / 30,
+            "a refused connector is not asked for at once"
+        );
+        assert!(
+            !origins.asking.borrow().contains(&key),
+            "and nothing new waits on it"
+        );
+    }
 }

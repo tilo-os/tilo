@@ -252,16 +252,33 @@ fn a_tl_apps_file_choice_is_the_persons_question() {
     );
     press(&device, "New message");
     press(&device, "Attach");
-    let asked = tilo_test_env::wait_for("the person's file question", || {
+    let deadline = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(90))
+        .expect("ninety seconds fits in an Instant");
+    let asked = loop {
         let reading = device
             .read(&workspace, ("tilo.invocations", ""), None, None)
-            .ok()?;
-        let calls = tilo_server_protocol::devices::record_value(&reading);
-        calls["items"]
-            .as_array()?
-            .iter()
-            .find(|row| row["status"] == "waiting" && row["asked"]["files"]["mode"] == "open")
-            .cloned()
-    });
+            .ok();
+        let calls = reading
+            .as_ref()
+            .map(tilo_server_protocol::devices::record_value)
+            .unwrap_or_default();
+        let waiting = calls["items"].as_array().and_then(|items| {
+            items
+                .iter()
+                .find(|row| row["status"] == "waiting" && row["asked"]["files"]["mode"] == "open")
+                .cloned()
+        });
+        if let Some(row) = waiting {
+            break row;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no file question; the read said {reading:?}\n{}\n{}",
+            outline(&device),
+            device.diagnostic()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
     assert!(asked.is_object(), "{asked}");
 }
