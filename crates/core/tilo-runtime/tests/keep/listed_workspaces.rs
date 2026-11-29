@@ -910,3 +910,54 @@ mod app_push;
 
 #[path = "listed_workspaces/record_content.rs"]
 mod record_content;
+
+/// A restart changes nothing a server's workspaces govern: started again where it was, a server
+/// that keeps its person's own workspace and several of theirs names them as it did, so no
+/// workspace's governance takes a new generation, makes history, or sends anyone a change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_changes_nothing_in_the_workspaces_a_server_keeps() {
+    let alice = TestUser::fresh("Alice");
+    let host = alice.enrol("alice-home", DeviceCapabilities::member());
+    let state = tempfile::tempdir().unwrap();
+    let server = start(state.path(), &alice, &host).await;
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+        server.workspaces().unwrap(),
+    )
+    .await
+    .expect("the server founds its person's own workspace");
+    // Started again, it starts as a server that kept her own workspace all along.
+    let iroh_listen = *server.node_addr().ip_addrs().next().unwrap();
+    server.shutdown().await;
+    let server = start_at(state.path(), &alice, &host, iroh_listen).await;
+    for name in ["Design review", "Home", "Garden"] {
+        server
+            .workspaces()
+            .unwrap()
+            .create_for(name, None, alice.user_pk)
+            .await
+            .expect("the server makes the workspace for Alice");
+    }
+    let generations = |listed: Vec<tilo_server_protocol::workspaces::WorkspaceSummary>| {
+        let mut generations: Vec<(String, u64)> = listed
+            .into_iter()
+            .map(|kept| (kept.workspace, kept.generation))
+            .collect();
+        generations.sort();
+        generations
+    };
+    let before = generations(server.workspaces().unwrap().list().await);
+    assert_eq!(
+        before.len(),
+        4,
+        "her own workspace and three more: {before:?}"
+    );
+    server.shutdown().await;
+
+    let server = start_at(state.path(), &alice, &host, iroh_listen).await;
+    assert_eq!(
+        generations(server.workspaces().unwrap().list().await),
+        before,
+        "a restart leaves each workspace's governance as it was"
+    );
+    server.shutdown().await;
+}

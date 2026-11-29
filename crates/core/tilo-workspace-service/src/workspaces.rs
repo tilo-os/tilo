@@ -2037,6 +2037,15 @@ impl Workspaces {
             if let Err(error) = self.renew_own_certificate(&mut workspace).await {
                 tracing::warn!(workspace = %workspace.workspace(), %error, "this host's renewed certificate was not taken into the workspace");
             }
+        }
+        // The name this host goes by is its entry's in its person's own workspace, which is open
+        // by now: taken before it names its address anywhere, a restart names the address it
+        // named before, and changes no workspace's governance.
+        if let Some(label) = servers::name(self, &self.inner.host.cert.device_public_key).await {
+            self.inner.host.holder.write_recover().label = label;
+        }
+        for workspace in workspaces {
+            let mut workspace = workspace.lock().await;
             // Where members reach the host is advice: a workspace whose
             // governance does not take this host's new address keeps the one
             // it names, and is served all the same.
