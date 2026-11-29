@@ -91,7 +91,14 @@ ready_out=
 session_args=()
 
 die() { printf 'nested-session: %s\n' "$*" >&2; exit 1; }
-say() { printf '==> %s\n' "$*" >&2; }
+# What this script says carries the time since it started: a start a person waits out says
+# where the wait went, in the one log it is read from.
+began=${EPOCHREALTIME/./}
+say() {
+    local now=${EPOCHREALTIME/./} ms
+    ms=$(( (now - began) / 1000 ))
+    printf '[%3d.%03ds] ==> %s\n' $(( ms / 1000 )) $(( ms % 1000 )) "$*" >&2
+}
 
 while (($#)); do
     case $1 in
@@ -275,13 +282,18 @@ fi
 build_out=${TILO_NESTED_SESSION_BUILD:-$repo_root/target/nested-session}
 bin=$build_out/bin
 # A build shared read-only between sessions (TILO_NESTED_SESSION_BUILD) runs from this
-# session's own copy of its programs: hard links, so nothing is duplicated, with room for the
-# session's fonts beside them. A fresh tree has no build yet: the build below makes one.
+# session's own directory of its programs: each is linked where it is, and the session writes
+# beside the links what it keeps there (its fonts), which is why it needs a directory of its
+# own. A check hands the build over on another filesystem and as its own account's: a hard link
+# cannot span it, and copying every program costs seconds of a person's session start. A fresh
+# tree has no build yet: the build below makes one.
 if [[ -d $bin && ! -w $bin ]]; then
     rm -rf "$state/bin"
-    mkdir -p "$state"
-    cp -al "$bin" "$state/bin" 2>/dev/null || { chmod -R u+w "$state/bin" 2>/dev/null; rm -rf "$state/bin"; cp -a "$bin" "$state/bin"; }
-    find "$state/bin" -type d -exec chmod u+w {} +
+    mkdir -p "$state/bin"
+    for program in "$bin"/*; do
+        ln -s "$program" "$state/bin/$(basename "$program")"
+    done
+    say "this session's programs are linked from $bin"
     bin=$state/bin
 fi
 thin=$build_out/thin-app
@@ -304,13 +316,15 @@ fi
 for name in tilo-session tilo-runtime tilo-launcher tilo-install tilo-app-package tilo-runtime-bundle \
             tilo-model-gateway tilo-ush tilo-control fs; do
     [[ -f $bin/$name ]] || die "missing $bin/$name (run without --no-build)"
-    chmod +x "$bin/$name"
+    # A build handed over is already executable, and its files are its owner's: only a build
+    # this account made is given the bit.
+    [[ -x $bin/$name ]] || chmod +x "$bin/$name"
 done
 # The session starts its audio service as a program beside it: without it, the dev session is a
 # desktop with no sound, which is a broken session rather than a smaller one.
 [[ -f $bin/tilo-audio ]] \
     || die "missing $bin/tilo-audio: the session would start without it (run without --no-build)"
-chmod +x "$bin/tilo-audio"
+[[ -x $bin/tilo-audio ]] || chmod +x "$bin/tilo-audio"
 # A builder of another architecture builds programs this machine cannot run.
 case $(uname -m) in
     x86_64) machine='X86-64' ;;
