@@ -2032,16 +2032,16 @@ view commit_page(c: WireCommit, read: Bool, files: List<CommitFile>) {
                 }
             }
             stack(gap: .tight) {
-                row(gap: .related) {
+                stack(gap: .none) {
                     ui.Text("Commit", role: .caption, secondary: true)
                     ui.Text(c.sha, role: .code)
                 }
-                row(gap: .related) {
+                stack(gap: .none) {
                     ui.Text("Date", role: .caption, secondary: true)
                     ui.Text(c.date, role: .body)
                 }
                 if not c.parents.is_empty() {
-                    row(gap: .related) {
+                    stack(gap: .none) {
                         ui.Text("Parents", role: .caption, secondary: true)
                         ui.Text(c.parents.map(p -> short(p)).join(", "), role: .code)
                     }
@@ -2122,7 +2122,7 @@ view branches(g: Repository) {
                                 }
                             }
                         }
-                        row(gap: .related) {
+                        row(gap: .related, wrap: true) {
                             ui.TextInput(
                                 bind: new_branch,
                                 placeholder: "New branch name",
