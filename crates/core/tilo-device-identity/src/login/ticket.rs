@@ -580,6 +580,12 @@ pub struct CertifyInput {
     /// person issued its ticket for is theirs whatever it says here.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tilo_os: bool,
+    /// The key the computer runs its agent with, hex ([`login_agent_key`]): the person's root
+    /// certifies it as that agent's grant in the workspace the computer enters, in the same yes
+    /// that makes the computer theirs, since no device of theirs that keeps the root is there to
+    /// certify it later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_key: Option<String>,
 }
 
 /// Where a computer the issuing device certified enters: the workspace, and the device it enters
@@ -607,6 +613,10 @@ pub struct CertifyAnswer {
     pub cert: DeviceCert,
     /// Where the computer enters.
     pub enter: Entry,
+    /// The grant the person's root signed for the computer's agent key, where it asked for one
+    /// ([`CertifyInput::agent_key`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_grant: Option<DeviceCert>,
 }
 
 /// What the approval of a computer is signed under.
@@ -642,6 +652,10 @@ pub struct Asked {
     pub cert: DeviceCert,
     /// [`approval_digest`] of all this: what the approver signs with its own device key.
     pub digest: [u8; 32],
+    /// The grant of the computer's agent key the serving device built, unsigned, where the
+    /// computer asked for one: the root signs it with the certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_grant: Option<DeviceCert>,
 }
 
 /// An approver's yes ([`Approver::approve`]).
@@ -655,6 +669,9 @@ pub struct Approved {
     /// The approving device's signature over [`Asked::digest`].
     #[serde(with = "serde_signature")]
     pub signature: [u8; 64],
+    /// [`Asked::agent_grant`], signed by the person's root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_grant: Option<DeviceCert>,
 }
 
 mod serde_signature {
@@ -771,7 +788,52 @@ pub fn asked(
             issuer: None,
         },
         digest,
+        agent_grant: None,
     })
+}
+
+/// What separates the statement a login's agent key is made from from anything else a device
+/// key signs.
+const LOGIN_AGENT_DOMAIN: &[u8] = b"tilo-login-agent-key-v1\0";
+
+/// The key a computer logged in for `agent` runs that agent with, made from its device key
+/// `device`: the same key every time, and nothing secret written down.
+#[must_use]
+#[expect(clippy::expect_used, reason = "bytes always encode canonically")]
+pub fn login_agent_key(
+    device: &ed25519_dalek::SigningKey,
+    agent: &str,
+) -> ed25519_dalek::SigningKey {
+    let digest = |bytes: &[u8]| {
+        tilo_user_identity::canonical::signing_digest(LOGIN_AGENT_DOMAIN, &bytes)
+            .expect("bytes always encode")
+    };
+    let signature = ed25519_dalek::Signer::sign(device, &digest(agent.trim().as_bytes()));
+    ed25519_dalek::SigningKey::from_bytes(&digest(&signature.to_bytes()))
+}
+
+/// The grant of a login's agent key the serving device builds for the person `user` to sign: the
+/// agent named `agent` (its name, as the computer asked) in `workspace`, by its id there, for
+/// [`AGENT_KEY_LIFETIME_NS`] from `issued_at_ns`.
+///
+/// # Errors
+/// The key is not 32 bytes hex, the name is not one a certificate carries, or `workspace` is no
+/// workspace's id.
+pub fn agent_grant(
+    user: [u8; 32],
+    (key, agent, agent_id): (&str, &str, &str),
+    workspace: &str,
+    issued_at_ns: u64,
+) -> Result<DeviceCert, TabCertError> {
+    Tab {
+        device_public_key: key.to_owned(),
+        label: agent.to_owned(),
+        key_for: Some(KeyFor::Agent(AgentAsked {
+            workspace: workspace.to_owned(),
+            agent: agent_id.to_owned(),
+        })),
+    }
+    .certificate(user, issued_at_ns)
 }
 
 /// Why an approval does not answer what was asked.
@@ -843,6 +905,25 @@ pub fn check_approval(
         || revocations.refuses(&approved.cert)
         || tilo_user_identity::verify_device_cert_at(&approved.cert, now_ns).is_err()
     {
+        return Err(NotApproved::Certificate);
+    }
+    // The agent's grant is the root's over exactly what was built, or there is none on either side.
+    let granted = approved.agent_grant.as_ref().map(|grant| {
+        let mut unsigned = grant.clone();
+        unsigned.signature = [0; 64];
+        (unsigned, grant)
+    });
+    let grant_holds = match (&asked.agent_grant, granted) {
+        (None, None) => true,
+        (Some(built), Some((unsigned, grant))) => {
+            unsigned == *built
+                && grant.issuer.is_none()
+                && grant.user_public_key == asked.user_public_key
+                && tilo_user_identity::verify_device_cert_at(grant, now_ns).is_ok()
+        }
+        _ => false,
+    };
+    if !grant_holds {
         return Err(NotApproved::Certificate);
     }
     Ok(approved.cert.clone())
@@ -1134,6 +1215,7 @@ mod tests {
             signature: approver_key.sign(&asked.digest).to_bytes(),
             cert,
             approver,
+            agent_grant: None,
         };
         let cert = signed(asked.cert.clone());
         let answer = answered(cert.clone(), approver.clone());

@@ -438,7 +438,13 @@ struct RootApprover {
 impl Approver for RootApprover {
     fn approve(&self, asked: Asked) -> Approval {
         let mut cert = asked.cert.clone();
-        let signed = tilo_user_identity::sign_device_cert(&mut cert, self.root.as_ref());
+        let mut agent_grant = asked.agent_grant.clone();
+        let signed =
+            tilo_user_identity::sign_device_cert(&mut cert, self.root.as_ref()).and_then(|()| {
+                agent_grant.as_mut().map_or(Ok(()), |grant| {
+                    tilo_user_identity::sign_device_cert(grant, self.root.as_ref())
+                })
+            });
         let device = Arc::clone(&self.device);
         let approver = self.cert.clone();
         let role = self.role.clone();
@@ -468,6 +474,7 @@ impl Approver for RootApprover {
                 cert,
                 approver,
                 signature,
+                agent_grant,
             })
         })
     }
@@ -642,6 +649,7 @@ mod role_tests {
             ticket: [0; 32],
             cert: issuer_cert.clone(),
             digest: [0; 32],
+            agent_grant: None,
         };
         let approver = |role: Option<Role>| RootApprover {
             root: Arc::new(

@@ -275,6 +275,34 @@ impl ServedTicket {
         self.0.certified.send_modify(|_| {});
     }
 
+    /// The grant of the key the computer runs its agent `agent` with, for the person's root to
+    /// sign in the same yes as the computer, where it asked for one: only that root certifies it,
+    /// as the agent in the workspace the computer enters.
+    fn agent_grant(
+        &self,
+        input: &CertifyInput,
+        agent: &str,
+        issued_at_ns: u64,
+    ) -> Result<Option<tilo_user_identity::DeviceCert>, ActionCallError> {
+        let Some(key) = input
+            .agent_key
+            .as_deref()
+            .filter(|_| self.0.adds == Adds::Device)
+        else {
+            return Ok(None);
+        };
+        let person = self.0.user_public_key;
+        let agent_id = tilo_actions::remote::device_agent_id(&person, agent);
+        tilo_device_identity::login::agent_grant(
+            person,
+            (key, agent, &agent_id),
+            &self.0.enter.workspace,
+            issued_at_ns,
+        )
+        .map(Some)
+        .map_err(|error| ActionCallError::refused(error.to_string()))
+    }
+
     /// Take `request` from `device`: what [`ActionProvider::invoke`] answers.
     fn take(
         &self,
@@ -329,6 +357,7 @@ impl ServedTicket {
             let lifetime = tilo_user_identity::CertificationPolicy::browser().lifetime_ns;
             asked.cert.expires_at_ns = Some(asked.cert.issued_at_ns.saturating_add(lifetime));
         }
+        asked.agent_grant = self.agent_grant(&input, agent, asked.cert.issued_at_ns)?;
         let invocation = request.invocation;
         let accepted = InvocationState::new(invocation, InvocationUpdate::Accepted { invocation });
         let receipt = accepted.receipt();
@@ -355,6 +384,7 @@ impl ServedTicket {
                         let answer = CertifyAnswer {
                             cert: cert.clone(),
                             enter: served.0.enter.clone(),
+                            agent_grant: approved.agent_grant.clone(),
                         };
                         served.0.certified.send_replace(Some(cert));
                         InvocationUpdate::Succeeded {

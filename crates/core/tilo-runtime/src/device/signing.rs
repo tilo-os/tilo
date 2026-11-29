@@ -598,6 +598,30 @@ impl tilo_app_host::agents::agent_keys::AgentGrants for GrantsOf {
             .ok_or_else(|| "the person's root gave no certificate for the key".to_owned())
     }
 
+    fn kept(
+        &self,
+        person: [u8; 32],
+        workspace: WorkspaceId,
+        agent: &str,
+    ) -> Option<(DeviceCert, ed25519_dalek::SigningKey)> {
+        use tilo_device_identity::login;
+        // Where this computer keeps the person's root, the root certifies the key here.
+        if super::services::holds_root_for_person(person) {
+            return None;
+        }
+        let place = login::Place::here(tilo_api::calls::device_keys()).ok()?;
+        let (entry, grant) = (login::kept_entry(&place)?, login::kept_agent_grant(&place)?);
+        let device = tilo_device_identity::persist::taken_device_key(place.keys()).ok()?;
+        let key = login::login_agent_key(&device, &entry.agent);
+        let scope = AgentScope::agent_in(*workspace.as_uuid().as_bytes(), agent);
+        // The grant the root signed for this login's agent alone, in its workspace, while it holds.
+        (grant.user_public_key == person
+            && grant.device_public_key == key.verifying_key().to_bytes()
+            && grant.capabilities == DeviceCapabilities::agent_grant(scope)
+            && tilo_user_identity::verify_device_cert_at(&grant, tilo_clock::unix_now_ns()).is_ok())
+        .then_some((grant, key))
+    }
+
     fn revocation(
         &self,
         person: &[u8; 32],

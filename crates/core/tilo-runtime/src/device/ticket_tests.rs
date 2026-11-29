@@ -104,6 +104,7 @@ async fn ask_issuer_saying(
         agent: "Codex".into(),
         label: None,
         tilo_os: false,
+        agent_key: None,
     };
     let serde_json::Value::Object(mut argument) = serde_json::to_value(&input).unwrap() else {
         panic!("the input is an object");

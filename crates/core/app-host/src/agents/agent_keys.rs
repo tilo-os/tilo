@@ -198,9 +198,22 @@ pub(crate) const RENEW_WITHIN_NS: u64 = 7 * DAY_NS;
 const DAY_NS: u64 = 24 * 60 * 60 * 1_000_000_000;
 
 /// What certifies an agent's key with the person's root and says when they took one back: the
-/// device's daemon, which keeps the root (`tilo.device#certifyKey`). A device that keeps none
-/// hands the call on to one of theirs that does.
+/// device's daemon, which keeps the root (`tilo.device#certifyKey`). A computer that keeps none
+/// runs the agent its login was made for under the grant the root signed as the person approved
+/// that login ([`Self::kept`]).
 pub trait AgentGrants: Send + Sync {
+    /// The key `agent` signs with in `workspace` for `person` and the grant their root signed for
+    /// it already, where this computer was given one as it logged in: what it runs the agent
+    /// under without asking a root it does not keep. `None` by default.
+    fn kept(
+        &self,
+        _person: [u8; 32],
+        _workspace: WorkspaceId,
+        _agent: &str,
+    ) -> Option<(DeviceCert, SigningKey)> {
+        None
+    }
+
     /// The certificate the person's root gives `grant` for `agent` in `workspace`, named
     /// `name`; `None` where they took the key back.
     ///
@@ -318,6 +331,14 @@ impl AgentKeys for DeviceMadeKeys {
         name: &str,
         person: [u8; 32],
     ) -> Result<[u8; 32], String> {
+        if let Some((cert, key)) = self.grants.kept(person, workspace, agent) {
+            let public = key.verifying_key().to_bytes();
+            if self.grants.revocation(&person, &public)?.is_some() {
+                return Err(REVOKED.to_owned());
+            }
+            self.made.lock_recover().insert(public, (cert, key));
+            return Ok(public);
+        }
         let key = Self::key(workspace, agent)?;
         let public = key.verifying_key().to_bytes();
         // A key its person took back stays taken back: nothing certifies it again.
@@ -407,6 +428,15 @@ impl AgentGrants for Installed {
         grants()
             .ok_or(NO_GRANTS)?
             .certify(person, grant, workspace, agent, name)
+    }
+
+    fn kept(
+        &self,
+        person: [u8; 32],
+        workspace: WorkspaceId,
+        agent: &str,
+    ) -> Option<(DeviceCert, SigningKey)> {
+        grants()?.kept(person, workspace, agent)
     }
 
     fn revocation(

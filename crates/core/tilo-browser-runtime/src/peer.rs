@@ -1203,6 +1203,13 @@ impl WasmPeer {
         tilo_user_identity::sign_device_cert_async(&mut cert, &root)
             .await
             .map_err(js_error)?;
+        // The grant of the computer's agent key, where it asked for one, in the same yes.
+        let mut agent_grant = asked.agent_grant.clone();
+        if let Some(grant) = agent_grant.as_mut() {
+            tilo_user_identity::sign_device_cert_async(grant, &root)
+                .await
+                .map_err(js_error)?;
+        }
         let signature = self
             .signer
             .sign(asked.digest.to_vec())
@@ -1212,6 +1219,7 @@ impl WasmPeer {
             cert,
             approver: self.own_cert.clone(),
             signature,
+            agent_grant,
         })
         .map_err(js_error)
     }

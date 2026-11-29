@@ -205,6 +205,7 @@ impl Approver for PlacedDevice {
                 signature: placer.host_key.sign(&asked.digest).to_bytes(),
                 cert,
                 approver: issuer,
+                agent_grant: None,
             })
         })
     }

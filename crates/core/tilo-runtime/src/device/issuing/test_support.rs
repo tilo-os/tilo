@@ -94,12 +94,19 @@ struct RootSigns {
 impl Approver for RootSigns {
     fn approve(&self, asked: Asked) -> Approval {
         let mut cert = asked.cert.clone();
-        let signed =
-            sign_device_cert(&mut cert, &self.root).map_err(|error| Declined(error.to_string()));
+        let mut agent_grant = asked.agent_grant.clone();
+        let signed = sign_device_cert(&mut cert, &self.root)
+            .and_then(|()| {
+                agent_grant
+                    .as_mut()
+                    .map_or(Ok(()), |grant| sign_device_cert(grant, &self.root))
+            })
+            .map_err(|error| Declined(error.to_string()));
         Box::pin(std::future::ready(signed.map(|()| Approved {
             cert,
             approver: self.cert.clone(),
             signature: self.device.sign(&asked.digest).to_bytes(),
+            agent_grant,
         })))
     }
 }

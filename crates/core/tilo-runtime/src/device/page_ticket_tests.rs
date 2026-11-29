@@ -169,6 +169,7 @@ async fn a_link_logs_a_tab_in_that_the_page_showing_it_approves() {
         cert: cert.clone(),
         approver: laptop_cert.clone(),
         signature: laptop_key.sign(&asked.digest).to_bytes(),
+        agent_grant: None,
     };
     ask(
         &page,

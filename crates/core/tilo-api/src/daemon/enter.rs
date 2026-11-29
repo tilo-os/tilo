@@ -453,6 +453,10 @@ pub async fn log_in(
         ));
     }
     let answer = certified_with(key, endpoint, &ticket, agent, label).await?;
+    if let Some(grant) = &answer.agent_grant {
+        tilo_device_identity::login::file_agent_grant(place, grant)
+            .map_err(|error| anyhow!("keeping this computer's agent grant: {error:#}"))?;
+    }
     let device = device_of(answer, agent);
     // Where the login enters outlives this process: a daemon that starts again, as this
     // computer's or an app's own, reads it before it holds a copy of the person's own workspace.
@@ -536,6 +540,12 @@ async fn certified_with(
         agent: agent.to_owned(),
         label: label.map(str::to_owned),
         tilo_os: tilo_identity::provisioning::runs_tilo_os(),
+        // The agent's own key, which only the person's root certifies: asked in this same yes.
+        agent_key: Some(hex::encode(
+            tilo_device_identity::login::login_agent_key(key, agent)
+                .verifying_key()
+                .to_bytes(),
+        )),
     };
     let serde_json::Value::Object(argument) = serde_json::to_value(&input)? else {
         return Err(anyhow!("the certify input is an object"));

@@ -232,6 +232,7 @@ impl Ada {
         &self,
         shown: &TicketLink,
         page: &Device,
+        browser: bool,
     ) -> (serde_json::Value, tilo_device_identity::login::Ticket) {
         let user = hex::encode(self.root.verifying_key().to_bytes());
         let minted = self
@@ -239,7 +240,7 @@ impl Ada {
                 shown,
                 &page.key,
                 "issue",
-                json!({"user": user, "workspace": WORKSPACE, "browser": true}),
+                json!({"user": user, "workspace": WORKSPACE, "browser": browser}),
             )
             .await
             .expect("the page asks for a link's ticket");
@@ -268,6 +269,10 @@ impl Ada {
             cert,
             approver: page.cert.clone(),
             signature: page.key.sign(&asked.digest).to_bytes(),
+            agent_grant: asked.agent_grant.clone().map(|mut grant| {
+                tilo_user_identity::sign_device_cert(&mut grant, &self.root).unwrap();
+                grant
+            }),
         };
         self.ask(
             shown,
@@ -372,11 +377,12 @@ async fn a_links_ticket_is_refused_once_used_and_once_the_page_showing_it_is_rem
     };
     let shown = TicketLink::new(host.clone());
 
-    let (id, ticket) = ada.show_link(&shown, &page).await;
+    let (id, ticket) = ada.show_link(&shown, &page, true).await;
     let first = tokio::spawn(log_in_with(
         host.clone(),
         ada.host_device.cert.device_public_key,
         ticket.clone(),
+        None,
     ));
     ada.approve_asked(&shown, &page, &id).await;
     let answer: tilo_device_identity::login::CertifyAnswer =
@@ -385,14 +391,19 @@ async fn a_links_ticket_is_refused_once_used_and_once_the_page_showing_it_is_rem
         answer.cert.user_public_key,
         ada.root.verifying_key().to_bytes()
     );
-    let again = log_in_with(host.clone(), ada.host_device.cert.device_public_key, ticket)
-        .await
-        .expect_err("a link's ticket logs in one tab");
+    let again = log_in_with(
+        host.clone(),
+        ada.host_device.cert.device_public_key,
+        ticket,
+        None,
+    )
+    .await
+    .expect_err("a link's ticket logs in one tab");
     assert_eq!(again, "this ticket was used already: ask for a new one");
 
     // Ada removes the page from her devices, on her laptop; the link it showed before stays out,
     // though the removed page still answers, not knowing.
-    let (id, ticket) = ada.show_link(&shown, &page).await;
+    let (id, ticket) = ada.show_link(&shown, &page, true).await;
     let laptop = ada.laptop_peer(&ada.host_device.cert).await;
     let removal = tilo_server_client::revoke_device(
         &ada.root,
@@ -419,6 +430,7 @@ async fn a_links_ticket_is_refused_once_used_and_once_the_page_showing_it_is_rem
         host.clone(),
         ada.host_device.cert.device_public_key,
         ticket,
+        None,
     ));
     ada.approve_asked(&shown, &page, &id).await;
     let refused = late
@@ -434,13 +446,61 @@ async fn a_links_ticket_is_refused_once_used_and_once_the_page_showing_it_is_rem
     ada.host.server.shutdown().await;
 }
 
+/// A computer the page holding Ada's root lets in with its setup ticket is given, in that same
+/// yes, the root's grant of the key it runs its agent with: that agent alone, in the workspace it
+/// enters. A computer that keeps no root runs its agent under it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_computer_the_page_lets_in_is_given_its_agents_grant_in_the_same_yes() {
+    let ada = Ada::start().await;
+    let host = ada.host.over(Carrier::Direct);
+    let (page_key, page_cert, _) = ada.certified(&host).await;
+    let page = Device {
+        key: page_key,
+        cert: page_cert,
+    };
+    let shown = TicketLink::new(host.clone());
+    let (id, ticket) = ada.show_link(&shown, &page, false).await;
+    let agent_key = SigningKey::generate(&mut UnwrapErr(SysRng));
+    let computer = tokio::spawn(log_in_with(
+        host.clone(),
+        ada.host_device.cert.device_public_key,
+        ticket,
+        Some(hex::encode(agent_key.verifying_key().to_bytes())),
+    ));
+    ada.approve_asked(&shown, &page, &id).await;
+    let answer: tilo_device_identity::login::CertifyAnswer =
+        serde_json::from_value(computer.await.unwrap().expect("the computer logs in")).unwrap();
+    let person = ada.root.verifying_key().to_bytes();
+    let grant = answer
+        .agent_grant
+        .expect("the agent's grant comes in the same yes");
+    let agent = tilo_actions::remote::device_agent_id(&person, "Safari on iPhone");
+    let workspace = *uuid::Uuid::parse_str(WORKSPACE).unwrap().as_bytes();
+    assert_eq!(grant.user_public_key, person);
+    assert_eq!(
+        grant.device_public_key,
+        agent_key.verifying_key().to_bytes()
+    );
+    assert_eq!(
+        grant.capabilities,
+        tilo_user_identity::DeviceCapabilities::agent_grant(
+            tilo_user_identity::AgentScope::agent_in(workspace, &agent)
+        )
+    );
+    tilo_user_identity::verify_device_cert_at(&grant, tilo_clock::unix_now_ns())
+        .expect("the person's root signed it");
+    shown.close().await;
+    ada.host.server.shutdown().await;
+}
+
 /// A tab, with a key of its own and a link of its own to the host `host` (its device key
-/// `host_key`), logging in with a link's `ticket`: the host's answer, once the page that showed
-/// the link answered.
+/// `host_key`), logging in with a link's `ticket`, asking for its agent's key `agent_key` to be
+/// granted where it names one: the host's answer, once the page that showed the link answered.
 async fn log_in_with(
     host: ServerAddress,
     host_key: [u8; 32],
     ticket: tilo_device_identity::login::Ticket,
+    agent_key: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let tab = TicketLink::new(host);
     let key = SigningKey::generate(&mut UnwrapErr(SysRng));
@@ -448,6 +508,7 @@ async fn log_in_with(
         "secret": ticket.secret_hex(),
         "device_public_key": hex::encode(key.verifying_key().to_bytes()),
         "agent": "Safari on iPhone",
+        "agent_key": agent_key,
     }) else {
         panic!("an argument is an object")
     };

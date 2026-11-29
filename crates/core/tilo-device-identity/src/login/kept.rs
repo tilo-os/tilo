@@ -178,6 +178,26 @@ pub fn file_entry(place: &Place, device: &Device) -> Result<()> {
         .map_err(anyhow::Error::from)
 }
 
+/// The file the grant of a login's agent key is kept in, beside its entry.
+const AGENT_GRANT: &str = "agent-grant.json";
+
+/// Keep `grant`, the person's root's grant of this computer's agent key, beside the entry the
+/// same login wrote: the computer runs its agent under it, holding no root to certify one.
+///
+/// # Errors
+/// The grant cannot be written.
+pub fn file_agent_grant(place: &Place, grant: &DeviceCert) -> Result<()> {
+    let bytes = serde_json::to_vec(grant).context("writing this computer's agent grant")?;
+    tilo_files::native::atomic::write_private(&place.dir.join(AGENT_GRANT), &bytes)
+        .map_err(anyhow::Error::from)
+}
+
+/// The grant of a login's agent key kept in `place` ([`file_agent_grant`]), when one is.
+#[must_use]
+pub fn kept_agent_grant(place: &Place) -> Option<DeviceCert> {
+    serde_json::from_slice(&std::fs::read(place.dir.join(AGENT_GRANT)).ok()?).ok()
+}
+
 /// The entry the last login wrote in `place`, once its certificate for this computer's device
 /// key is the one the entry names: the device as a daemon that starts again enters through it.
 /// `None` on a computer that never logged in, or whose entry is unreadable, or names another key,

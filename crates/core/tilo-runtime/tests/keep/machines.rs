@@ -1300,6 +1300,7 @@ async fn machine_certified(
         agent: "tilo".into(),
         label: Some("cupboard".into()),
         tilo_os: false,
+        agent_key: None,
     };
     let serde_json::Value::Object(argument) = serde_json::to_value(&input).unwrap() else {
         panic!("the input is an object");

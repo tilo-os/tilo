@@ -134,6 +134,7 @@ impl InProcessEnvironments {
             agent: "tilo".into(),
             label: Some("Workspace computer".into()),
             tilo_os: true,
+            agent_key: None,
         };
         let serde_json::Value::Object(argument) = serde_json::to_value(&input).unwrap() else {
             panic!("the input is an object");
