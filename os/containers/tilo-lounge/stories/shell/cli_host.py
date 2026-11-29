@@ -159,8 +159,8 @@ class Computer:
     # -- what the computer is --
 
     def device_key(self) -> str:
-        """This computer's one device key, in hex."""
-        return self.ok("device", "public-key").strip()
+        """This computer's one device key, in hex, as `tilo device key` answers it."""
+        return self.json("device", "key")["device"]
 
     def stop(self) -> None:
         """End this computer's daemon, and keep what it said beside the story."""

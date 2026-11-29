@@ -8,7 +8,7 @@ the first certifies the second's key with Ada's root, the second enters Ada's
 workspace, and it is one of her member devices from then on.
 
 Every claim is read off the two computers with the same commands a person
-runs: each computer's own device key (`tilo device public-key`), the person's
+runs: each computer's own device key (`tilo device key`), the person's
 devices as a device of hers lists them (`tilo device ls`), and the workspace's
 own files — Ada puts one from her computer with `tilo files put`, and the
 second reads it back with `tilo read`.
