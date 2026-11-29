@@ -516,9 +516,12 @@ fn the_example_packages_are_in_canonical_form() {
 /// these write is what is committed beside them.
 const NEEDS_PUBLISHED_APPS: &[&str] = &[
     "activity",
+    "assistant",
+    "backups",
     "browser",
     "calendar",
     "camera",
+    "captures",
     "chat",
     "clocks",
     "console",
@@ -544,6 +547,7 @@ const NEEDS_PUBLISHED_APPS: &[&str] = &[
     "passwords",
     "photos",
     "print-centre",
+    "remote",
     "settings",
     "sheets",
     "shell",
@@ -555,6 +559,7 @@ const NEEDS_PUBLISHED_APPS: &[&str] = &[
     "today",
     "totp",
     "tube",
+    "video",
     "views",
     "weather",
     "windows",
