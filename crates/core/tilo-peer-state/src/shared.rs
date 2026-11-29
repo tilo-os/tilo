@@ -25,6 +25,7 @@ impl<T> Shared<T> {
     /// number it was made at, so two copies of a value none of them changed count the same, and
     /// one a change detached counts another. Never reused, so a change and a change back tell
     /// apart where a value's address could be the allocator's again.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn generation(&self) -> u64 {
         self.1
     }

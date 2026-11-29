@@ -248,12 +248,14 @@ pub enum TransportOrigin {
 impl StatePeer {
     /// What the certificate roster this copy holds counts: a copy of it has the same, one a
     /// certificate was added to or taken from another.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn certificates_generation(&self) -> u64 {
         self.core.certificates.generation()
     }
 
     /// The revocations this copy holds, each as its root, device and time, in one order: two
     /// copies that hold the same answer equal, and one a revocation joined answers another.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn revocations_held(&self) -> Vec<([u8; 32], [u8; 32], u64)> {
         let mut held: Vec<_> = self
             .core
