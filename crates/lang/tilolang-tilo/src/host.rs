@@ -2119,6 +2119,23 @@ impl Host {
         if self.inner.store.contains(&root) {
             return Ok(root);
         }
+        // A root whose type keeps nothing (a window onto other apps' records, as Assistant is)
+        // has nothing to start with: it reads as it would start without being made, and making
+        // it would be a write to a record its app publishes no field of.
+        let keeps_nothing = self
+            .find_in_packages(|package| {
+                (package.meta.app == app).then(|| {
+                    package
+                        .meta
+                        .types
+                        .iter()
+                        .any(|declared| declared.id == ty && declared.fields.is_empty())
+                })
+            })
+            .unwrap_or(false);
+        if keeps_nothing {
+            return Ok(root);
+        }
         // Made with what its type starts with, in one change that is nobody's: what a package
         // fills its first start with is there before the window that asked for the root is
         // drawn, and nothing about it is anyone's to catch up on.
