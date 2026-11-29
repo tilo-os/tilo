@@ -364,11 +364,13 @@ impl Roots {
             let Some((app, _name)) = ty.split_once('#') else {
                 continue;
             };
+            // The reading is kept by the type the view reads it as and its id: a root followed
+            // under another type is no reading for this view.
             if !self.apps.contains(app)
                 || self
                     .followed
                     .iter()
-                    .any(|(target, _)| target.id_string() == id)
+                    .any(|(target, _)| target.id_string() == id && target.ty == ty)
             {
                 continue;
             }
