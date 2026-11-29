@@ -520,6 +520,9 @@ on = ["schedule:0 3 * * *", "idle", "stable"]
 # this test is not the `test` family's, which leaves it out (`.config/nextest-filters.toml`,
 # `budgets`): it runs on main's newest head when t has room, which bisects a failure to its
 # commit, when dispatched, and by name. `unify` keeps the test binary the `test` family's build.
+# The daemon's start budget runs here too: an app's first call with no window, timed on the
+# programs the `test` family starts (the same declaration, so the same builds), which a loaded
+# shard of that family made fail on load alone.
 [[cargo]]
 name = "app-open-budget"
 egress = { to = ["code.tilo.so:443"], pinned = true }
@@ -527,10 +530,10 @@ tool = "nextest"
 requires = ["arch=x86_64"]
 wrapper = ["bash", "tools/ci/nextest.sh"]
 unify = "workspace-unify"
-packages = ["tilo-session"]
-args = ["--locked", "--profile", "ci", "--tests", "-E", "(package(tilo-session) and binary(it) and test(app_open_budget::))"]
-isolation = { nested = ["tilo-session"] }
-starts = { tilo-session = ["tilo-session:tilo-session@fast=dev-overrides", "launcher:tilo-launcher@fast=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "example-shared-checklist:example-shared-checklist", "tilolang-process:tilolang-process@fast=app-launch"] }
+packages = ["tilo-session", "tilo-daemon"]
+args = ["--locked", "--profile", "ci", "--tests", "-E", "(package(tilo-session) and binary(it) and test(app_open_budget::)) or (package(tilo-daemon) and binary(it) and test(language::start_budget::))"]
+isolation = { nested = ["tilo-session", "tilo-daemon"] }
+starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["tilo-session:tilo-session@fast=dev-overrides", "launcher:tilo-launcher@fast=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "example-shared-checklist:example-shared-checklist", "tilolang-process:tilolang-process@fast=app-launch"] }
 heavy = true
 on = ["dispatch", "idle", "stable"]
 

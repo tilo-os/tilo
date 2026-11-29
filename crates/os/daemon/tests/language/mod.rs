@@ -87,6 +87,8 @@ mod shell_link;
 // ush's shell is Linux's, so the daemon's shell runs are driven where it builds.
 #[cfg(target_os = "linux")]
 mod shell_runtime;
+/// Timed against a budget: run by the `app-open-budget` check, left out of the ordinary run.
+mod start_budget;
 #[cfg(target_os = "linux")]
 mod terminal_streams;
 mod throughput;
