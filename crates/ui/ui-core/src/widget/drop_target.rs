@@ -114,6 +114,10 @@ pub struct DropTarget {
     slot: MotionValue<f64>,
     /// Whether a drag was over the target when its motion was last set.
     over_now_drawn: bool,
+    /// The slot the last draw painted, while one was: the box a drop of this drag would land
+    /// in, at the target's trailing end.
+    #[cfg(test)]
+    slot_drawn: Option<Rect>,
     dirty: bool,
 }
 
@@ -153,6 +157,8 @@ impl DropTarget {
             reveal: MotionValue::new(0.0),
             slot: MotionValue::new(0.0),
             over_now_drawn: false,
+            #[cfg(test)]
+            slot_drawn: None,
             dirty: true,
         }
     }
@@ -196,6 +202,13 @@ impl DropTarget {
     #[must_use]
     pub fn extent(&self) -> Rect {
         self.rect
+    }
+
+    /// The slot the last draw painted, while one was: the box a drop of the drag it showed would
+    /// land in.
+    #[cfg(test)]
+    pub(crate) fn drawn_slot(&self) -> Option<Rect> {
+        self.slot_drawn
     }
 
     /// Take the drop the last drag left inside this target, if any: the resource it carried and
@@ -295,6 +308,10 @@ impl Decorator for DropTarget {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
+        #[cfg(test)]
+        {
+            self.slot_drawn = None;
+        }
         self.column.draw_child(scene, transform, text, theme, &env);
         let now = tilo_ui_base::motion::frame_now();
         let motion = theme.motion();
@@ -334,9 +351,9 @@ impl Decorator for DropTarget {
         let line = f64::from(theme.tokens.metrics.drag_line_px).max(1.0);
         let radius = f64::from(theme.tokens.radii.control);
         let inset = f64::from(theme.tokens.spacing.rhythm.related);
-        // The line stands clear of the target's edge, and of what it holds: a well's own
+        // The line stands inside the target's edge, clear of what it holds: a well's own
         // content never sits on the outline that took it.
-        let target = self.rect.inset(inset);
+        let target = self.rect.inflate(-inset, -inset);
         if target.width() <= 0.0 || target.height() <= 0.0 {
             return;
         }
@@ -384,6 +401,10 @@ impl Decorator for DropTarget {
                 target.center().y + height / 2.0,
             );
             if width > 0.5 {
+                #[cfg(test)]
+                {
+                    self.slot_drawn = Some(slot);
+                }
                 let shape = RoundedRect::from_rect(slot, radius);
                 scene.fill(
                     vello::peniko::Fill::NonZero,

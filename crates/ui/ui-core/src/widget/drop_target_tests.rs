@@ -53,13 +53,42 @@ impl Laid {
     fn serve(&mut self, now: Instant) -> bool {
         self.widget.serve_deadline(now)
     }
+
+    /// The drawing tags the widget records into a fresh scene: what it paints, counted. A theme
+    /// that lands at once shows the target's whole answer in the one frame it is drawn.
+    fn drawn_tags(&mut self) -> usize {
+        use tilo_ui_base::presence::PresenceCtx;
+        let mut scene = vello::Scene::new();
+        let mut text = tilo_ui_base::text_render::TextRenderer::new();
+        let mut theme = Theme::dark();
+        theme.reduce_motion = true;
+        self.widget.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+            &mut scene,
+            vello::kurbo::Affine::IDENTITY,
+            &mut text,
+            &theme,
+            PresenceCtx::empty().draw_env(),
+        ));
+        scene.encoding().draw_tags.len()
+    }
+
+    /// The target the wrapper holds, and the slot its last draw painted.
+    fn slot(&mut self) -> (Rect, Option<Rect>) {
+        self.drawn_tags();
+        let target = self
+            .widget
+            .as_any()
+            .and_then(|any| any.downcast_ref::<DropTarget>())
+            .expect("the wrapper holds its target");
+        (target.extent(), target.drawn_slot())
+    }
 }
 
 /// A target whose spring is queued on `queue`.
 fn target(queue: &tilo_ui_base::Intents<Fired>) -> DropTarget {
-    // A target stands as tall as what it holds: a row's box, not a hairline, so the drag it
-    // rests under is over it.
-    DropTarget::new("folder", Box::new(Spacer::fixed(40.0)), Event::None)
+    // The target takes the room it is laid in, so the drag it rests under is over it and the
+    // slot it opens has a card's room.
+    DropTarget::filling("folder", Box::new(Spacer::fixed(40.0)), Event::None)
         .with_files(Event::None)
         .with_spring(Event::View(Intent::new(queue, "folder", "hover")))
 }
@@ -71,6 +100,42 @@ fn carried() {
         "notes.md".to_owned(),
         Point::new(20.0, 20.0),
         Rect::new(0.0, 0.0, 200.0, 120.0),
+    );
+}
+
+/// A drag over a target paints its answer: the accent wash, the line, the opening slot and the
+/// lifted card of what it carries, and all of them go when the drag does.
+#[test]
+fn a_drag_over_a_target_paints_its_answer() {
+    let queue = tilo_ui_base::Intents::<Fired>::default();
+    let mut laid = Laid::of(target(&queue));
+    laid.update();
+    let at_rest = laid.drawn_tags();
+    carried();
+    assert!(laid.update(), "the drag over the target changes it");
+    let offering = laid.drawn_tags();
+    assert!(
+        offering > at_rest + 3,
+        "the wash, the line, the slot and the lifted card are painted: {at_rest} -> {offering}"
+    );
+    // The slot stands where the drop would land: at the target's trailing end, clear of its edge
+    // by the target's own inset.
+    let (extent, slot) = laid.slot();
+    let slot = slot.expect("the slot opens where the drop would land");
+    assert!(
+        slot.x1 < extent.x1 && slot.x1 > extent.x1 - 40.0,
+        "the slot stands in from the target's trailing edge: {slot:?} in {extent:?}"
+    );
+    assert!(
+        slot.height() > 24.0,
+        "the slot stands as tall as a card: {slot:?}"
+    );
+    drag_bus::end(None);
+    laid.update();
+    assert_eq!(
+        laid.drawn_tags(),
+        at_rest,
+        "what the drag drew leaves with it"
     );
 }
 
