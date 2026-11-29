@@ -292,7 +292,7 @@ pub fn workspace_content() -> crate::runtime::ResourceRef {
 const MCP_SERVER_ROOTS: &[(&str, &str, &str)] = &[("server", "Server", "mcp.server")];
 
 /// The model providers' root, the one resource every provider and every verb of them is on.
-const MODELS_ROOTS: &[(&str, &str, &str)] = &[("models", "Models", "models")];
+const MODELS_ROOTS: &[(&str, &str, &str)] = &[("models", "ModelProviders", "models")];
 /// The accounts' root, the one resource every account and every verb of them is on.
 const ACCOUNTS_ROOTS: &[(&str, &str, &str)] = &[("accounts", "Accounts", "accounts")];
 /// The host account's root, the one resource its plan, card, usage and invoices are
@@ -428,7 +428,7 @@ const HOST_KEPT: &[Published] = &[
         app: "tilo.accounts",
         title: "Connected accounts",
         kinds: &[],
-        roots: &[],
+        roots: ACCOUNTS_ROOTS,
         files: &[include_str!(
             "../../../core/workspace-records/accounts-package.json"
         )],
@@ -439,7 +439,7 @@ const HOST_KEPT: &[Published] = &[
         app: "tilo.models",
         title: "Model providers",
         kinds: &[],
-        roots: &[],
+        roots: MODELS_ROOTS,
         files: &[include_str!(
             "../../../core/workspace-records/models-package.json"
         )],
@@ -491,30 +491,6 @@ const PUBLISHED: &[Published] = &[
         // What the server lets in reads as, written beside the host that serves it.
         files: &[include_str!(
             "../../../core/tilo-workspace-service/mcp-server-surface.json"
-        )],
-        described: false,
-        listed: &[],
-    },
-    Published {
-        app: MODELS_APP,
-        title: "Model providers",
-        kinds: &[],
-        roots: MODELS_ROOTS,
-        // What a workspace's providers read as, written beside the service that keeps them.
-        files: &[include_str!(
-            "../../../core/workspace-records/models-surface.json"
-        )],
-        described: false,
-        listed: &[],
-    },
-    Published {
-        app: ACCOUNTS_APP,
-        title: "Connected accounts",
-        kinds: &[],
-        roots: ACCOUNTS_ROOTS,
-        // What a workspace's accounts read as, written beside the service that keeps them.
-        files: &[include_str!(
-            "../../../core/workspace-records/accounts-surface.json"
         )],
         described: false,
         listed: &[],
@@ -887,6 +863,7 @@ pub fn platform_package(app: &str) -> Result<PackageMeta, String> {
     }
     PUBLISHED
         .iter()
+        .chain(HOST_KEPT)
         .find(|published| published.app == app)
         .ok_or_else(|| format!("the platform publishes no app {app}"))
         .and_then(package)
