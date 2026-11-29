@@ -1024,14 +1024,16 @@ impl StatePeer {
     ) -> Result<(), AdmissionError> {
         let full = || AdmissionError::HistoryFull;
         if envelope.kind == OpKind::Compaction {
-            let history: backend::SealedLog = sealed_compaction::supersede(
+            let history = sealed_compaction::supersede(
                 &candidate.sealed.to_vec(),
                 &candidate.channel.last_seq_per_author,
                 &envelope,
                 segments,
             )
-            .map_err(crate::AdmissionError::malformed)?
-            .into();
+            .map_err(crate::AdmissionError::malformed)?;
+            let history = backend::SealedLog::of(history, |op| {
+                route.sealed_before_reader_sets(workspace, op)
+            });
             if !history.within_bounds() {
                 return Err(full());
             }
@@ -1051,7 +1053,8 @@ impl StatePeer {
             if !Self::has_room(&candidate.sealed, &envelope) {
                 return Err(full());
             }
-            candidate.sealed.push(envelope);
+            let before = route.sealed_before_reader_sets(workspace, &envelope);
+            candidate.sealed.push(envelope, before);
         }
         Ok(())
     }

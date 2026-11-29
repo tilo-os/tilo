@@ -1067,12 +1067,10 @@ tilo_test_env::scenario! {
             encryption_required: true,
             covered: std::collections::BTreeMap::new(),
             covered_snapshot: None,
-            sealed: plaintexts
-                .keys()
-                .copied()
-                .map(op)
-                .collect::<Vec<_>>()
-                .into(),
+            sealed: backend::SealedLog::of(
+                plaintexts.keys().copied().map(op).collect::<Vec<_>>(),
+                |_| false,
+            ),
             resealed: std::sync::Arc::default(),
             checkpoint_writes: std::sync::Arc::default(),
             quarantine: None,
@@ -1112,7 +1110,7 @@ tilo_test_env::scenario! {
 
         // The lost write returns: the record is whole again.
         plaintexts.insert(5, lost.clone());
-        document.sealed.push(op(5));
+        document.sealed.push(op(5), false);
         let mut read_write = |op: &SignedOp| Ok(plaintexts[&op.seq].clone());
         let opened = sealed_compaction::open_sealed(&document, &mut read_write, &mut |_, _| Ok(())).unwrap();
         assert_eq!(opened.unmerged, []);
@@ -1440,7 +1438,8 @@ tilo_test_env::scenario! {
         let mut author = Author::new(&f.replica);
         put(&mut f.replica, &f.other, &keys, &author.edit("value", "1"), now);
         let one = held(&f.replica).remove(0);
-        f.replica.core.documents.get_mut(&route()).unwrap().sealed = vec![one; MAX_SEALED_OPS].into();
+        f.replica.core.documents.get_mut(&route()).unwrap().sealed =
+            backend::SealedLog::of(vec![one; MAX_SEALED_OPS], |_| false);
         let more = write(&f.replica, &f.other, &keys, &author.edit("value", "2"), now);
         let other = f.other.clone();
         refused_with(
@@ -1604,7 +1603,7 @@ tilo_test_env::scenario! {
         assert!(f.replica.publication().sealed_to_compact().is_empty());
         let one = held(&f.replica).remove(0);
         f.replica.core.documents.get_mut(&route()).unwrap().sealed =
-            vec![one; MAX_SEALED_OPS / 4 * 3].into();
+            backend::SealedLog::of(vec![one; MAX_SEALED_OPS / 4 * 3], |_| false);
         assert_eq!(
             f.replica.publication().sealed_to_compact(),
             vec![(APP.to_owned(), RECORD.to_owned())]
@@ -2919,7 +2918,8 @@ tilo_test_env::scenario! {
         host.receive_from(origin(&b), sealed_write(&host, &b, 1, b"first"), now)
             .unwrap();
         let first = held(&host)[0].clone();
-        host.core.documents.get_mut(&route()).unwrap().sealed = vec![first; MAX_SEALED_OPS].into();
+        host.core.documents.get_mut(&route()).unwrap().sealed =
+            backend::SealedLog::of(vec![first; MAX_SEALED_OPS], |_| false);
         assert!(
             host.receive_from(origin(&b), sealed_write(&host, &b, 2, b"one more"), now)
                 .unwrap_err()
@@ -2969,7 +2969,8 @@ tilo_test_env::scenario! {
         let mut op = held(&host)[0].clone();
         op.encryption = None;
         collab_types::sign_op(&mut op, &b).unwrap();
-        cleartext.core.documents.get_mut(&route()).unwrap().sealed = vec![op].into();
+        cleartext.core.documents.get_mut(&route()).unwrap().sealed =
+            backend::SealedLog::of(vec![op], |_| false);
         let stored = cleartext.durable().unwrap();
         assert_set_aside(
             &stored,

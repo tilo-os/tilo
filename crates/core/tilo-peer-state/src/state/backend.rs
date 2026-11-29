@@ -187,6 +187,11 @@ pub(crate) struct SealedLog {
     /// The ops and payload bytes of the compaction set it starts with: its
     /// leading compaction and the segments it names.
     set: (usize, usize),
+    /// Whether any write it holds was sealed before reader sets, that no key
+    /// holder has sealed again under the document's own scope yet
+    /// ([`collab_types::sealed_before_reader_sets`]): kept as the writes join,
+    /// so asking costs no walk of the history.
+    before_reader_sets: bool,
 }
 
 #[derive(Default)]
@@ -261,8 +266,28 @@ impl SealedLog {
     pub(crate) fn to_vec(&self) -> Vec<collab_types::SignedOp> {
         self.iter().cloned().collect()
     }
-    pub(crate) fn push(&mut self, op: collab_types::SignedOp) {
+    /// Whether any write held was sealed before reader sets
+    /// ([`collab_types::sealed_before_reader_sets`]): a key holder seals its content again under
+    /// the document's own scope, and a compaction is due for it.
+    pub(crate) fn holds_before_reader_sets(&self) -> bool {
+        self.before_reader_sets
+    }
+    /// `ops` as a history, `before_reader_sets` deciding of each write whether it was sealed
+    /// before reader sets: taken once, as the writes join.
+    pub(crate) fn of(
+        ops: Vec<collab_types::SignedOp>,
+        before_reader_sets: impl Fn(&collab_types::SignedOp) -> bool,
+    ) -> Self {
+        let mut log = Self::default();
+        for op in ops {
+            let before = before_reader_sets(&op);
+            log.push(op, before);
+        }
+        log
+    }
+    pub(crate) fn push(&mut self, op: collab_types::SignedOp, before_reader_sets: bool) {
         self.len = self.len.saturating_add(1);
+        self.before_reader_sets |= before_reader_sets;
         self.bytes = self.bytes.saturating_add(op.payload.len());
         // Only a compaction leads a history, and only its segments follow it.
         if op.kind == collab_types::OpKind::Compaction && self.set.0 == self.len.saturating_sub(1) {
@@ -375,16 +400,6 @@ impl SealedLog {
             parts.push(Arc::clone(chunk.encoded.get_or_init(|| encoded.into())));
         }
         Ok(parts)
-    }
-}
-
-impl From<Vec<collab_types::SignedOp>> for SealedLog {
-    fn from(ops: Vec<collab_types::SignedOp>) -> Self {
-        let mut log = Self::default();
-        for op in ops {
-            log.push(op);
-        }
-        log
     }
 }
 
@@ -808,9 +823,9 @@ mod tests {
                 seq,
             )
         };
-        let log = SealedLog::from((1..=200).map(op).collect::<Vec<_>>());
+        let log = SealedLog::of((1..=200).map(op).collect::<Vec<_>>(), |_| false);
         let mut copy = log.clone();
-        copy.push(op(201));
+        copy.push(op(201), false);
         let shared = log
             .chunks
             .iter()

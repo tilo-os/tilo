@@ -278,23 +278,79 @@ pub(crate) fn changes_back_to(
     let held = doc.committed_document();
     let mut at = held.get_heads();
     for _ in 0..=steps {
-        if reached(&at) {
-            return Some(held.get_changes(&at));
+        let heads = state_heads(held, &at, steps);
+        if reached(&heads) {
+            return Some(held.get_changes(&heads));
         }
-        let [newest] = at.as_slice() else {
+        let mut next: Vec<automerge::ChangeHash> = at
+            .iter()
+            .filter_map(|hash| held.get_change_meta_by_hash(hash))
+            .flat_map(|meta| meta.deps)
+            .collect();
+        next.sort_unstable();
+        next.dedup();
+        if next.is_empty() {
             return None;
-        };
-        at = held.get_change_meta_by_hash(newest)?.deps;
+        }
+        at = next;
     }
     None
 }
 
-/// Whether `touched` names nothing but checkpoint coverage and durable receipts: rows no
-/// judgement of who may write reads.
+/// The heads of the state a `frontier` of changes reaches: those of its changes no other
+/// descends from, read back at most `steps` changes. A merge's dependencies name more than the
+/// state's heads when one change is an ancestor of another.
+fn state_heads(
+    held: &automerge::Automerge,
+    frontier: &[automerge::ChangeHash],
+    steps: usize,
+) -> Vec<automerge::ChangeHash> {
+    frontier
+        .iter()
+        .copied()
+        .filter(|candidate| {
+            !frontier
+                .iter()
+                .any(|other| other != candidate && descends_from(held, *other, *candidate, steps))
+        })
+        .collect()
+}
+
+/// Whether `from` is `ancestor`, or descends from it, at most `steps` changes back.
+fn descends_from(
+    held: &automerge::Automerge,
+    from: automerge::ChangeHash,
+    ancestor: automerge::ChangeHash,
+    steps: usize,
+) -> bool {
+    let mut at = vec![from];
+    for _ in 0..steps {
+        let mut next = Vec::new();
+        for hash in &at {
+            let Some(meta) = held.get_change_meta_by_hash(hash) else {
+                return false;
+            };
+            if meta.deps.contains(&ancestor) {
+                return true;
+            }
+            next.extend(meta.deps);
+        }
+        if next.is_empty() {
+            return false;
+        }
+        at = next;
+    }
+    false
+}
+
+/// Whether `touched` names nothing but checkpoint coverage, durable receipts and the checks a
+/// key holder keeps of the checkpoints it read: rows no judgement of who may write reads.
 pub(crate) fn only_coverage(touched: &BTreeMap<String, Wrote>) -> bool {
-    touched
-        .keys()
-        .all(|key| key == crate::coverage::FIELD_V2 || key == crate::durability::FIELD_V2)
+    touched.keys().all(|key| {
+        key == crate::coverage::FIELD_V2
+            || key == crate::durability::FIELD_V2
+            || key == crate::CHECKPOINT_CHECKS_KEY
+    })
 }
 
 /// Where operations wrote under one document key.

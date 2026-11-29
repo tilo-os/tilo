@@ -71,18 +71,23 @@ impl StatePeer {
     /// the state itself is refused.
     pub(super) fn quarantine(&mut self, route: &Route, refused: Refused) -> Result<(), String> {
         let Refused { reason, history } = refused;
+        let workspace = self.core.workspace.clone();
+        let history = SealedLog::of(history, |op| {
+            route.sealed_before_reader_sets(&workspace, op)
+        });
         let Some(document) = self.core.documents.get_mut(route) else {
             return Err(reason);
         };
         if document.quarantine.is_some() {
             return Err("two sealed histories for one record".into());
         }
-        set(route, document, reason, history.into());
+        set(route, document, reason, history);
         Ok(())
     }
 
     /// Set the sealed history `route` holds aside for `reason`, unless it is set aside already.
     pub(super) fn set_aside(&mut self, route: &Route, reason: &str) {
+        let workspace = self.core.workspace.clone();
         let Some(document) = self.core.documents.get_mut(route) else {
             return;
         };
@@ -91,10 +96,13 @@ impl StatePeer {
         }
         let mut history = document.kept_beside();
         history.extend(document.sealed.iter().cloned());
+        let history = SealedLog::of(history, |op| {
+            route.sealed_before_reader_sets(&workspace, op)
+        });
         document.sealed = SealedLog::default();
         document.resealed = Arc::default();
         document.checkpoint_writes = Arc::default();
-        set(route, document, reason.into(), history.into());
+        set(route, document, reason.into(), history);
     }
 }
 

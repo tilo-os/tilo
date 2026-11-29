@@ -1044,6 +1044,14 @@ run = "cargo test --locked --profile fast -p tilo-workspace-service --features a
 timeout_secs = 1800
 heavy = true
 
+# What a member's sealed write costs the host, built optimised as a host runs it: the CPU a write
+# takes stays within a third more with 4,000 writes behind it than with 500. A debug build
+# measures the compiler's leftovers, not the host's, so the test is ignored in the suites.
+[[check]]
+name = "member-write-cost"
+run = "cargo test --locked --profile fast -p tilo-workspace-service --features device-keys,test-support --lib -- --ignored --exact --nocapture workspaces::tests::write_cost::a_member_write_costs_the_same_at_four_thousand_as_at_five_hundred\n"
+timeout_secs = 1800
+
 # Pictures of a window filling the room the shell's bar and dock leave, on the foot and up the
 # leading edge, in both themes: the captures of the session tests that hold the front window's
 # rect to the bar's band and the dock's resting band. They start the shell's own session, so the

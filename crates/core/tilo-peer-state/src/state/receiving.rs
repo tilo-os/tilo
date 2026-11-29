@@ -103,7 +103,12 @@ impl StatePeer {
         let (source, retained_replay) = Self::resolve_origin(origin, &message, now)?;
         let written = written_route(&message);
         let mut candidate = self.clone();
-        let received = candidate.receive_with_context(source, message, now, retained_replay, exact);
+        // A document frame this lookup already answered for is decided by the real admission
+        // once: the strict report would ask the exact index the same question again, after
+        // authorizing and verifying the write a second time.
+        let strict = exact && !document;
+        let received =
+            candidate.receive_with_context(source, message, now, retained_replay, strict);
         let mut report = received.inspect_err(|error| {
             // A device that could not decide the frame has not refused it:
             // what waited for the writer stays waiting for it.
@@ -197,11 +202,6 @@ impl StatePeer {
                 "transport author or document workspace mismatch",
             ));
         }
-        // A record whose stored history was set aside holds none of what its evidence names: what
-        // a device sends of it again is decided by the real admission, never taken as recorded.
-        if self.quarantined_route(app, document) {
-            return Ok(None);
-        }
         if matches!(
             self.authorize_document(&source, app, document, op, now, false)
                 .map_err(|refusal| match refusal {
@@ -226,6 +226,28 @@ impl StatePeer {
         collab_types::validate_whole_document_payload_route(app, workspace, document, op)
             .map_err(crate::AdmissionError::malformed)?;
         collab_types::verify_op(op).map_err(crate::AdmissionError::malformed)?;
+        self.recorded_write(app, workspace, document, op)
+    }
+
+    /// What this copy recorded of `op`, a sealed write of `record` of `app` in `workspace`: the
+    /// admission it took it in as, when it took it in exactly, or `None` for a write it holds no
+    /// evidence of (or one a compaction still has to fold). Answered from the exact admission
+    /// index, so it costs the record's history a logarithm, never a walk.
+    ///
+    /// # Errors
+    ///
+    /// [`AdmissionError::ConflictingSequence`] for other bytes at a number this copy took, which
+    /// the real admission refuses too.
+    fn recorded_write(
+        &self,
+        app: &str,
+        workspace: &str,
+        document: &str,
+        op: &SignedOp,
+    ) -> Result<Option<DocumentAdmission>, AdmissionError> {
+        if self.quarantined_route(app, document) {
+            return Ok(None);
+        }
         let admission = DocumentAdmission::from_op(workspace, app, document, op)?;
         let compaction = op.kind == collab_types::OpKind::Compaction;
         match self.core.exact_admissions.get(&admission.key) {
@@ -251,6 +273,20 @@ impl StatePeer {
             }
             None => Ok(None),
         }
+    }
+
+    /// Whether this copy recorded `op`, a sealed write of `record` of `app`, exactly: the write a
+    /// link admits before the workspace's copy follows it, so the follower's own decision would
+    /// be its duplicate. Answered from the exact admission index (a logarithm in the record's
+    /// history); `false` for anything this copy has no evidence of, which is then admitted in
+    /// full.
+    #[must_use]
+    pub fn holds_recorded_write(&self, app: &str, record: &str, op: &SignedOp) -> bool {
+        self.core.exact_selected
+            && op.encryption.is_some()
+            && self
+                .recorded_write(app, &self.core.workspace, record, op)
+                .is_ok_and(|recorded| recorded.is_some())
     }
 
     /// Whether `op` is a sealed write the checkpoint leading the record's history stands in for

@@ -102,8 +102,12 @@ impl<'peer> PeerPublication<'peer> {
         (author, seq): ([u8; 32], u64),
         now: SystemTime,
     ) -> Result<Vec<SignedOp>, String> {
+        let workspace = self.peer.core.workspace.clone();
+        let route = Route::of(app, document_id);
         let mut document = self.document((app, document_id))?.clone();
-        document.sealed = history.into();
+        document.sealed = super::backend::SealedLog::of(history, |op| {
+            route.sealed_before_reader_sets(&workspace, op)
+        });
         self.draft(
             ((app, document_id), readers),
             &document,
@@ -474,7 +478,7 @@ impl PeerPublicationMut<'_> {
             .documents
             .get_mut(&route)
             .ok_or("sealed compaction of a record this state does not hold")?;
-        let history: super::backend::SealedLog = std::iter::once(compaction.clone())
+        let history: Vec<collab_types::SignedOp> = std::iter::once(compaction.clone())
             .chain(segments)
             .chain(
                 document
@@ -485,8 +489,10 @@ impl PeerPublicationMut<'_> {
                     })
                     .cloned(),
             )
-            .collect::<Vec<_>>()
-            .into();
+            .collect::<Vec<_>>();
+        let history = super::backend::SealedLog::of(history, |op| {
+            route.sealed_before_reader_sets(&workspace, op)
+        });
         if !history.within_bounds() {
             return Err("the record's history exceeds its bound".into());
         }
@@ -2093,9 +2099,7 @@ impl PeerPublication<'_> {
             .peer
             .core
             .documents
-            .due(|route, document| {
-                document.sealed.due() || self.holds_sealed_before_reader_sets(route, document)
-            })
+            .due(|_, document| document.sealed.due() || document.sealed.holds_before_reader_sets())
             .iter()
             .map(Route::named)
             .collect();
@@ -2124,12 +2128,11 @@ impl PeerPublication<'_> {
     /// ([`Self::sealed_to_compact`]); one without them reads none of it until a key holder has.
     #[must_use]
     pub fn awaiting_reseal(self, app: &str, document: &str) -> bool {
-        let route = Route::of(app, document);
         self.peer
             .core
             .documents
-            .get(&route)
-            .is_some_and(|held| self.holds_sealed_before_reader_sets(&route, held))
+            .get(&Route::of(app, document))
+            .is_some_and(|held| held.sealed.holds_before_reader_sets())
     }
 
     /// The documents holding writes sealed before reader sets that no key holder has sealed
@@ -2140,7 +2143,7 @@ impl PeerPublication<'_> {
             .core
             .documents
             .iter()
-            .filter(|(route, held)| self.holds_sealed_before_reader_sets(route, held))
+            .filter(|(_, held)| held.sealed.holds_before_reader_sets())
             .map(|(route, _)| route.named())
             .collect()
     }
@@ -2156,12 +2159,6 @@ impl PeerPublication<'_> {
             .get(&Route::of(app, document))
             .map(|held| held.resealed.to_vec())
             .unwrap_or_default()
-    }
-
-    fn holds_sealed_before_reader_sets(self, route: &Route, held: &super::Document) -> bool {
-        held.sealed
-            .iter()
-            .any(|write| route.sealed_before_reader_sets(&self.peer.core.workspace, write))
     }
 }
 

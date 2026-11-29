@@ -1,5 +1,5 @@
 //! Stored-envelope validation for restore.
-use super::backend::PeerCore;
+use super::backend::{PeerCore, SealedLog};
 use super::{DocumentAdmission, err, sealed_compaction, sealed_within_bounds};
 
 /// A record's stored sealed history that its checks refuse, handed back whole with why: the
@@ -30,9 +30,12 @@ pub(super) fn restore(
     ops.truncate(originals);
     let mut seen = std::collections::HashSet::new();
     ops.retain(|op| seen.insert(op.signature.0));
+    let history = SealedLog::of(history, |op| {
+        route.sealed_before_reader_sets(&core.workspace, op)
+    });
     if let Some(document) = core.documents.get_mut(route) {
         document
-            .restore_sealed(history.into(), ops.into(), checkpoint_writes.into())
+            .restore_sealed(history, ops.into(), checkpoint_writes.into())
             .map_err(|reason| Refused {
                 reason,
                 history: Vec::new(),

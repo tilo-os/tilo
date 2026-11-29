@@ -39,6 +39,8 @@ mod replacing;
 mod sent_message;
 mod stopped_writer;
 mod unreadable_workspace;
+#[cfg(all(unix, feature = "test-support"))]
+mod write_cost;
 
 /// A part that has stopped refuses a join at once: the device entering reads that the keeping
 /// device is away, rather than waiting for an answer a part that ended can never give.

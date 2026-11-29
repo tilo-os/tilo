@@ -2,6 +2,7 @@
 
 use super::{
     AdmissionError, DocumentAdmission, MissingPrerequisite, Route, SignedOp, StatePeer, SystemTime,
+    backend,
 };
 
 /// Why this device's own write is absent from its document.
@@ -523,6 +524,7 @@ impl StatePeer {
             app: app.into(),
             record: record.into(),
         };
+        let workspace = self.core.workspace.clone();
         let Some(document) = self.core.documents.get_mut(&route) else {
             return;
         };
@@ -533,13 +535,14 @@ impl StatePeer {
         {
             return;
         }
-        document.sealed = document
+        let kept = document
             .sealed
             .iter()
             .filter(|held| held.signature != write.signature)
             .cloned()
-            .collect::<Vec<_>>()
-            .into();
+            .collect::<Vec<_>>();
+        document.sealed =
+            backend::SealedLog::of(kept, |op| route.sealed_before_reader_sets(&workspace, op));
     }
 
     /// Take `envelope`, this device's own write to `app`'s `record`, back out of the record:
@@ -597,6 +600,7 @@ impl StatePeer {
                 .map(|held| held.seq)
                 .chain(folded)
                 .max();
+            let workspace = self.core.workspace.clone();
             if let Some(document) = self.core.documents.get_mut(&route) {
                 let watermarks = &mut document.channel.last_seq_per_author;
                 if watermarks.get(&envelope.author) == Some(&envelope.seq) {
@@ -609,7 +613,9 @@ impl StatePeer {
                         }
                     }
                 }
-                document.sealed = kept.into();
+                document.sealed = backend::SealedLog::of(kept, |op| {
+                    route.sealed_before_reader_sets(&workspace, op)
+                });
             }
             return Ok(());
         }

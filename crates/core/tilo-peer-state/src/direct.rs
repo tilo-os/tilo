@@ -1327,6 +1327,15 @@ struct Admission {
     workspace: tilo_desktop_model::WorkspaceId,
 }
 
+/// What [`Inner::retire_asked`] remembers: the workspace's heads, and each unchecked
+/// checkpoint's app, record, author and number with the signature of the checkpoint leading its
+/// record.
+#[cfg(not(target_arch = "wasm32"))]
+type RetireAsked = Option<(
+    Option<Vec<automerge::ChangeHash>>,
+    Vec<(String, String, [u8; 32], u64, Option<[u8; 64]>)>,
+)>;
+
 struct Inner {
     replica: Replica,
     /// Where this device's engine owns the workspace: frames are admitted into
@@ -1388,6 +1397,11 @@ struct Inner {
     /// What hears a device's hello this build's peer protocol does not work with
     /// ([`DirectSync::announcing`]).
     versions: Option<Arc<Versions>>,
+    /// The workspace state [`DirectSync::retire_checked`] last asked its question of: the
+    /// workspace's heads and each checkpoint whose writes the store still keeps, with the
+    /// checkpoint leading its record. Nothing else decides whether those writes may go.
+    #[cfg(not(target_arch = "wasm32"))]
+    retire_asked: std::sync::Mutex<RetireAsked>,
     /// This device is the workspace's host on its links: what they bring in,
     /// it sends on to its other links, so a member's frame reaches every
     /// member through one path.
@@ -1522,6 +1536,8 @@ impl DirectSync {
             apps_told: Arc::default(),
             #[cfg(feature = "test-support")]
             lost_answers: Arc::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            retire_asked: std::sync::Mutex::new(None),
         }))
     }
 
@@ -1562,6 +1578,8 @@ impl DirectSync {
             apps_told: Arc::clone(&self.0.apps_told),
             #[cfg(feature = "test-support")]
             lost_answers: Arc::clone(&self.0.lost_answers),
+            #[cfg(not(target_arch = "wasm32"))]
+            retire_asked: std::sync::Mutex::new(self.0.retire_asked.lock_recover().clone()),
         }
     }
 
@@ -5318,9 +5336,45 @@ impl DirectSync {
     /// Let go of the writes of each sealed compaction every device with its record's keys has
     /// checked: the checks reach this device in the workspace's own document, any message later.
     #[cfg(not(target_arch = "wasm32"))]
+    /// Whether the question [`Self::retire_checked`] asks of `unchecked` was answered at this
+    /// workspace state already: a device's check of a checkpoint arrives as a workspace change,
+    /// and one checkpoint leading a record in another's place is a new lead, so nothing else
+    /// decides whether the writes a checkpoint stands for may go.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn retire_answered(&self, unchecked: &[crate::store::UncheckedCheckpoint]) -> bool {
+        let asked: RetireAsked = {
+            let replica = self.0.replica.lock();
+            let heads = replica.workspace_heads();
+            let led = unchecked
+                .iter()
+                .map(|checkpoint| {
+                    let leading = replica
+                        .publication()
+                        .leading_checkpoint((checkpoint.app.as_str(), checkpoint.record.as_str()))
+                        .map(|head| head.signature.0);
+                    (
+                        checkpoint.app.clone(),
+                        checkpoint.record.clone(),
+                        checkpoint.author,
+                        checkpoint.seq,
+                        leading,
+                    )
+                })
+                .collect();
+            drop(replica);
+            Some((heads, led))
+        };
+        let mut last = self.0.retire_asked.lock_recover();
+        if last.as_ref() == asked.as_ref() {
+            return true;
+        }
+        *last = asked;
+        false
+    }
+
     fn retire_checked(&self, store: &Store, workspace: WorkspaceId) {
         let unchecked = store.unchecked(workspace);
-        if !unchecked.is_empty() {
+        if !unchecked.is_empty() && !self.retire_answered(&unchecked) {
             let checked: Vec<_> = {
                 let replica = self.0.replica.lock();
                 unchecked

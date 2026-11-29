@@ -369,6 +369,13 @@ impl HostedWorkspace {
             if !(peer.holds_document(app_id, document_id) || envelope.is_whole_resource()) {
                 return Followed::default();
             }
+            // A member's write reaches this copy over the workspace's link first, which admits it
+            // into the same replica: deciding it again here is the duplicate of a decision just
+            // made, and the whole record's history is walked to find that out. Only a write this
+            // copy recorded is let go so; one it has no evidence of is admitted in full.
+            if peer.holds_recorded_write(app_id, document_id, envelope) {
+                return Followed::default();
+            }
             peer.receive_from(
                 tilo_peer_state::TransportOrigin::RetainedServerDelta(author),
                 message,

@@ -182,6 +182,10 @@ fn only_coverage_since(doc: &CachedDocument, named: &BTreeSet<[u8; 4]>) -> bool 
     })
 }
 
+#[cfg(test)]
+#[path = "written_under_tests.rs"]
+mod tests;
+
 /// How a write that names the governance heads `named` was written, as `doc` holds them, and
 /// the changes of `doc` the governance it was written under is the one at.
 fn written_at(

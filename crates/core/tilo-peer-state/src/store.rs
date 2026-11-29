@@ -1094,10 +1094,15 @@ impl Store {
                     .lineages
                     .get(&frame.lineage)
                     .map_or(&[][..], Vec::as_slice);
-                if stored.staged.contains_key(&key)
-                    || entries
-                        .iter()
-                        .any(|entry| entry.seq == frame.seq && entry.check == check)
+                // Entries are kept in sequence order (`add`), so the writes at one number are
+                // one contiguous run, wherever that number arrived in the history's replay:
+                // found by its place, never by a walk.
+                let at = entries.partition_point(|entry| entry.seq < frame.seq);
+                let same = entries.get(at..).unwrap_or_default();
+                let same = same
+                    .get(..same.partition_point(|entry| entry.seq == frame.seq))
+                    .unwrap_or_default();
+                if stored.staged.contains_key(&key) || same.iter().any(|entry| entry.check == check)
                 {
                     return Ok(Staging::Done(Retained::Duplicate));
                 }
@@ -1112,7 +1117,7 @@ impl Store {
                 {
                     return Ok(Staging::Done(Retained::Covered));
                 }
-                if entries.iter().any(|entry| entry.seq == frame.seq)
+                if !same.is_empty()
                     || stored
                         .staged
                         .keys()
@@ -4817,6 +4822,34 @@ mod tests {
         assert_eq!(served(&reopened), both, "a restart keeps both");
         assert_eq!(
             reopened.retain(workspace(), &one).unwrap(),
+            Retained::Duplicate
+        );
+    }
+
+    /// A lineage's writes are found by their number wherever that number arrived in the replay:
+    /// the same frame again is one frame, and other bytes at the number are kept beside it.
+    #[test]
+    fn a_number_is_found_wherever_its_write_arrived() {
+        let (_dir, store) = open();
+        let key = device(5);
+        let five = frame(&key, 5, ContentRetention::Delta);
+        let three = frame(&key, 3, ContentRetention::Delta);
+        let four = frame(&key, 4, ContentRetention::Delta);
+        // The history arrives in the order a replay of a store hands it over, not in its own.
+        for frame in [&five, &three, &four] {
+            assert_eq!(store.retain(workspace(), frame).unwrap(), Retained::New);
+        }
+        for frame in [&five, &three, &four] {
+            assert_eq!(
+                store.retain(workspace(), frame).unwrap(),
+                Retained::Duplicate,
+                "the frame is kept once"
+            );
+        }
+        let other = frame(&key, 4, ContentRetention::Delta);
+        assert_eq!(store.retain(workspace(), &other).unwrap(), Retained::Beside);
+        assert_eq!(
+            store.retain(workspace(), &other).unwrap(),
             Retained::Duplicate
         );
     }
