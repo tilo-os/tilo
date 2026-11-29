@@ -39,22 +39,51 @@
           "wait_for": "window"
         },
         {
+          "wait_for": "actions"
+        },
+        {
           "wait_for": "Appearance"
         },
         {
           "targets": true
         },
         {
-          "scroll": {
-            "dy": 700,
-            "at": "Appearance"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "network"
+            }
+          }
+        },
+        {
+          "wait_for": {
+            "shown": "Network"
+          }
+        },
+        {
+          "must": [
+            "Network"
+          ]
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "appearance"
+            }
+          }
+        },
+        {
+          "wait_for": {
+            "shown": "Appearance"
           }
         },
         {
           "must": [
             "Appearance",
-            "Accessibility",
-            "Network"
+            "Accessibility"
           ]
         }
       ],

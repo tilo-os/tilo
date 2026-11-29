@@ -23,7 +23,7 @@
         {
           "do_app": {
             "app": "so.tilo.settings",
-            "operation": "open-pane",
+            "operation": "open_pane",
             "args": {
               "page": "displays"
             }

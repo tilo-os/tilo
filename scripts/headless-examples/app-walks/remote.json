@@ -62,7 +62,7 @@
           {
             "click_any": [
               {
-                "prefix": "Home server"
+                "prefix": "Name"
               }
             ]
           },
@@ -75,7 +75,7 @@
           {
             "click_any": [
               {
-                "prefix": "Host name or IP address"
+                "prefix": "Host"
               }
             ]
           },
@@ -88,7 +88,7 @@
           {
             "click_any": [
               {
-                "prefix": "User name"
+                "prefix": "User"
               }
             ]
           },
@@ -187,13 +187,13 @@
           },
           {
             "wait_for": {
-              "shown": "Device endpoint id"
+              "shown": "Device"
             }
           },
           {
             "click_any": [
               {
-                "prefix": "Home server"
+                "prefix": "Name"
               }
             ]
           },
@@ -203,7 +203,7 @@
           {
             "click_any": [
               {
-                "prefix": "Device endpoint id"
+                "prefix": "Device"
               }
             ]
           },
