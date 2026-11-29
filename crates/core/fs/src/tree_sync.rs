@@ -75,10 +75,6 @@ const BATCH: Duration = Duration::from_millis(200);
 /// How often changes whose batch is due, but that wait for the workspace, are looked at again
 /// when nothing woke the task sooner.
 const WAITING_LOOK: Duration = Duration::from_millis(50);
-/// How long a state of the tree that says its changes went out waits to be read again, before it
-/// is taken for one written after the last change: longer than a pass that finds the batch not
-/// due yet.
-const SETTLED_AGAIN: Duration = Duration::from_millis(60);
 
 /// How many bytes of changes one write of a record carries at most: well under the most a
 /// document write may carry, so changes made while a record could not go out go out over
@@ -436,6 +432,10 @@ pub struct TreeSync {
     wake: Arc<tokio::sync::Notify>,
     /// How many passes the sync made, counted as each ends: what a read waits for a pass of.
     passes: Arc<std::sync::atomic::AtomicU64>,
+    /// How many passes the sync began, counted as each begins.
+    begun: Arc<std::sync::atomic::AtomicU64>,
+    /// Told as each pass ends, once [`Self::passes`] counts it.
+    pass_ended: Arc<tokio::sync::Notify>,
     /// Set by a read that needs the tree as the workspace has it now: the next pass reads every
     /// record again.
     refresh: Arc<AtomicBool>,
@@ -558,6 +558,8 @@ impl TreeSync {
         let stopping = Arc::new(AtomicBool::new(false));
         let wake = Arc::new(tokio::sync::Notify::new());
         let passes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let pass_ended = Arc::new(tokio::sync::Notify::new());
+        let begun = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let refresh = Arc::new(AtomicBool::new(false));
         let whole = Arc::new(AtomicBool::new(false));
         let sync = Sync {
@@ -571,6 +573,8 @@ impl TreeSync {
             stopping: Arc::clone(&stopping),
             wake: Arc::clone(&wake),
             passes: Arc::clone(&passes),
+            pass_ended: Arc::clone(&pass_ended),
+            begun: Arc::clone(&begun),
             refresh: Arc::clone(&refresh),
             whole: Arc::clone(&whole),
             namespace: Arc::clone(&namespace),
@@ -617,6 +621,8 @@ impl TreeSync {
             stopping,
             wake,
             passes,
+            pass_ended,
+            begun,
             refresh,
             whole,
             task: Some(task),
@@ -678,42 +684,42 @@ impl TreeSync {
     /// Wait until every change this tree holds was handed to the peer, at most `within`: what a
     /// put into the tree answers once the workspace's records carry it.
     ///
-    /// The state is read twice, a look apart, so a state written before the last change of this
-    /// namespace was read again: the sync's own pass has seen the change by then.
+    /// What a pass that began after the change says of it is what counts: one under way as the
+    /// change was made may have read the tree before it. The sync's task is woken for a pass
+    /// that begins now, and the state is read as each pass from that one on ends, until it says
+    /// the change went out.
     ///
     /// # Errors
     /// The changes did not all go out within `within`.
     pub async fn wait_sent(&self, within: Duration) -> Result<(), String> {
         let mut status = self.status_changes();
         let started = Instant::now();
-        let unsent = || {
-            format!(
-                "the workspace's tree has not taken the change within {}s",
-                within.as_secs()
-            )
-        };
-        let mut seen = 0_u8;
+        // Passes end in the order they begin: once this many ended, so did one that began after
+        // the change. Woken with a permit, the task begins it even when a pass is under way now.
+        let after = self.begun.load(Ordering::Relaxed).saturating_add(1);
+        self.wake.notify_one();
         loop {
-            if status.borrow_and_update().sent {
-                seen = seen.saturating_add(1);
-                if seen >= 2 {
-                    return Ok(());
+            let passed = self.pass_ended.notified();
+            tokio::pin!(passed);
+            passed.as_mut().enable();
+            if self.passes.load(Ordering::Acquire) >= after && status.borrow().sent {
+                return Ok(());
+            }
+            let left = within.saturating_sub(started.elapsed());
+            let ended = tokio::time::timeout(left, async {
+                tokio::select! {
+                    () = passed => false,
+                    // The sync ended before the change went out: no later pass comes.
+                    changed = status.changed() => changed.is_err(),
                 }
-                let left = within.saturating_sub(started.elapsed());
-                if tokio::time::timeout(left, tokio::time::sleep(SETTLED_AGAIN))
-                    .await
-                    .is_err()
-                {
-                    return Err(unsent());
-                }
-            } else {
-                seen = 0;
-                let left = within.saturating_sub(started.elapsed());
-                match tokio::time::timeout(left, status.changed()).await {
-                    Ok(Ok(())) => {}
-                    // The sync ended before the change went out: no later word comes.
-                    Ok(Err(_)) | Err(_) => return Err(unsent()),
-                }
+            })
+            .await
+            .unwrap_or(true);
+            if ended {
+                return Err(format!(
+                    "the workspace's tree has not taken the change within {}s",
+                    within.as_secs()
+                ));
             }
         }
     }
@@ -922,6 +928,8 @@ struct Sync {
     stopping: Arc<AtomicBool>,
     wake: Arc<tokio::sync::Notify>,
     passes: Arc<std::sync::atomic::AtomicU64>,
+    begun: Arc<std::sync::atomic::AtomicU64>,
+    pass_ended: Arc<tokio::sync::Notify>,
     refresh: Arc<AtomicBool>,
     whole: Arc<AtomicBool>,
     namespace: Arc<Mutex<Namespace>>,
@@ -982,6 +990,7 @@ impl Sync {
         // What the peer brought: on the first pass, and after it woke this task.
         let mut session_moved = true;
         loop {
+            self.begun.fetch_add(1, Ordering::Relaxed);
             while let Ok(wake) = self.wakes.try_recv() {
                 // The holders' word changes only what the folder says of itself.
                 session_moved |= !matches!(wake, Wake::Holders);
@@ -1022,7 +1031,8 @@ impl Sync {
             // now and then: every pass takes the namespace, which every request of the mount
             // waits for. Nothing here reads a record on a clock: a write that changed one wakes
             // this task with the record it changed.
-            self.passes.fetch_add(1, Ordering::Relaxed);
+            self.passes.fetch_add(1, Ordering::Release);
+            self.pass_ended.notify_waiters();
             let wait = self.dirty_since.map(|since| {
                 let held = self.held_until.map_or(Duration::ZERO, |until| {
                     until.saturating_duration_since(Instant::now())
