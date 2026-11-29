@@ -22,11 +22,12 @@
 # stopped checking. `quick` is the development loop's: Cargo's `wasm-dev`
 # profile (no debug information, light optimisation), whose much smaller module
 # wasm-bindgen gets through in half the time, no split and no wasm-opt.
-# `check` (a bundle built from source only) is `release` without its whole-program link
-# (Cargo's `wasm-split-check`, as `lounge-check` is to the native release): the
-# same opt-level, split and wasm-opt, so a change to one app compiles that app
-# and relinks rather than running fat LTO over every app in one codegen unit.
-# A check that reads the site's files builds it; what ships stays `release`.
+# `check` is `release` without its whole-program link (Cargo's
+# `wasm-split-check`, as `lounge-check` is to the native release): the same
+# opt-level, split and wasm-opt, so a change to one crate compiles that crate
+# and relinks rather than running fat LTO over the whole module in one codegen
+# unit. The development web entry image is built with it (t.toml's
+# web-entry-dev-wasm); a release's stays `release`.
 # `local` (a bundle built from source only) is the local tilo.sh stack's
 # (os/containers/tilo-sh/stack.sh): `check`'s code, compiled incrementally
 # (Cargo's `wasm-split-local`) in a build directory that stays, and not
@@ -147,7 +148,7 @@ esac
 # The runtime bundle is the web entry's: the pages the site serves, and the
 # module that gets a browser into a workspace. The apps' own code is not in
 # it — the page asks the server for them.
-[[ $profile != check && $profile != local ]] || { echo "--profile $profile is for a bundle built from source" >&2; exit 2; }
+[[ $profile != local ]] || { echo "--profile $profile is for a bundle built from source" >&2; exit 2; }
 # Cargo writes a profile's output under the profile's own name, but dev's
 # under `debug`.
 artifact=$cargo_profile
