@@ -242,8 +242,11 @@ fn a_tl_apps_file_choice_is_the_persons_question() {
     device.start();
     let workspace = tilo_test_env::wait_for("a workspace in front", || device.showing());
     device.open("so.tilo.mail");
-    press(&device, "Allow");
     device.wait_for_window("so.tilo.mail");
+    // The app's own consent, where this build asks it before the app's first window draws.
+    if named(&device, "Allow").iter().any(drawn) {
+        press(&device, "Allow");
+    }
     press(&device, "New message");
     press(&device, "Attach");
     let asked = tilo_test_env::wait_for("the person's file question", || {
