@@ -61,6 +61,9 @@ impl Driver {
     /// app-window frame, as the session draws the shell and the lock screen.
     pub fn set_root_role(&mut self, role: crate::accesskit::Role) {
         self.root_role = Some(role);
+        // The role is read by the tree a frame exports: ask the host for the frame that carries it,
+        // so a surface given its role after it stood brings it without waiting for another change.
+        self.surface.redraw.set(true);
     }
 
     /// The bar at rest hosts the app's parts as a shown bar does, and takes none of the window's
