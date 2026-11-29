@@ -1043,6 +1043,14 @@ impl Workspaces {
             return;
         };
         let asking = self.asking(workspace, asker);
+        // What a read ahead reads with, held by value: the shared threads read it.
+        let reader: ReadContent = {
+            let workspaces = self.downgrade();
+            let workspace = workspace.to_owned();
+            Arc::new(move |app_id: &str, hash: &str| {
+                workspaces.upgrade()?.read_kept(&workspace, app_id, hash)
+            })
+        };
         let mut ahead = ReadAhead::new(wants);
         let mut lacked = Vec::new();
         neighbour_wire::content::answer_each(
@@ -1067,9 +1075,7 @@ impl Workspaces {
                 ) {
                     return None;
                 }
-                let kept = ahead.read(app_id, hash, |app_id, hash| {
-                    self.read_kept(workspace, app_id, hash)
-                });
+                let kept = ahead.read(app_id, hash, &reader);
                 if kept.is_none() {
                     lacked.push(neighbour_wire::content::Wanted {
                         app_id: app_id.to_owned(),
@@ -1167,6 +1173,81 @@ impl Workspaces {
 /// first frame of an ask for many small files waiting on every read before it.
 const READS_AHEAD: usize = 16;
 
+/// What content is read with: its app and hash, answered by the bytes when this
+/// device keeps them. What one batch reads with goes to the threads that read
+/// it, so it is held by value rather than borrowed.
+pub(super) type ReadContent = Arc<dyn Fn(&str, &str) -> Option<Vec<u8>> + Send + Sync>;
+
+/// The threads reads ahead run on: one set for the process, made on first use
+/// and kept, since a read waits on a Files daemon and a thread for each read
+/// spawned twenty thousand of them for a tree's ten thousand files. As many as
+/// [`READS_AHEAD`]: a batch fills the frames it goes in, and the daemon's
+/// blocking pool, which fresh writes, hashing and every flush share, is left
+/// to them.
+static READ_THREADS: std::sync::OnceLock<ReadThreads> = std::sync::OnceLock::new();
+
+struct ReadThreads {
+    jobs: std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>,
+    made: usize,
+}
+
+/// The threads a read ahead runs on, made on first use. `None` when none could
+/// be made: every read is then done where it was asked for.
+fn read_threads() -> Option<&'static ReadThreads> {
+    let threads = READ_THREADS.get_or_init(|| {
+        let (jobs, work) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let work = Arc::new(Mutex::new(work));
+        let mut made = 0usize;
+        for at in 0..READS_AHEAD {
+            let work = Arc::clone(&work);
+            let spawned = std::thread::Builder::new()
+                .name(format!("content-read-ahead-{at}"))
+                .spawn(move || {
+                    loop {
+                        // Held only while waiting for one job: a worker that runs its read
+                        // lets the next take the one after it.
+                        let job = match work.lock() {
+                            Ok(work) => work.recv(),
+                            Err(_) => return,
+                        };
+                        let Ok(job) = job else {
+                            return;
+                        };
+                        // A read that panics must not take its thread, nor the batch that
+                        // waits on it, with it.
+                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                            tracing::warn!("a content read ahead ended early");
+                        }
+                    }
+                });
+            if spawned.is_err() {
+                break;
+            }
+            made = made.saturating_add(1);
+        }
+        ReadThreads { jobs, made }
+    });
+    (threads.made > 0).then_some(threads)
+}
+
+/// What one batch's reads count down as they end, so a read that panics still
+/// lets the batch go on.
+struct ReadEnded {
+    left: Arc<std::sync::atomic::AtomicUsize>,
+    ready: Arc<(Mutex<()>, std::sync::Condvar)>,
+}
+
+impl Drop for ReadEnded {
+    fn drop(&mut self) {
+        if self.left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            let (lock, ready) = &*self.ready;
+            if let Ok(_held) = lock.lock() {
+                ready.notify_all();
+            }
+        }
+    }
+}
+
 /// What an answer to an ask reads ahead of the frame it is filling: each
 /// content the answer comes to that it has not read yet is read with the
 /// [`READS_AHEAD`] after it, at once, in the order the ask names them.
@@ -1195,12 +1276,7 @@ impl ReadAhead {
     /// read by `read` (given an app and hash) with the contents named after
     /// it; read alone when the ask names it nowhere ahead, as a second naming
     /// of content taken already.
-    pub(super) fn read(
-        &mut self,
-        app_id: &str,
-        hash: &str,
-        read: impl Fn(&str, &str) -> Option<Vec<u8>> + Sync,
-    ) -> Option<Vec<u8>> {
+    pub(super) fn read(&mut self, app_id: &str, hash: &str, read: &ReadContent) -> Option<Vec<u8>> {
         if !self.read.contains_key(hash)
             && let Some(at) = self
                 .named
@@ -1210,31 +1286,72 @@ impl ReadAhead {
             let start = self.next.saturating_add(at);
             let end = start.saturating_add(READS_AHEAD).min(self.named.len());
             let batch = self.named.get(start..end).unwrap_or_default();
-            let read = &read;
-            let kept: Vec<(String, Option<Vec<u8>>)> = std::thread::scope(|scope| {
-                #[expect(
-                    clippy::needless_collect,
-                    reason = "every read starts before the first is joined; joining as they \
-                              start would read them one after another"
-                )]
-                let reading: Vec<_> = batch
-                    .iter()
-                    .map(|(app_id, hash)| scope.spawn(move || (hash.clone(), read(app_id, hash))))
-                    .collect();
-                reading
-                    .into_iter()
-                    .map(|reading| {
-                        reading
-                            .join()
-                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                    })
-                    .collect()
-            });
+            let kept = read_batch(batch, read);
             self.next = end;
             self.read.extend(kept);
         }
         self.read.remove(hash).unwrap_or_else(|| read(app_id, hash))
     }
+}
+
+/// Read `batch`, each by its app and hash, at once on the shared threads, and
+/// answer what each read as: the content kept nowhere here as `None`.
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "the lock is held while the reads end, so the last one signals it rather than \
+              racing the check"
+)]
+fn read_batch(batch: &[(String, String)], read: &ReadContent) -> Vec<(String, Option<Vec<u8>>)> {
+    let Some(threads) = read_threads() else {
+        return batch
+            .iter()
+            .map(|(app_id, hash)| (hash.clone(), read(app_id, hash)))
+            .collect();
+    };
+    let left = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ready = Arc::new((Mutex::new(()), std::sync::Condvar::new()));
+    let kept: Arc<Mutex<HashMap<String, Option<Vec<u8>>>>> = Arc::default();
+    for (app_id, hash) in batch {
+        let read = Arc::clone(read);
+        let (app_id, hash) = (app_id.clone(), hash.clone());
+        let kept = Arc::clone(&kept);
+        let ended = ReadEnded {
+            left: Arc::clone(&left),
+            ready: Arc::clone(&ready),
+        };
+        // Counted before the job can run, so a batch that is all done reads as
+        // none left however the jobs were scheduled.
+        left.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let job: Box<dyn FnOnce() + Send> = Box::new(move || {
+            let _ended = ended;
+            let bytes = read(&app_id, &hash);
+            if let Ok(mut kept) = kept.lock() {
+                kept.insert(hash, bytes);
+            }
+        });
+        // A job that could not go is dropped, counting its read as ended.
+        let _ = threads.jobs.send(job);
+    }
+    {
+        let (lock, ready) = &*ready;
+        let mut held = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while left.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+            held = ready
+                .wait(held)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+    // Every read has inserted what it found before its guard counted it ended, so the map is
+    // whole here however the threads that read it are scheduled: the jobs' own handles may
+    // still stand for a moment.
+    let kept = std::mem::take(
+        &mut *kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    kept.into_iter().collect()
 }
 
 /// Records of a workspace read whole ([`Workspaces::whole_documents`]), with
@@ -1779,14 +1896,18 @@ mod tests {
             })
             .collect();
         wanted.push(wanted[3].clone());
-        let reads = std::sync::atomic::AtomicUsize::new(0);
-        let read = |_: &str, hash: &str| {
-            reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            (hash != names[7]).then(|| hash.as_bytes().to_vec())
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let read: ReadContent = {
+            let reads = std::sync::Arc::clone(&reads);
+            let names = names.clone();
+            std::sync::Arc::new(move |_: &str, hash: &str| {
+                reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                (hash != names[7]).then(|| hash.as_bytes().to_vec())
+            })
         };
         let mut ahead = ReadAhead::new(&wanted);
         for (at, hash) in names.iter().enumerate() {
-            let kept = ahead.read("so.tilo.files", hash, read);
+            let kept = ahead.read("so.tilo.files", hash, &read);
             if at == 7 {
                 assert_eq!(kept, None, "content kept nowhere reads as none");
             } else {
@@ -1794,7 +1915,7 @@ mod tests {
             }
         }
         assert_eq!(
-            ahead.read("so.tilo.files", &names[3], read),
+            ahead.read("so.tilo.files", &names[3], &read),
             Some(names[3].as_bytes().to_vec()),
             "its second naming was read ahead with the last batch"
         );
@@ -1805,7 +1926,7 @@ mod tests {
         );
         let unnamed = format!("{:064x}", 99);
         assert_eq!(
-            ahead.read("so.tilo.files", &unnamed, read),
+            ahead.read("so.tilo.files", &unnamed, &read),
             Some(unnamed.as_bytes().to_vec()),
             "content the ask never named is read alone"
         );

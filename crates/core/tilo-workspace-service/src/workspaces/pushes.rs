@@ -175,6 +175,14 @@ impl Workspaces {
                     })
                     .collect();
                 let mut ahead = super::content::ReadAhead::new(&wanted);
+                // What the reads ahead read with, held by value: the shared threads read it.
+                let reader: super::content::ReadContent = {
+                    let reading = reading.clone();
+                    let read_cluster = read_cluster.clone();
+                    std::sync::Arc::new(move |app: &str, hash: &str| {
+                        reading.read_kept(&read_cluster, app, hash)
+                    })
+                };
                 let gone = std::cell::Cell::new(false);
                 let mut packer = Packer::new(
                     peer_handle(&device),
@@ -191,9 +199,7 @@ impl Workspaces {
                     if gone.get() {
                         break;
                     }
-                    let Some(bytes) = ahead.read(app, hash, |app, hash| {
-                        reading.read_kept(&read_cluster, app, hash)
-                    }) else {
+                    let Some(bytes) = ahead.read(app, hash, &reader) else {
                         tracing::debug!(cluster = %read_cluster, %hash, "content to push is no longer kept here");
                         continue;
                     };
