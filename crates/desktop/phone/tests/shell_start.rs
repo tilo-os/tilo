@@ -97,9 +97,37 @@ fn the_phone_shows_its_installed_shell_without_compiling_it() {
         std::thread::park_timeout(Duration::from_millis(10));
     }
     let first_frame = launched.elapsed();
+    // The frame drawn, which is what says the launch's steps: the shell's first draw marks it
+    // ([`tilo_phone::launch`]), and the line below is the one a device's log keeps.
+    window
+        .relayout_at((412, 915))
+        .expect("a frame draws the shell's view");
+    let summary = tilo_startup_metrics::summary_line("so.tilo.phone")
+        .expect("the launch's steps are kept in this process");
     eprintln!(
-        "the window was built in {built:?}; the shell's first frame came {first_frame:?} after the launch"
+        "the window was built in {built:?}; the shell's first frame came {first_frame:?} after the \
+         launch; the process was {:?} old when the launch began; {summary}",
+        tilo_phone::launch::age_at_start_ms().map(Duration::from_millis)
     );
+    // Every step of the start is on the timeline, whichever of them took under the millisecond
+    // the line leaves out.
+    let marks: Vec<String> = tilo_startup_metrics::events()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    for step in [
+        "start",
+        "device-start",
+        "shell-read",
+        "view-built",
+        "first-layout",
+        "first-frame",
+    ] {
+        assert!(
+            marks.iter().any(|mark| mark == step),
+            "the launch's timeline names the step {step}: {marks:?}"
+        );
+    }
 
     // What it runs is the installed package, as its bundle holds it compiled.
     let packages = tilo_phone::view::shell_packages().expect("the shell reads");

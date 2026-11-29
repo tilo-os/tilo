@@ -147,6 +147,7 @@ impl Device {
     /// The daemon did not start, or no runtime for its API calls could be made.
     pub fn start(profile: &Path) -> Result<Self> {
         let running = Running::start(profile).context("the device daemon did not start")?;
+        tilo_startup_metrics::startup_mark("device-start");
         Self::hold_person();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -154,6 +155,7 @@ impl Device {
             .enable_all()
             .build()
             .context("the device's API runtime")?;
+        tilo_startup_metrics::startup_mark("api-runtime");
         Ok(Self {
             running: Some(running),
             profile: profile.to_owned(),

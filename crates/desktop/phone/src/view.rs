@@ -54,6 +54,10 @@ pub struct PhoneView {
     rejoining: bool,
     /// The window's place as what the device wakes.
     _woken: crate::WindowWake,
+    /// Whether the shell's view has been laid out and drawn its first frame: each is said once,
+    /// as a step of the launch ([`crate::launch`]).
+    laid_out: bool,
+    drew: bool,
 }
 
 impl PhoneView {
@@ -119,8 +123,11 @@ impl PhoneView {
             joined: ui::process::environment().identity.workspace_id.clone(),
             rejoining: false,
             _woken: woken,
+            laid_out: false,
+            drew: false,
         };
         view.exchange();
+        tilo_startup_metrics::mark("view-built");
         Ok(view)
     }
 
@@ -247,6 +254,10 @@ impl ui::widget::Decorator for PhoneView {
     }
 
     fn update(&mut self, state: &AppModel, path: &ModelPath) -> bool {
+        if !self.laid_out {
+            self.laid_out = true;
+            tilo_startup_metrics::mark("first-layout");
+        }
         self.instance.sync();
         let exchanged = self.exchange();
         // A tap on one of the phone's notifications opens what the thing it is about is in.
@@ -282,6 +293,11 @@ impl ui::widget::Decorator for PhoneView {
     }
 
     fn draw(&mut self, ctx: &mut ui::DrawCtx<'_>) {
+        if !self.drew {
+            self.drew = true;
+            tilo_startup_metrics::mark("first-frame");
+            crate::launch::shell_drew_first_frame();
+        }
         let (scene, transform, text, theme, env) = ctx.parts();
         self.inner_mut()
             .draw_child(scene, transform, text, theme, &env);
@@ -342,6 +358,7 @@ pub fn read_shell() {
                     Err("reading the shell stopped on an internal failure".to_owned())
                 });
                 let _ = SHELL.set(read.map(Arc::new));
+                tilo_startup_metrics::mark("shell-read");
                 let waiting = std::mem::take(
                     &mut *WAITING
                         .lock()

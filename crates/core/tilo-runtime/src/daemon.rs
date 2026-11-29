@@ -425,6 +425,9 @@ struct Starting {
 impl Person {
     /// `services` run from now on, or (`None`) no longer.
     fn set(&self, services: Option<&Arc<Daemon>>) {
+        if services.is_some() {
+            tilo_startup_metrics::startup_mark("part-start");
+        }
         // Published services answer everything the starting part did: what a view reads is
         // theirs from here on, its list of the person's workspaces among it.
         *self.starting.lock_recover() = std::sync::Weak::new();
@@ -439,6 +442,7 @@ impl Person {
     /// the person's shells, their search, the accounts — has yet to run. What a device reads of
     /// its own copies does not wait for that part to finish starting.
     fn starting(&self, services: &Arc<Daemon>) {
+        tilo_startup_metrics::startup_mark("store-open");
         *self.starting.lock_recover() = Arc::downgrade(services);
         self.started.notify_all();
     }
@@ -538,6 +542,7 @@ impl Running {
         // this computer's device key says no other way of itself.
         let profile_lock = crate::profile::lock(profile)?;
         let device = crate::device::unclaimed::ThisDevice::lock(profile.to_path_buf())?;
+        tilo_startup_metrics::startup_mark("device-profile");
         // A deployment may hand this daemon its owner's root instead of a ticket: the root is kept
         // here as on any of its person's own devices, which certifies this device's key and makes
         // this computer one its person's services start as, founding the workspaces it keeps. It

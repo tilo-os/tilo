@@ -16,6 +16,7 @@
 )]
 
 pub mod bundles;
+pub mod launch;
 // The receiver's call into Rust is Android's; it is compiled on the host too by the unit
 // tests, which type-check it without a device.
 /// What the person was told, as the phone's notifications show it.
@@ -122,6 +123,8 @@ impl Drop for WindowWake {
 /// The daemon did not start: what the window shows in its place.
 pub fn start() -> Result<(), String> {
     static HANDED: OnceLock<()> = OnceLock::new();
+    // The launch's own timeline begins here, its first line: the shell's first frame says it.
+    launch::began();
     // The shell is read beside the device's start, so the window rarely waits for it.
     view::read_shell();
     let worker = worker()?;
@@ -362,7 +365,7 @@ fn notifier() -> std::sync::Arc<dyn tilo_process_services::notify::Notifier> {
 }
 
 /// The phone app's package id, as the platform knows it.
-const TILO_PHONE: &str = "so.tilo.phone";
+pub(crate) const TILO_PHONE: &str = "so.tilo.phone";
 
 /// Why no app can run on this phone, in the words the Apps page shows, each with the package.
 fn runs_apps() -> Result<(), String> {
