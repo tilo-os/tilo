@@ -774,6 +774,10 @@ pub async fn make_agent(device: &Device, workspace: &str, name: &str, id: &str) 
 /// through the workspace's own install, as a person's install hands one over, so what the
 /// workspace runs has its file and the root of its record before the instance starts. `None`
 /// starts an app the workspace already runs.
+#[expect(
+    clippy::result_large_err,
+    reason = "a test reads the refusal's words in its message"
+)]
 pub async fn start_app(
     device: &Device,
     workspace: &str,
@@ -796,22 +800,32 @@ pub async fn start_app(
         };
         tilo_runtime::device::install_package(&package, &mut ask)
             .unwrap_or_else(|error| panic!("the workspace installs {app}: {error}"));
-        let running = apps(device, id, workspace).await;
+        let listed = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            apps(device, id, workspace),
+        );
+        let running = listed
+            .await
+            .unwrap_or_else(|_| panic!("the workspace's app list reads within a minute"));
         assert!(
             running.iter().any(|listed| listed == app),
             "the workspace runs {app}, whose instance it starts: {running:?}"
         );
     }
-    ask(
+    let provider = tilo_actions::remote::workspace_provider(workspace);
+    let resource = format!("{APPLICATION_RESOURCE_PREFIX}{app}");
+    let started = ask(
         device,
         id,
-        &tilo_actions::remote::workspace_provider(workspace),
-        &format!("{APPLICATION_RESOURCE_PREFIX}{app}"),
+        &provider,
+        &resource,
         APPLICATION_START_ACTION,
         Value::Null,
-    )
-    .await
-    .unwrap_or_else(|error| panic!("the workspace's host starts {app}: {error:?}"));
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(120), started)
+        .await
+        .unwrap_or_else(|_| panic!("the workspace's host starts {app} within two minutes"))
+        .unwrap_or_else(|error| panic!("the workspace's host starts {app}: {error:?}"));
 }
 
 /// Write `body` to `person`'s agent `agent` in `workspace` as `device`, through Chat's
