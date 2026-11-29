@@ -34,11 +34,12 @@
     },
     {
       "id": "provider",
-      "said": "A provider with its key and model is kept in Settings' store: the assistant is made with nothing to press",
+      "said": "The person keeps a provider with its key and model in Settings' store, as Settings does: the assistant is made with nothing to press",
       "ops": [
         {
-          "act": {
+          "do": {
             "do": [
+              "tilo.models",
               "models",
               "add-provider",
               {
@@ -50,9 +51,9 @@
             "as": "provider"
           }
         },
-        {"act": ["models", "set-key", {"provider": {"served": "provider.id"}, "key": "sk-fake"}]},
-        {"act": ["models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
-        {"act": ["models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
+        {"do": ["tilo.models", "models", "set-key", {"provider": {"served": "provider.id"}, "key": "sk-fake"}]},
+        {"do": ["tilo.models", "models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
+        {"do": ["tilo.models", "models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
         {
           "must": {
             "see": ["What can I do for you?", "Ask your assistant"],

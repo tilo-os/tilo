@@ -1572,6 +1572,32 @@ class HoldingAReadToWhatWasChosen(unittest.TestCase):
                                    "contains": "Walks walk"})
 
 
+class KeepingWhatAnExactCallMade(unittest.TestCase):
+    """A provider the person adds at an exact address is named by the id the
+    run gave it, and a later call names it by that."""
+
+    class Session:
+        def __init__(self):
+            self.calls = []
+
+        def invoke(self, provider, resource, action, args=None):
+            self.calls.append((provider, resource, action, args))
+            return {"Completed": {"output": {"value": {"id": "provider-7"}}}}
+
+    def test_a_later_call_names_what_an_earlier_one_made(self):
+        session = self.Session()
+        walker = walk.Walk({"rust": {"id": "so.tilo.settings"}}, "rust",
+                           Path("/nonexistent-out"), Path("/nonexistent-state"),
+                           session=session)
+        walker.op_do({"do": ["tilo.models", "models", "add-provider", {"name": "Fake"}],
+                      "as": "provider"})
+        walker.op_do(["tilo.models", "models", "set-key",
+                      {"provider": {"served": "provider.id"}, "key": "sk"}])
+        self.assertEqual(session.calls[1],
+                         ("tilo.models", "models", "set-key",
+                          {"provider": "provider-7", "key": "sk"}))
+
+
 class CountingAnOpenWindowsFrames(unittest.TestCase):
     """A choice reaches an app that is already open on its next frame; a window
     that keeps its old frame is a person looking at what did not change."""

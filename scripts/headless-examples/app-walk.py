@@ -3184,12 +3184,20 @@ class Walk:
     def op_do(self, value) -> dict:
         """Run an action by its address and fail the step when it is refused:
         `[provider, resource, action, args?]`. For what the person does through
-        the shell's own verbs, which every version of the shell publishes."""
-        provider, resource, action = (pick(item, self.variant) for item in value[:3])
-        args = pick(value[3], self.variant) if len(value) > 3 else None
+        the shell's own verbs, which every version of the shell publishes.
+
+        `{"do": [...], "as": "provider"}` keeps what it answered under that name,
+        as `act` does: a provider the person adds is named by the id the run
+        gave it."""
+        named = isinstance(value, dict)
+        parts = value["do"] if named else value
+        provider, resource, action = (pick(item, self.variant) for item in parts[:3])
+        args = self.resolve(pick(parts[3], self.variant) if len(parts) > 3 else None)
         answer = self.session.invoke(provider, resource, action, args)
         if isinstance(answer, dict) and ("Failed" in answer or "Refused" in answer):
             raise Failed(f"{resource}#{action} answered {json.dumps(answer)[:500]}")
+        if named and value.get("as"):
+            self.served[value["as"]] = value_of(answer)
         return {"did": f"{resource}#{action}"}
 
     def op_act(self, value) -> dict:
