@@ -23,10 +23,12 @@ use tilo_actions::remote::{
 use tilo_fs::content::{
     MANIFEST_PREFIX_LEN, Manifest, SealedChunks, begins_manifest, is_manifest, whole_with,
 };
+use tilo_fs::hydration::ContentSource as _;
 use tilo_fs::namespace::{MOST_LISTED, Namespace};
 use tilo_server_protocol::WorkspaceId;
 
 use super::{OpenedFiles, files_scope};
+use crate::files::WorkspaceSource;
 
 /// The most of one file a text read takes, as a search of the files reads one for its words.
 const MOST_TEXT_BYTES: u64 = 1024 * 1024;
@@ -305,9 +307,28 @@ impl OpenedFiles {
         }))
     }
 
+    /// Asks the workspace, through its record content, for `hash` this device lacks, the way a
+    /// device of the workspace hands any content over: `true` once it is kept here. A reader
+    /// with no content route, or an address that names none, asks nothing.
+    fn fetch(&self, workspace: WorkspaceId, hash: &str) -> bool {
+        let Some(content) = self.content.clone() else {
+            return false;
+        };
+        let Ok(address) = hash.parse::<iroh_blobs::Hash>() else {
+            return false;
+        };
+        let source = WorkspaceSource::new(content, &workspace.to_string(), self.wait);
+        tilo_rt::app()
+            .block_on(source.fetch(address))
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     /// The bytes of the content `hash` of `workspace`, which people know as `named`: content put
     /// into the workspace as it was given, or a file of its tree put together from the chunks
-    /// its manifest lists, each opened with the workspace's Files keys where they seal it.
+    /// its manifest lists, each opened with the workspace's Files keys where they seal it. What
+    /// this device lacks is asked of the workspace.
     fn text_bytes(
         &self,
         workspace: WorkspaceId,
@@ -315,7 +336,14 @@ impl OpenedFiles {
         named: &str,
     ) -> Result<Vec<u8>, String> {
         let missing = || format!("the content of {named:?} has not arrived on this device");
-        let stored = self.read(workspace, hash).ok_or_else(missing)?;
+        let stored = if let Some(stored) = self.read(workspace, hash) {
+            stored
+        } else {
+            if !self.fetch(workspace, hash) {
+                return Err(missing());
+            }
+            self.read(workspace, hash).ok_or_else(missing)?
+        };
         let manifest = if is_manifest(&stored) {
             Some(
                 Manifest::decode(&stored)
@@ -344,7 +372,14 @@ impl OpenedFiles {
         whole_with(
             stored,
             MOST_TEXT_BYTES,
-            |chunk| self.shelf.read(&files, &hex::encode(chunk)),
+            |chunk| {
+                let named = hex::encode(chunk);
+                self.shelf.read(&files, &named).or_else(|| {
+                    self.fetch(workspace, &named)
+                        .then(|| self.shelf.read(&files, &named))
+                        .flatten()
+                })
+            },
             |sealed, bytes| opened_chunk(workspace, keys.as_ref(), sealed, bytes),
         )
         .ok_or_else(missing)
@@ -370,10 +405,15 @@ impl OpenedFiles {
         let mut bytes =
             Vec::with_capacity(usize::try_from(range.end.saturating_sub(range.start)).unwrap_or(0));
         for (_, start, part) in manifest.overlapping(range.clone()) {
-            let stored = self
-                .shelf
-                .read(&files, &hex::encode(part.hash))
-                .ok_or_else(missing)?;
+            let named = hex::encode(part.hash);
+            let stored = if let Some(stored) = self.shelf.read(&files, &named) {
+                stored
+            } else {
+                if !self.fetch(workspace, &named) {
+                    return Err(missing());
+                }
+                self.shelf.read(&files, &named).ok_or_else(missing)?
+            };
             if u64::try_from(stored.len()).unwrap_or(u64::MAX) != manifest.stored_len(part) {
                 return Err(format!(
                     "a piece of {named} is not the length its manifest says"
@@ -500,7 +540,15 @@ impl ContentGets for OpenedFiles {
             length => length.min(most),
         };
         let missing = || invalid(format!("this workspace has no {content}"));
-        let (scope, kept) = self.source(workspace, hash).ok_or_else(missing)?;
+        // What this device does not keep is asked of the workspace, the one content route every
+        // device of it serves: a member's device reads the file its host put as the host does.
+        let (scope, kept) = match self.source(workspace, hash) {
+            Some(found) => found,
+            None if self.fetch(workspace, hash) => {
+                self.source(workspace, hash).ok_or_else(missing)?
+            }
+            None => return Err(missing()),
+        };
         // A file of the tree is named by a manifest, which its first bytes tell from content
         // kept whole; a piece of that content reads its range from the store, never the whole.
         let begins = self

@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fs_protocol::tree::{self, FILES_APP};
 use serde_json::{Map, Value, json};
@@ -24,7 +25,7 @@ use tilo_fs::namespace::FileToPut;
 use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_protocol::WorkspaceId;
 
-use crate::content::{ContentScope, ContentShelf};
+use crate::content::{ContentScope, ContentShelf, RouteContent};
 use crate::workspaces::Workspaces;
 use tilo_broker_core::services::{FilesEntry, FilesPutCall};
 
@@ -192,13 +193,41 @@ pub(super) fn tree_route(workspace: WorkspaceId) -> DocumentRoute {
 pub struct OpenedFiles {
     workspaces: Workspaces,
     shelf: Arc<dyn ContentShelf>,
+    /// The workspace's record content, which a read asks for content this device lacks; `None`
+    /// reads this device's store alone.
+    content: Option<Arc<RouteContent>>,
+    /// How long a read waits for content the workspace is asked for.
+    wait: Duration,
 }
 
 impl OpenedFiles {
     /// Puts into the trees `workspaces` holds, their files' bytes read and kept on `shelf`.
     #[must_use]
     pub fn new(workspaces: Workspaces, shelf: Arc<dyn ContentShelf>) -> Self {
-        Self { workspaces, shelf }
+        Self {
+            workspaces,
+            shelf,
+            content: None,
+            wait: super::CONTENT_WAIT,
+        }
+    }
+
+    /// Ask `content`, the workspace's record content, for what this device lacks: a read
+    /// fetches it through the one content route every device of the workspace serves and keeps
+    /// it here, rather than answering that the workspace holds none of it. `None` leaves the
+    /// reads to this device's store alone.
+    #[must_use]
+    pub fn asking(mut self, content: Option<Arc<RouteContent>>) -> Self {
+        self.content = content;
+        self
+    }
+
+    /// Wait `wait` for content this device asks the workspace for, rather than the workspace
+    /// read's patience. A test of a refused read takes a wait short enough to end at once.
+    #[must_use]
+    pub const fn within(mut self, wait: Duration) -> Self {
+        self.wait = wait;
+        self
     }
 
     /// Put what `arguments` name into `workspace`'s tree, as one change of it, answered with

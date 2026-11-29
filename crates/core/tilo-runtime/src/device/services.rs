@@ -8662,6 +8662,9 @@ impl ActionProvider for RuntimeActionProvider {
                 self.workspaces.copies().clone(),
                 self.workspaces.content_shelf()?,
             )
+            // What this device does not keep is asked of the workspace's other devices, through
+            // the one content route: a member's device reads the file its host put.
+            .asking(self.workspaces.record_content_service())
             .into_gets(),
         }))
     }

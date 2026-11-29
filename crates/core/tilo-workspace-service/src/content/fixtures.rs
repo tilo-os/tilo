@@ -167,13 +167,29 @@ impl Pair {
 /// Two hosts on one route, `connected` or not; `b_may_read` says whether A
 /// serves B.
 pub fn hosts(connected: bool, b_may_read: bool) -> Pair {
+    hosts_on(
+        Arc::new(Shelf::default()),
+        Arc::new(Shelf::default()),
+        connected,
+        b_may_read,
+    )
+}
+
+/// [`hosts`] keeping their content on `a`'s and `b`'s stores: a test that reads
+/// through a device's own reader gives it the store its route keeps in.
+pub fn hosts_on(
+    a: Arc<dyn ContentShelf>,
+    b: Arc<dyn ContentShelf>,
+    connected: bool,
+    b_may_read: bool,
+) -> Pair {
     let up = Arc::new(AtomicBool::new(connected));
     // Which of the two lets the other read its content.
     let a_serves_b = Arc::new(AtomicBool::new(b_may_read));
     let b_serves_a = Arc::new(AtomicBool::new(true));
     let (wire_a, wire_b) = (Wire::new(1), Wire::new(2));
-    let a = RouteContent::new(Arc::new(Shelf::default()), wire_a.clone());
-    let b = RouteContent::new(Arc::new(Shelf::default()), wire_b.clone());
+    let a = RouteContent::new(a, wire_a.clone());
+    let b = RouteContent::new(b, wire_b.clone());
     wire_a.link(
         Arc::clone(&b),
         2,
@@ -257,5 +273,16 @@ pub fn fan() -> Fan {
 /// Two connected hosts on one route; `b_may_read` says whether A serves B.
 pub fn pair(b_may_read: bool) -> (Arc<RouteContent>, Arc<RouteContent>, Arc<Wire>) {
     let pair = hosts(true, b_may_read);
+    (pair.a, pair.b, pair.wire_b)
+}
+
+/// [`pair`] over `a`'s and `b`'s content stores: the two devices keep what
+/// their routes hand them where the test's own readers read it.
+pub fn pair_on(
+    a: Arc<dyn ContentShelf>,
+    b: Arc<dyn ContentShelf>,
+    b_may_read: bool,
+) -> (Arc<RouteContent>, Arc<RouteContent>, Arc<Wire>) {
+    let pair = hosts_on(a, b, true, b_may_read);
     (pair.a, pair.b, pair.wire_b)
 }

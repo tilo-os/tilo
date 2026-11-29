@@ -14,9 +14,10 @@ use std::sync::{Arc, Mutex};
 use fs_protocol::files::FileNodeKind;
 use fs_protocol::tree::{self, FILES_APP, ROOT_ID, Tree, TreeChunks};
 use serde_json::json;
+use tilo_actions::remote::ContentGets as _;
 
 use crate::content::CrdtRoute;
-use crate::content::fixtures::{fan, pair};
+use crate::content::fixtures::{fan, pair, pair_on};
 use crate::files::{ContentRead, Paths, ReadError};
 use crate::workspaces::fixtures::{hosting_device, test_host};
 
@@ -60,6 +61,29 @@ impl ContentShelf for Shelf {
     fn size(&self, scope: &ContentScope, hash: &str) -> Option<u64> {
         self.read(scope, hash)
             .map(|bytes| u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+    }
+}
+
+/// A device's store as its workspace's content route reaches it: content the workspace keeps is
+/// served under its files route whatever scope it was put under, as a device's content store
+/// records reachability by workspace rather than by app.
+struct Reachable(Arc<Shelf>);
+
+impl ContentShelf for Reachable {
+    fn read(&self, scope: &ContentScope, hash: &str) -> Option<Vec<u8>> {
+        let put = ContentScope {
+            workspace: scope.workspace.clone(),
+            app: CONTENT_PUT_SCOPE.to_owned(),
+        };
+        self.0.read(scope, hash).or_else(|| {
+            (scope.app == FILES_APP)
+                .then(|| self.0.read(&put, hash))
+                .flatten()
+        })
+    }
+
+    fn keep(&self, scope: &ContentScope, hash: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0.keep(scope, hash, bytes)
     }
 }
 
@@ -493,6 +517,72 @@ async fn a_file_put_is_a_node_naming_content_the_workspace_keeps() {
         .filter(|(_, node)| node.name.as_bytes() == b"visa.pdf")
         .count();
     assert_eq!(roots, 1, "the file is not kept beside itself");
+}
+
+/// A member's device reads, through the same content get `tilo files get` calls, the file its
+/// host put: the read asks the workspace's one content route for the bytes it lacks and keeps
+/// them here. A device the workspace does not serve reads none of it.
+#[tokio::test]
+async fn a_members_device_reads_the_file_its_host_put() {
+    let host = fixture().await;
+    let host_store = Arc::new(Reachable(Arc::clone(&host.shelf)));
+    let member_shelf = Arc::new(Shelf::default());
+    let (_, member_route, _) = pair_on(
+        host_store.clone() as Arc<dyn ContentShelf>,
+        Arc::clone(&member_shelf) as Arc<dyn ContentShelf>,
+        true,
+    );
+    let words = b"# Spring\n\nThe avocet lands at nine on the twenty-first.\n";
+    let content = put_content(&host.shelf, host.workspace, words);
+    let answer = host
+        .put(&json!({"content": content, "name": "spring-plan.md"}))
+        .unwrap();
+    assert_eq!(answer["path"], "spring-plan.md", "{answer}");
+    let reference = answer["content"].as_str().unwrap();
+    let hash = tilo_actions::content_hash(reference).unwrap();
+    let files = files_scope(host.workspace);
+    let reader =
+        tilo_actions::remote::Caller::authenticated([1; 32], [2; 32]).in_workspace(&host.name);
+
+    // The member starts with none of the file's bytes, and the read asks for them.
+    let member = OpenedFiles::new(
+        host.workspaces.clone(),
+        Arc::clone(&member_shelf) as Arc<dyn ContentShelf>,
+    )
+    .asking(Some(member_route));
+    assert_eq!(member_shelf.read(&files, hash), None);
+    let gets: &dyn tilo_actions::remote::ContentGets = &member;
+    let whole = gets.get(&reader, reference, 0, 0).unwrap();
+    assert_eq!(whole.size, words.len() as u64);
+    assert_eq!(whole.bytes, words.as_slice());
+    assert_eq!(
+        member_shelf.read(&files, hash).as_deref(),
+        Some(words.as_slice()),
+        "the member keeps what the workspace handed it"
+    );
+    // A piece of the same file reads at its offset, from what is kept here now.
+    let piece = gets.get(&reader, reference, 4, 7).unwrap();
+    assert_eq!((piece.offset, piece.size), (4, words.len() as u64));
+    assert_eq!(piece.bytes, &words[4..11]);
+
+    // A device the workspace does not serve is refused, and keeps nothing.
+    let stranger_shelf = Arc::new(Shelf::default());
+    let (_, stranger_route, _) = pair_on(
+        host_store as Arc<dyn ContentShelf>,
+        Arc::clone(&stranger_shelf) as Arc<dyn ContentShelf>,
+        false,
+    );
+    let stranger = OpenedFiles::new(
+        host.workspaces,
+        Arc::clone(&stranger_shelf) as Arc<dyn ContentShelf>,
+    )
+    .asking(Some(stranger_route))
+    .within(std::time::Duration::from_millis(200));
+    assert!(
+        stranger.get(&reader, reference, 0, 0).is_err(),
+        "a device outside the workspace reads none of the file"
+    );
+    assert_eq!(stranger_shelf.read(&files, hash), None);
 }
 
 /// The tree's change of a put keeps the request it was made for, and the workspace takes it in:

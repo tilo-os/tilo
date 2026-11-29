@@ -61,6 +61,9 @@ pub use puts::{FilesWatch, Puts};
 /// as nothing) rather than counting them held.
 const SERVED_WITHIN: Duration = Duration::from_secs(20);
 
+/// How long a read of a file waits for bytes this device does not hold.
+pub(crate) const CONTENT_WAIT: Duration = Duration::from_secs(20);
+
 /// Hold `workspace`'s tree in `workspaces`, this device's own service, kept in `kept_at` between
 /// runs, as the device whose key is `device`; its file bytes are kept in `store` and asked of
 /// the workspace through `content`, where this device keeps and asks for them.

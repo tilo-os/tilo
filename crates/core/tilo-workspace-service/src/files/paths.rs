@@ -9,7 +9,6 @@
 //! folder, and reaches the other devices by the same sync.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use bytes::Bytes;
 use iroh_blobs::Hash;
@@ -24,12 +23,9 @@ use tilo_fs::tree_sync::FILES_APP;
 use tilo_server_protocol::WorkspaceId;
 
 use super::opened::{reads::opened_chunk, tree_route};
-use super::{FilesWatch, WorkspaceSource};
+use super::{CONTENT_WAIT, FilesWatch, WorkspaceSource};
 use crate::content::{CrdtRoute, RouteContent};
 use crate::workspaces::Workspaces;
-
-/// How long a read of a file waits for bytes this device does not hold.
-const CONTENT_WAIT: Duration = Duration::from_secs(20);
 
 /// Why a read of a workspace's content did not answer its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
