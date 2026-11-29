@@ -1,0 +1,12 @@
+# Discord's tapp carries its Rust binary on both architectures. Its aarch64
+# budget still held the figure from before that binary was in it, while the
+# x86_64 budget already allows 2,228,224 bytes for it. The aarch64 package
+# measures 2,222,080 bytes at run r2612f0492b; with the ratchet's 1 % headroom
+# and rounded up to 64 KiB that is 2,293,760 bytes, 262,144 above the 2,031,616
+# budgeted.
+reason = "discord's aarch64 package carries its Rust binary, the size its x86_64 budget already allows"
+run = "r2612f0492b"
+
+# binary 2,177,624 bytes; 2,222,080 bytes in all, 2,031,616 budgeted.
+[apps."so.tilo.discord"]
+aarch64 = 262144
