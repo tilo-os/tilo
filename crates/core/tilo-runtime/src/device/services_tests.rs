@@ -2674,7 +2674,7 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     // A program of theirs that dialled this daemon itself is asked the same way, and their yes
     // on another device of theirs issues it the ticket.
     let (program, as_program) = daemon
-        .program_tree_from(Some(&workspace), "probe", None, None)
+        .program_tree_from(Some(&workspace), "probe", None)
         .unwrap();
     let request = issue();
     let invocation = request.invocation;

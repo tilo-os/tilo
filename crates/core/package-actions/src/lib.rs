@@ -704,11 +704,11 @@ fn fetch_runtime(
 /// refused. `personal` is the cache's: this computer's own daemon for its account (not the
 /// system's).
 ///
-/// A program the person ran in one of this device's seats is the person's own too: the daemon
-/// that took its connection stamps that seat ([`Caller::handed_by_seat`]), and no key, link or
-/// over-a-link call carries one, so only a local program reaches this. An agent's session is
-/// stamped the same way by the shell that keeps it, and is never admitted: the person's yes to
-/// running a program is no yes to unsigned code, and an agent installs none on their behalf.
+/// A program is admitted only where the person's shell handed it over after their yes
+/// ([`Caller::handed_by_seat`]), which no key, link, over-a-link call or plain process of the
+/// account carries: a script or a package's install hook is answered as the program it is and
+/// installs no unsigned code. An agent's session is stamped the same way by the shell that keeps
+/// it, and is never admitted: the person's yes to running a program is no yes to unsigned code.
 ///
 /// # Errors
 /// The caller is not the person on this device's own connection, or is an agent's session: why.
@@ -734,7 +734,40 @@ pub fn dev_build_admitted(
     }
     Err(
         "a development build is installed by the person on this device's own daemon \
-         connection, never by a key, a visitor, an agent or the system"
+         connection, or by a program their shell handed over after they said yes to it, never by \
+         a key, a visitor, an agent, the system or a plain program of the account"
+            .into(),
+    )
+}
+
+/// Whether `caller` may ask a device for the id a development build runs under — opening nothing
+/// but a read of the name a build compiled for it runs as. The person on this device's own daemon
+/// connection, a program their shell handed over, and a program of their own account on their own
+/// computer may read it: a build asks before it compiles, from a terminal, a script or a package's
+/// own hook. Installing the build is [`dev_build_admitted`] alone.
+///
+/// # Errors
+/// The caller installs nothing it may read: why.
+pub fn dev_id_admitted(
+    caller: &tilo_actions::remote::Caller,
+    personal: bool,
+) -> Result<(), String> {
+    if dev_build_admitted(caller, personal).is_ok() {
+        return Ok(());
+    }
+    if personal
+        && !caller.is_system()
+        && !caller.acting().is_agent()
+        && caller.acting().is_person()
+        && caller.device_public_key().is_none()
+        && caller.handed_program().is_some()
+    {
+        return Ok(());
+    }
+    Err(
+        "a development build's id is read by the person on this device's own daemon connection, \
+         or by a program of their own account on it; an install of one is theirs, or a program \
+         their shell handed over after they said yes to it"
             .into(),
     )
 }
@@ -1609,6 +1642,41 @@ mod tests {
                 super::dev_build_admitted(&over_a_link, true).is_err(),
                 "a key or a visitor over a link installs none: {over_a_link:?}"
             );
+            assert!(
+                super::dev_id_admitted(&over_a_link, true).is_err(),
+                "and reads no development build's id"
+            );
         }
+    }
+
+    /// A plain process of the person's account — a script, a package's install hook — is the
+    /// program it is and no seat's: it installs nothing, and reads the id a build asks for, which
+    /// opens no install.
+    #[test]
+    fn a_plain_program_of_the_account_reads_the_id_and_installs_nothing() {
+        let program = Caller::local_person(String::from("person"))
+            .from_program("npm")
+            .with_program_image("/usr/bin/npm".to_owned(), [4; 32]);
+        let refused = super::dev_build_admitted(&program, true)
+            .expect_err("a plain program of the account installs no development build");
+        assert!(
+            refused.contains("never by a key, a visitor, an agent, the system or a plain program"),
+            "the program reads why: {refused}"
+        );
+        assert!(
+            super::dev_id_admitted(&program, true).is_ok(),
+            "and may ask the id its build runs under"
+        );
+        assert!(
+            super::dev_id_admitted(&program, false).is_err(),
+            "the computer's daemon answers an account program nothing"
+        );
+        // An agent's own program reads none either: what it asks is the agent's.
+        let agent = Caller::local_agent(String::from("an-agent"), String::from("person"))
+            .from_program("an-agent");
+        assert!(
+            super::dev_id_admitted(&agent, true).is_err(),
+            "an agent's program reads no development build's id"
+        );
     }
 }

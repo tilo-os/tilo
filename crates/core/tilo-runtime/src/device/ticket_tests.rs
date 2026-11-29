@@ -3556,3 +3556,31 @@ async fn a_run_asked_for_as_the_login_enters_waits_for_its_workspace() {
         "a workspace the login is not entering is refused without waiting"
     );
 }
+
+/// The id a development build runs under is read by a program of the person's own account — a
+/// build asks it before it compiles, from a terminal, a script or a package's own hook — and by
+/// no key's call; reading it opens no install of one.
+#[test]
+fn a_builds_id_is_read_by_the_persons_own_program() {
+    let key = SigningKey::from_bytes(&[9; 32]);
+    let args = json!({ "app": "org.example.notes" });
+    let program = tilo_actions::remote::Caller::local_person("person")
+        .from_program("tilo-install")
+        .with_program_image("/usr/local/bin/tilo-install".to_owned(), [1; 32]);
+    let answer = super::ticket::dev_id_answer(&program, true, &args, &key)
+        .expect("the person's own program reads the id");
+    assert_eq!(
+        answer["app"],
+        tilo_app_package::dev_app_id("org.example.notes", &key.verifying_key().to_bytes()),
+        "the id is the one this device's mark derives"
+    );
+    let keyed = tilo_actions::remote::Caller::authenticated([7; 32], [8; 32]);
+    assert!(
+        super::ticket::dev_id_answer(&keyed, true, &args, &key).is_err(),
+        "a key's call reads no id"
+    );
+    assert!(
+        super::ticket::dev_id_answer(&program, false, &args, &key).is_err(),
+        "the computer's daemon answers an account program nothing"
+    );
+}

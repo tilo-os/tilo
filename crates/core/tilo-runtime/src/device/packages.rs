@@ -2033,6 +2033,12 @@ mod tests {
                 Caller::local_agent(String::from("an-agent"), String::from("person"))
                     .handed_by_seat(3, "an-agent"),
             ),
+            (
+                "a plain program of the account",
+                Caller::local_person(String::from("person"))
+                    .from_program("npm")
+                    .with_program_image("/usr/bin/npm".to_owned(), [4; 32]),
+            ),
         ] {
             let answer = cache
                 .invoke(&refused, request())
@@ -2045,10 +2051,28 @@ mod tests {
                 panic!("{who} is refused: {answer:?}");
             };
             assert!(
-                reason.contains("never by a key, a visitor, an agent or the system")
+                reason.contains("never by a key, a visitor, an agent, the system or a plain")
                     || reason.contains("never by an agent's session"),
                 "{who} reads why: {reason}"
             );
         }
+        // A program the person's shell handed over after their yes still installs: it is not
+        // refused at the admission, and the change is its own to make.
+        let handed = Caller::local_person(String::from("person"))
+            .from_program("tilo-install")
+            .handed_by_seat(3, "tilo-install");
+        let answer = cache
+            .invoke(&handed, request())
+            .wait_timeout(std::time::Duration::from_secs(10))
+            .ok()
+            .flatten()
+            .expect("the device answers");
+        assert!(
+            !matches!(
+                &answer,
+                Err(ActionCallError::Refused { reason }) if reason.contains("never by")
+            ),
+            "a program the shell handed over is admitted: {answer:?}"
+        );
     }
 }

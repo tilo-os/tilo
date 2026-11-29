@@ -1871,20 +1871,22 @@ impl Native {
     fn device_only(&self, stream: Stream, slot: ConnectionSlot, seated: Seated) -> io::Result<()> {
         let answers = self.answers.seated(seated.clone());
         // The device answers its own actions for the account that asks them. On this computer's
-        // daemon that account is the person's, and a program of theirs is answered as the seat it
-        // dialled from, as its other calls are: the device's own endpoint is where a build asks
-        // for the id it runs under, and who asked is that program. Every other account, and the
-        // computer's daemon, is answered as the device.
+        // daemon that account is the person's, and a program of theirs is answered there as the
+        // program it is, with the image it runs so a grant naming it decides: never their own
+        // connection, and no seat's — the shell's hand-over after their yes is the stamp, and a
+        // process does not get one by dialling. Every other account, and the computer's daemon,
+        // is answered as the device.
         let personal = !tilo_api::daemon::admission::installed().is_some_and(Admission::system);
         let person = crate::device::services::device_person();
-        let caller = match (
-            personal,
-            crate::seats::seat_of_a_program(&seated.seat),
-            person,
-        ) {
-            (true, Some(seat), Some(person)) => {
-                tilo_actions::remote::Caller::local_person(hex::encode(person))
-                    .handed_by_seat(seat, crate::device::local::program_of(seated.seat.pid))
+        let account = matches!(seated.seat.admitted, Admitted::Device | Admitted::Person(_));
+        let caller = match (personal, person, account) {
+            (true, Some(person), true) => {
+                let caller = tilo_actions::remote::Caller::local_person(hex::encode(person))
+                    .from_program(crate::device::local::program_of(seated.seat.pid));
+                match seated.seat.pid.and_then(crate::device::local::image_of) {
+                    Some((path, sha256)) => caller.with_program_image(path, sha256),
+                    None => caller,
+                }
             }
             _ => tilo_actions::remote::Caller::local_system(),
         };
@@ -2705,19 +2707,15 @@ impl<H: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static> En
                 .as_deref()
                 .map(|connections| connections as &dyn tilo_action_line_serve::Ending);
             // Only the session's own connection, the seat that redeemed its shell link, is the
-            // person's own act: any other process that dialled the socket is a program of theirs.
-            // A program whose account this seat admits as the person is that seat's: what tells
-            // a program the person ran on this device from one no seat here knows. The computer's
-            // daemon stamps none: no process of an account is the person there whatever its seat.
-            let personal = !tilo_api::daemon::admission::installed().is_some_and(Admission::system);
-            let seat = seated
-                .and_then(|seated| crate::seats::seat_of_a_program(&seated.seat))
-                .filter(|_| personal);
+            // person's own act: any other process that dialled the socket is a program of theirs,
+            // with the image it runs so a grant naming that program decides its calls. A program
+            // is no seat's: the seat's stamp is the shell's hand-over alone, after the person's
+            // yes to the program, which no process of an account gets by dialling.
             let program = match seated {
                 Some(seated) if seated.seat.linked => None,
                 _ => self
                     .frames
-                    .for_a_program(seated.and_then(|seated| seated.seat.pid), seat),
+                    .for_a_program(seated.and_then(|seated| seated.seat.pid)),
             };
             return program
                 .as_ref()

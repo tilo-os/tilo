@@ -104,11 +104,10 @@ impl Frames {
 
     /// What answers the frames of process `pid` instead of the person's own frames, when it is
     /// none of the daemon's known paths: a program, which acts as the person but is never their
-    /// own act ([`Caller::from_program`]). `seat` is the seat of this device the program dialled
-    /// from, when its account is admitted as the person here: what tells a program the person
-    /// ran in their session from one no seat of this device knows.
-    /// `None` for frames that are not the person's own.
-    pub(crate) fn for_a_program(&self, pid: Option<u32>, seat: Option<u64>) -> Option<Self> {
+    /// own act ([`Caller::from_program`]). `None` for frames that are not the person's own. A
+    /// program is no seat's: only the shell's own hand-over, once its person said yes to the
+    /// program, stamps one ([`Caller::handed_by_seat`]).
+    pub(crate) fn for_a_program(&self, pid: Option<u32>) -> Option<Self> {
         let daemon = self.programs.clone()?;
         // The program's path, the kernel's " (deleted)" kept, names it on a card: never an
         // authority, only what the person reads. The image it runs identifies it to a grant.
@@ -119,7 +118,7 @@ impl Frames {
                 let daemon = daemon
                     .upgrade()
                     .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
-                daemon.program_tree_from(workspace, &program, image.as_ref(), seat)
+                daemon.program_tree_from(workspace, &program, image.as_ref())
             });
             // The uploads are the device's, begun on any of its connections: a program that lost
             // its connection takes its upload up on the next, as the person's own connection does.
@@ -138,8 +137,8 @@ impl Frames {
     /// The device's own actions alone ([`DeviceOnly`]): what an account the daemon serves no
     /// person for reaches, and every account before the person's services run. It is in no
     /// workspace, so a workspace a frame names reaches the same actions. `caller` is who its
-    /// frames are answered as: the device itself, or the seat of the person's own program the
-    /// device's endpoint answers for.
+    /// frames are answered as: the device itself, or the person's own program on their own
+    /// computer, with the image it runs so a grant naming that program decides it.
     pub(crate) fn of_the_device(answers: DeviceOnly, caller: Caller) -> Self {
         let mut frames =
             Self::new(move |_| Ok((Arc::new(answers.clone()) as Tree, caller.clone())));

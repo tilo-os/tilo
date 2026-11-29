@@ -2211,24 +2211,19 @@ impl Daemon {
 
     /// [`Self::connection_tree_in`] for `program`, which dialled this daemon's socket itself
     /// ([`Caller::from_program`]): the same trees, its calls recorded and asked as the program,
-    /// never as the person's own act. `seat` is the local seat it dialled from, when its account
-    /// is admitted as the person here: the program is that seat's
-    /// ([`Caller::handed_by_seat`]), which no link or over-a-link call carries.
+    /// never as the person's own act. The image it runs travels with it, so a grant naming that
+    /// program decides its calls; a seat is never stamped here — only the shell's own hand-over
+    /// after the person's yes does that.
     pub(crate) fn program_tree_from(
         self: &Arc<Self>,
         workspace: Option<&str>,
         program: &str,
         image: Option<&(String, [u8; 32])>,
-        seat: Option<u64>,
     ) -> io::Result<(tilo_api::session::Provider, Caller)> {
         if super::confined::workspace_of(&self.cert).is_some() {
             return self.tenant_tree_in(workspace);
         }
         let caller = Caller::local_person(&self.actor).from_program(program);
-        let caller = match seat {
-            Some(seat) => caller.handed_by_seat(seat, program),
-            None => caller,
-        };
         let caller = match image {
             Some((path, sha256)) => caller.with_program_image(path.clone(), *sha256),
             None => caller,
@@ -2236,7 +2231,7 @@ impl Daemon {
         let Some(workspace) = workspace else {
             let own = self.workspace.clone();
             return self
-                .program_tree_from(Some(&own), program, image, seat)
+                .program_tree_from(Some(&own), program, image)
                 .or_else(|_| self.account_tree_for(caller));
         };
         if workspace == self.workspace {

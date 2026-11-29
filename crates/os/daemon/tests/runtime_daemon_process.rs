@@ -1044,6 +1044,10 @@ fn independent_sdk_apps_late_join_and_one_ends_while_the_other_runs() -> Result<
     let mut profile = DaemonProfile::unstarted()?;
     profile.start_with_launcher()?;
     profile.found()?;
+    become_the_shell(
+        &native_socket(profile.path())?,
+        &profile.path().join("daemon.log"),
+    )?;
     let first = dev_app_build(profile.path(), "dev.tilo.independent-first", 8_000, false)?;
     let second = dev_app_build(
         profile.path(),
@@ -1097,6 +1101,10 @@ fn ordinary_sdk_parent_child_get_distinct_connections_in_one_runtime() -> Result
     let mut profile = DaemonProfile::unstarted()?;
     profile.start_with_launcher()?;
     profile.found()?;
+    become_the_shell(
+        &native_socket(profile.path())?,
+        &profile.path().join("daemon.log"),
+    )?;
     let dir = dev_app_build(profile.path(), "dev.tilo.parent-child", 30_000, true)?;
     let id = install_dev(profile.path(), &dir, "dev.tilo.parent-child")?;
     start_app(profile.path(), &id)?;
@@ -1528,6 +1536,55 @@ impl Drop for OwnComputer {
     }
 }
 
+/// The test process becomes the person's own shell, as their session does: the daemon starts a
+/// program it hands a one-use secret, which this process redeems for the seat it dials from. What
+/// it asks on the daemon's own socket from then on is the person's own connection, as their
+/// session's is — the one a development build's id is read and a build is installed on.
+fn become_the_shell(native: &Path, log: &Path) -> Result<()> {
+    let handed = log
+        .parent()
+        .context("the daemon's log has no directory")?
+        .join("shell-secret");
+    let started = ask_native(
+        native,
+        &json!({
+            "native": "shells#start",
+            "args": ["-c", "printf %s \"$TILO_SHELL_TOKEN\" > \"$TILO_TEST_HANDED\""],
+            "env": {"TILO_TEST_HANDED": handed},
+        }),
+    )?;
+    ensure!(
+        started.get("pid").and_then(Value::as_u64).is_some(),
+        "the daemon started no shell: {started}"
+    );
+    let token = tilo_test_env::wait_for(
+        ItsLog {
+            log: log.to_owned(),
+            what: "the shell the daemon started to write the secret it was handed",
+        },
+        || {
+            std::fs::read_to_string(&handed)
+                .ok()
+                .filter(|token| token.len() == 64)
+        },
+    );
+    let link = UnixStream::connect(native)
+        .with_context(|| format!("redeeming the shell's secret at {}", native.display()))?;
+    link.set_read_timeout(Some(tilo_test_env::hang_bound()))?;
+    writeln!(
+        &link,
+        "{}",
+        json!({"native": "shells#link", "token": token})
+    )?;
+    let (answer, links) = runtime_portal::fd_transport::recv_with_fds(&link)?;
+    let answer: Value = serde_json::from_slice(&answer)?;
+    ensure!(
+        answer.get("error").is_none() && links.len() == 1,
+        "the shell's secret was redeemed for no link to the person's workspaces: {answer}"
+    );
+    Ok(())
+}
+
 /// The daemon at `socket` answering `request` on its native endpoint, one line.
 fn ask_native(socket: &Path, request: &Value) -> Result<Value> {
     let mut stream = UnixStream::connect(socket)
@@ -1541,10 +1598,10 @@ fn ask_native(socket: &Path, request: &Value) -> Result<Value> {
     serde_json::from_str(&line).with_context(|| format!("the answer to {request}: {line:?}"))
 }
 
-/// A development build's id is read on the person's own daemon connection, as installing the
-/// build is: `tilolang build --dev` runs `tilo-install dev-id`, which asks the daemon the way
-/// `tilo-install install --dev` does. An MCP client's connection is the person's agent, and the
-/// device answers it no id: only their own connection is admitted.
+/// A development build's id is read by the person's own program on their own computer: `tilolang
+/// build --dev` runs `tilo-install dev-id`, a program of their account, and the id it reads opens
+/// no install of one. An MCP client's connection is the person's agent, and the device answers it
+/// no id.
 #[test]
 fn a_development_builds_id_is_read_on_the_persons_own_connection_alone() -> Result<()> {
     let computer = OwnComputer::start()?;

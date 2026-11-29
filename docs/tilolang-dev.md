@@ -150,11 +150,13 @@ There, on every save `tilolang dev`:
    you it is installed, and the App Store lists it as a development build you can remove;
 4. says in one line what the running app does with it.
 
-`devices#dev-id` and `packages#install-dev` are the device's own: only your own program,
-run in one of this computer's seats, is let install a build or read the id it runs under. An
-agent's session is refused, even one your shell handed over after you said yes to it there:
-an agent installs no unsigned code on your behalf. So is a call from another device of yours
-or from this computer's own system daemon.
+`devices#dev-id` names the id a build runs under and opens nothing: a program of your own
+account reads it on your own computer — the build tool, a script, a package's own hook. Installing
+a build is `packages#install-dev`, and it is yours: the person on their own daemon connection, or
+a program your shell handed over after you said yes to it there. An agent's session is refused,
+even one your shell handed over: an agent installs no unsigned code on your behalf. So is another
+device's call, this computer's system daemon, and a plain process of the account that dialled the
+socket by itself — a script or a package's install hook installs nothing.
 
 ## The gallery
 

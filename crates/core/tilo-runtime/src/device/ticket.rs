@@ -1909,15 +1909,16 @@ pub(crate) fn device_info(place: &Place, key: &SigningKey) -> Value {
     })
 }
 
-/// [`DEV_ID`]'s answer for `args`, when `caller` may ask it: the admission that installs a
-/// development build on this device is the one that names the id it runs under.
+/// [`DEV_ID`]'s answer for `args`, when `caller` may ask it: naming the id a development build
+/// runs under opens no install of one, so the person's own program may read it while installing
+/// the build stays theirs ([`package_actions::dev_id_admitted`]).
 pub(crate) fn dev_id_answer(
     caller: &tilo_actions::remote::Caller,
     personal: bool,
     args: &Value,
     key: &SigningKey,
 ) -> Result<Value, ActionCallError> {
-    package_actions::dev_build_admitted(caller, personal).map_err(refused)?;
+    package_actions::dev_id_admitted(caller, personal).map_err(refused)?;
     dev_id(args, key).map_err(refused)
 }
 
