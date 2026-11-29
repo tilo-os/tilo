@@ -1643,11 +1643,27 @@ impl Reconciler {
         }
         // Whether the child has a width of its own to give what it holds: a width it fixes itself,
         // or one it takes from a parent that has one — a column, page, scroll or split stretches
-        // what stands in it across, a fragment passes on what its container gave it, and a row,
-        // grid or layer gives a width only to what fills it. A node with none gives none, never a
-        // width because its kind is a container or because no ancestor said ([`place`]).
-        let stretches = !matches!(parent.kind.as_str(), "row" | "grid" | "layers")
-            || placement.fit.width.fill.is_some();
+        // what stands in it across, a fragment passes on what its container gave it, and a layer
+        // or a grid stretches the layout containers it stacks or holds in its cells across its
+        // box. A row gives a width only to what fills it, so what hugs beside its siblings keeps
+        // its own. A node with none gives none, never a width because its kind is a container or
+        // because no ancestor said ([`place`]).
+        let stretches = match parent.kind.as_str() {
+            "row" => placement.fit.width.fill.is_some(),
+            // A layer or a grid stretches the layout containers it stacks or holds in its cells
+            // across its box; one the view placed at a point keeps its own size there.
+            "layers" => {
+                placement.fit.width.fill.is_some()
+                    || (placement.at.is_none()
+                        && (is_container(&child.kind) || child.kind == "scroll"))
+            }
+            "grid" => {
+                placement.fit.width.fill.is_some()
+                    || is_container(&child.kind)
+                    || child.kind == "scroll"
+            }
+            _ => true,
+        };
         let fixed =
             placement.fit.width.min.is_some() && placement.fit.width.min == placement.fit.width.max;
         let definite = fixed || (stretches && gives_room);
