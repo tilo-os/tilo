@@ -15338,7 +15338,6 @@ dependencies = [
  "syn 2.0.117",
  "tempfile",
  "tilo-actions",
- "tilo-app",
  "tilo-app-package",
  "tilo-app-registry",
  "tilo-bounded-command",
@@ -15413,7 +15412,6 @@ dependencies = [
  "tilo-agent-provider-config",
  "tilo-agent-session",
  "tilo-agent-turn",
- "tilo-app",
  "tilo-app-id",
  "tilo-app-package",
  "tilo-automation",
@@ -15653,11 +15651,7 @@ dependencies = [
 name = "tilo-app-template-smoke"
 version = "0.1.0"
 dependencies = [
- "serde_json",
  "tilo-app",
- "tilo-app-builder",
- "tilo-surface-compile",
- "toml 1.0.6+spec-1.1.0",
  "workspace-hack",
 ]
 

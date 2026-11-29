@@ -36,7 +36,6 @@ core = [
     "tilo-app-host -> tilo-accounts",
     "tilo-app-host -> tilo-agent-provider-config",
     "tilo-app-host -> tilo-agent-turn",
-    "tilo-app-host -> tilo-app",
     "tilo-app-host -> tilo-desktop-model",
     "tilo-app-host -> tilo-history",
     "tilo-app-host -> tilo-model-gateway",

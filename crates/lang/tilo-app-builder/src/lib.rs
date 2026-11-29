@@ -45,19 +45,18 @@ use scaffold_files::{app_catalog, app_surface, headless_actions};
 
 const APP_AGENT_GUIDE: &str = include_str!("../templates/AGENTS.md");
 const STARTER_APP_TEMPLATE: &str = include_str!("../templates/starter.rs");
-const DOCUMENT_APP_TEMPLATE: &str = include_str!("../templates/document.rs");
-const COLLECTION_APP_TEMPLATE: &str = include_str!("../templates/collection.rs");
-const GRAPH_APP_TEMPLATE: &str = include_str!("../templates/graph.rs");
 const STARTER_APP_CATALOG: &str = include_str!("../templates/starter.ftl");
-const DOCUMENT_APP_CATALOG: &str = include_str!("../templates/document.ftl");
-const COLLECTION_APP_CATALOG: &str = include_str!("../templates/collection.ftl");
-const GRAPH_APP_CATALOG: &str = include_str!("../templates/graph.ftl");
 const STARTER_APP_TESTS: &str = include_str!("../templates/tests/starter.rs");
-const DOCUMENT_APP_TESTS: &str = include_str!("../templates/tests/document.rs");
-const COLLECTION_APP_TESTS: &str = include_str!("../templates/tests/collection.rs");
-const GRAPH_APP_TESTS: &str = include_str!("../templates/tests/graph.rs");
-const GRAPH_SCREEN_TESTS: &str = include_str!("../templates/tests/graph_screen.rs");
 const NATIVE_APP_TESTS: &str = include_str!("../templates/tests/native.rs");
+
+const TL_STARTER_APP: &str = include_str!("../templates/tl/starter/app.tl");
+const TL_STARTER_README: &str = include_str!("../templates/tl/starter/README.md");
+const TL_DOCUMENT_APP: &str = include_str!("../templates/tl/document/app.tl");
+const TL_DOCUMENT_README: &str = include_str!("../templates/tl/document/README.md");
+const TL_COLLECTION_APP: &str = include_str!("../templates/tl/collection/app.tl");
+const TL_COLLECTION_README: &str = include_str!("../templates/tl/collection/README.md");
+const TL_GRAPH_APP: &str = include_str!("../templates/tl/graph/app.tl");
+const TL_GRAPH_README: &str = include_str!("../templates/tl/graph/README.md");
 
 /// A starting point `tilolang new` scaffolds and the author then owns.
 ///
@@ -91,25 +90,55 @@ impl Template {
             Self::Starter => "One resource, one action, one bound field: the smallest correct app",
             Self::Document => "One collaborative document with a live preview",
             Self::Collection => "A list of items the user adds, edits, checks off and removes",
-            Self::Graph => "Serialized, live-editable screens above controls bound to the resource",
+            Self::Graph => {
+                "Two places of one window, a view of its own, and controls bound to the resource"
+            }
+        }
+    }
+
+    /// The id the template's own sources declare, which a created app's replaces.
+    #[must_use]
+    pub fn app_id(self) -> &'static str {
+        match self {
+            Self::Starter => "so.tilo.template.starter",
+            Self::Document => "so.tilo.template.document",
+            Self::Collection => "so.tilo.template.collection",
+            Self::Graph => "so.tilo.template.graph",
+        }
+    }
+
+    /// The tilolang package `tilolang new --template NAME` writes: its sources and the README
+    /// that says what it teaches. The ids lock is drawn once the files compile, so a package
+    /// never shares a declaration id with another.
+    #[must_use]
+    pub fn tl_files(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Starter => &[("app.tl", TL_STARTER_APP), ("README.md", TL_STARTER_README)],
+            Self::Document => &[
+                ("app.tl", TL_DOCUMENT_APP),
+                ("README.md", TL_DOCUMENT_README),
+            ],
+            Self::Collection => &[
+                ("app.tl", TL_COLLECTION_APP),
+                ("README.md", TL_COLLECTION_README),
+            ],
+            Self::Graph => &[("app.tl", TL_GRAPH_APP), ("README.md", TL_GRAPH_README)],
         }
     }
 
     fn surface(self) -> &'static str {
         match self {
             Self::Starter => include_str!("../templates/starter.surface.toml"),
-            Self::Document => include_str!("../templates/document.surface.toml"),
-            Self::Collection => include_str!("../templates/collection.surface.toml"),
-            Self::Graph => include_str!("../templates/graph.surface.toml"),
+            // A tilolang package's surface is its own sources.
+            Self::Document | Self::Collection | Self::Graph => "",
         }
     }
 
     fn catalog(self) -> &'static str {
         match self {
             Self::Starter => STARTER_APP_CATALOG,
-            Self::Document => DOCUMENT_APP_CATALOG,
-            Self::Collection => COLLECTION_APP_CATALOG,
-            Self::Graph => GRAPH_APP_CATALOG,
+            // A tilolang package keeps its words in its own sources.
+            Self::Document | Self::Collection | Self::Graph => "",
         }
     }
 }
@@ -212,6 +241,8 @@ pub struct NewAppRequest {
     /// `None` prompts in an interactive terminal and defaults to `Starter` for deterministic
     /// non-interactive use.
     pub template: Option<Template>,
+    /// Create the one Rust starter crate instead of a tilolang package.
+    pub rust: bool,
     pub directory: Option<PathBuf>,
     /// `None` discovers `TILO_UI_PATH`, a surrounding checkout, the running executable's checkout, then
     /// the public toolkit.
@@ -254,6 +285,10 @@ impl NewAppRequest {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says a distinct thing about what was created: a preview, workspace membership, the Rust starter, and a new repository"
+)]
 pub struct CreateOutcome {
     pub destination: PathBuf,
     pub package_name: String,
@@ -262,6 +297,8 @@ pub struct CreateOutcome {
     pub dry_run: bool,
     pub workspace_member: bool,
     pub sdk: Option<standalone::SdkSource>,
+    /// The one Rust starter crate rather than a tilolang package.
+    pub rust: bool,
     /// Only an app created outside every git work tree gets one.
     pub git_initialized: bool,
 }
@@ -8688,9 +8725,14 @@ impl CreateOutcome {
             notes.push_str("\n\nInitialised a git repository for the app.");
         }
         if self.app_id.starts_with("local.") {
+            let where_to_change = if self.rust {
+                "tilo-app.toml and src/lib.rs"
+            } else {
+                "the `app` line of app.tl"
+            };
             let _ = write!(
                 notes,
-                "\n\nThe app id {} is for local development. Change it in tilo-app.toml and src/lib.rs to a namespace you control before publishing.",
+                "\n\nThe app id {} is for local development. Change it in {where_to_change} to a namespace you control before publishing.",
                 self.app_id
             );
         }
@@ -8707,15 +8749,18 @@ pub(crate) struct AppSpec {
     pub(crate) crate_name: String,
     pub(crate) title: String,
     pub(crate) app_id: String,
-    pub(crate) sdk: AppSdk,
+    /// What a Rust starter builds against; a tilolang package needs no SDK.
+    pub(crate) sdk: Option<AppSdk>,
     pub(crate) template: Template,
+    pub(crate) rust: bool,
 }
 
 impl AppSpec {
     fn links_toolkit_dylib(&self) -> bool {
         match &self.sdk {
-            AppSdk::Workspace { .. } => true,
-            AppSdk::Standalone(standalone) => !standalone.source.is_registry(),
+            Some(AppSdk::Workspace { .. }) => true,
+            Some(AppSdk::Standalone(standalone)) => !standalone.source.is_registry(),
+            None => false,
         }
     }
 }
@@ -8777,6 +8822,10 @@ fn prompt_sdk(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the one interactive wizard asks each question in order and reviews the answer"
+)]
 fn create_app_interactive_from(
     current_dir: &Path,
     mut request: NewAppRequest,
@@ -8810,7 +8859,7 @@ fn create_app_interactive_from(
                 repo.as_deref()
                     .is_some_and(|root| current_dir.join(dir).starts_with(root))
             });
-        let default_id = default_app_id(name, workspace_member);
+        let default_id = default_app_id(name, workspace_member, request.rust);
         request.app_id = Some(prompt_validated(
             input,
             output,
@@ -8819,14 +8868,17 @@ fn create_app_interactive_from(
             validate_app_id,
         )?);
     }
-    if request.template.is_none() {
+    if request.rust {
+        request.template.get_or_insert(Template::Starter);
+    } else if request.template.is_none() {
         request.template = Some(if interactive {
             prompt_template(input, output)?
         } else {
             Template::Starter
         });
     }
-    let choose_sdk = request.ui_path.is_none()
+    let choose_sdk = request.rust
+        && request.ui_path.is_none()
         && request.sdk_git.is_none()
         && request.sdk_rev.is_none()
         && request.sdk_version.is_none()
@@ -8834,39 +8886,46 @@ fn create_app_interactive_from(
     if choose_sdk && interactive {
         prompt_sdk(current_dir, &mut request, input, output)?;
     }
-    let asked = match request.sdk_request() {
-        SdkRequest::Discover if discover_ui_dir(current_dir, repo.as_deref()).is_none() => {
-            sdk_without_checkout()
-        }
-        asked => asked,
-    };
-    let toolkit = match asked {
-        SdkRequest::Git { url, rev } => git_sdk_source(url, rev).describe(),
-        SdkRequest::Registry(version) => standalone::SdkSource::Registry {
-            version: version
-                .or_else(|| {
-                    standalone::Baseline::embedded()
-                        .ok()?
-                        .sdk_version()
-                        .map(str::to_owned)
-                })
-                .unwrap_or_default(),
-        }
-        .describe(),
-        SdkRequest::Discover | SdkRequest::Checkout(_) => {
-            resolve_ui_dir(current_dir, repo.as_deref(), request.ui_path.as_deref())?
-                .display()
-                .to_string()
-        }
-    };
+    let toolkit = request
+        .rust
+        .then(|| -> Result<String> {
+            let asked = match request.sdk_request() {
+                SdkRequest::Discover if discover_ui_dir(current_dir, repo.as_deref()).is_none() => {
+                    sdk_without_checkout()
+                }
+                asked => asked,
+            };
+            Ok(match asked {
+                SdkRequest::Git { url, rev } => git_sdk_source(url, rev).describe(),
+                SdkRequest::Registry(version) => standalone::SdkSource::Registry {
+                    version: version
+                        .or_else(|| {
+                            standalone::Baseline::embedded()
+                                .ok()?
+                                .sdk_version()
+                                .map(str::to_owned)
+                        })
+                        .unwrap_or_default(),
+                }
+                .describe(),
+                SdkRequest::Discover | SdkRequest::Checkout(_) => {
+                    resolve_ui_dir(current_dir, repo.as_deref(), request.ui_path.as_deref())?
+                        .display()
+                        .to_string()
+                }
+            })
+        })
+        .transpose()?;
     if full_wizard {
         let destination = new_app_destination(
             current_dir,
             repo.as_deref(),
             request.name.as_deref().unwrap_or_default(),
             request.directory.as_deref(),
+            request.rust,
         );
         let template = request.template.unwrap_or(Template::Starter);
+        let toolkit = toolkit.as_deref().unwrap_or("the tilolang runtime");
         writeln!(
             output,
             "\nReview:\n  App:         {}\n  Package:     {}\n  App id:      {}\n  Template:    {} — {}\n  Toolkit:     {}\n  Destination: {}",
@@ -8898,53 +8957,62 @@ fn create_app_from(current_dir: &Path, request: NewAppRequest) -> Result<CreateO
         .ok_or_else(|| anyhow::anyhow!("an app name is required"))?;
     validate_package_name(package_name)?;
     let repo = find_repo_root(current_dir);
-    let sdk_request = match request.sdk_request() {
-        SdkRequest::Discover if discover_ui_dir(current_dir, repo.as_deref()).is_none() => {
-            sdk_without_checkout()
-        }
-        asked => asked,
-    };
     let destination = new_app_destination(
         current_dir,
         repo.as_deref(),
         package_name,
         request.directory.as_deref(),
+        request.rust,
     );
     validate_destination(&destination)?;
 
-    let workspace_path = repo
+    let in_repo = repo
         .as_deref()
         .and_then(|root| destination.strip_prefix(root).ok())
         .filter(|path| path.components().next().is_some())
         .map(Path::to_path_buf);
+    // A tilolang package is a directory of sources, not a Cargo member: only the Rust starter
+    // joins the workspace and builds against the SDK.
+    let workspace_path = request.rust.then(|| in_repo.clone()).flatten();
     let workspace_member = workspace_path.is_some();
     let app_id = request
         .app_id
-        .unwrap_or_else(|| default_app_id(package_name, workspace_member));
+        .clone()
+        .unwrap_or_else(|| default_app_id(package_name, in_repo.is_some(), request.rust));
     validate_app_id(&app_id)?;
+
+    let sdk = if request.rust {
+        let sdk_request = match request.sdk_request() {
+            SdkRequest::Discover if discover_ui_dir(current_dir, repo.as_deref()).is_none() => {
+                sdk_without_checkout()
+            }
+            asked => asked,
+        };
+        Some(if workspace_member {
+            let ui_dir = resolve_ui_dir(current_dir, repo.as_deref(), request.ui_path.as_deref())?;
+            AppSdk::Workspace {
+                ui_path: relative_path(&canonical_destination(&destination), &ui_dir),
+            }
+        } else {
+            AppSdk::Standalone(resolve_standalone_sdk(
+                current_dir,
+                &destination,
+                repo.as_deref(),
+                &sdk_request,
+            )?)
+        })
+    } else {
+        None
+    };
     let title = request
         .title
         .unwrap_or_else(|| title_from_name(package_name));
     if title.trim().is_empty() {
         bail!("app title must not be empty");
     }
-
-    let sdk = if workspace_member {
-        let ui_dir = resolve_ui_dir(current_dir, repo.as_deref(), request.ui_path.as_deref())?;
-        AppSdk::Workspace {
-            ui_path: relative_path(&canonical_destination(&destination), &ui_dir),
-        }
-    } else {
-        AppSdk::Standalone(resolve_standalone_sdk(
-            current_dir,
-            &destination,
-            repo.as_deref(),
-            &sdk_request,
-        )?)
-    };
     let sdk_source = match &sdk {
-        AppSdk::Workspace { .. } => None,
-        AppSdk::Standalone(standalone) => Some(standalone.source.clone()),
+        Some(AppSdk::Standalone(standalone)) => Some(standalone.source.clone()),
+        Some(AppSdk::Workspace { .. }) | None => None,
     };
     let spec = AppSpec {
         package_name: package_name.to_string(),
@@ -8953,6 +9021,7 @@ fn create_app_from(current_dir: &Path, request: NewAppRequest) -> Result<CreateO
         app_id: app_id.clone(),
         sdk,
         template: request.template.unwrap_or(Template::Starter),
+        rust: request.rust,
     };
     let rendered = render(&spec)?;
     let files = rendered.iter().map(|(path, _)| path.clone()).collect();
@@ -8977,6 +9046,7 @@ fn create_app_from(current_dir: &Path, request: NewAppRequest) -> Result<CreateO
         dry_run: request.dry_run,
         workspace_member,
         sdk: sdk_source,
+        rust: request.rust,
         git_initialized,
     })
 }
@@ -9015,14 +9085,19 @@ fn init_git_repository(destination: &Path) -> bool {
 }
 
 /// Apps in the Tilo workspace belong to Tilo. Anyone else's app starts in a namespace nobody can
-/// publish to until they choose one they have verified.
-fn default_app_id(package_name: &str, workspace_member: bool) -> String {
+/// publish to until they choose one they have verified. A tilolang package keeps the hyphens its
+/// name has; a Rust crate's name becomes the id's segments.
+fn default_app_id(package_name: &str, workspace_member: bool, rust: bool) -> String {
     let prefix = if workspace_member {
         "so.tilo"
     } else {
         "local.dev"
     };
-    format!("{prefix}.{}", package_name.replace('-', "."))
+    if rust {
+        format!("{prefix}.{}", package_name.replace('-', "."))
+    } else {
+        format!("{prefix}.{package_name}")
+    }
 }
 
 /// A toolkit named with `--ui-path` or `TILO_UI_PATH`, or a checkout around the app, this CLI or its
@@ -9103,12 +9178,19 @@ fn new_app_destination(
     repo: Option<&Path>,
     package_name: &str,
     directory: Option<&Path>,
+    rust: bool,
 ) -> PathBuf {
     directory.map_or_else(
         || {
             repo.map_or_else(
                 || PathBuf::from(package_name),
-                |root| root.join("apps").join(package_name),
+                |root| {
+                    if rust {
+                        root.join("apps").join(package_name)
+                    } else {
+                        root.join("apps/tl").join(package_name)
+                    }
+                },
             )
         },
         |path| {
@@ -9682,6 +9764,9 @@ fn relative_path(from_dir: &Path, target: &Path) -> PathBuf {
 }
 
 fn render(spec: &AppSpec) -> Result<Vec<(PathBuf, String)>> {
+    if !spec.rust {
+        return render_tl(spec);
+    }
     let catalog = app_catalog(spec);
     let mut files = vec![
         (PathBuf::from("Cargo.toml"), cargo_toml(spec)?),
@@ -9702,18 +9787,7 @@ fn render(spec: &AppSpec) -> Result<Vec<(PathBuf, String)>> {
         (PathBuf::from("locales/en-US.ftl"), catalog),
         (PathBuf::from(surface::FILE), app_surface(spec)),
     ];
-    if spec.template == Template::Graph {
-        files.push((PathBuf::from("ui/main.json"), graph_document()?));
-        files.push((
-            PathBuf::from("src/screens.rs"),
-            screen_registry_source(&["main".into()]),
-        ));
-        files.push((
-            PathBuf::from("src/components/mod.rs"),
-            component_registry_source(&[], &BTreeSet::new())?,
-        ));
-    }
-    if let AppSdk::Standalone(standalone) = &spec.sdk {
+    if let Some(AppSdk::Standalone(standalone)) = &spec.sdk {
         files.extend(standalone.files()?);
     }
     for (path, source) in &mut files {
@@ -9724,10 +9798,68 @@ fn render(spec: &AppSpec) -> Result<Vec<(PathBuf, String)>> {
     Ok(files)
 }
 
+/// A tilolang package: the template's sources under the app's own id and title. The ids lock is
+/// written once the sources compile (`tilolang new` draws it), so a created package shares no
+/// declaration id with another.
+fn render_tl(spec: &AppSpec) -> Result<Vec<(PathBuf, String)>> {
+    let mut files = Vec::new();
+    for (path, source) in spec.template.tl_files() {
+        let source = match *path {
+            "app.tl" => {
+                rename_app_header(source, spec.template.app_id(), &spec.app_id, &spec.title)
+                    .map_err(anyhow::Error::msg)?
+            }
+            "README.md" => retitle_readme(source, &spec.title),
+            _ => (*source).to_owned(),
+        };
+        files.push((PathBuf::from(path), source));
+    }
+    Ok(files)
+}
+
+/// `source` with its `app OLD "Title"` header naming `app_id` and `title` instead.
+pub fn rename_app_header(
+    source: &str,
+    old: &str,
+    app_id: &str,
+    title: &str,
+) -> Result<String, String> {
+    let prefix = format!("app {old} ");
+    let mut renamed = false;
+    let text = source
+        .split_inclusive('\n')
+        .map(|line| match line.strip_prefix(&prefix) {
+            Some(rest) if !renamed => {
+                renamed = true;
+                // What follows the title (`(icon: ...)`) stays the template's.
+                let after = rest
+                    .strip_prefix('"')
+                    .and_then(|rest| rest.split_once('"'))
+                    .map_or("\n", |(_, after)| after);
+                format!("app {app_id} {title:?}{after}")
+            }
+            _ => line.to_owned(),
+        })
+        .collect::<String>();
+    if renamed {
+        Ok(text)
+    } else {
+        Err(format!("the package declares no `{prefix}...` header"))
+    }
+}
+
+/// `source` with its first heading naming `title`.
+pub fn retitle_readme(source: &str, title: &str) -> String {
+    match source.split_once('\n') {
+        Some((heading, rest)) if heading.starts_with("# ") => format!("# {title}\n{rest}"),
+        _ => source.to_owned(),
+    }
+}
+
 fn cargo_toml(spec: &AppSpec) -> Result<String> {
-    let license = match spec.sdk {
-        AppSdk::Workspace { .. } => "license.workspace = true\n",
-        AppSdk::Standalone(_) => "license = \"AGPL-3.0-only\"\n",
+    let license = match &spec.sdk {
+        Some(AppSdk::Workspace { .. }) => "license.workspace = true\n",
+        Some(AppSdk::Standalone(_)) | None => "license = \"AGPL-3.0-only\"\n",
     };
     // The shared toolkit dylib ships with the OS and is built from a Tilo tree, so an app on the
     // published SDK always links statically.
@@ -9742,7 +9874,7 @@ fn cargo_toml(spec: &AppSpec) -> Result<String> {
         crate_name = spec.crate_name,
     );
     match &spec.sdk {
-        AppSdk::Workspace { ui_path } => {
+        Some(AppSdk::Workspace { ui_path }) => {
             let sdk_path = sdk_path_for_ui(ui_path);
             // The shared runtime dylib is the app SDK's sibling in the SDK group.
             let runtime_path = sdk_path.parent().map_or_else(
@@ -9764,7 +9896,7 @@ fn cargo_toml(spec: &AppSpec) -> Result<String> {
                 sdk = sdk_path.to_string_lossy(),
             );
         }
-        AppSdk::Standalone(standalone) => {
+        Some(AppSdk::Standalone(standalone)) => {
             manifest.push_str(&standalone.dependencies());
             if spec.links_toolkit_dylib() {
                 manifest.push_str(
@@ -9782,6 +9914,7 @@ fn cargo_toml(spec: &AppSpec) -> Result<String> {
             }
             manifest.push_str(&standalone.manifest_tail()?);
         }
+        None => bail!("a tilolang package keeps no Cargo manifest"),
     }
     Ok(manifest)
 }
@@ -9806,18 +9939,10 @@ fn sdk_path_for_ui(ui_path: &Path) -> PathBuf {
 }
 
 fn app_lib(spec: &AppSpec) -> String {
-    let application = match spec.template {
-        Template::Starter => STARTER_APP_TEMPLATE.to_owned(),
-        Template::Document => DOCUMENT_APP_TEMPLATE.to_owned(),
-        Template::Collection => COLLECTION_APP_TEMPLATE.to_owned(),
-        Template::Graph => {
-            format!("pub mod components;\npub mod screens;\n\n{GRAPH_APP_TEMPLATE}")
-        }
-    };
-    // The templates name their resource `generated.<what>`; an app's kind lives under its own id, so
-    // two generated apps never share actions, permissions or search under one kind.
+    // The starter names its resource `generated.greeting`; an app's kind lives under its own id,
+    // so two generated apps never share actions, permissions or search under one kind.
     let application =
-        application.replace("kind = \"generated.", &format!("kind = \"{}.", spec.app_id));
+        STARTER_APP_TEMPLATE.replace("kind = \"generated.", &format!("kind = \"{}.", spec.app_id));
     format!(
         "//! {title} application.\n\n/// The application id.\npub const APP_ID: &str = {app_id:?};\n/// The window and launcher title.\npub const APP_TITLE: &str = {title:?};\n\n{GENERATED_LOCALE_SETUP}\n\n{application}\nui::dev_reload_entry!(App);\n",
         title = spec.title,
@@ -9838,15 +9963,9 @@ fn app_main(spec: &AppSpec) -> String {
 }
 
 fn app_test(spec: &AppSpec) -> String {
-    let tests = match spec.template {
-        Template::Starter => STARTER_APP_TESTS.to_owned(),
-        Template::Document => DOCUMENT_APP_TESTS.to_owned(),
-        Template::Collection => COLLECTION_APP_TESTS.to_owned(),
-        Template::Graph => format!("{GRAPH_APP_TESTS}\n{GRAPH_SCREEN_TESTS}"),
-    };
-    // The test sources name the app crate `generated_app`: the template smoke crate runs these same
-    // tests against each template under that name.
-    format!("{tests}{NATIVE_APP_TESTS}").replace("generated_app", &spec.crate_name)
+    // The test sources name the app crate `generated_app`: the Rust starter's smoke compile runs
+    // these same tests against it under that name.
+    format!("{STARTER_APP_TESTS}{NATIVE_APP_TESTS}").replace("generated_app", &spec.crate_name)
 }
 
 fn app_manifest(spec: &AppSpec) -> Result<String> {
@@ -9885,69 +10004,21 @@ fn app_manifest_for(spec: &AppSpec, kinds: &[String], offers: bool) -> Result<St
     Ok(manifest)
 }
 
-/// The record kind the template's code declares: the resource its view publishes, which the
+/// The record kind the Rust starter's code declares: the resource its view publishes, which the
 /// manifest names in `[resources] kinds` as `tilolang surface` writes it.
 fn scaffold_record(spec: &AppSpec) -> String {
-    let kind = match spec.template {
-        Template::Starter => "greeting",
-        Template::Document => "document",
-        Template::Collection => "items",
-        Template::Graph => "graph-project",
-    };
-    format!("{}.{kind}", spec.app_id)
+    format!("{}.greeting", spec.app_id)
 }
 
-/// The actions the template's code offers a person while its app is closed, as its manifest's
-/// `[[offers]]`: what `tilolang surface` writes for the app it scaffolds. A verb the view
-/// publishes that reaches people, takes nothing or one line they write, and acts on nothing
-/// chosen. Kept beside the template so a freshly scaffolded app checks clean before it is
-/// built.
+/// The actions the Rust starter offers a person while its app is closed, as its manifest's
+/// `[[offers]]`: what `tilolang surface` writes for the app it scaffolds.
 fn scaffold_offers(spec: &AppSpec) -> String {
     const HEADER: &str = "# What the app offers a person while it is closed: written by `tilolang surface` from\n\
                           # what its code publishes. Invoking one opens the app and invokes it there.\n";
-    // The verb each template offers on the record its view publishes, how the app names that
-    // verb while it is closed, and what it needs beyond that.
-    let (action, label, extra) = match spec.template {
-        Template::Starter => ("clear", "Forget the name", ""),
-        Template::Document => ("clear", "Erase the document", ""),
-        Template::Collection => ("add", "Add an item", "asks = \"title\"\n"),
-        Template::Graph => ("create", "Create a project", ""),
-    };
     format!(
-        "\n{HEADER}\n[[offers]]\nresource = {resource:?}\naction = {action:?}\nlabel = {label:?}\noperation = \"document\"\n{extra}",
+        "\n{HEADER}\n[[offers]]\nresource = {resource:?}\naction = \"clear\"\nlabel = \"Forget the name\"\noperation = \"document\"\n",
         resource = scaffold_record(spec),
     )
-}
-
-fn graph_document() -> Result<String> {
-    let document = tilo_ui_graph::UiDocument::new(tilo_ui_graph::UiNode::Column {
-        id: "root".into(),
-        children: vec![
-            tilo_ui_graph::UiNode::Text {
-                id: "title".into(),
-                text: tilo_ui_graph::UiTextSource::Static {
-                    value: "graph-title".into(),
-                },
-                role: tilo_ui_graph::UiTextRole::Title,
-            },
-            tilo_ui_graph::UiNode::Text {
-                id: "graph-introduction".into(),
-                text: tilo_ui_graph::UiTextSource::Static {
-                    value: "graph-introduction".into(),
-                },
-                role: tilo_ui_graph::UiTextRole::Body,
-            },
-        ],
-        gap: Some(8.0),
-        no_padding: false,
-        intrinsic_height: false,
-        fill_remaining_height: false,
-    });
-    let mut json = document
-        .to_json_pretty()
-        .context("serializing generated UI graph")?;
-    json.push('\n');
-    Ok(json)
 }
 
 #[allow(
@@ -9967,7 +10038,7 @@ fn app_readme(spec: &AppSpec) -> String {
         out,
         "The app is written on the Tilo app framework: its state is a `#[derive(Model)]` resource, every edit is an `#[action]` method, and the view binds controls to those actions (`cx.input`, `cx.checkbox`, `cx.button`, `cx.control`, `cx.each`). Storage, sync, collaboration, history, per-author undo, permissions, the action palette, agents, scripts and search come from the framework; `Replica` tests the resource and `HeadlessApp` tests the running app. `tilolang doctor` rejects apps that remove this surface.\n"
     );
-    let (resource, action, arguments) = readme_action_example(spec.template);
+    let (resource, action, arguments) = ("greeting", "clear", "{}");
     let resource = format!("{}.{resource}", spec.app_id);
     let _ = writeln!(
         out,
@@ -10054,27 +10125,9 @@ fn app_readme(spec: &AppSpec) -> String {
         out,
         "\n`tilolang add screen account-settings` creates `ui/account-settings.json` and a callable `screens::account_settings(&theme)` constructor."
     );
-    if spec.template == Template::Graph {
-        let _ = writeln!(
-            out,
-            "\nOpen the serialized screen with `tilolang ui edit ui/main.json`. Script or review it with `tilolang ui tree`, `tilolang ui set`, `tilolang ui apply`, `tilolang ui insert`, `tilolang ui move`, and `tilolang ui validate`. Generate, register, and place an app-owned retained component atomically with `tilolang add component profile-card --mount main --props '{{\"title\":\"Ada\",\"detail\":\"Owner\"}}'`, or mount a document-bound form with `tilolang add component profile-form --template form --mount main --props '{{\"value_path\":\"profile-name\",\"enabled_path\":\"profile-enabled\"}}'`. The generated component registry makes graph-compatible components available to every generated screen automatically."
-        );
-    }
-    if spec.template == Template::Document {
-        let _ = writeln!(
-            out,
-            "\nThe title and body inputs invoke the document's actions; the preview reads the same fields and follows every edit (local, a member's, an undo) with no notification code. Text fields are collaborative text, so concurrent typing merges character by character. `clear` is declared destructive; Undo takes it back, so it runs at once and every surface offers Undo."
-        );
-    }
-    if spec.template == Template::Collection {
-        let _ = writeln!(
-            out,
-            "\nItems live in a `Collection`, so each has a stable id. Actions that take an item's `&Id` are item actions: the palette and agents see every item as a resource of its own, and a row's context menu offers them. `cx.each` builds one retained row per item, so focus and the caret survive other items changing."
-        );
-    }
     let _ = writeln!(
         out,
-        "\nUser-facing strings start in `locales/en-US.ftl`. `tilolang add locale de-DE` registers the locale: it writes a complete editable copy of that message contract, or keeps the catalog already at `locales/de-DE.ftl` and registers it without touching its text. After changing the source, `tilolang locale sync` adds missing units without replacing translations; `tilolang doctor` reports differences deliberately left for a translator while the toolkit falls back to the source catalog."
+        "\n`tilolang add locale de-DE` registers a locale: it writes a complete editable copy of that message contract, or keeps the catalog already at `locales/de-DE.ftl` and registers it without touching its text. After changing the source, `tilolang locale sync` adds missing units without replacing translations; `tilolang doctor` reports differences deliberately left for a translator while the toolkit falls back to the source catalog."
     );
     let _ = writeln!(out, "\nApp id: `{}`", spec.app_id);
     if spec.app_id.starts_with("local.dev.") {
@@ -10084,19 +10137,6 @@ fn app_readme(spec: &AppSpec) -> String {
         );
     }
     out
-}
-
-fn readme_action_example(template: Template) -> (&'static str, &'static str, &'static str) {
-    match template {
-        Template::Starter => ("greeting", "clear", "{}"),
-        Template::Document => (
-            "document",
-            "set-content",
-            r#"{"title":"Plan","body":"Ship it"}"#,
-        ),
-        Template::Collection => ("items", "add", r#"{"title":"Buy milk"}"#),
-        Template::Graph => ("graph-project", "create", "{}"),
-    }
 }
 
 #[cfg(test)]

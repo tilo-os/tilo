@@ -982,8 +982,12 @@ struct AndroidPackageArgs {
 }
 
 #[derive(clap::Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one command-line switch the person chooses: a Rust starter, a template list, a preview, or the dev loop"
+)]
 struct NewArgs {
-    /// Cargo package name, for example `reading-list`.
+    /// App name, for example `reading-list`.
     name: Option<String>,
 
     /// Reverse-DNS application id. Defaults to `so.tilo.<name>` in the Tilo
@@ -997,8 +1001,14 @@ struct NewArgs {
     title: Option<String>,
 
     /// Starter shape to generate; `--list-templates` describes each.
-    #[arg(long, value_enum, conflicts_with = "from_example")]
+    #[arg(long, value_enum, conflicts_with_all = ["from_example", "rust"])]
     template: Option<TemplateArg>,
+
+    /// Create the one Rust starter crate instead of a tilolang package. It is built on the app
+    /// framework's `ApplicationDefinition` and `AppComponent`, launched by the SDK's shared
+    /// launcher, and publishes the same actions a tilolang app does.
+    #[arg(long, conflicts_with_all = ["from_example", "template"])]
+    rust: bool,
 
     /// Start from a complete example package (tilolang) instead of a
     /// template, renamed to this app; `tilolang examples` lists them.
@@ -1007,12 +1017,13 @@ struct NewArgs {
 
     /// List the templates `--template` accepts, then exit.
     #[arg(long, conflicts_with_all = [
-        "name", "id", "title", "template", "from_example", "directory", "ui_path", "sdk_git",
+        "name", "id", "title", "template", "from_example", "rust", "directory", "ui_path", "sdk_git",
         "sdk_rev", "dry_run", "dev",
     ])]
     list_templates: bool,
 
-    /// Destination directory. Defaults to `apps/<name>` in a Tilo checkout.
+    /// Destination directory. Defaults to `apps/tl/<name>` in a Tilo checkout, or
+    /// `apps/<name>` with `--rust`.
     #[arg(long)]
     directory: Option<PathBuf>,
 
@@ -1052,8 +1063,8 @@ struct NewArgs {
     dev: bool,
 }
 
-/// Every template starts on the app framework: a `#[derive(Model)]` resource,
-/// `#[action]` edits and a view bound to them.
+/// Every template writes a tilolang package: a typed resource, its actions and a view
+/// bound to them. `--rust` writes the one Rust starter instead.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum TemplateArg {
     /// One resource, one action and one bound field: the smallest correct app.
@@ -1062,7 +1073,7 @@ enum TemplateArg {
     Document,
     /// A list of items the user adds, edits, checks off and removes.
     Collection,
-    /// Serialized, live-editable screens above controls bound to the resource.
+    /// Two places of one window, a view of its own, and controls bound to the resource.
     Graph,
     // Templates earlier versions had, now examples; naming one says which.
     #[value(hide = true)]
@@ -2962,12 +2973,24 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
     if let Some(example) = args.from_example.as_deref() {
         return new_from_example(example, &args);
     }
+    if !args.rust
+        && (args.ui_path.is_some()
+            || args.sdk_git.is_some()
+            || args.sdk_rev.is_some()
+            || args.sdk_version.is_some())
+    {
+        anyhow::bail!(
+            "a tilolang package builds on the tilolang runtime and needs no SDK; pass `--rust` to create the Rust starter"
+        );
+    }
     let start_dev = args.dev;
+    let rust = args.rust;
     let request = tilo_app_builder::NewAppRequest {
         name: args.name,
         app_id: args.id,
         title: args.title,
         template: args.template.map(TemplateArg::template).transpose()?,
+        rust,
         directory: args.directory,
         ui_path: args.ui_path,
         sdk_git: args.sdk_git,
@@ -2975,11 +2998,19 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
         sdk_version: args.sdk_version,
         dry_run: args.dry_run,
     };
-    let outcome = if interactive {
+    let mut outcome = if interactive {
         tilo_app_builder::create_app_interactive(request)?
     } else {
         tilo_app_builder::create_app(request)?
     };
+    // A tilolang package's ids are drawn from a compile of its own sources, so two packages never
+    // share a declaration id. A dry run lists the lock it would write.
+    if !rust {
+        if !outcome.dry_run {
+            draw_package_ids(&outcome.destination)?;
+        }
+        outcome.files.push(PathBuf::from("app.ids"));
+    }
     let report = outcome.to_json();
     if start_dev {
         println!("{}", outcome.headline());
@@ -2998,6 +3029,19 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
         println!("{}", outcome.summary());
     }
     Ok(report)
+}
+
+/// Compile the package at `dir` and commit the ids its declarations were drawn, as
+/// `tilolang check --write-ids` does.
+fn draw_package_ids(dir: &Path) -> Result<()> {
+    let (built, _) = tilolang_cli::compile(dir, &[], &mut tilolang::OsEntropy::default())
+        .map_err(anyhow::Error::msg)?;
+    let package = built
+        .iter()
+        .find(|package| package.dir == dir)
+        .ok_or_else(|| anyhow::anyhow!("{}: the package did not compile", dir.display()))?;
+    tilolang::source::write_ids(package).map_err(anyhow::Error::msg)?;
+    Ok(())
 }
 
 /// `tilolang new NAME --from-example EXAMPLE`: the example's package, made the app NAME. In a
@@ -3097,7 +3141,9 @@ fn list_templates() -> Value {
             template["description"].as_str().unwrap_or_default()
         );
     }
-    println!("\nCreate one with `tilolang new NAME --template NAME`.");
+    println!(
+        "\nCreate one with `tilolang new NAME --template NAME`, or a Rust starter with `tilolang new NAME --rust`."
+    );
     json!({ "templates": templates })
 }
 
@@ -3540,5 +3586,85 @@ mod tests {
                 .unwrap()
                 .contains("Recent projects")
         );
+    }
+    /// Each template writes a tilolang package under the app's own id, with an ids lock the
+    /// compiler drew, and the package compiles.
+    #[test]
+    fn new_templates_write_tilolang_packages_that_compile() {
+        for (name, template) in [
+            ("a-starter", TemplateArg::Starter),
+            ("a-document", TemplateArg::Document),
+            ("a-collection", TemplateArg::Collection),
+            ("a-graph", TemplateArg::Graph),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let directory = temp.path().join(name);
+            run_new(
+                NewArgs {
+                    name: Some(name.into()),
+                    id: None,
+                    title: None,
+                    template: Some(template),
+                    rust: false,
+                    from_example: None,
+                    list_templates: false,
+                    directory: Some(directory.clone()),
+                    ui_path: None,
+                    sdk_git: None,
+                    sdk_rev: None,
+                    sdk_version: None,
+                    dry_run: false,
+                    dev: false,
+                },
+                false,
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error:#}"));
+            let source = std::fs::read_to_string(directory.join("app.tl")).unwrap();
+            assert!(
+                source.starts_with(&format!("app local.dev.{name} ")),
+                "{source}"
+            );
+            assert!(std::fs::read_to_string(directory.join("README.md")).is_ok());
+            let ids = std::fs::read_to_string(directory.join("app.ids")).unwrap();
+            assert!(ids.contains(" = "), "{name}: {ids}");
+            let (built, _) =
+                tilolang_cli::compile(&directory, &[], &mut tilolang::OsEntropy::default())
+                    .unwrap();
+            assert!(
+                built.iter().any(|package| package.dir == directory),
+                "{name}"
+            );
+        }
+    }
+
+    /// `--rust` writes the one Rust starter crate, not a tilolang package.
+    #[test]
+    fn new_rust_writes_the_starter_crate() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("a-rust");
+        run_new(
+            NewArgs {
+                name: Some("a-rust".into()),
+                id: None,
+                title: None,
+                template: None,
+                rust: true,
+                from_example: None,
+                list_templates: false,
+                directory: Some(directory.clone()),
+                ui_path: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/ui-core")),
+                sdk_git: None,
+                sdk_rev: None,
+                sdk_version: None,
+                dry_run: false,
+                dev: false,
+            },
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{error:#}"));
+        assert!(directory.join("Cargo.toml").is_file());
+        assert!(directory.join("src/lib.rs").is_file());
+        assert!(directory.join("tests/app.rs").is_file());
+        assert!(!directory.join("app.tl").exists());
     }
 }

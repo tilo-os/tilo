@@ -441,20 +441,20 @@ async fn cached_private_metadata_is_filtered_on_wire_and_bridge_for_authenticate
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-struct FrameworkReadAction;
-impl tilo_actions::Action for FrameworkReadAction {
+struct DocumentReadAction;
+impl tilo_actions::Action for DocumentReadAction {
     fn apply(&self, _: &mut automerge::AutoCommit) -> Result<(), tilo_actions::ActionError> {
         Ok(())
     }
 }
-struct FrameworkProjection;
+struct PublicDocument;
 #[cfg(test)]
-impl tilo_resource::Resource for FrameworkProjection {
-    const KIND: &'static str = "test.framework-projection";
+impl tilo_resource::Resource for PublicDocument {
+    const KIND: &'static str = "test.public-document";
     const LABEL: &'static str = "Public document";
     const READABLE: bool = true;
     type State = ();
-    type Action = FrameworkReadAction;
+    type Action = DocumentReadAction;
     fn read(_: &tilo_resource::Doc) -> Result<(), tilo_resource::ModelError> {
         Ok(())
     }
@@ -468,7 +468,7 @@ impl tilo_resource::Resource for FrameworkProjection {
                         "Private view",
                         OperationKind::View,
                         "test.private-view",
-                        &FrameworkReadAction,
+                        &DocumentReadAction,
                     )
                     .unwrap(),
                 ),
@@ -488,31 +488,34 @@ impl tilo_resource::Resource for FrameworkProjection {
         Ok(serde_json::json!({"text": "Public content"}))
     }
 }
-struct FrameworkProjectionApp;
-impl app_framework::framework::ResourceApp for FrameworkProjectionApp {
-    type Resource = FrameworkProjection;
-    const ID: &'static str = "so.tilo.test-framework-projection";
-    const TITLE: &'static str = "Public document";
-    fn view(_: &mut app_framework::framework::ViewCx<FrameworkProjection>) -> ui::Element {
-        Box::new(tilo_ui_controls::widget::Text::new("Public document"))
-    }
-}
-
 #[tokio::test(flavor = "current_thread")]
-async fn framework_projection_keeps_private_child_metadata_off_signed_wire_and_bridge() {
+async fn document_projection_keeps_private_child_metadata_off_signed_wire_and_bridge() {
     tokio::task::LocalSet::new()
         .run_until(Box::pin(async {
             let fixture = Fixture::new().await;
-            let mut app =
-                app_framework::framework::testing::HeadlessApp::<FrameworkProjectionApp>::new()
-                    .unwrap();
-            app.settle();
-            let resources = app.harness().resources();
-            let descriptors = tilo_actions::api::survey(&resources);
-            let mut published = Vec::new();
-            // Export the real framework's governing actions, not a hand-written
+            // The resource's own declaration publishes its governing actions, not a hand-written
             // assertion about what a readable parent ought to publish.
-            for id in ["test.framework-projection", "public-child", "private-child"] {
+            let mut root = tilo_resource::publish::<PublicDocument>(
+                "test.public-document",
+                "Public document",
+                &(),
+            );
+            // The record and its document children publish the read of what they hold, as a
+            // record in a window does; the private child publishes only its own view.
+            root.actions.push(tilo_resource::read::spec(None));
+            for child in &mut root.children {
+                if <PublicDocument as tilo_resource::Resource>::document_child(
+                    &(),
+                    child.id.as_str(),
+                ) {
+                    child
+                        .actions
+                        .push(tilo_resource::read::spec(Some(child.id.as_str())));
+                }
+            }
+            let descriptors = tilo_actions::api::survey(&[root]);
+            let mut published = Vec::new();
+            for id in ["test.public-document", "public-child", "private-child"] {
                 let descriptor = descriptors
                     .iter()
                     .find(|d| d.address.resource == id && d.contract.reads_document())
@@ -521,7 +524,7 @@ async fn framework_projection_keeps_private_child_metadata_off_signed_wire_and_b
                             .iter()
                             .find(|d| d.address.resource == id && d.address.action == "render")
                     })
-                    .expect("framework governing action");
+                    .expect("the record's governing action");
                 let descriptor = runtime_collab::ExportedAction::from(descriptor);
                 let visibility = runtime_collab::RowVisibility {
                     action: descriptor.action.clone(),
@@ -529,10 +532,10 @@ async fn framework_projection_keeps_private_child_metadata_off_signed_wire_and_b
                     governing_kind: Some(descriptor.operation_kind),
                 };
                 let row = runtime_collab::ActionDirectoryRow {
-                    parent_resource: if id == "test.framework-projection" {
+                    parent_resource: if id == "test.public-document" {
                         String::new()
                     } else {
-                        "test.framework-projection".into()
+                        "test.public-document".into()
                     },
                     resource: descriptor.resource.clone(),
                     resource_kind: descriptor.resource_kind.clone(),
@@ -587,7 +590,7 @@ async fn framework_projection_keeps_private_child_metadata_off_signed_wire_and_b
 
 fn document_read_rows() -> Vec<runtime_collab::ActionDirectoryRow> {
     let mut published = rows();
-    // Like a framework resource's `read`: a View that reads the
+    // Like a record in a window's `read`: a View that reads the
     // document, not the publishing person's private UI state.
     let mut document_reads = published[2..4].to_vec();
     for row in &mut document_reads {

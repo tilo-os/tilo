@@ -1594,7 +1594,7 @@ readers = [
 
 [[cargo]]
 package = "tilo-app-template-smoke"
-inputs = ["crates/lang/tilo-app-builder/templates/", "crates/lang/tilo-app-builder/src/lib.rs"]
+inputs = ["crates/lang/tilo-app-builder/templates/starter.ftl", "crates/lang/tilo-app-builder/templates/starter.rs", "crates/lang/tilo-app-builder/templates/tests/starter.rs", "crates/lang/tilo-app-builder/templates/tests/native.rs"]
 readers = ["tools/tilo-app-template-smoke/src/lib.rs"]
 
 [[cargo]]

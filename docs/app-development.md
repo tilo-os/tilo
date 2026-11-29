@@ -59,6 +59,10 @@ tilolang examples
 tilolang new my-list --from-example shared-checklist
 ```
 
+Templates are tilolang packages. For an app that needs Rust, `tilolang new NAME
+--rust` writes the one Rust starter crate, built on the app framework's
+`ApplicationDefinition` and `AppComponent`.
+
 `tilolang dev` builds the app, opens it and rebuilds on every save; the open
 document, screen and caret carry over, and a failed build leaves the last good
 version running. The other everyday commands:

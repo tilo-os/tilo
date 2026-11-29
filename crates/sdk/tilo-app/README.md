@@ -76,9 +76,9 @@ impl ResourceApp for App {
 ui::main!(App);
 ```
 
-The complete app, with its catalog, tests and screenshot scenarios, is
-[examples/apps/counter](https://code.tilo.so/tilo/tilo/src/branch/main/examples/apps/counter).
-`tilo-app` re-exports the [`tilo-ui`](https://crates.io/crates/tilo-ui) toolkit,
+`tilolang new NAME --rust` writes the smallest complete Rust app: this resource and
+its action, a field bound to it, and tests that prove the action, its history and
+undo. `tilo-app` re-exports the [`tilo-ui`](https://crates.io/crates/tilo-ui) toolkit,
 so an app reaches every shared component through `ui::`.
 
 ## Learn more

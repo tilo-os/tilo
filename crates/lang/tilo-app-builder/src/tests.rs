@@ -11,6 +11,7 @@ fn request(dir: PathBuf) -> NewAppRequest {
         app_id: None,
         title: None,
         template: Some(Template::Starter),
+        rust: true,
         directory: Some(dir),
         ui_path: None,
         sdk_git: None,
@@ -77,19 +78,6 @@ fn copy_tree(from: &Path, to: &Path) {
     std::fs::set_permissions(to, std::fs::metadata(from).unwrap().permissions()).unwrap();
 }
 
-fn fixture_sdk(workspace_member: bool) -> AppSdk {
-    if workspace_member {
-        AppSdk::Workspace {
-            ui_path: PathBuf::from("../../crates/ui/ui-core"),
-        }
-    } else {
-        AppSdk::Standalone(standalone::Standalone {
-            source: standalone::SdkSource::Checkout(PathBuf::from("../tilo")),
-            baseline: standalone::Baseline::embedded().expect("embedded SDK baseline"),
-        })
-    }
-}
-
 /// A fresh directory holding the app `build` lays out at `name`; the directory goes with the
 /// first value.
 fn app_in_temp(name: &str, build: fn(&Path)) -> (tempfile::TempDir, PathBuf) {
@@ -129,7 +117,9 @@ fn minimal_generated_graph_app(root: &Path) {
     .unwrap();
     std::fs::write(
         root.join("src/lib.rs"),
-        format!("pub mod screens;\n\n{GRAPH_APP_TEMPLATE}"),
+        format!(
+            "pub mod screens;\n\nfn root() -> ui::widget::Element {{\n    use ui::prelude::*;\n    let context = crate::components::ui_graph_context();\n    {GENERATED_GRAPH_ROUTER_CALL}\n}}\n"
+        ),
     )
     .unwrap();
 }
@@ -359,7 +349,9 @@ fn components_register_and_mount_only_with_compatible_typed_props() {
         assert!(!app.join("src/components/profile_card.rs").exists());
         std::fs::write(
             app.join("src/lib.rs"),
-            format!("pub mod screens;\n\n{GRAPH_APP_TEMPLATE}"),
+            format!(
+                "pub mod screens;\n\nfn root() -> ui::widget::Element {{\n    use ui::prelude::*;\n    let context = crate::components::ui_graph_context();\n    {GENERATED_GRAPH_ROUTER_CALL}\n}}\n"
+            ),
         )
         .unwrap();
 
@@ -534,87 +526,6 @@ fn components_register_and_mount_only_with_compatible_typed_props() {
             BTreeSet::from(["profile-card".to_owned()])
         );
         assert!(registry.contains("profile_card::register_ui_graph(context)"));
-    }
-
-    {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path().join("graph-form-app");
-        let mut new_app = request(app.clone());
-        new_app.template = Some(Template::Graph);
-        create_app(new_app).unwrap();
-
-        let graph_before = std::fs::read(app.join("ui/main.json")).unwrap();
-        let invalid_mount = add_app_artifact(add(
-            &app,
-            AddArtifact::GraphComponent {
-                name: "broken-form".into(),
-                template: ComponentTemplate::Form,
-                mount: ComponentMount {
-                    props: serde_json::json!({"value_path": "profile-name", "enabled_path": ""})
-                        .to_string(),
-                    ..ComponentMount::form("main", "broken-form")
-                },
-            },
-        ))
-        .unwrap_err();
-        assert!(
-            invalid_mount
-                .to_string()
-                .contains("requires non-empty string prop \"enabled_path\"")
-        );
-        assert!(!app.join("src/components/broken_form.rs").exists());
-        assert_eq!(
-            std::fs::read(app.join("ui/main.json")).unwrap(),
-            graph_before
-        );
-
-        let outcome = add_app_artifact(add(
-            &app,
-            AddArtifact::GraphComponent {
-                name: "profile-form".into(),
-                template: ComponentTemplate::Form,
-                mount: ComponentMount::form("main", "profile-form"),
-            },
-        ))
-        .unwrap();
-
-        assert_eq!(outcome.next_command.as_deref(), Some("tilolang dev"));
-        assert!(matches!(
-            load_ui_graph(&app.join("ui/main.json")).unwrap().node("profile-form"),
-            Some(tilo_ui_graph::UiNode::Component { name, props, .. })
-                if name == "profile-form"
-                    && props.get("value_path") == Some(&serde_json::json!("profile-form-value"))
-                    && props.get("enabled_path") == Some(&serde_json::json!("profile-form-enabled"))
-        ));
-        let source = std::fs::read_to_string(app.join("src/components/profile_form.rs")).unwrap();
-        assert!(source.contains(r#"("value_path", GraphPropKind::Path)"#));
-        assert!(source.contains("TextInput::from_state(&values.text(value_path))"));
-        assert!(source.contains("pub fn register_ui_graph("));
-        let report = doctor_app(&app).unwrap();
-        assert!(report.is_ready(), "{}", report.summary());
-        assert!(report.checks.iter().any(|check| {
-            check.label == "UI component"
-                && check.status == DoctorStatus::Pass
-                && check.detail.contains("profile-form")
-        }));
-
-        edit_ui_graph(
-            &app.join("ui/main.json"),
-            UiGraphEdit::SetProperty {
-                id: "profile-form".into(),
-                property: "props.enabled_path".into(),
-                value: serde_json::json!(""),
-            },
-        )
-        .unwrap();
-        let invalid = doctor_app(&app).unwrap();
-        assert!(!invalid.is_ready());
-        assert!(invalid.checks.iter().any(|check| {
-            check.label == "UI component"
-                && check
-                    .detail
-                    .contains("requires non-empty string prop \"enabled_path\"")
-        }));
     }
 }
 
@@ -851,240 +762,6 @@ tilo_test_env::scenario! {
             assert_eq!(std::fs::read_to_string(first).unwrap(), "before\n");
             assert!(!second.exists());
         }
-    }
-}
-
-#[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "one scenario test: each phase is a former standalone test kept verbatim as a scoped block"
-)]
-fn screen_scenarios_scaffold_plan_and_run_isolated_workflows() {
-    let graph = Scaffold::new(Template::Graph);
-    {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path().join("preferences");
-        graph.copy_to(&app);
-        add_app_artifact(add(
-            &app,
-            AddArtifact::Screen {
-                name: "settings".into(),
-                title: None,
-                template: ScreenTemplate::Settings,
-                link_from: Some("main".into()),
-            },
-        ))
-        .unwrap();
-
-        let outcome = add_app_artifact(add(
-            &app,
-            AddArtifact::Scenario {
-                name: "settings-smoke".into(),
-                screen: Some("settings".into()),
-            },
-        ))
-        .unwrap();
-        assert_eq!(
-            outcome.next_command.as_deref(),
-            Some("tilolang scenario run settings-smoke")
-        );
-        let source = std::fs::read_to_string(&outcome.files[0]).unwrap();
-        let actions = tilo_headless_schema::parse_actions(&source).unwrap();
-        assert_eq!(actions.len(), 5);
-        let value: serde_json::Value = serde_json::from_str(&source).unwrap();
-        let targets = value
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|action| action["perform"]["target"].as_str().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            targets,
-            [
-                "open-settings",
-                "notifications",
-                "compact",
-                "analytics",
-                "save"
-            ]
-        );
-    }
-
-    {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path().join("starter");
-        create_app(request(app.clone())).unwrap();
-        add_app_artifact(add(
-            &app,
-            AddArtifact::Screen {
-                name: "settings".into(),
-                title: None,
-                template: ScreenTemplate::Settings,
-                link_from: None,
-            },
-        ))
-        .unwrap();
-        let scenario = app.join("tests/scenarios/settings-smoke.json");
-        let error = add_app_artifact(add(
-            &app,
-            AddArtifact::Scenario {
-                name: "settings-smoke".into(),
-                screen: Some("settings".into()),
-            },
-        ))
-        .unwrap_err();
-        assert!(error.to_string().contains("screens::router"), "{error:#}");
-        assert!(!scenario.exists());
-    }
-
-    {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path().join("scenario-app");
-        graph.copy_to(&app);
-        let scenario_dir = app.join("tests/scenarios");
-        std::fs::create_dir_all(&scenario_dir).unwrap();
-        std::fs::write(scenario_dir.join("zeta.json"), "[]\n").unwrap();
-        std::fs::write(scenario_dir.join("alpha.json"), "[]\n").unwrap();
-
-        let plan = plan_scenario_suite(&ScenarioRunRequest {
-            start: app.clone(),
-            name: None,
-            viewport: None,
-            artifacts: None,
-            audit: false,
-        })
-        .unwrap();
-        assert_eq!(
-            plan.cases
-                .iter()
-                .map(|case| case.name.as_str())
-                .collect::<Vec<_>>(),
-            ["default", "alpha", "zeta"]
-        );
-
-        std::fs::write(scenario_dir.join("broken.json"), "{not json}\n").unwrap();
-        let artifacts = app.join("scenario-artifacts");
-        let error = plan_scenario_suite(&ScenarioRunRequest {
-            start: app,
-            name: None,
-            viewport: None,
-            artifacts: Some(artifacts.clone()),
-            audit: false,
-        })
-        .unwrap_err();
-        assert!(error.to_string().contains("broken.json"), "{error:#}");
-        assert!(
-            !artifacts.exists(),
-            "prevalidation must finish before artifact publication"
-        );
-    }
-
-    {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path().join("scenario-app");
-        graph.copy_to(&app);
-        std::fs::create_dir_all(app.join("tests/scenarios")).unwrap();
-        std::fs::write(app.join("tests/scenarios/smoke.json"), "[]\n").unwrap();
-
-        let plan = plan_scenario_suite(&ScenarioRunRequest {
-            start: app,
-            name: Some("smoke".into()),
-            viewport: Some((1024, 768)),
-            artifacts: Some(PathBuf::from("target/scenario-artifacts")),
-            audit: true,
-        })
-        .unwrap();
-        assert_eq!(plan.len(), 1);
-        assert_eq!(
-            plan.artifact_dir(),
-            Some(plan.app_dir.join("target/scenario-artifacts").as_path())
-        );
-        let payload = plan.cases[0].args.last().unwrap().to_string_lossy();
-        assert!(payload.contains("\"viewport\":[1024,768]"), "{payload}");
-        assert!(payload.contains("\"audit\":true"), "{payload}");
-        for artifact in [
-            "smoke.inspect.json",
-            "smoke.targets.json",
-            "smoke.document.json",
-            "smoke.audit.json",
-        ] {
-            assert!(payload.contains(artifact), "{payload}");
-        }
-    }
-
-    {
-        let temp = tempfile::tempdir().unwrap();
-        let case = |name: &str, script: &str| ScenarioCasePlan {
-            name: name.into(),
-            source: temp.path().join(format!("{name}.json")),
-            args: vec![OsString::from("-c"), OsString::from(script)],
-        };
-        let plan = ScenarioSuitePlan {
-            app_dir: temp.path().to_path_buf(),
-            build: CargoPlan {
-                app_dir: temp.path().to_path_buf(),
-                program: OsString::from("false"),
-                args: Vec::new(),
-            },
-            bin: None,
-            artifact_dir: Some(temp.path().join("artifacts")),
-            cases: vec![
-                case(
-                    "isolated",
-                    "test -n \"$XDG_DATA_HOME\" && test -z \"$TILO_WORKSPACE_ID\"",
-                ),
-                case("failure", "exit 7"),
-                case("continued", "exit 0"),
-            ],
-        };
-
-        let outcome = plan.run_cases(Path::new("/bin/sh")).unwrap();
-        assert!(temp.path().join("artifacts").is_dir());
-        assert_eq!(outcome.passed, ["isolated", "continued"]);
-        assert_eq!(outcome.failed.len(), 1);
-        assert_eq!(outcome.failed[0].name, "failure");
-        assert!(outcome.failed[0].detail.contains('7'));
-    }
-
-    {
-        let temp = tempfile::tempdir().unwrap();
-        let manifest = temp.path().join("Cargo.toml");
-        std::fs::write(&manifest, "").unwrap();
-        let app = temp.path().join("app");
-        std::fs::write(
-            &app,
-            "#!/bin/sh\ncase \"$XDG_CONFIG_HOME\" in */tilo-scenario-*) exit 0;; esac\nexit 9\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&app, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-        let artifact = serde_json::json!({
-            "reason": "compiler-artifact",
-            "manifest_path": manifest.canonicalize().unwrap(),
-            "target": {"name": "app"},
-            "executable": app,
-            "filenames": [app],
-        });
-        let build = format!(
-            "case \"$XDG_CONFIG_HOME\" in */tilo-scenario-*) exit 3;; esac; echo '{artifact}'"
-        );
-        let plan = ScenarioSuitePlan {
-            app_dir: temp.path().to_path_buf(),
-            build: CargoPlan {
-                app_dir: temp.path().to_path_buf(),
-                program: OsString::from("/bin/sh"),
-                args: vec![OsString::from("-c"), OsString::from(build)],
-            },
-            bin: Some("app".into()),
-            artifact_dir: None,
-            cases: vec![ScenarioCasePlan {
-                name: "default".into(),
-                source: temp.path().join("default.json"),
-                args: Vec::new(),
-            }],
-        };
-        let outcome = plan.execute().unwrap();
-        assert_eq!(outcome.passed, ["default"], "{:?}", outcome.failed);
     }
 }
 
@@ -2592,176 +2269,6 @@ fn the_interactive_wizard_retries_declines_and_cancels_cleanly() {
 }
 
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "one scenario test: each phase is a former standalone test kept verbatim as a scoped block"
-)]
-fn doctor_validates_generated_screens_components_and_contracts() {
-    let graph = Scaffold::new(Template::Graph);
-    {
-        let temp = tempfile::tempdir().expect("temp dir");
-        let destination = temp.path().join("project-maker");
-        graph.copy_to(&destination);
-        add_app_artifact(add(
-            &destination,
-            AddArtifact::Locale {
-                locale: "de-DE".into(),
-            },
-        ))
-        .unwrap();
-        add_app_artifact(add(
-            &destination,
-            AddArtifact::Scenario {
-                name: "empty-state".into(),
-                screen: None,
-            },
-        ))
-        .unwrap();
-
-        let healthy = doctor_app(&destination).unwrap();
-        assert!(healthy.is_ready(), "{}", healthy.summary());
-        assert!(
-            healthy
-                .checks
-                .iter()
-                .any(|check| check.label == "UI graph" && check.detail == "ui/main.json")
-        );
-        assert!(healthy.checks.iter().any(|check| {
-            check.label == "locale registry" && check.detail == "2 embedded catalog(s)"
-        }));
-
-        let translated_path = destination.join("locales/de-DE.ftl");
-        let complete_translation = std::fs::read_to_string(&translated_path).unwrap();
-        std::fs::write(
-            &translated_path,
-            complete_translation.replace("graph-create = Create\n", ""),
-        )
-        .unwrap();
-        let drifted = doctor_app(&destination).unwrap();
-        assert!(
-            drifted.is_ready(),
-            "source fallback keeps a structurally valid app runnable"
-        );
-        assert!(drifted.checks.iter().any(|check| {
-            check.label == "locale contract"
-                && check.status == DoctorStatus::Warning
-                && check.detail.contains("missing graph-create")
-        }));
-        std::fs::write(&translated_path, complete_translation).unwrap();
-
-        std::fs::write(destination.join("ui/main.json"), "{not json\n").unwrap();
-        std::fs::write(
-            destination.join("locales/de-DE.ftl"),
-            "broken = { $missing\n",
-        )
-        .unwrap();
-        std::fs::write(
-            destination.join("tests/scenarios/empty-state.json"),
-            r#"[{"unknown":"operation"}]"#,
-        )
-        .unwrap();
-
-        let broken = doctor_app(&destination).unwrap();
-        assert!(!broken.is_ready());
-        let summary = broken.summary();
-        assert!(summary.contains("ui/main.json"), "{summary}");
-        assert!(summary.contains("locales/de-DE.ftl"), "{summary}");
-        assert!(summary.contains("unknown action"), "{summary}");
-        assert!(broken.checks.iter().any(|check| {
-            check.label == "headless scenario" && check.status == DoctorStatus::Warning
-        }));
-    }
-
-    {
-        let temp = tempfile::tempdir().expect("temp dir");
-        let destination = temp.path().join("component-app");
-        graph.copy_to(&destination);
-        add_app_artifact(add(
-            &destination,
-            AddArtifact::GraphComponent {
-                name: "profile-card".into(),
-                template: ComponentTemplate::Display,
-                mount: ComponentMount::display("main", "profile-card"),
-            },
-        ))
-        .unwrap();
-
-        let healthy = doctor_app(&destination).unwrap();
-        assert!(healthy.is_ready(), "{}", healthy.summary());
-        assert!(healthy.checks.iter().any(|check| {
-            check.label == "UI component"
-                && check.status == DoctorStatus::Pass
-                && check.detail.contains("profile-card")
-        }));
-
-        let graph = destination.join("ui/main.json");
-        edit_ui_graph(
-            &graph,
-            UiGraphEdit::SetProperty {
-                id: "profile-card".into(),
-                property: "props.detail".into(),
-                value: serde_json::json!(42),
-            },
-        )
-        .unwrap();
-        let invalid_props = doctor_app(&destination).unwrap();
-        assert!(!invalid_props.is_ready());
-        assert!(invalid_props.checks.iter().any(|check| {
-            check.label == "UI component"
-                && check.detail.contains("requires string prop \"detail\"")
-        }));
-        edit_ui_graph(
-            &graph,
-            UiGraphEdit::SetProperty {
-                id: "profile-card".into(),
-                property: "props.detail".into(),
-                value: serde_json::json!("Owner"),
-            },
-        )
-        .unwrap();
-
-        let registry_path = destination.join("src/components/mod.rs");
-        let registry = std::fs::read_to_string(&registry_path).unwrap();
-        std::fs::write(
-            &registry_path,
-            registry.replace("// tilolang:graph-component=profile-card\n", ""),
-        )
-        .unwrap();
-        let missing_factory = doctor_app(&destination).unwrap();
-        assert!(!missing_factory.is_ready());
-        assert!(missing_factory.checks.iter().any(|check| {
-            check.label == "UI component" && check.detail.contains("has no graph factory")
-        }));
-    }
-
-    {
-        let (_temp, app) = app_in_temp("custom-context", minimal_app);
-        std::fs::create_dir(app.join("ui")).unwrap();
-        let document = tilo_ui_graph::UiDocument::new(tilo_ui_graph::UiNode::Component {
-            id: "custom".into(),
-            name: "custom-card".into(),
-            props: serde_json::Map::new(),
-        });
-        std::fs::write(app.join("ui/main.json"), document.to_json_pretty().unwrap()).unwrap();
-        std::fs::write(
-                app.join("src/lib.rs"),
-                "pub fn app_root() { let _context = ui::UiBuildContext::default().with_component(\"custom-card\", |_| unreachable!()); }\n",
-            )
-            .unwrap();
-
-        let report = doctor_app(&app).unwrap();
-        assert!(report.checks.iter().any(|check| {
-            check.label == "UI components"
-                && check.status == DoctorStatus::Warning
-                && check.detail.contains("app-owned build context")
-        }));
-        assert!(!report.checks.iter().any(|check| {
-            check.label == "component registry" && check.status == DoctorStatus::Fail
-        }));
-    }
-}
-
-#[test]
 fn creation_inputs_are_validated_and_printed_safely() {
     {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2805,6 +2312,7 @@ fn creation_inputs_are_validated_and_printed_safely() {
 
     {
         let outcome = CreateOutcome {
+            rust: true,
             destination: PathBuf::from("/tmp/O'Reilly app"),
             package_name: "reading-list".into(),
             app_id: "org.example.reading-list".into(),
@@ -2887,13 +2395,15 @@ tilo_test_env::scenario! {
             // A name that passes gets a default id that passes too, in and out of the workspace.
             if valid {
                 for workspace_member in [false, true] {
-                    let id = default_app_id(name, workspace_member);
+                    let id = default_app_id(name, workspace_member, true);
                     assert!(validate_app_id(&id).is_ok(), "{name:?} gets {id:?}");
                 }
             }
         }
-        assert_eq!(default_app_id("a-1-b", false), "local.dev.a.1.b");
-        assert_eq!(default_app_id("a-1-b", true), "so.tilo.a.1.b");
+        assert_eq!(default_app_id("a-1-b", false, true), "local.dev.a.1.b");
+        assert_eq!(default_app_id("a-1-b", false, false), "local.dev.a-1-b");
+        assert_eq!(default_app_id("a-1-b", true, true), "so.tilo.a.1.b");
+        assert_eq!(default_app_id("a-1-b", true, false), "so.tilo.a-1-b");
 
         for (id, valid) in [
             ("local.dev.reading-list", true),
@@ -2977,219 +2487,80 @@ tilo_test_env::scenario! {
     }
 }
 
-tilo_test_env::scenario! {
-    fn templates_generate_valid_apps_that_teach_the_toolkit;
-
-    phase each_template_composes_the_toolkit_patterns_it_teaches;
-    {
-        {
-            for template in Template::ALL {
-                let spec = AppSpec {
-                    package_name: "notes".into(),
-                    crate_name: "notes".into(),
-                    title: "Notes".into(),
-                    app_id: "so.tilo.notes".into(),
-                    sdk: AppSdk::Workspace {
-                        ui_path: PathBuf::from("../../crates/ui/ui-core"),
-                    },
-                    template,
-                };
-                let files = render(&spec).unwrap();
-                let catalog = &files
-                    .iter()
-                    .find(|(path, _)| path == Path::new("locales/en-US.ftl"))
-                    .expect("a source catalog")
-                    .1;
-                let messages = parse_fluent_catalog(catalog).expect("the catalog parses");
-                let source = files
-                    .iter()
-                    .filter(|(path, _)| path.extension().is_none_or(|extension| extension != "ftl"))
-                    .map(|(_, source)| source.as_str())
-                    .collect::<String>();
-                // History messages are looked up by verb name, and what the record and its actions
-                // are called by kind: neither is written out.
-                let history = format!("{}-", tilo_history::app_prefix(&spec.app_id));
-                let actions = format!("{}-", spec.app_id.replace('.', "-"));
-                for id in messages
-                    .entries
-                    .keys()
-                    .filter(|id| !id.starts_with(&history) && !id.starts_with(&actions))
-                {
-                    assert!(
-                        source.contains(&format!("\"{id}\"")),
-                        "{}: {id} is in the catalog but not used",
-                        template.name()
-                    );
-                }
-                for other in Template::ALL.into_iter().filter(|other| *other != template) {
-                    assert!(
-                        !catalog.contains(&format!("{}-", other.name())),
-                        "{} carries {} messages",
-                        template.name(),
-                        other.name()
-                    );
-                }
-            }
-        }
-
-        {
-            let spec = AppSpec {
-                package_name: "errands".into(),
-                crate_name: "errands".into(),
-                title: "Errands".into(),
-                app_id: "so.tilo.errands".into(),
-                sdk: AppSdk::Workspace {
-                    ui_path: PathBuf::from("../../crates/ui/ui-core"),
-                },
-                template: Template::Starter,
-            };
-            let served: toml::Value = toml::from_str(
-                &std::fs::read_to_string(
-                    Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../../os/usr/share/tilo/system-interfaces.toml"),
-                )
-                .expect("the image's interface declaration"),
-            )
-            .expect("it parses");
-            let runtime = served["interfaces"]["runtime"]
-                .as_integer()
-                .expect("runtime");
-            let manifest: toml::Value =
-                toml::from_str(&app_manifest(&spec).expect("manifest")).expect("manifest");
-            let services = manifest["sandbox"]["services"]
-                .as_table()
-                .expect("services");
-            assert!(!services.is_empty());
-            for (name, requirement) in services {
-                assert!(
-                    requirement
-                        .as_str()
-                        .is_some_and(|it| it.ends_with(&format!("@{runtime}"))),
-                    "a new app's {name} speaks runtime {runtime}: {requirement}"
-                );
-            }
-        }
+#[test]
+fn the_rust_starter_renders_a_crate_and_each_template_a_tilolang_package() {
+    let rust = AppSpec {
+        package_name: "demo".into(),
+        crate_name: "demo".into(),
+        title: "Demo".into(),
+        app_id: "so.tilo.demo".into(),
+        sdk: Some(AppSdk::Workspace {
+            ui_path: PathBuf::from("../../crates/ui/ui-core"),
+        }),
+        template: Template::Starter,
+        rust: true,
+    };
+    let rendered = render(&rust).expect("render the Rust starter");
+    let find = |path: &str| {
+        rendered
+            .iter()
+            .find(|(at, _)| at == Path::new(path))
+            .unwrap_or_else(|| panic!("the Rust starter writes {path}"))
+            .1
+            .clone()
+    };
+    for path in [
+        "Cargo.toml",
+        "src/lib.rs",
+        "src/main.rs",
+        "tests/app.rs",
+        "tests/headless-actions.json",
+        "tilo-app.toml",
+        "README.md",
+        "AGENTS.md",
+        "locales/en-US.ftl",
+    ] {
+        find(path);
     }
+    syn::parse_file(&find("src/lib.rs")).expect("generated library is valid Rust syntax");
+    syn::parse_file(&find("src/main.rs")).expect("generated binary is valid Rust syntax");
+    syn::parse_file(&find("tests/app.rs")).expect("generated test is valid Rust syntax");
+    syn::parse_file(&find("src/locales.rs"))
+        .expect("generated locale registry is valid Rust syntax");
+    tilo_headless_schema::parse_actions(&headless_actions(&rust))
+        .expect("generated actions satisfy the runtime grammar");
 
-    phase every_template_generates_valid_rust_actions_and_working_readme_commands;
-    {
-        {
-            for workspace_member in [false, true] {
-                let spec = AppSpec {
-                    package_name: "notes".into(),
-                    crate_name: "notes".into(),
-                    title: "Notes".into(),
-                    app_id: "so.tilo.notes".into(),
-                    sdk: fixture_sdk(workspace_member),
-                    template: Template::Starter,
-                };
-                let readme = app_readme(&spec);
-                assert!(readme.contains(&format!("{}\n", standalone::INSTALL_COMMAND)));
-                assert!(standalone::INSTALL_COMMAND.contains(standalone::DEFAULT_SDK_GIT));
-                assert!(
-                    !readme.contains("tilolang new notes"),
-                    "the README of an app does not scaffold it again"
-                );
-                assert!(!readme.contains("Before publishing"));
-                let local = app_readme(&AppSpec {
-                    app_id: "local.dev.notes".into(),
-                    ..spec
-                });
-                assert!(
-                    local.contains("Before publishing, change it in `tilo-app.toml`"),
-                    "a local.dev id says it cannot be published"
-                );
-            }
-        }
-
-        {
-            for workspace_member in [false, true] {
-                let spec = AppSpec {
-                    package_name: "notes".into(),
-                    crate_name: "notes".into(),
-                    title: "Notes".into(),
-                    app_id: "so.tilo.notes".into(),
-                    sdk: fixture_sdk(workspace_member),
-                    template: Template::Starter,
-                };
-                let manifest: toml::Table =
-                    toml::from_str(&cargo_toml(&spec).expect("render Cargo.toml"))
-                        .expect("generated Cargo.toml");
-                let target = |cfg: &str, name: &str| {
-                    manifest
-                        .get("target")
-                        .and_then(|targets| targets.get(cfg))
-                        .and_then(|target| target.get("dependencies"))
-                        .and_then(|dependencies| dependencies.get(name))
-                        .cloned()
-                };
-                let native = "cfg(not(target_arch = \"wasm32\"))";
-                let hack = target(native, "workspace-hack");
-                assert_eq!(hack.is_some(), workspace_member, "{manifest:#?}");
-                if workspace_member {
-                    assert!(
-                        manifest
-                            .get("dependencies")
-                            .and_then(|dependencies| dependencies.get("workspace-hack"))
-                            .is_none(),
-                        "the hack's native feature set must stay off a wasm32 build"
-                    );
-                    assert!(
-                        manifest
-                            .get("dependencies")
-                            .and_then(|dependencies| dependencies.get("ui"))
-                            .is_some(),
-                        "one SDK dependency for every target: {manifest:#?}"
-                    );
-                    let sections = manifest
-                        .get("target")
-                        .and_then(toml::Value::as_table)
-                        .map_or(0, toml::Table::len);
-                    assert_eq!(sections, 1, "only the hack is target-specific");
-                }
-            }
-        }
-
-        {
-            for template in Template::ALL {
-                let spec = AppSpec {
-                    package_name: "demo".into(),
-                    crate_name: "demo".into(),
-                    title: "Demo".into(),
-                    app_id: "so.tilo.demo".into(),
-                    sdk: AppSdk::Workspace {
-                        ui_path: PathBuf::from("../../crates/ui/ui-core"),
-                    },
-                    template,
-                };
-                let actions: serde_json::Value =
-                    serde_json::from_str(&headless_actions(&spec)).expect("valid action JSON");
-                assert!(actions.is_array());
-                assert!(!actions.as_array().expect("actions").is_empty());
-                tilo_headless_schema::parse_actions(&headless_actions(&spec))
-                    .expect("generated actions satisfy the runtime grammar");
-                syn::parse_file(&app_lib(&spec)).expect("generated library is valid Rust syntax");
-                syn::parse_file(&app_main(&spec)).expect("generated binary is valid Rust syntax");
-                let generated_test = app_test(&spec);
-                assert!(generated_test.contains("initial_native_app_contract_is_certified"));
-                assert!(generated_test.contains("native_app_audit"));
-                syn::parse_file(&generated_test).expect("generated test is valid Rust syntax");
-                let rendered = render(&spec).expect("render complete app");
-                let locale_registry = rendered
-                    .iter()
-                    .find(|(path, _)| path == Path::new("src/locales.rs"))
-                    .expect("generated locale registry");
-                syn::parse_file(&locale_registry.1)
-                    .expect("generated locale registry is valid Rust syntax");
-                if template == Template::Graph {
-                    let registry = screen_registry_source(&["main".into()]);
-                    syn::parse_file(&registry).expect("generated screen registry is valid Rust syntax");
-                    assert!(registry.contains("pub fn main_with("));
-                    assert!(registry.contains("pub fn router_with("));
-                    assert!(registry.contains("context.clone().with_router"));
-                }
-            }
-        }
+    for template in Template::ALL {
+        let tl = AppSpec {
+            package_name: "demo".into(),
+            crate_name: "demo".into(),
+            title: "Demo".into(),
+            app_id: "so.tilo.demo".into(),
+            sdk: None,
+            template,
+            rust: false,
+        };
+        let files = render(&tl).expect("render a tilolang package");
+        assert_eq!(
+            files
+                .iter()
+                .map(|(path, _)| path.as_path())
+                .collect::<Vec<_>>(),
+            [Path::new("app.tl"), Path::new("README.md")],
+            "{}",
+            template.name()
+        );
+        let source = &files[0].1;
+        assert!(
+            source.starts_with("app so.tilo.demo "),
+            "{}: {source}",
+            template.name()
+        );
+        assert!(
+            files[1].1.starts_with("# Demo\n"),
+            "{} rereads its title",
+            template.name()
+        );
     }
 }
 
@@ -4648,27 +4019,23 @@ fn standalone_apps_build_against_the_sdk_the_workspace_tests() {
 }
 
 #[test]
-fn every_template_scaffolds_an_app_that_declares_what_it_uses() {
-    for template in Template::ALL {
-        let root = tempfile::tempdir().unwrap();
-        let app = root.path().join(template.name());
-        let mut new_app = request(app.clone());
-        new_app.template = Some(template);
-        create_app(new_app).unwrap();
-        let manifest = tilo_app_package::Manifest::from_toml_str(
-            &std::fs::read_to_string(app.join("tilo-app.toml")).unwrap(),
-        )
-        .unwrap();
-        let declared: Vec<&str> = manifest
-            .capabilities
-            .required
-            .iter()
-            .chain(&manifest.capabilities.optional)
-            .map(String::as_str)
-            .collect();
-        let missing = crate::capability_usage::undeclared(&app, &declared).unwrap();
-        assert!(missing.is_empty(), "{}: {missing:?}", template.name());
-    }
+fn the_rust_starter_declares_what_it_uses() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("starter");
+    create_app(request(app.clone())).unwrap();
+    let manifest = tilo_app_package::Manifest::from_toml_str(
+        &std::fs::read_to_string(app.join("tilo-app.toml")).unwrap(),
+    )
+    .unwrap();
+    let declared: Vec<&str> = manifest
+        .capabilities
+        .required
+        .iter()
+        .chain(&manifest.capabilities.optional)
+        .map(String::as_str)
+        .collect();
+    let missing = crate::capability_usage::undeclared(&app, &declared).unwrap();
+    assert!(missing.is_empty(), "{missing:?}");
 }
 
 #[test]
@@ -5415,34 +4782,6 @@ fn code_only_reads_past_quote_characters_and_raw_strings() {
     assert!(code.contains("impl Resource for Artwork"), "{code}");
     assert!(!code.contains("&quot;"), "{code}");
     assert_eq!(code.lines().count(), source.lines().count());
-}
-
-#[test]
-fn every_graph_template_declares_the_contract_its_template_kind_expects() {
-    for template in [ComponentTemplate::Display, ComponentTemplate::Form] {
-        let (source, _) = component_source("demo", "demo", "Demo", template);
-        let declared = graph_props_contract("demo", &source)
-            .expect("a graph template declares GRAPH_PROPS in its own code");
-        assert_eq!(
-            declared.props,
-            GraphPropsContract::for_template(template)
-                .expect("a graph template has a contract")
-                .props
-        );
-    }
-    for template in [
-        ComponentTemplate::Tree,
-        ComponentTemplate::List,
-        ComponentTemplate::Table,
-        ComponentTemplate::Text,
-    ] {
-        assert!(GraphPropsContract::for_template(template).is_none());
-        let (source, _) = component_source("demo", "demo", "Demo", template);
-        assert!(
-            graph_props_contract("demo", &source).is_err(),
-            "a non-graph template declares no props contract"
-        );
-    }
 }
 
 #[test]
