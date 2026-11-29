@@ -1511,10 +1511,16 @@ impl Seats {
         }
         // Where this computer enters its person's workspaces, to the person's own account alone:
         // the account a person's own daemon runs as is that person's, and another person acts as
-        // their key.
+        // their key. Under the system unit, a computer that joined its person with a ticket was
+        // made theirs by no account: root and the daemon's own account act as the device, which
+        // is that person's, as a staged server hands its disk's recovery key over before it
+        // boots.
         let own_account = match seat.admitted {
             Admitted::Person(_) => true,
-            Admitted::Device => !self.admission.system() && self.device.person().is_some(),
+            Admitted::Device => {
+                self.device.person().is_some()
+                    && (!self.admission.system() || self.admission.device_person_uid().is_none())
+            }
             Admitted::Key { .. } | Admitted::Founding { .. } | Admitted::Stranger => false,
         };
         if own_account && let Some(home) = crate::device::home() {

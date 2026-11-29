@@ -2678,6 +2678,112 @@ fn root_reaches_the_person_in_their_own_daemon_and_the_device_under_the_system_u
     );
 }
 
+/// Under the system unit root asks where this computer enters its person's workspaces: a ticket
+/// joined this computer to a person no account made it for, so its device is that person's, and
+/// root acting as the device is told the entry the ticket's login left — what a staged server's
+/// installer reads to hand its disk's recovery key over as root. An account that made the device's
+/// person is the one it acts for, and root is told nothing of theirs.
+#[test]
+fn a_computer_a_ticket_joined_tells_root_where_it_enters() {
+    use io::{BufRead as _, Write as _};
+    use serde_json::{Value, json};
+    use std::sync::atomic::Ordering;
+    use tilo_api::daemon::admission::{Admission, ROOT};
+    const TEST: &str = "daemon::tests::a_computer_a_ticket_joined_tells_root_where_it_enters";
+    // The account this daemon and its person run as, and another account of the computer.
+    let own = rustix::process::geteuid().as_raw();
+    let ada = own + 1;
+
+    // A process of its own, found here: this device's key is certified for the account's person.
+    // A ticket then joins the computer to that person without an account making them, and writes
+    // where it enters down, as a login does.
+    let Some(_root) = crate::device::services::tests::isolated_root(TEST) else {
+        return;
+    };
+    let profile = super::default_profile().unwrap();
+    let keys = tilo_api::calls::device_keys();
+    let person = tilo_device_identity::persist::read_public_key(&keys.user_pubkey).unwrap();
+    let cert = tilo_device_identity::persist::read_device_cert(&keys.device_cert_for_user(&person))
+        .unwrap();
+    let workspace = tilo_server_protocol::servers::person_workspace_id(&person);
+    let place = tilo_device_identity::login::Place::here(keys.clone()).unwrap();
+    let entry = tilo_device_identity::login::Device {
+        site: "https://tilo.test/".into(),
+        host_origin: "https://eu1.tilo.test".into(),
+        workspace: workspace.clone(),
+        workspace_name: Some("Ada's".into()),
+        agent: String::new(),
+        cert: cert.clone(),
+        server_cert: cert,
+        server_address: None,
+    };
+    tilo_device_identity::login::file_entry(&place, &entry).unwrap();
+
+    // The daemon serves the person the ticket joined, its device entering where the entry says.
+    // Its person's part serving the device is when `account#who` answers where this computer
+    // enters.
+    let running = super::Running::start(&profile).unwrap();
+    running
+        .wait_for_person(Duration::from_secs(60))
+        .expect("the person's services run");
+    // The device is served from a moment after their services run, and `account#who` answers
+    // where it enters from then on.
+    let started = std::time::Instant::now();
+    while crate::device::home().is_none() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the person's part does not serve this device"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // This computer's endpoint under the system unit, admitting each connection by its uid.
+    let admission: &'static Admission = Box::leak(Box::new(Admission::new(own, true)));
+    let key = tilo_device_identity::persist::read_device_key(&keys.device_privkey).unwrap();
+    let device = crate::device::unclaimed::DeviceOnly::at(key, place, profile.clone(), own);
+    let native = std::sync::Arc::new(super::Native::new(device, test_peer, admission));
+    let socket = profile.join("who.sock");
+    let listener = tilo_files::native::private::bind_socket(&socket).unwrap();
+    {
+        let native = std::sync::Arc::clone(&native);
+        std::thread::spawn(move || native.accept(&listener));
+    }
+    let who = |uid: u32| {
+        PEER.store(uid, Ordering::SeqCst);
+        let stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        writeln!(&stream, "{}", json!({"native": "account#who"})).unwrap();
+        let mut line = String::new();
+        io::BufReader::new(stream)
+            .read_line(&mut line)
+            .expect("the daemon answers");
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+
+    // Root acts as the device, which is the person's: it is told where this computer enters.
+    let answer = who(ROOT);
+    assert_eq!(answer["person"], Value::Null, "root is no person: {answer}");
+    assert_eq!(answer["claimed"], true, "{answer}");
+    assert_eq!(
+        answer["home"]["workspace"], workspace,
+        "root is told where this computer enters: {answer}"
+    );
+    assert_eq!(answer["home"]["site"], entry.site, "{answer}");
+    assert_eq!(answer["home"]["host_origin"], entry.host_origin, "{answer}");
+
+    // An account that made the device's person acts for it, and root is told none of it.
+    admission.founded_by(ada, person).unwrap();
+    let answer = who(ROOT);
+    assert_eq!(
+        answer["home"],
+        Value::Null,
+        "an account made this computer's person: {answer}"
+    );
+    running.stop().unwrap();
+}
+
 /// The account and process a test's next connection comes from, as the kernel reads them.
 static KERNEL_UID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static KERNEL_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
