@@ -905,6 +905,10 @@ fn list_pane(inputs: &Inputs, stack: &[NavPane]) -> Option<usize> {
         Some(overview)
     } else if inputs.kind == ContentKind::List || inputs.nothing_listed {
         Some(stack_index(stack, NavPane::Content))
+    } else if inputs.kind == ContentKind::Reading && stack.contains(&NavPane::Sidebar) {
+        // A reading window's list is its sidebar: the tree a narrow window opens on, with the
+        // reading column pushed in front of it and Back returning to it.
+        Some(stack_index(stack, NavPane::Sidebar))
     } else {
         None
     }

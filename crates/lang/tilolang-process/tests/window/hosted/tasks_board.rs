@@ -188,10 +188,11 @@ fn a_lists_foot_adds_a_card_to_the_list_it_is_in() {
         .into_iter()
         .filter(|node| node.widget == "Button")
         .filter(|node| {
+            // The primary asks for the title it adds, so its label ends in the form's ellipsis.
             node.semantics
                 .as_ref()
                 .and_then(|semantics| semantics.name.as_deref())
-                == Some("New task")
+                .is_some_and(|name| name.trim_end_matches('…') == "New task")
         })
         .map(|node| node.rect)
         .collect();

@@ -314,7 +314,7 @@ fn a_watched_folder_chosen_in_the_chooser_gives_its_books_to_the_shelf() {
 
     // The watch is the person's: the book shows on the shelf, one column wide.
     session.settle();
-    session.window.press_named("Shelf");
+    session.press_anywhere("Shelf");
     session.settle();
     let inspection = session.window.harness().inspection();
     let rect = card(&inspection.root, "The Tide Glass")

@@ -573,7 +573,7 @@ fn result_of(
     };
     if let Some(declared) = meta.type_named(&result) {
         let prefix = resource_id(&meta.app, "");
-        return output["resources"]
+        let published = output["resources"]
             .as_array()
             .into_iter()
             .flatten()
@@ -583,14 +583,19 @@ fn result_of(
             .find_map(|id| {
                 let id = id.strip_prefix(&prefix).unwrap_or(id);
                 ResourceRef::parse_id(id, declared.id.clone())
-            })
-            .map(|at| Value::resource(&at))
-            .ok_or_else(|| {
-                format!(
-                    "the action ran but did not answer the {} it returns: {output}",
-                    declared.name
-                )
             });
+        if let Some(at) = published {
+            return Ok(Value::resource(&at));
+        }
+        // A result of a declared type the answer names no resource of is the value it answered,
+        // read as the package declares it: a record the app hands back rather than one it
+        // published (`actions.catalogue` answers the catalogue itself).
+        if output.get("value").is_none_or(Json::is_null) {
+            return Err(format!(
+                "the action ran but did not answer the {} it returns: {output}",
+                declared.name
+            ));
+        }
     }
     let value = match output.get("value") {
         None | Some(Json::Null) => return Ok(Value::Unit),

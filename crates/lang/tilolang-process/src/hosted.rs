@@ -2756,10 +2756,13 @@ impl Hosted {
         // outside them on its next frame, as it does what a person's own action queues.
         self.instance.commit_planned();
         match outcome {
-            // What the call made or opened shows in the window, as it does for a call the
-            // broker delivers to the instance's own connection.
+            // What a person's press made shows in the window; a call delivered from outside
+            // answers the caller what it made and leaves the window as it was, as a search hit
+            // or an agent's call does.
             Ok(Ran::Done(output)) => {
-                self.show_what_it_opened(&output);
+                if pressed {
+                    self.show_what_it_opened(&output);
+                }
                 Ok(output)
             }
             // The run waits on a call it made: its answer comes to the broker that served it,
@@ -4272,11 +4275,12 @@ impl Hosted {
             Ok(Ran::Done(output)) if self.checks.continues(id, invocation, &output) => None,
             Ok(Ran::Done(output)) => {
                 // What a call delivered from outside made shows where a person sees it: in a
-                // window of the app when it has none of its own, and in the window for another
-                // action's answer — the conversation a Join joined. A primary action's made item
-                // opens beside the list only for the person's press at that window: an agent's
-                // or a script's note moves nobody's view.
-                if self.spec.shows == Shows::Nothing || !self.is_primary(&address) {
+                // window of the app when it has none of its own, and in the window for the press
+                // that ran it — another action's answer, the conversation a Join joined. A call
+                // a person did not press, or a primary action's made item (which opens beside the
+                // list for a press at the window), moves nobody's view: an agent's or a script's
+                // note leaves the window as it was.
+                if self.spec.shows == Shows::Nothing || (pressed && !self.is_primary(&address)) {
                     self.show_what_it_opened(&output);
                 }
                 Some(InvocationUpdate::Succeeded { invocation, output })

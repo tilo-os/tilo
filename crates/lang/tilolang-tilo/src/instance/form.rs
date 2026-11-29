@@ -210,7 +210,7 @@ impl Pending {
         // its own beside it.
         let labelled = self.fields.len() > 1;
         let mut children = Vec::with_capacity(self.fields.len());
-        for (field, text) in self.fields.iter().zip(&texts) {
+        for (at, (field, text)) in self.fields.iter().zip(&texts).enumerate() {
             let read = read(host, &self.meta, field, text);
             ready &= read.is_ok();
             short &= !matches!(inner(&field.field_type), FieldType::RichText);
@@ -220,7 +220,13 @@ impl Pending {
                 inner(&field.field_type),
                 FieldType::Date | FieldType::Time | FieldType::Duration
             );
-            children.push(self.field_node(host, names, field, text, &read, labelled));
+            let mut child = self.field_node(host, names, field, text, &read, labelled);
+            // A form opens on its first field: the control the person types into takes the
+            // keyboard when the dialog appears, before the button that submits it.
+            if at == 0 {
+                focus_the_first_field(&mut child);
+            }
+            children.push(child);
         }
         let title = crate::runtime::platform::label_of(&self.action);
         let title = if title.ends_with('…') {
@@ -636,6 +642,19 @@ fn day_node(field: &Field, text: &str, optional: bool, time: bool) -> ui::Node {
         }),
         children,
     )
+}
+
+/// Let the field's own entry take the keyboard as the form appears: the first control the
+/// person types into, not a toggle and not the button that submits it.
+fn focus_the_first_field(node: &mut ui::Node) {
+    if node.kind == "ui.TextInput" {
+        node.props
+            .insert("autofocus".to_owned(), ui::Value::Bool(true));
+        return;
+    }
+    for child in &mut node.children {
+        focus_the_first_field(child);
+    }
 }
 
 /// The field `field` typed in: `suffix` tells it from the rest of the field's control.

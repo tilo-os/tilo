@@ -80,16 +80,18 @@ fn every_place_is_picked_and_patched_on_the_page() {
             patched, shown,
             "{place}: the patches turn what the page showed into the place"
         );
+        let laid_out = without_canvases(&shown);
         assert!(
-            !shown.contains("position:absolute") && !shown.contains(";left:"),
-            "{place}: the page lays itself out: {shown}"
+            !laid_out.contains("position:absolute") && !laid_out.contains(";left:"),
+            "{place}: the page lays itself out outside a canvas: {shown}"
         );
         if place == "Data" {
             let tall = tall_enough_for_the_tree(harness);
             let tall_shown = Page::new().render(&tall);
+            let tall_laid_out = without_canvases(&tall_shown);
             assert!(
-                !tall_shown.contains("position:absolute") && !tall_shown.contains(";left:"),
-                "Data, its tree in view: the page lays itself out: {tall_shown}"
+                !tall_laid_out.contains("position:absolute") && !tall_laid_out.contains(";left:"),
+                "Data, its tree in view: the page lays itself out outside a canvas: {tall_shown}"
             );
             rows_under_a_row_stand_below_it(&tall);
             harness
@@ -106,6 +108,59 @@ fn every_place_is_picked_and_patched_on_the_page() {
             charts_show_their_marks(&composition, &shown);
         }
     }
+}
+
+/// `html` without the subtrees of the widgets that place their own children (a canvas): those
+/// stand at points of their own, by design, and every other part of the page is laid out in flow.
+fn without_canvases(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    let mut skipped = 0usize;
+    while let Some(start) = rest.find('<') {
+        let (before, from_tag) = rest.split_at(start);
+        if skipped == 0 {
+            out.push_str(before);
+        }
+        rest = from_tag;
+        let Some(end) = rest.find('>') else {
+            if skipped == 0 {
+                out.push_str(rest);
+            }
+            break;
+        };
+        let (head, tail) = rest.split_at(end);
+        // `head` is the tag without its `>`; `tail` starts with it.
+        rest = tail.get(1..).unwrap_or_default();
+        let closing = head.starts_with("</");
+        let name = head
+            .trim_start_matches('<')
+            .trim_start_matches('/')
+            .split(char::is_whitespace)
+            .next()
+            .unwrap_or_default();
+        let empty = head.ends_with('/')
+            || matches!(
+                name,
+                "br" | "img" | "input" | "hr" | "meta" | "link" | "source" | "wbr"
+            );
+        if skipped > 0 {
+            if closing {
+                skipped = skipped.saturating_sub(1);
+            } else if !empty {
+                skipped = skipped.saturating_add(1);
+            }
+            continue;
+        }
+        if !closing && head.contains("data-w=\"Manual\"") {
+            if !empty {
+                skipped = 1;
+            }
+            continue;
+        }
+        out.push_str(head);
+        out.push('>');
+    }
+    out
 }
 
 /// The view in a window tall enough to show the Data page's tree, which stands below the fold of

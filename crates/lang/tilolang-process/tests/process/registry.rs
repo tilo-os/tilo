@@ -181,16 +181,26 @@ tilo_test_env::scenario! {
         receipt(
             &inbox,
             child.invocation,
-            completed(serde_json::json!([{
-                "address": "so.tilo.notes/notes.note:1#write",
-                "app": "so.tilo.notes",
-                "app_label": "Notes",
-                "label": "Write in a note",
-                "resource": "Note",
-                "kind": "read",
-                "params": [{"name": "body", "ty": "text", "required": true}],
-                "confirms": false,
-            }])),
+            completed(serde_json::json!({
+                "offers": [{
+                    "address": "so.tilo.notes/notes.note:1#write",
+                    "app": "so.tilo.notes",
+                    "app_label": "Notes",
+                    "label": "Write in a note",
+                    "resource": "Note",
+                    "resource_kind": "notes.note",
+                    "resource_id": "notes.note:1",
+                    "kind": "read",
+                    "params": [{
+                        "name": "body",
+                        "ty": "text",
+                        "required": true,
+                        "takes": "",
+                    }],
+                    "confirms": false,
+                }],
+                "failure": "",
+            })),
         );
         settle(&mut host, &mut window);
         assert_eq!(succeeded(&answered(&sent, 1).expect("it ends")), 1);
