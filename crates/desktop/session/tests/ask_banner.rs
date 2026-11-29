@@ -544,3 +544,120 @@ fn the_questions_answer_is_pressed_by_the_action_it_runs() {
         "an answer it no longer offers is refused: {again}"
     );
 }
+
+/// The app the network test installs: a package that declares a site it reaches.
+const REACHING: &str = "so.tilo.reaching";
+
+/// Install [`REACHING`] in `store`, the store the device's apps are installed in: a package whose
+/// manifest declares the one site it reaches, and whose entrypoint the launcher starts.
+fn install_reaching(store: &Path) {
+    let payload = store.join("payload").join(REACHING);
+    std::fs::create_dir_all(payload.join("bin")).unwrap();
+    let manifest = payload.join("manifest.toml");
+    std::fs::write(
+        &manifest,
+        format!(
+            "[package]\nid = \"{REACHING}\"\nversion = \"1.0.0\"\nkind = \"app\"\nname = \"Reaching\"\n\n\
+             [publisher]\nidentity = \"ed25519:{key}\"\nsignature = \"\"\n\n\
+             [sandbox]\nnamespaces = [\"user\"]\nseccomp = \"tilo-default\"\nlandlock = \"strict\"\n\n\
+             [sandbox.net]\nmode = \"allowlist\"\nhosts = [\"reaching.example\"]\n\n\
+             [entrypoint]\nbin = \"bin/app\"\ntype = \"gui\"\n",
+            key = "11".repeat(32),
+        ),
+    )
+    .unwrap();
+    // The store's index is read-only once its daemon saved it, and replaced whole as a save
+    // replaces it: what it lists already, with this package after.
+    let registry = store.join("registry.toml");
+    let listed = format!(
+        "{listed}\n[[entry]]\nid = \"{REACHING}\"\nversion = \"1.0.0\"\n\
+         payload_root = \"{payload}\"\nmanifest_path = \"{manifest}\"\n",
+        listed = std::fs::read_to_string(&registry).unwrap_or_default(),
+        payload = payload.display(),
+        manifest = manifest.display(),
+    );
+    let staged = store.join("registry.toml.staged");
+    std::fs::write(&staged, listed).unwrap();
+    std::fs::rename(&staged, &registry).unwrap();
+}
+
+/// An app the person installed, which declares the internet it reaches, waits at its first start in
+/// the workspace for them to answer what it may reach: its program asks first, and the window they
+/// open meanwhile waits on that same question, which stands on screen for them with its yes. Their
+/// yes starts what waited.
+#[test]
+fn a_window_opened_while_its_apps_network_question_waits_starts_on_the_answer() {
+    use std::rc::Rc;
+    use tilo_session::apps::Apps;
+
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (width, height) = display();
+    let runs = tempfile::tempdir().expect("a directory for the app's starts");
+    // What the launcher was asked to start, one line each: the session starts other apps through
+    // it too, so the app's own start is the line naming it.
+    let started = runs.path().join("starts");
+    let launcher = tilo_test_env::stand_in(
+        runs.path().join("tilo-launcher"),
+        &format!(
+            "printf '%s\\n' \"$*\" >> '{started}'\nhold\n",
+            started = started.display(),
+        ),
+    )
+    .unwrap();
+    let apps = Rc::new(Apps::with_launcher(
+        tilo_app_launch::SessionEnvironment::from_process(),
+        None,
+        Some(launcher.path().to_owned()),
+    ));
+    let (asks, questions) = tilo_service::asks::channel();
+    let mut session = crate::common::on_its_daemon_with(
+        &[OutputConfig::new("HEADLESS-1", width, height)],
+        |device| {
+            install_reaching(&device.store());
+            Options {
+                asks: Some((asks.clone(), questions.clone())),
+                apps: Some(Rc::clone(&apps) as Rc<dyn tilo_session::AppActions>),
+                launch: Some(Rc::clone(&apps)),
+                collab: false,
+                ..Options::default()
+            }
+        },
+    );
+    crate::common::wait_for(&mut session, "the shell", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        crate::common::on_screen_at(session, "Open an app", width, height).map(|_| ())
+    });
+    let workspace = session
+        .handle()
+        .read(|tree| {
+            tree.active_workspace()
+                .map(|workspace| workspace.id().to_string())
+        })
+        .expect("a workspace is in front");
+    let at = apps.workspace_named(&workspace);
+    let launch = tilo_app_launch::Launch::Package {
+        app: REACHING.to_owned(),
+        open: None,
+    };
+    apps.start(&launch, &at).expect("its program is asked for");
+    apps.start_beside(&launch, &at, None, None)
+        .expect("its window is asked for");
+
+    until_control(&mut session, YES);
+    assert!(
+        !std::fs::read_to_string(&started)
+            .unwrap_or_default()
+            .contains(REACHING),
+        "nothing of the app starts before the person answers"
+    );
+    crate::common::press_at(&mut session, YES, width, height);
+    crate::common::wait_for(&mut session, "the app to start on the answer", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        (std::fs::read_to_string(&started)
+            .unwrap_or_default()
+            .contains(REACHING))
+        .then_some(())
+    });
+}

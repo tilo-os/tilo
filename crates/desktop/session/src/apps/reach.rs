@@ -30,6 +30,14 @@ pub(crate) struct ReachFirst {
     pub(crate) hosts: Vec<String>,
     /// It asks for calls: audio and video over UDP while a call of it is live.
     pub(crate) calls: bool,
+    /// The launches of the app the answer starts, in the order they were asked for: the one
+    /// that asked, and every one that came while the question waited (its background program
+    /// first, then the window the person opened).
+    launches: Vec<Held>,
+}
+
+/// One launch a question holds.
+struct Held {
     launch: Launch,
     new_window: bool,
     instance: Option<u64>,
@@ -44,7 +52,9 @@ impl Apps {
 
     /// Hold `launch` while the person is asked what its app may reach, when it is an app they
     /// installed whose declared network nobody in `workspace` answered yet
-    /// ([`Workspace::unanswered_reach`]). Whether it was held.
+    /// ([`Workspace::unanswered_reach`]). A launch of an app whose question waits joins it: a
+    /// window the person opens while its program's question waits shows that question, and
+    /// opens once they answer. Whether it was held.
     pub(super) fn held_for_reach(
         &self,
         launch: &Launch,
@@ -59,6 +69,22 @@ impl Apps {
         let Some(questions) = self.reach.questions.borrow().clone() else {
             return false;
         };
+        let held = Held {
+            launch: launch.clone(),
+            new_window,
+            instance,
+            reveal: reveal.map(str::to_owned),
+        };
+        if let Some((_, first)) = self
+            .reach
+            .waiting
+            .borrow_mut()
+            .iter_mut()
+            .find(|(_, first)| first.workspace == workspace.id && first.app == app)
+        {
+            first.launches.push(held);
+            return true;
+        }
         if !self
             .reach
             .seen
@@ -82,10 +108,7 @@ impl Apps {
             workspace: workspace.id.clone(),
             hosts: declared.hosts,
             calls: declared.calls,
-            launch: launch.clone(),
-            new_window,
-            instance,
-            reveal: reveal.map(str::to_owned),
+            launches: vec![held],
         };
         let asked = crate::network_reach::ask(&questions, &first);
         self.reach.waiting.borrow_mut().push((asked, first));
@@ -118,18 +141,20 @@ impl Apps {
         answered
     }
 
-    /// Start the launch held for `first` , now that the person answered: with what the workspace
-    /// grants its app now.
+    /// Start the launches held for `first` , now that the person answered: with what the
+    /// workspace grants its app now.
     pub(crate) fn start_reached(&self, first: &ReachFirst) {
         let workspace = self.workspace_named(&first.workspace);
-        if let Err(error) = self.start_window(
-            &first.launch,
-            &workspace,
-            first.new_window,
-            first.instance,
-            first.reveal.as_deref(),
-        ) {
-            tracing::warn!(app = %first.app, ?error, "the app did not start after its network was answered");
+        for held in &first.launches {
+            if let Err(error) = self.start_window(
+                &held.launch,
+                &workspace,
+                held.new_window,
+                held.instance,
+                held.reveal.as_deref(),
+            ) {
+                tracing::warn!(app = %first.app, ?error, "the app did not start after its network was answered");
+            }
         }
     }
 }
