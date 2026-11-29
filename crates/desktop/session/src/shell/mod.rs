@@ -628,6 +628,14 @@ impl Shell {
         }
     }
 
+    /// Ask every part for the frame that draws what the session just published: a reading is no
+    /// change the part made, so nothing else asks the compositor to draw it. Without this, an
+    /// arrival that stops showing stays on a bar holding still until an animation the bar does not
+    /// run — a light bar's faces wear no pulse, so the notice outlives its four seconds.
+    fn draw_published(&self) {
+        self.follow_deadline(Some(std::time::Instant::now()));
+    }
+
     /// How far the overview's windows have flown into it, as the parts keep it: what the overlays
     /// reading publishes for a view's own pose.
     pub(crate) fn flight(&self) -> Rc<std::cell::Cell<f64>> {
@@ -731,11 +739,18 @@ impl Shell {
 
     /// Hand the shell each listing its views list records of, as the session follows it.
     fn publish_listings(&self, services: &Services) {
+        let mut drew = false;
         for (ty, resource) in &self.listings {
             if let Some(reading) = services.read(resource) {
-                self.link
-                    .publish_reading(tilolang_tilo::runtime::foreign::LISTING, ty, reading);
+                drew |= self.link.publish_reading(
+                    tilolang_tilo::runtime::foreign::LISTING,
+                    ty,
+                    reading,
+                );
             }
+        }
+        if drew {
+            self.draw_published();
         }
     }
 
@@ -858,8 +873,14 @@ impl Shell {
         let Some(ty) = tilolang_tilo::platform::root_type(members) else {
             return;
         };
-        self.link
-            .publish_reading(members, &ty, serde_json::json!({ "people": people }));
+        // A face that arrived or left, a wave or an arrival that stops showing: the bar draws what
+        // this reading says, and the part is asked for that frame rather than waiting for one.
+        if self
+            .link
+            .publish_reading(members, &ty, serde_json::json!({ "people": people }))
+        {
+            self.draw_published();
+        }
     }
 
     /// Hand the shell the readings of the platform's resources its views read (the sound, the
@@ -875,6 +896,7 @@ impl Shell {
         // shows the device without it.
         // One of the device's settings is read on this device.
         let device = ui::settings_device::settings_device();
+        let mut drew = false;
         for (resource, ty) in tilolang_tilo::platform::platform_roots() {
             // The workspace's members are the host's to read in its workspace, and it hands them
             // to its views itself ([`tilolang_tilo::host::Host::reads_in_workspace`]). No service
@@ -887,7 +909,10 @@ impl Shell {
             let reading = services
                 .read(&tilolang_tilo::platform::on_device(&resource, &device))
                 .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
-            self.link.publish_reading(&resource, &ty, reading);
+            drew |= self.link.publish_reading(&resource, &ty, reading);
+        }
+        if drew {
+            self.draw_published();
         }
         self.publish_listings(services);
     }
@@ -986,13 +1011,17 @@ impl Shell {
             self.rounds = self.rounds.saturating_add(1);
         }
         let device = ui::settings_device::settings_device();
+        let mut drew = false;
         for (id, ty) in fresh {
             let reads = self.reads.entry(id.clone()).or_default();
             *reads = reads.saturating_add(1);
             if let Some(reading) = services.read(&tilolang_tilo::platform::on_device(&id, &device))
             {
-                self.link.publish_reading(&id, &ty, reading);
+                drew |= self.link.publish_reading(&id, &ty, reading);
             }
+        }
+        if drew {
+            self.draw_published();
         }
         self.followed = Some(key);
         self.live = live;
