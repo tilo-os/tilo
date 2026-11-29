@@ -53,7 +53,12 @@ view catalogue(s: Store) {
                     if s.reading != "" {
                         ui.Banner("Reading the sources", message: s.status, kind: .info)
                     } else if s.trouble != "" {
-                        ui.Banner("Could not read the sources", message: s.trouble, kind: .error) {
+                        ui.Banner(
+                            "Could not read the sources",
+                            message: s.trouble,
+                            kind: .error,
+                            action: "Refresh apps",
+                        ) {
                             on act: refresh(s)
                         }
                     }
@@ -397,9 +402,7 @@ view app_page(a: App) {
                     "Package verified",
                     message: "Review its details before installing it.",
                     kind: .success,
-                ) {
-                    on act: install_reviewed(s)
-                }
+                )
                 ui.Button("Install reviewed package", icon: .download, role: .primary) {
                     on press: install_reviewed(s)
                 }

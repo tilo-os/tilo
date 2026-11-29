@@ -1146,6 +1146,53 @@ action open_app(app_name: Text) {
             );
         }
 
+        phase a_person_reads_the_sources_again_from_the_banner_that_says_they_failed;
+        {
+            let m = Market::new();
+            *m.engine.unreachable.borrow_mut() = true;
+            m.call_root("refresh");
+            m.ended("done", &done_words());
+            assert_eq!(m.text(&m.root, "trouble"), "the sources are unreachable");
+            let window = m.window();
+            let banner = of_kind(window.tree(), "ui.Banner")
+                .into_iter()
+                .find(|b| {
+                    b.props.get("title").and_then(Value::as_text)
+                        == Some("Could not read the sources")
+                })
+                .unwrap_or_else(|| panic!("the failed read is said: {}", dump(window.tree())));
+            assert_eq!(
+                banner.props.get("action").and_then(Value::as_text),
+                Some("Refresh apps"),
+                "the banner names what pressing it does"
+            );
+            let retry = banner.key.clone();
+            *m.engine.unreachable.borrow_mut() = false;
+            window.fire(&retry, "act").expect("the banner's action runs");
+            assert_eq!(
+                m.engine
+                    .ops()
+                    .iter()
+                    .filter(|op| *op == "start:catalogue")
+                    .count(),
+                2,
+                "the press read the sources again: {:?}",
+                m.engine.ops()
+            );
+            assert_eq!(m.text(&m.root, "trouble"), "", "the failure clears as it reads again");
+            m.ended("done", &done_words());
+            let window = m.window();
+            let tree = window.tree();
+            assert!(
+                of_kind(tree, "ui.Banner").iter().all(|b| {
+                    b.props.get("title").and_then(Value::as_text)
+                        != Some("Could not read the sources")
+                }),
+                "the banner leaves once the read works: {}",
+                dump(tree)
+            );
+        }
+
         phase a_source_that_failed_alone_is_named_where_its_apps_are_missing;
         {
             let m = Market::new();
