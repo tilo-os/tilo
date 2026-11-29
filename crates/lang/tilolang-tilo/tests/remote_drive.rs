@@ -41,8 +41,10 @@ fn access(drives: serde_json::Value) -> String {
         "governance": {
             "workspace": "w1", "name": "Studio", "you": "ada", "owner": "ada",
             "can_govern": true, "can_administer": true, "can_rename": true, "can_invite": true,
-            "roles": [], "custom_roles": [], "people": [], "sole_member": true,
-            "leavable": false, "deletable": false,
+            "can_grant": true, "can_transfer": true,
+            "roles": [], "custom_roles": [], "people": [], "holders": [],
+            "subjects": [], "permissions": [], "expiries": [],
+            "sole_member": true, "leavable": false, "deletable": false,
         },
         "defaults": null, "documents": null, "agent_answers": [], "emoji": null,
     })
