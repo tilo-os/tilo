@@ -59,6 +59,8 @@ pub mod reading;
 pub mod readings;
 
 pub mod captures;
+#[cfg(test)]
+mod import_cost;
 pub mod keyboard;
 pub mod lock;
 pub mod onboarding;

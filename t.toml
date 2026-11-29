@@ -1068,6 +1068,18 @@ needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
 heavy = true
 
+# What importing a contact card costs the book it lands in, built optimised as the app runs it:
+# the last thousand cards of twenty thousand cost what the first thousand did, the key lookup
+# each card makes finding its id by the book's index rather than by walking what the book holds.
+# A debug build measures the compiler's leftovers, not the app's, so the test is ignored in the
+# suites, and a timing is one machine's: the check runs in a release's lane rather than an
+# ordinary change's, and a job that reads this number runs it when t has the node to itself.
+[[check]]
+name = "contact-import-cost"
+run = "cargo test --locked --profile fast -p tilolang-tilo --lib -- --ignored --exact --nocapture import_cost::a_card_costs_the_same_at_twenty_thousand_as_at_one_thousand\n"
+timeout_secs = 1800
+heavy = true
+
 # Pictures of a window filling the room the shell's bar and dock leave, on the foot and up the
 # leading edge, in both themes: the captures of the session tests that hold the front window's
 # rect to the bar's band and the dock's resting band. They start the shell's own session, so the
