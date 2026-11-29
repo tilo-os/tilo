@@ -700,6 +700,9 @@ impl App {
         let (drained, action_surface_may_have_changed) = (self.collaboration.delivery.events)(self);
         any |= drained;
         any |= self.observe_collaboration_state();
+        // A read the manager delivered before the window found its route is applied now that the
+        // pump has observed the route's place.
+        self.apply_documents_before_observation();
         if any {
             self.invalidate_widget_resource_cache();
         }

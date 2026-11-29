@@ -565,9 +565,10 @@ impl App {
         mutation: collab_types::DocumentMutation,
     ) {
         self.refresh_document_routes();
-        if self.document_routes.observation.is_none() {
-            return;
-        }
+        // An owned record's changes are this window's own, on its own route: they merge whether
+        // or not the window has found the route it shows yet. A joining window hears its record
+        // before its primary observation stands, and dropping that read would lose what the
+        // route delivered until its next whole read.
         let mutation = match self.document_routes.admit_owned(route, mutation) {
             Ok(refused) => {
                 if refused {
@@ -580,6 +581,14 @@ impl App {
             }
             Err(mutation) => mutation,
         };
+        if self.document_routes.observation.is_none() {
+            // A joining window hears its record's read before its primary observation stands.
+            // Keep it; the pass that finds the route applies it.
+            self.document_routes
+                .before_observation
+                .push((route.clone(), mutation));
+            return;
+        }
         // A record no owner here holds (one a store asked the workspace for): the stores wake so
         // what asked for it opens it.
         self.unheld_resource_arrived(route);
@@ -604,6 +613,19 @@ impl App {
         self.drain_document_routes_after_refresh();
         // The window took its record's read in, which the route's readiness waited for.
         self.collaboration.manager.record_applied(route);
+    }
+
+    /// Apply the reads that arrived before the window found the route they belong to, now that it
+    /// has: each goes through the path a fresh delivery takes, and one still without its route is
+    /// kept again.
+    pub(super) fn apply_documents_before_observation(&mut self) {
+        if self.document_routes.before_observation.is_empty() {
+            return;
+        }
+        let waiting = std::mem::take(&mut self.document_routes.before_observation);
+        for (route, mutation) in waiting {
+            self.apply_routed_document(&route, mutation);
+        }
     }
 }
 

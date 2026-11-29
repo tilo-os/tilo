@@ -1104,17 +1104,10 @@ impl Widget for Text {
                 && known_dimensions.width.is_none()
                 && matches!(available_space.width, taffy::AvailableSpace::MinContent)
             {
-                // An eliding line shows a word and an ellipsis however narrow it is made, so
-                // that is the least room it asks a row for. Asking for none let a row that
-                // held it give it none.
-                text_renderer
-                    .measure_style(
-                        tilo_ui_base::text_render::ELLIPSIS.to_string().as_str(),
-                        None,
-                        &self.style,
-                    )
-                    .0
-                    + 0.1
+                // A text that elides at its narrowest holds no word: a row may squeeze it to
+                // nothing, and what it shows there is the ellipsis alone, painted into the room
+                // it is given.
+                0.1
             } else {
                 w + 0.1
             };

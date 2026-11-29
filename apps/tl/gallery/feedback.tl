@@ -146,6 +146,16 @@ view feedback(g: Gallery) {
             ui.BarGauge(0.81, label: "Disk", readout: "81 of 100 GB", warning: 0.75, danger: 0.9)
             ui.BarGauge(0.32, label: "Memory", readout: "5 of 16 GB", warning: 0.75, danger: 0.9)
         }
+        part(
+            "Charge",
+            "A battery's charge, drawn as a gauge at its level, with a bolt while it charges.",
+        ) {
+            row(gap: .group, wrap: true, align: .center) {
+                ui.Charge(87)
+                ui.Charge(42, charging: true)
+                ui.Charge(8, size: .small, description: "Battery low")
+            }
+        }
         part("Stat tile and sparkline", "A number and how it moves, at a glance.") {
             ui.StatGroup {
                 ui.StatTile("Open", "24", change: "+3", trend: .up)

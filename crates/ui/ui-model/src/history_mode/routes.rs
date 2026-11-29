@@ -237,6 +237,10 @@ pub struct OwnerDocumentRoutes {
     pub observation: Option<AcceptedRoute>,
     pub owners: Vec<OwnerRoute>,
     pub primary: PendingRemote,
+    /// Reads that arrived before the window found the route they belong to: a joining window hears
+    /// its record before its primary observation stands, and the read is applied on the pass that
+    /// finds the route rather than dropped.
+    pub before_observation: Vec<(RouteSpec, collab_types::DocumentMutation)>,
     pub(crate) primary_generation: u64,
     pub status: Option<String>,
     /// Whether the primary route was given the window's document whole since it opened on this observation:
@@ -373,6 +377,12 @@ impl OwnerDocumentRoutes {
             self.retired.clear();
             self.primary = PendingRemote::default();
             self.primary_whole = false;
+            // A read kept for a route the window had found is for a route it no longer finds:
+            // nothing would apply it. A read kept while it was finding its first route is the one
+            // that route's observation is about to apply, so it stays.
+            if self.observation.is_some() {
+                self.before_observation.clear();
+            }
             self.observation = observation;
             self.primary_generation = generation;
         }

@@ -485,14 +485,24 @@ impl VirtualRows {
             while mounted.peek().is_some_and(|row| row.index < index) {
                 mounted.next();
             }
+            // A row under a folded branch is not among the rows the tree shows, so assistive
+            // technology hears of the fold by its absence, not a row that is gone from the frame.
+            let hidden = self
+                .model
+                .key_at(index)
+                .is_some_and(|key| self.tree_hidden.contains(&key));
             let Some(row) = mounted.next_if(|row| row.index == index) else {
-                if named.contains(&index)
+                if !hidden
+                    && named.contains(&index)
                     && let Some(node) = self.unmounted_row_node(index, enabled)
                 {
                     children.push(Arc::new(node));
                 }
                 continue;
             };
+            if hidden {
+                continue;
+            }
             // Whether a row offers a menu is read off its model row, which a row built since
             // changed: a row built as it was when it was kept offers what it offered then.
             let menu = kept

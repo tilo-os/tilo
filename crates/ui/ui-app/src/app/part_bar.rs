@@ -215,10 +215,10 @@ impl PartBar {
         let own_frame = window.app_draws_frame(app.input.platform);
         self.controls = if !may_hold && !own_frame {
             crate::widget::window_header::FurnitureControls::Desktop
-        } else if crate::widget::window_header::merged_row_holds_search(size.0) {
+        } else if size.0 > f64::from(app.theme.tokens.metrics.window_min_width) {
             crate::widget::window_header::FurnitureControls::OwnWindow
         } else {
-            // A window held in a hand: its row is the whole bar, so it keeps the close alone and
+            // A row no wider than a phone's is held in a hand: it keeps the close alone and
             // gives the app the rest of the row.
             crate::widget::window_header::FurnitureControls::Close
         };
