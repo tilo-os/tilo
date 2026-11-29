@@ -500,7 +500,7 @@ impl BlockEditor {
         let (name, argument) = command
             .split_once(':')
             .map_or((command, ""), |(name, argument)| (name, argument));
-        match name {
+        let changed = match name {
             "bold" => self.toggle_mark(Mark::Bold),
             "italic" => self.toggle_mark(Mark::Italic),
             "underline" => self.toggle_mark(Mark::Underline),
@@ -559,7 +559,19 @@ impl BlockEditor {
             // The image inspector beside a picture: its size, mirroring, crop and placement.
             "picture" => self.picture_asked(argument.trim()),
             _ => false,
+        };
+        // What an ask changed goes to the owner with the next take, even where the paragraphs
+        // and their words stand as they did: a run marked, a look set.
+        if changed {
+            self.formatted = true;
         }
+        changed
+    }
+
+    /// Whether an ask the view made since changed how the document reads, taking it: what a
+    /// marks-only change has to say for itself, where the paragraphs' snapshot says nothing.
+    pub fn take_formatted(&mut self) -> bool {
+        std::mem::take(&mut self.formatted)
     }
 }
 

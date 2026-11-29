@@ -794,6 +794,10 @@ pub struct BlockEditor {
     /// The formatting a view last asked for (`format`), as it asked: the ask it answers again
     /// only when it changes.
     asked_format: Option<String>,
+    /// Whether an ask the view made since changed how the document reads — a run marked, a
+    /// look set — so the owner takes the rich text again although the words and paragraphs
+    /// stand as they did.
+    pub(crate) formatted: bool,
     /// The picture a view last asked to write in at the caret (`insert`), as it asked: the ask
     /// it answers again only when it changes.
     insert_ask: Option<String>,
@@ -1018,6 +1022,7 @@ impl BlockEditor {
             revealed: None,
             revealed_block: None,
             asked_format: None,
+            formatted: false,
             insert_ask: None,
             link_ask: None,
             page_block: None,

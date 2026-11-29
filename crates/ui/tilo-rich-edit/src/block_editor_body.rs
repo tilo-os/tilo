@@ -192,7 +192,11 @@ impl BodyBinding {
     /// member made meanwhile stays. Every gesture is one change of the resource, and one step of
     /// the person's to take back.
     fn take_edits(&mut self, editor: &mut BlockEditor) -> bool {
-        if editor.take_edit_ops().is_empty() {
+        let ops = editor.take_edit_ops();
+        // A run marked or a look set changes how the document reads without changing a
+        // paragraph or a word of its snapshot: the view's own asks say so for themselves.
+        let formatted = editor.take_formatted();
+        if ops.is_empty() && !formatted {
             return false;
         }
         let now = match &self.shown {

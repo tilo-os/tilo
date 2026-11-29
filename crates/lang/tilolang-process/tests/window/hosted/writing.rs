@@ -69,6 +69,32 @@ fn the_writer_window_composes_with_its_toolbar_in_the_bar() {
     );
 }
 
+/// A person selects a paragraph and presses Bold: the app's ask marks it, and the document keeps
+/// the marks. A change of how the text reads is no change of its paragraphs or their words, so
+/// the editor has to say it changed.
+#[test]
+fn bold_pressed_marks_the_document() {
+    let mut session = Session::open("so.tilo.word-processor", "ada", Window::live);
+    session.settle();
+    let (x, y) = session.body();
+    session.window.click_at(x, y);
+    session.settle();
+    session.window.type_text("Book the venue");
+    session.settle();
+    session.window.chord(&["ctrl"], "a");
+    session.settle();
+    session.window.press_named("Bold");
+    session.settle();
+    let (kind, text, marks) = first_paragraph(&mut session);
+    let bold = marks.iter().any(|(name, start, end)| {
+        (name == "strong" || name == "bold") && *start == 0 && *end == text.chars().count()
+    });
+    assert!(
+        bold,
+        "the document keeps the words bold: {kind:?} {text:?} {marks:?}"
+    );
+}
+
 /// Ctrl+Alt+1 makes the paragraph a heading, and the document the app keeps holds the level.
 #[test]
 fn a_heading_made_with_the_keyboard_reaches_the_document() {
