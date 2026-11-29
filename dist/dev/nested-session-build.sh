@@ -81,23 +81,35 @@ done
 if [[ -z $program && -z ${T_RUN_ID:-}${T_COMMIT:-} && -z $env_runtime_trees && ${#rust_apps[@]} -eq 0 ]] \
     && command -v t >/dev/null; then
     out=${out:-$target/nested-session}
-    # Kept from one fetch to the next: t brings only the files that are not there already (a
-    # build is 2.2 GiB, of which an edit changes a few programs), writing each aside and moving
-    # it in place, so a session running the previous build's programs is never changed under.
-    fetched=$target/nested-session.t
-    rm -rf "$target/nested-session.fetching"
+    # One fetched copy for every checkout of this account, kept from one fetch to the next: t
+    # brings only the files that are not there already (a build is 2.2 GiB, of which another
+    # commit's build changes a few programs), writing each aside and moving it in place, so a
+    # session running from an earlier build is never changed under. A new worktree takes its
+    # build in seconds rather than downloading it whole. One checkout fetches at a time.
+    fetched=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/nested-session.t
     mkdir -p "$fetched"
+    # Where a checkout kept a copy of its own before.
+    rm -rf "$target/nested-session.t" "$target/nested-session.fetching"
+    exec 8>"$fetched.lock"
+    flock 8
     echo "==> building the session on t (the nested-session check)" >&2
-    # Its standard output lists every file it placed: thousands of lines, of no use here.
-    t outputs nested-session --to "$fetched" >/dev/null \
+    listing=$target/nested-session.files
+    mkdir -p "$target"
+    t outputs nested-session --to "$fetched" --json > "$listing" \
         || { echo "t gave no session build; see \`t log nested-session\`" >&2; exit 1; }
-    built=$(find "$fetched" -type d -name nested-session -print -quit)
-    [[ -n $built && -d $built/bin ]] || { echo "no session build in what t gave ($fetched)" >&2; exit 1; }
+    built=$fetched/target/nested-session
+    [[ -d $built/bin ]] || { echo "no session build in what t gave ($fetched)" >&2; exit 1; }
     rm -rf "$out"
-    mkdir -p "$(dirname "$out")"
-    # Hard links: no bytes copied, and the next fetch replaces a file rather than writing into
+    mkdir -p "$out"
+    # Exactly this build's files, which the fetched copy holds beside other builds' leftovers:
+    # hard links, no bytes copied, and the next fetch replaces a file rather than writing into
     # it, so what the session runs from stays as it was.
-    cp -al "$built" "$out"
+    jq -rs --arg built "$built/" 'map(select(type == "object" and has("files"))) | last | .files[]
+        | select(startswith($built)) | ltrimstr($built)' "$listing" > "$listing.rel"
+    [[ -s $listing.rel ]] || { echo "t listed no file of the session build ($listing)" >&2; exit 1; }
+    (cd "$built" && xargs -d '\n' cp -l --parents -t "$out" < "$listing.rel" 2>/dev/null) \
+        || (cd "$built" && xargs -d '\n' cp -p --reflink=auto --parents -t "$out" < "$listing.rel")
+    exec 8>&-
     # t built it from this tree as it stands, so it is this tree's build: recorded here, as t's
     # job records none (below).
     "$repo_root/dist/dev/build-provenance.sh" write "$out" "$out/thin-app"
