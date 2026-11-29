@@ -106,3 +106,56 @@ fn one_key_signing_in_two_places_at_once_never_takes_one_number_twice() {
     )
     .unwrap();
 }
+
+#[test]
+fn a_device_the_workspace_lists_signs_after_its_own_later_change_it_was_not_sent() {
+    let (peer, authority_key, _, _, now) = seeded();
+    let (key, guest) = crate::fixture::device(171, 173);
+    let workspace = peer.workspace_id().to_owned();
+    let encoded = |peer: &StatePeer| vec![postcard::to_stdvec(&peer.workspace_message()).unwrap()];
+    let sign = |governance: &[Vec<u8>], earlier: &[Vec<u8>], n| {
+        let redemption = invited(&peer, &authority_key, &guest, n, now);
+        crate::own_admission::own_admission_turn(
+            &workspace,
+            (governance, earlier),
+            &redemption,
+            None,
+            &key,
+            now,
+        )
+        .unwrap()
+    };
+    // The device is in: the copy that answers it next lists it.
+    let first = sign(&encoded(&peer), &[], 181);
+    let mut lists = peer.clone();
+    assert!(lists.admit_own(&guest, first.clone(), now).unwrap());
+    // It signs once more there, and that change has not reached the copy that answers it next.
+    let later = sign(&encoded(&lists), &first, 182);
+    assert!(!later.is_empty(), "the second redemption writes a change");
+    let earlier = [first, later.clone()].concat();
+    let next = sign(&encoded(&lists), &earlier, 183);
+
+    let numbers = |changes: &[Vec<u8>]| {
+        changes
+            .iter()
+            .map(|bytes| {
+                let change = automerge::Change::try_from(bytes.as_slice()).unwrap();
+                (
+                    (change.actor_id().to_hex_string(), change.seq()),
+                    change.hash(),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = numbers(&later);
+    for (number, hash) in numbers(&next) {
+        assert!(
+            before.get(&number).is_none_or(|other| *other == hash),
+            "two changes of one writer under one number: {number:?}"
+        );
+    }
+    // A copy that meets both takes them in.
+    let mut receiver = lists;
+    assert!(receiver.admit_own(&guest, later, now).unwrap());
+    receiver.admit_own(&guest, next, now).unwrap();
+}

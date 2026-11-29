@@ -204,7 +204,7 @@ pub async fn prepare_and_complete(
         )?;
         let admission = crate::own_admission::sign_own_admission(
             &join.grant().workspace_id.to_string(),
-            &governance,
+            (&governance, &[]),
             &redemption,
             None,
             identity.signer.as_ref(),

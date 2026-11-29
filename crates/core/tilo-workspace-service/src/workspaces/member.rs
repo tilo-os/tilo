@@ -774,7 +774,11 @@ impl Workspaces {
             _ => return Err("the host answered no enrollment challenge".into()),
         };
         // This device signs its own admission, the invitation its authority:
-        // the device that answered carries it to the workspace unchanged.
+        // the device that answered carries it to the workspace unchanged. It may be in the
+        // workspace already as a further device of its person, with changes of its own the
+        // governance it was sent lacks: it signs on those and keeps what it signs, in its turn.
+        let key = device.cert.device_public_key;
+        let turn = tilo_peer_state::own_admission::signing_turn(&workspace.to_string(), key).await;
         let now = tilo_clock::wall();
         let redemption = tilo_peer_state::join::verify_connection_redemption(
             join.signed_invitation(),
@@ -785,7 +789,7 @@ impl Workspaces {
         )?;
         let admission = tilo_peer_state::own_admission::sign_own_admission(
             &workspace.to_string(),
-            &answer.governance,
+            (&answer.governance, &self.own_admissions(workspace, &key)),
             &redemption,
             None,
             device.signer.as_ref(),
@@ -795,7 +799,10 @@ impl Workspaces {
         let proof =
             tilo_peer_state::join::sign_join_proof(answer.challenge, device.signer.as_ref())?;
         let bootstrap =
-            Self::complete_join(&client, &address.endpoint_addr, proof, admission).await?;
+            Self::complete_join(&client, &address.endpoint_addr, proof, admission.clone()).await?;
+        self.keep_own_admission(workspace, &key, &admission)?;
+        // Keeping the workspace here signs again, in a turn of its own.
+        drop(turn);
         if bootstrap.workspace_id != workspace {
             return Err("the device admitted this to another workspace".into());
         }

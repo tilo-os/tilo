@@ -87,12 +87,14 @@ fn written(
     let heads = peer
         .workspace_heads()
         .ok_or("the workspace's governance is missing")?;
-    if !earlier.is_empty() && !peer.governance().lists_device(own) {
-        let hashes = earlier
-            .iter()
-            .map(|bytes| automerge::Change::try_from(bytes.as_slice()).map(|change| change.hash()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?;
+    let hashes = earlier
+        .iter()
+        .map(|bytes| automerge::Change::try_from(bytes.as_slice()).map(|change| change.hash()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    // A governance that lists the device can still lack a later change of its own: it signs the
+    // next under the number that change took, unless that change is taken in first.
+    if !hashes.iter().all(|hash| peer.workspace_holds_change(hash)) {
         // Read as one with the governance, as a copy that met both reads them: what the earlier
         // admissions build on comes with them, and may be any member's.
         let mut with_earlier = governance.to_vec();
@@ -171,27 +173,21 @@ pub fn own_admission(
     own_admission_turn(workspace, (governance, &[]), redemption, name, key, now)
 }
 
-/// [`own_admission`] signed by `signer`, which may sign outside the turn.
+/// [`own_admission`] signed by `signer`, which may sign outside the turn, on `signed_on`: the
+/// governance and what the device signed into the workspace before ([`written`]).
 ///
 /// # Errors
 /// As [`own_admission`], or `signer` does not sign.
 pub async fn sign_own_admission(
     workspace: &str,
-    governance: &[Vec<u8>],
+    signed_on: (&[Vec<u8>], &[Vec<u8>]),
     redemption: &VerifiedRedemption,
     name: Option<&str>,
     signer: &dyn DeviceSigner,
     now: SystemTime,
 ) -> Result<Vec<Vec<u8>>, String> {
     signed_turn(signer, |signatures| {
-        own_admission_turn(
-            workspace,
-            (governance, &[]),
-            redemption,
-            name,
-            signatures,
-            now,
-        )
+        own_admission_turn(workspace, signed_on, redemption, name, signatures, now)
     })
     .await
 }

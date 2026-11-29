@@ -242,7 +242,7 @@ async fn admit_by_invitation(
     .expect("the invitation admits the machine");
     let admission = tilo_peer_state::own_admission::sign_own_admission(
         workspace,
-        &answer.governance,
+        (&answer.governance, &[]),
         &redemption,
         None,
         key,

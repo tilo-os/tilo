@@ -366,7 +366,7 @@ impl WorkspaceJoinClient {
         .map_err(WorkspaceJoinError::Protocol)?;
         let admission = crate::own_admission::sign_own_admission(
             &redemption.join().grant().workspace_id.to_string(),
-            &response.governance,
+            (&response.governance, &[]),
             &redemption,
             None,
             device_key,
