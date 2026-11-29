@@ -325,7 +325,15 @@ impl PartRow {
         } else {
             WindowControls::default()
         };
-        search_area(rect, self.controls.content_limit(rect))
+        // A row the app draws and no window's furniture shares ends at its own edge: the band it
+        // is given is already inset from the window's frame, so the trailing cap's inset is taken
+        // only where the window's controls stand before it.
+        let limit = if self.controls.iter().next().is_some() {
+            self.controls.content_limit(rect)
+        } else {
+            rect.x1
+        };
+        search_area(rect, limit)
     }
 
     fn place_search(&mut self, rect: Rect, row: Rect) {

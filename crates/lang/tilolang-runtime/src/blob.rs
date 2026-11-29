@@ -75,9 +75,10 @@ pub struct FileValue {
     pub size: i64,
     /// The hash of its content in the device's content store.
     pub hash: String,
-    /// Where it stands in what the person chose: a path inside the folder they chose, or the
-    /// file's own name when they chose it alone. Never a host path, which a sandboxed app has
-    /// no way to use.
+    /// What opens it again: the reference the chooser answered for a file the person chose
+    /// alone (the documents store's name for a sandboxed app, never a host path), or the path it
+    /// stands at inside the folder they chose. Empty for content this host handed over without a
+    /// place of its own.
     #[serde(default)]
     pub path: String,
     /// Whether the host opened it for writing as well as reading: a document app's Open asks,
@@ -106,7 +107,7 @@ impl FileValue {
         }
     }
 
-    /// [`Self::new`] with where the file stands in what the person chose.
+    /// [`Self::new`] with what opens the file again.
     #[must_use]
     pub fn with_path(mut self, path: impl Into<String>) -> Self {
         self.path = path.into();

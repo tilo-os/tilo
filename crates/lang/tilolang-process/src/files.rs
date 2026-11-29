@@ -1473,7 +1473,11 @@ mod tests {
         assert_eq!(chosen.len(), 1, "one file was chosen");
         let chosen = &chosen[0];
         assert_eq!(chosen.name, "Lisbon.md");
-        assert_eq!(chosen.path, "Lisbon.md", "the file's own name is its path");
+        assert_eq!(
+            chosen.path,
+            chooser.path("Lisbon.md").to_string_lossy().into_owned(),
+            "the choice names the file it chose, which opens it again"
+        );
         assert_eq!(chosen.media, "text/markdown");
         let asked = chooser
             .asked
@@ -1538,10 +1542,19 @@ mod tests {
         assert_eq!(
             chosen
                 .iter()
-                .map(|file| (file.name.as_str(), file.path.as_str()))
+                .map(|file| (file.name.clone(), file.path.clone()))
                 .collect::<Vec<_>>(),
-            [("one.md", "one.md"), ("two.md", "two.md")],
-            "each file keeps its name"
+            [
+                (
+                    "one.md".to_owned(),
+                    chooser.path("trip/one.md").to_string_lossy().into_owned()
+                ),
+                (
+                    "two.md".to_owned(),
+                    chooser.path("trip/two.md").to_string_lossy().into_owned()
+                )
+            ],
+            "each file keeps its name and the place it stands in what the person chose"
         );
         let asked = chooser.asked.lock().unwrap().take().expect("asked");
         assert!(asked.is_multiple(), "the person may choose several");

@@ -29,7 +29,7 @@ view counter(c: Counter) {
 
 action look() -> Int {
     let found = actions.catalogue(query: .none, app: .none)
-    found.len()
+    found.offers.len()
 }
 
 action poke(address: Text, arguments: json.Value) -> Text {

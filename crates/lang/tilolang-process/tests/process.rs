@@ -3853,7 +3853,7 @@ fn the_workspaces_activity_reaches_the_app_that_reads_it() {
 
     published.publish(
         "workspace.activity",
-        r#"{"feed":{"workspace":"Home","scope":"this-workspace","total":1,"entries":[{"id":"00112233445566778899aabbccddeeff","author":{"name":"Ada","rgb":[200,120,90],"identity":"ada","relation":"reader","on_behalf_of":null,"for_reader":true,"task":null},"kind":"text","at_ms":1700000000000,"summary":"Renamed a note","app":"Notes","resource":null,"group":null,"redacted":false,"refused":[]}],"groups":[],"people":["Ada"],"lenses":[],"pending":false,"mutations":true}}"#,
+        r#"{"feed":{"workspace":"Home","scope":"this-workspace","total":1,"entries":[{"id":"00112233445566778899aabbccddeeff","author":{"name":"Ada","rgb":[200,120,90],"identity":"ada","relation":"reader","on_behalf_of":null,"for_reader":true,"task":null},"kind":"text","at_ms":1700000000000,"summary":"Renamed a note","app":"Notes","resource":null,"group":null,"redacted":false,"refused":[]}],"groups":[],"people":["Ada"],"lenses":[],"pending":false,"mutations":true,"unread":[],"capped":0}}"#,
     );
     settle(&mut host, &mut window);
     assert!(
