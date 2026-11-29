@@ -1,0 +1,60 @@
+// The computer an agent runs on, as these flows give one: its own home, where
+// its commands keep their state and configuration, its own runtime directory,
+// and the daemon it runs.
+//
+// The daemon is started here as the computer's service would run it: a check's
+// sandbox has no user service manager to start one, which a real computer has.
+// It answers at the runtime directory the commands name, so `tilo login` finds
+// it running and starts no service of its own.
+import {execFile, spawn} from 'node:child_process';
+import {closeSync, existsSync, mkdirSync, openSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {sleep} from '../../../../tools/web/chrome.mjs';
+
+/** How long the daemon may take to open its socket. */
+const START_MS = 30_000;
+
+/**
+ * The computer kept at `home`, whose commands are `tiloBin`: `{home, env,
+ * ready, tilo}`. `vars` are what its commands carry besides the paths (the
+ * tool they run under, their log level); `log` is where its daemon writes,
+ * `<home>/daemon.log` when none is named.
+ *
+ * `ready()` starts the daemon once, and resolves when it answers; it rejects
+ * with why not when its socket never opens. `tilo(args, {input, timeout})`
+ * resolves to how one command ended, as the agent reads it.
+ */
+export function agentComputer({home, tiloBin, log = join(home, 'daemon.log'), vars = {}}) {
+  mkdirSync(join(home, 'bin'), {recursive: true});
+  const runtime = join(home, 'run');
+  mkdirSync(runtime, {recursive: true, mode: 0o700});
+  const env = {
+    PATH: `${join(home, 'bin')}:${process.env.PATH}`,
+    HOME: home,
+    XDG_STATE_HOME: join(home, 'state'),
+    XDG_CONFIG_HOME: join(home, 'config'),
+    XDG_RUNTIME_DIR: runtime,
+    ...vars,
+  };
+  let started = null;
+  const ready = () => (started ??= (async () => {
+    const written = openSync(log, 'a');
+    const daemon = spawn(join(dirname(tiloBin), 'tilo-runtime'), [], {
+      env, stdio: ['ignore', written, written], detached: true,
+    });
+    closeSync(written);
+    daemon.unref();
+    const native = join(runtime, 'tilo', 'native.sock');
+    for (let tried = 0; tried < START_MS / 50 && !existsSync(native); tried += 1) await sleep(50);
+    if (!existsSync(native)) throw new Error(`the computer's daemon did not start (${log})`);
+  })().catch(error => {
+    started = null;
+    throw error;
+  }));
+  const tilo = (args, {input, timeout = 180_000} = {}) => new Promise(resolve => {
+    const child = execFile(tiloBin, args, {env, timeout, maxBuffer: 1 << 20},
+      (error, stdout, stderr) => resolve({code: error ? (error.code ?? 1) : 0, stdout, stderr}));
+    if (input !== undefined) child.stdin.end(input);
+  });
+  return {home, env, ready, tilo};
+}

@@ -35,6 +35,7 @@ import {execFile} from 'node:child_process';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {launch, sleep} from '../../../../tools/web/chrome.mjs';
+import {agentComputer} from './agent-computer.mjs';
 import {stepLimit, shellMetrics, machine, keepRecoveryWords} from './waits.mjs';
 import {clock} from './timing.mjs';
 
@@ -261,33 +262,37 @@ const codeOf = prompt => prompt?.match(/(?:tilo|sh -s) login (tilo1[0-9a-f]+)/)?
 const steps = tab => tab.evaluate(`document.getElementById('first-screen-steps')?.innerText ?? ''`).catch(() => '');
 
 // The agent's computer, as agent-setup.mjs makes it: its own home, where the
-// agent keeps its MCP configuration.
-const computer = name => {
-  const home = join(out, `computer-${name}`);
-  mkdirSync(join(home, 'bin'), {recursive: true});
-  return {PATH: `${join(home, 'bin')}:${process.env.PATH}`, HOME: home, XDG_STATE_HOME: join(home, 'state'),
-    XDG_CONFIG_HOME: join(home, 'config')};
-};
+// agent keeps its MCP configuration, and the daemon the check's sandbox has no
+// user service manager to start.
+const computer = name => agentComputer({home: join(out, `computer-${name}`), tiloBin,
+  log: join(out, `daemon-${name}.log`)});
 // `tilo login TICKET --agent Reviewer` on that computer, then what its words ask
 // of the agent: Tilo's server added to the agent's own configuration and
 // confirmed with `tilo agent check --config`. A promise of how both ended, and
 // `asked`, which resolves once the login says it waits for the person's tab,
 // the moment the agent is installing in earnest.
-const login = (code, env) => {
+const login = (code, machine) => {
   let saidWaiting;
   const asked = new Promise(resolve => { saidWaiting = resolve; });
-  const child = execFile(tiloBin, ['login', code, '--agent', 'Reviewer'], {env, timeout: 600_000, maxBuffer: 1 << 20});
-  let stdout = '', stderr = '';
-  child.stdout.on('data', chunk => { stdout += chunk; });
-  child.stderr.on('data', chunk => { stderr += chunk; if (/Waiting for the person/.test(stderr)) saidWaiting(true); });
-  const loggedIn = new Promise(resolve => child.on('close', code => { saidWaiting(false); resolve({code: code ?? 1, stdout, stderr}); }));
-  const ended = loggedIn.then(ran => {
+  const ended = (async () => {
+    try {
+      await machine.ready();
+    } catch (error) {
+      saidWaiting(false);
+      return {code: 1, stdout: '', stderr: String(error?.message ?? error)};
+    }
+    const child = execFile(tiloBin, ['login', code, '--agent', 'Reviewer'],
+      {env: machine.env, timeout: 600_000, maxBuffer: 1 << 20});
+    let stdout = '', stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; if (/Waiting for the person/.test(stderr)) saidWaiting(true); });
+    const ran = await new Promise(resolve => child.on('close', code => { saidWaiting(false); resolve({code: code ?? 1, stdout, stderr}); }));
     if (ran.code !== 0) return ran;
-    const configuration = join(env.HOME, 'agent-mcp.json');
+    const configuration = join(machine.home, 'agent-mcp.json');
     writeFileSync(configuration, `${JSON.stringify({mcpServers: {tilo: {type: 'stdio', command: tiloBin, args: ['mcp'], env: {}}}})}\n`);
-    return new Promise(resolve => execFile(tiloBin, ['agent', 'check', '--config', configuration], {env, timeout: 180_000, maxBuffer: 1 << 20},
-      (error, out, err) => resolve({code: error ? (error.code ?? 1) : 0, stdout: `${ran.stdout}${out}`, stderr: `${ran.stderr}${err}`})));
-  });
+    const checked = await machine.tilo(['agent', 'check', '--config', configuration], {timeout: 180_000});
+    return {code: checked.code, stdout: `${ran.stdout}${checked.stdout}`, stderr: `${ran.stderr}${checked.stderr}`};
+  })();
   return Object.assign(ended, {asked});
 };
 

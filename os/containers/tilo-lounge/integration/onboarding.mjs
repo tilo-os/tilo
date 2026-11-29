@@ -45,6 +45,7 @@ import {execFile, execFileSync, spawn} from 'node:child_process';
 import {chmodSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {FIRST_SCREEN_SEEN, launch, sleep} from '../../../../tools/web/chrome.mjs';
+import {agentComputer} from './agent-computer.mjs';
 import {clock} from './timing.mjs';
 import {stepLimit, shellMetrics, machine, browserMemory, confirmRecoveryWords} from './waits.mjs';
 import {mailLink, poll, pressText, waitForMail, waitingCard} from './shell.mjs';
@@ -219,8 +220,16 @@ const authenticator = async tab => {
   if (added.error) await fail(`no virtual authenticator: ${added.error.message}`);
 };
 /** The page's own identity module: the one it holds its person in. */
-const identityModule = `await import(new URL('identity.mjs', new URL('.', (document.querySelector('link[rel="modulepreload"][href], script[type="module"][src]').href
-  || document.querySelector('script[type="module"][src]').src))).href)`;
+// The page's own identity module: the one it holds its person in. The entry
+// loads it beside its scripts; a page the server rendered loads none of those,
+// so the site's version directory names it, as the page itself asks it.
+const identityModule = `await import(await (async () => {
+  const script = document.querySelector('link[rel="modulepreload"][href], script[type="module"][src]');
+  const base = new URL(${JSON.stringify(`${siteOrigin}/`)});
+  if (script) return new URL('identity.mjs', new URL('.', script.href)).href;
+  const {version} = await (await fetch(new URL('version.json', base), {cache: 'no-store'})).json();
+  return new URL('v/' + version + '/identity.mjs', base).href;
+})())`;
 /** Who this page is, and which workspace it holds. */
 const person = tab => tab.evaluate(`JSON.stringify({
   user: (() => { try { return JSON.parse(globalThis.localStorage.getItem('tilo-host-memberships') ?? '{}')[${JSON.stringify(hostOrigin)}]?.userPublicKey ?? null; } catch { return null; } })(),
@@ -384,15 +393,20 @@ const addOwner = async user => {
 };
 
 // The agent's computer: its own home, the MCP configuration the agent keeps
-// there, and the test certificate the command trusts for this run's site.
+// there, and the daemon it reaches at the runtime directory both name. The
+// check's sandbox has no user service manager to start that daemon, which a
+// real computer has, so the computer starts it here as its service would.
 mkdirSync(join(computer, 'bin'), {recursive: true});
 const agentConfiguration = join(computer, 'agent-mcp.json');
-const agentEnv = async () => ({
-  PATH: `${join(computer, 'bin')}:${process.env.PATH}`,
-  HOME: computer,
-  XDG_STATE_HOME: join(computer, 'state'),
-  XDG_CONFIG_HOME: join(computer, 'config'),
-});
+const agentMachine = agentComputer({home: computer, tiloBin, log: join(work, 'daemon.log')});
+const agentEnv = async () => {
+  try {
+    await agentMachine.ready();
+  } catch (error) {
+    await fail(String(error?.message ?? error));
+  }
+  return agentMachine.env;
+};
 const tilo = async (env, args) => new Promise(resolve => {
   execFile(tiloBin, args, {env, timeout: 180_000, maxBuffer: 1 << 20},
     (error, stdout, stderr) => resolve({code: error ? (error.code ?? 1) : 0, stdout, stderr}));
@@ -746,9 +760,12 @@ try {
   await pressId(returning.tab, 'arrival-sign-in-open');
   // The prompt a person copies, read from what the screen shows: the code it
   // names, once the screen is ready to be copied.
+  // The sign-in screen offers the ticket its computer is already a device of
+  // (`tilo device add`), or, from a computer with no root, the code the first
+  // screen's prompt carries (`tilo login`).
   const signInShown = `(() => {
     const text = (document.body?.innerText || '').replace(/\\s+/g, ' ');
-    const named = text.match(/(?:tilo|sh -s) login [2-9A-Z]{3}-[2-9A-Z]{4}(?: --site \\S+?)?(?:,|\\s|$)/);
+    const named = text.match(/(?:tilo|sh -s) (?:device add \\S+|login [2-9A-Z]{3}-[2-9A-Z]{4}(?: --site \\S+?)?)/);
     return named ? named[0] : '';
   })()`;
   const signInPrompt = await poll(returning.tab, signInShown, stepLimit(6));
