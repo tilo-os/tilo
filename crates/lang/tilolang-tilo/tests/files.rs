@@ -768,6 +768,24 @@ impl Files {
             .expect("the window opens")
     }
 
+    /// The workspace connected Drive to import from rather than mount, so the account stands in
+    /// the sidebar and its own folders are browsed.
+    fn importing_drive(&self) {
+        self.host
+            .runtime()
+            .set_reading(
+                &reading("accounts"),
+                r#"{"accounts": [{"id": "acct-1", "kind": "cloud", "name": "Drive",
+                    "address": "ada@example.com", "username": "ada@example.com",
+                    "provider": "gdrive", "status": "connected", "words": "", "devices": [],
+                    "enabled": true, "incoming": "", "outgoing": "", "identities": [],
+                    "calendars": [], "services": {"mail": false, "calendar": false, "files": true},
+                    "files_mode": "import", "paused": false, "service": "", "scope": ""}],
+                    "connected": [], "now_ms": 0}"#,
+            )
+            .expect("the accounts reading is set");
+    }
+
     fn root_value(&self) -> Value {
         Value::resource(&self.root)
     }
@@ -1787,29 +1805,20 @@ fn a_cloud_folder_whose_sign_in_lapsed_signs_in_again_from_files() {
 }
 
 #[test]
-fn a_cloud_account_brought_over_by_choice_is_browsed_and_imported_where_the_person_stands() {
+fn a_cloud_account_brought_over_by_choice_is_browsed_and_a_file_imported() {
     let app = Files::new();
     let home = app.disk.home.clone();
     std::fs::create_dir_all(home.join("Downloads")).expect("a folder");
-    app.host
-        .runtime()
-        .set_reading(
-            &reading("accounts"),
-            r#"{"accounts": [{"id": "acct-1", "kind": "cloud", "name": "Drive",
-                "address": "ada@example.com", "username": "ada@example.com",
-                "provider": "gdrive", "status": "connected", "words": "", "devices": [],
-                "enabled": true, "incoming": "", "outgoing": "", "identities": [],
-                "calendars": [], "services": {"mail": false, "calendar": false, "files": true},
-                "files_mode": "import", "paused": false, "service": "", "scope": ""}],
-                "connected": [], "now_ms": 0}"#,
-        )
-        .expect("the accounts reading is set");
+    app.importing_drive();
     app.call("arrive", vec![app.root_value()]);
 
     // The account the workspace connected to import from stands in the sidebar, and pressing it
     // browses what it holds instead of mounting it.
-    let mut window = app.window();
-    assert!(has(&mut window, "Drive"), "{:?}", shown(&mut window));
+    assert!(
+        has(&mut app.window(), "Drive"),
+        "{:?}",
+        shown(&mut app.window())
+    );
     app.call(
         "open_cloud",
         vec![
@@ -1850,8 +1859,15 @@ fn a_cloud_account_brought_over_by_choice_is_browsed_and_imported_where_the_pers
         std::fs::read(home.join("Downloads/notes.txt")).expect("the imported file"),
         vec![b'x'; 5]
     );
+}
 
-    // A folder opens, and everything in it is brought over when it is chosen.
+#[test]
+fn a_cloud_folder_opens_and_everything_in_it_is_imported() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    std::fs::create_dir_all(home.join("Downloads")).expect("a folder");
+    app.importing_drive();
+    app.call("arrive", vec![app.root_value()]);
     app.call(
         "open_cloud",
         vec![
@@ -1860,6 +1876,8 @@ fn a_cloud_account_brought_over_by_choice_is_browsed_and_imported_where_the_pers
             Files::text("Drive"),
         ],
     );
+
+    // A folder opens, and everything in it is brought over when it is chosen.
     let mut window = app.window();
     let trip = nodes_of(&mut window, "ui.ListRow")
         .into_iter()
@@ -1881,9 +1899,9 @@ fn a_cloud_account_brought_over_by_choice_is_browsed_and_imported_where_the_pers
         "choose_cloud",
         vec![app.root_value(), Files::text("ticket")],
     );
+    app.call("go", vec![app.root_value(), Files::text("~/Downloads")]);
     app.call("import_cloud", vec![app.root_value()]);
-    app.transfer_n_moves(
-        1,
+    app.transfer_moves(
         "done",
         serde_json::json!({"done": 8, "total": 8, "current": "ticket.pdf", "visible": true,
             "placed": [{"from": "cloud:acct-1:ticket", "to": "~/Downloads/ticket.pdf"}]}),
