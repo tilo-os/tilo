@@ -53,6 +53,16 @@ pub(super) struct Pooled {
 
 impl HostError for Unwind {}
 
+/// How the `tl` table spells `ty`: `i`, `l`, `f`, and `?` for a type it never uses.
+fn val_char(ty: ValType) -> char {
+    match ty {
+        ValType::I32 => 'i',
+        ValType::I64 => 'l',
+        ValType::F64 => 'f',
+        _ => '?',
+    }
+}
+
 fn val_type(c: u8) -> ValType {
     match c {
         b'l' => ValType::I64,
@@ -163,6 +173,21 @@ impl Backend for Wasmi {
 
     fn exports(module: &Module) -> Vec<String> {
         module.exports().map(|e| e.name().to_owned()).collect()
+    }
+
+    fn tl_imports(module: &Module) -> Vec<(String, String, String)> {
+        module
+            .imports()
+            .filter(|import| import.module() == abi::MODULE)
+            .filter_map(|import| match import.ty() {
+                wasmi::ExternType::Func(ty) => Some((
+                    import.name().to_owned(),
+                    ty.params().iter().copied().map(val_char).collect(),
+                    ty.results().iter().copied().map(val_char).collect(),
+                )),
+                _ => None,
+            })
+            .collect()
     }
 
     fn linker(&self, imports: &[Imports]) -> Result<Linker<Slot>, String> {

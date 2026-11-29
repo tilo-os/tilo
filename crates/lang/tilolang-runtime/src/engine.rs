@@ -310,6 +310,46 @@ struct Cx {
     costs: Option<Rc<crate::cost::Recorder>>,
 }
 
+/// Why a module importing `imports` from the `tl` table does not link here: an import this
+/// host's table does not have, or has with another signature. The module was compiled against
+/// another host's table, and instantiating it would stop at that import with a trap that names
+/// neither; `None` when every import is the table's own.
+fn unlinked_imports(imports: &[(String, String, String)]) -> Option<String> {
+    let spell = |params: &str, result: &str| format!("({params}) -> ({result})");
+    let unlinked: Vec<String> = imports
+        .iter()
+        .filter_map(|(name, params, result)| {
+            match crate::abi::IMPORTS
+                .iter()
+                .find(|(_, here, _, _)| here == name)
+            {
+                None => Some(format!(
+                    "{}::{name}, which this host has not",
+                    crate::abi::MODULE
+                )),
+                Some((_, _, here_params, here_result))
+                    if here_params != params || here_result != result =>
+                {
+                    Some(format!(
+                        "{}::{name} as {}, which this host has as {}",
+                        crate::abi::MODULE,
+                        spell(params, result),
+                        spell(here_params, here_result)
+                    ))
+                }
+                Some(_) => None,
+            }
+        })
+        .collect();
+    (!unlinked.is_empty()).then(|| {
+        format!(
+            "it was compiled for another tilolang host: it imports {}. It runs on the tilolang \
+             runtime it was built with; update the app, or build it again with this Tilo",
+            unlinked.join("; ")
+        )
+    })
+}
+
 /// An engine, as the rest of this module uses it. Everything above it is written once.
 trait Backend: Send + Sync + Sized + 'static {
     /// A compiled module, cheap to clone and shared by every runtime in the process.
@@ -324,6 +364,9 @@ trait Backend: Send + Sync + Sized + 'static {
 
     fn compile(&self, bytes: &[u8]) -> Result<Self::Module, Failure>;
     fn exports(module: &Self::Module) -> Vec<String>;
+    /// The functions the module imports from the `tl` table: each one's name, and its
+    /// parameters and result in the table's spelling ([`crate::abi`]).
+    fn tl_imports(module: &Self::Module) -> Vec<(String, String, String)>;
     /// Import `(module, name, params, result)` of another ABI, answered by
     /// [`Host::guest_import`].
     fn linker(&self, imports: &[Imports]) -> Result<Self::Linker, String>;
@@ -728,6 +771,13 @@ impl<B: Backend> Pools<B> {
         modules: Vec<B::Module>,
         limits: &EngineLimits,
     ) -> Result<(), CallError> {
+        // The first module links the host's table; each after it links the exports before it.
+        if let Some(why) = modules
+            .first()
+            .and_then(|first| unlinked_imports(&B::tl_imports(first)))
+        {
+            return Err(Failure::Link(why).into());
+        }
         let first = {
             let linker = self.linker()?;
             self.compiler

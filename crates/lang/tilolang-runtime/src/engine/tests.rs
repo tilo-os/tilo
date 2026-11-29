@@ -473,3 +473,34 @@ fn the_runtimes_of_a_process_share_one_linker_per_abi() {
     );
     drop(linkers);
 }
+
+/// A module compiled against another host's `tl` table is refused as it loads, on either engine,
+/// naming the import that differs: instantiated, it stopped at that import with wasm's
+/// "imported function type mismatch", which names neither the import nor what to do.
+#[test]
+fn a_module_built_for_another_hosts_imports_is_refused_by_name() {
+    let module = wat::parse_str(
+        r#"(module
+  (import "tl" "str_lit" (func (param i32 i32 i32) (result i32)))
+  (import "tl" "no_such_import" (func))
+  (memory (export "memory") 1))"#,
+    )
+    .unwrap();
+    let wasmi: &'static Shared = Box::leak(Box::new(Shared::Wasmi(super::Compiler::new(
+        super::wasmi_backend::Wasmi::new(Translation::Lazy),
+    ))));
+    let engines = [
+        Engine::on(wasmi, EngineKind::Wasmi, limits()).unwrap(),
+        Process::new(None).engine(),
+    ];
+    for engine in &engines {
+        let refused = engine.compile(&module).unwrap_err().to_string();
+        assert!(
+            refused.contains("another tilolang host")
+                && refused
+                    .contains("tl::str_lit as (iii) -> (i), which this host has as (ii) -> (i)")
+                && refused.contains("tl::no_such_import, which this host has not"),
+            "{refused}"
+        );
+    }
+}
