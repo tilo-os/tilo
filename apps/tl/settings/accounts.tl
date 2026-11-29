@@ -721,10 +721,26 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                     or cloud_kind == "sftp"
                     or cloud_kind == "smb"
                     or cloud_kind == "ftps" {
-                    ui.TextInput(bind: cloud_server, placeholder: "Server address", fill)
+                    ui.TextInput(
+                        bind: cloud_server,
+                        placeholder: "Server address",
+                        message: if cloud_kind == "nextcloud" or cloud_kind == "webdav" {
+                            "Such as https://cloud.example.org"
+                        } else if cloud_kind == "sftp" {
+                            "Such as ssh://files.example.org:22"
+                        } else if cloud_kind == "smb" {
+                            "Such as smb://files.example.org and share docs"
+                        } else { "Such as ftps://files.example.org:21" },
+                        fill,
+                    )
                 }
                 if cloud_kind == "caldav" {
-                    ui.TextInput(bind: cloud_server, placeholder: "Server address", fill)
+                    ui.TextInput(
+                        bind: cloud_server,
+                        placeholder: "Server address",
+                        message: "Such as dav.example.org",
+                        fill,
+                    )
                 }
                 if cloud_kind == "smb" {
                     ui.TextInput(bind: cloud_share, placeholder: "The share's name", fill)
@@ -766,21 +782,6 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                     ui.Toggle(bind: cloud_key)
                     ui.Text("Sign in with a private key instead of a password")
                 }
-            }
-            if cloud_kind == "nextcloud" or cloud_kind == "webdav" {
-                ui.Text("Such as https://cloud.example.org", role: .caption, secondary: true)
-            } else if cloud_kind == "caldav" {
-                ui.Text("Such as dav.example.org", role: .caption, secondary: true)
-            } else if cloud_kind == "sftp" {
-                ui.Text("Such as ssh://files.example.org:22", role: .caption, secondary: true)
-            } else if cloud_kind == "smb" {
-                ui.Text(
-                    "Such as smb://files.example.org and share docs",
-                    role: .caption,
-                    secondary: true,
-                )
-            } else if cloud_kind == "ftps" {
-                ui.Text("Such as ftps://files.example.org:21", role: .caption, secondary: true)
             }
             if cloud_kind == "caldav" {
                 row(gap: .related, align: .center) {

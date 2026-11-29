@@ -147,15 +147,18 @@ view date_time_pane() {
             on press: device.set_zone(device.time_zone, zone: zone)
         }
         let here = shown_zone(system)
-        ui.TextInput(bind: zone_search, placeholder: "Search the time zones")
         let found = system.zones
             .filter(
                 z -> zone_search == "" or z.name.lower().contains(zone_search.lower()),
             )
             .take(12)
-        if not system.zones.is_empty() and found.is_empty() {
-            ui.Text("No zone's name holds those words.", role: .caption, secondary: true)
-        }
+        ui.TextInput(
+            bind: zone_search,
+            placeholder: "Search the time zones",
+            message: if not system.zones.is_empty() and found.is_empty() {
+                "No zone's name holds those words."
+            } else { "" },
+        )
         for z in found {
             ui.ListRow(
                 z.name,
