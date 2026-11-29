@@ -340,15 +340,7 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
                     derived_catalogue.catalogue(root / unit, TILOLANG, root=ROOT))
             else:
                 now[SOURCE_LOCALE] = package_at(root, unit, head)
-            try:
-                was[SOURCE_LOCALE] = package_at(root, unit, base)
-            except CannotRead:
-                # A package the compiler refused where the range finds it names no words to
-                # keep: every word `head` writes reads as one the range adds, as the whole-tree
-                # check reads a package whose source catalogue it does not hold. Refusing the
-                # push instead would leave a tree with one package that does not compile with no
-                # way to fix it forward, since the push that fixes it is the one refused.
-                was[SOURCE_LOCALE] = {}
+            was[SOURCE_LOCALE] = package_at(root, unit, base)
             source_name = f"{unit.as_posix()}/{PACKAGE_SOURCE}"
         else:
             source_name = f"{unit.as_posix()}/locales/{SOURCE_LOCALE}.ftl"
@@ -384,6 +376,11 @@ def change_units(relative: Path, root: Path) -> list[Path]:
     return []
 
 
+def staged_tree(root: Path) -> str:
+    """The tree the index holds: what a commit stages, with its unstaged edits left out."""
+    return git(root, "write-tree").decode().strip()
+
+
 def staged_drift(root: Path) -> list[str]:
     """The drift a commit introduces in the catalogues and package sources it stages, in path
     order.
@@ -414,7 +411,10 @@ def staged_drift(root: Path) -> list[str]:
     }
     after.update(tree_texts(root, "HEAD", [c for c in catalogues if c not in after]))
     before = tree_texts(root, "HEAD", catalogues)
-    return drift_in(root, touched, units, catalogues, after, before, "HEAD", None)
+    # The package's sources are read at the commit's own tree, never at HEAD: a change that adds a
+    # widget's props stages both the package and the catalogue, and judging the old sources against
+    # the new catalogue refused every such commit.
+    return drift_in(root, touched, units, catalogues, after, before, staged_tree(root), None)
 
 
 def range_drift(root: Path, base: str, head: str) -> list[str]:

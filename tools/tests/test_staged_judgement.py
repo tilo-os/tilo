@@ -289,6 +289,18 @@ class StagedJudgementTests(unittest.TestCase):
                 repository.write(clean)
                 self.assertLessEqual(flagged_paths(case), set(case.verdict(repository, staged=True)))
 
+    def test_a_packages_words_are_read_from_the_tree_the_commit_stages(self):
+        """A change that stages a package and a catalogue is judged as staged, not as HEAD."""
+        repository = Repository({"apps/tl/one/app.tl": "view one() { }\n"})
+        repository.stage({"apps/tl/one/app.tl": "view staged() { }\n"})
+        repository.write({"apps/tl/one/app.tl": "view unstaged() { }\n"})
+        module = load("check_catalogue_coverage")
+        tree = module.staged_tree(repository.root)
+        self.assertEqual(
+            repository.git("cat-file", "-p", f"{tree}:apps/tl/one/app.tl"),
+            "view staged() { }\n",
+        )
+
     def test_the_commit_run_reads_no_rust_file_the_commit_does_not_stage(self):
         for case in CASES:
             with self.subTest(check=case.check):
