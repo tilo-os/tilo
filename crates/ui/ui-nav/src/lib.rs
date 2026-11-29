@@ -3899,7 +3899,7 @@ pub fn button_of(action: &dyn Widget) -> Option<&Button> {
     }
     let mut children = action.children().into_iter();
     match (children.next(), children.next()) {
-        (Some(only), None) => only.as_any().and_then(|any| any.downcast_ref::<Button>()),
+        (Some(only), None) => button_of(only),
         _ => None,
     }
 }
@@ -3964,10 +3964,7 @@ fn button_mut(action: &mut dyn Widget) -> Option<*mut Button> {
     }
     let mut children = action.children_mut().into_iter();
     match (children.next(), children.next()) {
-        (Some(child), None) => child
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<Button>())
-            .map(std::ptr::from_mut),
+        (Some(child), None) => button_mut(child),
         _ => None,
     }
 }

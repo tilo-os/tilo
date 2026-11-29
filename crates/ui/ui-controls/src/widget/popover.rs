@@ -1792,6 +1792,30 @@ impl<C: Widget + 'static> PopoverButton<C> {
 }
 
 impl<C: Widget + 'static> Widget for PopoverButton<C> {
+    fn provide<'a>(&'a self, request: &mut tilo_ui_base::widget::capability::Request<'a, '_>)
+    where
+        Self: tilo_ui_base::widget::Decorated,
+    {
+        if request.wants::<dyn tilo_ui_base::widget::Decorated>() {
+            request.provide::<dyn tilo_ui_base::widget::Decorated>(self);
+            return;
+        }
+        self.button.provide(request);
+    }
+
+    fn provide_mut<'a>(
+        &'a mut self,
+        request: &mut tilo_ui_base::widget::capability::RequestMut<'a, '_>,
+    ) where
+        Self: tilo_ui_base::widget::DecoratedMut,
+    {
+        if request.wants::<dyn tilo_ui_base::widget::DecoratedMut>() {
+            request.provide::<dyn tilo_ui_base::widget::DecoratedMut>(self);
+            return;
+        }
+        self.button.provide_mut(request);
+    }
+
     fn set_platform_conventions(
         &mut self,
         conventions: tilo_ui_base::platform::PlatformConventions,
