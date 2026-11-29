@@ -1264,8 +1264,8 @@ struct WorkspacesInner {
     /// The workspaces hosted here, each under its id spelled out: the one
     /// id a workspace has, which its channels carry too ([`Workspaces::held`]).
     workspaces: Arc<device_actions::WorkspacesMap>,
-    /// The app releases whose roots this device confirmed, so reading a workspace's app list
-    /// opens each release's record once ([`Workspaces::root_installed_apps`]).
+    /// The app releases whose roots this device confirmed, so a bring-over opens each release's
+    /// record once.
     roots_confirmed: std::sync::Mutex<std::collections::BTreeSet<installed_apps::RootedRelease>>,
     /// What each hosted workspace is read through without its lock
     /// ([`Workspaces::reading`]).

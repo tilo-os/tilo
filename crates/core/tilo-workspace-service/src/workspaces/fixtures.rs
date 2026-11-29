@@ -756,6 +756,22 @@ pub async fn install_app(
         .map(drop)
 }
 
+/// [`install_app`] as the workspace's `install-app` action leaves it: the app's record written,
+/// and the root its actions on its whole are offered on made, with no window of the app open.
+///
+/// # Errors
+/// The workspace refused the install.
+pub async fn install_app_rooted(
+    workspaces: &Workspaces,
+    workspace: &str,
+    app: &str,
+) -> Result<(), String> {
+    install_app(workspaces, workspace, app).await?;
+    // A build that carries no package of the app roots it where a window of it opens instead.
+    let _ = workspaces.root_installed(workspace, app).await;
+    Ok(())
+}
+
 /// Uninstall `app` from `workspace` as the person this service's device acts for: the app's
 /// record goes, and with it the grant of its own records installing gave it, as the
 /// `uninstall-app` action takes both away.

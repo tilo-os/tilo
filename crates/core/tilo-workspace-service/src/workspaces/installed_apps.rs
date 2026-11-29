@@ -32,8 +32,8 @@ use super::collaboration::request_digest;
 use super::{HostedWorkspace, Workspaces, system_time};
 use tilo_peer_state::signed_actions::named_app;
 
-/// A root this device confirmed, by the release of the app it is the root of: what
-/// [`Workspaces::root_installed_apps`] remembers so each release is checked once.
+/// A root this device confirmed, by the release of the app it is the root of: what the bring-over
+/// remembers so each release is checked once.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct RootedRelease {
     /// The workspace the root is of.
@@ -417,17 +417,16 @@ impl Workspaces {
         true
     }
 
-    /// Make the root of each app `workspace` runs that has none, as installing the app makes one.
-    /// Reading the workspace's app list does this on the device that keeps it, so a workspace
-    /// whose apps were installed before a build made a root at their install has each root made
-    /// the next time that device reads what it runs: the app's actions on its whole (Clocks'
-    /// `add_world_clock`, Contacts' `new_contact`) are offered to an agent or a call again,
-    /// though no window of the app was opened.
+    /// Make the root of each app `workspace` runs that has none, as the bring-over of its apps
+    /// makes one: a bring-over is an install, so the apps it brings in are installed here, and
+    /// each app the workspace runs has its actions on its whole offered (Clocks'
+    /// `add_world_clock`, Contacts' `new_contact`) though no window of it was opened.
     ///
-    /// A device that does not keep `workspace` makes nothing: two devices making one root before
+    /// A record starts at an install or a bring-over, never at a read: a device that does not
+    /// keep `workspace` reads a read and makes nothing, and two devices making one root before
     /// they sync would add what the app's first setup adds twice. Each release of an app is
-    /// confirmed once on this device, so the record is not opened again on every read.
-    pub async fn root_installed_apps(&self, workspace: &str) {
+    /// confirmed once on this device, so a bring-over already made is not made again.
+    async fn root_brought_over(&self, workspace: &str) {
         let Some(workspace_id) = WorkspaceId::parse(workspace) else {
             return;
         };
@@ -703,7 +702,7 @@ impl Workspaces {
         if written.is_ok() {
             // The apps are installed here now, as an install would leave them: each app the
             // workspace runs has its root from this bring-over on, as it has from an install.
-            self.root_installed_apps(workspace).await;
+            self.root_brought_over(workspace).await;
         }
         written
     }

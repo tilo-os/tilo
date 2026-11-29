@@ -158,15 +158,17 @@ async fn a_built_in_apps_root_is_made_where_the_workspace_runs_the_app() {
 }
 
 /// A device that holds a workspace as one that serves it makes none of its apps' roots as it
-/// reads the app list, though its copy runs the app: two devices making one root before they
-/// sync would add what the app's first setup adds twice. The device that keeps the workspace
-/// makes it, and the app's action on its whole is offered there.
+/// reads the app list, though its copy runs the app: a record starts at an install or a
+/// bring-over, never at a read, and two devices making one root before they sync would add what
+/// the app's first setup adds twice. The device that keeps the workspace makes it at an install,
+/// and the app's action on its whole is offered there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_device_that_does_not_keep_a_workspace_makes_none_of_its_apps_roots() {
     use tilo_workspace_service::workspaces::PreAdmitRequest;
     use tilo_workspace_service::workspaces::fixtures::{
-        TestGroupKeys, device_cert, hosting_device_with, install_app, invitation_text,
-        signed_pre_admission, test_host_holding_mounting, test_host_holding_mounting_as_member,
+        TestGroupKeys, device_cert, hosting_device_with, install_app, install_app_rooted,
+        invitation_text, signed_pre_admission, test_host_holding_mounting,
+        test_host_holding_mounting_as_member, uninstall_app,
     };
 
     // The workspace is founded with no app this device's cache holds, and none a registry
@@ -197,7 +199,7 @@ async fn a_device_that_does_not_keep_a_workspace_makes_none_of_its_apps_roots() 
         .unwrap()
         .workspace;
     let person = hex::encode(owner_cert.user_public_key);
-    // Installed as the workspace's install action records it, with no root.
+    // Written as an older build's install wrote it: the app's record, with no root.
     install_app(owner.workspaces(), &workspace, DISCUSSION)
         .await
         .expect("the workspace runs the app");
@@ -260,16 +262,31 @@ async fn a_device_that_does_not_keep_a_workspace_makes_none_of_its_apps_roots() 
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     // Reading the app list on the device that does not keep the workspace makes nothing.
-    member.workspaces().root_installed_apps(&workspace).await;
     assert!(
         !offered(member.workspaces(), &workspace, &person),
         "a device that does not keep the workspace made {DISCUSSION}'s root"
     );
-    // The device that keeps the workspace makes it as it reads the same list.
-    owner.workspaces().root_installed_apps(&workspace).await;
+    // Neither does reading it on the device that keeps the workspace: a record starts at an
+    // install or a bring-over, and a read repairs none.
+    let read = owner.workspaces().app_versions(&workspace).await;
+    assert!(
+        read.is_ok(),
+        "the device that keeps the workspace reads what it runs"
+    );
+    assert!(
+        !offered(owner.workspaces(), &workspace, &person),
+        "reading the app list made {DISCUSSION}'s root"
+    );
+    // The install makes it, as every install does, and the app's action on its whole is offered.
+    uninstall_app(owner.workspaces(), &workspace, DISCUSSION)
+        .await
+        .expect("the workspace takes the app's uninstall");
+    install_app_rooted(owner.workspaces(), &workspace, DISCUSSION)
+        .await
+        .expect("the workspace installs the app");
     assert!(
         offered(owner.workspaces(), &workspace, &person),
-        "the device that keeps the workspace made {DISCUSSION}'s root"
+        "the install made {DISCUSSION}'s root"
     );
     member.shutdown().await;
     owner.shutdown().await;

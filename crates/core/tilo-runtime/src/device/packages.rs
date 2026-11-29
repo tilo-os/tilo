@@ -1271,10 +1271,6 @@ impl PackageCache {
                 ..Named::default()
             };
         };
-        // An app the workspace runs has its first record from its install on: one installed
-        // before this build made roots at install has its root made here, as reading the list
-        // finds it, and only on the device that keeps the workspace.
-        workspaces.copies().root_installed_apps(workspace).await;
         let mut named = Named::default();
         // The registries this workspace fetches from, read once for its apps.
         let registries = Arc::new(
