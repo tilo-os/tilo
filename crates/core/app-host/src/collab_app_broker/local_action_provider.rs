@@ -972,9 +972,11 @@ mod tests {
         for address in blocked {
             assert!(!certified_target(&provider, &address), "{address:?}");
         }
-        assert!(!certified_provider("untrusted"));
+        // A bare name is an app's provider, so one this device does not serve is named in a
+        // token's form, which names no app.
+        assert!(!certified_provider("untrusted:provider"));
         assert!(!certified_target(
-            "untrusted",
+            "untrusted:provider",
             &ActionAddress::new("app.so.tilo.notes", "open")
         ));
         assert!(certified_target("42", &ActionAddress::new("note", "edit")));
@@ -1026,12 +1028,18 @@ mod tests {
         resource_only.action = None;
         rows.push(resource_only);
         rows.push(row("42", ActionAddress::new("note", "edit")));
-        rows.push(row("untrusted", ActionAddress::new("note", "edit")));
+        // A bare name is an app's provider (a record is called by its app and the path it
+        // publishes, a3cc2d29bd2), so an unknown provider is one in a token's form, which names
+        // no app: what this page must leave out.
+        rows.push(row(
+            "untrusted:provider",
+            ActionAddress::new("note", "edit"),
+        ));
         rows.push(row(
             "registered",
             ActionAddress::new("appearance", "set-dark-mode"),
         ));
-        let providers = [provider.as_str(), "42", "untrusted", "registered"]
+        let providers = [provider.as_str(), "42", "untrusted:provider", "registered"]
             .into_iter()
             .map(|provider| CatalogueProvider {
                 provider: provider.into(),
