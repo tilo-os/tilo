@@ -90,6 +90,13 @@ pub trait PublishedResources: Send + Sync {
     /// Stop serving `watch`.
     fn unwatch(&self, watch: ResourceWatch);
 
+    /// Whether `resource` takes actions here. A reading published to be read alone (the
+    /// workspace's model providers, its accounts) takes none: its typed actions are a provider's
+    /// of the same name, which the dispatch answers, so a call of one is never handed here.
+    fn takes_actions(&self, _resource: &str) -> bool {
+        true
+    }
+
     /// Invoke `action` of `resource` with `arguments` (a JSON object), answered
     /// on the session's next pass.
     fn invoke(

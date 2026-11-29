@@ -119,6 +119,10 @@ impl PublishedResources for Published {
         }
     }
 
+    fn takes_actions(&self, _resource: &str) -> bool {
+        false
+    }
+
     fn invoke(
         &self,
         _caller: &Caller,

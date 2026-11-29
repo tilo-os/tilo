@@ -830,7 +830,7 @@ async fn published_invoke_answer(
         request.target.provider.as_str(),
         request.target.address.resource.as_str(),
     );
-    if !tilo_actions::remote::names_app(app) {
+    if !tilo_actions::remote::names_app(app) || !published.takes_actions(record) {
         return Ok(None);
     }
     if !published_publishes(
@@ -854,28 +854,20 @@ async fn published_invoke_answer(
             return Err("a published resource's action takes named arguments".into());
         }
     };
-    let receipt = published_action(
-        published,
-        &ServiceCaller {
-            app_id: app.to_owned(),
-            workspace: workspace.unwrap_or_default(),
-            opened_for: None,
-        },
-        record,
-        &request.target.address.action,
-        arguments,
-    )
-    .await;
-    // A reading published to be read alone (the workspace's model providers, its accounts)
-    // takes no action: its typed actions are the provider's of the same name, which the
-    // dispatch answers.
-    if matches!(&receipt, runtime_collab::wire::Receipt::Refused { code, .. } if code == "unknown_action")
-    {
-        return Ok(None);
-    }
     RemoteActionFrame::new(RemoteActionMessage::Receipt(receipt_of(
         request.invocation,
-        receipt,
+        published_action(
+            published,
+            &ServiceCaller {
+                app_id: app.to_owned(),
+                workspace: workspace.unwrap_or_default(),
+                opened_for: None,
+            },
+            record,
+            &request.target.address.action,
+            arguments,
+        )
+        .await,
     )))
     .encode()
     .map(Some)

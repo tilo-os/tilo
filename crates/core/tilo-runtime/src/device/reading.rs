@@ -206,6 +206,10 @@ impl PublishedResources for Served {
 
     /// What this resource publishes is read here alone; its actions are the dispatch's, so a
     /// published invoke reaches none of them.
+    fn takes_actions(&self, _resource: &str) -> bool {
+        false
+    }
+
     fn invoke(
         &self,
         _caller: &Caller,

@@ -128,6 +128,11 @@ impl PublishedResources for Published {
         }
     }
 
+    fn takes_actions(&self, resource: &str) -> bool {
+        self.provider(resource)
+            .is_some_and(|provider| provider.takes_actions(resource))
+    }
+
     fn invoke(
         &self,
         caller: &Caller,

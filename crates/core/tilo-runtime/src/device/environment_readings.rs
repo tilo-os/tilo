@@ -265,6 +265,10 @@ impl PublishedResources for Readings {
 
     /// The environments are read here alone; changing them is the record's verbs, which the
     /// dispatch answers.
+    fn takes_actions(&self, _resource: &str) -> bool {
+        false
+    }
+
     fn invoke(
         &self,
         _caller: &Caller,

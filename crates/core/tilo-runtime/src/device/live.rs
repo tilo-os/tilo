@@ -121,6 +121,10 @@ impl PublishedResources for Published {
         self.watches.lock_recover().retain(|held| held.id != watch);
     }
 
+    fn takes_actions(&self, _resource: &str) -> bool {
+        false
+    }
+
     fn invoke(
         &self,
         _caller: &Caller,
