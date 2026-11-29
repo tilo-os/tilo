@@ -48,7 +48,7 @@
         },
         {
           "act": [
-            "Page",
+            "tl.so.tilo.browser.Page",
             "navigate",
             {
               "url": {
@@ -74,7 +74,7 @@
         {
           "act": {
             "do": [
-              "Page",
+              "tl.so.tilo.browser.Page",
               "find_page_element",
               {
                 "role": "link",
@@ -86,7 +86,7 @@
         },
         {
           "act": [
-            "Page",
+            "tl.so.tilo.browser.Page",
             "click_page",
             {
               "element": {
@@ -110,7 +110,7 @@
       "ops": [
         {
           "act": [
-            "Page",
+            "tl.so.tilo.browser.Page",
             "back"
           ]
         },
