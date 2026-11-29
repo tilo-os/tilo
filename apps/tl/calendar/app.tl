@@ -7,6 +7,7 @@ app so.tilo.calendar "Calendar" (
 
 use so.tilo.mail as mail
 use so.tilo.contacts as contacts
+use so.tilo.settings as settings
 use tilo.workspace as workspace
 
 /// Someone invited to an event, and what they answered: `needs-action` until they say.
@@ -2612,6 +2613,7 @@ view window(c: Calendars) {
     on show day "Day" (key: "D", icon: .calendar): set(place, "day")
     on show agenda "Agenda" (key: "A", icon: .list): set(place, "agenda")
     on show tasks "Tasks" (icon: .list_checks): set(place, "tasks")
+    on show accounts "Calendar accounts" (icon: .settings): set(place, "accounts")
     on show calendars "All calendars": set(chosen, .none)
     on show inbox "Task inbox": set(place, "tasks")
         .then(set(smart, "inbox"))
@@ -2637,6 +2639,8 @@ view window(c: Calendars) {
         "{day} – {day + 20d}"
     } else if place == "tasks" {
         if let p = task_project { p.name } else { task_list_name(smart) }
+    } else if place == "accounts" {
+        std.say("Calendar accounts")
     } else { "{week_start} – {week_start + 6d}" }
     let title = period
     ui.NavShell(content_kind: .page, title: title, sidebar_title: "Calendar") {
@@ -2796,14 +2800,25 @@ view window(c: Calendars) {
                         }
                     }
                 }
+                // The accounts' own settings stand here, in the window they feed: a calendar
+                // account is added, signed in again or removed without leaving Calendar.
+                ui.NavItem("accounts", std.say("Calendar accounts"), icon: .settings) {
+                    on select: set(place, "accounts")
+                }
             }
         }
         content: {
-            if place == "agenda" {
-                agenda(c, chosen, searched, hidden)
+            if place == "accounts" {
+                // The accounts' own pane, scoped to the calendars they feed: the same one
+                // Settings shows, standing where a person adds or repairs a calendar account.
+                stack(gap: .related, fill: true) {
+                    settings.accounts_pane(kind: .some(.calendar))
+                }
+            } else if place == "agenda" {
+                agenda(c, chosen, searched, hidden, place)
             } else {
                 stack(gap: .related, fill: true) {
-                    account_notices(c)
+                    account_notices(c, place)
                     if place == "tasks" {
                         tasks(c, smart, task_project, searched)
                     } else {
@@ -2922,8 +2937,9 @@ view quick_add_sheet(c: Calendars, line: State<Text>, open: State<Bool>) {
 
 /// What each account's server says of itself, over the window: a server that cannot be reached
 /// says so with "Sync again", calendars it would not take say why, and one being asked now says
-/// that. An account that stands well and is not being asked takes no room.
-view account_notices(c: Calendars) {
+/// that. An account that stands well and is not being asked takes no room. What it says leads to
+/// the accounts' own place in this window, where the account is repaired.
+view account_notices(c: Calendars, place: State<Text>) {
     for a in c.accounts {
         let who = account_name(a)
         if a.trouble != "" {
@@ -2938,7 +2954,9 @@ view account_notices(c: Calendars) {
                 )
                 // What a server refuses is changed where the account is: its address, its
                 // password, or the calendars it offers.
-                ui.Link("settings://external_accounts", label: std.say("Open account settings"))
+                ui.Link("calendar://accounts", label: std.say("Open account settings")) {
+                    on activate: set(place, "accounts")
+                }
             }
         } else if a.checking {
             stack(padding: .group, gap: .tight) {
@@ -2951,10 +2969,9 @@ view account_notices(c: Calendars) {
     // A workspace with no calendar account yet says where one is added, under the other notices.
     if c.accounts.is_empty() {
         stack(padding: .group, gap: .tight) {
-            ui.Link(
-                "settings://external_accounts",
-                label: std.say("Add a calendar account in Settings"),
-            )
+            ui.Link("calendar://accounts", label: std.say("Add a calendar account")) {
+                on activate: set(place, "accounts")
+            }
         }
     }
     for k in c.calendars {
@@ -2968,7 +2985,9 @@ view account_notices(c: Calendars) {
                     kind: .neutral,
                     icon: .calendar,
                 )
-                ui.Link("settings://external_accounts", label: std.say("Open account settings"))
+                ui.Link("calendar://accounts", label: std.say("Open account settings")) {
+                    on activate: set(place, "accounts")
+                }
             }
         }
     }
@@ -3310,7 +3329,13 @@ template view timeline_occurrence(
 
 /// What is coming, by day: the events of each day and the tasks due on it, with the controls
 /// that walk the agenda a week at a time and the entry that adds an event at the foot.
-view agenda(c: Calendars, chosen: Option<Calendar>, searched: Text, hidden: Text) {
+view agenda(
+    c: Calendars,
+    chosen: Option<Calendar>,
+    searched: Text,
+    hidden: Text,
+    place: State<Text>,
+) {
     // The next three weeks, from the day the window stands on.
     let from = c.anchor_at.day()
     let to = from + 20d
@@ -3335,7 +3360,7 @@ view agenda(c: Calendars, chosen: Option<Calendar>, searched: Text, hidden: Text
     // rest of the column, the entry at its foot: the shared list holds the rows to the room the
     // window leaves, however many days they fill.
     stack(gap: .related, fill: true) {
-        account_notices(c)
+        account_notices(c, place)
         ui.Docked(fill: 1.0) {
             foot: {
                 stack {
