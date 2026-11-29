@@ -568,7 +568,7 @@ d-6hichtev = Wörterbuchname
 d-bzdpeux4 = Datei gebunden
     .doc = Die Seite ist die Datei, die ein Speichern gerade geschrieben hat: Speichern schreibt sie von nun an dorthin zurück, in dem Format, in dem sie gespeichert wurde. Ein Speichern, das die Person geschlossen hat, oder eines, das abgelehnt wurde, lässt die Seite, wie sie war.
 
-d-bzdpeux4-done = Gespeichert
+d-bzdpeux4-done = Speicherergebnis
 
 d-bzdpeux4-format = Format
 
@@ -607,7 +607,7 @@ d-dpudmgsh = Datum
 d-xcx67ffj = Text
 
 d-5q4glkug = Herkunftsdatei
-    .doc = Die Adresse der Datei, aus der das Dokument geöffnet wurde, wie der Dateiwähler sie nannte: dorthin schreibt Speichern die Datei, sodass die Teile, die die Seite nie zeigt — ihre Kopf- und Fußzeile, ihre Fußnoten, ihre Lesezeichen, ihr Seitenlayout und die Bilder, die sie trägt — so bleiben, wie diese Datei sie schrieb. Leer für eine Seite, die von nirgendwo kam oder die ein Speichern zu einer eigenen Datei gemacht hat.
+    .doc = Die Adresse der Datei, aus der das Dokument geöffnet wurde, wie der Dateiwähler sie nannte: dorthin schreibt Speichern die Datei, sodass die Teile, die die Seite nie zeigt, so bleiben, wie diese Datei sie schrieb: ihre Kopf- und Fußzeile, ihre Fußnoten, ihre Lesezeichen, ihr Seitenlayout und die Bilder, die sie trägt. Leer für eine Seite, die von nirgendwo kam oder die ein Speichern zu einer eigenen Datei gemacht hat.
 
 d-c7nch7k7 = In eine Datei speichern
     .doc = Schreibt das Dokument in die Datei unter dem Pfad, in dem Format, das die Erweiterung des Pfades nennt.

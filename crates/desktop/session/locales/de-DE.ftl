@@ -367,6 +367,7 @@ session-invite = Einladen
 session-agents = Agenten
 session-styles = Stile
 session-wallpaper = Hintergrundbild
+wallpaper-not-a-picture = Diese Datei ist kein Bild
 session-live = Gerade aktiv
 session-folders = Ordner
 session-browse-label = Dateifrage

@@ -628,9 +628,8 @@ impl DeviceLists {
     /// reads a picture of the person's own, and chosen in the appearance the person's devices
     /// read.
     fn use_picture(&self, url: &str) -> Result<Started, ApiError> {
-        let hash = wallpaper_hash(url).ok_or_else(|| {
-            ApiError::InvalidArguments(format!("`{url}` is no picture's content"))
-        })?;
+        let hash = wallpaper_hash(url)
+            .ok_or_else(|| ApiError::InvalidArguments(crate::i18n::t("wallpaper-not-a-picture")))?;
         let workspace = self
             .handle
             .read(|tree| {

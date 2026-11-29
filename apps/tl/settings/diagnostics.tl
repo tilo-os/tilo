@@ -60,7 +60,12 @@ view device_diagnostics_pane() {
             )
         } else {
             for launch in d.launches {
-                ui.ListRow(launch.app, secondary: launch_words(launch, d.now_ms), icon: .app_window)
+                ui.ListRow(
+                    launch.app,
+                    secondary: launch_words(launch),
+                    meta: ago(d.now_ms - launch.started_ms),
+                    icon: .app_window,
+                )
             }
         }
     }
@@ -83,13 +88,13 @@ fn flags_word(gpu_stages: Bool, presentation: Bool) -> Text {
     return "Not measured"
 }
 
-/// One launch in the history: how long ago it started, and how long its first frame took.
-fn launch_words(launch: device.Launch, now_ms: Int) -> Text {
-    let when = ago(now_ms - launch.started_ms)
+/// One launch in the history: how long its first frame took. When it started is the row's own
+/// fact.
+fn launch_words(launch: device.Launch) -> Text {
     if let first = launch.first_frame_ms {
-        return "{when} · first frame in {first} ms"
+        return "First frame in {first} ms"
     }
-    return "{when} · no frame measured"
+    return "No frame measured"
 }
 
 /// How long ago `ms` milliseconds were, as a person reads it.

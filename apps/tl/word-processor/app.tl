@@ -83,8 +83,8 @@ type Document (untitled: "Untitled Document") {
     /// `md`, `txt`): what Save writes it as. Empty until the document is saved somewhere.
     format: Text = ""
     /// The address of the file it was opened from, as the chooser answered: what Save writes the
-    /// file into, so the parts the page never shows — its header and footer, its footnotes, its
-    /// bookmarks, its page setup and the pictures it carries — stay as that file wrote them.
+    /// file into, so the parts the page never shows stay as that file wrote them: its header and
+    /// footer, its footnotes, its bookmarks, its page setup and the pictures it carries.
     /// Empty for a page that came from nowhere, or that a save made a file of its own.
     kept: Text = ""
     /// Whether the words are checked as a person types. A document set in a language no

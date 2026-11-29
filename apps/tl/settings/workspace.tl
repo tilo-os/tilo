@@ -435,12 +435,18 @@ view workspace_pane() {
             for answer in access.agent_answers {
                 ui.ListRow(
                     "{agent_name(answer.agent)} in {answer.app}",
-                    secondary: "Read: {answer_said(answer.read)} · Change: {answer_said(answer.change)} · Outside: {answer_said(answer.outside)}",
                     note: answer_narrowed(answer),
                     description: answer_effects(answer.app),
                     badge: answer_set_here(answer),
                     icon: .bot,
                 ) {
+                    below: {
+                        ui.Facts {
+                            ui.Fact(answer_said(answer.read), label: "Read")
+                            ui.Fact(answer_said(answer.change), label: "Change")
+                            ui.Fact(answer_said(answer.outside), label: "Outside")
+                        }
+                    }
                     trailing: {
                         row(gap: .tight, align: .center, wrap: true) {
                             answer_menu(answer, "Read", "read", answer.read_choices)

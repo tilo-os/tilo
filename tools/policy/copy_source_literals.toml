@@ -73,3 +73,8 @@ reason = "What the action service answers the app that sent arguments that are n
 file = "crates/ui/ui-core/src/composition/page/testing.rs"
 text = "New note"
 reason = "The composition fixture the page and app-runner tests draw; no window paints it."
+
+[[allow]]
+file = "crates/desktop/session/src/shell/guide.rs"
+text = "Ctrl+Tab"
+reason = "A key's name as the keyboard prints it, spelled the same in every language."

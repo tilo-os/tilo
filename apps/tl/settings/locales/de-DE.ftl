@@ -303,7 +303,7 @@ d-epn7dy5e = Agent models pane
     .w-safetensors-for-vllm = safetensors, für vLLM
     .w-search = Suchen
     .w-choose = Auswählen
-    .w-commit = Commit
+    .w-commit = Commit { $revision }
     .w-its-terms-are-accepted-on-its = Seine Bedingungen werden auf seiner Hugging-Face-Seite akzeptiert.
     .w-this-model-needs-a-hugging-face = Dieses Modell braucht eine Hugging-Face-Anmeldung: melde dich oben zuerst an.
     .w-download = Herunterladen
@@ -365,12 +365,9 @@ d-epn7dy5e = Agent models pane
 
 d-yydkle3t = Modellworte
     .w-agents-use-this-one = Agenten verwenden diesen
-    .w-no-tools =  · keine Werkzeuge
-    .w-sees-images =  · sieht Bilder
 
 d-hetc367a = Worte zum Hub
-    .w-downloads = { $downloads } Downloads · { $license } · { $join }
-    .w-no-licence-stated = keine Lizenz angegeben
+    .w-downloads = { $downloads } Downloads
 
 d-oorslcxx = Worte zum Protokoll
     .w-anthropic-s-api = Anthropics API
@@ -1929,7 +1926,7 @@ d-turaaosk = Bereich Geräte
     .w-away = Nicht erreichbar
     .w-screens = Bildschirme
     .w-this-device-isn-t-one-of = Dieses Gerät gehört nicht dir
-    .w-add-it-from-settings-devices-or = Füge es unter Einstellungen ▸ Geräte hinzu, oder sein Zugang wurde dort entfernt. Die Rollen eines Arbeitsbereichs erreichen ein Gerät nie.
+    .w-add-it-from-settings-under-devices = Füge es in den Einstellungen unter Geräte hinzu, oder sein Zugang wurde dort entfernt. Die Rollen eines Arbeitsbereichs erreichen ein Gerät nie.
     .w-how-your-devices-reach-each-other = Wie deine Geräte einander erreichen
     .w-no-other-device-of-yours-is = Kein anderes deiner Geräte ist jetzt erreichbar.
     .w-a-device-is-reached-directly-when = Ein Gerät wird direkt erreicht, wenn es in deinem Netz ist, sonst über den Arbeitsbereich, mit dem dieses Gerät abgleicht.
@@ -3043,7 +3040,6 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-what-agents-may-do = Was Agenten tun dürfen
     .w-what-one-of-the-workspace-s = Was eine der Personen des Arbeitsbereichs für einen Agenten geantwortet hat, App für App. Eine Antwort folgt der Zulassung des Agenten, bis hier eine gegeben wird; sie zurückzunehmen folgt ihr wieder.
     .w-in = { $agent_name } in { $app }
-    .w-read-change-outside = Lesen: { $answer_said } · Ändern: { $answer_said2 } · Nach außen: { $answer_said3 }
     .w-read = Lesen
     .w-read-2 = Lesen
     .w-change = Ändern
@@ -3198,8 +3194,8 @@ d-tvhey3ls = Gemessene Schalter
     .w-not-measured = Nicht gemessen
 
 d-hwf5btmj = Startzeile
-    .w-first-frame-in-ms = { $when } · erster Frame in { $first } ms
-    .w-no-frame-measured = { $when } · kein Frame gemessen
+    .w-first-frame-in-ms = Erster Frame in { $first } ms
+    .w-no-frame-measured = Kein Frame gemessen
 
 d-vmja5qna = Vor wie lange
     .w-just-now = Gerade eben
@@ -3312,3 +3308,9 @@ d-req4ezvp = Ein Bild zu den Emoji des Arbeitsbereichs hinzufügen
     .doc = Das Bild aus `file` zu den Emoji des Arbeitsbereichs hinzufügen: die Sitzung liest es auf diesem Gerät, macht es klein und fügt es unter einem Namen aus seinem Dateinamen hinzu.
 d-req4ezvp-file = Datei
 
+d-4sliv7i7 = Modellnotiz
+    .w-sees-images = Sieht Bilder
+    .w-cannot-call-tools = Kann keine Werkzeuge aufrufen
+
+d-tglbqwzo = Worte zur Hub-Notiz
+    .w-no-licence-stated = keine Lizenz angegeben

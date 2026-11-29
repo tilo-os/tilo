@@ -443,6 +443,7 @@ view agent_models_pane() {
                 ui.ListRow(
                     model.label,
                     secondary: model_words(provider, model),
+                    note: model_note(model),
                     selected: provider.default_model == .some(model.id)
                         and p.default_provider == .some(provider.id),
                     icon: .sparkles,
@@ -749,7 +750,12 @@ view agent_models_pane() {
             ui.Text(hub_note, role: .caption, secondary: true)
         }
         for found in hub_models {
-            ui.ListRow(found.repo, secondary: hub_words(found), icon: .download) {
+            ui.ListRow(
+                found.repo,
+                secondary: hub_words(found),
+                note: hub_note_words(found),
+                icon: .download,
+            ) {
                 trailing: {
                     ui.Button("Choose", size: .small) {
                         on press: {
@@ -763,7 +769,8 @@ view agent_models_pane() {
         if let offer = hub_offer {
             ui.ListRow(
                 offer.repo,
-                secondary: "{offer.license} · commit {offer.revision}",
+                secondary: offer.license,
+                note: "Commit {offer.revision}",
                 icon: .download,
             )
             if offer.gated != "open" {
@@ -843,14 +850,25 @@ fn sign_in_words(state: models.SignInState) -> Text {
     }
 }
 
-/// One model's line under its provider: the default it is, and what it is told of itself.
+/// One model's line under its provider: the default it is, or its id.
 fn model_words(provider: models.ProviderView, model: models.OfferedModel) -> Text {
-    let chosen = if provider.default_model == .some(model.id) {
-        "Agents use this one"
-    } else { model.id }
-    let tools = if model.tool_calling { "" } else { " · no tools" }
-    let caps = if model.vision { " · sees images" } else { "" }
-    "{chosen}{tools}{caps}"
+    if provider.default_model == .some(model.id) { "Agents use this one" } else { model.id }
+}
+
+/// What the model can do, beside its line: whether it sees images and calls tools.
+fn model_note(model: models.OfferedModel) -> Text {
+    let caps = if model.vision { "Sees images" } else { "" }
+    let tools = if model.tool_calling { "" } else { "Cannot call tools" }
+    if caps != "" and tools != "" {
+        return "{caps}. {tools}."
+    }
+    if caps != "" {
+        return caps
+    }
+    if tools != "" {
+        return tools
+    }
+    return ""
 }
 
 /// A limit as a field shows it, empty where it is not set.
@@ -863,10 +881,15 @@ fn number_or_none(text: Text) -> Option<Int> {
     if text.trim() == "" { .none } else { text.trim().to_int() }
 }
 
-/// A Hugging Face hit in the words a person reads: its downloads, licence and file families.
+/// A Hugging Face hit's line: how many times it was downloaded.
 fn hub_words(model: models.HubModel) -> Text {
+    "{model.downloads} downloads"
+}
+
+/// A Hugging Face hit's licence and the file families it comes in.
+fn hub_note_words(model: models.HubModel) -> Text {
     let license = model.license ?? "no licence stated"
-    "{model.downloads} downloads · {license} · {model.formats.join(", ")}"
+    "{license}, {model.formats.join(", ")}"
 }
 
 /// What a provider speaks, in the words a person reads.

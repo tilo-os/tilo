@@ -61,7 +61,7 @@ app-import-not-added = { $app } isn't in this workspace yet, so what it kept on 
 # Asked of a person when their device starts and finds files their apps kept for a workspace
 # shared with others that doesn't run those apps yet: their yes adds them and moves the files in.
 app-import-offer = This device has files from { $apps } for this workspace, which doesn't have { $apps } yet. Add { $apps } here and move the files in?
-app-import-offered = { $app } isn't in this workspace yet, so what it kept on this device stays here until you choose to add it.
+app-import-offered = { $app } isn't in this workspace yet, so what it kept on this device stays here until you add it.
 
 # Why a person's own model gave no answer to work done for them, said where
 # they read it, with what they can do about it.

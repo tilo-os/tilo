@@ -10,7 +10,7 @@ template view device_view(devices: Devices, key: Text, place: Text) {
             ui.EmptyState(
                 "This device isn't one of yours",
                 icon: .monitor_smartphone,
-                message: "Add it from Settings ▸ Devices, or its access was removed there. A workspace's roles never reach a device.",
+                message: "Add it from Settings, under Devices, or its access was removed there. A workspace's roles never reach a device.",
                 error: true,
             )
         }

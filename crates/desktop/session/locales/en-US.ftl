@@ -358,6 +358,7 @@ session-invite = Invite
 session-agents = Agents
 session-styles = Styles
 session-wallpaper = Wallpaper
+wallpaper-not-a-picture = That file is not a picture
 session-live = Live now
 session-folders = Folders
 session-browse-label = File question
