@@ -9708,7 +9708,7 @@ fn serve_key_sessions(
     let policy_time = policy_origin.capture().map_err(io::Error::other)?;
     let views = AppViews(
         Arc::clone(apps),
-        broker.clone(),
+        broker.downgrade(),
         std::sync::atomic::AtomicU32::default(),
     );
     let sessions: Arc<dyn crate::key_sessions::Sessions> = match founded {
@@ -9791,9 +9791,12 @@ pub(super) fn action_provider(
 /// Apps' views on this device's web pages: each an instance of the app this daemon starts for
 /// the page's person, laid out by a window process that draws nothing ([`apps::Apps::open_view`]).
 /// The press serials it attests count up, apart from any compositor's: each names one window.
+/// The broker it notes presses with is the part's, and reached weakly: the pages keep these views,
+/// and the broker's own services keep the pages (a page's call media), so a strong one would keep
+/// the broker, and the workspaces it serves, past the part that made them.
 struct AppViews(
     Arc<apps::Apps>,
-    AppActionBroker,
+    tilo_app_host::collab_broker::WeakAppActionBroker,
     std::sync::atomic::AtomicU32,
 );
 
@@ -9831,9 +9834,11 @@ impl crate::key_sessions::PageViews for AppViews {
         if !self.0.window_is_interpreted(app) {
             return None;
         }
+        // A press that comes as the part ends attests nothing: the broker that would run its call
+        // is going with the part.
+        let broker = self.1.upgrade().ok()?;
         let serial = self.2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.1
-            .note_signed_press(window, serial, (signer.clone(), call.to_owned()));
+        broker.note_signed_press(window, serial, (signer.clone(), call.to_owned()));
         Some(serial)
     }
 }
