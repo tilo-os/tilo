@@ -791,6 +791,35 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// What each accessibility node says as a reader hears it: its name, then the description
+    /// that follows it.
+    fn spoken(widget: &dyn Widget) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut stack: Vec<&dyn Widget> = vec![widget];
+        while let Some(widget) = stack.pop() {
+            if let Some(node) = widget.accessibility() {
+                let said = node
+                    .name
+                    .into_iter()
+                    .chain(node.description)
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>();
+                if !said.is_empty() {
+                    found.push(said.join(", "));
+                }
+            }
+            stack.extend(widget.children());
+        }
+        found
+    }
+
+    fn spoken_sections(sections: &[Box<dyn Widget>]) -> Vec<String> {
+        sections
+            .iter()
+            .flat_map(|widget| spoken(widget.as_ref()))
+            .collect()
+    }
+
     tilo_test_env::scenario! {
         fn the_report_draws_what_the_probe_found_and_never_more;
 
@@ -901,9 +930,10 @@ pub(crate) mod tests {
             ]);
             let sections = sections(&report, Placement::ThisComputer);
             let text = drawn_sections(&sections);
+            let spoken = spoken_sections(&sections);
             for component in &report.components {
                 let named = format!("{}, {}", component_title(component.kind), reason_text(component));
-                assert!(text.contains(&named), "{named} in {text:?}");
+                assert!(spoken.contains(&named), "{named} in {spoken:?}");
             }
             assert!(text.iter().any(|line| line.contains("amdgpu")));
             assert!(text.iter().any(|line| line.contains("Goodix reader")));

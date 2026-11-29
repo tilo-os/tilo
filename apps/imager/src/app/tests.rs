@@ -880,11 +880,11 @@ fn release_download_is_local_visible_and_cancellable() {
             control: crate::release::DownloadControl::default(),
         });
 
-        let release_names = [
-            "Tilo 1.0, Preparing",
-            "Tilo 1.1-rc2, Generic x86-64, testing channel, downloads first",
-        ]
-        .map(String::from);
+        let release_names = ["Tilo 1.0", "Tilo 1.1-rc2"].map(String::from);
+        let release_says = [
+            "Preparing",
+            "Generic x86-64, testing channel, downloads first",
+        ];
         let mut view = harness(app, AutoCommit::new(), (1180, 820));
         let release_nodes = view
             .controls()
@@ -901,6 +901,21 @@ fn release_download_is_local_visible_and_cancellable() {
             release_names.len(),
             "every offered release has an actual accessible row"
         );
+        // A row is named by the line it is titled with; what it says about the release follows
+        // as its description.
+        let nodes = view.a11y_nodes();
+        for (name, says) in release_names.iter().zip(release_says) {
+            let (_, node) = nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(name.as_str()))
+                .unwrap_or_else(|| panic!("{name} is drawn"));
+            assert!(
+                node.description()
+                    .is_some_and(|description| description.contains(says)),
+                "{name} says {says}: {:?}",
+                node.description()
+            );
+        }
         assert_eq!(
             release_nodes
                 .iter()
