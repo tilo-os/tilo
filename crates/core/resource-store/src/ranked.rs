@@ -5,15 +5,20 @@
 //! The entries are kept in sorted blocks of a bounded size. Finding the block takes a binary
 //! search over the blocks' last entries. A position adds up the sizes of the blocks before it,
 //! which is one addition per block, a few hundred at a million entries.
+//!
+//! Each block is shared: a copy of the set costs a pointer per block, and a write to the copy
+//! copies only the block it lands in. The index a commit publishes to readers shares every block
+//! the commit did not touch with the one before it.
 
 use std::ops::Bound;
+use std::sync::Arc;
 
 /// The most entries a block holds before it splits in two.
 const BLOCK: usize = 512;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Ranked<T> {
-    blocks: Vec<Vec<T>>,
+    blocks: Vec<Arc<Vec<T>>>,
     len: usize,
 }
 
@@ -32,7 +37,7 @@ impl<T> Ranked<T> {
     }
 }
 
-impl<T: Ord> Ranked<T> {
+impl<T: Ord + Clone> Ranked<T> {
     pub(crate) const fn len(&self) -> usize {
         self.len
     }
@@ -48,18 +53,19 @@ impl<T: Ord> Ranked<T> {
     pub(crate) fn insert(&mut self, item: T) -> bool {
         let at = self.block_for(&item);
         let Some(block) = self.blocks.get_mut(at) else {
-            self.blocks.push(vec![item]);
+            self.blocks.push(Arc::new(vec![item]));
             self.len = 1;
             return true;
         };
         let Err(place) = block.binary_search(&item) else {
             return false;
         };
+        let block = Arc::make_mut(block);
         block.insert(place, item);
         self.len = self.len.saturating_add(1);
         if block.len() > BLOCK {
             let tail = block.split_off(BLOCK / 2);
-            self.blocks.insert(at.saturating_add(1), tail);
+            self.blocks.insert(at.saturating_add(1), Arc::new(tail));
         }
         true
     }
@@ -73,11 +79,13 @@ impl<T: Ord> Ranked<T> {
         let Ok(place) = block.binary_search(item) else {
             return false;
         };
-        block.remove(place);
-        self.len = self.len.saturating_sub(1);
-        if block.is_empty() {
+        // The last entry of a block takes the block, never copying it to empty it.
+        if block.len() == 1 {
             self.blocks.remove(at);
+        } else {
+            Arc::make_mut(block).remove(place);
         }
+        self.len = self.len.saturating_sub(1);
         true
     }
 
@@ -91,7 +99,7 @@ impl<T: Ord> Ranked<T> {
             .blocks
             .iter()
             .take(at)
-            .map(Vec::len)
+            .map(|block| block.len())
             .fold(0, usize::saturating_add);
         prior.saturating_add(
             self.blocks
@@ -122,6 +130,7 @@ impl<T: Ord> Ranked<T> {
         let spans: Vec<&[T]> = self
             .blocks
             .iter()
+            .map(|block| block.as_slice())
             .filter_map(|block| {
                 let first = start;
                 start = start.saturating_add(block.len());
@@ -204,5 +213,28 @@ mod tests {
             .copied()
             .collect();
         assert_eq!(backwards, expected);
+    }
+
+    #[test]
+    fn a_copy_keeps_its_entries_while_the_original_changes() {
+        let mut ranked = Ranked::default();
+        for item in 0..5_000_u32 {
+            ranked.insert(item);
+        }
+        let copy = ranked.clone();
+        for item in (0..5_000_u32).step_by(7) {
+            ranked.remove(&item);
+        }
+        for item in 10_000..10_600_u32 {
+            ranked.insert(item);
+        }
+        assert_eq!(copy.len(), 5_000);
+        assert!(
+            copy.between(0, copy.len()).copied().eq(0..5_000_u32),
+            "the copy reads as it stood"
+        );
+        let mut expected: Vec<u32> = (0..5_000_u32).filter(|item| item % 7 != 0).collect();
+        expected.extend(10_000..10_600_u32);
+        assert!(ranked.between(0, ranked.len()).copied().eq(expected));
     }
 }

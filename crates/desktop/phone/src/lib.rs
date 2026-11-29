@@ -10,6 +10,9 @@
 //! The daemon keeps its profile and the device's identity under the app's private files, where
 //! the Android launch environment points `HOME` and the XDG directories.
 
+// The daemon it starts holds workspace stores, whose index is persistent maps nested deep enough
+// that the compiler's default recursion limit gives up proving the threads it hands them `Send`.
+#![recursion_limit = "256"]
 #![allow(
     clippy::cast_possible_truncation,
     reason = "see crates/lang/tilolang-tilo: layout weights and sizes are small values"

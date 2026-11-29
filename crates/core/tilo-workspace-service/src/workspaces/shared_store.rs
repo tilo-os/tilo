@@ -3,13 +3,21 @@
 //! The store is taken whole by one caller at a time ([`SharedStore::lock`]). How long a caller
 //! waited for it, and how long it was held, is said at the `store_lock` target: a read that waits
 //! behind a write is the time an app's command spends queued, whatever the machine's load.
+//!
+//! What the store's index holds is read without the lock at all ([`SharedStore::index`]): whoever
+//! changed the store publishes a copy of its index as it lets the store go, and a reader reads the
+//! copy last published. A copy costs what the commits since the last one changed, since the
+//! index's maps share every part a commit leaves alone. A reader so sees the store as one holder
+//! of the lock left it, never a commit half made, and a writer whose write was answered reads it
+//! back, since the copy was published before the lock let go.
 
 use std::panic::Location;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use arc_swap::ArcSwap;
 use tilo_lock::MutexRecover as _;
-use tilo_resource_store::Store;
+use tilo_resource_store::{Index, Store};
 
 /// A wait or a hold at least this long is said at debug.
 const NOTED: Duration = Duration::from_millis(1);
@@ -21,12 +29,16 @@ const LONG: Duration = Duration::from_millis(50);
 /// The store a workspace's writes and its readers share. See the module docs.
 pub(super) struct SharedStore {
     store: Mutex<Store>,
+    /// The store's index as the last holder that changed the store left it.
+    published: ArcSwap<Index>,
 }
 
 impl SharedStore {
     pub(super) fn new(store: Store) -> Self {
+        let published = ArcSwap::from_pointee(store.index().clone());
         Self {
             store: Mutex::new(store),
+            published,
         }
     }
 
@@ -41,13 +53,28 @@ impl SharedStore {
         if waited >= NOTED {
             said(waited, "waited for", at);
         }
-        StoreGuard { store, taken, at }
+        StoreGuard {
+            store,
+            published: &self.published,
+            changed: false,
+            taken,
+            at,
+        }
+    }
+
+    /// The store's index as the last holder that changed the store left it: read without the
+    /// store's lock, and never changed by a later write.
+    pub(super) fn index(&self) -> Arc<Index> {
+        self.published.load_full()
     }
 }
 
 /// The store, held: see [`SharedStore::lock`].
 pub(super) struct StoreGuard<'a> {
     store: MutexGuard<'a, Store>,
+    published: &'a ArcSwap<Index>,
+    /// The holder took the store to change it: its index is published as it lets go.
+    changed: bool,
     taken: Instant,
     at: &'static Location<'static>,
 }
@@ -62,12 +89,18 @@ impl std::ops::Deref for StoreGuard<'_> {
 
 impl std::ops::DerefMut for StoreGuard<'_> {
     fn deref_mut(&mut self) -> &mut Store {
+        self.changed = true;
         &mut self.store
     }
 }
 
 impl Drop for StoreGuard<'_> {
     fn drop(&mut self) {
+        // Published while the store is still held: the next holder, and the reader after a
+        // write's answer, read at least this.
+        if self.changed {
+            self.published.store(Arc::new(self.store.index().clone()));
+        }
         let held = tilo_clock::now().saturating_duration_since(self.taken);
         if held >= NOTED {
             said(held, "held", self.at);

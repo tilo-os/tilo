@@ -13,10 +13,10 @@ use automerge::{ObjId, ObjType, ReadDoc as _, ScalarValue};
 use serde_json::Value as Json;
 
 use collab_types::store::wire::{Command, Edit, PastChildren, Reach, Reply};
-use collab_types::store::{Query, Resource};
+use collab_types::store::{Page, Resource};
 
-use crate::Stamp;
 use crate::store::{Store, StoreError, Written};
+use crate::{Index, Stamp};
 
 /// A write the store refused partway: a store written directly ([`write`]) holds what the batch
 /// wrote before the refusal. A workspace keeps none of a refused batch's steps.
@@ -290,19 +290,47 @@ pub fn reads_as(reader: &str) -> impl Fn(&str) -> bool + '_ {
     }
 }
 
-/// Answers the read `command` from `store`, of only what `may_read` admits; `None` for a write.
+/// Answers the read `command` from `index` alone, a copy a commit published, of only what
+/// `may_read` admits: the reads of what the index holds (a resource, a page, a count, the values
+/// held, positions in a listing), which take no lock and wait for no write. `None` for any other
+/// command, which the store answers ([`read`]).
 #[must_use]
-pub fn read(store: &Store, command: &Command, may_read: &dyn Fn(&str) -> bool) -> Option<Reply> {
+pub fn read_index(
+    index: &Index,
+    command: &Command,
+    may_read: &dyn Fn(&str) -> bool,
+) -> Option<Reply> {
     Some(match command {
-        Command::Get { kind, id } => Reply::Resource(store.get(kind, id, may_read).cloned()),
-        Command::Query(query) => Reply::Page(store.query(query, may_read)),
-        Command::Fields { query, fields } => fields_reply(store, query, fields, may_read),
-        Command::Count { kind, filters } => Reply::Count(store.count(kind, filters, may_read)),
+        Command::Get { kind, id } => {
+            Reply::Resource(index.readable_get(kind, id, may_read).cloned())
+        }
+        Command::Query(query) => Reply::Page(index.query(query, may_read)),
+        Command::Fields { query, fields } => {
+            Reply::Page(fields_only(index.query(query, may_read), fields))
+        }
+        Command::Count { kind, filters } => Reply::Count(index.count(kind, filters, may_read)),
         Command::Values {
             kind,
             filters,
             field,
-        } => Reply::Values(store.values(kind, filters, field, may_read)),
+        } => Reply::Values(index.values(kind, filters, field, may_read)),
+        Command::Positions { query, ids } => Reply::Positions(
+            ids.iter()
+                .map(|id| index.position(query, id, may_read))
+                .collect(),
+        ),
+        Command::PageAt { query, at } => Reply::Page(index.at(query, *at, may_read)),
+        _ => return None,
+    })
+}
+
+/// Answers the read `command` from `store`, of only what `may_read` admits; `None` for a write.
+#[must_use]
+pub fn read(store: &Store, command: &Command, may_read: &dyn Fn(&str) -> bool) -> Option<Reply> {
+    if let Some(reply) = read_index(store.index(), command, may_read) {
+        return Some(reply);
+    }
+    Some(match command {
         Command::Content { kind, id } => Reply::Content(
             contents(store, kind, std::slice::from_ref(id), may_read)
                 .pop()
@@ -365,12 +393,6 @@ pub fn read(store: &Store, command: &Command, may_read: &dyn Fn(&str) -> bool) -
             }
             Reply::Newest { versions, more }
         }
-        Command::Positions { query, ids } => Reply::Positions(
-            ids.iter()
-                .map(|id| store.position(query, id, may_read))
-                .collect(),
-        ),
-        Command::PageAt { query, at } => Reply::Page(store.at(query, *at, may_read)),
         Command::ChildrenAt {
             parent,
             change,
@@ -425,18 +447,12 @@ fn contents(
         .collect()
 }
 
-/// The page `query` finds, each resource cut down to `fields`.
-fn fields_reply(
-    store: &Store,
-    query: &Query,
-    fields: &[String],
-    may_read: &dyn Fn(&str) -> bool,
-) -> Reply {
-    let mut page = store.query(query, may_read);
+/// `page` with each resource cut down to `fields`.
+fn fields_only(mut page: Page, fields: &[String]) -> Page {
     for (_, resource) in &mut page.resources {
         resource.fields.retain(|name, _| fields.contains(name));
     }
-    Reply::Page(page)
+    page
 }
 
 /// The versions in `group`, of only the resources `may_read` admits.

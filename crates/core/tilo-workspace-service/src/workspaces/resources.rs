@@ -3023,6 +3023,13 @@ fn read_from(
     use collab_types::store::wire::{Command, Reply};
     use tilo_resource_store::wire::read;
     let may_read = may_read_in(reading, reader);
+    // What the index holds is read off the copy the last write published, without the store's
+    // lock: a resource, a page or a count never waits for a write.
+    if let Some(answer) =
+        tilo_resource_store::wire::read_index(&reading.store.index(), command, &may_read)
+    {
+        return Ok(answer);
+    }
     let mut store = reading.store.lock();
     let answer = match command {
         Command::Versions { kind, id } if store.get(kind, id, &may_read).is_some() => {

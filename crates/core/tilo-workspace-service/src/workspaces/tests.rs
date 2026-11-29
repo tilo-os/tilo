@@ -36,6 +36,8 @@ mod lookup;
 mod naming;
 mod one_copy_two_writers;
 mod person_records;
+#[cfg(all(feature = "apps", feature = "test-support"))]
+mod reads_beside_writes;
 mod replacing;
 mod sent_message;
 mod stopped_writer;

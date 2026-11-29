@@ -332,6 +332,160 @@ fn a_listing_kept_across_writes_answers_as_one_read_after_them() {
     }
 }
 
+/// A copy of the index, as a commit publishes it to readers, reads as the index stood when it was
+/// copied, whatever is committed after: the rows, the counts, the kept listings and the positions
+/// in them. The index committed to reads every commit, as one never copied does.
+#[test]
+fn a_copy_of_the_index_reads_as_it_stood_while_later_commits_land() {
+    let listing = Query::of(ISSUE, 5)
+        .filter(Filter::Is(PARENT.into(), "board".into()))
+        .filter(Filter::Not(Box::new(Filter::Is(
+            "state".into(),
+            "done".into(),
+        ))))
+        .order(Order::by("points").then("title", true));
+    let seed: Vec<Change> = (0..1200)
+        .map(|n| {
+            issue(
+                &format!("i{n:04}"),
+                "board",
+                &format!("{n:04}"),
+                &format!("Issue {n}"),
+                ["open", "doing", "done"][n % 3],
+                i64::try_from(n % 7).unwrap(),
+            )
+        })
+        .collect();
+    let (mut index, mut fresh) = (Index::new(), Index::new());
+    commit(&mut index, "doc-1", &seed);
+    commit(&mut fresh, "doc-1", &seed);
+    // Kept from here on, in the index and so in each copy of it.
+    assert!(index.len(&listing, &anyone) > 0);
+    let copy = index.clone();
+    let before = listed(&copy, &listing, &anyone);
+    let open = count(&copy, ISSUE, &[Filter::Is("state".into(), "open".into())]);
+    let row = copy.get(ISSUE, "i0001").cloned();
+    for n in (0..1200).step_by(3) {
+        let change = issue(
+            &format!("i{n:04}"),
+            if n % 2 == 0 { "board" } else { "other" },
+            &format!("{n:04}"),
+            &format!("Issue {n} again"),
+            "done",
+            9,
+        );
+        commit(&mut index, "doc-1", std::slice::from_ref(&change));
+        commit(&mut fresh, "doc-1", &[change]);
+    }
+    let gone = Change::Remove {
+        kind: ISSUE.to_owned(),
+        id: "i0001".to_owned(),
+    };
+    commit(&mut index, "doc-1", std::slice::from_ref(&gone));
+    commit(&mut fresh, "doc-1", &[gone]);
+    assert_eq!(
+        listed(&copy, &listing, &anyone),
+        before,
+        "the copy's listing"
+    );
+    assert_eq!(copy.len(&listing, &anyone), before.len());
+    for (position, id) in before.iter().enumerate().step_by(37) {
+        assert_eq!(copy.position(&listing, id, &anyone), Some(position));
+    }
+    assert_eq!(
+        count(&copy, ISSUE, &[Filter::Is("state".into(), "open".into())]),
+        open
+    );
+    assert_eq!(copy.get(ISSUE, "i0001").cloned(), row);
+    let now = listed(&fresh, &listing, &anyone);
+    assert_ne!(now, before, "the commits moved the listing");
+    assert_eq!(
+        listed(&index, &listing, &anyone),
+        now,
+        "the index's own listing"
+    );
+    assert_eq!(index.len(&listing, &anyone), now.len());
+    assert!(index.get(ISSUE, "i0001").is_none());
+}
+
+/// Readers on other threads read copies published while one writer commits, as a store's readers
+/// read the index its writes publish: each sees whole commits only. Every commit moves one issue
+/// out of `open` and another into it, so a copy that held half a commit would count one more or
+/// one fewer. Readers also ask for listings no copy keeps yet, which each keeps in the copy it
+/// reads while the writer moves its own.
+#[test]
+fn readers_of_published_copies_see_whole_commits_only() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    let open_filter = [Filter::Is("state".into(), "open".into())];
+    let mut index = Index::new();
+    let seed: Vec<Change> = (0..1000)
+        .map(|n| {
+            issue(
+                &format!("i{n:04}"),
+                "board",
+                &format!("{n:04}"),
+                &format!("Issue {n}"),
+                if n % 2 == 0 { "open" } else { "done" },
+                i64::from(n % 5),
+            )
+        })
+        .collect();
+    commit(&mut index, "doc-1", &seed);
+    let open = count(&index, ISSUE, &open_filter);
+    let published = Arc::new(Mutex::new(Arc::new(index.clone())));
+    let done = Arc::new(AtomicBool::new(false));
+    let readers: Vec<_> = (0..3)
+        .map(|reader| {
+            let (published, done) = (Arc::clone(&published), Arc::clone(&done));
+            let open_filter = open_filter.clone();
+            std::thread::spawn(move || {
+                let listing = Query::of(ISSUE, 10)
+                    .filter(Filter::Is(PARENT.into(), "board".into()))
+                    .filter(Filter::Is("state".into(), "open".into()))
+                    .order(Order::by("points").then("title", reader % 2 == 0));
+                let mut reads = 0_u32;
+                while !done.load(Ordering::Relaxed) || reads < 20 {
+                    let copy = Arc::clone(&published.lock().unwrap());
+                    assert_eq!(copy.count(ISSUE, &open_filter, &anyone), open);
+                    assert_eq!(copy.len(&listing, &anyone), open, "the kept listing");
+                    assert_eq!(listed(&copy, &listing, &anyone).len(), open);
+                    reads = reads.saturating_add(1);
+                }
+            })
+        })
+        .collect();
+    for step in 0..300_usize {
+        let opened = step.saturating_mul(2).saturating_add(1);
+        let closed = step.saturating_mul(2).saturating_add(2);
+        let changes = [
+            issue(
+                &format!("i{opened:04}"),
+                "board",
+                &format!("{opened:04}"),
+                &format!("Issue {opened}"),
+                "open",
+                i64::try_from(step % 5).unwrap(),
+            ),
+            issue(
+                &format!("i{closed:04}"),
+                "board",
+                &format!("{closed:04}"),
+                &format!("Issue {closed}"),
+                "done",
+                0,
+            ),
+        ];
+        commit(&mut index, "doc-1", &changes);
+        *published.lock().unwrap() = Arc::new(index.clone());
+    }
+    done.store(true, Ordering::Relaxed);
+    for reader in readers {
+        reader.join().unwrap();
+    }
+    assert_eq!(count(&index, ISSUE, &open_filter), open);
+}
+
 /// The reminders due by now, asked again each second with that second as their bound, read the
 /// few resources that hold a reminder: the thousands that hold none are never walked, so no
 /// listing of them is kept and pushes out the listings a window shows.

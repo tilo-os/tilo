@@ -760,11 +760,7 @@ impl Store {
     /// The resource `id` of `kind`, when its readers `may_read` admits.
     #[must_use]
     pub fn get(&self, kind: &str, id: &str, may_read: &dyn Fn(&str) -> bool) -> Option<&Indexed> {
-        let held = self.index.get(kind, id)?;
-        self.index
-            .filed(kind, id)
-            .is_some_and(may_read)
-            .then_some(held)
+        self.index.readable_get(kind, id, may_read)
     }
 
     /// Every resource whose fields or content (its rich text, lists and maps) name the content at

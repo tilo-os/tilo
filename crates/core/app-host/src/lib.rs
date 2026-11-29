@@ -6,6 +6,10 @@
 //! turns write tilolang records through the store an app's window writes through.
 #![cfg(not(target_arch = "wasm32"))]
 #![deny(rust_2018_idioms)]
+// A shortcut's run and an agent's read hold the workspace service, whose stores publish their
+// index as persistent maps nested deep enough that the compiler's default recursion limit gives
+// up proving those futures `Send`.
+#![recursion_limit = "256"]
 #![cfg_attr(
     test,
     allow(

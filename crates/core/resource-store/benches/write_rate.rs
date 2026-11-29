@@ -187,6 +187,22 @@ fn main() {
             });
         }
         let per_second = MEASURED as f64 / start.elapsed().as_secs_f64();
+        // As a store's host commits: a copy of the index published to readers after each commit,
+        // the one before still held by a reader while the next commit lands.
+        let writes: Vec<Change> = (size + MEASURED..size + 2 * MEASURED).map(issue).collect();
+        let mut published = index.clone();
+        let start = Instant::now();
+        for change in &writes {
+            index.committed(&Commit {
+                doc: "doc",
+                readers: "members",
+                heads: &[],
+                changes: std::slice::from_ref(change),
+            });
+            published = index.clone();
+        }
+        let published_per_second = MEASURED as f64 / start.elapsed().as_secs_f64();
+        drop(published);
 
         let page = Query::of(KIND, 50)
             .filter(Filter::Is("state".into(), "doing".into()))
@@ -220,7 +236,7 @@ fn main() {
         let position_us = start.elapsed().as_secs_f64() * 1e6 / 100.0;
 
         println!(
-            "resources={size} writes_per_s={per_second:.0} filtered_page_us={page_us:.0} first_page_us={unfiltered_us:.0} middle_page_us={at_us:.1} position_us={position_us:.1} shown={shown} first={}",
+            "resources={size} writes_per_s={per_second:.0} published_writes_per_s={published_per_second:.0} filtered_page_us={page_us:.0} first_page_us={unfiltered_us:.0} middle_page_us={at_us:.1} position_us={position_us:.1} shown={shown} first={}",
             first.resources.len()
         );
         store(size);

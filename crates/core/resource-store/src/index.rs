@@ -1,9 +1,12 @@
 //! The index and the hook every commit updates it through.
 
-use std::cell::{Cell as Counter, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as Atomic};
+
+use arc_swap::ArcSwap;
+use imbl::{HashMap as Shared, HashSet as SharedSet, OrdMap, OrdSet};
 
 use automerge::ChangeHash;
 
@@ -113,13 +116,25 @@ impl Eq for KeptKey {}
 /// or out of it. Its length, a resource's position in it and the page from any place in it are
 /// read off it, where each was a walk of the listing on every ask, and a write that moved one
 /// task cost a walk of every task.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Kept {
     filters: Vec<Filter>,
     order: Arc<Order>,
     keys: Ranked<KeptKey>,
-    /// When it was last asked for, by the table's count of asks.
-    asked: u64,
+    /// When it was last asked for, by the table's count of asks: moved by whoever reads it, in
+    /// whichever copy of the index they read.
+    asked: AtomicU64,
+}
+
+impl Clone for Kept {
+    fn clone(&self) -> Self {
+        Self {
+            filters: self.filters.clone(),
+            order: Arc::clone(&self.order),
+            keys: self.keys.clone(),
+            asked: AtomicU64::new(self.asked.load(Atomic::Relaxed)),
+        }
+    }
 }
 
 impl Kept {
@@ -145,29 +160,52 @@ const KEPT: usize = 32;
 /// worth keeping.
 const KEEP_FROM: usize = 512;
 
+/// The listings a table keeps, by their filters and order. A reader that asks for one the table
+/// does not keep yet adds it, to the copy of the index it reads; a commit moves each in the copy
+/// it makes.
+type Listings = HashMap<String, Arc<Kept>>;
+
 /// The resources of one kind, wherever they are stored, and their orders.
-#[derive(Clone, Default)]
+///
+/// Every part of it is persistent: a copy shares what it does not change, so a commit copies the
+/// paths its writes take and no more, and the index before it stays whole for whoever reads it.
+#[derive(Default)]
 struct Table {
-    rows: BTreeMap<String, Indexed>,
+    rows: OrdMap<String, Indexed>,
     /// Every resource by its place.
     by_position: Ranked<Entry>,
     /// Per scalar field, every resource holding it by its value, then by its place; per set
     /// field, every member. A filter on one value pages in the kind's order from here alone.
-    by_field: HashMap<String, Ranked<Entry>>,
+    by_field: Shared<String, Ranked<Entry>>,
     /// The fields some resource holds a set in: their entries list members, not one value per
     /// resource, so they are no order and no span of one.
-    sets: HashSet<String>,
+    sets: SharedSet<String>,
     /// Per field, how many resources hold each value: what a query reads to choose its path, and
     /// a count of one value answers from.
-    counts: HashMap<String, HashMap<Value, usize>>,
+    counts: Shared<String, Shared<Value, usize>>,
     /// Per content address a resource's fields name ([`tilo_actions::named_content`]), the
     /// resources naming it: who may read that content by its address is whoever may read one of
     /// them, answered from here as every write leaves it.
-    content: HashMap<String, BTreeSet<String>>,
-    /// The listings it keeps, by their filters and order ([`Kept`]).
-    kept: RefCell<HashMap<String, Kept>>,
+    content: Shared<String, OrdSet<String>>,
+    /// The listings it keeps ([`Kept`]).
+    kept: ArcSwap<Listings>,
     /// How many times a kept listing was asked for: the clock [`Kept::asked`] reads.
-    asks: Counter<u64>,
+    asks: AtomicU64,
+}
+
+impl Clone for Table {
+    fn clone(&self) -> Self {
+        Self {
+            rows: self.rows.clone(),
+            by_position: self.by_position.clone(),
+            by_field: self.by_field.clone(),
+            sets: self.sets.clone(),
+            counts: self.counts.clone(),
+            content: self.content.clone(),
+            kept: ArcSwap::new(self.kept.load_full()),
+            asks: AtomicU64::new(self.asks.load(Atomic::Relaxed)),
+        }
+    }
 }
 
 impl Table {
@@ -189,41 +227,62 @@ impl Table {
             return None;
         }
         let name = format!("{:?}|{:?}", query.order, query.filters);
-        let now = self.asks.get().saturating_add(1);
-        self.asks.set(now);
-        let mut kept = self.kept.borrow_mut();
-        if !kept.contains_key(&name) {
-            let ids: Vec<&str> = match self.narrowed(&query.filters) {
-                Some(ids) => ids,
-                None => self.rows.keys().map(String::as_str).collect(),
-            };
-            if ids.len() < KEEP_FROM {
-                return None;
+        let now = self.asks.fetch_add(1, Atomic::Relaxed).saturating_add(1);
+        if let Some(listing) = self.kept.load_full().get(&name) {
+            listing.asked.store(now, Atomic::Relaxed);
+            return Some(read(listing));
+        }
+        let ids: Vec<&str> = match self.narrowed(&query.filters) {
+            Some(ids) => ids,
+            None => self.rows.keys().map(String::as_str).collect(),
+        };
+        if ids.len() < KEEP_FROM {
+            return None;
+        }
+        let mut listing = Kept {
+            filters: query.filters.clone(),
+            order: Arc::new(query.order.clone()),
+            keys: Ranked::default(),
+            asked: AtomicU64::new(now),
+        };
+        for id in ids {
+            if let Some(key) = self.rows.get(id).and_then(|stored| listing.key(id, stored)) {
+                listing.keys.insert(key);
             }
+        }
+        let listing = Arc::new(listing);
+        // Kept from now on in this copy of the index, and in every copy a commit makes of it. A
+        // reader that kept the same listing at the same moment leaves one of the two.
+        self.kept.rcu(|kept| {
+            let mut kept = Listings::clone(kept);
             if kept.len() >= KEPT
+                && !kept.contains_key(&name)
                 && let Some(oldest) = kept
                     .iter()
-                    .min_by_key(|(_, listing)| listing.asked)
+                    .min_by_key(|(_, listing)| listing.asked.load(Atomic::Relaxed))
                     .map(|(name, _)| name.clone())
             {
                 kept.remove(&oldest);
             }
-            let mut listing = Kept {
-                filters: query.filters.clone(),
-                order: Arc::new(query.order.clone()),
-                keys: Ranked::default(),
-                asked: now,
-            };
-            for id in ids {
-                if let Some(key) = self.rows.get(id).and_then(|stored| listing.key(id, stored)) {
-                    listing.keys.insert(key);
-                }
-            }
-            kept.insert(name.clone(), listing);
+            kept.insert(name.clone(), Arc::clone(&listing));
+            kept
+        });
+        Some(read(&listing))
+    }
+
+    /// Move each listing of `kept`, a table's, by `moved`: called by whoever changes the table,
+    /// which holds the one copy of it a write may change. The listings are taken out while they
+    /// move, so a listing no published copy of the index shares is moved where it is, and one a
+    /// copy shares is copied once.
+    fn move_listings(kept: &ArcSwap<Listings>, mut moved: impl FnMut(&mut Kept)) {
+        if kept.load().is_empty() {
+            return;
         }
-        let listing = kept.get_mut(&name)?;
-        listing.asked = now;
-        Some(read(listing))
+        let mut listings = kept.swap(Arc::default());
+        for listing in Arc::make_mut(&mut listings).values_mut() {
+            moved(Arc::make_mut(listing));
+        }
+        kept.store(listings);
     }
 
     fn insert(&mut self, id: &str, stored: Indexed) {
@@ -272,11 +331,11 @@ impl Table {
                 id.to_owned(),
             ));
         }
-        for listing in self.kept.get_mut().values_mut() {
+        Self::move_listings(&self.kept, |listing| {
             if let Some(key) = listing.key(id, &stored) {
                 listing.keys.insert(key);
             }
-        }
+        });
         for address in named_content(&stored) {
             self.content
                 .entry(address)
@@ -299,11 +358,11 @@ impl Table {
                 }
             }
         }
-        for listing in self.kept.get_mut().values_mut() {
+        Self::move_listings(&self.kept, |listing| {
             if let Some(key) = listing.key(id, stored) {
                 listing.keys.remove(&key);
             }
-        }
+        });
         let place = stored.place();
         let lacked = self.lacked(stored);
         let mut key = (place.clone(), Value::Null, id.to_owned());
@@ -835,7 +894,7 @@ impl Table {
                 .counts
                 .get(field)
                 .into_iter()
-                .flat_map(HashMap::keys)
+                .flat_map(Shared::keys)
                 .filter(|value| **value != Value::Null)
                 .cloned()
                 .collect();
@@ -1095,22 +1154,26 @@ struct Held {
     readers: String,
     heads: Vec<ChangeHash>,
     /// The resources it holds, by kind and id.
-    resources: BTreeSet<(String, String)>,
+    resources: OrdSet<(String, String)>,
 }
 
 /// Every kind's resources, as the commits so far left them, kept apart by who may read them.
 /// See the crate docs.
+///
+/// Held in persistent maps: a copy costs a pointer per map and shares every part a later write
+/// to either does not touch. Whoever commits publishes a copy after each commit, and a reader
+/// reads that copy whole, without the store's lock, never part of a commit.
 #[derive(Clone, Default)]
 pub struct Index {
     /// Per kind, a table per reader set.
-    kinds: HashMap<String, HashMap<String, Table>>,
-    docs: HashMap<String, Held>,
+    kinds: Shared<String, Shared<String, Table>>,
+    docs: Shared<String, Held>,
     /// Per content document, the resource whose content it holds and every content address its
     /// rich text, lists and maps name, as its last write left them.
-    content_docs: HashMap<String, ContentNames>,
+    content_docs: Shared<String, ContentNames>,
     /// Per content address, the resources whose content documents name it: the other half of
     /// what [`Self::naming_content`] answers, beside the fields each table indexes.
-    named_in_content: HashMap<String, BTreeSet<(String, String)>>,
+    named_in_content: Shared<String, OrdSet<(String, String)>>,
 }
 
 impl Index {
@@ -1177,12 +1240,29 @@ impl Index {
             .find_map(|table| table.rows.get(id))
     }
 
+    /// The resource `id` of `kind`, when the readers it is filed under are those `may_read`
+    /// admits.
+    #[must_use]
+    pub fn readable_get(
+        &self,
+        kind: &str,
+        id: &str,
+        may_read: &dyn Fn(&str) -> bool,
+    ) -> Option<&Indexed> {
+        self.kinds
+            .get(kind)?
+            .iter()
+            .find_map(|(readers, table)| Some((readers, table.rows.get(id)?)))
+            .filter(|(readers, _)| may_read(readers))
+            .map(|(_, held)| held)
+    }
+
     /// The id of every resource of `kind` the index holds, whoever may read it.
     pub(crate) fn ids(&self, kind: &str) -> Vec<String> {
         self.kinds
             .get(kind)
             .into_iter()
-            .flat_map(HashMap::values)
+            .flat_map(Shared::values)
             .flat_map(|table| table.rows.keys().cloned())
             .collect()
     }
@@ -1436,8 +1516,8 @@ impl Index {
     pub fn kept(&self) -> usize {
         self.kinds
             .values()
-            .flat_map(HashMap::values)
-            .map(|table| table.kept.borrow().len())
+            .flat_map(Shared::values)
+            .map(|table| table.kept.load().len())
             .fold(0, usize::saturating_add)
     }
 
@@ -1741,9 +1821,15 @@ impl Index {
         let Some(tables) = self.kinds.get_mut(kind) else {
             return;
         };
-        for table in tables.values_mut() {
-            // A resource moved to another document stays where that one's commit put it.
-            if table.rows.get(id).is_some_and(|stored| stored.doc == doc) {
+        // A resource moved to another document stays where that one's commit put it. Only the
+        // tables holding it are copied.
+        let holding: Vec<String> = tables
+            .iter()
+            .filter(|(_, table)| table.rows.get(id).is_some_and(|stored| stored.doc == doc))
+            .map(|(readers, _)| readers.clone())
+            .collect();
+        for readers in holding {
+            if let Some(table) = tables.get_mut(&readers) {
                 table.remove(id);
             }
         }
