@@ -339,6 +339,10 @@ enum Cmd {
     /// until the daemon recorded it, and follow it until it ends.
     #[command(hide = true)]
     Host,
+    /// Print the sources this launcher was built from, by their digest: a program that starts it
+    /// checks it was built from the same ones.
+    #[command(hide = true, name = launcher::BUILD_SUBCOMMAND)]
+    Build,
 }
 
 fn default_system_registry() -> String {
@@ -648,6 +652,10 @@ fn dispatch_command(command: Cmd) -> ExitCode {
             page,
         } => tilolang_process(runtime, app_runtime, page),
         Cmd::Host => app_host(),
+        Cmd::Build => {
+            println!("{}", launcher::BUILD);
+            ExitCode::SUCCESS
+        }
     }
 }
 

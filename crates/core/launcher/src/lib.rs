@@ -7,6 +7,14 @@
 /// the app says there: whoever shows those lines to a person takes it off.
 pub const SAYS: &str = "tilo-launcher: ";
 
+/// The sources this launcher was built from, by their digest (`build.rs`): what `tilo-launcher
+/// build` prints, and what a program that starts the launcher checks it against, since the two
+/// agree on its arguments and descriptors only when they were built from the same sources.
+pub const BUILD: &str = env!("TILO_LAUNCHER_BUILD");
+
+/// The subcommand that prints [`BUILD`].
+pub const BUILD_SUBCOMMAND: &str = "build";
+
 pub mod app_cgroup;
 pub mod appdir;
 #[cfg(target_os = "linux")]

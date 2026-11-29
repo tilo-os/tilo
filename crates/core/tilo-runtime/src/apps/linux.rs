@@ -840,6 +840,80 @@ pub(super) fn resolve_launcher(candidates: &[PathBuf]) -> Result<PathBuf, String
                     .join(", ")
             )
         })
+        .and_then(|launcher| {
+            built_as_this_daemon(&launcher, launcher::BUILD)?;
+            Ok(launcher)
+        })
+}
+
+/// Whether the launcher at `path` was built from the launcher sources this daemon was
+/// (`launcher_build`, [`launcher::BUILD`]): the two agree on its arguments and on the descriptors
+/// handed to it only then, and a launcher from another build fails every start in a way no one can
+/// read (an app's process that dies on an argument, a window link that breaks). Asked once for each
+/// binary that stands at `path`. A script there stands in for the launcher where a test or a
+/// developer put one: it is no build of Tilo's, and is not asked.
+///
+/// # Errors
+/// Why the launcher is not this daemon's: it names another build, or none.
+pub(super) fn built_as_this_daemon(path: &Path, launcher_build: &str) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt as _;
+    use tilo_lock::MutexRecover as _;
+    /// The build each launcher binary named (`None`: none), by where it stands and which file it is.
+    type Named = std::collections::HashMap<(PathBuf, u64, u64, i64, i64), Option<String>>;
+    static NAMED: std::sync::LazyLock<std::sync::Mutex<Named>> =
+        std::sync::LazyLock::new(std::sync::Mutex::default);
+    let meta = std::fs::metadata(path)
+        .map_err(|error| format!("refusing to launch: {}: {error}", path.display()))?;
+    let key = (
+        path.to_owned(),
+        meta.dev(),
+        meta.ino(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+    );
+    let known = NAMED.lock_recover().get(&key).cloned();
+    let named = if let Some(named) = known {
+        named
+    } else {
+        let mut magic = [0_u8; 4];
+        let elf = std::fs::File::open(path)
+            .and_then(|mut file| io::Read::read_exact(&mut file, &mut magic))
+            .is_ok_and(|()| magic == *b"\x7fELF");
+        if !elf {
+            return Ok(());
+        }
+        let output = Command::new(path)
+            .arg(launcher::BUILD_SUBCOMMAND)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|error| {
+                format!(
+                    "refusing to launch: {} did not run: {error}",
+                    path.display()
+                )
+            })?;
+        let said = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let named =
+            (output.status.success() && !said.is_empty() && !said.contains(' ')).then_some(said);
+        NAMED.lock_recover().insert(key, named.clone());
+        named
+    };
+    if named.as_deref() == Some(launcher_build) {
+        return Ok(());
+    }
+    let refusal = format!(
+        "refusing to launch: {} is from another Tilo build than this daemon: it names {}, and \
+         this daemon was built with the launcher sources {launcher_build}. Install the \
+         tilo-launcher built with this tilo-runtime beside it",
+        path.display(),
+        named.map_or_else(
+            || "no launcher build".to_owned(),
+            |named| format!("the launcher sources {named}")
+        ),
+    );
+    tracing::error!(%refusal, "the launcher beside this daemon is not its own");
+    Err(refusal)
 }
 
 #[cfg(test)]
@@ -1078,6 +1152,29 @@ mod tests {
             // A directory of that name is not a launcher either.
             std::fs::create_dir_all(&missing[0]).unwrap();
             assert!(resolve_launcher(&missing).is_err());
+        }
+
+        phase a_launcher_from_another_build_is_refused_before_any_start;
+        {
+            // Programs that answer `build` as a launcher would: `echo` names the build "build",
+            // `false` names none, as a launcher from before builds were named fails the argument.
+            let temp = tempfile::tempdir().unwrap();
+            let program = |name: &str| {
+                let path = temp.path().join(name);
+                std::os::unix::fs::symlink(format!("/usr/bin/{name}"), &path).unwrap();
+                path
+            };
+            let (echo, falls) = (program("echo"), program("false"));
+            built_as_this_daemon(&echo, "build").expect("a launcher of this build runs");
+            let err = built_as_this_daemon(&echo, "0123abcd").unwrap_err();
+            assert!(err.contains("another Tilo build"), "{err}");
+            assert!(err.contains("sources build") && err.contains("0123abcd"), "{err}");
+            let err = built_as_this_daemon(&falls, "0123abcd").unwrap_err();
+            assert!(err.contains("no launcher build"), "{err}");
+            // A script stands in for a launcher in a test, and is no build to ask.
+            let script =
+                tilo_test_env::script(temp.path().join("script"), "#!/bin/sh\nexit 1\n").unwrap();
+            built_as_this_daemon(script.path(), "0123abcd").expect("a stand-in is not asked");
         }
     }
 
