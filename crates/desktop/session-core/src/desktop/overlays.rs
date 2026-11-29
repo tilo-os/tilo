@@ -791,6 +791,18 @@ impl Overlays {
         self.0.borrow_mut().moved();
     }
 
+    /// Set what the launcher's field holds, without showing or closing it: the field records
+    /// each edit here, so this reading is the search's one query and typing clears it as it
+    /// writes it.
+    pub fn set_spotlight(&self, query: &str) {
+        let mut stack = self.0.borrow_mut();
+        if stack.spotlight == query {
+            return;
+        }
+        query.clone_into(&mut stack.spotlight);
+        stack.moved();
+    }
+
     /// Forget what the person typed in the shell's search: the launcher keeps it for its own
     /// next open, but a surface that shows the windows is not filtered by a search that has
     /// done its work somewhere else.
@@ -1739,6 +1751,33 @@ mod tests {
             assert_eq!(Anchor::parse("at:1"), None);
             assert_eq!(Anchor::parse("beside:1,2,3,4"), None);
         }
+    }
+
+    #[test]
+    fn the_spotlight_is_set_without_showing_the_launcher() {
+        let overlays = Overlays::new();
+        overlays.set_spotlight("term");
+        assert_eq!(overlays.spotlight(), "term");
+        assert_eq!(
+            overlays.here(),
+            Overlay::Rest,
+            "recording what the field holds opens nothing"
+        );
+        overlays.show(Overlay::Launcher);
+        let revision = overlays.revision();
+        overlays.set_spotlight("term");
+        assert_eq!(
+            overlays.revision(),
+            revision,
+            "the same query moves nothing"
+        );
+        overlays.set_spotlight("");
+        assert_eq!(overlays.spotlight(), "", "clearing the field clears it");
+        assert_eq!(
+            overlays.here(),
+            Overlay::Launcher,
+            "clearing the field leaves the launcher where it stands"
+        );
     }
 
     #[test]

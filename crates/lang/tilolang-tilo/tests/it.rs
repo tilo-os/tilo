@@ -85,6 +85,7 @@ mod history_values;
 mod history_words;
 mod inline_views;
 mod job_handlers;
+mod launcher_search;
 mod layers;
 mod legibility;
 mod levels;

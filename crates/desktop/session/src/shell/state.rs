@@ -724,6 +724,9 @@ impl Service for ShellService {
                     }
                     OverlayEffect::CloseSurface { part } => self.close_surface(&part)?,
                     OverlayEffect::ShowSurface { surface } => self.surfaces.toggle(&surface),
+                    OverlayEffect::SetSpotlight { query } => {
+                        self.surfaces.overlays.set_spotlight(&query);
+                    }
                     OverlayEffect::WalkSwitcher { steps, scope } => {
                         crate::windows::walk_switcher(
                             &self.handle,

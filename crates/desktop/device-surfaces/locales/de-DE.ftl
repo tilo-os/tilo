@@ -26,6 +26,7 @@ session-power-shut-down = Ausschalten
 display-confirm-keep = Behalten
 display-confirm-revert = Zurücksetzen
 so-tilo-desktop-overlays-show-surface = Bereich ein- oder ausblenden
+so-tilo-desktop-overlays-set-spotlight = Den Suchtext setzen
 so-tilo-desktop-overlays-walk-switcher = Fenster wechseln
 so-tilo-desktop-overlays-select-switcher = Fenster im Umschalter wählen
 so-tilo-desktop-overlays-commit-switcher = Zum gewählten Fenster wechseln

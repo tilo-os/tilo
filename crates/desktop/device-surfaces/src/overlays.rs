@@ -480,6 +480,15 @@ pub enum OverlayEffect {
         )]
         surface: String,
     },
+    /// Set what the launcher's field holds, without opening or closing it: the field's own edits
+    /// record the query here, so the reading is what the person typed wherever a view reads it.
+    #[effect(kind = "outside")]
+    #[effect(own_device, idempotent)]
+    SetSpotlight {
+        /// What the field holds, empty for nothing typed.
+        #[param("What the search asks, empty for nothing typed")]
+        query: String,
+    },
     /// Open the window switcher, or walk it `steps` windows on.
     /// Alt+Tab walks the workspace's windows; Alt and the grave key the ones the app in front
     /// shows.

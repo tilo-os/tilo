@@ -20,8 +20,10 @@
 /// the shell fills with the person's work rather than a second strip for every result.
 /// The launcher, with the person's last query in the field.
 view launcher() {
-    state query: Text = device.overlays.spotlight
-    state typed_text: Text = device.overlays.spotlight
+    // What the field holds is the session's spotlight, read here and nowhere copied: the field's
+    // edits record it through the device's action, a search asked for by name sets it, and the
+    // person's last query is the one the session kept for the next open.
+    let query = device.overlays.spotlight
     let search = device.search
     let typed = query.trim() != ""
     // The search's rows are for what is typed now, not for an earlier query: a query typed on
@@ -38,7 +40,7 @@ view launcher() {
     ui.FloatingPanel {
         header: {
             ui.Autocomplete(
-                bind: query,
+                value: query,
                 placeholder: "Search apps, windows, actions and files",
                 autofocus: true,
                 open_list: true,
@@ -50,8 +52,8 @@ view launcher() {
                 chosen: narrowed,
                 selected: armed,
             ) {
-                on change(text): set(typed_text, text).then(launcher_query(text))
-                on accept(choice): set(query, typed_text).then(choose_launcher_row(choice, current))
+                on change(text): launcher_query(text)
+                on accept(choice): choose_launcher_row(choice, current)
                 on alternate(choice): choose_launcher_row_as(choice, current)
                 on filter_kind(kind): filter_search(kind)
                 on adjust(step): step_level(step)
@@ -291,12 +293,14 @@ action open_as_a_tab(text: Text) {
     close_launcher()
 }
 
-/// The launcher's field was edited: the open search's query is the text it now holds, so the
-/// rows it shows and the search resource an agent or a script reads say what the person typed,
-/// not what they typed before. An empty field asks nothing of the search, which keeps its last
-/// query until the next one is typed.
+/// The launcher's field was edited: the edit is the spotlight the field shows, so what an agent
+/// or a script reads and the rows the field offers say what the person typed now. A query runs
+/// the search as it is typed; an empty field asks nothing of the search, and clears the
+/// spotlight, so the field is empty again and nothing an earlier query found is offered.
 agents action launcher_query(text: Text) {
-    if text != "" { session.search(query: text) }
+    if text == "" {
+        device.set_spotlight(device.overlays, query: "")
+    } else { session.search(query: text) }
 }
 
 /// What choosing the row the person reached does, read off the row's value: opening an

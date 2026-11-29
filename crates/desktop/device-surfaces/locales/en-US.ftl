@@ -26,6 +26,7 @@ session-power-shut-down = Shut down
 display-confirm-keep = Keep
 display-confirm-revert = Revert
 so-tilo-desktop-overlays-show-surface = Show or hide a panel
+so-tilo-desktop-overlays-set-spotlight = Set the search's query
 so-tilo-desktop-overlays-walk-switcher = Switch windows
 so-tilo-desktop-overlays-select-switcher = Choose window in switcher
 so-tilo-desktop-overlays-commit-switcher = Go to chosen window
