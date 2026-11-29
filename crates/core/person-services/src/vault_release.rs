@@ -924,6 +924,7 @@ impl crate::PersonServices {
                 Fact::new("Item", kind_word(facts.kind)),
                 Fact::new("Belongs to", places.join(" ")),
             ],
+            name: tilo_actions::action_label(workspace_vault::RELEASE),
             verb: "read".to_owned(),
             plural: Some("this vault item".to_owned()),
             kind: workspace_vault::ITEM_KIND.to_owned(),

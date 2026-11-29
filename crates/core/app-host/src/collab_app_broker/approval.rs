@@ -174,6 +174,9 @@ impl AppBrokerState {
             // among them (a call nothing here declares shows none of its arguments).
             facts.verb.clone_from(&address.action);
             facts.verb = facts.verb.replace('-', " ");
+            // The answer is a name, not the verb a sentence runs on: the action's id in words,
+            // capitalised as a name is.
+            facts.name = tilo_actions::action_label(&address.action);
             // An application that publishes a directory names the action by its address.
             facts.on = match caller.workspace() {
                 Some(workspace)
@@ -385,6 +388,7 @@ pub(super) fn described(
     }
     let kind = descriptor.contract.kind;
     facts.destructive = kind == tilo_actions::ActionKind::Outside;
+    facts.name.clone_from(&descriptor.action_label);
     facts.verb = descriptor.action_label;
     facts.on = Some(descriptor.resource_label.clone()).filter(|label| !label.is_empty());
     if !descriptor.resource_kind.is_empty() {

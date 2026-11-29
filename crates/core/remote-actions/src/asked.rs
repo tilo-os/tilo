@@ -1266,17 +1266,25 @@ impl Record {
             workspace: self.at.workspace.clone(),
             workspace_name: self.at.workspace.clone(),
             action: format!("{app}#{}", target.address.action),
-            name: if self.facts.verb.is_empty() {
-                target.address.action.clone()
-            } else {
-                self.facts.verb.clone()
-            },
+            name: answer_name(&self.facts, &target.address.action),
             app,
             asked_at_ms: self.asked_at_ms,
             pressed: self.pressed.clone(),
             offers: Offer::of(&self.facts),
             facts: self.facts.clone(),
         }
+    }
+}
+
+/// What the person reads on the answer that runs the call: the action's name, else the verb it
+/// declares, else the action's id.
+fn answer_name(facts: &AskedFacts, action: &str) -> String {
+    if !facts.name.is_empty() {
+        facts.name.clone()
+    } else if !facts.verb.is_empty() {
+        facts.verb.clone()
+    } else {
+        action.to_owned()
     }
 }
 
@@ -1424,5 +1432,37 @@ impl ApprovalsHanded for AskedStore {
         }
         drop(kept);
         admitted
+    }
+}
+
+#[cfg(test)]
+mod answer_name_tests {
+    use super::{AskedFacts, answer_name};
+
+    /// A device asking to add one of the person's: its answer is named by the action, while the
+    /// verb and its plural stay the words of the grant line ("Always let <asker> add devices for
+    /// 24 hours").
+    #[test]
+    fn a_device_adds_answer_is_named_by_its_action_and_not_its_grant_verb() {
+        let facts = AskedFacts {
+            name: "Add a device".to_owned(),
+            verb: "add devices".to_owned(),
+            plural: Some("for 24 hours".to_owned()),
+            ..AskedFacts::default()
+        };
+        assert_eq!(answer_name(&facts, "issue"), "Add a device");
+        assert_eq!(facts.verb, "add devices");
+        assert_eq!(facts.plural.as_deref(), Some("for 24 hours"));
+    }
+
+    /// An answer nothing names falls back to the verb it declares, and then to the action's id.
+    #[test]
+    fn an_answer_with_no_name_reads_its_verb_and_then_its_id() {
+        let verb = AskedFacts {
+            verb: "power off".to_owned(),
+            ..AskedFacts::default()
+        };
+        assert_eq!(answer_name(&verb, "power-off"), "power off");
+        assert_eq!(answer_name(&AskedFacts::default(), "issue"), "issue");
     }
 }

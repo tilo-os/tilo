@@ -524,6 +524,7 @@ mod tests {
     fn card(by: AskedBy, verb: &str, destructive: bool) -> ActionCallError {
         ActionCallError::asks(AskedFacts {
             on: Some("Files".into()),
+            name: verb.into(),
             verb: verb.into(),
             destructive,
             plural: Some("Files".into()),

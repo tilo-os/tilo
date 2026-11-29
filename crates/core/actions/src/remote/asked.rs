@@ -234,6 +234,11 @@ pub struct AskedFacts {
     /// rather than yes or no.
     #[serde(default)]
     pub choices: Vec<String>,
+    /// The action's name, as the person reads it on the answer that runs the call (`Add a
+    /// device`): the asking view names its answer with it, and a name the answer says alone.
+    /// Empty where the verb or the action's id names the answer.
+    #[serde(default)]
+    pub name: String,
     /// The action's verb alone (`set`), or the phrase it declares for always:
     /// "Always let {asker} {verb} {plural}".
     #[serde(default)]

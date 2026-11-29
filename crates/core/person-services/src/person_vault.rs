@@ -548,6 +548,7 @@ pub fn secret_asked(caller: &Caller, by: &str, asked: &AskForItem) -> AskedFacts
     AskedFacts {
         words: asked.words(by),
         facts,
+        name: tilo_actions::action_label(workspace_vault::ADD),
         verb: "keep".to_owned(),
         answered_by: Some(format!(
             "{}/{}#{}",

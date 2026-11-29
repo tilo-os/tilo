@@ -980,6 +980,7 @@ fn use_asked(
     AskedFacts {
         words: reason.to_owned(),
         facts,
+        name: tilo_actions::action_label(&target.address.action),
         verb: workspace_vault::use_word(target),
         plural: takes_leave.then(|| "vault items".to_owned()),
         ..AskedFacts::by(tilo_workspace_service::workspaces::asking::asked_by(caller))
@@ -1469,6 +1470,7 @@ impl crate::PersonServices {
                 Fact::new("Goes to", places.join(" ")),
                 Fact::new("Calls", format!("{method} {}", call.url.trim())),
             ],
+            name: tilo_actions::action_label(&target.address.action),
             verb: "call".to_owned(),
             plural: Some("this service".to_owned()),
             kind: workspace_vault::use_word(&workspace_vault::target(workspace_vault::WEB_CALL)),

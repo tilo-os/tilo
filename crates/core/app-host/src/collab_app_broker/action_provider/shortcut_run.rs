@@ -610,9 +610,11 @@ fn run_asks(
             author: None,
         },
     };
+    let label = automation::run_descriptor(shortcut).action_label;
     let mut facts = AskedFacts {
         on: Some(shortcut.name.clone()),
-        verb: automation::run_descriptor(shortcut).action_label,
+        name: label.clone(),
+        verb: label,
         destructive: asking
             .iter()
             .any(|step| step.descriptor.contract.risk == tilo_actions::RiskLevel::Destructive),

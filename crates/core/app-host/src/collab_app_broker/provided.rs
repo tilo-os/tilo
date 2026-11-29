@@ -2136,6 +2136,7 @@ mod identity_admin_tests {
                     Err(ActionCallError::asks(
                         tilo_actions::remote::asked::AskedFacts {
                             on: Some("Identities".into()),
+                            name: step.into(),
                             verb: step.into(),
                             destructive: true,
                             plural: Some("Identities".into()),
@@ -2448,6 +2449,7 @@ mod settings_documents_tests {
             Err(ActionCallError::asks(
                 tilo_actions::remote::asked::AskedFacts {
                     on: Some("Power".into()),
+                    name: "Edit".into(),
                     verb: "Edit".into(),
                     plural: Some("Powers".into()),
                     kind: "settings.power".into(),

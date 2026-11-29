@@ -520,6 +520,7 @@ impl crate::PersonServices {
             ),
             on: Some(title),
             facts: shown,
+            name: tilo_actions::action_label(&request.target.address.action),
             verb: "fill".to_owned(),
             plural: Some("this login".to_owned()),
             kind: workspace_vault::ITEM_KIND.to_owned(),

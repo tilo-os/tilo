@@ -6888,11 +6888,10 @@ fn hand_on_to_root(
     };
     let listed = Tickets::listed(request);
     // A boot key's certificate names the computer that asks and the key, as the person reads it.
+    let label = listed.as_ref().map(|action| action.action_label.clone());
     let mut facts = tilo_actions::remote::asked::AskedFacts {
-        verb: listed
-            .as_ref()
-            .map(|action| action.action_label.clone())
-            .unwrap_or_default(),
+        name: label.clone().unwrap_or_default(),
+        verb: label.unwrap_or_default(),
         on: listed.map(|action| action.resource_label),
         ..super::boot_unlock::asked_facts(request).unwrap_or_default()
     };
