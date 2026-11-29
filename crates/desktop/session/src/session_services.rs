@@ -8,7 +8,7 @@
 pub(crate) mod service_steps;
 mod task_hosts;
 
-pub(crate) use service_steps::invoke_service_step;
+pub(crate) use service_steps::{ServiceStep, invoke_service_step};
 use service_steps::{arguments_of, with_turn_beside};
 use task_hosts::SessionCatalogue;
 
@@ -60,13 +60,7 @@ enum ApiAsk {
 /// in (the turn's conversation, or empty for the place in front). No `reads_only`: the broker
 /// decided the step.
 struct StepAsked {
-    actor: tilo_actions::Actor,
-    address: tilo_actions::ActionAddress,
-    slot: Option<String>,
-    /// The place the ask is in, by the resource that place shows.
-    beside: String,
-    /// The invocation the step serves, and the run it is one of ([`crate::platform::steps::serving`]).
-    serving: tilo_actions::ActionContext,
+    step: crate::platform::steps::Step,
     done: tilo_actions::remote::Completer<
         Result<Option<tilo_actions::ActionOutput>, ActionCallError>,
     >,
@@ -186,23 +180,17 @@ impl crate::platform::steps::SessionSteps for SessionServices {
     /// where the layout and the windows are.
     fn invoke_step(
         &self,
-        actor: tilo_actions::Actor,
-        address: tilo_actions::ActionAddress,
-        slot: Option<String>,
-        beside: String,
-        serving: tilo_actions::ActionContext,
+        step: crate::platform::steps::Step,
         done: tilo_actions::remote::Completer<
             Result<Option<tilo_actions::ActionOutput>, ActionCallError>,
         >,
     ) {
-        self.ask(ApiAsk::Step(Box::new(StepAsked {
-            actor,
-            address,
-            slot,
-            beside,
-            serving,
-            done,
-        })));
+        self.ask(ApiAsk::Step(Box::new(StepAsked { step, done })));
+    }
+
+    /// The loop passes again: a step that waits looks whether it was stopped.
+    fn stopped(&self) {
+        (self.wake)();
     }
 }
 
@@ -663,11 +651,16 @@ impl SessionServices {
                 }
                 ApiAsk::Step(step) => {
                     let StepAsked {
-                        actor,
-                        address,
-                        slot,
-                        beside,
-                        serving,
+                        step:
+                            crate::platform::steps::Step {
+                                actor,
+                                address,
+                                slot,
+                                beside,
+                                serving,
+                                stop,
+                                device,
+                            },
                         done,
                     } = *step;
                     match arguments_of(slot.as_deref()) {
@@ -686,11 +679,15 @@ impl SessionServices {
                         {
                             invoke_service_step(
                                 services,
-                                &actor,
-                                serving.group.as_ref(),
-                                &address,
-                                &arguments,
-                                &beside,
+                                ServiceStep {
+                                    actor: &actor,
+                                    device,
+                                    run: serving.group.as_ref(),
+                                    address: &address,
+                                    arguments: &arguments,
+                                    beside: &beside,
+                                    stop,
+                                },
                                 done,
                             );
                         }
@@ -964,8 +961,19 @@ impl Host {
         let beside = service_steps::turn_beside(turn);
         let serving = crate::platform::steps::serving(&request);
         let (done, ran) = tilo_actions::remote::pending();
-        self.session
-            .invoke_step(actor, request.target.address, slot, beside, serving, done);
+        self.session.invoke_step(
+            crate::platform::steps::Step {
+                actor,
+                address: request.target.address,
+                slot,
+                beside,
+                serving,
+                // Answered on the pass that carries it out: nothing of it waits to be stopped.
+                stop: std::sync::Arc::default(),
+                device: None,
+            },
+            done,
+        );
         let answered = Arc::clone(&self.answered);
         ran.map(move |ran| {
             use tilo_actions::remote::ReceiptStatus;

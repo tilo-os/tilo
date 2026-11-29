@@ -137,20 +137,21 @@ impl tilo_actions::remote::Admits for SettingsSteps {
         &self,
         caller: &Caller,
         request: &InvokeRequest,
-        _admitted: &Admitted,
+        admitted: &Admitted,
     ) -> Result<Pending<Outcome>, String> {
         let actor = BrokerActor::for_caller(caller);
-        let argument = request.argument.to_slot();
         let (done, asked) = pending();
         // The place the ask is in, as for the session's own steps: an agent's turn stands what a
         // setting opens beside its conversation, the person's own step beside the place in front.
         let beside = crate::session_services::service_steps::turn_beside(actor.turn());
         self.steps.invoke_step(
-            actor.actor().clone(),
-            request.target.address.clone(),
-            argument,
-            beside,
-            crate::platform::steps::serving(request),
+            crate::platform::steps::Step::of(
+                actor.actor().clone(),
+                caller,
+                request,
+                beside,
+                std::sync::Arc::clone(&admitted.stop),
+            ),
             done,
         );
         Ok(asked.map(|ran| match ran {

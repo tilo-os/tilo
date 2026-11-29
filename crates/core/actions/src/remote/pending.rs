@@ -364,6 +364,17 @@ impl<T> Pending<T> {
         self.then_while(then, None);
     }
 
+    /// [`Self::then`], for as long as `wanted` says whoever `then` answers still wants the answer:
+    /// once it says no, the producer sees the answer abandoned ([`Completer::is_abandoned`]) and may
+    /// stop the work behind it. `then` still runs with whatever the producer answers then.
+    pub fn then_while_wanted(
+        self,
+        then: impl FnOnce(Option<T>) + Send + 'static,
+        wanted: impl Fn() -> bool + Send + 'static,
+    ) {
+        self.then_while(then, Some(Box::new(wanted)));
+    }
+
     fn then_while(self, then: impl FnOnce(Option<T>) + Send + 'static, interest: Option<Interest>) {
         let mut state = self.slot.state.lock_recover();
         match std::mem::replace(&mut *state, State::Taken) {
@@ -604,6 +615,32 @@ mod tests {
         assert!(
             !completer.is_abandoned(),
             "a plain continuation always wants the answer"
+        );
+
+        let wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let heard = Arc::new(Mutex::new(None));
+        let (completer, answer) = pending::<u32>();
+        answer.then_while_wanted(
+            {
+                let heard = Arc::clone(&heard);
+                move |value| *heard.lock_recover() = Some(value)
+            },
+            {
+                let wanted = Arc::clone(&wanted);
+                move || wanted.load(std::sync::atomic::Ordering::SeqCst)
+            },
+        );
+        assert!(!completer.is_abandoned(), "wanted while its asker wants it");
+        wanted.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            completer.is_abandoned(),
+            "abandoned once its asker stops wanting it"
+        );
+        drop(completer);
+        assert_eq!(
+            *heard.lock_recover(),
+            Some(None),
+            "the continuation hears it was given up"
         );
     }
 

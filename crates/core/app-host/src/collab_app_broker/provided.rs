@@ -809,7 +809,16 @@ impl AppBrokerState {
                         invocation: request.invocation,
                     },
                     continues: serving.as_deref().map(super::JobKey::of),
-                    elsewhere: None,
+                    // The provider carries the call out, maybe in another process (a session
+                    // serving it over its link): the flag reaches it only as the call's cancel.
+                    elsewhere: Some({
+                        let (answers, caller, invocation) = (
+                            Arc::clone(&registered.answers),
+                            caller.clone(),
+                            request.invocation,
+                        );
+                        Arc::new(move || drop(answers.cancel(&caller, &invocation)))
+                    }),
                 },
             );
         }

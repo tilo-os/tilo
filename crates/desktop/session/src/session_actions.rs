@@ -37,12 +37,14 @@ use tilo_actions::{ActionDescriptor, ActionFailure};
 use tilo_broker_core::BrokerActor;
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
-use crate::platform::steps::SessionSteps;
+use crate::platform::steps::{Running, SessionSteps, Step};
 use tilo_workspace_service::workspaces::task_programs::{ProgramCaller, ProgramRequest, Programs};
 
 /// The session's own actions, as the broker's catalogue names them.
 pub(crate) struct SessionActions {
     steps: Arc<dyn SessionSteps>,
+    /// The steps handed to the session that have not answered: what a caller's cancel stops.
+    running: Arc<Running>,
     /// The session's program host: where the person's own line runs, off the loop.
     programs: Option<Arc<dyn Programs>>,
     /// The rows the session's own API offered on its last pass: what the catalogue lists.
@@ -64,6 +66,7 @@ impl SessionActions {
     pub(crate) fn new(steps: Arc<dyn SessionSteps>, programs: Option<Arc<dyn Programs>>) -> Self {
         Self {
             steps,
+            running: Arc::default(),
             programs,
             rows: std::sync::RwLock::default(),
             read_at: std::sync::Mutex::default(),
@@ -265,7 +268,6 @@ impl tilo_actions::remote::Admits for SessionActions {
             return self.start_line(caller, request, admitted);
         }
         let actor = BrokerActor::for_caller(caller);
-        let argument = request.argument.to_slot();
         let (done, asked) = pending();
         // The place the ask is in: an agent's turn is the conversation the person wrote in, and
         // a place it opens stands beside that conversation
@@ -275,25 +277,43 @@ impl tilo_actions::remote::Admits for SessionActions {
             .turn()
             .map(|turn| tilo_session_core::layout::turn_key(&turn.conversation, &turn.message))
             .unwrap_or_default();
+        let stop = Arc::clone(&admitted.stop);
         self.steps.invoke_step(
-            actor.actor().clone(),
-            request.target.address.clone(),
-            argument,
-            beside,
-            crate::platform::steps::serving(request),
+            Step::of(
+                actor.actor().clone(),
+                caller,
+                request,
+                beside,
+                Arc::clone(&stop),
+            ),
             done,
         );
+        let asked = self.running.follow(request.invocation, &stop, asked);
         Ok(asked.map(|ran| {
             ran.map_err(|error| {
                 Box::new(ActionFailure {
                     code: error.code().to_owned(),
-                    message: error.to_string(),
+                    // A refusal is said in its own words, which is what its caller shows.
+                    message: match &error {
+                        tilo_actions::remote::ActionCallError::Refused { reason } => reason.clone(),
+                        other => other.to_string(),
+                    },
                     details: None,
                     retryable: false,
                 })
             })
             .map(Option::unwrap_or_default)
         }))
+    }
+
+    /// Stop a step still waiting for what it waits for: the session's pass sees it stopped,
+    /// and the step answers so.
+    fn stop_call(&self, _caller: &Caller, id: &tilo_actions::InvocationId) -> bool {
+        if !self.running.stop(id) {
+            return false;
+        }
+        self.steps.stopped();
+        true
     }
 }
 

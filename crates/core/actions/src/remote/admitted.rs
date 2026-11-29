@@ -122,6 +122,15 @@ pub trait Admits {
         admitted: &Admitted,
     ) -> Result<Pending<Outcome>, String>;
 
+    /// Stop `caller`'s call `id`, which it still carries out: its caller cancelled it
+    /// ([`ActionProvider::cancel`]). Whether it was one of its calls still under way; the call
+    /// ends cancelled once it stops. A provider whose calls each end in their answer carries none
+    /// out to stop.
+    fn stop_call(&self, caller: &Caller, id: &InvocationId) -> bool {
+        let _ = (caller, id);
+        false
+    }
+
     /// Whether a call nobody approved yet waits for its person's yes, found by looking at the
     /// call itself ([`ActionProvider::asks_first`]).
     fn asks_first(
@@ -181,8 +190,12 @@ impl<T: Admits> ActionProvider for T {
         None
     }
 
-    fn cancel(&self, _caller: &Caller, _id: &InvocationId) -> Pending<Result<(), ActionCallError>> {
-        Pending::ready(Err(ActionCallError::UnknownInvocation))
+    fn cancel(&self, caller: &Caller, id: &InvocationId) -> Pending<Result<(), ActionCallError>> {
+        Pending::ready(if self.stop_call(caller, id) {
+            Ok(())
+        } else {
+            Err(ActionCallError::UnknownInvocation)
+        })
     }
 
     fn invocation(
