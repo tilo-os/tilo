@@ -752,6 +752,9 @@ struct HostPlatform {
     watches: Rc<crate::files::Watches>,
     /// The platform packages this bundle uses, loaded into its host before the bundle links.
     platform: Rc<RefCell<Roots>>,
+    /// Why a package this instance needs did not load, once its host opened: what refuses the
+    /// window rather than leaving it drawing its waiting state for ever.
+    refused: RefCell<Option<String>>,
     /// What wakes this instance when a followed platform root publishes a reading.
     root_wake: tilo_wake::WakeHandle,
     /// The vault items this window shows the code of, each followed from where the session
@@ -1011,9 +1014,18 @@ impl HostPlatform {
 }
 
 impl Platform for HostPlatform {
+    fn load_refused(&self) -> Option<String> {
+        self.refused.borrow().clone()
+    }
+
     /// The latest later build when there is one that loads, else the package the instance was
     /// started with.
     fn load(&self, host: &Host) -> u64 {
+        // A package this instance needs did not load the first time: it stays refused, and the
+        // turn that saw the reason ends it.
+        if self.refused.borrow().is_some() {
+            return 0;
+        }
         *self.host.borrow_mut() = Some(host.handle());
         // The platform's packages are descriptions the bundle's `use`s name: loaded before the
         // bundle, whose types read them.
@@ -1024,7 +1036,12 @@ impl Platform for HostPlatform {
         // bundle was compiled against them, and an action reference its code makes to one reads
         // here as any package's does, then goes out as a child call at the address the provider
         // answers.
-        self.load_provided(host);
+        if let Err(refused) = self.load_provided(host) {
+            // A package this instance needs did not load: refuse the instance rather than show a
+            // window that waits on it for ever. Its turn ends it, and the reason is said there.
+            *self.refused.borrow_mut() = Some(refused);
+            return 0;
+        }
         let installed = |app: &str| self.installed.contains_key(app);
         if let Some(update) = self.builds().and_then(|builds| builds.latest()) {
             match host.load_bundle_using(&update.bundle, installed) {
@@ -1738,18 +1755,27 @@ impl HostPlatform {
 
     /// Load each package the device's providers publish for this app into its runtime: the
     /// description its code was compiled against, so the actions it names resolve here, as a
-    /// platform package's do, and their calls go to the provider that answers them.
-    fn load_provided(&self, host: &Host) {
+    /// platform package's do, and their calls go to the provider that answers them. A package the
+    /// platform already declared for the app's `use`s is left as it is: a package reaches the
+    /// runtime once, whichever path names it.
+    ///
+    /// # Errors
+    /// The package does not load, with the app and why: what refuses the window rather than
+    /// leaving it waiting on an action that can never resolve.
+    fn load_provided(&self, host: &Host) -> Result<(), String> {
         for package in self.provided_for() {
-            let (meta, _) = tilolang_tilo::catalogue::provided(&package);
-            if let Err(error) = host.runtime().load_foreign(meta) {
-                tracing::warn!(
-                    app = package.app,
-                    %error,
-                    "a package the device's providers publish did not load"
-                );
+            if host.runtime().holds_app(&package.app) {
+                continue;
             }
+            let (meta, _) = tilolang_tilo::catalogue::provided(&package);
+            host.runtime().load_foreign(meta).map_err(|error| {
+                format!(
+                    "the package `{}` the device's providers publish did not load: {error}",
+                    package.app
+                )
+            })?;
         }
+        Ok(())
     }
 }
 
@@ -2430,6 +2456,7 @@ fn open_instance(
         workspace: spec.workspace.clone(),
         watches: Rc::clone(&watches),
         platform: Rc::clone(&roots),
+        refused: RefCell::default(),
         root_wake: scope.0.handle(),
         vaults: Rc::default(),
         checks: Rc::clone(&checks),

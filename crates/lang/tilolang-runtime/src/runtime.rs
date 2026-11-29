@@ -404,6 +404,14 @@ impl Runtime {
         self.load_package(wasm, meta)
     }
 
+    /// Whether a package of the app `app` is loaded here: this runtime's own, or another app's
+    /// description ([`Runtime::load_foreign`]). A loader reads it so a package reaches the runtime
+    /// once, whichever path names it: an app's `use`s and the device's providers may both.
+    #[must_use]
+    pub fn holds_app(&self, app: &str) -> bool {
+        self.core.registry.borrow().holds_app(app)
+    }
+
     /// Load the description of an app this runtime does not run: its types, actions and views,
     /// and no code. A view takes a resource of it as a parameter, its fields read from the
     /// readings its app publishes ([`Runtime::set_reading`]); an action of it is a child

@@ -1006,6 +1006,39 @@ fn renewing() -> (Bundle, Vec<tilo_actions::remote::ProvidedPackage>) {
     (Bundle::new(&compiled, &[]), vec![accounts])
 }
 
+/// An app that uses `tilo.accounts` is named that package twice: its own `use` compiles it as
+/// the platform's, and the device's providers publish it beside them. It reaches the runtime
+/// once, so the window draws rather than being refused on the duplicate declaration.
+#[test]
+fn an_app_using_accounts_through_both_paths_opens() {
+    let route = RouteSpec::app(RENEWING_APP, uuid::Uuid::new_v4());
+    let mut host = TilolangProcess::new(wake());
+    let mut attributes = spec(1, "ada", &route).showing(Shows::View);
+    let (bundle, provided) = renewing();
+    attributes.provided = provided;
+    let (mut window, _sent, _inbox) = instance_on(
+        &mut host,
+        attributes,
+        bundle,
+        &route,
+        Rc::default(),
+        &Rc::default(),
+    );
+    settle(&mut host, &mut window);
+    let hosted = host.instances().next().expect("the instance runs");
+    let instance = hosted.instance();
+    assert!(
+        instance.refused().is_none(),
+        "the accounts package loads once: {:?}",
+        instance.refused()
+    );
+    let drawn = instance.host().expect("the window's host opened");
+    assert!(
+        drawn.runtime().holds_app("tilo.accounts"),
+        "the accounts package reached the runtime"
+    );
+}
+
 tilo_test_env::scenario! {
     fn a_receiverless_package_verb_is_a_call_on_the_root_resource;
 

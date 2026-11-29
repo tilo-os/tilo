@@ -162,6 +162,13 @@ pub trait Platform {
     /// loaded, 0 for the installed package.
     fn load(&self, host: &Host) -> u64;
 
+    /// Why the last [`Self::load`] refused: a package the window needs did not load, so the
+    /// window is ended with the reason rather than drawn on what is missing. `None` when it
+    /// loaded all it needed.
+    fn load_refused(&self) -> Option<String> {
+        None
+    }
+
     /// The later builds of the package the instance takes over as they arrive, when it follows
     /// them.
     fn builds(&self) -> Option<std::sync::Arc<super::LaterBuilds>> {

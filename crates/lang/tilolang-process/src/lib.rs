@@ -1358,6 +1358,23 @@ impl TilolangProcess {
         let before = self.running.len();
         let ended = &mut self.ended;
         self.running.retain_mut(|running| {
+            // A package the instance needs did not load: it ends with the reason rather than
+            // showing a window that waits on it for ever.
+            let refused = running.hosted.instance().refused();
+            if let Some(refused) = &refused
+                && !running.closed
+            {
+                tracing::error!(
+                    app = running.hosted.spec().app,
+                    instance = running.hosted.spec().instance,
+                    %refused,
+                    "instance ended: a package it needs did not load"
+                );
+                running.hosted.window_closed();
+                running.hosted.flush();
+                running.window = None;
+                running.closed = true;
+            }
             if running.window.as_ref().is_some_and(window_closed) {
                 running.hosted.window_closed();
                 running.hosted.flush();
@@ -1366,14 +1383,17 @@ impl TilolangProcess {
             }
             // A press the person made there may still wait on a call it made (another app's
             // action, a device's step they are asked about): its run goes on to the end, as it
-            // would with the window open, and the instance ends after it.
-            let ends = running.closed && !running.hosted.waits_on_calls();
+            // would with the window open, and the instance ends after it. A refused instance has
+            // no run to wait for.
+            let ends = running.closed && (refused.is_some() || !running.hosted.waits_on_calls());
             if ends {
-                tracing::info!(
-                    app = running.hosted.spec().app,
-                    instance = running.hosted.spec().instance,
-                    "instance ended: its window closed"
-                );
+                if refused.is_none() {
+                    tracing::info!(
+                        app = running.hosted.spec().app,
+                        instance = running.hosted.spec().instance,
+                        "instance ended: its window closed"
+                    );
+                }
                 ended.push(running.hosted.spec().instance);
             }
             !ends

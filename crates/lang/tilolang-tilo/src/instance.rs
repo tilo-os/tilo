@@ -999,6 +999,13 @@ impl Instance {
         self.host.borrow().clone()
     }
 
+    /// Why this instance is refused: a package it needs did not load, so its window is ended
+    /// with the reason instead of drawn on what is missing ([`Platform::load_refused`]).
+    #[must_use]
+    pub fn refused(&self) -> Option<String> {
+        self.platform.load_refused()
+    }
+
     /// How many records the instance's publication has looked at so far, one per document per
     /// turn ([`Publication::visited`]).
     #[must_use]
@@ -1676,6 +1683,9 @@ impl Instance {
         host.set_words(PlatformWords::new(Rc::clone(&self.platform)));
         self.hand_outside(&host);
         self.generation = self.platform.load(&host);
+        if self.platform.load_refused().is_some() {
+            return None;
+        }
         if let Some(builds) = self.platform.builds()
             && self.mode != Mode::Past
             && !self.follows
