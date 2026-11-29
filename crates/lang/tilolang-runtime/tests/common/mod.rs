@@ -773,14 +773,18 @@ fn app_dir(name: &str) -> std::path::PathBuf {
 
 /// The app `apps/tl/<name>` and the packages it uses, built the way a real build builds them:
 /// each from every file of its directory with its committed ids, in dependency order, against
-/// the platform's packages. The packages it uses come first and the app last. Each directory is
-/// compiled once in a test process.
+/// the platform's packages and the native apps beside it. The packages it uses come first and
+/// the app last. Each directory is compiled once in a test process.
 pub fn built(name: &str) -> Vec<App> {
     static BUILT: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, App>>,
     > = std::sync::OnceLock::new();
-    let platform =
-        tilolang_tilo::platform::platform_packages().expect("the platform's packages read");
+    let search = app_dir(name)
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .expect("the app stands in apps/tl");
+    let platform = tilolang_tilo::platform::published_packages(std::slice::from_ref(&search))
+        .expect("the platform's packages read");
     let dirs = tilolang::source::dependency_order_with(
         &app_dir(name),
         &[],
@@ -809,14 +813,15 @@ pub fn built(name: &str) -> Vec<App> {
                 "{}/app.ids is out of date: run `tilolang build` on it",
                 dir.display()
             );
+            // What it names beyond the packages built here, loaded beside it as a host loads the
+            // packages an app compiles against.
             let (_, uses) = source.header();
-            App {
-                compiled,
-                platform: tilolang_tilo::platform::platform_packages_of(
-                    uses.iter().map(String::as_str),
-                )
-                .expect("the platform's packages read"),
-            }
+            let platform: Vec<tilolang::PackageMeta> = platform
+                .iter()
+                .filter(|package| uses.contains(&package.app))
+                .cloned()
+                .collect();
+            App { compiled, platform }
         });
         out.push(app);
     }
