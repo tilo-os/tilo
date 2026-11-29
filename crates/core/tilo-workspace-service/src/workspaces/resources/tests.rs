@@ -170,8 +170,11 @@ fn a_write_in_the_change_log_is_there_after_a_start() {
         resources.kept(&doc, &before).unwrap();
     }
     std::mem::forget(resources);
-    // Killed before the document's file and snapshot were written.
-    std::fs::remove_dir_all(dir.path().join(id.to_string()).join("store")).unwrap();
+    // Killed before any document's file or snapshot was written: a write writes neither.
+    assert!(
+        !dir.path().join(id.to_string()).join("store").exists(),
+        "a write wrote a document's file"
+    );
 
     let reopened = super::Resources::open(&file, id);
     let (count, last) = {
@@ -223,7 +226,7 @@ fn a_stop_at_any_step_keeps_every_answered_write() {
     let compact = |resources: &mut super::Resources| {
         let compaction = resources.compaction();
         let written = compaction.write();
-        resources.compacted(written, false);
+        resources.compacted(written);
     };
     for stop in 0.. {
         let mut stopped_any = false;

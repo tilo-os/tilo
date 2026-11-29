@@ -646,7 +646,7 @@ impl Workspaces {
         tokio::spawn(async move {
             let compaction = workspace.lock().await.resources.compaction();
             match tokio::task::spawn_blocking(move || compaction.write()).await {
-                Ok(written) => workspace.lock().await.resources.compacted(written, false),
+                Ok(written) => workspace.lock().await.resources.compacted(written),
                 Err(error) => {
                     tracing::warn!(%error, "the store's documents were not written into their files; the change log keeps them");
                     log.compacted(false);
