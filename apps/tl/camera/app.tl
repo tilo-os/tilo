@@ -1161,6 +1161,12 @@ view viewfinder(c: Camera) {
     // viewfinder) never waits on a device, and the asking does not run again for every frame the
     // answer draws.
     state asked: Bool = false
+    // What the window shows, each a place the launcher, search and an agent open by name.
+    state page: Text = "camera"
+    on show camera "Camera": set(page, "camera")
+    on show scan "Scan": set(page, "scan")
+    on show documents "Documents": set(page, "documents")
+    on show settings "Camera settings": set(page, "settings")
     if not asked {
         after 0s: look_on_open(c).then(set(asked, true))
     }
@@ -1170,104 +1176,124 @@ view viewfinder(c: Camera) {
     // The seconds the self-timer has left, counted again in this window each second: the
     // number a person sees and the shutter button's cancel sit beside.
     state left: Int = 0
-    stack(gap: .related, fill) {
-        // The self-timer counts in the window the person looks at, on its device.
-        if counting {
-            after Duration(p.timer): shutter_due(c)
-            every 1s: set(left, if let due = p.shutter_at { (due - now).seconds() } else { 0 })
-        }
-        row(gap: .tight, wrap: true, align: .center) {
-            ui.Chip("Photo", selected: p.mode == "photo") {
-                on press: use_mode(c, "photo")
-            }
-            ui.Chip("Video", selected: p.mode == "video") {
-                on press: use_mode(c, "video")
-            }
-            ui.Chip("Scan") {
-                on press: open(c, view: scanner_page).then(look(c))
-            }
-            ui.Chip("Documents") {
-                on press: stop_look(c).then(open(c, view: documents_page))
-            }
-            ui.Button("Photos", icon: .image) {
-                on press: open_photos()
-            }
-            ui.Button("Camera settings", icon: .settings, icon_only: true) {
-                on press: stop_look(c).then(keep_preferences(c)).then(open(c, view: settings_page))
+    if page == "scan" {
+        stack(gap: .related, fill) {
+            scroll(fill) {
+                scanner_page(c, page)
             }
         }
-        if live_picture(p) != "" {
-            ui.Drawing(
-                viewfinder_shapes(p),
-                meaning: .decoration,
-                label: .some("The viewfinder"),
-                height: .some(420.0),
-                motion: .still,
-            )
-        } else if refused_the_camera(p) {
-            ui.EmptyState(
-                no_picture_title(p),
-                icon: .shield,
-                message: no_picture_words(p),
-                action: "Open camera privacy settings",
-            ) {
-                on act: open_camera_privacy()
-            }
-        } else {
-            ui.EmptyState(no_picture_title(p), message: no_picture_words(p), icon: .camera)
-        }
-        let trouble = p.trouble
-        if trouble != "" {
-            ui.StatusLine(trouble, status: .error)
-        }
-        if recording {
-            if let since = p.recording_since {
-                ui.Countdown(at: since, label: "Recording")
-            } else {
-                ui.StatusLine("Recording", status: .active)
+    } else if page == "documents" {
+        stack(gap: .related, fill) {
+            scroll(fill) {
+                documents_page(c, page)
             }
         }
-        if counting {
-            stack(gap: .tight, align: .center) {
-                ui.Text(if left > 0 { "{left}" } else { "{p.timer}" }, role: .display)
-                ui.Text("Tap the shutter to cancel.", role: .caption, secondary: true)
+    } else if page == "settings" {
+        stack(gap: .related, fill) {
+            scroll(fill) {
+                settings_page(c, page)
             }
         }
-        row(gap: .related, align: .center, wrap: true) {
-            ui.Button(
-                shutter_words(p, counting, recording),
-                icon: if recording { .square } else { .camera },
-                role: .primary,
-            ) {
-                on press: shutter(c)
+    } else {
+        stack(gap: .related, fill) {
+            // The self-timer counts in the window the person looks at, on its device.
+            if counting {
+                after Duration(p.timer): shutter_due(c)
+                every 1s: set(left, if let due = p.shutter_at { (due - now).seconds() } else { 0 })
             }
-            ui.Button(facing_words(p.lens), icon: .rotate_cw) {
-                on press: cycle_lens(c)
-            }
-            ui.Chip("Grid", selected: p.grid) {
-                on press: set_grid(c, not p.grid)
-            }
-            ui.Chip("Level", selected: p.level) {
-                on press: set_level(c, not p.level)
-            }
-            ui.Chip("HDR", selected: p.hdr) {
-                on press: set_hdr(c, not p.hdr)
-            }
-        }
-        if let recent = c.recent {
-            ui.Section("Latest capture") {
-                ui.ListRow(
-                    recent.file.name,
-                    secondary: if recent.kind == .video { "Clip" } else { "Photo" },
-                    icon: if recent.kind == .video { .video } else { .image },
-                ) {
-                    on activate: open_recent(c)
+            row(gap: .tight, wrap: true, align: .center) {
+                ui.Chip("Photo", selected: p.mode == "photo") {
+                    on press: use_mode(c, "photo")
+                }
+                ui.Chip("Video", selected: p.mode == "video") {
+                    on press: use_mode(c, "video")
+                }
+                ui.Chip("Scan") {
+                    on press: set(page, "scan").then(look(c))
+                }
+                ui.Chip("Documents") {
+                    on press: stop_look(c).then(set(page, "documents"))
+                }
+                ui.Button("Photos", icon: .image) {
+                    on press: open_photos()
+                }
+                ui.Button("Camera settings", icon: .settings, icon_only: true) {
+                    on press: stop_look(c).then(keep_preferences(c)).then(set(page, "settings"))
                 }
             }
-        }
-        ui.Section("Preferences") {
-            ui.Text("This device's camera: {device_words(p)}", role: .caption, secondary: true)
-            ui.Text("{p.resolution}, {p.photo_format}", role: .caption, secondary: true)
+            if live_picture(p) != "" {
+                ui.Drawing(
+                    viewfinder_shapes(p),
+                    meaning: .decoration,
+                    label: .some("The viewfinder"),
+                    height: .some(420.0),
+                    motion: .still,
+                )
+            } else if refused_the_camera(p) {
+                ui.EmptyState(
+                    no_picture_title(p),
+                    icon: .shield,
+                    message: no_picture_words(p),
+                    action: "Open camera privacy settings",
+                ) {
+                    on act: open_camera_privacy()
+                }
+            } else {
+                ui.EmptyState(no_picture_title(p), message: no_picture_words(p), icon: .camera)
+            }
+            let trouble = p.trouble
+            if trouble != "" {
+                ui.StatusLine(trouble, status: .error)
+            }
+            if recording {
+                if let since = p.recording_since {
+                    ui.Countdown(at: since, label: "Recording")
+                } else {
+                    ui.StatusLine("Recording", status: .active)
+                }
+            }
+            if counting {
+                stack(gap: .tight, align: .center) {
+                    ui.Text(if left > 0 { "{left}" } else { "{p.timer}" }, role: .display)
+                    ui.Text("Tap the shutter to cancel.", role: .caption, secondary: true)
+                }
+            }
+            row(gap: .related, align: .center, wrap: true) {
+                ui.Button(
+                    shutter_words(p, counting, recording),
+                    icon: if recording { .square } else { .camera },
+                    role: .primary,
+                ) {
+                    on press: shutter(c)
+                }
+                ui.Button(facing_words(p.lens), icon: .rotate_cw) {
+                    on press: cycle_lens(c)
+                }
+                ui.Chip("Grid", selected: p.grid) {
+                    on press: set_grid(c, not p.grid)
+                }
+                ui.Chip("Level", selected: p.level) {
+                    on press: set_level(c, not p.level)
+                }
+                ui.Chip("HDR", selected: p.hdr) {
+                    on press: set_hdr(c, not p.hdr)
+                }
+            }
+            if let recent = c.recent {
+                ui.Section("Latest capture") {
+                    ui.ListRow(
+                        recent.file.name,
+                        secondary: if recent.kind == .video { "Clip" } else { "Photo" },
+                        icon: if recent.kind == .video { .video } else { .image },
+                    ) {
+                        on activate: open_recent(c)
+                    }
+                }
+            }
+            ui.Section("Preferences") {
+                ui.Text("This device's camera: {device_words(p)}", role: .caption, secondary: true)
+                ui.Text("{p.resolution}, {p.photo_format}", role: .caption, secondary: true)
+            }
         }
     }
 }
@@ -1318,19 +1344,19 @@ fn viewfinder_shapes(p: CapturePreferences) -> List<ui.Shape> {
 
 /// The code scanner, a place the window goes into: its Back leaves it for the viewfinder, and so
 /// does Escape.
-view scanner_page(c: Camera) {
+view scanner_page(c: Camera, page: State<Text>) {
     let p = prefs_read(c)
     let found = p.found
     stack(gap: .related) {
         row(gap: .tight, wrap: true, align: .center) {
             ui.Chip("Photo") {
-                on press: open(c, view: viewfinder)
+                on press: set(page, "camera")
             }
             ui.Chip("Scan", selected: true) {
                 on press: look(c)
             }
             ui.Chip("Documents") {
-                on press: stop_look(c).then(open(c, view: documents_page))
+                on press: stop_look(c).then(set(page, "documents"))
             }
             ui.Button("Scan an image", icon: .image) {
                 on press: file.choose(import_image(c), accept: ["image/*"])
@@ -1456,7 +1482,7 @@ fn scan_shapes(p: CapturePreferences, found: Text) -> List<ui.Shape> {
 
 /// The document scanner, a place the window goes into: its Back leaves it for the viewfinder, and
 /// so does Escape.
-view documents_page(c: Camera) {
+view documents_page(c: Camera, page: State<Text>) {
     state cropping: Bool = false
     state crop_edges: List<Float> = [0.0, 0.0, 1.0, 1.0]
     let session = session_read(c)
@@ -1464,10 +1490,10 @@ view documents_page(c: Camera) {
     stack(gap: .related) {
         row(gap: .tight, wrap: true, align: .center) {
             ui.Chip("Photo") {
-                on press: open(c, view: viewfinder)
+                on press: set(page, "camera")
             }
             ui.Chip("Scan") {
-                on press: open(c, view: scanner_page)
+                on press: set(page, "scan")
             }
             ui.Chip("Documents", selected: true) {
                 on press: capture_page(c)
@@ -1640,12 +1666,12 @@ view documents_page(c: Camera) {
     }
 }
 
-view settings_page(c: Camera) {
+view settings_page(c: Camera, page: State<Text>) {
     let p = prefs_read(c)
     stack(gap: .related) {
         row(gap: .tight, wrap: true, align: .center) {
             ui.Button("Back to the camera", icon: .arrow_left) {
-                on press: open(c, view: viewfinder)
+                on press: set(page, "camera")
             }
             ui.Button("Camera privacy settings", icon: .shield) {
                 on press: open_camera_privacy()

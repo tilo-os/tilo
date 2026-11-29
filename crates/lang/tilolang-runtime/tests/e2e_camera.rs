@@ -209,6 +209,15 @@ mod cases {
                 )
                 .unwrap()
         }
+
+        /// The window at one of its pages: the scanner, the documents or the settings stand in
+        /// the viewfinder's window, chosen by its page state, as a chip or a place does.
+        fn page(&self, page: &str) -> tilolang_runtime::ViewInstance {
+            self.rt
+                .stage_view_state("so.tilo.camera", "page", page)
+                .unwrap();
+            self.view("viewfinder")
+        }
     }
 
     /// The labels and links a tree shows.
@@ -260,7 +269,7 @@ mod cases {
         phase the_viewfinder_choices_press_before_a_preference_was_ever_written;
         {
             let c = Camera::new();
-            let mut viewfinder = c.view("viewfinder");
+            let mut viewfinder = c.page("camera");
             viewfinder.poll_patches().unwrap();
             let grid = of_kind(viewfinder.tree(), "ui.Chip")
                 .into_iter()
@@ -277,7 +286,7 @@ mod cases {
             let c = Camera::new();
             // Nothing was written yet: the capture choices draw, and the switches that bind to a
             // record say what they wait for rather than binding to a record that is not there.
-            let mut settings = c.view("settings_page");
+            let mut settings = c.page("settings");
             settings.poll_patches().unwrap();
             assert!(
                 any_prop_text(settings.tree(), "Self-timer"),
@@ -322,7 +331,7 @@ mod cases {
                 2,
                 "each camera the device offered is kept"
             );
-            let mut page = c.view("settings_page");
+            let mut page = c.page("settings");
             page.poll_patches().unwrap();
             let labels = buttons(page.tree());
             let rows: Vec<String> = of_kind(page.tree(), "ui.ListRow")
@@ -382,7 +391,7 @@ mod cases {
             );
             assert_eq!(c.read(&c.prefs(), "device"), Value::text("cam-2"));
             assert!(
-                any_prop_text(c.view("viewfinder").tree(), "Studio"),
+                any_prop_text(c.page("camera").tree(), "Studio"),
                 "the viewfinder names the camera it shoots with"
             );
             // Asking again forgets the choice and asks the device once more.
@@ -398,7 +407,7 @@ mod cases {
             // A computer with no camera says so rather than listing none.
             c.device.answers_cameras("[]", false);
             c.call("list_cameras", vec![Value::resource(&c.root)]);
-            let mut page = c.view("settings_page");
+            let mut page = c.page("settings");
             page.poll_patches().unwrap();
             assert!(
                 any_prop_text(page.tree(), "No camera found"),
@@ -413,7 +422,7 @@ mod cases {
             // A MATMSG code writes an address and a subject, not a `mailto:` payload.
             c.device.reads("MATMSG:TO:team@example.com;SUB:Hello there;;");
             c.call("look", vec![Value::resource(&c.root)]);
-            let mut scanner = c.view("scanner_page");
+            let mut scanner = c.page("scan");
             scanner.poll_patches().unwrap();
             let opened = links(scanner.tree());
             assert_eq!(
@@ -478,7 +487,7 @@ mod cases {
                 ),
                 "the recording names the instant it began"
             );
-            let mut view = c.view("viewfinder");
+            let mut view = c.page("camera");
             view.poll_patches().unwrap();
             let counting = of_kind(view.tree(), "ui.Countdown");
             assert_eq!(counting.len(), 1, "the recording counts as it runs");
@@ -502,7 +511,7 @@ mod cases {
                 matches!(c.read(&c.prefs(), "shutter_at"), Value::Opt(Some(_))),
                 "the self-timer names the instant it fires"
             );
-            let mut view = c.view("viewfinder");
+            let mut view = c.page("camera");
             view.poll_patches().unwrap();
             assert!(
                 any_prop_text(view.tree(), "Tap the shutter to cancel"),
@@ -560,7 +569,7 @@ mod cases {
                 2,
                 "every code the picture held is kept"
             );
-            let mut scanner = c.view("scanner_page");
+            let mut scanner = c.page("scan");
             scanner.poll_patches().unwrap();
             let listed: Vec<String> = of_kind(scanner.tree(), "ui.ListRow")
                 .iter()
@@ -619,7 +628,7 @@ mod cases {
                 "the scan runs as the device's job"
             );
             c.settles("devices/ab/jobs/scan-1");
-            let mut page = c.view("documents_page");
+            let mut page = c.page("documents");
             page.poll_patches().unwrap();
             assert!(
                 any_prop_text(page.tree(), "Page 1 of 1"),
@@ -698,7 +707,7 @@ mod cases {
             let c = Camera::new();
             c.device.reads("https://example.com/hello");
             c.call("look", vec![Value::resource(&c.root)]);
-            let mut scanner = c.view("scanner_page");
+            let mut scanner = c.page("scan");
             scanner.poll_patches().unwrap();
             assert!(
                 buttons(scanner.tree()).iter().any(|label| label == "Dismiss"),
@@ -732,7 +741,7 @@ mod cases {
             let c = Camera::new();
             c.device.refuses("access to the device was refused");
             c.call("list_cameras", vec![Value::resource(&c.root)]);
-            let mut settings = c.view("settings_page");
+            let mut settings = c.page("settings");
             settings.poll_patches().unwrap();
             assert!(
                 any_prop_text(settings.tree(), "access to the device was refused"),
@@ -746,7 +755,7 @@ mod cases {
                 "the settings offer the privacy page that answers a refusal: {:?}",
                 buttons(settings.tree())
             );
-            let mut viewfinder = c.view("viewfinder");
+            let mut viewfinder = c.page("camera");
             viewfinder.poll_patches().unwrap();
             assert!(
                 any_prop_text(viewfinder.tree(), "Open camera privacy settings"),
