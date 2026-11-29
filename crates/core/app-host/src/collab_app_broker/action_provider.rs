@@ -1663,7 +1663,7 @@ impl AppBrokerState {
     /// row's availability as it is, so no other row could be one the query admits.
     fn registered_rows(
         &self,
-        (workspace, actor, now): (&Workspace, &BrokerActor, u64),
+        decided: (&Workspace, &BrokerActor, u64),
         (registered, unavailable_only): (
             &tilo_workspace_service::workspaces::providers::Registered,
             bool,
@@ -1671,11 +1671,86 @@ impl AppBrokerState {
         caller: &Caller,
         rows: &mut Vec<CatalogueRow>,
     ) {
-        for row in tilo_workspace_service::workspaces::providers::Providers::rows(
+        let listed = tilo_workspace_service::workspaces::providers::Providers::rows(
             registered,
             caller,
             unavailable_only,
-        ) {
+        );
+        self.offer_registered(
+            decided,
+            (registered, unavailable_only),
+            caller,
+            listed,
+            rows,
+        );
+    }
+
+    /// One level of a registered provider's resources under one it lists (a record's tasks), as
+    /// the provider answers it a page at a time. The whole catalogue holds only what a provider
+    /// keeps to hand, its records without what they hold, so a level beneath them is the
+    /// provider's to answer; each row it answers passes the checks the catalogue's rows do.
+    fn registered_level(
+        self: &Arc<Self>,
+        caller: &Caller,
+        origin: Option<&super::InvocationCaller>,
+        query: &CatalogueQuery,
+        on_this_device: bool,
+    ) -> Option<Pending<Result<CataloguePage, ActionCallError>>> {
+        query
+            .parent_resource
+            .as_deref()
+            .filter(|parent| !parent.is_empty())?;
+        let registered = self
+            .services
+            .providers
+            .as_ref()?
+            .get(query.provider.as_deref()?)?;
+        let local = on_this_device || super::provided::is_local_host_caller(caller, origin);
+        if !registered.reach.listed()
+            || !(registered.reach.devices() || local)
+            || application_provider(&registered.provider).is_some()
+        {
+            return None;
+        }
+        let workspace = caller.workspace()?;
+        let (here, actor, now) = self
+            .workspaces_for(caller)
+            .into_iter()
+            .find(|(listed, _, _)| listed.id().to_string() == workspace)?;
+        let asked = tilo_resource::label::reading_in(query.language.as_deref(), || {
+            registered.answers.query(caller, query.clone())
+        });
+        let (state, caller) = (Arc::clone(self), caller.clone());
+        let unavailable_only = query.unavailable_only;
+        Some(asked.map(move |page| {
+            let mut page = page?;
+            let listed = std::mem::take(&mut page.rows);
+            state.offer_registered(
+                (&here, &actor, now),
+                (&registered, unavailable_only),
+                &caller,
+                listed,
+                &mut page.rows,
+            );
+            Ok(page)
+        }))
+    }
+
+    /// The rows of `listed`, what the registered provider `registered` answered, that `caller`
+    /// is offered, appended to `rows`, each marked where it asks first; with `unavailable_only`,
+    /// only those whose action cannot run now.
+    fn offer_registered(
+        &self,
+        (workspace, actor, now): (&Workspace, &BrokerActor, u64),
+        (registered, unavailable_only): (
+            &tilo_workspace_service::workspaces::providers::Registered,
+            bool,
+        ),
+        caller: &Caller,
+        listed: Vec<CatalogueRow>,
+        rows: &mut Vec<CatalogueRow>,
+    ) {
+        for row in listed {
             let Some(action) = row.action.as_ref() else {
                 continue;
             };
@@ -1935,6 +2010,9 @@ impl AppBrokerState {
             .filter(|_| registered)
             .and_then(|providers| providers.query(caller, query.clone()))
         {
+            return page;
+        }
+        if let Some(page) = self.registered_level(caller, origin, query, on_this_device) {
             return page;
         }
         if let (Some(action), Some(provider)) = (&query.action, &query.provider) {
