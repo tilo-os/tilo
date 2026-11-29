@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use super::*;
 use crate::time::Duration;
 use crate::time::Instant;
+use crate::widget::arrange::{Row, Stack};
 use crate::widget::drag_bus;
 use taffy::{AvailableSpace, Size, TaffyTree};
 use tilo_ui_base::Theme;
@@ -14,6 +15,7 @@ use tilo_ui_base::component::Event;
 use tilo_ui_base::component::{Fired, Intent};
 use tilo_ui_base::widget::Spacer;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::Container;
 use vello::kurbo::{Point, Rect};
 
 /// A widget laid out at 200 by 120, read through the `Widget` trait alone: a target is a
@@ -72,15 +74,25 @@ impl Laid {
         scene.encoding().draw_tags.len()
     }
 
-    /// The target the wrapper holds, and the slot its last draw painted.
-    fn slot(&mut self) -> (Rect, Option<Rect>) {
+    /// The target the wrapper holds, the slot its last draw painted, and the line it stood at a
+    /// drop's insertion boundary.
+    fn answer(&mut self) -> (Rect, Option<Rect>, Option<(bool, f64)>) {
         self.drawn_tags();
         let target = self
             .widget
             .as_any()
             .and_then(|any| any.downcast_ref::<DropTarget>())
             .expect("the wrapper holds its target");
-        (target.extent(), target.drawn_slot())
+        (target.extent(), target.drawn_slot(), target.drawn_line())
+    }
+
+    /// The places the target's content holds, as its answer reads them.
+    fn places(&self) -> Vec<Rect> {
+        self.widget
+            .as_any()
+            .and_then(|any| any.downcast_ref::<DropTarget>())
+            .expect("the wrapper holds its target")
+            .drawn_places()
     }
 }
 
@@ -94,17 +106,52 @@ fn target(queue: &tilo_ui_base::Intents<Fired>) -> DropTarget {
 }
 
 fn carried() {
+    carried_at(Point::new(20.0, 20.0));
+}
+
+fn carried_at(pointer: Point) {
     drag_bus::carry(
         "elsewhere".to_owned(),
         vec![7],
         "notes.md".to_owned(),
-        Point::new(20.0, 20.0),
+        pointer,
         Rect::new(0.0, 0.0, 200.0, 120.0),
     );
 }
 
-/// A drag over a target paints its answer: the accent wash, the line, the opening slot and the
-/// lifted card of what it carries, and all of them go when the drag does.
+/// The near enough that a laid-out box lands where the test expects it.
+fn same(left: Rect, right: Rect) -> bool {
+    (left.x0 - right.x0).abs() < 0.5
+        && (left.y0 - right.y0).abs() < 0.5
+        && (left.x1 - right.x1).abs() < 0.5
+        && (left.y1 - right.y1).abs() < 0.5
+}
+
+/// A row of three places, 40 by 60 each, on the row's own pitch.
+fn places_row() -> Row {
+    let mut row = Row::row();
+    for _ in 0..3 {
+        row = row.push(Box::new(
+            Container::new().with_no_padding().with_size(40.0, 60.0),
+        ));
+    }
+    row
+}
+
+/// A column of three places, 60 by 30 each, on the column's own pitch.
+fn places_column() -> Stack {
+    let mut column = Stack::stack();
+    for _ in 0..3 {
+        column = column.push(Box::new(
+            Container::new().with_no_padding().with_size(60.0, 30.0),
+        ));
+    }
+    column
+}
+
+/// A drag over a target paints its answer: the wash, the opening slot and the lifted card of what
+/// it carries, and all of them go when the drag does. A target that holds no places offers the
+/// whole room it has, where its own invitation stands, without a line.
 #[test]
 fn a_drag_over_a_target_paints_its_answer() {
     let queue = tilo_ui_base::Intents::<Fired>::default();
@@ -115,21 +162,17 @@ fn a_drag_over_a_target_paints_its_answer() {
     assert!(laid.update(), "the drag over the target changes it");
     let offering = laid.drawn_tags();
     assert!(
-        offering > at_rest + 3,
-        "the wash, the line, the slot and the lifted card are painted: {at_rest} -> {offering}"
+        offering > at_rest + 2,
+        "the wash, the slot and the lifted card are painted: {at_rest} -> {offering}"
     );
-    // The slot stands where the drop would land: at the target's trailing end, clear of its edge
-    // by the target's own inset.
-    let (extent, slot) = laid.slot();
+    let (extent, slot, line) = laid.answer();
+    let inset = f64::from(Theme::dark().tokens.spacing.rhythm.related);
     let slot = slot.expect("the slot opens where the drop would land");
     assert!(
-        slot.x1 < extent.x1 && slot.x1 > extent.x1 - 40.0,
-        "the slot stands in from the target's trailing edge: {slot:?} in {extent:?}"
+        same(slot, extent.inflate(-inset, -inset)),
+        "a target with no places offers its whole room: {slot:?} in {extent:?}"
     );
-    assert!(
-        slot.height() > 24.0,
-        "the slot stands as tall as a card: {slot:?}"
-    );
+    assert_eq!(line, None, "an empty target stands no insertion line");
     drag_bus::end(None);
     laid.update();
     assert_eq!(
@@ -137,6 +180,96 @@ fn a_drag_over_a_target_paints_its_answer() {
         at_rest,
         "what the drag drew leaves with it"
     );
+}
+
+/// A drop among a row of places opens the slot of the place it would take, sized by that place,
+/// and stands its line at the boundary it is nearest.
+#[test]
+fn a_drop_lands_at_the_place_it_is_nearest() {
+    let mut laid = Laid::of(
+        DropTarget::filling("folder", Box::new(places_row()), Event::None).with_files(Event::None),
+    );
+    laid.update();
+    carried_at(Point::new(60.0, 30.0));
+    laid.update();
+    let places = laid.places();
+    assert_eq!(places.len(), 3, "the row holds three places: {places:?}");
+    let (_, slot, line) = laid.answer();
+    let slot = slot.expect("the slot opens where the drop would land");
+    assert!(
+        same(slot, places[1]),
+        "the slot is the second place, at its own size and pitch: {slot:?}, not {:?}",
+        places[1]
+    );
+    let boundary = (places[0].x1 + places[1].x0) / 2.0;
+    assert!(
+        line.is_some_and(|(vertical, at)| vertical && (at - boundary).abs() < 0.5),
+        "the line stands between the first place and the second, at {boundary}: {line:?}"
+    );
+    drag_bus::end(None);
+    laid.update();
+}
+
+/// A drop past the last place opens the slot one pitch on, and stands its line at the last
+/// boundary: the place a drop there would take.
+#[test]
+fn a_drop_past_the_last_place_takes_the_next_pitch() {
+    let mut laid = Laid::of(
+        DropTarget::filling("folder", Box::new(places_row()), Event::None).with_files(Event::None),
+    );
+    laid.update();
+    carried_at(Point::new(180.0, 30.0));
+    laid.update();
+    let places = laid.places();
+    let gap = places[1].x0 - places[0].x1;
+    let (_, slot, line) = laid.answer();
+    let slot = slot.expect("the slot opens where the drop would land");
+    let next = Rect::new(
+        places[2].x1 + gap,
+        places[2].y0,
+        places[2].x1 + gap + places[2].width(),
+        places[2].y1,
+    );
+    assert!(
+        same(slot, next),
+        "the slot stands one pitch past the last place: {slot:?}, not {next:?}"
+    );
+    let boundary = places[2].x1 + gap / 2.0;
+    assert!(
+        line.is_some_and(|(vertical, at)| vertical && (at - boundary).abs() < 0.5),
+        "the line stands at the last place's trailing boundary, at {boundary}: {line:?}"
+    );
+    drag_bus::end(None);
+    laid.update();
+}
+
+/// A list laid one place under another lands on its own axis: the slot is the row the drop is
+/// nearest, and the line crosses the list where neighbours meet.
+#[test]
+fn a_drop_down_a_list_lands_at_its_row() {
+    let mut laid = Laid::of(
+        DropTarget::filling("folder", Box::new(places_column()), Event::None)
+            .with_files(Event::None),
+    );
+    laid.update();
+    carried_at(Point::new(30.0, 50.0));
+    laid.update();
+    let places = laid.places();
+    assert_eq!(places.len(), 3, "the column holds three places: {places:?}");
+    let (_, slot, line) = laid.answer();
+    let slot = slot.expect("the slot opens where the drop would land");
+    assert!(
+        same(slot, places[1]),
+        "the slot is the second row of the list: {slot:?}, not {:?}",
+        places[1]
+    );
+    let boundary = (places[0].y1 + places[1].y0) / 2.0;
+    assert!(
+        line.is_some_and(|(vertical, at)| !vertical && (at - boundary).abs() < 0.5),
+        "the line crosses the list between the first row and the second, at {boundary}: {line:?}"
+    );
+    drag_bus::end(None);
+    laid.update();
 }
 
 #[test]

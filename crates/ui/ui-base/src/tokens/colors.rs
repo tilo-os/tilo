@@ -317,6 +317,15 @@ pub struct Intents {
     pub selection_hover: Color,
     pub you: Color,
     pub selection_tint: Color,
+    /// The wash a drop target wears where a carried thing would land: the accent over the
+    /// ground, stepped up until it reads as a state on every surface it lands on
+    /// ([`NON_TEXT_MIN_CONTRAST`]).
+    pub drop_wash: Color,
+    /// The fill of the slot a drop would come to rest in: the accent a step past the wash.
+    pub drop_slot: Color,
+    /// A drop's insertion line and the slot's own edge: the accent as ink, held to the
+    /// non-text floor on the ground it stands on.
+    pub drop_line: Color,
 }
 
 pub use tilo_presence::{PRESENCE_HUES, PRESENCE_LEN, PresenceHue};
@@ -664,6 +673,24 @@ fn on_state_tone(palette: &Palette) -> Tone {
 /// The OKLCH hue of the on state: green.
 pub const ON_STATE_HUE: f32 = 150.0;
 
+/// The accent ink washed over the content by as little as holds `extra` past the non-text floor
+/// on every one of `grounds`: a drop target's wash and slot read as a state on any surface they
+/// land on.
+fn drop_fill(accent: Color, grounds: &[Color], extra: f32) -> Color {
+    let floor = NON_TEXT_MIN_CONTRAST + f64::from(extra);
+    let mut alpha = 0.18_f32;
+    loop {
+        let wash = composite(accent.with_alpha(alpha), grounds[0]);
+        let holds = grounds
+            .iter()
+            .all(|ground| crate::color::contrast_ratio(wash, *ground) >= floor);
+        if holds || alpha >= 1.0 {
+            return wash;
+        }
+        alpha = (alpha + 0.04).min(1.0);
+    }
+}
+
 impl Colors {
     /// The whole colour token set for a palette, as authored: nothing is measured or
     /// repaired.
@@ -822,6 +849,9 @@ impl Colors {
                 selection_hover: lift(0.5, false),
                 you: you_colour,
                 selection_tint: Self::selection_tint_of(accent_ink),
+                drop_wash: drop_fill(accent_ink, &[content, n(ladder.raised), overlay], 0.0),
+                drop_slot: drop_fill(accent_ink, &[content, n(ladder.raised), overlay], 0.8),
+                drop_line: accent_ink,
             },
             presence,
             media: MediaColors::new(hue),
@@ -922,6 +952,7 @@ impl Colors {
             let ink = oklch(ink.l, self.presence.chroma, hue.degrees());
             self.intent.accent_ink = ink;
             self.intent.selection_tint = Self::selection_tint_of(ink);
+            self.intent.drop_line = ink;
             self.border_focus = ink;
         }
     }

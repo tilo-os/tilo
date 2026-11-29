@@ -671,6 +671,20 @@ pub trait Widget {
         None
     }
 
+    /// The places the items this view holds stand in, in the window's own pixels, in their order:
+    /// what a drop target above them reads to open its slot at the insertion index and stand its
+    /// line between neighbours. A view that holds items another way leaves it empty; a container
+    /// passes it through from the one that does.
+    fn drop_places(&self) -> Vec<vello::kurbo::Rect> {
+        let mut found = Vec::new();
+        self.for_each_child(&mut |child| {
+            if found.is_empty() {
+                found = child.drop_places();
+            }
+        });
+        found
+    }
+
     /// Downcast to the concrete widget, for hosts and tests that reach a known widget through `dyn
     /// Widget`.
     fn as_any(&self) -> Option<&dyn std::any::Any> {

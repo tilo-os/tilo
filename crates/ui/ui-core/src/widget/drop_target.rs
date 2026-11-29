@@ -118,6 +118,10 @@ pub struct DropTarget {
     /// in, at the target's trailing end.
     #[cfg(test)]
     slot_drawn: Option<Rect>,
+    /// The line the last draw painted at the insertion boundary, while one was: whether it
+    /// stands and where.
+    #[cfg(test)]
+    line_drawn: Option<(bool, f64)>,
     dirty: bool,
 }
 
@@ -159,6 +163,8 @@ impl DropTarget {
             over_now_drawn: false,
             #[cfg(test)]
             slot_drawn: None,
+            #[cfg(test)]
+            line_drawn: None,
             dirty: true,
         }
     }
@@ -211,6 +217,141 @@ impl DropTarget {
         self.slot_drawn
     }
 
+    /// The line the last draw painted at a drop's insertion boundary, while one was: whether it
+    /// stands and where (a vertical line's x, or a horizontal line's y).
+    #[cfg(test)]
+    pub(crate) fn drawn_line(&self) -> Option<(bool, f64)> {
+        self.line_drawn
+    }
+
+    /// The places the target's content holds, as its answer reads them.
+    #[cfg(test)]
+    pub(crate) fn drawn_places(&self) -> Vec<Rect> {
+        self.places()
+    }
+
+    /// The places the target's content holds, in window pixels: its row of cards or list of rows.
+    fn places(&self) -> Vec<Rect> {
+        let mut found = Vec::new();
+        self.column.for_each_child(&mut |child| {
+            if found.is_empty() {
+                found = child.drop_places();
+            }
+        });
+        found
+    }
+
+    /// The insertion a drop at `pointer` makes among the target's places, in the `room` it offers:
+    /// a slot the size of the place it would take, on those places' pitch, and the line that
+    /// stands where it would land. A target that holds no places offers its whole room, without a
+    /// line: the room is where the thing would come to rest.
+    fn insertion(&self, room: Rect, pointer: Point) -> Insertion {
+        let mut places = self.places();
+        if places.is_empty() {
+            return Insertion {
+                slot: room,
+                line: None,
+            };
+        }
+        let min_x = places
+            .iter()
+            .map(|place| place.x0)
+            .fold(f64::INFINITY, f64::min);
+        let max_x = places
+            .iter()
+            .map(|place| place.x1)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let min_y = places
+            .iter()
+            .map(|place| place.y0)
+            .fold(f64::INFINITY, f64::min);
+        let max_y = places
+            .iter()
+            .map(|place| place.y1)
+            .fold(f64::NEG_INFINITY, f64::max);
+        // The axis the target lays its places along: the one they reach further on.
+        let along_x = max_x - min_x >= max_y - min_y;
+        places.sort_by(|left, right| {
+            if along_x {
+                left.x0.total_cmp(&right.x0)
+            } else {
+                left.y0.total_cmp(&right.y0)
+            }
+        });
+        let (start, end): (fn(&Rect) -> f64, fn(&Rect) -> f64) = if along_x {
+            (|place: &Rect| place.x0, |place: &Rect| place.x1)
+        } else {
+            (|place: &Rect| place.y0, |place: &Rect| place.y1)
+        };
+        // The pitch between neighbours: the widest gap they keep, so a strip of uneven columns
+        // still lands at its own spacing.
+        let gap = places
+            .windows(2)
+            .map(|pair| start(&pair[1]) - end(&pair[0]))
+            .filter(|gap| *gap > 0.0)
+            .fold(0.0_f64, f64::max);
+        let at = if along_x { pointer.x } else { pointer.y };
+        let mut boundaries = Vec::with_capacity(places.len() + 1);
+        boundaries.push(start(&places[0]) - gap / 2.0);
+        for pair in places.windows(2) {
+            boundaries.push((end(&pair[0]) + start(&pair[1])) / 2.0);
+        }
+        boundaries.push(end(&places[places.len() - 1]) + gap / 2.0);
+        let mut index = 0;
+        let mut nearest = f64::INFINITY;
+        for (i, boundary) in boundaries.iter().enumerate() {
+            let away = (at - boundary).abs();
+            if away < nearest {
+                nearest = away;
+                index = i;
+            }
+        }
+        let last = &places[places.len() - 1];
+        let (from, width, height, y0, x0) = if index < places.len() {
+            let place = &places[index];
+            (
+                start(place),
+                place.width(),
+                place.height(),
+                place.y0,
+                place.x0,
+            )
+        } else {
+            (
+                end(last) + gap,
+                last.width(),
+                last.height(),
+                last.y0,
+                last.x0,
+            )
+        };
+        let slot = if along_x {
+            let width = width.min(room.width());
+            let from = from.min((room.x1 - width).max(room.x0)).max(room.x0);
+            let height = height.min(room.height());
+            Rect::new(from, y0, from + width, y0 + height)
+        } else {
+            let width = width.min(room.width());
+            let height = height.min(room.height());
+            let from = from.min((room.y1 - height).max(room.y0)).max(room.y0);
+            Rect::new(x0, from, x0 + width, from + height)
+        };
+        let boundary = if along_x {
+            boundaries[index].clamp(room.x0, room.x1)
+        } else {
+            boundaries[index].clamp(room.y0, room.y1)
+        };
+        let span = if along_x {
+            (room.y0, room.y1)
+        } else {
+            (room.x0, room.x1)
+        };
+        Insertion {
+            slot,
+            line: Some((along_x, boundary, span)),
+        }
+    }
+
     /// Take the drop the last drag left inside this target, if any: the resource it carried and
     /// where inside the target it was let go, in the target's own logical pixels. One target
     /// takes it; the rest see nothing.
@@ -234,6 +375,14 @@ impl DropTarget {
         }
         dropped_of(&in_flight.payload).map(|_| in_flight.label)
     }
+}
+
+/// What a drop at the pointer would do to one target: the box it would come to rest in, and the
+/// line that stands where it would land (a vertical line's x, or a horizontal line's y, and the
+/// span it crosses).
+struct Insertion {
+    slot: Rect,
+    line: Option<(bool, f64, (f64, f64))>,
 }
 
 impl Decorator for DropTarget {
@@ -311,6 +460,7 @@ impl Decorator for DropTarget {
         #[cfg(test)]
         {
             self.slot_drawn = None;
+            self.line_drawn = None;
         }
         self.column.draw_child(scene, transform, text, theme, &env);
         let now = tilo_ui_base::motion::frame_now();
@@ -351,29 +501,24 @@ impl Decorator for DropTarget {
         let line = f64::from(theme.tokens.metrics.drag_line_px).max(1.0);
         let radius = f64::from(theme.tokens.radii.control);
         let inset = f64::from(theme.tokens.spacing.rhythm.related);
-        // The line stands inside the target's edge, clear of what it holds: a well's own
+        // The answer stands inside the target's edge, clear of what it holds: a well's own
         // content never sits on the outline that took it.
         let target = self.rect.inflate(-inset, -inset);
         if target.width() <= 0.0 || target.height() <= 0.0 {
             return;
         }
-        let accent = theme.tokens.colors.intent.accent;
-        // The target is where the thing would land: a wash of the accent over its own ground.
+        let colors = theme.tokens.colors.intent;
+        // The target is where the thing would land: a wash over its own ground, strong enough to
+        // read as a state on the surfaces a target can hold.
         scene.fill(
             vello::peniko::Fill::NonZero,
             transform,
-            accent.with_alpha(0.07 * alpha),
+            colors.drop_wash.with_alpha(alpha),
             None,
             &RoundedRect::from_rect(target, radius),
         );
-        scene.stroke(
-            &Stroke::new(line),
-            transform,
-            accent,
-            None,
-            &RoundedRect::from_rect(target.inflate(-line / 2.0, -line / 2.0), radius),
-        );
-        // Where it would come to rest: a slot of its size that opens at the target's trailing end.
+        // Where it would come to rest: the slot is the target's own place, at the insertion index
+        // among its places and on their pitch; a target that holds none offers the whole room.
         let in_flight = crate::widget::drag_bus::current();
         let carried = in_flight
             .as_ref()
@@ -382,38 +527,50 @@ impl Decorator for DropTarget {
         let pointer = in_flight
             .as_ref()
             .map_or(self.cursor, |flight| flight.pointer);
-        if let Some(size) = carried
-            && self.slot.get(now) > 0.0
-            && target.width() >= 48.0
-            && target.height() >= 72.0
-        {
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "the slot's share is clamped to 0..=1 before it narrows"
-            )]
-            let open = self.slot.get(now).clamp(0.0, 1.0) as f64;
-            let width = (size.width.min(target.width() * 0.7)).max(24.0) * open;
-            let height = size.height.min(target.height() - 2.0 * inset).max(24.0);
-            let slot = Rect::new(
-                target.x1 - inset - width,
-                target.center().y - height / 2.0,
-                target.x1 - inset,
-                target.center().y + height / 2.0,
+        let insertion = self.insertion(target, pointer);
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "the slot's share is clamped to 0..=1 before it narrows"
+        )]
+        let open = self.slot.get(now).clamp(0.0, 1.0) as f32;
+        let shown = alpha * open;
+        if insertion.slot.width() > 0.5 && insertion.slot.height() > 0.5 && shown > 0.0 {
+            #[cfg(test)]
+            {
+                self.slot_drawn = Some(insertion.slot);
+            }
+            let shape = RoundedRect::from_rect(insertion.slot, radius);
+            scene.fill(
+                vello::peniko::Fill::NonZero,
+                transform,
+                colors.drop_slot.with_alpha(shown),
+                None,
+                &shape,
             );
-            if width > 0.5 {
+            scene.stroke(
+                &Stroke::new(line),
+                transform,
+                colors.drop_line.with_alpha(shown),
+                None,
+                &shape,
+            );
+            if let Some((vertical, at, span)) = insertion.line {
                 #[cfg(test)]
                 {
-                    self.slot_drawn = Some(slot);
+                    self.line_drawn = Some((vertical, at));
                 }
-                let shape = RoundedRect::from_rect(slot, radius);
+                let across = if vertical {
+                    Rect::new(at - line / 2.0, span.0, at + line / 2.0, span.1)
+                } else {
+                    Rect::new(span.0, at - line / 2.0, span.1, at + line / 2.0)
+                };
                 scene.fill(
                     vello::peniko::Fill::NonZero,
                     transform,
-                    accent.with_alpha(0.14 * alpha),
+                    colors.drop_line.with_alpha(shown),
                     None,
-                    &shape,
+                    &across,
                 );
-                scene.stroke(&Stroke::new(line), transform, accent, None, &shape);
             }
         }
         // What the person holds, lifted under the pointer: a real card of the thing's size, its
@@ -451,7 +608,13 @@ impl Decorator for DropTarget {
             None,
             &ground,
         );
-        scene.stroke(&Stroke::new(line), transform, accent, None, &ground);
+        scene.stroke(
+            &Stroke::new(line),
+            transform,
+            colors.drop_line,
+            None,
+            &ground,
+        );
         let size_text = theme.text(tilo_ui_base::tokens::TextRole::Label).size;
         let pad = inset;
         let budget = tilo_ui_base::num::f32_of_f64((ghost.width() - 2.0 * pad).max(0.0));

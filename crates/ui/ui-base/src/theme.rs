@@ -1460,6 +1460,41 @@ mod tests {
             );
         }
 
+        phase a_drops_wash_slot_and_line_read_as_a_state;
+        // A drop target's answer is a state indicator: its wash, its slot and its line reach the
+        // non-text floor on every ground a target can hold.
+        {
+            use crate::a11y::contrast_ratio;
+            use crate::tokens::NON_TEXT_MIN_CONTRAST;
+            use crate::tokens::colors::composite;
+            for preset in Preset::ALL {
+                let theme = Theme::preset(preset);
+                let c = &theme.tokens.colors;
+                let grounds = [
+                    ("content", c.surfaces.content),
+                    ("raised", c.surfaces.raised),
+                    (
+                        "overlay",
+                        composite(c.surfaces.overlay, c.surfaces.content),
+                    ),
+                ];
+                for (ground_name, ground) in grounds {
+                    for (token, fill) in [
+                        ("drop_wash", c.intent.drop_wash),
+                        ("drop_slot", c.intent.drop_slot),
+                        ("drop_line", c.intent.drop_line),
+                    ] {
+                        let ratio = contrast_ratio(fill, ground);
+                        assert!(
+                            ratio >= NON_TEXT_MIN_CONTRAST - 0.01,
+                            "{}: {token} reaches only {ratio:.2}:1 on the {ground_name} ground",
+                            theme.name
+                        );
+                    }
+                }
+            }
+        }
+
         phase chrome_material_resolves_to_the_themes_own_finishes;
         // The person's choice of chrome material is resolved by the theme alone: glass is
         // the theme's own bar (else floating) material, calm is that same material with
