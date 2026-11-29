@@ -231,10 +231,11 @@ pub(in crate::workspaces) mod copy {
             Self::of(format!("the record {record} of {app}"))
         }
 
-        /// The refusal the host answers with; `why` stays with the host's log.
+        /// The refusal the host answers with, naming what did not come and why: a person reads
+        /// the reason, not only the part. The host's log keeps it too.
         pub fn refusal(&self) -> String {
             tilo_server_protocol::workspaces::AdminRefusal::BranchNotMade {
-                part: self.part.clone(),
+                part: format!("{} ({})", self.part, self.why),
             }
             .to_reason()
         }
