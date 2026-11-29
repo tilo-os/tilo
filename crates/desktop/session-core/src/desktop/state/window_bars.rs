@@ -394,14 +394,16 @@ impl DesktopHandle {
     /// The controls the windows the shell shows offer by name and by what they do now, each with
     /// where it stands on the shell: where a test, a tool or an agent finds them. A window's
     /// controls are offered only while it is drawn, and its app's coordinates are offset by the
-    /// tab's content, so where a control is and where the person sees it agree.
+    /// surface its client has drawn, so where a control is and where the person sees it agree.
     ///
     /// A control stands where the client has drawn its surface and nowhere past it: an app laid
     /// out for more room than it has committed (its window grew, its frame has not come yet)
     /// describes controls past the pixels it shows, and a press aimed at one would land on what
     /// lies beneath the window. Such a control is kept by its name, standing nowhere, until the
     /// client draws over its place — the frame the person can point at it — as a menu's items
-    /// stand nowhere while the menu is closed.
+    /// stand nowhere while the menu is closed. A window the shell has placed somewhere its
+    /// client has not drawn yet is the same rule the other way: its controls stand on the pixels
+    /// it last drew, where a press aimed at them lands, not at the room the shell has given it.
     #[must_use]
     pub fn window_controls(&self) -> Vec<ui::window_targets::WindowControl> {
         let shared = self.shared.borrow();
@@ -414,10 +416,14 @@ impl DesktopHandle {
                 .drawn_contents
                 .as_ref()
                 .and_then(|drawn| drawn.get(&tab).copied());
+            // The app's controls are in its own surface's coordinates: offset them by the place
+            // that surface is drawn at, which is the well's once the client has committed the
+            // room the shell gave it.
+            let (x0, y0) = drawn.map_or((content.x0, content.y0), |drawn| (drawn.x0, drawn.y0));
             for target in targets {
                 let rect = (
-                    content.x0 + target.rect[0],
-                    content.y0 + target.rect[1],
+                    x0 + target.rect[0],
+                    y0 + target.rect[1],
                     target.rect[2] - target.rect[0],
                     target.rect[3] - target.rect[1],
                 );
@@ -1159,6 +1165,58 @@ mod tests {
             offered[1].1,
             (10.0, 600.0, 100.0, 40.0),
             "the control stands where it is drawn once the client draws the whole room"
+        );
+    }
+
+    /// A window the shell has given a new place offers its controls where its client last drew
+    /// its surface, not at the room whose frame has not come yet: a press aimed at the listed
+    /// place must reach the control the person sees.
+    #[test]
+    fn a_window_offers_its_controls_where_its_client_last_drew_them() {
+        let handle = shell();
+        let target = |name: &str, rect: [f64; 4]| ui::window_targets::WindowTarget {
+            role: "Button".to_owned(),
+            name: name.to_owned(),
+            identity: None,
+            rect,
+            actions: vec![ui::window_targets::TargetAction::Activate],
+            level: None,
+            selected: false,
+        };
+        handle.declare_targets(7, 41, vec![target("Drawn", [10.0, 20.0, 110.0, 60.0])]);
+        handle.follow_bars();
+        crate::desktop::state::shown::lay_out(&mut handle.shared.borrow_mut());
+        // The shell has placed the window at (300, 100); its client has not drawn that room yet
+        // and still shows the surface it last committed, at (0, 96).
+        handle.place_contents(std::collections::HashMap::from([(
+            7,
+            ui::kurbo::Rect::new(300.0, 100.0, 1100.0, 800.0),
+        )]));
+        handle.place_drawn_contents(std::collections::HashMap::from([(
+            7,
+            ui::kurbo::Rect::new(0.0, 96.0, 800.0, 652.0),
+        )]));
+        let at = |handle: &DesktopHandle| {
+            handle
+                .window_controls()
+                .into_iter()
+                .next()
+                .map(|control| control.rect)
+        };
+        assert_eq!(
+            at(&handle),
+            Some((10.0, 116.0, 100.0, 40.0)),
+            "the control stands where the client has drawn it, not where the shell placed the window"
+        );
+        // The client draws the room the shell gave it: the control moves with its surface.
+        handle.place_drawn_contents(std::collections::HashMap::from([(
+            7,
+            ui::kurbo::Rect::new(300.0, 100.0, 1100.0, 800.0),
+        )]));
+        assert_eq!(
+            at(&handle),
+            Some((310.0, 120.0, 100.0, 40.0)),
+            "the control moves with the surface the client drew"
         );
     }
 }
