@@ -955,6 +955,39 @@ impl ResourceStore {
             .map(|ty| (crate::meta::MetaExt::kind_of(meta, &ty.name), mine()))
             .chain(std::iter::once((crate::personal::KIND.to_owned(), mine())))
             .collect();
+        // What each type nests in itself, by the field holding it: the items of its collections
+        // and the records its fields hold. A store that drops the items a retired field held tells
+        // a live collection from a retired one by this; a type it declares knows what nests in it
+        // already, and a type it does not is one whose collections it cannot judge.
+        let types: Vec<tilo_resource_store::Type> = {
+            let kinds = self.inner.kinds.borrow();
+            meta.types
+                .iter()
+                .filter_map(|declared| {
+                    let entry = kinds.get(&declared.id)?;
+                    let nested: Vec<(String, String)> = entry
+                        .fields
+                        .values()
+                        .flat_map(|field| {
+                            field
+                                .items
+                                .iter()
+                                .chain(field.held.iter())
+                                .map(|item| (field.name.clone(), kinds::kind_of_type(item)))
+                        })
+                        .collect();
+                    Some(tilo_resource_store::Type {
+                        name: entry.name.clone(),
+                        fields: Vec::new(),
+                        nested,
+                        live: None,
+                        founding: Vec::new(),
+                        origin: None,
+                        version: 0,
+                    })
+                })
+                .collect()
+        };
         self.inner.port.declare(tilo_resource_store::Schema {
             readers: meta
                 .types
@@ -967,6 +1000,7 @@ impl ResourceStore {
                 })
                 .collect(),
             owners,
+            types,
             ..tilo_resource_store::Schema::default()
         });
     }

@@ -1459,14 +1459,19 @@ impl Store {
                 invocation: format!("{app}:{kind}:{mark}"),
                 ..Stamp::default()
             };
-            let live: BTreeSet<String> = self
+            let declared = self
                 .schema
-                .get(kind.rsplit('.').next().unwrap_or(kind.as_str()))
+                .get(kind.rsplit('.').next().unwrap_or(kind.as_str()));
+            let live: BTreeSet<String> = declared
                 .map(|ty| ty.nested.iter().map(|(_, nested)| nested.clone()).collect())
                 .unwrap_or_default();
+            // Whether this store knows what nests in the kind: a store that declares no type of
+            // it cannot tell a live collection's items from a retired one's.
+            let known = declared.is_some();
             let records: Vec<String> = self.index.ids(&kind);
             for id in records {
-                let (record, hit) = self.retire_record(&kind, &id, &names, &mark, &live, &stamp)?;
+                let (record, hit) =
+                    self.retire_record(&kind, &id, &names, &mark, &live, known, &stamp)?;
                 if hit {
                     dropped = dropped.saturating_add(1);
                 }
@@ -1483,12 +1488,13 @@ impl Store {
         names: &[String],
         mark: &str,
         live: &BTreeSet<String>,
+        known: bool,
         stamp: &Stamp,
     ) -> Result<(Vec<Written>, bool), String> {
         let Some(indexed) = self.index.get(kind, id).cloned() else {
             return Ok((Vec::new(), false));
         };
-        let (items, present) = self.retired_values(kind, &indexed, id, names, live, mark);
+        let (items, present) = self.retired_values(kind, &indexed, id, names, live, known, mark);
         if !present {
             return Ok((Vec::new(), false));
         }
@@ -1550,6 +1556,7 @@ impl Store {
         id: &str,
         names: &[String],
         live: &BTreeSet<String>,
+        known: bool,
         mark: &str,
     ) -> (Vec<(String, String)>, bool) {
         let done = self
@@ -1580,7 +1587,11 @@ impl Store {
             };
             let retired = match stands {
                 Some(stands) => names.iter().any(|name| name == stands),
-                None => !live.contains(&child_kind),
+                // A child nothing says the field of is the item of a collection: the parent's
+                // declared nesting is the only thing that tells a live collection from a retired
+                // one, and a store that declares no type of the parent must not read its own
+                // silence as the app having retired every collection the record holds.
+                None => known && !live.contains(&child_kind),
             };
             if retired {
                 stack.push((child_kind, child_id));
