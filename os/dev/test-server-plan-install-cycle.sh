@@ -686,14 +686,22 @@ answer_owner() {
   owner_control click "$press" > "$out/owner-answer-$invocation.txt" 2>&1 \
     || { cat "$out/owner-answer-$invocation.txt" >&2
          die "the owner's screen did not take \"$press\" for $invocation"; }
+  # Answered, the question leaves the screen, and its record waits no more or leaves the
+  # workspace's listing with the call it asked about.
   for i in $(seq 1 60); do
-    status="$(owner_cmd tilo invocations -w "$workspace" --limit 200 --json 2>/dev/null \
-      | jq -r --arg id "$invocation" '.items // [] | .[] | select(.id == $id) | .status' \
-        2>/dev/null || true)"
-    [ -n "$status" ] && [ "$status" != waiting ] && return 0
+    owner_control raw '{"op":"list_targets","doing":"resolve"}' \
+      > "$out/owner-asked-after-$invocation.json" 2>/dev/null || true
+    if jq -e --arg id "$invocation" \
+        '(.targets | type) == "array" and (any(.targets[]; .identity | startswith($id)) | not)' \
+        "$out/owner-asked-after-$invocation.json" >/dev/null 2>&1; then
+      status="$(owner_cmd tilo invocations -w "$workspace" --limit 200 --json 2>/dev/null \
+        | jq -r --arg id "$invocation" '.items // [] | .[] | select(.id == $id) | .status' \
+          2>/dev/null || true)"
+      [ "$status" != waiting ] && return 0
+    fi
     sleep 1
   done
-  die "the owner pressed \"$press\" for $invocation, and it is ${status:-not listed}"
+  die "the owner pressed \"$press\" for $invocation, and it still waits on their screen"
 }
 # The machine joins the owner's devices with the ticket the plan staged, which
 # the owner's daemon serves: the person approved it when they planned the
