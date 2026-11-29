@@ -109,6 +109,14 @@ fn resident_kib(pid: u32) -> Option<u64> {
 static LAST_HANDOVER: std::sync::Mutex<Option<(String, usize, usize)>> =
     std::sync::Mutex::new(None);
 
+/// Keep what a hand-over of `app` found as [`LAST_HANDOVER`].
+#[cfg(feature = "test-support")]
+fn remember_handover(app: &str, parts: usize, cached: usize) {
+    *LAST_HANDOVER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((app.to_owned(), parts, cached));
+}
+
 /// [`LAST_HANDOVER`], for a test.
 #[cfg(feature = "test-support")]
 pub fn last_handover() -> Option<(String, usize, usize)> {
@@ -1033,7 +1041,7 @@ impl Processes {
         let verified =
             (self.verifies)(&instance.workspace, &instance.app, &revoked).map_err(refused)?;
         let verified_us = began.elapsed().as_micros();
-        (self.opened)(&instance.app);
+        self.record_opened(&instance.app);
         let key = HostKey {
             workspace: instance.workspace.clone(),
             app: instance.app.clone(),
@@ -1047,12 +1055,7 @@ impl Processes {
         let (parts, cached) = self.compile(&mut module);
         let compiled_us = began.elapsed().as_micros();
         #[cfg(feature = "test-support")]
-        {
-            let mut last = LAST_HANDOVER
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *last = Some((instance.app.clone(), parts, cached));
-        }
+        remember_handover(&instance.app, parts, cached);
         // A package the app uses that is installed as an app is another app: its instance reads
         // that app's records from where it keeps them.
         let uses_packages = !module.imports.is_empty();
@@ -1141,6 +1144,19 @@ impl Processes {
             "tilolang instance handed over"
         );
         Ok(started)
+    }
+
+    /// Record that `app` was opened, off the caller's thread: it is the store's bookkeeping, and
+    /// writing it takes the store's lock and rewrites its registry, which waits on whatever else
+    /// holds the store (most of a second, measured). The window waits on none of it.
+    fn record_opened(self: &Arc<Self>, app: &str) {
+        let (processes, opened) = (Arc::clone(self), app.to_owned());
+        let recording = std::thread::Builder::new()
+            .name("tilolang-opened".into())
+            .spawn(move || (processes.opened)(&opened));
+        if recording.is_err() {
+            (self.opened)(app);
+        }
     }
 
     /// What this device says of the actions `instance`'s app and the `installed` packages it uses
