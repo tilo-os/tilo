@@ -2695,6 +2695,44 @@ impl Device {
         );
     }
 
+    /// [`Self::open`] asked on a thread of its own, whose answer comes when the session gives it:
+    /// an open the shell holds while it waits for the person's workspace runs once that stands,
+    /// and the caller does what brings it meanwhile. The thread answers why it was refused, if it
+    /// was; one held past the caller's wait is not refused, and its window is what shows it ran.
+    pub fn open_meanwhile(&self, app: &str) -> std::thread::JoinHandle<Result<(), String>> {
+        let request = super::invocation(&self.open_target(app), &json!({}), None, None);
+        let asked =
+            serde_json::to_value(RemoteActionFrame::new(RemoteActionMessage::Invoke(request)))
+                .expect("a frame");
+        let control = self.control.clone();
+        std::thread::spawn(move || {
+            let stream = UnixStream::connect(&control).expect("the control socket");
+            stream
+                .set_read_timeout(Some(tilo_test_env::hang_bound()))
+                .expect("a read timeout");
+            writeln!(&stream, "{asked}").expect("the socket reads");
+            let mut line = String::new();
+            BufReader::new(stream)
+                .read_line(&mut line)
+                .map_err(|error| format!("the open was not answered: {error}"))?;
+            let answer: RemoteActionFrame = serde_json::from_str(&line)
+                .map_err(|error| format!("the open was answered with {line}: {error}"))?;
+            match answer.message {
+                RemoteActionMessage::Receipt(receipt) => match receipt.status {
+                    // Held past the caller's wait, it is not refused: it runs once it can, and
+                    // what it did is what shows.
+                    ReceiptStatus::Rejected {
+                        error: tilo_actions::remote::ActionCallError::Unanswered,
+                    } => Ok(()),
+                    ReceiptStatus::Rejected { error } => Err(error.to_string()),
+                    ReceiptStatus::Failed { error } => Err(error.message),
+                    _ => Ok(()),
+                },
+                other => Err(format!("the open was answered with {other:?}")),
+            }
+        })
+    }
+
     /// The workspace's open of the installed app `app`, in the workspace in front: what the
     /// launcher invokes. The catalogue lists it only while the app is closed, and the open of an
     /// app already running brings its window up the same way, so it is never looked up there.
