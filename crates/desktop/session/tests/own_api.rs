@@ -892,6 +892,104 @@ fn a_launchers_run_of_a_program_gets_nothing_from_another_runs_yes() {
     );
 }
 
+/// Where [`repl_program`] runs its program, when a copy of this test's program is started as it:
+/// the API socket, the workspace, and the program session it names, if it names one.
+const REPL_AT: &str = "TILO_TEST_OWN_API_REPL_AT";
+const REPL_IN: &str = "TILO_TEST_OWN_API_REPL_IN";
+const REPL_SESSION: &str = "TILO_TEST_OWN_API_REPL_SESSION";
+
+/// A program of this login that runs one program at the API, in the program session it was told
+/// to name, and says which program session answered (`answered <session>`) or why it was refused.
+/// Started from a copy of this test's program by
+/// [`a_later_run_of_a_program_never_continues_an_earlier_runs_program_session`]; run on its own it
+/// asks nothing.
+#[test]
+fn repl_program() {
+    let (Some(socket), Some(workspace)) = (std::env::var_os(REPL_AT), std::env::var(REPL_IN).ok())
+    else {
+        return;
+    };
+    let mut body = json!({"program": "catalogue"});
+    if let Ok(session) = std::env::var(REPL_SESSION) {
+        body["session"] = session.into();
+    }
+    match crate::common::api_request(
+        std::path::Path::new(&socket),
+        "POST",
+        &format!("/v1/workspaces/{workspace}/programs"),
+        Some(&body),
+    ) {
+        Ok(answer) => println!(
+            "answered {}",
+            answer["session"].as_str().unwrap_or_default()
+        ),
+        Err(why) => println!("refused {why}"),
+    }
+}
+
+/// `program`, a copy of this test's program, run as [`repl_program`] at the API socket `api` in
+/// `workspace`, naming the program session `session` when there is one, and said yes to: what it
+/// was answered once it ended.
+fn repl_run(
+    session: &mut tilo_session::Session,
+    program: &std::path::Path,
+    api: &std::path::Path,
+    workspace: &str,
+    program_session: Option<&str>,
+) -> String {
+    let mut command = std::process::Command::new(program);
+    command
+        .args([
+            "--exact",
+            "own_api::repl_program",
+            "--nocapture",
+            "--test-threads",
+            "1",
+            "-q",
+        ])
+        .env(REPL_AT, api)
+        .env(REPL_IN, workspace);
+    if let Some(program_session) = program_session {
+        command.env(REPL_SESSION, program_session);
+    }
+    let mut run = Running::start(command);
+    let asked = asked_about(session, program);
+    assert!(crate::common::person_answers_to(
+        &asked.handle,
+        crate::common::allowed_for(1)
+    ));
+    let said = run.answered(session);
+    crate::common::wait_for(session, "the run to end", |_| run.ended().then_some(()));
+    said
+}
+
+/// A yes covers one run of a program, and so does what that run kept at the API: a later run of
+/// the same program, said yes to in its turn, that names the program session the earlier run left
+/// (its `let`s, the references its answers showed) is refused it, and continues nothing of it.
+#[test]
+fn a_later_run_of_a_program_never_continues_an_earlier_runs_program_session() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = crate::common::private_home();
+    let api = root.path().join("api.sock");
+    let repl = program_at(root.path(), "repl");
+    let mut session = session_with_api(root.path(), &api);
+    served(&mut session, &api);
+    let workspace = held_workspace(&mut session, &api);
+
+    let said = repl_run(&mut session, &repl, &api, &workspace, None);
+    let first = said
+        .strip_prefix("answered ")
+        .filter(|first| !first.is_empty())
+        .unwrap_or_else(|| panic!("the first run is answered in a program session: {said}"))
+        .to_owned();
+
+    let said = repl_run(&mut session, &repl, &api, &workspace, Some(&first));
+    assert!(
+        said.contains("that program session ended"),
+        "a later run naming the first run's program session {first} is refused it: {said}"
+    );
+}
+
 /// A program the person said yes to acts as them but is never their own act: it sets their
 /// settings, and what only they may do (their model keys) refuses it. One that dialled the daemon
 /// is refused those before any provider is asked (`shell_link`).

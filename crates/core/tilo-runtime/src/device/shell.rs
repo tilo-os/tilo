@@ -206,11 +206,17 @@ pub(crate) struct Dispatching {
     api: OnceLock<([u8; 32], std::sync::Weak<super::services::Daemon>)>,
     /// What serves an agent program's MCP connection as the person's agent for that program.
     agents: OnceLock<AgentPrograms>,
-    /// The API each program a seat handed over is served, by the seat and what the program runs:
-    /// one for all its connections, so what a program session keeps (a REPL's `let`s) lasts
-    /// from one call to the next.
-    programs: Mutex<HashMap<(u64, String), Arc<tilo_api::direct::Direct>>>,
+    /// The API each run of a program a seat handed over is served: one for all the connections
+    /// of that run, so what a program session keeps (a REPL's `let`s) lasts from one call to the
+    /// next, and never for another run, which the person's yes did not cover. Gone once the run
+    /// ends.
+    programs: Arc<Mutex<HashMap<ProgramRun, Arc<tilo_api::direct::Direct>>>>,
 }
+
+/// One run of a program a seat handed over: the seat, the process as the kernel names the peer of
+/// its connection (its pid and when it started, since a pid is reused), and what it runs, since a
+/// process that runs another executable in its place is another program.
+type ProgramRun = (u64, u32, u64, String);
 
 /// What serves `stream`, an MCP connection of the agent program `program` names that the shell
 /// of a seat handed over, as the person's agent for it.
@@ -290,17 +296,26 @@ impl Dispatching {
         let daemon = daemon
             .upgrade()
             .ok_or("this computer's daemon is stopping")?;
-        let exe = program.exe.display().to_string();
+        // The run is the process at the other end of the connection itself, which the session
+        // handed over as it took it: the kernel pins it, and names it by its pid and start.
+        let run = tilo_socket::peer::Pinned::of(&stream)
+            .map_err(|error| format!("the program behind an API connection is unknown: {error}"))?;
+        let pid = run.pid();
+        let started = crate::apps::process_start_time(pid)
+            .filter(|&started| run.is(pid, started))
+            .ok_or("the program behind an API connection has ended")?;
+        let key = (seat, pid, started, program.exe.display().to_string());
+        let runtime = tilo_rt::part().handle();
         let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
-        let api = if let Some(api) = programs.get(&(seat, exe.clone())) {
+        let api = if let Some(api) = programs.get(&key) {
             Arc::clone(api)
         } else {
-            let api = super::api_lane::handed_program(&daemon, seat, &exe)?;
-            programs.insert((seat, exe), Arc::clone(&api));
+            let api = super::api_lane::handed_program(&daemon, seat, &key.3)?;
+            programs.insert(key.clone(), Arc::clone(&api));
+            forget_when_ended(Arc::downgrade(&self.programs), key, run);
             api
         };
         drop(programs);
-        let runtime = tilo_rt::part().handle();
         let stream = {
             let _inside = runtime.enter();
             tilo_socket::tokio::from_std(stream)
@@ -310,6 +325,46 @@ impl Dispatching {
         runtime.spawn(async move { api.serve_admitted(stream).await });
         Ok(())
     }
+}
+
+/// Forget the API served to the run `key` names once `run`, the process it is, ends: on a thread
+/// of its own, blocked on the process's pidfd, so the daemon stops whether or not it has ended.
+#[cfg(target_os = "linux")]
+fn forget_when_ended(
+    programs: std::sync::Weak<Mutex<HashMap<ProgramRun, Arc<tilo_api::direct::Direct>>>>,
+    key: ProgramRun,
+    run: tilo_socket::peer::Pinned,
+) {
+    let watched = std::thread::Builder::new()
+        .name("tilo-api-program".into())
+        .spawn(move || {
+            let pidfd = run.pidfd();
+            let mut ended = [rustix::event::PollFd::new(
+                &pidfd,
+                rustix::event::PollFlags::IN,
+            )];
+            // A pidfd reads once its process ended; an interrupted wait looks again.
+            while !matches!(rustix::event::poll(&mut ended, None), Ok(1..)) {}
+            if let Some(programs) = programs.upgrade() {
+                programs
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&key);
+            }
+        });
+    if let Err(error) = watched {
+        tracing::error!(%error, "the end of a program served the API cannot be watched");
+    }
+}
+
+/// Elsewhere a run's API is kept while the daemon runs: a later process is another key, by its
+/// start, so it never reaches it.
+#[cfg(not(target_os = "linux"))]
+fn forget_when_ended(
+    _: std::sync::Weak<Mutex<HashMap<ProgramRun, Arc<tilo_api::direct::Direct>>>>,
+    _: ProgramRun,
+    _: tilo_socket::peer::Pinned,
+) {
 }
 
 /// What a shell's calls reach.
