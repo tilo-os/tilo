@@ -36,17 +36,15 @@ const fn checkbox(name: &'static str) -> Press {
 }
 
 /// Onboarding's controls in the order a person goes through them: begin,
-/// accept that the identity is theirs to protect, create it, skip the
-/// backup (acknowledged), skip the optional codecs (or skip past their failure) and the tour,
-/// enter. Whichever of them a page shows, the earliest is the one to press.
-pub const PRESSES: [Press; 10] = [
+/// accept that the identity is theirs to protect, create it, leave the
+/// backup for later, skip the optional codecs (or skip past their failure)
+/// and the tour, enter. Whichever of them a page shows, the earliest is the
+/// one to press.
+pub const PRESSES: [Press; 9] = [
     press("Create a new identity"),
     checkbox("I understand that losing this device without a backup means losing this identity."),
     press("Create local identity"),
-    checkbox(
-        "I understand that without a recovery key or backup, losing this device means losing this identity.",
-    ),
-    press("Continue without backup"),
+    press("Later"),
     press("Not now"),
     press("Skip"),
     press("Skip tour"),
@@ -216,11 +214,10 @@ mod tests {
     const UNDERSTOOD: &str = PRESSES[1].name;
     const CREATE: &str = PRESSES[2].name;
     const SKIP_BACKUP: &str = PRESSES[3].name;
-    const CONTINUE: &str = PRESSES[4].name;
-    const NOT_NOW: &str = PRESSES[5].name;
-    const SKIP_TOUR: &str = PRESSES[7].name;
-    const ENTER: &str = PRESSES[8].name;
-    const FINISH: &str = PRESSES[9].name;
+    const NOT_NOW: &str = PRESSES[4].name;
+    const SKIP_TOUR: &str = PRESSES[6].name;
+    const ENTER: &str = PRESSES[7].name;
+    const FINISH: &str = PRESSES[8].name;
 
     /// Onboarding's pages, each shown until one of its controls is pressed.
     struct Onboarding {
@@ -289,7 +286,7 @@ mod tests {
         let mut screen = Onboarding::new(&[
             &[BEGIN, "Restore from a backup"],
             &[UNDERSTOOD, CREATE],
-            &[SKIP_BACKUP, CONTINUE],
+            &[SKIP_BACKUP],
             &["Install", NOT_NOW],
             &[SKIP_TOUR, ENTER],
             &[FINISH],
@@ -302,7 +299,6 @@ mod tests {
                 UNDERSTOOD,
                 CREATE,
                 SKIP_BACKUP,
-                CONTINUE,
                 NOT_NOW,
                 SKIP_TOUR,
                 FINISH,
