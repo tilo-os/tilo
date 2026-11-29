@@ -1182,12 +1182,17 @@ impl Banner {
                 // both edges are snapped, so the box stands on the grid whole.
                 let at = at + origin;
                 let snap = |edge: f64| (edge * scale).round() / scale;
-                button.apply_layout_external(Rect::new(
-                    snap(at.x0),
-                    snap(at.y0),
-                    snap(at.x1),
-                    snap(at.y1),
-                ));
+                let mut box_ = Rect::new(snap(at.x0), snap(at.y0), snap(at.x1), snap(at.y1));
+                // An answer stays on the banner it answers: where the body was laid out a
+                // fraction shorter than the line its geometry measured, the control moves in
+                // rather than hanging over the banner's edge.
+                let shift = |low: f64, high: f64, (from, to): (f64, f64)| -> f64 {
+                    (low - from).max(0.0) - (to - high).max(0.0)
+                };
+                let dx = shift(rect.x0, rect.x1, (box_.x0, box_.x1));
+                let dy = shift(rect.y0, rect.y1, (box_.y0, box_.y1));
+                box_ = box_ + vello::kurbo::Vec2::new(dx, dy);
+                button.apply_layout_external(box_);
             }
         };
         place(&mut self.secondary, g.secondary_action);
