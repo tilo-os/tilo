@@ -23,8 +23,9 @@ tokio = { workspace = true, features = ["rt-multi-thread", "io-util", "net", "sy
 # A maintained, pure-Rust SSH client and its SFTP subsystem. No C library, no
 # key-file path: a password or a private key the person pasted. Its default
 # features would add aws-lc-rs beside the tree's ring, so they are off and the
-# crypto backend is named here.
-russh = { version = "0.65.1", default-features = false, features = ["ring", "flate2"] }
+# crypto backend is named here. `rsa` stays: NAS boxes and older servers offer
+# only an RSA host key, or only take RSA user keys.
+russh = { version = "0.65.1", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "=2.1.1"
 # Pinned: 2.2 and later ask for a newer wasm-bindgen-futures than the browser
 # runtime pins. This crate is native-only and takes the subsystem over a
@@ -46,7 +47,7 @@ tilo-cloud-source-sftp = { path = ".", features = ["fake-server"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rand.workspace = true
-russh = { version = "0.65.1", default-features = false, features = ["ring", "flate2"] }
+russh = { version = "0.65.1", default-features = false, features = ["ring", "flate2", "rsa"] }
 zeroize.workspace = true
 
 [lints]

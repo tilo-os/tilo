@@ -853,7 +853,7 @@ doc = false
 "rten-vecmath-0_27_0" = { package = "rten-vecmath", version = "^0.27.0", default-features = false, features = [] }
 "runtime-update" = { path = "../../crates/os/runtime-update", default-features = false, features = [] }
 "rusqlite-0_41_1" = { package = "rusqlite", version = "^0.41.1", default-features = false, features = ["bundled", "hooks", "modern_sqlite", "wal"] }
-"russh-0_65_1" = { package = "russh", version = "^0.65.1", default-features = false, features = ["flate2", "ring"] }
+"russh-0_65_1" = { package = "russh", version = "^0.65.1", default-features = false, features = ["flate2", "ring", "rsa"] }
 "russh-cryptovec-0_62_0" = { package = "russh-cryptovec", version = "^0.62.0", default-features = false, features = ["ssh-encoding"] }
 "russh-sftp-2_1_1" = { package = "russh-sftp", version = "^2.1.1", default-features = false, features = [] }
 "russh-util-0_52_0" = { package = "russh-util", version = "^0.52.0", default-features = false, features = [] }
@@ -970,8 +970,8 @@ doc = false
 "sponge-cursor-0_1_0" = { package = "sponge-cursor", version = "^0.1.0", default-features = false, features = [] }
 "ssh-agent-client" = { path = "../../crates/integrations/ssh-agent-client", default-features = false, features = [] }
 "ssh-cipher-0_3_0" = { package = "ssh-cipher", version = "^0.3.0", default-features = false, features = ["aes", "chacha20poly1305", "encoding", "rand_core", "zeroize"] }
-"ssh-encoding-0_3_0" = { package = "ssh-encoding", version = "^0.3.0", default-features = false, features = ["alloc", "base64", "bytes", "ctutils", "digest", "pem", "zeroize"] }
-"ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "sha1", "std"] }
+"ssh-encoding-0_3_0" = { package = "ssh-encoding", version = "^0.3.0", default-features = false, features = ["alloc", "base64", "bigint", "bytes", "ctutils", "digest", "pem", "zeroize"] }
+"ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "rsa", "sha1", "std"] }
 "ssip-client-0_10_2" = { package = "ssip-client", version = "^0.10.2", default-features = false, features = [] }
 "stable_deref_trait-1_2_1" = { package = "stable_deref_trait", version = "^1.2.1", default-features = false, features = ["alloc", "default", "std"] }
 "stacker-0_1_24" = { package = "stacker", version = "^0.1.24", default-features = false, features = [] }
@@ -1762,6 +1762,7 @@ doc = false
 "crypto-bigint-0_7_11" = { package = "crypto-bigint", version = "^0.7.11", default-features = false, features = ["alloc", "default", "getrandom", "hybrid-array", "rand_core", "subtle", "zeroize"] }
 "crypto-common-0_1_7" = { package = "crypto-common", version = "^0.1.7", default-features = false, features = ["getrandom", "rand_core", "std"] }
 "crypto-common-0_2_2" = { package = "crypto-common", version = "^0.2.2", default-features = false, features = ["getrandom", "rand_core", "zeroize"] }
+"crypto-primes-0_7_2" = { package = "crypto-primes", version = "^0.7.2", default-features = false, features = [] }
 "csv-1_4_0" = { package = "csv", version = "^1.4.0", default-features = false, features = [] }
 "csv-core-0_1_13" = { package = "csv-core", version = "^0.1.13", default-features = false, features = ["default"] }
 "ctor-1_0_13" = { package = "ctor", version = "^1.0.13", default-features = false, features = [] }
@@ -2105,6 +2106,7 @@ doc = false
 "pin-project-internal-1_1_10" = { package = "pin-project-internal", version = "^1.1.10", default-features = false, features = [] }
 "pin-project-lite-0_2_16" = { package = "pin-project-lite", version = "^0.2.16", default-features = false, features = [] }
 "pin-utils-0_1_0" = { package = "pin-utils", version = "^0.1.0", default-features = false, features = [] }
+"pkcs1-0_8_0-rc_4" = { package = "pkcs1", version = "^0.8.0-rc.4", default-features = false, features = ["alloc", "pem", "std", "zeroize"] }
 "pkcs5-0_8_1" = { package = "pkcs5", version = "^0.8.1", default-features = false, features = ["alloc", "pbes2", "rand_core"] }
 "pkcs8-0_10_2" = { package = "pkcs8", version = "^0.10.2", default-features = false, features = ["alloc", "pem", "std"] }
 "pkcs8-0_11_0" = { package = "pkcs8", version = "^0.11.0", default-features = false, features = ["alloc", "encryption", "pem", "pkcs5", "std"] }
@@ -2186,8 +2188,9 @@ doc = false
 "roxmltree-0_20_0" = { package = "roxmltree", version = "^0.20.0", default-features = false, features = ["default", "positions", "std"] }
 "roxmltree-0_21_1" = { package = "roxmltree", version = "^0.21.1", default-features = false, features = ["default", "positions", "std"] }
 "rqrr-0_10_1" = { package = "rqrr", version = "^0.10.1", default-features = false, features = ["default", "image", "img"] }
+"rsa-0_10_0-rc_18" = { package = "rsa", version = "^0.10.0-rc.18", default-features = false, features = ["default", "encoding", "sha2", "std"] }
 "rusqlite-0_41_1" = { package = "rusqlite", version = "^0.41.1", default-features = false, features = ["bundled", "hooks", "modern_sqlite", "wal"] }
-"russh-0_65_1" = { package = "russh", version = "^0.65.1", default-features = false, features = ["flate2", "ring"] }
+"russh-0_65_1" = { package = "russh", version = "^0.65.1", default-features = false, features = ["flate2", "ring", "rsa"] }
 "russh-cryptovec-0_62_0" = { package = "russh-cryptovec", version = "^0.62.0", default-features = false, features = ["ssh-encoding"] }
 "russh-util-0_52_0" = { package = "russh-util", version = "^0.52.0", default-features = false, features = [] }
 "rustc-hash-1_1_0" = { package = "rustc-hash", version = "^1.1.0", default-features = false, features = [] }
@@ -2265,8 +2268,8 @@ doc = false
 "spki-0_8_0" = { package = "spki", version = "^0.8.0", default-features = false, features = ["alloc", "pem", "std"] }
 "sponge-cursor-0_1_0" = { package = "sponge-cursor", version = "^0.1.0", default-features = false, features = [] }
 "ssh-cipher-0_3_0" = { package = "ssh-cipher", version = "^0.3.0", default-features = false, features = ["aes", "chacha20poly1305", "encoding", "rand_core", "zeroize"] }
-"ssh-encoding-0_3_0" = { package = "ssh-encoding", version = "^0.3.0", default-features = false, features = ["alloc", "base64", "bytes", "ctutils", "digest", "pem", "zeroize"] }
-"ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "sha1", "std"] }
+"ssh-encoding-0_3_0" = { package = "ssh-encoding", version = "^0.3.0", default-features = false, features = ["alloc", "base64", "bigint", "bytes", "ctutils", "digest", "pem", "zeroize"] }
+"ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "rsa", "sha1", "std"] }
 "stable_deref_trait-1_2_1" = { package = "stable_deref_trait", version = "^1.2.1", default-features = false, features = ["alloc", "default", "std"] }
 "static_assertions-1_1_0" = { package = "static_assertions", version = "^1.1.0", default-features = false, features = [] }
 "statrs-0_19_1" = { package = "statrs", version = "^0.19.1", default-features = false, features = [] }
@@ -3387,7 +3390,7 @@ doc = false
 "rten-vecmath-0_27_0" = { package = "rten-vecmath", version = "^0.27.0", default-features = false, features = [] }
 "runtime-update" = { path = "../../crates/os/runtime-update", default-features = false, features = [] }
 "rusqlite-0_41_1" = { package = "rusqlite", version = "^0.41.1", default-features = false, features = ["bundled", "hooks", "modern_sqlite", "wal"] }
-"russh-0_65_1" = { package = "russh", version = "^0.65.1", default-features = false, features = ["flate2", "ring"] }
+"russh-0_65_1" = { package = "russh", version = "^0.65.1", default-features = false, features = ["flate2", "ring", "rsa"] }
 "russh-cryptovec-0_62_0" = { package = "russh-cryptovec", version = "^0.62.0", default-features = false, features = ["ssh-encoding"] }
 "russh-sftp-2_1_1" = { package = "russh-sftp", version = "^2.1.1", default-features = false, features = [] }
 "russh-util-0_52_0" = { package = "russh-util", version = "^0.52.0", default-features = false, features = [] }
@@ -3504,8 +3507,8 @@ doc = false
 "sponge-cursor-0_1_0" = { package = "sponge-cursor", version = "^0.1.0", default-features = false, features = [] }
 "ssh-agent-client" = { path = "../../crates/integrations/ssh-agent-client", default-features = false, features = [] }
 "ssh-cipher-0_3_0" = { package = "ssh-cipher", version = "^0.3.0", default-features = false, features = ["aes", "chacha20poly1305", "encoding", "rand_core", "zeroize"] }
-"ssh-encoding-0_3_0" = { package = "ssh-encoding", version = "^0.3.0", default-features = false, features = ["alloc", "base64", "bytes", "ctutils", "digest", "pem", "zeroize"] }
-"ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "sha1", "std"] }
+"ssh-encoding-0_3_0" = { package = "ssh-encoding", version = "^0.3.0", default-features = false, features = ["alloc", "base64", "bigint", "bytes", "ctutils", "digest", "pem", "zeroize"] }
+"ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "rsa", "sha1", "std"] }
 "ssip-client-0_10_2" = { package = "ssip-client", version = "^0.10.2", default-features = false, features = [] }
 "stable_deref_trait-1_2_1" = { package = "stable_deref_trait", version = "^1.2.1", default-features = false, features = ["alloc", "default", "std"] }
 "stacker-0_1_24" = { package = "stacker", version = "^0.1.24", default-features = false, features = [] }
@@ -4296,6 +4299,7 @@ doc = false
 "crypto-bigint-0_7_11" = { package = "crypto-bigint", version = "^0.7.11", default-features = false, features = ["alloc", "default", "getrandom", "hybrid-array", "rand_core", "subtle", "zeroize"] }
 "crypto-common-0_1_7" = { package = "crypto-common", version = "^0.1.7", default-features = false, features = ["getrandom", "rand_core", "std"] }
 "crypto-common-0_2_2" = { package = "crypto-common", version = "^0.2.2", default-features = false, features = ["getrandom", "rand_core", "zeroize"] }
+"crypto-primes-0_7_2" = { package = "crypto-primes", version = "^0.7.2", default-features = false, features = [] }
 "csv-1_4_0" = { package = "csv", version = "^1.4.0", default-features = false, features = [] }
 "csv-core-0_1_13" = { package = "csv-core", version = "^0.1.13", default-features = false, features = ["default"] }
 "ctor-1_0_13" = { package = "ctor", version = "^1.0.13", default-features = false, features = [] }
@@ -4638,6 +4642,7 @@ doc = false
 "pin-project-internal-1_1_10" = { package = "pin-project-internal", version = "^1.1.10", default-features = false, features = [] }
 "pin-project-lite-0_2_16" = { package = "pin-project-lite", version = "^0.2.16", default-features = false, features = [] }
 "pin-utils-0_1_0" = { package = "pin-utils", version = "^0.1.0", default-features = false, features = [] }
+"pkcs1-0_8_0-rc_4" = { package = "pkcs1", version = "^0.8.0-rc.4", default-features = false, features = ["alloc", "pem", "std", "zeroize"] }
 "pkcs5-0_8_1" = { package = "pkcs5", version = "^0.8.1", default-features = false, features = ["alloc", "pbes2", "rand_core"] }
 "pkcs8-0_10_2" = { package = "pkcs8", version = "^0.10.2", default-features = false, features = ["alloc", "pem", "std"] }
 "pkcs8-0_11_0" = { package = "pkcs8", version = "^0.11.0", default-features = false, features = ["alloc", "encryption", "pem", "pkcs5", "std"] }
@@ -4719,8 +4724,9 @@ doc = false
 "roxmltree-0_20_0" = { package = "roxmltree", version = "^0.20.0", default-features = false, features = ["default", "positions", "std"] }
 "roxmltree-0_21_1" = { package = "roxmltree", version = "^0.21.1", default-features = false, features = ["default", "positions", "std"] }
 "rqrr-0_10_1" = { package = "rqrr", version = "^0.10.1", default-features = false, features = ["default", "image", "img"] }
+"rsa-0_10_0-rc_18" = { package = "rsa", version = "^0.10.0-rc.18", default-features = false, features = ["default", "encoding", "sha2", "std"] }
 "rusqlite-0_41_1" = { package = "rusqlite", version = "^0.41.1", default-features = false, features = ["bundled", "hooks", "modern_sqlite", "wal"] }
-"russh-0_65_1" = { package = "russh", version = "^0.65.1", default-features = false, features = ["flate2", "ring"] }
+"russh-0_65_1" = { package = "russh", version = "^0.65.1", default-features = false, features = ["flate2", "ring", "rsa"] }
 "russh-cryptovec-0_62_0" = { package = "russh-cryptovec", version = "^0.62.0", default-features = false, features = ["ssh-encoding"] }
 "russh-util-0_52_0" = { package = "russh-util", version = "^0.52.0", default-features = false, features = [] }
 "rustc-hash-1_1_0" = { package = "rustc-hash", version = "^1.1.0", default-features = false, features = [] }
@@ -4798,8 +4804,8 @@ doc = false
 "spki-0_8_0" = { package = "spki", version = "^0.8.0", default-features = false, features = ["alloc", "pem", "std"] }
 "sponge-cursor-0_1_0" = { package = "sponge-cursor", version = "^0.1.0", default-features = false, features = [] }
 "ssh-cipher-0_3_0" = { package = "ssh-cipher", version = "^0.3.0", default-features = false, features = ["aes", "chacha20poly1305", "encoding", "rand_core", "zeroize"] }
-"ssh-encoding-0_3_0" = { package = "ssh-encoding", version = "^0.3.0", default-features = false, features = ["alloc", "base64", "bytes", "ctutils", "digest", "pem", "zeroize"] }
-"ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "sha1", "std"] }
+"ssh-encoding-0_3_0" = { package = "ssh-encoding", version = "^0.3.0", default-features = false, features = ["alloc", "base64", "bigint", "bytes", "ctutils", "digest", "pem", "zeroize"] }
+"ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "rsa", "sha1", "std"] }
 "stable_deref_trait-1_2_1" = { package = "stable_deref_trait", version = "^1.2.1", default-features = false, features = ["alloc", "default", "std"] }
 "static_assertions-1_1_0" = { package = "static_assertions", version = "^1.1.0", default-features = false, features = [] }
 "statrs-0_19_1" = { package = "statrs", version = "^0.19.1", default-features = false, features = [] }

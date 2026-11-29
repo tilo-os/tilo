@@ -46,11 +46,14 @@ ignore = [
     "RUSTSEC-2026-0194",
     "RUSTSEC-2026-0195",
     # UEFI requires RSA Authenticode. No patched Rust RSA release exists as of
-    # 2026-09-17. The retained crates only generate/parse keys and verify public
-    # signatures; every Tilo private-key operation, including Authenticode, uses
-    # ring's blinded signer. cargo-deny reports at package granularity, so keep
-    # this exact advisory acknowledged while tests reject RSA decryption and
-    # regressions to RustCrypto private signing in tilo-crypto.
+    # 2026-09-17. The retained crates generate/parse keys, verify public
+    # signatures and, for an SSH user key, sign the server's challenge; every
+    # other Tilo private-key operation, including Authenticode, uses ring's
+    # blinded signer. Nothing decrypts with RSA, the operation RUSTSEC-2023-0071
+    # describes (cargo-deny reports at package granularity), and the SSH
+    # client's `rsa` feature is what lets SFTP reach a server or a person whose
+    # key is RSA. Keep this exact advisory acknowledged while tests reject RSA
+    # decryption and regressions to RustCrypto private signing in tilo-crypto.
     "RUSTSEC-2023-0071",
     # crypto-bigint timing variability: 0.7.6 fixes it and the 0.7 line
     # carries a non-yanked release, but no patched 0.5 release exists as of
