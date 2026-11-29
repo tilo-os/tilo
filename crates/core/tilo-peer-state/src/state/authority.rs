@@ -349,27 +349,32 @@ impl StatePeer {
 
     /// The person `device` is a device of, as this copy has met it: the
     /// certificate a link's hello brought, the workspace's own roster row for
-    /// it, or the signed address naming it among those keeping the workspace.
-    /// `None` for a device this copy has met nowhere.
+    /// it whose certificate verifies, or the signed address naming it among
+    /// those keeping the workspace. `None` for a device this copy has met
+    /// nowhere, or whose certificate a revocation here refuses.
     #[must_use]
     pub fn person_of_device(&self, device: &[u8; 32]) -> Option<[u8; 32]> {
-        if let Some(certificate) = self.core.certificates.get(device) {
-            return Some(certificate.user_public_key);
+        let unrevoked = |cert: &DeviceCert| {
+            (!self.core.revocations.refuses(cert)).then_some(cert.user_public_key)
+        };
+        if self.core.certificates.contains_key(device) {
+            return self
+                .verified_device(device)
+                .map(|cert| cert.user_public_key);
         }
-        if let Some(identity) = self
+        if let Some(verified) = self
             .core
             .workspace_doc
             .as_ref()
-            .and_then(|doc| doc.identities().get(&hex::encode(device)))
-            .and_then(|identity| identity.as_ref().ok())
+            .and_then(|doc| doc.identity_certificates().get(&hex::encode(device)))
         {
-            return Some(identity.device_cert.user_public_key);
+            return unrevoked(verified.as_ref());
         }
         self.governance()
             .keeping_devices()
             .into_iter()
             .find(|hint| hint.host.device_public_key == *device)
-            .map(|hint| hint.host.user_public_key)
+            .and_then(|hint| unrevoked(&hint.host))
     }
 
     /// Whether `person` is a member of this workspace, at any role: the owner,
