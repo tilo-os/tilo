@@ -6,6 +6,8 @@
 //! - `tell` has the person told a question with an Approve button, about `tell-in`'s workspace
 //!   (else the one the phone joins);
 //! - `toldlog` prints what the person was told;
+//! - `workspaces` founds the number of further workspaces it says, so a list has more than a
+//!   screen to scroll;
 //! - `ticket`, `workspace` and `host-files.txt` are written for the walk's driver to read.
 //!
 //! It runs by hand through `crates/desktop/phone/tests/walk_host.rs`, with `WALK_DIR` naming its
@@ -191,6 +193,14 @@ fn walk_host() {
                 },
             );
             eprintln!("TOLD {told:?}");
+        }
+        if let Ok(count) = std::fs::read_to_string(dir.join("workspaces")) {
+            let _ = std::fs::remove_file(dir.join("workspaces"));
+            let count: usize = count.trim().parse().unwrap_or(0);
+            for index in 0..count {
+                let id = server.host.create(&format!("Walk {index:02}"));
+                eprintln!("WORKSPACE {index} {id}");
+            }
         }
         if dir.join("toldlog").exists() {
             let _ = std::fs::remove_file(dir.join("toldlog"));

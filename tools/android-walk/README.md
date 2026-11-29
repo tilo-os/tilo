@@ -41,6 +41,11 @@ tools/android-walk/emulator.sh adb exec-out screencap -p > shot.png
 tools/android-walk/emulator.sh log            # the app's own log lines
 ```
 
+A push to the app while it is closed needs a UnifiedPush distributor on the emulator: install
+one (ntfy from F-Droid) and keep it out of battery optimization
+(`adb shell dumpsys deviceidle whitelist +io.heckel.ntfy`). With none, the app hears of nothing
+once it is closed, and the notifications it shows while it runs still arrive.
+
 The ticket goes into the app's field with `adb shell input text "$(cat $WALK_DIR/ticket)"`, a
 press on Sign in follows, and the workspace's apps show. `emulator.sh adb` is plain `adb`
 against the emulator for everything else: `input swipe`, `exec-out screencap`,
