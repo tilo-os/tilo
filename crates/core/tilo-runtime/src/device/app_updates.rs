@@ -33,12 +33,18 @@ use super::workspaces::ServiceWorkspaces;
 /// How often the store is asked for newer releases.
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 
+/// How soon the store is asked again while an app stays on a release that does not run here: a
+/// device that came up on a newer Tilo before the store lists the release built for it gets its
+/// apps back minutes after the store does, not an hour after.
+const STUCK_EVERY: Duration = Duration::from_secs(5 * 60);
+
 /// Whether the release a workspace runs of an app does not run on this device.
 pub(crate) type Stuck = dyn Fn(&str, &AppRelease) -> bool + Send + Sync;
 
 /// Move the apps of every workspace this device keeps to the store's newest releases: once this
 /// part answers its person after the device starts, every [`CHECK_EVERY`] after, and whenever
-/// `failures` stops an app here or `cache` finds a release it cannot run.
+/// `failures` stops an app here or `cache` finds a release it cannot run; every [`STUCK_EVERY`]
+/// while a check leaves an app on a release that does not run here.
 ///
 /// The first check waits for `serves`, as the installs of what the workspaces run do: a start
 /// founds the person's workspace and answers their sign-in first. A registry this device cannot
@@ -65,13 +71,15 @@ pub(crate) fn follow_store(
         // the next one.
         let mut holds = workspaces.copies().holds_changed();
         loop {
+            let mut left_stuck = false;
             for summary in workspaces.copies().list().await {
-                follow_store_in(&workspaces, &summary.workspace, &stuck)
+                left_stuck |= follow_store_in(&workspaces, &summary.workspace, &stuck)
                     .instrument(tracing::info_span!("store check", workspace = %summary.workspace))
                     .await;
             }
+            let next = if left_stuck { STUCK_EVERY } else { CHECK_EVERY };
             tokio::select! {
-                () = tilo_rt::sleep(CHECK_EVERY) => {}
+                () = tilo_rt::sleep(next) => {}
                 moved = stopped.changed() => if moved.is_err() { return; },
                 moved = cannot_run.changed() => if moved.is_err() { return; },
                 held = holds.changed() => if held.is_err() { return; },
@@ -111,12 +119,13 @@ async fn bounded<T>(
 
 /// Move each app `workspace` runs to the newest release its repositories offer this device, as
 /// its person, where [`next_release`] says it moves. Every step is [`bounded`], and an app whose
-/// step does not end is passed over until the next check, so it holds up no other app.
+/// step does not end is passed over until the next check, so it holds up no other app. True when
+/// an app stays on a release that does not run here.
 pub(crate) async fn follow_store_in(
     workspaces: &Arc<ServiceWorkspaces>,
     workspace: &str,
     stuck: &Arc<Stuck>,
-) {
+) -> bool {
     let Some(Ok(installed)) = bounded(
         "read the apps",
         READ,
@@ -124,7 +133,7 @@ pub(crate) async fn follow_store_in(
     )
     .await
     else {
-        return;
+        return false;
     };
     let running: Vec<AppRelease> = installed
         .into_iter()
@@ -133,8 +142,9 @@ pub(crate) async fn follow_store_in(
             !release.pinned && !release.dev && matches!(release.payload, AppPayload::Tapp)
         })
         .collect();
+    let any_stuck = running.iter().any(|release| stuck(workspace, release));
     if running.is_empty() {
-        return;
+        return false;
     }
     let Some(registries) = bounded(
         "read the repositories",
@@ -143,7 +153,7 @@ pub(crate) async fn follow_store_in(
     )
     .await
     else {
-        return;
+        return any_stuck;
     };
     let registries = app_cli::config::registries_from_rows(&serde_json::json!({
         "registries": registries.unwrap_or_default(),
@@ -153,24 +163,29 @@ pub(crate) async fn follow_store_in(
         app_cli::config::with_registries(registries, app_cli::all_offers)
     });
     let Some(Ok(listing)) = bounded("list the repositories", LISTING, listed).await else {
-        return;
+        return any_stuck;
     };
+    let mut left_stuck = false;
     for release in running {
+        let was_stuck = stuck(workspace, &release);
         let span = tracing::info_span!("store check app", app = %release.app);
-        move_app(workspaces, workspace, stuck, &listing.apps, release)
+        let moved = move_app(workspaces, workspace, stuck, &listing.apps, release)
             .instrument(span)
             .await;
+        left_stuck |= was_stuck && !moved;
     }
+    left_stuck
 }
 
-/// Move `release`'s app in `workspace` to the newest of `offers`, where it moves.
+/// Move `release`'s app in `workspace` to the newest of `offers`, where it moves. True when it
+/// moved.
 async fn move_app(
     workspaces: &Arc<ServiceWorkspaces>,
     workspace: &str,
     stuck: &Arc<Stuck>,
     offers: &[app_cli::CatalogueApp],
     release: AppRelease,
-) {
+) -> bool {
     let Some(earlier) = bounded(
         "read the earlier releases",
         READ,
@@ -180,7 +195,7 @@ async fn move_app(
     )
     .await
     else {
-        return;
+        return false;
     };
     let Some(newest) = next_release(
         &release,
@@ -188,7 +203,7 @@ async fn move_app(
         &earlier.unwrap_or_default(),
         stuck(workspace, &release),
     ) else {
-        return;
+        return false;
     };
     let from = release.version.clone();
     let to = newest.version.clone();
@@ -205,12 +220,13 @@ async fn move_app(
         })
     };
     let Some(asked) = bounded("move the app", MOVE, asked).await else {
-        return;
+        return false;
     };
     let app = &release.app;
     match asked {
         Ok(Ok(ReceiptStatus::Completed { .. })) => {
             tracing::info!(%workspace, app, %from, %to, "a workspace's app moved to the store's newest release");
+            return true;
         }
         // A workspace that does not let this person change its apps is its owners' to update.
         Ok(Err(Unasked::Refused(
@@ -228,6 +244,7 @@ async fn move_app(
             tracing::warn!(%workspace, app, %to, "the workspace did not answer moving an app to the store's newest release");
         }
     }
+    false
 }
 
 /// The release `running` moves to from `offers`: the newest one of its app, when it is newer.

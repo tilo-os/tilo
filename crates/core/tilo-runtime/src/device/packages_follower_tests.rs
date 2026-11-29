@@ -1089,7 +1089,8 @@ fn ask_completes(
 // USER REQUIREMENT: a workspace's apps follow the store without anyone typing a command. The
 // release a workspace runs moves to the store's newest one on the regular check; one the
 // workspace went back to stays, until its runtime is gone and it no longer runs here, when the
-// workspace moves to the store's current release.
+// workspace moves to the store's current release. A check that leaves an app on a release that
+// does not run here says so, so the device asks the store again soon instead of an hour later.
 #[test]
 fn a_workspace_whose_app_release_runtime_is_gone_moves_to_the_stores_current_release() {
     use crate::device::app_updates::{Stuck, follow_store_in};
@@ -1131,8 +1132,13 @@ fn a_workspace_whose_app_release_runtime_is_gone_moves_to_the_stores_current_rel
         );
     };
     let runs = |stuck: bool| {
-        let stuck: Arc<Stuck> = Arc::new(move |_, _| stuck);
-        tilo_rt::app()
+        // Only this app's release does not run here: the workspace's other apps run.
+        let stuck: Arc<Stuck> = Arc::new(
+            move |_: &str, release: &tilo_peer_state::workspace_membership::AppRelease| {
+                stuck && release.app == APP
+            },
+        );
+        let left_stuck = tilo_rt::app()
             .block_on(follow_store_in(&workspaces, &workspace, &stuck))
             .unwrap();
         let release = tilo_rt::app()
@@ -1143,14 +1149,14 @@ fn a_workspace_whose_app_release_runtime_is_gone_moves_to_the_stores_current_rel
             .map(|installed| installed.release)
             .find(|release| release.app == APP)
             .expect("the workspace runs the app");
-        (release.version, release.package)
+        (release.version, release.package, left_stuck)
     };
     let current_package = release_of(APP, "0.2.0", &current).package;
 
     install(&old, "0.1.0");
     assert_eq!(
         runs(false),
-        ("0.2.0".to_owned(), current_package.clone()),
+        ("0.2.0".to_owned(), current_package.clone(), false),
         "the regular check moves the workspace to the store's newest release"
     );
 
@@ -1163,8 +1169,15 @@ fn a_workspace_whose_app_release_runtime_is_gone_moves_to_the_stores_current_rel
 
     assert_eq!(
         runs(true),
-        ("0.2.0".to_owned(), current_package),
+        ("0.2.0".to_owned(), current_package.clone(), false),
         "a release that no longer runs here moves to the store's current one"
+    );
+
+    assert_eq!(
+        runs(true),
+        ("0.2.0".to_owned(), current_package, true),
+        "a release that does not run here, with nothing newer in the store, stays and is asked \
+         about again soon"
     );
 }
 
