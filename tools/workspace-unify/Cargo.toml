@@ -495,7 +495,7 @@ doc = false
 "iroh-dns-1_0_3" = { package = "iroh-dns", version = "^1.0.3", default-features = false, features = ["default", "tls-ring"] }
 "iroh-io-0_6_2" = { package = "iroh-io", version = "^0.6.2", default-features = false, features = ["default", "smallvec", "tokio", "tokio-io"] }
 "iroh-metrics-1_0_1" = { package = "iroh-metrics", version = "^1.0.1", default-features = false, features = ["default", "metrics", "service"] }
-"iroh-relay-1_0_3" = { package = "iroh-relay", path = "../../vendor/iroh-relay", default-features = false, features = ["default", "metrics", "server", "test-utils", "tls-ring"] }
+"iroh-relay-1_0_3" = { package = "iroh-relay", path = "../../vendor/iroh-relay", default-features = false, features = ["default", "metrics", "server", "tls-ring"] }
 "iroh-tickets-1_0_0" = { package = "iroh-tickets", version = "^1.0.0", default-features = false, features = [] }
 "iroh-util-0_6_0" = { package = "iroh-util", version = "^0.6.0", default-features = false, features = [] }
 "ironcalc_base-0_9_1" = { package = "ironcalc_base", version = "^0.9.1", default-features = false, features = [] }
@@ -2557,6 +2557,7 @@ doc = false
 "arbitrary-1_5_0" = { package = "arbitrary", version = "^1.5.0", default-features = false, features = [] }
 "arboard-3_7_0" = { package = "arboard", version = "^3.7.0", default-features = false, features = ["core-graphics", "image", "image-data", "wayland-data-control", "windows-sys", "wl-clipboard-rs"] }
 "arc-swap-1_9_2" = { package = "arc-swap", version = "^1.9.2", default-features = false, features = [] }
+"archery-1_2_3" = { package = "archery", version = "^1.2.3", default-features = false, features = [] }
 "argon2-0_6_0" = { package = "argon2", version = "^0.6.0", default-features = false, features = ["alloc"] }
 "arrayref-0_3_9" = { package = "arrayref", version = "^0.3.9", default-features = false, features = [] }
 "arrayvec-0_7_6" = { package = "arrayvec", version = "^0.7.6", default-features = false, features = ["default", "std"] }
@@ -2961,6 +2962,8 @@ doc = false
 "imager" = { path = "../../apps/imager", default-features = false, features = ["destination", "installation"] }
 "imagesize-0_14_0" = { package = "imagesize", version = "^0.14.0", default-features = false, features = ["aesprite", "bmp", "dds", "default", "exr", "farbfeld", "gif", "hdr", "heif", "ico", "ilbm", "jpeg", "jxl", "ktx2", "mod", "png", "pnm", "psd", "qoi", "tga", "tiff", "vtf", "webp"] }
 "imap-proto-0_16_7" = { package = "imap-proto", version = "^0.16.7", default-features = false, features = [] }
+"imbl-7_0_2" = { package = "imbl", version = "^7.0.2", default-features = false, features = [] }
+"imbl-sized-chunks-0_2_0" = { package = "imbl-sized-chunks", version = "^0.2.0", default-features = false, features = ["default", "std"] }
 "indenter-0_3_4" = { package = "indenter", version = "^0.3.4", default-features = false, features = ["default"] }
 "indexmap-2_14_0" = { package = "indexmap", version = "^2.14.0", default-features = false, features = ["default", "rayon", "serde", "std"] }
 "infer-0_19_0" = { package = "infer", version = "^0.19.0", default-features = false, features = [] }
@@ -2990,7 +2993,7 @@ doc = false
 "iroh-dns-1_0_3" = { package = "iroh-dns", version = "^1.0.3", default-features = false, features = ["default", "tls-ring"] }
 "iroh-io-0_6_2" = { package = "iroh-io", version = "^0.6.2", default-features = false, features = ["default", "smallvec", "tokio", "tokio-io"] }
 "iroh-metrics-1_0_1" = { package = "iroh-metrics", version = "^1.0.1", default-features = false, features = ["default", "metrics", "service"] }
-"iroh-relay-1_0_3" = { package = "iroh-relay", path = "../../vendor/iroh-relay", default-features = false, features = ["default", "metrics", "server", "test-utils", "tls-ring"] }
+"iroh-relay-1_0_3" = { package = "iroh-relay", path = "../../vendor/iroh-relay", default-features = false, features = ["default", "metrics", "server", "tls-ring"] }
 "iroh-tickets-1_0_0" = { package = "iroh-tickets", version = "^1.0.0", default-features = false, features = [] }
 "iroh-util-0_6_0" = { package = "iroh-util", version = "^0.6.0", default-features = false, features = [] }
 "ironcalc_base-0_9_1" = { package = "ironcalc_base", version = "^0.9.1", default-features = false, features = [] }
@@ -3293,6 +3296,7 @@ doc = false
 "rand_distr-0_5_1" = { package = "rand_distr", version = "^0.5.1", default-features = false, features = ["alloc", "default", "std"] }
 "rand_pcg-0_10_2" = { package = "rand_pcg", version = "^0.10.2", default-features = false, features = [] }
 "rand_xorshift-0_4_0" = { package = "rand_xorshift", version = "^0.4.0", default-features = false, features = [] }
+"rand_xoshiro-0_7_0" = { package = "rand_xoshiro", version = "^0.7.0", default-features = false, features = [] }
 "range-collections-0_4_6" = { package = "range-collections", version = "^0.4.6", default-features = false, features = ["default", "new_unchecked", "serde"] }
 "rangemap-1_7_1" = { package = "rangemap", version = "^1.7.1", default-features = false, features = [] }
 "raw-window-handle-0_6_2" = { package = "raw-window-handle", version = "^0.6.2", default-features = false, features = ["alloc", "std"] }
@@ -3368,6 +3372,7 @@ doc = false
 "rustypipe-0_11_4" = { package = "rustypipe", path = "../../vendor/rustypipe", default-features = false, features = ["rustls-no-provider"] }
 "ruzstd-0_9_1" = { package = "ruzstd", version = "^0.9.1", default-features = false, features = ["std"] }
 "ryu-1_0_23" = { package = "ryu", version = "^1.0.23", default-features = false, features = [] }
+"safe_arch-0_7_4" = { package = "safe_arch", version = "^0.7.4", default-features = false, features = ["bytemuck", "default"] }
 "salsa20-0_10_2" = { package = "salsa20", version = "^0.10.2", default-features = false, features = [] }
 "salsa20-0_11_0" = { package = "salsa20", version = "^0.11.0", default-features = false, features = [] }
 "same-file-1_0_6" = { package = "same-file", version = "^1.0.6", default-features = false, features = [] }
@@ -4054,6 +4059,7 @@ doc = false
 "whatsapp-rust-0_7_0" = { package = "whatsapp-rust", version = "^0.7.0", default-features = false, features = ["tokio-runtime"] }
 "whisper-rs-sys-0_15_0" = { package = "whisper-rs-sys", version = "^0.15.0", default-features = false, features = [] }
 "whoami-2_1_1" = { package = "whoami", version = "^2.1.1", default-features = false, features = ["default", "std", "wasi-wasite", "wasm-web"] }
+"wide-0_7_33" = { package = "wide", version = "^0.7.33", default-features = false, features = ["default", "std"] }
 "windows-vm" = { path = "../../crates/compat/windows-vm", default-features = false, features = [] }
 "winnow-0_7_14" = { package = "winnow", version = "^0.7.14", default-features = false, features = ["alloc", "default", "std"] }
 "winnow-1_0_3" = { package = "winnow", version = "^1.0.3", default-features = false, features = ["alloc", "ascii", "binary", "default", "parser", "std"] }
@@ -4127,6 +4133,7 @@ doc = false
 "ar_archive_writer-0_5_3" = { package = "ar_archive_writer", version = "^0.5.3", default-features = false, features = [] }
 "arbitrary-1_5_0" = { package = "arbitrary", version = "^1.5.0", default-features = false, features = [] }
 "arc-swap-1_9_2" = { package = "arc-swap", version = "^1.9.2", default-features = false, features = [] }
+"archery-1_2_3" = { package = "archery", version = "^1.2.3", default-features = false, features = [] }
 "argon2-0_6_0" = { package = "argon2", version = "^0.6.0", default-features = false, features = ["alloc"] }
 "arrayref-0_3_9" = { package = "arrayref", version = "^0.3.9", default-features = false, features = [] }
 "arrayvec-0_7_6" = { package = "arrayvec", version = "^0.7.6", default-features = false, features = ["default", "std"] }
@@ -4433,6 +4440,8 @@ doc = false
 "image-0_25_10" = { package = "image", version = "^0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 "image-webp-0_2_4" = { package = "image-webp", version = "^0.2.4", default-features = false, features = [] }
 "imagesize-0_14_0" = { package = "imagesize", version = "^0.14.0", default-features = false, features = ["aesprite", "bmp", "dds", "default", "exr", "farbfeld", "gif", "hdr", "heif", "ico", "ilbm", "jpeg", "jxl", "ktx2", "mod", "png", "pnm", "psd", "qoi", "tga", "tiff", "vtf", "webp"] }
+"imbl-7_0_2" = { package = "imbl", version = "^7.0.2", default-features = false, features = [] }
+"imbl-sized-chunks-0_2_0" = { package = "imbl-sized-chunks", version = "^0.2.0", default-features = false, features = ["default", "std"] }
 "indexmap-2_14_0" = { package = "indexmap", version = "^2.14.0", default-features = false, features = ["default", "rayon", "serde", "std"] }
 "inotify-0_11_2" = { package = "inotify", version = "^0.11.2", default-features = false, features = [] }
 "inotify-sys-0_1_7" = { package = "inotify-sys", version = "^0.1.7", default-features = false, features = [] }
@@ -4635,6 +4644,7 @@ doc = false
 "rand_core-0_6_4" = { package = "rand_core", version = "^0.6.4", default-features = false, features = ["alloc", "getrandom", "std"] }
 "rand_core-0_9_5" = { package = "rand_core", version = "^0.9.5", default-features = false, features = ["os_rng", "std"] }
 "rand_distr-0_5_1" = { package = "rand_distr", version = "^0.5.1", default-features = false, features = ["alloc", "default", "std"] }
+"rand_xoshiro-0_7_0" = { package = "rand_xoshiro", version = "^0.7.0", default-features = false, features = [] }
 "raw-window-handle-0_6_2" = { package = "raw-window-handle", version = "^0.6.2", default-features = false, features = ["alloc", "std"] }
 "rayon-1_12_0" = { package = "rayon", version = "^1.12.0", default-features = false, features = [] }
 "rayon-core-1_13_0" = { package = "rayon-core", version = "^1.13.0", default-features = false, features = [] }
@@ -4676,6 +4686,7 @@ doc = false
 "rustversion-1_0_22" = { package = "rustversion", version = "^1.0.22", default-features = false, features = [] }
 "rustybuzz-0_20_1" = { package = "rustybuzz", version = "^0.20.1", default-features = false, features = ["default", "std"] }
 "ryu-1_0_23" = { package = "ryu", version = "^1.0.23", default-features = false, features = [] }
+"safe_arch-0_7_4" = { package = "safe_arch", version = "^0.7.4", default-features = false, features = ["bytemuck", "default"] }
 "salsa20-0_11_0" = { package = "salsa20", version = "^0.11.0", default-features = false, features = [] }
 "same-file-1_0_6" = { package = "same-file", version = "^1.0.6", default-features = false, features = [] }
 "schemars_derive-1_2_3" = { package = "schemars_derive", version = "^1.2.3", default-features = false, features = [] }
@@ -4961,6 +4972,7 @@ doc = false
 "wgpu-naga-bridge-29_0_3" = { package = "wgpu-naga-bridge", version = "^29.0.3", default-features = false, features = [] }
 "wgpu-types-29_0_3" = { package = "wgpu-types", version = "^29.0.3", default-features = false, features = ["std", "web"] }
 "which-4_4_2" = { package = "which", version = "^4.4.2", default-features = false, features = [] }
+"wide-0_7_33" = { package = "wide", version = "^0.7.33", default-features = false, features = ["default", "std"] }
 "winnow-0_7_14" = { package = "winnow", version = "^0.7.14", default-features = false, features = ["alloc", "default", "std"] }
 "winnow-1_0_3" = { package = "winnow", version = "^1.0.3", default-features = false, features = ["alloc", "ascii", "binary", "default", "parser", "std"] }
 "wnaf-0_14_1" = { package = "wnaf", version = "^0.14.1", default-features = false, features = [] }
