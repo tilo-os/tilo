@@ -4,9 +4,9 @@ use super::{
     MAX_EXACT_ADMISSION_BYTES, MAX_EXACT_ADMISSIONS, Serialize, WriterKey,
 };
 
-/// Decodes one entry map of the wire index into `index`: its settled
-/// entries, or its recent ones. Every entry is checked against the whole
-/// index so far, so no key is in both maps and the bounds hold for both.
+/// Decodes one entry map of the wire index into `index`: one of its settled
+/// runs, or its recent entries. Every entry is checked against the whole
+/// index so far, so no key is in two maps and the bounds hold for all of them.
 struct EntriesInto<'a> {
     index: &'a mut ExactAdmissions,
     settled: bool,
@@ -30,6 +30,9 @@ impl<'de> serde::de::Visitor<'de> for EntriesInto<'_> {
         {
             return Err(A::Error::custom("exact admission count exceeds limit"));
         }
+        if self.settled {
+            self.index.start_run();
+        }
         while let Some((key, operation_id)) = map.next_entry::<AdmissionKey, [u8; 32]>()? {
             if self.index.get(&key).is_some() {
                 return Err(A::Error::custom("duplicate exact admission key"));
@@ -39,6 +42,41 @@ impl<'de> serde::de::Visitor<'de> for EntriesInto<'_> {
             self.index
                 .add_decoded(self.settled, admission.key, admission.operation_id, bytes);
         }
+        if self.settled && self.index.last_run_empty() {
+            return Err(A::Error::custom("empty settled exact admission run"));
+        }
+        Ok(())
+    }
+}
+
+/// Decodes the settled runs of the wire index into `index`, oldest first.
+struct RunsInto<'a> {
+    index: &'a mut ExactAdmissions,
+}
+impl<'de> serde::de::DeserializeSeed<'de> for RunsInto<'_> {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+impl<'de> serde::de::Visitor<'de> for RunsInto<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("settled exact admission runs")
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        use serde::de::Error;
+        // Each run holds an entry, so there are no more runs than entries may be.
+        if seq.size_hint().is_some_and(|n| n > MAX_EXACT_ADMISSIONS) {
+            return Err(A::Error::custom("exact admission count exceeds limit"));
+        }
+        while seq
+            .next_element_seed(EntriesInto {
+                index: &mut *self.index,
+                settled: true,
+            })?
+            .is_some()
+        {}
         Ok(())
     }
 }
@@ -64,13 +102,13 @@ impl<'de> Deserialize<'de> for WireIndex {
                 use serde::de::Error;
                 let missing = || A::Error::custom("exact admission index is incomplete");
                 let mut index = ExactAdmissions::default();
-                for settled in [true, false] {
-                    seq.next_element_seed(EntriesInto {
-                        index: &mut index,
-                        settled,
-                    })?
+                seq.next_element_seed(RunsInto { index: &mut index })?
                     .ok_or_else(missing)?;
-                }
+                seq.next_element_seed(EntriesInto {
+                    index: &mut index,
+                    settled: false,
+                })?
+                .ok_or_else(missing)?;
                 let marks: std::collections::BTreeMap<WriterKey, u64> =
                     seq.next_element()?.ok_or_else(missing)?;
                 index

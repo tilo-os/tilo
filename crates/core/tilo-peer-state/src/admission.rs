@@ -465,11 +465,14 @@ impl WriterKey {
 /// Every admission copies the peer it is decided in, and the index grows
 /// with every write a workspace keeps: its settled entries are shared between
 /// copies, so a copy costs the few entries since they last settled, not the
-/// whole index. The settled entries also keep their encoding: a durable
-/// copy of the index each governance change re-encodes only the entries
-/// since they last settled, and the index is stored as its settled and its
-/// recent entries apart, so whoever writes it to disk can tell the large
-/// part it already wrote by pointer.
+/// whole index. The settled entries are kept in runs, each shared, encoded and
+/// digested once: settling the recent entries adds them as a run and merges it
+/// with the runs no larger than it, so an entry is copied and encoded again a
+/// few times over its life, never with every settling. A durable copy of the
+/// index each governance change re-encodes only the entries since they last
+/// settled, and the index is stored as its runs and its recent entries apart,
+/// so whoever writes it to disk can tell the parts it already wrote by
+/// pointer.
 ///
 /// Once a compaction this peer admitted folds a record's writes into one
 /// snapshot, their exact entries give way to one mark per writer: every
@@ -480,32 +483,29 @@ impl WriterKey {
 /// write the workspace ever kept.
 #[derive(Clone, Default)]
 pub(crate) struct ExactAdmissions {
-    settled: std::sync::Arc<Settled>,
-    /// Entries since the last settling, none of them in `settled`.
+    /// The settled runs, oldest first: none empty, and no key in two of them.
+    settled: Vec<std::sync::Arc<Settled>>,
+    /// Entries since the last settling, none of them in a run.
     recent: BTreeMap<AdmissionKey, [u8; 32]>,
     entry_bytes: usize,
     /// The highest sequence of each writer a compaction folded away.
     marks: std::sync::Arc<BTreeMap<WriterKey, u64>>,
     mark_bytes: usize,
 }
-/// The settled entries of an [`ExactAdmissions`] and, once asked for, their
-/// encoding as the index's first wire map.
+/// One settled run of an [`ExactAdmissions`] and, once asked for, its
+/// encoding as one of the index's wire maps.
 #[derive(Default)]
 struct Settled {
     entries: BTreeMap<AdmissionKey, [u8; 32]>,
     encoded: std::sync::OnceLock<std::sync::Arc<[u8]>>,
     /// The length and digest of that encoding, once a durable hash asked: taken once per
-    /// settling, not on every commit.
+    /// run, not on every commit.
     digest: std::sync::OnceLock<crate::state::StretchDigest>,
 }
 impl Clone for Settled {
     /// A copy is only ever made to be changed: it starts unencoded.
     fn clone(&self) -> Self {
-        Self {
-            entries: self.entries.clone(),
-            encoded: std::sync::OnceLock::new(),
-            digest: std::sync::OnceLock::new(),
-        }
+        Self::of(self.entries.clone())
     }
 }
 impl std::ops::Deref for Settled {
@@ -514,6 +514,80 @@ impl std::ops::Deref for Settled {
         &self.entries
     }
 }
+impl Settled {
+    fn of(entries: BTreeMap<AdmissionKey, [u8; 32]>) -> Self {
+        Self {
+            entries,
+            encoded: std::sync::OnceLock::new(),
+            digest: std::sync::OnceLock::new(),
+        }
+    }
+    /// The run's wire map, encoded once.
+    fn encoded(&self) -> Result<std::sync::Arc<[u8]>, AdmissionError> {
+        if let Some(encoded) = self.encoded.get() {
+            return Ok(encoded.clone());
+        }
+        let encoded: std::sync::Arc<[u8]> = postcard::to_allocvec(&self.entries)
+            .map_err(AdmissionError::malformed)?
+            .into();
+        Ok(self.encoded.get_or_init(|| encoded).clone())
+    }
+    /// The length and digest of the run's wire map, taken once.
+    fn digest(&self) -> Result<crate::state::StretchDigest, AdmissionError> {
+        if let Some(digest) = self.digest.get() {
+            return Ok(*digest);
+        }
+        let digest = |bytes: &[u8]| {
+            (
+                u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                *blake3::hash(bytes).as_bytes(),
+            )
+        };
+        let taken = match self.encoded.get() {
+            Some(encoded) => digest(encoded),
+            None => {
+                digest(&postcard::to_allocvec(&self.entries).map_err(AdmissionError::malformed)?)
+            }
+        };
+        Ok(*self.digest.get_or_init(|| taken))
+    }
+}
+
+/// An index encoded in parts ([`ExactAdmissions::encode_parts`]): the count of its runs, each
+/// run's wire map, shared and encoded once, then its recent entries and marks.
+pub(crate) struct IndexParts<Run> {
+    pub(crate) runs_count: Vec<u8>,
+    pub(crate) runs: Vec<Run>,
+    pub(crate) rest: Vec<u8>,
+}
+impl<Run> IndexParts<Run> {
+    /// The encoded length of the whole index, `run_len` measuring a run.
+    pub(crate) fn len(&self, run_len: impl Fn(&Run) -> u64) -> u64 {
+        let small = u64::try_from(self.runs_count.len().saturating_add(self.rest.len()))
+            .unwrap_or(u64::MAX);
+        self.runs
+            .iter()
+            .map(run_len)
+            .fold(small, u64::saturating_add)
+    }
+}
+
+/// An index of the layout before runs (durable layouts before 25): its settled entries as one
+/// map, then its recent entries and marks, as this build's layout reads it. One run of the
+/// settled entries when there are any, none when there are none; the rest is the same bytes.
+pub(crate) fn index_of_one_settled_map(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    // A map's first byte is its entry count's: zero only for an empty one.
+    if bytes.first() == Some(&0) {
+        return bytes.into();
+    }
+    let mut runs = Vec::with_capacity(bytes.len().saturating_add(1));
+    runs.push(1);
+    runs.extend_from_slice(bytes);
+    runs.into()
+}
+
+/// One entry of an index: the write's key and the hash of its bytes.
+pub(crate) type Entry<'a> = (&'a AdmissionKey, &'a [u8; 32]);
 
 /// Entries an index keeps apart before it settles them.
 const RECENT_ADMISSIONS: usize = 256;
@@ -528,7 +602,9 @@ fn count_bytes(mut count: usize) -> usize {
 }
 impl ExactAdmissions {
     pub(crate) fn get(&self, key: &AdmissionKey) -> Option<&[u8; 32]> {
-        self.recent.get(key).or_else(|| self.settled.get(key))
+        self.recent
+            .get(key)
+            .or_else(|| self.settled.iter().rev().find_map(|run| run.get(key)))
     }
     /// Whether a compaction this index took in already folded the write
     /// `key` names: it is decided, and nothing about it is kept exactly.
@@ -542,16 +618,27 @@ impl ExactAdmissions {
         self.marks.get(&WriterKey::of(key)).copied()
     }
     pub(crate) fn len(&self) -> usize {
-        self.settled.len().saturating_add(self.recent.len())
+        self.settled
+            .iter()
+            .map(|run| run.len())
+            .fold(self.recent.len(), usize::saturating_add)
     }
     /// Every entry, in key order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&AdmissionKey, &[u8; 32])> {
-        let mut settled = self.settled.iter().peekable();
-        let mut recent = self.recent.iter().peekable();
-        std::iter::from_fn(move || match (settled.peek(), recent.peek()) {
-            (Some(old), Some(new)) if old.0 < new.0 => settled.next(),
-            (Some(_), None) => settled.next(),
-            _ => recent.next(),
+        let mut maps: Vec<_> = self
+            .settled
+            .iter()
+            .map(|run| run.entries.iter().peekable())
+            .chain(std::iter::once(self.recent.iter().peekable()))
+            .collect();
+        std::iter::from_fn(move || {
+            let next = maps
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(at, map)| map.peek().map(|&(key, _)| (at, key)))
+                .min_by(|a, b| a.1.cmp(b.1))?
+                .0;
+            maps.get_mut(next)?.next()
         })
     }
     /// Every writer's mark, in key order.
@@ -565,9 +652,55 @@ impl ExactAdmissions {
         // `check` bounded the new total by MAX_EXACT_ADMISSION_BYTES.
         self.entry_bytes = self.entry_bytes.saturating_add(bytes);
         if self.recent.len() >= RECENT_ADMISSIONS {
-            let recent = std::mem::take(&mut self.recent);
-            self.settled_mut().extend(recent);
+            self.settle();
         }
+    }
+    /// Settle the recent entries as a run, merged with each newest run no larger than it: the
+    /// runs halve in size from the oldest, so there are few of them, and an entry is merged
+    /// again only when the entries settled after it outgrow it.
+    fn settle(&mut self) {
+        let mut run = std::mem::take(&mut self.recent);
+        while self
+            .settled
+            .last()
+            .is_some_and(|last| last.len() <= run.len())
+        {
+            let Some(last) = self.settled.pop() else {
+                break;
+            };
+            let mut entries = std::sync::Arc::try_unwrap(last)
+                .map_or_else(|shared| shared.entries.clone(), |owned| owned.entries);
+            if entries.len() < run.len() {
+                std::mem::swap(&mut entries, &mut run);
+            }
+            entries.append(&mut run);
+            run = entries;
+        }
+        if !run.is_empty() {
+            self.settled.push(std::sync::Arc::new(Settled::of(run)));
+        }
+    }
+    /// The run that holds `key`, if one does.
+    fn run_of(&self, key: &AdmissionKey) -> Option<usize> {
+        self.settled.iter().rposition(|run| run.contains_key(key))
+    }
+    /// Take the entry of `key` out of the recent entries or the run that holds it, dropping a
+    /// run it empties. Whether there was one.
+    fn remove(&mut self, key: &AdmissionKey) -> bool {
+        if self.recent.remove(key).is_some() {
+            return true;
+        }
+        let Some(at) = self.run_of(key) else {
+            return false;
+        };
+        let Some(run) = self.run_mut(at) else {
+            return false;
+        };
+        run.remove(key);
+        if run.is_empty() {
+            self.settled.remove(at);
+        }
+        true
     }
     /// Name the write `key` admitted by `to`, the hash of its bytes as this build writes them,
     /// where the index names it by `from`, the hash of the bytes an earlier build kept it as.
@@ -578,8 +711,13 @@ impl ExactAdmissions {
             }
             return;
         }
-        if self.settled.get(key) == Some(from) {
-            self.settled_mut().insert(key.clone(), to);
+        let Some(at) = self.run_of(key) else {
+            return;
+        };
+        if self.settled.get(at).and_then(|run| run.get(key)) == Some(from)
+            && let Some(run) = self.run_mut(at)
+        {
+            run.insert(key.clone(), to);
         }
     }
     /// Take the entry of `key` out: the write it admitted was withdrawn.
@@ -591,14 +729,20 @@ impl ExactAdmissions {
             key: key.clone(),
             operation_id,
         })?;
-        if self.recent.remove(key).is_none() {
-            self.settled_mut().remove(key);
-        }
+        self.remove(key);
         self.entry_bytes = self.entry_bytes.saturating_sub(bytes);
         Ok(())
     }
-    /// Add a decoded entry `check` measured as `bytes` to the settled or
-    /// the recent entries, as the wire index placed it.
+    /// Start a run the wire index holds, for [`Self::add_decoded`] to fill.
+    fn start_run(&mut self) {
+        self.settled.push(std::sync::Arc::default());
+    }
+    /// Whether the run [`Self::start_run`] started last holds no entry.
+    fn last_run_empty(&self) -> bool {
+        self.settled.last().is_some_and(|run| run.is_empty())
+    }
+    /// Add a decoded entry `check` measured as `bytes` to the run started last or to the recent
+    /// entries, as the wire index placed it.
     fn add_decoded(
         &mut self,
         settled: bool,
@@ -606,10 +750,14 @@ impl ExactAdmissions {
         operation_id: [u8; 32],
         bytes: usize,
     ) {
-        if settled {
-            self.settled_mut().insert(key, operation_id);
-        } else {
-            self.recent.insert(key, operation_id);
+        let last = self.settled.len().checked_sub(1);
+        match last.filter(|_| settled).and_then(|at| self.run_mut(at)) {
+            Some(run) => {
+                run.insert(key, operation_id);
+            }
+            None => {
+                self.recent.insert(key, operation_id);
+            }
         }
         self.entry_bytes = self.entry_bytes.saturating_add(bytes);
     }
@@ -648,8 +796,9 @@ impl ExactAdmissions {
             let range = key(0)..=key(sequence);
             let folded: Vec<(AdmissionKey, [u8; 32])> = next
                 .settled
-                .range(range.clone())
-                .chain(next.recent.range(range))
+                .iter()
+                .flat_map(|run| run.range(range.clone()))
+                .chain(next.recent.range(range.clone()))
                 .map(|(key, id)| (key.clone(), *id))
                 .collect();
             for (key, operation_id) in folded {
@@ -657,9 +806,7 @@ impl ExactAdmissions {
                     key: key.clone(),
                     operation_id,
                 })?;
-                if next.recent.remove(&key).is_none() {
-                    next.settled_mut().remove(&key);
-                }
+                next.remove(&key);
                 next.entry_bytes = next.entry_bytes.saturating_sub(bytes);
             }
             if let Some(mark) = prior {
@@ -680,22 +827,42 @@ impl ExactAdmissions {
         *self = next;
         Ok(())
     }
-    /// The settled entries to change: no longer shared, and unencoded.
-    fn settled_mut(&mut self) -> &mut BTreeMap<AdmissionKey, [u8; 32]> {
-        let settled = std::sync::Arc::make_mut(&mut self.settled);
-        settled.encoded = std::sync::OnceLock::new();
-        settled.digest = std::sync::OnceLock::new();
-        &mut settled.entries
+    /// The run at `at` to change: no longer shared, and unencoded.
+    fn run_mut(&mut self, at: usize) -> Option<&mut BTreeMap<AdmissionKey, [u8; 32]>> {
+        let run = std::sync::Arc::make_mut(self.settled.get_mut(at)?);
+        run.encoded = std::sync::OnceLock::new();
+        run.digest = std::sync::OnceLock::new();
+        Some(&mut run.entries)
     }
-    /// Whether `self` and `before` share their settled entries and marks:
-    /// then everything either holds beyond them is in its recent entries.
-    pub(crate) fn shares_settled(&self, before: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.settled, &before.settled)
-            && std::sync::Arc::ptr_eq(&self.marks, &before.marks)
-    }
-    /// The entries since the index last settled, in key order.
-    pub(crate) fn recent(&self) -> impl Iterator<Item = (&AdmissionKey, &[u8; 32])> {
-        self.recent.iter()
+    /// What `self` and `before` hold beyond the runs and marks they share, when they share their
+    /// marks: `before`'s entries beyond them, then `self`'s. A copy shares every run until it
+    /// settles, and a settling merges only the newest, smallest runs, so these are the few
+    /// entries since rather than the whole index.
+    pub(crate) fn beyond_shared<'a>(
+        &'a self,
+        before: &'a Self,
+    ) -> Option<(
+        impl Iterator<Item = Entry<'a>>,
+        impl Iterator<Item = Entry<'a>>,
+    )> {
+        if !std::sync::Arc::ptr_eq(&self.marks, &before.marks) {
+            return None;
+        }
+        let shared = self
+            .settled
+            .iter()
+            .zip(&before.settled)
+            .take_while(|(mine, theirs)| std::sync::Arc::ptr_eq(mine, theirs))
+            .count();
+        let beyond = |index: &'a Self| {
+            index
+                .settled
+                .iter()
+                .skip(shared)
+                .flat_map(|run| run.entries.iter())
+                .chain(index.recent.iter())
+        };
+        Some((beyond(before), beyond(self)))
     }
     /// Whether the index holds more than half of what it may: its sealed
     /// records' histories are then worth compacting, which folds their
@@ -704,24 +871,29 @@ impl ExactAdmissions {
         self.len() > MAX_EXACT_ADMISSIONS / 2
             || self.total_bytes(0, 0) > MAX_EXACT_ADMISSION_BYTES / 2
     }
-    /// The encoded size with `more` entries of `bytes` in all added.
+    /// The encoded size with `more` entries of `bytes` in all added, at most.
     fn total_bytes(&self, more: usize, bytes: usize) -> usize {
+        // A count for each run, one a settling may add, and the recent entries, each at most
+        // the whole's, and the count of runs.
+        let maps = self.settled.len().saturating_add(2);
         self.entry_bytes
             .saturating_add(bytes)
-            // One count for each of the two entry maps, at most the whole.
-            .saturating_add(count_bytes(self.len().saturating_add(more)).saturating_mul(2))
+            .saturating_add(count_bytes(self.len().saturating_add(more)).saturating_mul(maps))
+            .saturating_add(count_bytes(maps))
             .saturating_add(self.mark_bytes)
             .saturating_add(count_bytes(self.marks.len()))
     }
-    /// The canonical index: its settled entries, its recent entries (each
-    /// map in key order, no key in both), then its marks.
+    /// The canonical index: its runs, oldest first (none empty), its recent
+    /// entries (each map in key order, no key in two), then its marks.
     pub(super) fn serialize_index<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeTuple as _;
+        let runs: Vec<&BTreeMap<AdmissionKey, [u8; 32]>> =
+            self.settled.iter().map(|run| &run.entries).collect();
         let mut tuple = serializer.serialize_tuple(3)?;
-        tuple.serialize_element(&self.settled.entries)?;
+        tuple.serialize_element(&runs)?;
         tuple.serialize_element(&self.recent)?;
         tuple.serialize_element(&*self.marks)?;
         tuple.end()
@@ -790,61 +962,71 @@ impl ExactAdmissions {
         Ok(())
     }
     pub(crate) fn encode(&self) -> Result<Vec<u8>, AdmissionError> {
-        let (settled, rest) = self.encode_parts()?;
-        let mut bytes = Vec::with_capacity(settled.len().saturating_add(rest.len()));
-        bytes.extend_from_slice(&settled);
-        bytes.extend_from_slice(&rest);
+        let parts = self.encode_parts()?;
+        let mut bytes = Vec::with_capacity(
+            usize::try_from(parts.len(|run| u64::try_from(run.len()).unwrap_or(u64::MAX)))
+                .unwrap_or(0),
+        );
+        bytes.extend_from_slice(&parts.runs_count);
+        for run in &parts.runs {
+            bytes.extend_from_slice(run);
+        }
+        bytes.extend_from_slice(&parts.rest);
         Ok(bytes)
     }
-    /// [`Self::encode_parts`] without keeping the settled entries, which are the bulk: their
-    /// length and digest, and the rest's bytes. What a durable hash folds in on a session that
-    /// stores nothing.
-    pub(crate) fn digested_parts(
-        &self,
-    ) -> Result<(crate::state::StretchDigest, Vec<u8>), AdmissionError> {
+    /// The count of runs and the recent entries and marks, encoded, checked to fit beside
+    /// runs whose encodings take `runs` bytes.
+    fn small_parts(&self, runs: u64) -> Result<(Vec<u8>, Vec<u8>), AdmissionError> {
         let rejected = |e: postcard::Error| AdmissionError::malformed(e);
-        let settled = if let Some(settled) = self.settled.digest.get() {
-            *settled
-        } else {
-            let digest = |bytes: &[u8]| {
-                (
-                    u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-                    *blake3::hash(bytes).as_bytes(),
-                )
-            };
-            let settled = match self.settled.encoded.get() {
-                Some(settled) => digest(settled),
-                None => digest(&postcard::to_allocvec(&self.settled.entries).map_err(rejected)?),
-            };
-            *self.settled.digest.get_or_init(|| settled)
-        };
+        let count = postcard::to_allocvec(&self.settled.len()).map_err(rejected)?;
         let rest = postcard::to_allocvec(&(&self.recent, &*self.marks)).map_err(rejected)?;
-        if usize::try_from(settled.0)
+        if usize::try_from(runs)
             .unwrap_or(usize::MAX)
+            .saturating_add(count.len())
             .saturating_add(rest.len())
             > MAX_EXACT_ADMISSION_BYTES
         {
             return Err(AdmissionError::ResourceLimit);
         }
-        Ok((settled, rest))
+        Ok((count, rest))
     }
-    /// [`Self::encode`] in two parts: the settled entries, shared and
-    /// encoded once per settling, then the rest.
-    pub(crate) fn encode_parts(&self) -> Result<(std::sync::Arc<[u8]>, Vec<u8>), AdmissionError> {
-        let rejected = |e: postcard::Error| AdmissionError::malformed(e);
-        let settled = if let Some(settled) = self.settled.encoded.get() {
-            settled.clone()
-        } else {
-            let encoded: std::sync::Arc<[u8]> = postcard::to_allocvec(&self.settled.entries)
-                .map_err(rejected)?
-                .into();
-            self.settled.encoded.get_or_init(|| encoded).clone()
-        };
-        let rest = postcard::to_allocvec(&(&self.recent, &*self.marks)).map_err(rejected)?;
-        if settled.len().saturating_add(rest.len()) > MAX_EXACT_ADMISSION_BYTES {
-            return Err(AdmissionError::ResourceLimit);
-        }
-        Ok((settled, rest))
+    /// [`Self::encode_parts`] without keeping the runs, which are the bulk: their lengths and
+    /// digests, and the other parts' bytes. What a durable hash folds in on a session that
+    /// stores nothing.
+    pub(crate) fn digested_parts(
+        &self,
+    ) -> Result<IndexParts<crate::state::StretchDigest>, AdmissionError> {
+        let runs = self
+            .settled
+            .iter()
+            .map(|run| run.digest())
+            .collect::<Result<Vec<_>, _>>()?;
+        let total = runs.iter().map(|run| run.0).fold(0, u64::saturating_add);
+        let (runs_count, rest) = self.small_parts(total)?;
+        Ok(IndexParts {
+            runs_count,
+            runs,
+            rest,
+        })
+    }
+    /// [`Self::encode`] in parts: the count of runs, each run, shared and encoded once, then
+    /// the rest.
+    pub(crate) fn encode_parts(&self) -> Result<IndexParts<std::sync::Arc<[u8]>>, AdmissionError> {
+        let runs = self
+            .settled
+            .iter()
+            .map(|run| run.encoded())
+            .collect::<Result<Vec<_>, _>>()?;
+        let total = runs
+            .iter()
+            .map(|run| u64::try_from(run.len()).unwrap_or(u64::MAX))
+            .fold(0, u64::saturating_add);
+        let (runs_count, rest) = self.small_parts(total)?;
+        Ok(IndexParts {
+            runs_count,
+            runs,
+            rest,
+        })
     }
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, AdmissionError> {
         resources::decode_index(bytes)
@@ -869,15 +1051,20 @@ mod tests {
         }
     }
 
-    /// The index this build writes: one admission it settled, one it saw
-    /// recently, and how far it has read one writer. Kept in hex so the layout
-    /// stays the one devices already hold; a field added, removed or reordered
-    /// changes these bytes.
-    const KEPT: &str = "0109776f726b73706163650c736f2e74696c6f2e63686174066c6f756e676501010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010109776f726b73706163650c736f2e74696c6f2e63686174066c6f756e676502020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020109776f726b73706163650c736f2e74696c6f2e63686174066c6f756e6765090909090909090909090909090909090909090909090909090909090909090905";
+    /// The index this build writes: one run of one admission it settled, one
+    /// it saw recently, and how far it has read one writer. Kept in hex so the
+    /// layout stays the one devices already hold; a field added, removed or
+    /// reordered changes these bytes.
+    const KEPT: &str = "010109776f726b73706163650c736f2e74696c6f2e63686174066c6f756e676501010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010109776f726b73706163650c736f2e74696c6f2e63686174066c6f756e676502020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020109776f726b73706163650c736f2e74696c6f2e63686174066c6f756e6765090909090909090909090909090909090909090909090909090909090909090905";
 
     fn kept_index() -> ExactAdmissions {
         let mut index = ExactAdmissions::default();
-        index.settled_mut().insert(admission(1, 1, 1).key, [1; 32]);
+        index
+            .settled
+            .push(std::sync::Arc::new(Settled::of(BTreeMap::from([(
+                admission(1, 1, 1).key,
+                [1; 32],
+            )]))));
         index.recent.insert(admission(2, 2, 2).key, [2; 32]);
         std::sync::Arc::make_mut(&mut index.marks).insert(
             WriterKey {
@@ -1003,8 +1190,8 @@ mod tests {
         }
 
         phase a_copy_shares_settled_admissions_and_encodes_one_ordered_index;
-        // Copies share the settled entries; the index still reads as one map
-        // in key order, encodes its settled and recent entries apart, and
+        // Copies share the settled runs; the index still reads as one map in
+        // key order, encodes each run and its recent entries apart, and
         // decodes back to the same bytes.
         {
             let admission = |sequence: u64| DocumentAdmission {
@@ -1018,46 +1205,138 @@ mod tests {
                 operation_id: [1; 32],
             };
             let mut index = ExactAdmissions::default();
-            // Out of key order, past one settling.
-            for sequence in (0..RECENT_ADMISSIONS as u64 + 40).rev() {
+            // Out of key order, past three settlings.
+            for sequence in (0..3 * RECENT_ADMISSIONS as u64 + 40).rev() {
                 index.insert(&admission(sequence)).unwrap();
             }
             let copy = index.clone();
-            assert!(std::sync::Arc::ptr_eq(&index.settled, &copy.settled));
-            assert!(copy.shares_settled(&index));
+            assert!(copy.beyond_shared(&index).is_some_and(|(before, after)| {
+                before.count() == index.recent.len() && after.count() == copy.recent.len()
+            }));
             assert!(copy.recent.len() < RECENT_ADMISSIONS);
             let keys: Vec<_> = index.iter().map(|(key, _)| key.clone()).collect();
             let mut sorted = keys.clone();
             sorted.sort();
             assert_eq!(keys, sorted);
-            assert_eq!(keys.len(), RECENT_ADMISSIONS + 40);
+            assert_eq!(keys.len(), 3 * RECENT_ADMISSIONS + 40);
             let bytes = index.encode().unwrap();
+            let runs: Vec<_> = index.settled.iter().map(|run| &run.entries).collect();
             let marks = BTreeMap::<WriterKey, u64>::new();
             assert_eq!(
                 bytes,
-                postcard::to_allocvec(&(&index.settled.entries, &index.recent, marks)).unwrap()
+                postcard::to_allocvec(&(runs, &index.recent, marks)).unwrap()
             );
             let decoded = ExactAdmissions::decode(&bytes).unwrap();
             assert_eq!(decoded.encode().unwrap(), bytes);
             assert_eq!(decoded.recent.len(), index.recent.len());
+            assert_eq!(decoded.settled.len(), index.settled.len());
 
-            // The settled part is encoded once and shared by every copy until
-            // the entries settle again.
-            let (settled, _) = index.encode_parts().unwrap();
-            let (again, _) = copy.encode_parts().unwrap();
-            assert!(std::sync::Arc::ptr_eq(&settled, &again));
+            // Each run is encoded once and shared by every copy until a
+            // settling merges it.
+            let parts = index.encode_parts().unwrap();
+            let again = copy.encode_parts().unwrap();
+            assert_eq!(parts.runs.len(), 2, "768 settled entries are runs of 512 and 256");
+            for (run, shared) in parts.runs.iter().zip(&again.runs) {
+                assert!(std::sync::Arc::ptr_eq(run, shared));
+            }
             let mut grown = copy;
             for sequence in 1000..1000 + RECENT_ADMISSIONS as u64 {
                 grown.insert(&admission(sequence)).unwrap();
             }
-            assert!(!grown.shares_settled(&index));
-            let (resettled, _) = grown.encode_parts().unwrap();
-            assert!(!std::sync::Arc::ptr_eq(&settled, &resettled));
+            // The new run merged with the run of 256, and then with the run of 512: one run.
+            let resettled = grown.encode_parts().unwrap();
+            assert_eq!(resettled.runs.len(), 1);
+            assert!(!std::sync::Arc::ptr_eq(&parts.runs[0], &resettled.runs[0]));
+            let (before, after) = grown.beyond_shared(&index).unwrap();
+            assert_eq!(before.count(), index.len(), "no run is shared after a merge of all");
+            assert_eq!(after.count(), grown.len());
             assert_eq!(
                 ExactAdmissions::decode(&grown.encode().unwrap())
                     .unwrap()
                     .len(),
                 grown.len()
+            );
+        }
+
+        phase a_settling_merges_only_runs_no_larger_than_the_new_one;
+        // Settling the recent entries copies only the newest, smallest runs:
+        // the oldest run, the bulk of the index, stays shared and encoded
+        // until the entries after it outgrow it.
+        {
+            let admission = |sequence: u64| DocumentAdmission {
+                key: AdmissionKey {
+                    workspace: "workspace".into(),
+                    app: "app".into(),
+                    record: "record".into(),
+                    author: [1; 32],
+                    sequence,
+                },
+                operation_id: [2; 32],
+            };
+            let mut index = ExactAdmissions::default();
+            let mut sequence = 0;
+            for _ in 0..40 * RECENT_ADMISSIONS {
+                sequence += 1;
+                index.insert(&admission(sequence)).unwrap();
+            }
+            // 40 runs' worth of entries: runs of 32, then 8.
+            let sizes: Vec<usize> = index.settled.iter().map(|run| run.len()).collect();
+            assert_eq!(sizes, [32 * RECENT_ADMISSIONS, 8 * RECENT_ADMISSIONS]);
+            let oldest = index.encode_parts().unwrap().runs[0].clone();
+            let mut merged = 0;
+            for _ in 0..20 {
+                let before = index.clone();
+                for _ in 0..RECENT_ADMISSIONS {
+                    sequence += 1;
+                    index.insert(&admission(sequence)).unwrap();
+                }
+                let (_, beyond) = index.beyond_shared(&before).unwrap();
+                merged += beyond.count();
+                assert!(std::sync::Arc::ptr_eq(&index.encode_parts().unwrap().runs[0], &oldest));
+            }
+            assert!(
+                merged < 20 * 4 * RECENT_ADMISSIONS,
+                "settling 20 times copies a few runs each time, not the index: {merged}"
+            );
+            // A withdrawal from a run leaves the other runs shared, and a run it empties goes.
+            let before = index.clone();
+            index.withdraw(&admission(1).key).unwrap();
+            assert!(std::sync::Arc::ptr_eq(&index.settled[1], &before.settled[1]));
+            assert_eq!(index.len(), before.len() - 1);
+            let bytes = index.encode().unwrap();
+            assert_eq!(ExactAdmissions::decode(&bytes).unwrap().encode().unwrap(), bytes);
+            // An empty run is not canonical.
+            let empty = BTreeMap::<AdmissionKey, [u8; 32]>::new();
+            let forged = postcard::to_allocvec(&(
+                vec![&empty],
+                &empty,
+                BTreeMap::<WriterKey, u64>::new(),
+            ))
+            .unwrap();
+            assert!(ExactAdmissions::decode(&forged).is_err());
+            // The index as layouts before runs kept it reads as one run.
+            let mut one = ExactAdmissions::default();
+            for sequence in 1..=RECENT_ADMISSIONS as u64 + 3 {
+                one.insert(&admission(sequence)).unwrap();
+            }
+            let kept_before = postcard::to_allocvec(&(
+                &one.settled[0].entries,
+                &one.recent,
+                BTreeMap::<WriterKey, u64>::new(),
+            ))
+            .unwrap();
+            assert_eq!(
+                index_of_one_settled_map(&kept_before).as_ref(),
+                one.encode().unwrap().as_slice()
+            );
+            let none_settled =
+                postcard::to_allocvec(&(&empty, &one.recent, BTreeMap::<WriterKey, u64>::new()))
+                    .unwrap();
+            assert_eq!(
+                ExactAdmissions::decode(&index_of_one_settled_map(&none_settled))
+                    .unwrap()
+                    .len(),
+                3
             );
         }
     }

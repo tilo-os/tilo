@@ -19,16 +19,17 @@ use automerge::transaction::Transactable as _;
 /// stored bumps this: a build refuses state of another version by name
 /// rather than reading it as this one's, except the versions from 10 on,
 /// which it brings up ([`brought_up`]).
-pub const DURABLE_VERSION: u32 = 24;
+pub const DURABLE_VERSION: u32 = 25;
 
-/// The version before [`DURABLE_VERSION`]: the same layout, whose waiting writes may not be the
-/// word that many pushed contents are kept ([`NeighbourMsg::DocumentContentKeptMany`]), which
-/// this build appends, so a build that reads none refuses a state that carries one rather than
-/// reading its writes wrong ([`brought_up`]).
-pub(super) const PREVIOUS: u32 = 23;
+/// The version before [`DURABLE_VERSION`]: the same layout but for its exact admission index,
+/// which keeps its settled entries as one map where this build keeps them in runs
+/// ([`crate::admission::index_of_one_settled_map`]), so a build of version 24 refuses this one's
+/// rather than reading its index wrong ([`brought_up`]).
+pub(super) const PREVIOUS: u32 = 24;
 
 /// The oldest version before [`PREVIOUS`] that reads as this build's layout once its version is
-/// relabelled: version 22 differs only in the reason an app may name that it runs not yet;
+/// relabelled and its exact admission index put in runs: version 23 differs from version 24
+/// only in a message a waiting write may be; version 22 differs only in the reason an app may name that it runs not yet;
 /// version 21 stores the same bytes; version 20 differs only in the message a waiting write may be, which this build
 /// appends; version 19 stores the same bytes, naming the types its claims hold by the crates
 /// they live in now; versions 18 and 17 add only content messages a build before them never
@@ -36,10 +37,13 @@ pub(super) const PREVIOUS: u32 = 23;
 /// governance row carries ([`brought_up`]).
 pub(super) const RELABELLED: u32 = 14;
 
-/// `bytes`, a durable state, in this build's layout: versions 23 ([`PREVIOUS`]) to 14
-/// ([`RELABELLED`]) relabelled, any other as it is, for [`Durable::read`] to read or refuse.
+/// `bytes`, a durable state, in this build's layout: versions 24 ([`PREVIOUS`]) to 14
+/// ([`RELABELLED`]) relabelled, their exact admission index's settled entries made its one run,
+/// any other as it is, for [`Durable::read`] to read or refuse.
 ///
-/// Version 23 differs from this one only in what a write waiting to be sent may be: this build
+/// Version 24 differs from this one only in its exact admission index, which keeps its settled
+/// entries in one map ([`exact_index_in_runs`]). Version 23 differs from version 24 only in
+/// what a write waiting to be sent may be: this build
 /// appends the word that many pushed contents are kept
 /// ([`NeighbourMsg::DocumentContentKeptMany`]), which version 23's builds refuse, and a message
 /// version 23 wrote reads the same here. Version 22 is this build's layout under another number: an app may name the reason it runs
@@ -74,7 +78,7 @@ pub(super) fn brought_up(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, Str
         // 14 wrote read as this build's.
         let mut kept = postcard::to_allocvec(&DURABLE_VERSION).map_err(err)?;
         kept.extend_from_slice(rest);
-        return Ok(kept.into());
+        return exact_index_in_runs(kept).map(Into::into);
     }
     if super::durable_before_own_removal::BEFORE_OWN_REMOVAL.contains(&version) {
         // Layouts 10 and 11, the released build's: written as layout 12 without the member's own
@@ -99,6 +103,40 @@ pub(super) fn brought_up(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, Str
             });
     }
     Ok(bytes.into())
+}
+
+/// `bytes`, a durable state of this build's layout but for its exact admission index, kept as
+/// layouts before 25 kept it: its settled entries in one map. The same state with the index in
+/// runs, its one map the one run. Bytes that do not read as a durable state are left as they
+/// are, for [`Durable::read`] to refuse in its words.
+fn exact_index_in_runs(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    let Ok((durable, _)) = postcard::take_from_bytes::<Durable<'_>>(&bytes) else {
+        return Ok(bytes);
+    };
+    let Some(exact) = durable.exact else {
+        return Ok(bytes);
+    };
+    let std::borrow::Cow::Owned(runs) = crate::admission::index_of_one_settled_map(exact) else {
+        return Ok(bytes);
+    };
+    // The index is the last field before the sealed writes, as its length and its bytes: put
+    // the new ones in their place and leave every other byte as it was.
+    let at = (exact.as_ptr() as usize).saturating_sub(bytes.as_ptr() as usize);
+    let length = postcard::to_allocvec(&exact.len()).map_err(err)?;
+    let end = at.saturating_add(exact.len());
+    let (Some(before), Some(after)) = (
+        at.checked_sub(length.len())
+            .and_then(|start| bytes.get(..start)),
+        bytes.get(end..),
+    ) else {
+        return Err("the exact admission index is not where its state holds it".into());
+    };
+    let mut kept = Vec::with_capacity(bytes.len().saturating_add(2));
+    kept.extend_from_slice(before);
+    kept.extend_from_slice(&postcard::to_allocvec(&runs.len()).map_err(err)?);
+    kept.extend_from_slice(&runs);
+    kept.extend_from_slice(after);
+    Ok(kept)
 }
 
 /// A replica's durable state. `exact` is the exact admission index, present
@@ -663,8 +701,9 @@ impl StatePeer {
         Ok((parts, after))
     }
 
-    /// The exact admission index's stretches, appended to `tail`: its flag and the settled
-    /// entries, then what is left of the tail for the sealed writes after them.
+    /// The exact admission index's stretches, appended to `tail`: its flag, its length and the
+    /// count of its settled runs, each run, then what is left of the tail for the sealed writes
+    /// after them.
     fn exact_into(
         &self,
         mut tail: Vec<u8>,
@@ -679,24 +718,30 @@ impl StatePeer {
         }
         match digests {
             Digests::Kept => {
-                let (settled, rest) = self.core.exact_admissions.encode_parts().map_err(err)?;
-                tail = put(&1u8, tail)?;
-                tail = put(&settled.len().saturating_add(rest.len()), tail)?;
-                parts.push(Piece::Part(tail.into()));
-                parts.push(Piece::Part(settled));
-                Ok(rest)
-            }
-            Digests::Taken => {
-                let ((settled_len, settled_digest), rest) =
-                    self.core.exact_admissions.digested_parts().map_err(err)?;
+                let index = self.core.exact_admissions.encode_parts().map_err(err)?;
                 tail = put(&1u8, tail)?;
                 tail = put(
-                    &settled_len.saturating_add(u64::try_from(rest.len()).unwrap_or(u64::MAX)),
+                    &index.len(|run| u64::try_from(run.len()).unwrap_or(u64::MAX)),
                     tail,
                 )?;
+                tail.extend_from_slice(&index.runs_count);
+                parts.push(Piece::Part(tail.into()));
+                parts.extend(index.runs.into_iter().map(Piece::Part));
+                Ok(index.rest)
+            }
+            Digests::Taken => {
+                let index = self.core.exact_admissions.digested_parts().map_err(err)?;
+                tail = put(&1u8, tail)?;
+                tail = put(&index.len(|run| run.0), tail)?;
+                tail.extend_from_slice(&index.runs_count);
                 parts.push(digested(&tail));
-                parts.push(Piece::Digested(settled_len, settled_digest));
-                Ok(rest)
+                parts.extend(
+                    index
+                        .runs
+                        .into_iter()
+                        .map(|(len, digest)| Piece::Digested(len, digest)),
+                );
+                Ok(index.rest)
             }
         }
     }

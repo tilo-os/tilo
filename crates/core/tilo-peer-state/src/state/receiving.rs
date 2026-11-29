@@ -393,13 +393,13 @@ impl StatePeer {
         }
         let index = &self.core.exact_admissions;
         let prior = &before.core.exact_admissions;
-        // A candidate staged from `before` shares its settled entries and
-        // marks until it settles or covers some itself: then both hold
-        // the same beyond their recent entries, and only those differ.
-        // Walking the whole index made each governance change cost every
-        // write the workspace ever kept.
-        if index.shares_settled(prior) {
-            for (key, id) in prior.recent() {
+        // A candidate staged from `before` shares its marks and its settled
+        // runs, but for the newest few a settling merged, until it covers
+        // some itself: then both hold the same in the runs they share, and
+        // only what lies beyond them differs. Walking the whole index made
+        // each governance change cost every write the workspace ever kept.
+        if let Some((before_beyond, beyond)) = index.beyond_shared(prior) {
+            for (key, id) in before_beyond {
                 if index.get(key) != Some(id) {
                     return Err(crate::AdmissionError::rejected(
                         neighbour_wire::RefusalReason::Conflict,
@@ -407,14 +407,15 @@ impl StatePeer {
                     ));
                 }
             }
-            return Ok(index
-                .recent()
+            let mut new: Vec<DocumentAdmission> = beyond
                 .filter(|(key, _)| prior.get(key).is_none())
                 .map(|(key, id)| DocumentAdmission {
                     key: key.clone(),
                     operation_id: *id,
                 })
-                .collect());
+                .collect();
+            new.sort_by(|a, b| a.key.cmp(&b.key));
+            return Ok(new);
         }
         // Evidence may only be kept exactly or folded under a mark that a
         // compaction raised; marks never fall.

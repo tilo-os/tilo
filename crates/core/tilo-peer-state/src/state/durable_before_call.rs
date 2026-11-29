@@ -86,8 +86,9 @@ pub(super) fn brought_up(bytes: &[u8], version: u32) -> Result<Vec<u8>, String> 
     if !rest.is_empty() {
         return Err("trailing bytes after durable state".into());
     }
+    // Its index keeps its settled entries as one map, as layouts before 25 did.
     let mut index = exact
-        .map(ExactAdmissions::decode)
+        .map(|exact| ExactAdmissions::decode(&crate::admission::index_of_one_settled_map(exact)))
         .transpose()
         .map_err(|error| format!("exact admissions: {error}"))?;
     let mut sealed = Vec::with_capacity(kept.len());
