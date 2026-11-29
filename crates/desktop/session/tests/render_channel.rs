@@ -8,7 +8,8 @@
 //! finish can hold the picture.
 //!
 //! The appearance is switched as a person presses it, without waiting for the call's receipt: the
-//! window draws the new theme on its next frame, with the session's store the record of it.
+//! window draws the new theme on its next frame, with the session's store the record of it, and
+//! the switch leaves the app's instance link open.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -228,5 +229,19 @@ fn a_screenshot_after_a_theme_switch_shows_the_new_theme() {
         "the screenshot after switching back shows the light theme: {light_again_ground:?}\n{}",
         device.warnings()
     );
+
+    // The switch is the settings' alone: the window's instance link stays open, so what its app
+    // sends keeps reaching it after the appearance changed.
+    let log = device.log();
+    for lost in [
+        format!("a window refused what its app sent app={APP}"),
+        format!("the app's connection failed app={APP}"),
+    ] {
+        assert!(
+            !log.contains(&lost),
+            "{APP}'s instance link stayed open across the appearance switch: `{lost}`\n{}",
+            device.warnings()
+        );
+    }
     device.stop();
 }
