@@ -395,6 +395,13 @@ impl DesktopHandle {
     /// where it stands on the shell: where a test, a tool or an agent finds them. A window's
     /// controls are offered only while it is drawn, and its app's coordinates are offset by the
     /// tab's content, so where a control is and where the person sees it agree.
+    ///
+    /// A control stands where the client has drawn its surface and nowhere past it: an app laid
+    /// out for more room than it has committed (its window grew, its frame has not come yet)
+    /// describes controls past the pixels it shows, and a press aimed at one would land on what
+    /// lies beneath the window. Such a control is kept by its name, standing nowhere, until the
+    /// client draws over its place — the frame the person can point at it — as a menu's items
+    /// stand nowhere while the menu is closed.
     #[must_use]
     pub fn window_controls(&self) -> Vec<ui::window_targets::WindowControl> {
         let shared = self.shared.borrow();
@@ -403,16 +410,22 @@ impl DesktopHandle {
             let Some((_, targets)) = shared.bars.targets.get(&tab) else {
                 continue;
             };
+            let drawn = shared
+                .drawn_contents
+                .as_ref()
+                .and_then(|drawn| drawn.get(&tab).copied());
             for target in targets {
+                let rect = (
+                    content.x0 + target.rect[0],
+                    content.y0 + target.rect[1],
+                    target.rect[2] - target.rect[0],
+                    target.rect[3] - target.rect[1],
+                );
+                let rect = drawn.map_or(rect, |drawn| visible_rect(rect, drawn));
                 shown.push(ui::window_targets::WindowControl {
                     name: target.name.clone(),
                     identity: target.identity.clone(),
-                    rect: (
-                        content.x0 + target.rect[0],
-                        content.y0 + target.rect[1],
-                        target.rect[2] - target.rect[0],
-                        target.rect[3] - target.rect[1],
-                    ),
+                    rect,
                     level: target.level,
                     selected: target.selected,
                 });
@@ -585,6 +598,21 @@ impl DesktopHandle {
     /// by the tab whose window it was for and its connection.
     pub fn take_bar_events(&self) -> Vec<(u64, u64, ToolbarEvent)> {
         std::mem::take(&mut self.shared.borrow_mut().bars.events)
+    }
+}
+
+/// `rect` (x, y, width, height) clipped to `drawn`: where a control stands on the pixels its
+/// client has drawn. A control wholly past it stands nowhere, keeping its place but no area.
+fn visible_rect(rect: (f64, f64, f64, f64), drawn: ui::kurbo::Rect) -> (f64, f64, f64, f64) {
+    let (x, y, width, height) = rect;
+    let x0 = x.max(drawn.x0);
+    let y0 = y.max(drawn.y0);
+    let x1 = (x + width).min(drawn.x1);
+    let y1 = (y + height).min(drawn.y1);
+    if x1 > x0 && y1 > y0 {
+        (x0, y0, x1 - x0, y1 - y0)
+    } else {
+        (x, y, 0.0, 0.0)
     }
 }
 
@@ -1060,6 +1088,77 @@ mod tests {
                 query: Some("relay".into()),
             }),
             "and everything is the workspace"
+        );
+    }
+
+    /// A window offers the controls its client has drawn, and none of those its app laid out past
+    /// the room it has drawn: a press aimed at one of those would land on what lies beneath the
+    /// window rather than on the control.
+    #[test]
+    fn a_window_offers_only_the_controls_its_client_has_drawn() {
+        let handle = shell();
+        let target = |name: &str, rect: [f64; 4]| ui::window_targets::WindowTarget {
+            role: "Button".to_owned(),
+            name: name.to_owned(),
+            identity: None,
+            rect,
+            actions: vec![ui::window_targets::TargetAction::Activate],
+            level: None,
+            selected: false,
+        };
+        handle.declare_targets(
+            7,
+            41,
+            vec![
+                target("Drawn", [10.0, 20.0, 110.0, 60.0]),
+                target("Past the frame", [10.0, 600.0, 110.0, 640.0]),
+            ],
+        );
+        handle.follow_bars();
+        // The desktop lays its strip out, so the window has a place a well can stand in.
+        crate::desktop::state::shown::lay_out(&mut handle.shared.borrow_mut());
+        handle.place_contents(std::collections::HashMap::from([(
+            7,
+            ui::kurbo::Rect::new(0.0, 0.0, 800.0, 700.0),
+        )]));
+        // The client laid out for the whole frame and has drawn half of it: the low control
+        // stands on no pixels the person can point at.
+        handle.place_drawn_contents(std::collections::HashMap::from([(
+            7,
+            ui::kurbo::Rect::new(0.0, 0.0, 800.0, 500.0),
+        )]));
+        let controls = |handle: &DesktopHandle| -> Vec<(String, (f64, f64, f64, f64))> {
+            handle
+                .window_controls()
+                .into_iter()
+                .map(|control| (control.name, control.rect))
+                .collect()
+        };
+        let offered = controls(&handle);
+        assert_eq!(
+            offered
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["Drawn", "Past the frame"],
+            "both are kept by name, so a tool still finds the one it means"
+        );
+        assert_eq!(offered[0].1, (10.0, 20.0, 100.0, 40.0), "the drawn control");
+        assert_eq!(
+            offered[1].1,
+            (10.0, 600.0, 0.0, 0.0),
+            "a control past the drawn surface stands nowhere: no pointer can land on it"
+        );
+        // The frame comes: every control the app describes stands on pixels it shows.
+        handle.place_drawn_contents(std::collections::HashMap::from([(
+            7,
+            ui::kurbo::Rect::new(0.0, 0.0, 800.0, 700.0),
+        )]));
+        let offered = controls(&handle);
+        assert_eq!(
+            offered[1].1,
+            (10.0, 600.0, 100.0, 40.0),
+            "the control stands where it is drawn once the client draws the whole room"
         );
     }
 }

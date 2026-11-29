@@ -306,6 +306,11 @@ pub struct Shared {
     /// well its own views lay out, so this, not the layout's reckoning, is where a window's
     /// controls are. `None` while no such shell said.
     pub placed: Option<HashMap<TabId, Rect>>,
+    /// Where each tab's client has drawn its own surface, in the surface's coordinates
+    /// ([`DesktopHandle::place_drawn_contents`]): the room the compositor holds the client's last
+    /// commit in, which is where a pointer aimed at a control inside it lands. `None` while the
+    /// compositor has placed none.
+    pub drawn_contents: Option<HashMap<TabId, Rect>>,
     /// The floating window the person carries with a press, while the press lasts
     /// ([`DesktopHandle::carry_float_at`]).
     pub carried: Option<floats::Carried>,

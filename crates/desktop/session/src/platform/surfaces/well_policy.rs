@@ -176,6 +176,20 @@ impl WellPolicy {
     }
 }
 
+/// Where `window`'s client has drawn its own surface, from `origin`: the room the compositor holds
+/// its last commit in, which is where a pointer aimed at one of its controls lands.
+#[must_use]
+fn drawn_rect(current: &LayoutRect, (ox, oy): (i32, i32)) -> ui::kurbo::Rect {
+    let (x, y) = (
+        current.loc.x.saturating_sub(ox),
+        current.loc.y.saturating_sub(oy),
+    );
+    ui::kurbo::Rect::from_origin_size(
+        (f64::from(x), f64::from(y)),
+        (f64::from(current.size.w), f64::from(current.size.h)),
+    )
+}
+
 /// The size a window opens at when its well has none: what the client asked for, or a share of
 /// the output, never under its smallest.
 fn initial_extent(window: &WindowInfo, outputs: &[LayoutRect]) -> (i32, i32) {
@@ -333,6 +347,11 @@ impl WindowPolicy for WellPolicy {
         // finds a window's own controls by, so a point aimed at one lands on it.
         let (ox, oy) = self.desktop.origin();
         let mut contents = HashMap::new();
+        // Where each tab's client has drawn its own surface, as the compositor holds it: the
+        // pixels a pointer aimed at a control inside it lands on. A client the shell gave more
+        // room than it has committed (its frame has not come yet) describes controls past those
+        // pixels, and they are no pointer's until it draws there.
+        let mut drawn = HashMap::new();
         for (window, current) in windows {
             if let Some(title) = &window.title {
                 self.desktop.policy().retitle(window.id, title);
@@ -381,6 +400,7 @@ impl WindowPolicy for WellPolicy {
                     f64::from(round(well.y0)) - f64::from(oy),
                 );
                 contents.insert(tab, ui::kurbo::Rect::from_origin_size(at, well.size()));
+                drawn.insert(tab, drawn_rect(current, (ox, oy)));
             }
             let size = (extent(well.width()), extent(well.height()));
             // The client is configured when the room its well gives it changed. What it was
@@ -406,6 +426,7 @@ impl WindowPolicy for WellPolicy {
             });
         }
         self.desktop.policy().handle().place_contents(contents);
+        self.desktop.policy().handle().place_drawn_contents(drawn);
         Some(placement)
     }
 

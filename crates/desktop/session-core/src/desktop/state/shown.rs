@@ -32,6 +32,19 @@ impl DesktopHandle {
         true
     }
 
+    /// Where each tab's client has drawn its own surface, in the surface's coordinates: the room
+    /// the compositor holds its last commit in. A control the app describes outside it stands on
+    /// no pixels the person can point at, so it is offered to no pointer: the tab's controls are
+    /// listed only inside this room. Whether that moved anything.
+    pub fn place_drawn_contents(&self, drawn: HashMap<TabId, Rect>) -> bool {
+        let mut shared = self.shared.borrow_mut();
+        if shared.drawn_contents.as_ref() == Some(&drawn) {
+            return false;
+        }
+        shared.drawn_contents = Some(drawn);
+        true
+    }
+
     /// Where each drawn window's active tab stands, in the surface's coordinates, as of the last
     /// layout: the tab's content where it has laid out, and the whole window where it has not (a
     /// window this device shows but has not opened, whose position an offset on it still means

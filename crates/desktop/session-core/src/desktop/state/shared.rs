@@ -111,6 +111,7 @@ impl Shared {
             replaced: false,
             shown_tabs: ShownTabs::default(),
             placed: None,
+            drawn_contents: None,
             carried: None,
             float_covers: Vec::new(),
             shown_strip: None,
