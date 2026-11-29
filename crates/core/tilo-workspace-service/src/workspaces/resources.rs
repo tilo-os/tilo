@@ -880,6 +880,28 @@ fn changes_of(
     }
 }
 
+/// What opening a resource write's payload answered.
+enum OpenedWrite {
+    /// The write's own bytes.
+    Payload(Vec<u8>),
+    /// What taking it answers for now: the keys are not here, or the write is not whole.
+    Waiting(Taken),
+}
+
+/// What taking one message of a resource write answered.
+pub(super) enum Taken {
+    /// The write's change is whole here and the store holds it: whether it changed anything is
+    /// no part of it, as a write that merges to nothing is taken all the same.
+    Kept,
+    /// The write's change is not whole here: another segment of it, or the document's reader set,
+    /// is still on its way.
+    Partial,
+    /// The keys that open what the write is sealed under are not here. They are waited for with
+    /// the workspace let go, and the write is taken again then
+    /// ([`super::wanted_keys::write_with_keys`]).
+    Keys(super::wanted_keys::WantedKeys),
+}
+
 impl HostedWorkspace {
     /// The workspace's store, with the types and verbs of the records the system keeps and of
     /// each app the workspace runs, at the version it runs, declared: what this device's writes
@@ -979,8 +1001,6 @@ impl HostedWorkspace {
     ///
     /// # Errors
     /// The write does not open or decode, or the store cannot keep it.
-    ///
-    /// Whether any change of it took effect, or it waits for the rest of its action.
     pub(super) async fn take_resources(
         &mut self,
         author: [u8; 32],
@@ -988,7 +1008,7 @@ impl HostedWorkspace {
         envelope: &collab_types::SignedOp,
         named: Option<&str>,
         whole: bool,
-    ) -> Result<bool, String> {
+    ) -> Result<Taken, String> {
         // The reader set picks the key: every member's for `*`, else the set the store met the
         // document under, else the set the write names in the clear, when the id names that
         // set's digest.
@@ -1005,44 +1025,12 @@ impl HostedWorkspace {
                     .map(str::to_owned)
             })
         };
-        let payload = match envelope.encryption {
-            None => envelope.payload.clone(),
-            Some(metadata) => {
-                let Some(readers) = &known else {
-                    return Ok(false);
-                };
-                let keys = match metadata.scheme {
-                    collab_types::EncryptionScheme::DocumentContentKey { group, .. } => {
-                        let Some(device) = &self.device else {
-                            return Ok(false);
-                        };
-                        let workspace = collab_types::WorkspaceId::parse(self.workspace())
-                            .ok_or("invalid resource workspace")?;
-                        let named =
-                            (readers != collab_types::EVERY_MEMBER).then_some(readers.as_str());
-                        let scope = neighbour_wire::KeyScope::document(workspace, app, doc, named)
-                            .filter(|scope| scope.group() == group)
-                            .ok_or("the encryption group belongs to another document")?;
-                        device.group_keys(&scope.to_string(), readers, false).await
-                    }
-                    _ => self.reader_keys(readers).await,
-                };
-                let Some(Ok(keys)) = keys else {
-                    return Ok(false);
-                };
-                let ciphertext =
-                    collab_types::sealed_ciphertext(envelope).map_err(|error| error.to_string())?;
-                // Sealed for the document's own scope, which its id derives, and no other.
-                let scope = collab_types::document_artifact_id(app, self.workspace(), doc);
-                match keys.open_content(scope, &metadata, &ciphertext) {
-                    Ok(payload) => payload.to_vec(),
-                    // The epoch the write was sealed under is one this device does not hold yet:
-                    // the write waits for its key's frame, which the group sends as it advances,
-                    // and is taken in then ([`Workspaces::take_in_what_keys_open`]).
-                    Err(key_group::Error::MissingContentKey(_)) => return Ok(false),
-                    Err(error) => return Err(error.to_string()),
-                }
-            }
+        let payload = match self
+            .opened_payload((app, doc), envelope, known.as_deref())
+            .await?
+        {
+            OpenedWrite::Payload(payload) => payload,
+            OpenedWrite::Waiting(taken) => return Ok(taken),
         };
         let (payload, action) =
             collab_types::WorkspaceCommit::split(&payload).map_err(|error| error.to_string())?;
@@ -1055,14 +1043,15 @@ impl HostedWorkspace {
         // A change larger than one frame comes as segments, each a write of its own: the store
         // takes it once the last is here.
         let Some(mutation) = self.resources.transfers.take(author, payload)? else {
-            return Ok(false);
+            return Ok(Taken::Partial);
         };
         let (changes, named_in_document) = changes_of(mutation)?;
         let readers = known
             .or(named_in_document)
             .ok_or("a write of a resource document of readers this device never met")?;
         let Some(action) = action.filter(|action| !whole && action.parts.len() > 1) else {
-            return self.receive_changes(author, (app, doc), envelope, &readers, changes);
+            self.receive_changes(author, (app, doc), envelope, &readers, changes)?;
+            return Ok(Taken::Kept);
         };
         let id = action.id();
         self.resources
@@ -1078,11 +1067,10 @@ impl HostedWorkspace {
                 changes,
             });
         if !self.action_here(&action, &id) {
-            return Ok(true);
+            return Ok(Taken::Partial);
         }
-        let mut applied = false;
         for write in self.resources.actions.remove(&id).unwrap_or_default() {
-            applied |= self.receive_changes(
+            self.receive_changes(
                 write.author,
                 (&write.app, &write.doc),
                 &write.envelope,
@@ -1090,7 +1078,69 @@ impl HostedWorkspace {
                 write.changes,
             )?;
         }
-        Ok(applied)
+        Ok(Taken::Kept)
+    }
+
+    /// The bytes of `envelope`, a write of `doc` of `app`: its own when it is written in the
+    /// clear, else its readers' keys open it, which is what this device may not hold yet.
+    async fn opened_payload(
+        &self,
+        (app, doc): (&str, &str),
+        envelope: &collab_types::SignedOp,
+        known: Option<&str>,
+    ) -> Result<OpenedWrite, String> {
+        let Some(metadata) = &envelope.encryption else {
+            return Ok(OpenedWrite::Payload(envelope.payload.clone()));
+        };
+        let Some(readers) = known else {
+            return Ok(OpenedWrite::Waiting(Taken::Partial));
+        };
+        let Some(device) = &self.device else {
+            return Ok(OpenedWrite::Waiting(Taken::Partial));
+        };
+        // The group the write is sealed under, and the keys that open it: the document's own, or
+        // the workspace's for every other scheme.
+        let (group, keys) = match metadata.scheme {
+            collab_types::EncryptionScheme::DocumentContentKey { group, .. } => {
+                let workspace = collab_types::WorkspaceId::parse(self.workspace())
+                    .ok_or("invalid resource workspace")?;
+                let named = (readers != collab_types::EVERY_MEMBER).then_some(readers);
+                let Some(scope) = neighbour_wire::KeyScope::document(workspace, app, doc, named)
+                    .filter(|scope| scope.group() == group)
+                else {
+                    return Ok(OpenedWrite::Waiting(Taken::Partial));
+                };
+                let keys = device.group_keys(&scope.to_string(), readers, false).await;
+                (scope.to_string(), keys)
+            }
+            _ => (self.workspace().to_owned(), self.reader_keys(readers).await),
+        };
+        let wanted = || {
+            Taken::Keys(super::wanted_keys::WantedKeys::new(
+                device,
+                group.clone(),
+                readers.to_owned(),
+            ))
+        };
+        let Some(keys) = keys else {
+            // The keys this device holds none of yet: the workspace is let go, they are waited
+            // for, and the write is taken again ([`super::wanted_keys::write_with_keys`]).
+            return Ok(OpenedWrite::Waiting(wanted()));
+        };
+        let Ok(keys) = keys else {
+            return Ok(OpenedWrite::Waiting(Taken::Partial));
+        };
+        let ciphertext =
+            collab_types::sealed_ciphertext(envelope).map_err(|error| error.to_string())?;
+        // Sealed for the document's own scope, which its id derives, and no other.
+        let scope = collab_types::document_artifact_id(app, self.workspace(), doc);
+        match keys.open_content(scope, metadata, &ciphertext) {
+            Ok(payload) => Ok(OpenedWrite::Payload(payload.to_vec())),
+            // The epoch the write was sealed under is one this device does not hold yet: its
+            // key's frame comes as the group advances, and the write is taken in once it has.
+            Err(key_group::Error::MissingContentKey(_)) => Ok(OpenedWrite::Waiting(wanted())),
+            Err(error) => Err(error.to_string()),
+        }
     }
 
     /// The documents of the writes held for actions whose other writes are not here yet.
@@ -1593,7 +1643,7 @@ impl Workspaces {
             .await;
         self.follow_apps(&mut hosted);
         drop(hosted);
-        taken
+        taken.map(|taken| matches!(taken, Taken::Kept))
     }
 
     /// Hold `workspace` as a write holds it from the moment it is drafted until its change is
@@ -1682,11 +1732,11 @@ impl Workspaces {
             )
             .await
         {
-            Ok(true) if hosted.resources.heads(document_id) == before => Restored::Held,
-            Ok(true) => Restored::Taken,
+            Ok(Taken::Kept) if hosted.resources.heads(document_id) == before => Restored::Held,
+            Ok(Taken::Kept) => Restored::Taken,
             // Not placed yet: the epoch's key or the rest of a segmented change is still on its
             // way, and the write is taken in when it lands.
-            Ok(false) => match envelope.encryption {
+            Ok(Taken::Partial | Taken::Keys(_)) => match envelope.encryption {
                 Some(metadata) => Restored::Waiting(metadata),
                 None => Restored::NotOurs,
             },
@@ -1767,14 +1817,14 @@ impl Workspaces {
                 false,
             )
             .await;
-        if matches!(&taken, Ok(false)) {
+        if matches!(&taken, Ok(Taken::Partial | Taken::Keys(_))) {
             // A write this device cannot place yet — sealed under an epoch whose key it holds not,
             // or a change whose rest is on its way — is kept for the replay that runs once what it
             // waits for lands ([`Workspaces::take_part_in_keys`]).
             hosted.keys_wanted.notify_one();
         }
         self.follow_apps(&mut hosted);
-        if taken? {
+        if matches!(taken?, Taken::Kept) {
             // Whoever follows the workspace's writes (its bots) is woken by a resource's
             // change as by any, while the workspace is held, so it reads the change.
             self.tell_followers(&hosted, author, &message, false).await;
@@ -1832,14 +1882,15 @@ impl Workspaces {
             )
             .await
         } else {
-            Err("the resource writer is no longer authorized".to_owned())
+            Err(Unkept::Refused(
+                "the resource writer is no longer authorized".to_owned(),
+            ))
         };
         if kept.is_err() {
             self.unnumber_envelopes((hosted.workspace_id(), app, document, author), &envelope);
         }
-        kept.map_err(Unkept::Refused)
+        kept
     }
-
     async fn admit_resource_write(
         &self,
         hosted: &HostedWorkspace,
@@ -2034,7 +2085,7 @@ impl Workspaces {
         messages: &[neighbour_wire::NeighbourMsg],
         compact: bool,
         notice: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), Unkept> {
         if let Some(neighbour_wire::NeighbourMsg::AppDocument { envelope, .. }) = messages.first() {
             hosted.ensure_surface(&self.inner.host.surfaces, app, envelope.surface.as_ref());
         }
@@ -2061,6 +2112,7 @@ impl Workspaces {
         self.inner
             .records
             .carry_all(hosted.workspace_id(), device.device(), messages)
+            .map_err(Unkept::Refused)
     }
 
     /// [`Self::keep_resource_write`] up to carrying `messages`, which the caller does once the
@@ -2075,7 +2127,7 @@ impl Workspaces {
         messages: &[neighbour_wire::NeighbourMsg],
         compact: bool,
         notice: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), Unkept> {
         let author = device.device();
         let document = &writes
             .first()
@@ -2091,13 +2143,21 @@ impl Workspaces {
             else {
                 return Err("a resource write must name its document".into());
             };
-            let taken = hosted
+            match hosted
                 .take_resources(author, (app, document), envelope, readers.as_deref(), whole)
-                .await;
-            self.follow_apps(hosted);
-            if taken? != last {
-                return Err("the retained resource change did not reach the store".into());
+                .await?
+            {
+                Taken::Kept => {}
+                // Another segment of the change is still on its way: the last one completes it.
+                Taken::Partial if !last => {}
+                Taken::Partial => {
+                    return Err("the retained resource change did not reach the store".into());
+                }
+                // The keys that open it are not here yet: waited for with the workspace let go,
+                // and the whole write taken again then ([`super::wanted_keys::write_with_keys`]).
+                Taken::Keys(wanted) => return Err(Unkept::Keys(wanted)),
             }
+            self.follow_apps(hosted);
             if hosted.member.is_some() {
                 self.follow_member_document(hosted, author, message);
                 self.forward_member_document(hosted.workspace_id(), message.clone());
@@ -3144,7 +3204,7 @@ impl Workspaces {
             let shared = std::sync::Arc::clone(tokio::sync::OwnedMutexGuard::mutex(&hosted));
             drop(hosted);
             let kept = Self::write_kept(&shared, kept).await;
-            let result = result.and_then(|reply| kept.map(|()| reply));
+            let result = result.and_then(|reply| kept.map(|()| reply).map_err(Unkept::Refused));
             // Every document the action wrote is kept now, so whoever it wakes reads the whole
             // action: a message's files are read with the message they were sent with.
             let documents: Vec<String> = writes
@@ -3169,8 +3229,7 @@ impl Workspaces {
         }
         answer
             .await
-            .map_err(|_| "the resource writer stopped".to_owned())?
-            .map_err(Unkept::Refused)
+            .map_err(|_| Unkept::Refused("the resource writer stopped".to_owned()))?
     }
 }
 
@@ -3189,7 +3248,7 @@ impl Workspaces {
             &[Vec<neighbour_wire::NeighbourMsg>],
         ),
         whole: bool,
-    ) -> Result<collab_types::store::wire::Reply, String> {
+    ) -> Result<collab_types::store::wire::Reply, Unkept> {
         let author = device.device();
         let batches: Vec<&[tilo_resource_store::Written]> =
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
@@ -3237,7 +3296,7 @@ impl Workspaces {
             .records
             .carry_all(hosted.workspace_id(), author, &kept);
         taken?;
-        carried?;
+        carried.map_err(Unkept::Refused)?;
         // A member copy compacts nothing: the device serving it does.
         #[cfg(feature = "device-keys")]
         if hosted.member.is_none()
