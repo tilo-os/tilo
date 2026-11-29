@@ -1,0 +1,258 @@
+{
+  "app": "settings-model",
+  "said": "Settings with a model another device serves",
+  "live": "tl",
+  "apps": "",
+  "packages": [
+    "files"
+  ],
+  "tl": {
+    "id": "so.tilo.settings",
+    "package": "settings"
+  },
+  "devices": [
+    {
+      "name": "laptop"
+    },
+    {
+      "name": "phone",
+      "session_args": [
+        "--size",
+        "390x844"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "id": "phone-serves-its-model",
+      "said": "The phone links the model it runs into the workspace, through the workspace's own action, as Settings on it does",
+      "on": "phone",
+      "ops": [
+        {
+          "do": [
+            "tilo.models",
+            "models",
+            "link-this-computer",
+            {
+              "computer": {
+                "providers": [
+                  {
+                    "id": "phone-model",
+                    "name": "The phone's model",
+                    "protocol": "open-ai-compatible",
+                    "endpoint": "http://127.0.0.1:11434/v1",
+                    "models": [
+                      "llama3.2"
+                    ],
+                    "defaultModel": "llama3.2"
+                  }
+                ],
+                "default": {
+                  "provider": "phone-model",
+                  "model": "llama3.2"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "budget_ms": 30000
+    },
+    {
+      "id": "the-device-that-serves",
+      "said": "Open Agent models and see the model the phone serves, with the phone online",
+      "dark": true,
+      "ops": [
+        {
+          "launch": true
+        },
+        {
+          "wait_for": "window"
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "agent_models"
+            }
+          }
+        },
+        {
+          "wait_for": "Providers"
+        },
+        {
+          "click": "The phone's model"
+        },
+        {
+          "must": [
+            "The phone's model"
+          ]
+        },
+        {
+          "read": {
+            "do": [
+              "tilo.models",
+              "models",
+              "list"
+            ],
+            "is": {
+              "providers.0.id": "phone-model",
+              "providers.0.servedBy.online": true
+            },
+            "within": 20
+          }
+        }
+      ],
+      "budget_ms": 30000
+    },
+    {
+      "id": "served-by-on-a-phone",
+      "said": "The same line on the phone's own screen, at its width",
+      "on": "phone",
+      "dark": true,
+      "ops": [
+        {
+          "launch": true
+        },
+        {
+          "wait_for": "window"
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "agent_models"
+            }
+          }
+        },
+        {
+          "wait_for": "Providers"
+        },
+        {
+          "click": "The phone's model"
+        },
+        {
+          "must": [
+            "The phone's model"
+          ]
+        },
+        {
+          "read": {
+            "do": [
+              "tilo.models",
+              "models",
+              "list"
+            ],
+            "is": {
+              "providers.0.id": "phone-model",
+              "providers.0.servedBy.online": true
+            },
+            "within": 20
+          }
+        }
+      ],
+      "budget_ms": 30000
+    },
+    {
+      "id": "offline",
+      "said": "Switch the phone off and open Agent models again: the model it served reads offline",
+      "ops": [
+        {
+          "hang_up": "phone"
+        },
+        {
+          "close_app": "settings"
+        },
+        {
+          "launch": true
+        },
+        {
+          "wait_for": "window"
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "agent_models"
+            }
+          }
+        },
+        {
+          "wait_for": "Providers"
+        },
+        {
+          "click": "The phone's model"
+        },
+        {
+          "must": [
+            "The phone's model"
+          ]
+        },
+        {
+          "read": {
+            "do": [
+              "tilo.models",
+              "models",
+              "list"
+            ],
+            "is": {
+              "providers.0.id": "phone-model",
+              "providers.0.servedBy.online": false
+            },
+            "within": 90
+          }
+        }
+      ],
+      "budget_ms": 180000
+    },
+    {
+      "id": "served-by-in-german",
+      "said": "Choose German and read the same line in it",
+      "dark": true,
+      "ops": [
+        {
+          "act": [
+            "settings/appearance",
+            "choose-language",
+            {
+              "language": "de"
+            }
+          ]
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "agent_models"
+            }
+          }
+        },
+        {
+          "wait_for": "Anbieter"
+        },
+        {
+          "click": "The phone's model"
+        },
+        {
+          "must": [
+            "The phone's model"
+          ]
+        }
+      ],
+      "budget_ms": 30000
+    }
+  ]
+}

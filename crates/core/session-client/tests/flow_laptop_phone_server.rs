@@ -1245,3 +1245,146 @@ fn kept_below(dir: &std::path::Path, name: &str) -> Option<String> {
         }
     })
 }
+/// The end of the laptop's model served to a workspace a server holds: the laptop (a device of
+/// the person) registers the model it runs through the workspace's own action, from its session;
+/// the phone asks the workspace's model and the model answers from the laptop, over the laptop's
+/// connection to the host. When the laptop's session ends, the same ask is refused with the
+/// laptop named as offline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn flow_a_devices_model_serves_a_workspace_a_server_holds_and_its_offline_refusal() {
+    use tilo_person_services::PersonServices;
+    use tilo_person_services::device_models::DeviceModels;
+    use tilo_person_services::model_answers::scripted::{Reply, ScriptedProvider};
+
+    let f = Box::pin(rig()).await;
+    // The laptop's model, as its own computer runs it: a model service on its loopback, answered
+    // here by a script so the test reads what it said.
+    let scripted = ScriptedProvider::answering([Reply::text("the plan is ready")]);
+    let laptop_services = PersonServices::of(f.desk.server.workspaces().unwrap());
+    laptop_services.answer_models_with(scripted.clone());
+    let served = tilo_peer_state::actions::ActionService::new(
+        f.laptop.key.clone(),
+        std::sync::Arc::new(DeviceModels::new(laptop_services))
+            as std::sync::Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+    );
+    // The laptop holds the workspace it serves, its person's other devices in its group: what
+    // admits the host's call here, as the workspace's membership does in production.
+    served.hold(tilo_peer_state::direct::Replica::new(
+        tilo_peer_state::fixture::Founding::by(&(f.laptop.key.clone(), f.laptop.cert.clone()))
+            .named(&f.work)
+            .with([&f.phone.cert, &f.server_device.cert])
+            .at(tilo_clock::wall())
+            .exact(),
+    ));
+    f.laptop_session.answer_with(served);
+
+    // The laptop links its model into the workspace the server holds, as Settings on it does: the ask goes
+    // over its session, and the workspace keeps the laptop's key as the provider's device.
+    let laptop = f.client(&f.laptop_session, &f.laptop, "laptop");
+    let linked = flow::ask(
+        &laptop,
+        f.work_id(),
+        tilo_workspace_records::models::PROVIDER,
+        tilo_workspace_records::models::RESOURCE,
+        "link-this-computer",
+        json!({"computer": {
+            "providers": [{
+                "id": "ollama",
+                "name": "The laptop's model",
+                "protocol": "open-ai-compatible",
+                "endpoint": "http://127.0.0.1:11434/v1",
+                "models": ["llama3.2"],
+                "defaultModel": "llama3.2"
+            }],
+            "default": {"provider": "ollama", "model": "llama3.2"}
+        }}),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("the laptop links its model: {error:?}"));
+    let served_by = linked["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|provider| provider["id"] == "ollama")
+        .and_then(|provider| provider["servedBy"].as_object())
+        .expect("the provider says which device serves it");
+    assert_eq!(served_by["name"], "laptop");
+    assert_eq!(
+        served_by["online"], true,
+        "the host reaches the laptop that asked: {linked}"
+    );
+
+    // The phone asks the workspace's model: the host asks the laptop, which answers.
+    let phone = f.client(&f.phone_session, &f.phone, "phone");
+    let request = json!({
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "what is planned?"}]}],
+        "tools": [],
+        "tool_choice": "auto",
+        "max_output_tokens": 64
+    });
+    let answered = flow::ask(
+        &phone,
+        f.work_id(),
+        tilo_workspace_records::models::PROVIDER,
+        tilo_workspace_records::models::RESOURCE,
+        "ask",
+        request.clone(),
+    )
+    .await
+    .expect("the phone asks the workspace's model");
+    assert_eq!(
+        answered["Ok"]["message"]["content"][0]["text"], "the plan is ready",
+        "the laptop's model answered: {answered}"
+    );
+    let asked = scripted.asked();
+    assert_eq!(asked.len(), 1, "the laptop asked its own model once");
+    assert_eq!(asked[0].endpoint, "http://127.0.0.1:11434/v1");
+
+    // The laptop goes: the host reaches it no more, so the workspace's own listing says the model
+    // it served reads offline — the line a page shows under the provider — and it asks no other
+    // model. The refusal in words that names the device is the person services' own
+    // (`model_answers::tests`), where the host's reachability is the thing held.
+    f.laptop_session.close();
+    let work = f.work_id();
+    let offline = wait_for("the laptop's model to read offline", || {
+        let phone = &phone;
+        async move {
+            let reading = flow::ask(
+                phone,
+                work,
+                tilo_workspace_records::models::PROVIDER,
+                tilo_workspace_records::models::RESOURCE,
+                "list",
+                json!({}),
+            )
+            .await
+            .ok()?;
+            let online = reading
+                .get("providers")?
+                .as_array()?
+                .iter()
+                .find(|provider| provider.get("id").and_then(|id| id.as_str()) == Some("ollama"))?
+                .get("servedBy")?
+                .get("online")?
+                .as_bool()?;
+            (!online).then_some(reading)
+        }
+    })
+    .await;
+    let online = offline["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|provider| provider["id"] == "ollama")
+        .and_then(|provider| provider["servedBy"]["online"].as_bool());
+    assert_eq!(
+        online,
+        Some(false),
+        "the served-by line reads offline: {offline}"
+    );
+    assert_eq!(
+        scripted.asked().len(),
+        1,
+        "no other model answered after the laptop went"
+    );
+}

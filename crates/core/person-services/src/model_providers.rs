@@ -386,7 +386,11 @@ impl crate::PersonServices {
                 answer(&set_reasoning(root, &provider, effort.as_deref()))
             }
             ModelsAction::LinkThisComputer { computer } => {
-                answer(&self.link_from_this_computer(here, computer.as_ref(), served_by.as_ref()))
+                self.link_from_this_computer(here, computer.as_ref(), served_by.as_ref())
+                    .map_err(|reason| ActionCallError::Refused { reason })?;
+                // The answer is the listing the page reads, so the device that serves the model
+                // says at once whether this host reaches it now.
+                answer(&Ok(self.models_listing(here).await))
             }
             ModelsAction::InspectModelRequestLimits { provider, model } => {
                 answer(&inspect_model_request_limits(root, &provider, &model))
@@ -462,7 +466,7 @@ impl crate::PersonServices {
         workspace: &str,
         computer: Option<&tilo_workspace_records::models::ComputerChoice>,
         served_by: Option<&(String, String)>,
-    ) -> Result<ModelProviders, String> {
+    ) -> Result<(), String> {
         let here = self.workspaces.device_cert().device_public_key;
         let asking = served_by.filter(|(key, _)| {
             let key = tilo_failure::ignored!(
@@ -486,7 +490,7 @@ impl crate::PersonServices {
                 computer,
             )?;
             self.person_settings_changed();
-            return Ok(providers(&self.workspace_root(workspace)));
+            return Ok(());
         }
         if !self.inner.models.on_a_computer() {
             return Err(
@@ -499,7 +503,7 @@ impl crate::PersonServices {
             &ProviderConfig::load(),
             crate::this_computer::Linking::Chosen,
         )?;
-        Ok(providers(&self.workspace_root(workspace)))
+        Ok(())
     }
 
     /// One turn of the workspace's model, for a window that has no model

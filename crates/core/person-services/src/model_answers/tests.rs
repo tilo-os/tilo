@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use agent_provider_config::protocol::{Content, Message, Role, StreamStatus, ToolChoice};
 
 use super::*;
-use crate::fixtures::{hosting_device, test_host};
+use crate::fixtures::{admit, caller, hosted, hosting_device, record_grants, settled, test_host};
 use crate::model_answers::scripted::{Linking, Reply, ScriptedProvider};
 use crate::person_settings::save_provider_config;
 
@@ -1223,6 +1223,68 @@ fn serving_device(
 
 /// The workspace's model is one its device runs: the host asks that device for the turn over its
 /// own connection, and the model's words stream back from where it listens.
+/// A member the workspace's grants keep from the model is refused where they ask it, in words
+/// their window shows, and the model is never asked.
+#[tokio::test]
+async fn a_member_without_the_model_use_grant_is_refused_in_words() {
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+    use tilo_action_types::KindSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let services = crate::PersonServices::of(server.workspaces());
+    let scripted = ScriptedProvider::answering([Reply::text("never said")]);
+    services.answer_models_with(scripted.clone());
+    let (workspace, workspace_id, actions) = hosted(server.workspaces()).await;
+    // A member of the workspace, on another person's device.
+    let member = admit(server.workspaces(), &workspace, &owner, 7).await;
+    let node = TreePath::workspace(&workspace)
+        .app(tilo_workspace_records::models::PROVIDER)
+        .kind(tilo_workspace_records::models::RESOURCE)
+        .rest()
+        .action(tilo_workspace_records::models::ASK);
+    record_grants(
+        server.workspaces(),
+        &workspace,
+        &[Grant::new(
+            "this member uses no model",
+            Grantee::person(hex::encode(member.user_public_key)),
+            node,
+            KindSet::READ,
+            Answer::Deny,
+            Grantee::person(hex::encode(owner.user_public_key)),
+        )],
+    )
+    .await;
+
+    // The member's own device asks the workspace's model, as Settings on their computer does.
+    let serde_json::Value::Object(arguments) =
+        serde_json::to_value(asking("what is planned?")).unwrap()
+    else {
+        panic!("a model request is an object");
+    };
+    let request = InvokeRequest::plain(
+        tilo_workspace_records::models::target(tilo_workspace_records::models::ASK),
+        arguments,
+    );
+    let page = actions.device_page(workspace_id, &member);
+    let refused = settled(page.invoke(&caller(&member), request))
+        .await
+        .expect_err("the workspace's grants refuse this member the model");
+    assert_eq!(refused, ActionCallError::NotPermitted);
+    assert_eq!(
+        refused.to_string(),
+        "the caller may not invoke this action",
+        "the words their window shows"
+    );
+    assert!(
+        scripted.asked().is_empty(),
+        "no model answered a member the workspace refuses"
+    );
+    server.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_models_turn_is_asked_of_the_device_that_serves_it_and_streams() {
     let dir = tempfile::tempdir().unwrap();

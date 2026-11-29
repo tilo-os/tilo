@@ -1209,6 +1209,57 @@ class OpsOnAnotherDevice(unittest.TestCase):
         self.assertEqual(walk.devices_of({"rust": {}}), [{"name": ""}])
 
 
+class SwitchingADeviceOff(unittest.TestCase):
+    """A walk can switch off another of the person's devices, as closing that computer does, so a
+    model it served reads offline from the one that stays. The first device is the walk's own and
+    never goes, and a walk of one device has nothing to switch off."""
+
+    class Session:
+        def __init__(self):
+            self.stopped = False
+
+        def stop(self):
+            self.stopped = True
+
+    def devices(self):
+        devices = walk.Devices("laptop", self.Session())
+        phone = self.Session()
+        devices.order.append("phone")
+        devices.sessions["phone"] = phone
+        return devices, phone
+
+    def test_hanging_up_ends_that_devices_session_and_leaves_the_first(self):
+        devices, phone = self.devices()
+        devices.hang_up("phone")
+        self.assertTrue(phone.stopped)
+        self.assertEqual(devices.order, ["laptop"])
+        self.assertEqual(devices.further(), [])
+
+    def test_the_first_device_is_the_one_that_stays(self):
+        devices, _phone = self.devices()
+        with self.assertRaises(walk.Failed):
+            devices.hang_up("laptop")
+
+    def test_a_device_the_walk_has_not_is_refused_by_name(self):
+        devices, _phone = self.devices()
+        with self.assertRaises(walk.Failed):
+            devices.hang_up("tablet")
+
+    def test_the_op_switches_off_a_device_the_walk_has(self):
+        devices, phone = self.devices()
+        walked = walk.Walk({"devices": ["laptop", "phone"], "tl": {}}, "tl",
+                           Path("/nonexistent"), Path("/nonexistent"),
+                           session=devices.sessions["laptop"], devices=devices)
+        self.assertEqual(walked.op({"hang_up": "phone"}), {"hung_up": "phone"})
+        self.assertTrue(phone.stopped)
+
+    def test_a_walk_of_one_device_has_none_to_switch_off(self):
+        alone = walk.Walk({"tl": {}}, "tl", Path("/nonexistent"), Path("/nonexistent"),
+                          session=self.Session())
+        with self.assertRaises(walk.Failed):
+            alone.op({"hang_up": "phone"})
+
+
 class WaitingForAnotherAppsActions(unittest.TestCase):
     """`wait_for: {"actions": {"app": ...}}` holds a step to the actions another app
     publishes. A window the shell restored beside the walk's own app is alive only

@@ -1741,6 +1741,9 @@ class Devices:
         #: The device daemons each further device started: the session's, as a device's own
         #: service is, and stopped with the walk.
         self.daemons: list[subprocess.Popen] = []
+        #: Each further device's daemon by the device's name, so one device can be switched off
+        #: on its own ([`hang_up`]) and its model read offline from the ones that stay.
+        self.device_daemons: dict[str, subprocess.Popen] = {}
         # What fell short of making the devices one person's in one workspace: every step after
         # it says what that leaves out, so the walk goes on and this is kept in its report.
         self.trouble: list[str] = []
@@ -1829,6 +1832,7 @@ class Devices:
                 stdout=daemon_log, stderr=subprocess.STDOUT, env=daemon_env,
                 start_new_session=True)
             self.daemons.append(daemon)
+            self.device_daemons[name] = daemon
             socket = profile_socket(daemon_env["XDG_RUNTIME_DIR"], state / "profile")
 
             def daemon_died():
@@ -1895,6 +1899,25 @@ class Devices:
                         lambda: front(other) == workspace, 30)
         return workspace
 
+    def hang_up(self, name: str) -> None:
+        """End the further device `name`'s session and its daemon, as a person switching that
+        computer off: the workspace then reaches it no more, so a model it served reads offline
+        from the devices that stay."""
+        if name == self.first:
+            raise Failed(f"the walk cannot hang up its first device ({name}): it is the one that "
+                         f"stays")
+        if name not in self.sessions:
+            raise Failed(f"the walk has no device {name!r} (it has {', '.join(self.order)})")
+        self.sessions[name].stop()
+        daemon = self.device_daemons.pop(name, None)
+        if daemon is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(daemon.pid, signal.SIGTERM)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                daemon.wait(30)
+            self.daemons = [kept for kept in self.daemons if kept is not daemon]
+        self.order = [kept for kept in self.order if kept != name]
+
     def stop(self) -> None:
         """Stop every further device's session and its daemon; the first is the walk's to stop."""
         for name in self.further():
@@ -1905,6 +1928,7 @@ class Devices:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 daemon.wait(30)
         self.daemons.clear()
+        self.device_daemons.clear()
 
 
 def start_devices(spec: dict, variant: str, session: Session, state: Path, out: Path,
@@ -3531,6 +3555,16 @@ class Walk:
         until_value(f"the window of {ident} to close",
                     lambda: all(w.get("app_id") != ident for w in self.session.windows(ident)), 10)
         return {"closed": ident}
+
+    def op_hang_up(self, value) -> dict:
+        """Switch off another device of the person, as closing that computer does: end
+        `value`'s session and its daemon, so the workspace reaches it no more and a model it
+        served reads offline on the devices that stay. A walk of one device has none to switch
+        off, and the first device is the one that stays."""
+        if self.devices is None:
+            raise Failed(f"the walk has one device, so there is no {value!r} to hang up")
+        self.devices.hang_up(value)
+        return {"hung_up": value}
 
     def op_catalogue(self, value) -> dict:
         """Every capability the desktop publishes now, kept in the step: each

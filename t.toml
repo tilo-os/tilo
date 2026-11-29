@@ -8277,7 +8277,7 @@ timeout_secs = 2400
 on = ["dispatch", "idle", "stable"]
 dispatch_inputs = { only = "", discover = "", walk = "" }
 [check.matrix]
-app = ["access-view", "api-tester", "backups", "capabilities", "capabilities-unused", "capabilities-unused-agent", "capabilities-unused-styles", "capture", "clocks", "code-editor", "devices", "displays-across-devices", "file-explorer", "git-client", "maps", "music", "notes", "osk", "passwords", "remote", "scratchpad", "settings", "shell", "shortcuts", "store", "tl-apps", "totp", "tube", "video-player"]
+app = ["access-view", "api-tester", "backups", "capabilities", "capabilities-unused", "capabilities-unused-agent", "capabilities-unused-styles", "capture", "clocks", "code-editor", "devices", "displays-across-devices", "file-explorer", "git-client", "maps", "music", "notes", "osk", "passwords", "remote", "scratchpad", "settings", "settings-model", "shell", "shortcuts", "store", "tl-apps", "totp", "tube", "video-player"]
 
 # The apps family's walks, one t job each: a slow or failing app costs its own job and no other
 # walk, and a change to one app's walk or package reruns that app alone (t keys each job by what
