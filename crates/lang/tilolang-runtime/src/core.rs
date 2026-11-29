@@ -56,28 +56,28 @@ use Imp::{
     MayRead, Me, Members, Mentions, MetaOf, MissingV, ModelCall, NoneV, Notice, Notify, Now,
     Occurrences, OfType, Outside, OutsideAt, PageCall, PdfFields, PdfImport, PdfLinks, PdfMarkup,
     PdfOutline, PdfPages, PdfPicture, PdfSave, PdfText, PersonNamed, Phrase, Presence, Print,
-    PrintRows, ProposalNote, Query, QueueBlock, RandomChoice, RandomFloat, RandomId, RandomInt,
-    RandomShuffle, Ranked, Reach, ReadText, ReadWith, RecNew, RecOwn, RecSetF, RecSetH, RecSetI,
-    RecordAt, RefEq, RefId, RefIs, RefLit, RelativeAgo, ResAddF, ResAddI, ResGetF, ResGetH,
-    ResGetI, ResSetF, ResSetH, ResSetI, ResTextSet, ResourceRef, RichAppended, RichCellWritten,
-    RichEmbed, RichEmpty, RichFromDocument, RichFromHtml, RichFromMarkdown, RichMarkdown,
-    RichMarked, RichNew, RichPart, RichRelinked, RichReplaced, RichResolved, RichStyleCopied,
-    RichStyleLook, RichStyleNames, RichStyleRemoved, RichStyleSet, RichTableEdited, RichTime,
-    RowKey, RowOpen, RunChanges, SeenBy, SetAdd, SetRemove, Sha256, SheetEdit, SheetEntry,
-    SheetFile, SheetNumbers, SheetOfFile, SheetRanges, SheetRecords, SheetValues, Single, SomeB,
-    SomeF, SomeH, SomeI, SortLit, SpaceF, SpaceI, Speakers, SpellLanguages, Spots, StageReading,
-    StateAt, StateGet, StateShown, Steps, StrCmp, StrConcat, StrContains, StrEndsWith, StrEq,
-    StrFind, StrJoin, StrLen, StrLit, StrLower, StrMatches, StrMisspelled, StrReplace, StrSlice,
-    StrSplit, StrStartsWith, StrSuggestions, StrToFloat, StrToInt, StrTrim, StrUpper, StrUrlDecode,
-    StrUrlEncode, StrWords, Suggest, Take, TextBytes, TimeClock, TimeDay, TimeDayIn, TimeFromWall,
-    TimeOfDay, TimeParse, TimeShift, TimeSpan, TimeWall, Today, ToolContainerShell, ToolContext,
-    ToolDocumentApps, ToolOpenLink, ToolOpenWith, ToolTerminal, TryCall, TryInvoke, TupleGetF,
-    TupleGetH, TupleGetI, TupleNew, TupleSetF, TupleSetH, TupleSetI, UiAction, UiActions, UiAnchor,
-    UiBind, UiBindBegin, UiBindState, UiBindStateAt, UiChild, UiChoose, UiNode, UiOn, UiPropB,
-    UiPropF, UiPropH, UiPropI, UiPropPic, Unreadable, Unseen, UnwrapF, UnwrapH, UnwrapI, ValueEq,
-    VaultCode, VersionChange, VersionEnd, Versions, WallClock, WebBody, WebDurationMs, WebGet,
-    WebHeaders, WebOk, WebPost, WebPostBytes, WebStatus, WebStatusText, WebText, WindowState,
-    Withdraw, Word, Zones,
+    PrintRows, ProposalNote, Query, QueueBlock, Quoted, RandomChoice, RandomFloat, RandomId,
+    RandomInt, RandomShuffle, Ranked, Reach, ReadText, ReadWith, RecNew, RecOwn, RecSetF, RecSetH,
+    RecSetI, RecordAt, RefEq, RefId, RefIs, RefLit, RelativeAgo, ResAddF, ResAddI, ResGetF,
+    ResGetH, ResGetI, ResSetF, ResSetH, ResSetI, ResTextSet, ResourceRef, RichAppended,
+    RichCellWritten, RichEmbed, RichEmpty, RichFromDocument, RichFromHtml, RichFromMarkdown,
+    RichMarkdown, RichMarked, RichNew, RichPart, RichRelinked, RichReplaced, RichResolved,
+    RichStyleCopied, RichStyleLook, RichStyleNames, RichStyleRemoved, RichStyleSet,
+    RichTableEdited, RichTime, RowKey, RowOpen, RunChanges, SeenBy, SetAdd, SetRemove, Sha256,
+    SheetEdit, SheetEntry, SheetFile, SheetNumbers, SheetOfFile, SheetRanges, SheetRecords,
+    SheetValues, Single, SomeB, SomeF, SomeH, SomeI, SortLit, SpaceF, SpaceI, Speakers,
+    SpellLanguages, Spots, StageReading, StateAt, StateGet, StateShown, Steps, StrCmp, StrConcat,
+    StrContains, StrEndsWith, StrEq, StrFind, StrJoin, StrLen, StrLit, StrLower, StrMatches,
+    StrMisspelled, StrReplace, StrSlice, StrSplit, StrStartsWith, StrSuggestions, StrToFloat,
+    StrToInt, StrTrim, StrUpper, StrUrlDecode, StrUrlEncode, StrWords, Suggest, Take, TextBytes,
+    TimeClock, TimeDay, TimeDayIn, TimeFromWall, TimeOfDay, TimeParse, TimeShift, TimeSpan,
+    TimeWall, Today, ToolContainerShell, ToolContext, ToolDocumentApps, ToolOpenLink, ToolOpenWith,
+    ToolTerminal, TryCall, TryInvoke, TupleGetF, TupleGetH, TupleGetI, TupleNew, TupleSetF,
+    TupleSetH, TupleSetI, UiAction, UiActions, UiAnchor, UiBind, UiBindBegin, UiBindState,
+    UiBindStateAt, UiChild, UiChoose, UiNode, UiOn, UiPropB, UiPropF, UiPropH, UiPropI, UiPropPic,
+    Unreadable, Unseen, UnwrapF, UnwrapH, UnwrapI, ValueEq, VaultCode, VersionChange, VersionEnd,
+    Versions, WallClock, WebBody, WebDurationMs, WebGet, WebHeaders, WebOk, WebPost, WebPostBytes,
+    WebStatus, WebStatusText, WebText, WindowState, Withdraw, Word, Zones,
 };
 
 pub type HResult<T> = Result<T, HostFail>;
@@ -818,7 +818,7 @@ impl Core {
             | FloatToStr | StrCmp | StrFind | StrSlice | StrReplace | StrUrlEncode
             | StrUrlDecode | StrTrim | StrLower | StrUpper | StrStartsWith | StrEndsWith
             | StrContains | StrSplit | StrJoin | StrMatches | StrMisspelled | StrSuggestions
-            | SpellLanguages | DurationText | RelativeAgo | Sha256 | Blake3 => {
+            | SpellLanguages | DurationText | RelativeAgo | Quoted | Sha256 | Blake3 => {
                 self.text_import(imp, mem, a)
             }
             IntMin | IntMax | IntClamp | IntAbs | FloatMin | FloatMax | FloatClamp | FloatAbs

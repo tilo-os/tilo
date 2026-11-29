@@ -61,6 +61,7 @@ impl Core {
             Imp::FloatToStr => self.ret_h(Value::Text(a.float(0)?.to_string())),
             Imp::DurationText => self.ret_h(Value::Text(tilolang::duration::text(a.long(0)?))),
             Imp::RelativeAgo => self.ago_import(a),
+            Imp::Quoted => self.quoted_import(a),
             Imp::StrCmp => {
                 let o = self.text(a.h(0)?)?.cmp(&self.text(a.h(1)?)?);
                 ret_i32(ordering_to_i32(o))
@@ -143,6 +144,17 @@ impl Core {
 
     /// How long ago a count of seconds was (`Imp::RelativeAgo`): the toolkit's words for it, read
     /// through the catalogue the host holds, and in the source language where it holds none.
+    /// `std.quote(text)`: the words between the quotation marks the reader's language sets them
+    /// in (`“text”`, `„text“`, `« text »`). A catalogue without them falls back to the marks this
+    /// source writes, so a package published before its window learned them still reads.
+    fn quoted_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        let text = self.text(a.h(0)?)?;
+        let words = self.words.borrow();
+        let open = words.word("quotation-open", &[], "\u{201c}");
+        let close = words.word("quotation-close", &[], "\u{201d}");
+        self.ret_h(Value::Text(format!("{open}{text}{close}")))
+    }
+
     fn ago_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
         let seconds = a.long(0)?;
         let bucket = tilo_formats::ago_bucket(seconds);

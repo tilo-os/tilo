@@ -196,3 +196,8 @@ tilolang-history-revert = Revert this change
 tilolang-call-microphone = Microphone
 tilolang-call-camera = Camera
 tilolang-call-people = In this call
+
+# The marks a panel sets what someone wrote in when it quotes it (`std.quote`): the reader's
+# language's own, so punctuation follows the sentence around it.
+quotation-open = “
+quotation-close = ”

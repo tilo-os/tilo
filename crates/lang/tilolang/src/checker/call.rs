@@ -110,6 +110,12 @@ impl Checker<'_> {
                     if name.name == "ago" {
                         return self.builtin_ago(args, span);
                     }
+                    // `std.quote(text)`: the words set in the quotation marks the reader's
+                    // language sets them in (`“text”`, `„text“`), as a panel quoting what
+                    // someone wrote says them.
+                    if name.name == "quote" {
+                        return self.builtin_quote(args, span);
+                    }
                 }
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == RANDOM)
                     && self.lookup(RANDOM).is_none()
@@ -3016,6 +3022,22 @@ impl Checker<'_> {
     /// `std.ago(seconds)`: how long ago a count of seconds was, in the words a person reads
     /// (`just now`, `3 min ago`, `yesterday`), in their language. No effect: it reads no clock,
     /// since the caller already counted the seconds.
+    fn builtin_quote(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        if args.len() != 1 || args.first().is_some_and(|a| a.name.is_some()) {
+            self.err(
+                "E022",
+                span,
+                "`std.quote` takes the words to quote: `std.quote(change_words)`",
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        }
+        let words = self.expr_as(&args[0].value, &Ty::Text);
+        Ex::host(Imp::Quoted, vec![words], Ty::Text)
+    }
+
     fn builtin_ago(&mut self, args: &[ast::Arg], span: Span) -> Ex {
         if args.len() != 1 || args.first().is_some_and(|a| a.name.is_some()) {
             self.err(

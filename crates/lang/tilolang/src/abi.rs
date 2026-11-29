@@ -701,5 +701,9 @@ imports! {
     // own settings say.
     FileTracksChanges = "file_tracks_changes" ([H] -> [I32]);
 
+    // `std.quote(text)`: the words set in the reader's language's quotation marks (`“text”`,
+    // `„text“`, `« text »`), so punctuation follows the person reading.
+    Quoted = "quoted" ([H] -> [H]);
+
     Abort = "abort" ([H] -> []);
 }

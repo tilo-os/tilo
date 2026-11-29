@@ -102,9 +102,50 @@ view inbox(i: Inbox) {
                 // type and the filter's key: neither is a declaration with an attribute.
                 _ if key == "d-so-tilo-inbox" => "Eingang".to_owned(),
                 _ if key.ends_with("-filter-pinned") => "Angeheftet".to_owned(),
+                // The marks a panel quotes what someone wrote in, which the window's own
+                // catalogue holds.
+                _ if key == "quotation-open" => "\u{201e}".to_owned(),
+                _ if key == "quotation-close" => "\u{201c}".to_owned(),
                 _ => source.to_owned(),
             }
         }
+    }
+
+    /// `std.quote(words)` sets them between the marks the reader's language quotes in: the
+    /// source's `“Ada”`, a German reader's `„Ada“`, and the source's marks where a catalogue
+    /// holds none.
+    #[test]
+    fn a_quoted_word_takes_the_readers_quotation_marks() {
+        const QUOTED: &str = r#"app so.tilo.quoted "Quoted"
+
+type Note {
+    text: Text = "Ada"
+}
+
+root Note
+
+default view note for Note
+
+view note(n: Note) {
+    ui.Text(std.quote(n.text))
+}
+"#;
+        let app = App::compile(QUOTED, &[]);
+        let shown = |rt: &Runtime| -> String {
+            let note = rt.create("Note").unwrap();
+            let mut view = rt
+                .open_view(&me(), &app.view("note"), vec![Value::resource(&note)])
+                .unwrap();
+            view.poll_patches().unwrap();
+            text_prop(of_kind(view.tree(), "ui.Text")[0], "value")
+        };
+        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        app.load(&rt);
+        assert_eq!(shown(&rt), "\u{201c}Ada\u{201d}", "the source's marks");
+        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        app.load(&rt);
+        rt.set_words(German);
+        assert_eq!(shown(&rt), "\u{201e}Ada\u{201c}", "a German reader's marks");
     }
 
     const TITLED: &str = r#"app so.tilo.notebook "Notebook"

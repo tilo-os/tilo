@@ -520,6 +520,7 @@ imports! {
     (StrUrlDecode, "str_url_decode", "i", "i"),
     (RichResolved, "rich_resolved", "iii", "i"),
     (FileTracksChanges, "file_tracks_changes", "i", "i"),
+    (Quoted, "quoted", "i", "i"),
     // The agent a member is: its own id, or empty for anyone who is not one.
     (ActorAgent, "actor_agent", "i", "i"),
 }
