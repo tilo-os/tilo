@@ -57,7 +57,11 @@ mod tests {
         crate::desktop::i18n::ensure();
         tilo_ui_base::i18n::I18nManager::set_locale("de-DE");
         assert_eq!(workspace(""), "Arbeitsbereich");
-        assert_eq!(strip_named("", 0), "Leiste 1");
+        assert_eq!(
+            strip_named("", 0),
+            "Streifen 1",
+            "the shell's word for a strip is the catalogue's"
+        );
         assert_eq!(workspace("Forschung"), "Forschung");
         tilo_ui_base::i18n::I18nManager::set_locale("en-US");
     }
