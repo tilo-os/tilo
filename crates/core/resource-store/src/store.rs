@@ -1008,6 +1008,7 @@ impl Store {
                 }
             }
         }
+        let holders = self.fold_holders(commit.doc, holders, &mut changes);
         let commit = &Commit {
             changes: &changes,
             ..*commit
@@ -1074,6 +1075,58 @@ impl Store {
                 }],
             });
         }
+    }
+
+    /// The holders `changes` moved that stand in the commit's own document `doc`, put with it:
+    /// one commit indexes both, where a commit of its own read its document's history again.
+    /// Answers the holders left, which another document holds and which take their own commits.
+    fn fold_holders(
+        &self,
+        doc: &str,
+        holders: BTreeSet<String>,
+        changes: &mut Vec<Change>,
+    ) -> BTreeSet<String> {
+        holders
+            .into_iter()
+            .filter(|holder| {
+                // A holder this commit removes leaves the index with the removal: its row is
+                // nobody's to put again.
+                let gone = changes
+                    .iter()
+                    .any(|change| matches!(change, Change::Remove { id, .. } if id == holder));
+                if gone {
+                    return true;
+                }
+                let Some(kind) = self.index.kind_anywhere(holder) else {
+                    return true;
+                };
+                let Some(held) = self.index.get(&kind, holder).cloned() else {
+                    return true;
+                };
+                if held.doc != doc {
+                    return true;
+                }
+                let Some(nested) = self.nested_at.get(holder).cloned() else {
+                    return true;
+                };
+                let mut fields = held.fields;
+                let own = fields.get(UPDATED).and_then(|cell| match cell {
+                    Cell::One(Value::Text(at)) => Some(at.as_str()),
+                    _ => None,
+                });
+                if own.is_none_or(|own| own < nested.as_str()) {
+                    fields.insert(UPDATED.to_owned(), Cell::One(Value::Text(nested)));
+                }
+                changes.push(Change::Put {
+                    kind,
+                    id: holder.clone(),
+                    parent: held.parent,
+                    order: held.order,
+                    fields,
+                });
+                false
+            })
+            .collect()
     }
 
     /// The time of the version of `doc` that removed `id`, as its stamp says.
