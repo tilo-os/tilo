@@ -377,10 +377,14 @@ async fn prepare_files(
     (blobs, total, plain, started, naming_took, cpu_at_start)
 }
 
-/// Wait until the server keeps the pieces the laptop's tree named, writing a record once a
-/// quarter of them are kept: answers the pieces still lacking and how long that write took.
+/// Wait until the laptop's pushes of the files' pieces are answered kept, writing a record once
+/// a quarter of them are: answers how long that write took.
+///
+/// A push is answered by the server when it keeps the content, so the pushes still going are the
+/// pieces still lacking, counted without asking the server's store: a store looked at while it is
+/// written reads its whole index again for every look.
 async fn wait_for_move(
-    kept: &tilo_content::ContentStore,
+    copies: &tilo_workspace_service::workspaces::Workspaces,
     tree: &tilo_fs::tree_sync::TreeSync,
     writes: &mut tokio::sync::broadcast::Receiver<
         tilo_workspace_service::workspaces::ResourceWrite,
@@ -388,20 +392,22 @@ async fn wait_for_move(
     workspace: &str,
     started: Instant,
     waited: Duration,
-    blobs: Vec<String>,
     pieces: usize,
-) -> (Vec<String>, Option<Duration>) {
-    let mut lacking = blobs;
+) -> Option<Duration> {
     let mut told = Instant::now();
     let mut live = None;
-    while !lacking.is_empty() && started.elapsed() < waited {
-        lacking.retain(|blob| !kept.has(blob));
+    // Whether the pushes were seen going at all: before the task that reads the versions puts
+    // the first of them in, none is going and the move is not over, only not begun.
+    let mut began = false;
+    loop {
+        let going = copies.content_going(workspace);
+        began |= going > 0;
+        if (began && going == 0) || started.elapsed() >= waited {
+            break;
+        }
         // Once a quarter of the pieces are kept, with the rest on their way, the laptop writes a
         // record, and the server takes it in as fast as when nothing else moves.
-        if live.is_none()
-            && lacking.len().saturating_mul(4) <= pieces.saturating_mul(3)
-            && !lacking.is_empty()
-        {
+        if live.is_none() && going.saturating_mul(4) <= pieces.saturating_mul(3) {
             while writes.try_recv().is_ok() {}
             let edited = Instant::now();
             tree.change(None, |namespace| {
@@ -431,15 +437,16 @@ async fn wait_for_move(
             eprintln!(
                 "{:>6.1?}: {} of {pieces} pieces kept",
                 started.elapsed(),
-                pieces.saturating_sub(lacking.len())
+                pieces.saturating_sub(going)
             );
         }
-        // Each look costs a lookup per piece still lacking: often enough to time the move
-        // to a quarter second, rarely enough not to slow it.
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        // The push moved when an answer came: looked at again then, and at the end of what the
+        // move is given in case one answer never comes.
+        let left = waited.saturating_sub(started.elapsed());
+        let _ = tokio::time::timeout(left.max(Duration::from_millis(250)), copies.content_moved())
+            .await;
     }
-    lacking.retain(|blob| !kept.has(blob));
-    (lacking, live)
+    live
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
@@ -524,18 +531,19 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         .get(&workspace)
         .expect("the server keeps the workspace's content");
     let waited = waited_for(plain.fastest.saturating_mul(WITHIN_COPY).max(AT_LEAST));
-    let (mut lacking, live) = wait_for_move(
-        &kept,
+    let live = wait_for_move(
+        &copies,
         &tree,
         &mut writes,
         &workspace,
         started,
         waited,
-        blobs,
         pieces,
     )
     .await;
-    lacking.retain(|blob| !kept.has(blob));
+    // Each piece is asked of the server's store once, after the pushes were answered: whether it
+    // is there, not only that the laptop heard it was.
+    let lacking: Vec<String> = blobs.into_iter().filter(|blob| !kept.has(blob)).collect();
     let took = started.elapsed();
     let cpu = cpu_used().saturating_sub(cpu_before);
     plain.copy_again();
