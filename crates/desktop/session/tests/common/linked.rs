@@ -23,7 +23,9 @@ use tilo_actions::remote::{RemoteActionTarget, workspace_provider};
 use tilo_app_launch::{Launch, SessionEnvironment};
 use tilo_compositor::{InputEvent, OutputConfig};
 use tilo_session::apps::Apps;
-use tilo_session::{AppActions, AppLists, AppSocket, Launches, Lists, Options, Session};
+use tilo_session::{
+    AppActions, AppLists, AppSocket, BeforeShell, Launches, Lists, Options, Session,
+};
 use tilo_session_client::daemon_documents::{DaemonShell, inherited_link, whole};
 
 use crate::common::{HEIGHT, WIDTH, wait_for};
@@ -39,6 +41,10 @@ pub struct Builder {
     start_it: bool,
     person: String,
     services: Vec<Box<dyn tilo_service::Service>>,
+    /// What stands in front of the shell before the person used it, as a first use does.
+    setup: Option<BeforeShell>,
+    /// The tree's apps to install beside the fixture's, by directory under `apps/tl`.
+    extra: Vec<String>,
 }
 
 impl Builder {
@@ -50,6 +56,8 @@ impl Builder {
             start_it: true,
             person: "Ada".to_owned(),
             services: Vec::new(),
+            setup: None,
+            extra: Vec::new(),
         }
     }
 
@@ -62,6 +70,8 @@ impl Builder {
             start_it: false,
             person: "Ada".to_owned(),
             services: Vec::new(),
+            setup: None,
+            extra: Vec::new(),
         }
     }
 
@@ -73,6 +83,8 @@ impl Builder {
             start_it: false,
             person: "Ada".to_owned(),
             services: Vec::new(),
+            setup: None,
+            extra: Vec::new(),
         }
     }
 
@@ -81,6 +93,20 @@ impl Builder {
     #[must_use]
     pub fn service(mut self, service: Box<dyn tilo_service::Service>) -> Self {
         self.services.push(service);
+        self
+    }
+
+    /// Stand `setup` in front of the shell, as a computer's first use does.
+    #[must_use]
+    pub fn setup(mut self, setup: BeforeShell) -> Self {
+        self.setup = Some(setup);
+        self
+    }
+
+    /// Install the tree's apps `apps` beside the fixture's.
+    #[must_use]
+    pub fn installing_beside(mut self, apps: &[&str]) -> Self {
+        self.extra = apps.iter().map(|app| (*app).to_owned()).collect();
         self
     }
 
@@ -101,7 +127,7 @@ impl Builder {
         // a link it closes and a call it refuses are explained there.
         crate::common::people::install_log();
         let within = tilo_test_env::hang_bound();
-        let (home, launcher) = home_with_apps(self.app.is_some());
+        let (home, launcher) = home_with_apps(self.app.is_some(), &self.extra);
         // The store the fixture's apps are installed in: a test that installs a package of its own
         // (a theme's bundle) reads the same store the launcher runs its apps from.
         let store = home.data().join("tilo-apps");
@@ -152,6 +178,9 @@ impl Builder {
                     shell_link: Some(session_link),
                     shell_daemon: Some(Box::new((daemon, profile, home))),
                     wake,
+                    // An app's window draws in this run's session binary, its render service.
+                    render_service: Some(tilo_test_env::package_binary!("tilo-session")),
+                    setup: self.setup,
                     ..Options::default()
                 },
                 &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
@@ -202,7 +231,10 @@ impl Builder {
 ///
 /// # Panics
 /// The home cannot be made, a package cannot be installed, or no run built the launcher.
-fn home_with_apps(installs: bool) -> (tilo_test_env::TestHome, std::path::PathBuf) {
+fn home_with_apps(
+    installs: bool,
+    extra: &[String],
+) -> (tilo_test_env::TestHome, std::path::PathBuf) {
     let mut home = tilo_test_env::TestHome::new().expect("a home for this computer");
     let identity = home.root().join("identity");
     home.env()
@@ -214,6 +246,9 @@ fn home_with_apps(installs: bool) -> (tilo_test_env::TestHome, std::path::PathBu
         return (home, launcher);
     }
     crate::common::dev_apps::install(&store, &home.state().join("tilolang"));
+    for app in extra {
+        crate::common::dev_apps::install_tree_app(app, &store);
+    }
     crate::common::dev_apps::install_runtimes(&home.data().join("tilo-apps/runtimes"));
     home.env().set(
         "TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE",

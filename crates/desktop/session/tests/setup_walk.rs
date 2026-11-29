@@ -158,6 +158,101 @@ fn a_person_creates_an_identity_and_reaches_the_desktop_by_what_setup_shows() {
     });
 }
 
+/// A setup whose identity is made in memory, ending on the hand-off with `Windows`'s things on
+/// offer: the hand-off's row for bringing them over shows only when setup found a system to
+/// bring them from.
+fn hand_off() -> Ceremony {
+    let record = std::env::temp_dir().join("tilo-setup-walk/primary.json");
+    Ceremony::with_minter(Box::new(move || {
+        Ok(MintedIdentity {
+            fingerprint: "ab".repeat(32),
+            path: record.clone(),
+        })
+    }))
+    .with_old_system(Some("Windows".to_owned()))
+}
+
+/// A session as a computer starting its first use signs in to it: a device's daemon, the apps it
+/// starts, and `setup` in front of the shell.
+fn session_starting(with: Ceremony) -> crate::common::linked::Fixture {
+    crate::common::linked::Builder::installing(crate::common::linked::DEFAULT_APP)
+        .setup(BeforeShell::Ceremony(Box::new(with)))
+        .installing_beside(&["migrate", "settings", "store"])
+        .start()
+}
+
+/// The hand-off's accounts row, and the app it opens.
+const ACCOUNTS: &str = "Connect your accounts";
+const SETTINGS: &str = "so.tilo.settings";
+
+/// A session standing on the hand-off page, the desktop it hands over to standing under it.
+fn at_the_hand_off() -> crate::common::linked::Fixture {
+    let mut fixture = session_starting(hand_off());
+    let session = &mut fixture.session;
+    until(session, "the shell's record kept", |session| {
+        session.shell_record_kept()
+    });
+    until(session, "the desktop under setup", |session| {
+        session.shell_control("Open an app").is_some()
+    });
+    session.step(Duration::from_millis(1)).expect("a frame");
+    assert!(session.setup_up(), "setup stands in front of the shell");
+    to_backup(session);
+    press(session, LATER);
+    shows(session, WELCOME);
+    fixture
+}
+
+/// See setup leave through `row`, and nothing the row asked was refused.
+#[track_caller]
+fn leaves_setup(session: &mut Session, row: &str) {
+    until(session, &format!("{row} leaves setup"), |session| {
+        !session.setup_up()
+    });
+    assert!(
+        session.shell_refusals().is_empty(),
+        "{row}: the hand-off's row reached the session: {:?}",
+        session.shell_refusals()
+    );
+}
+
+#[track_caller]
+fn opens_settings(session: &mut Session) {
+    until(session, "the accounts open Settings", |session| {
+        crate::common::places(session)
+            .iter()
+            .any(|place| place.shows == SETTINGS)
+    });
+}
+
+#[test]
+fn each_hand_off_row_finishes_setup() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for row in [
+        "Bring your things from Windows",
+        ACCOUNTS,
+        "Choose apps in the Store",
+    ] {
+        let mut fixture = at_the_hand_off();
+        press(&mut fixture.session, row);
+        leaves_setup(&mut fixture.session, row);
+    }
+}
+
+/// The accounts row pressed by assistive technology and by hand: setup finishes and Settings opens.
+#[test]
+fn the_accounts_row_opens_settings_either_way_it_is_pressed() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut a11y = at_the_hand_off();
+    press(&mut a11y.session, ACCOUNTS);
+    leaves_setup(&mut a11y.session, ACCOUNTS);
+    opens_settings(&mut a11y.session);
+    let mut hand = at_the_hand_off();
+    crate::common::press_control(&mut hand.session, ACCOUNTS);
+    leaves_setup(&mut hand.session, ACCOUNTS);
+    opens_settings(&mut hand.session);
+}
+
 /// Creating waits for the acknowledgement, and a click on the acknowledgement's words, not only
 /// on its box, is what ticks it.
 #[test]
@@ -175,10 +270,34 @@ fn creating_waits_for_the_acknowledgement_its_words_tick() {
         "nothing is created before the person acknowledged it"
     );
 
-    // The pointer lands on the sentence, well past the box at its leading edge.
+    // The mark the person sees: the acknowledgement's box, read as assistive technology reads it.
+    let marked = |session: &Session| {
+        session.a11y_windows().iter().any(|(_, _, tree)| {
+            tree.nodes.iter().any(|(_, node)| {
+                node.label() == Some(UNDERSTOOD)
+                    && node.toggled() == Some(ui::accesskit::Toggled::True)
+            })
+        })
+    };
+    // The pointer lands on the sentence, well past the box at its leading edge: the words tick
+    // it as the box does, as one row.
     let (x, y, width, height) = rect_of(&mut session, UNDERSTOOD);
     click(&mut session, (x + width * 0.75, y + height / 2.0));
-    settle(&mut session);
+    until(
+        &mut session,
+        "a press on the sentence ticks it",
+        |session| marked(session),
+    );
+    click(&mut session, (x + 8.0, y + height / 2.0));
+    until(
+        &mut session,
+        "a press on the box ticks it off again",
+        |session| !marked(session),
+    );
+    click(&mut session, (x + width * 0.75, y + height / 2.0));
+    until(&mut session, "the sentence ticks it back on", |session| {
+        marked(session)
+    });
     press(&mut session, CREATE);
     shows(&mut session, BACKUP_STEP);
 }

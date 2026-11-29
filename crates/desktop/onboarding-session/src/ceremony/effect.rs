@@ -23,6 +23,9 @@ pub const CHOICES: &[&str] = &[
     "another-copy",
     "tour",
     "install-codecs",
+    "migrate",
+    "accounts",
+    "store",
 ];
 
 /// The fields a value is entered into that are not secret.

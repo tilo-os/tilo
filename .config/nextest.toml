@@ -308,11 +308,18 @@ setup = "pam-module"
 gpu-golden = { max-threads = 1 }
 imager-durable-disk = { max-threads = 2 }
 agent-sessions = { max-threads = 2 }
+# The first-use setup reads its session through one process-wide hook, so setup's sessions stand
+# one at a time: a second started beside the first takes the hook from it.
+setup-walk = { max-threads = 1 }
 
 # Golden rendering shares Vulkan resources across test processes.
 [[profile.default.overrides]]
 filter = '(package(tilo-ui-app) and test(typography_visual_regression::))'
 test-group = "gpu-golden"
+
+[[profile.default.overrides]]
+filter = 'package(tilo-session) and binary(it) and test(setup_walk::)'
+test-group = "setup-walk"
 
 # What a person's interactions at 10k tasks cost, printed on a pass too: the
 # reading against the targets it is held to, so a drift toward them shows in
