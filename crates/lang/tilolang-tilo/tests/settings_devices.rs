@@ -44,7 +44,7 @@ fn key(id: &str, label: &str, kind: &str) -> serde_json::Value {
         "expires_ms": null,
         "last_active_ms": 1_760_003_600_000_i64,
         "workspace": "",
-        // What the key does for the person, which its row says.
+        // What the device does for the person, which its row says.
         "runs_work": true,
         "offers_compute": false,
         "keeps": [],
@@ -59,6 +59,8 @@ fn devices_reading() -> String {
     let mut other = key("02".repeat(32).as_str(), "Ada's desktop", "device");
     other["online"] = serde_json::json!(true);
     other["nearby"] = serde_json::json!(true);
+    other["offers_compute"] = serde_json::json!(true);
+    other["keeps"] = serde_json::json!(["Studio"]);
     let mut agent = key("03".repeat(32).as_str(), "Claude Code", "agent");
     agent["agent"] = serde_json::json!("Claude Code");
     agent["online"] = serde_json::json!(true);
@@ -436,6 +438,60 @@ fn naming_a_key_hands_its_name_to_the_devices_resource() {
     };
     assert_eq!(arg("device"), Some(Value::text("02".repeat(32).as_str())));
     assert_eq!(arg("name"), Some(Value::text("The studio desktop")));
+}
+
+/// What a device does for the person stands on its own row, drawn by the device's own view: the
+/// workspaces it keeps and the work it runs, and the one control that stops it there.
+#[test]
+fn a_devices_row_says_what_it_does_for_the_person() {
+    let pane = pane();
+    let shown = texts(&pane.view);
+    for word in [
+        "Workspaces it keeps",
+        "Your shortcuts",
+        "Your agents' turns",
+        "Offloaded work",
+        "Not on this device",
+        "Runs them",
+        "Takes them",
+        "Takes it",
+        "Your work runs here",
+    ] {
+        assert!(shown.iter().any(|line| line == word), "{word}: {shown:?}");
+    }
+    assert!(
+        shown.iter().any(|line| line.contains("Studio")),
+        "the workspaces the device keeps read on its row: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|line| line == "Stop my work here"),
+        "the control that stops the person's work there stands on its row: {shown:?}"
+    );
+}
+
+/// Stopping the person's work on a device writes the record that decides it, through the action
+/// that keeps it: `set-device-work` is what the session asks for `run-work`.
+#[test]
+fn stopping_work_on_a_device_asks_the_devices_record_to_stop_it() {
+    let pane = pane();
+    let seen = watching(&pane);
+    let stop = labelled(pane.view.tree(), "ui.Button", "Stop my work here");
+    pane.view
+        .press_answering(&pane.host, &me(), &stop)
+        .expect("the work is stopped there");
+    let args = asked(&seen, "so.tilo.device", "run-work");
+    let arg = |wanted: &str| {
+        args.iter()
+            .find(|(named, _)| named == wanted)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(arg("runs"), Some(Value::Bool(false)));
+    assert!(
+        args.iter().any(|(named, value)| named == "device"
+            && (*value == Value::text("02".repeat(32).as_str())
+                || *value == Value::text("01".repeat(32).as_str()))),
+        "the record is written for a device of the person's: {args:?}"
+    );
 }
 
 /// Stopping an agent and letting it go on are the MCP server's own verbs, named by its grant and

@@ -183,7 +183,7 @@ view devices_pane() {
                 ui.Button("Add a device", icon: .monitor_smartphone, role: .primary) {
                     on press: add_device()
                 }
-                ui.Button("Connect an agent or computer", icon: .plus) {
+                ui.Button("Connect an agent", icon: .plus, size: .small) {
                     on press: device.show_connect(device.invite)
                 }
             }
@@ -311,43 +311,9 @@ view devices_pane() {
                     computer_facts(one)
                     // What this device does for the person, from the records that decide it: the
                     // workspaces it keeps, the work it runs, and the one control that stops it.
-                    // They stand on the device's own row, never in a list of their own.
-                    ui.PropertyList {
-                        ui.Property(
-                            "Workspaces it keeps",
-                            if one.keeps.is_empty() { "None here" } else { one.keeps.join(", ") },
-                        )
-                        ui.Property(
-                            "Your shortcuts",
-                            if one.runs_work { "Runs them" } else { "Does not run them" },
-                        )
-                        ui.Property(
-                            "Your agents' turns",
-                            if one.offers_compute { "Takes them" } else { "Does not take them" },
-                        )
-                        ui.Property(
-                            "Offloaded work",
-                            if one.offers_compute and one.runs_work {
-                                "Takes it"
-                            } else { "Does not take it" },
-                        )
-                        ui.Property(
-                            "Not on this device",
-                            if one.runs_work {
-                                "Your work runs here"
-                            } else { "Your work is stopped here" },
-                        )
-                    }
-                    ui.Button(
-                        if one.runs_work { "Stop my work here" } else { "Run my work here" },
-                        size: .small,
-                    ) {
-                        on press: device.run_work(
-                            device.devices,
-                            device: one.id,
-                            runs: not one.runs_work,
-                        )
-                    }
+                    // The device's own view draws it, here as a row of this list and on Remote's
+                    // page, so the same facts read the same words wherever they stand.
+                    device.device_view(device.devices, key: one.id, place: "row")
                 }
                 if renaming == one.id {
                     name_field(one, renaming, name_draft)
@@ -390,7 +356,6 @@ view devices_pane() {
                 } else {
                     "Carry it to another computer, sealed with a passphrase you choose"
                 },
-                icon: .key,
             ) {
                 trailing: {
                     ui.Button("Back up", size: .small) {
