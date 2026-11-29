@@ -1140,7 +1140,18 @@ impl HostInner {
         let invoker = request
             .caller
             .map_or_else(|| self.viewer.clone(), |caller| caller.actor.clone());
-        // A bound control's edit of a field is no declared action: it writes the field itself.
+        // A bound control's edit of a field is no declared action: it writes the field itself,
+        // once the authority lets the invoker change the app's resources, as a window's edit is
+        // decided. A viewer, or an agent acting for one, is refused before anything is written.
+        if crate::publish::is_direct_edit(request.action_id)
+            && !self.runtime.may_edit(&invoker, &package.meta.app)
+        {
+            return Err(format!(
+                "{} may not change {}",
+                tilolang_runtime::ids::actor_text(&invoker),
+                package.meta.app
+            ));
+        }
         if let Some(edit) = crate::publish::plan_edit(&self.store, &package.meta, request, &invoker)
         {
             return edit;

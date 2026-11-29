@@ -1250,9 +1250,17 @@ impl Store {
             None => self.place(kind, resource.parent.as_deref(), &resource.readers),
         };
         let called = self.stamp_for(&doc_id, stamp, &held_by_put(kind, id, &resource));
+        let merging = self.merging(kind, None);
         let doc = self.doc(&doc_id)?;
         // A put of what the document holds already changes nothing, and writes nothing.
-        let change = put_fields(doc, kind, id, &resource, &called, under.as_ref())?;
+        let change = put_fields(
+            doc,
+            (kind, id),
+            &resource,
+            &merging,
+            &called,
+            under.as_ref(),
+        )?;
         let heads = doc.get_heads();
         self.commit(&Commit {
             doc: &doc_id,
@@ -1309,8 +1317,9 @@ impl Store {
         // wrote the document locally.
         draft.set_actor(automerge::ActorId::from(author.as_slice()));
         let stamp = stamp.for_change(&held_by_put(kind, id, resource));
-        let Some(change) =
-            put_fields(&mut draft, kind, id, resource, &stamp, None).map_err(|e| e.to_string())?
+        let merging = self.merging(kind, schema);
+        let Some(change) = put_fields(&mut draft, (kind, id), resource, &merging, &stamp, None)
+            .map_err(|e| e.to_string())?
         else {
             return Ok(None);
         };
@@ -3230,6 +3239,22 @@ impl Store {
         self.schema.get(kind).and_then(|ty| ty.origin.as_deref())
     }
 
+    /// The fields of `kind` whose text merges character by character, as the store's types or
+    /// `schema` declare it.
+    fn merging(&self, kind: &str, schema: Option<&Schema>) -> BTreeSet<String> {
+        std::iter::once(&*self.schema)
+            .chain(schema)
+            .find_map(|schema| schema.get(kind))
+            .map(|ty| {
+                ty.fields
+                    .iter()
+                    .filter(|field| field.merges)
+                    .map(|field| field.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Takes the types `schema` declares into those a peer's change is checked against.
     ///
     /// A type's declaration only adds to the one the store holds of it: fields and containers
@@ -4177,6 +4202,7 @@ fn read_as_of(
                 AmValue::Object(ObjType::Map) => {
                     Cell::Set(look.keys(&obj).into_iter().map(Value::Text).collect())
                 }
+                AmValue::Object(ObjType::Text) => Cell::One(Value::Text(look.text(&obj))),
                 value => Cell::One(value_of(&value)),
             };
             fields.insert(name, cell);
@@ -4236,11 +4262,13 @@ fn commit_options(under: Option<&(automerge::ActorId, i64)>, stamp: &Stamp) -> C
     }
 }
 
+/// Writes `resource` as the record `id` of `kind`, field by field; `merging` names the fields
+/// whose text merges character by character ([`crate::schema::Field::merges`]).
 fn put_fields(
     doc: &mut Automerge,
-    kind: &str,
-    id: &str,
+    (kind, id): (&str, &str),
     resource: &Resource,
+    merging: &BTreeSet<String>,
     stamp: &Stamp,
     under: Option<&(automerge::ActorId, i64)>,
 ) -> Result<Option<AmChange>, StoreError> {
@@ -4277,11 +4305,30 @@ fn put_fields(
     for (name, cell) in &resource.fields {
         match cell {
             Cell::One(value) => {
-                let held = tx
-                    .get(&fields, name.as_str())?
-                    .map(|(held, _)| value_of(&held));
-                if held.as_ref() != Some(value) {
-                    tx.put(&fields, name.as_str(), scalar(value))?;
+                let held = tx.get(&fields, name.as_str())?;
+                match (held, value) {
+                    // A text held as text stays text: what is written is the splice from what it
+                    // holds, so a concurrent splice of the same text keeps both.
+                    (Some((AmValue::Object(ObjType::Text), text)), Value::Text(new)) => {
+                        let was = tx.text(&text)?;
+                        splice_to(&mut tx, &text, &was, new)?;
+                    }
+                    // A text that merges, written for the first time or over a value it held
+                    // whole, becomes text.
+                    (held, Value::Text(new))
+                        if merging.contains(name)
+                            && !held.as_ref().is_some_and(|(held, _)| {
+                                held.is_scalar() && value_of(held) == *value
+                            }) =>
+                    {
+                        let text = tx.put_object(&fields, name.as_str(), ObjType::Text)?;
+                        splice_to(&mut tx, &text, "", new)?;
+                    }
+                    (held, _) => {
+                        if held.map(|(held, _)| value_of(&held)).as_ref() != Some(value) {
+                            tx.put(&fields, name.as_str(), scalar(value))?;
+                        }
+                    }
                 }
             }
             Cell::Set(members) => {
@@ -4301,6 +4348,21 @@ fn put_fields(
     }
     let (hash, _) = tx.commit_with(commit_options(under, stamp));
     Ok(hash.and_then(|_| doc.get_last_local_change()))
+}
+
+/// Splices `text`, which holds `was`, until it holds `new`: only the characters between what the
+/// two share at either end change.
+fn splice_to(
+    tx: &mut automerge::transaction::Transaction<'_>,
+    text: &ObjId,
+    was: &str,
+    new: &str,
+) -> Result<(), automerge::AutomergeError> {
+    let Some(splice) = tilo_actions::splice_between(was, new) else {
+        return Ok(());
+    };
+    let delete = isize::try_from(splice.delete).map_err(|_| automerge::AutomergeError::Fail)?;
+    tx.splice_text(text, splice.at, delete, &splice.insert)
 }
 
 /// One document a restore writes: where it goes back to, and which resources of it go back.

@@ -1,12 +1,12 @@
-//! One workspace, one checklist, two members' devices: a hand-written Rust app keeps its state in
-//! the workspace, so the item the first member adds and the title they type arrive in the window
+//! One workspace, one checklist, two members' devices: a tilolang app keeps its state in the
+//! workspace, so the item the first member adds and the title they type arrive in the window
 //! open on the other member's laptop, with the typist's caret, and each sees the other's caret
 //! move; both members typing in one title at once merge their words; the first member's undo takes
 //! back only their own step; and the checklist's history on the second device names each edit by
 //! the member who made it.
 //!
 //! Both devices are real sessions, joined to one workspace a site serves, each running the
-//! installed Shared Checklist example app: the checklist is the workspace's record, so this is the
+//! installed Shared Checklist example package: the checklist is the workspace's record, so this is the
 //! path a person takes when they add a thing on one device and look at the other.
 
 #![cfg(target_os = "linux")]
@@ -27,8 +27,20 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use tilo_actions::remote::{RemoteActionMessage, ResourceReadRequest};
 
 use crate::common::people::{Device, SHARED_CHECKLIST, show, two_people_at_a_site_carrying};
+
+/// The ids the example declares its types, fields and actions by.
+const IDS: &str = include_str!("../../../../examples/apps/shared-checklist/app.ids");
+
+/// The id the example declares `name` by (`Item.title`, `add@Checklist`).
+fn declared(name: &str) -> &'static str {
+    IDS.lines()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix(" = "))
+        .unwrap_or_else(|| panic!("the example declares {name}"))
+        .trim()
+}
 
 /// The item both devices read, and what the first member types after it.
 const ADDED: &str = "Buy milk";
@@ -50,43 +62,85 @@ fn open_the_checklist(first: &Device, second: &Device) {
     }
 }
 
-/// The checklist as the app on `device` publishes it: its outline, the tree its window draws, with
-/// every item's title as its value.
-fn outline(device: &Device) -> Option<Value> {
-    let answer = device.app_act(SHARED_CHECKLIST, "outline", &json!({}));
-    answer.pointer("/update/output/value").cloned()
+/// The checklist as `device`'s workspace service keeps it: its document, which the window draws.
+#[track_caller]
+fn checklist_document(device: &Device, workspace: &str) -> Option<automerge::AutoCommit> {
+    let result = match device.frame(RemoteActionMessage::ResourceRead {
+        correlation: 1,
+        on_behalf_of: None,
+        read: ResourceReadRequest {
+            workspace: workspace.to_owned(),
+            app: SHARED_CHECKLIST.to_owned(),
+            // The app's one record of the workspace.
+            record: String::new(),
+            joined: false,
+            after: None,
+            wait_ms: Some(1_000),
+            answer: tilo_actions::remote::ReadAnswer::Document,
+        },
+    }) {
+        RemoteActionMessage::ResourceReading { result, .. } => result,
+        other => panic!("{} answers a record read with {other:?}", device.label),
+    };
+    let readings: Value = serde_json::from_str(
+        &result.unwrap_or_else(|error| panic!("{} reads the checklist: {error}", device.label)),
+    )
+    .expect("a reading is JSON");
+    let document = readings["records"]
+        .as_array()
+        .and_then(|records| records.first())
+        .and_then(|record| record["document"].as_str())?;
+    let bytes = hex::decode(document).expect("a document is hex");
+    Some(automerge::AutoCommit::load(&bytes).expect("the checklist is an automerge document"))
 }
 
-/// The one item's title the outline `value` holds, wherever the tree nests it.
-fn title_in(value: &Value) -> Option<String> {
-    match value {
-        Value::Object(fields) => {
-            if fields
-                .get("control")
-                .and_then(Value::as_str)
-                .is_some_and(|control| control.starts_with("title:"))
-                && let Some(title) = fields.get("value").and_then(Value::as_str)
-            {
-                return Some(title.to_owned());
+/// The text of every `title` held under `at`, however the checklist nests its items.
+fn titles_under(document: &automerge::AutoCommit, at: &automerge::ObjId, out: &mut Vec<String>) {
+    use automerge::ReadDoc as _;
+    for key in document.keys(at).collect::<Vec<_>>() {
+        let Ok(Some((value, id))) = document.get(at, key.as_str()) else {
+            continue;
+        };
+        match value {
+            automerge::Value::Object(automerge::ObjType::Text) if key == "title" => {
+                out.extend(document.text(&id).ok());
             }
-            fields.values().find_map(title_in)
+            automerge::Value::Object(automerge::ObjType::Map | automerge::ObjType::Table) => {
+                titles_under(document, &id, out);
+            }
+            automerge::Value::Object(automerge::ObjType::List) => {
+                for index in 0..document.length(&id) {
+                    if let Ok(Some((automerge::Value::Object(_), item))) = document.get(&id, index)
+                    {
+                        titles_under(document, &item, out);
+                    }
+                }
+            }
+            _ => {}
         }
-        Value::Array(items) => items.iter().find_map(title_in),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => None,
     }
 }
 
-/// The one item's title as the app on `device` draws it.
-fn title_on(device: &Device) -> Option<String> {
-    title_in(&outline(device)?)
+/// The one item's title as the app on `device` reads it, the words its window draws; `None`
+/// while the checklist holds no item.
+fn title_on(device: &Device, workspace: &str) -> Option<String> {
+    let document = checklist_document(device, workspace)?;
+    let mut titles = Vec::new();
+    titles_under(&document, &automerge::ROOT, &mut titles);
+    assert!(
+        titles.len() <= 1,
+        "{}'s checklist holds one item: {titles:?}",
+        device.label
+    );
+    titles.pop()
 }
 
 /// Wait until the app on `device` draws exactly `wanted` as its item's title.
 #[track_caller]
-fn wait_for_title(device: &Device, wanted: &str) -> String {
+fn wait_for_title(device: &Device, workspace: &str, wanted: &str) -> String {
     let deadline = tilo_test_env::hang_deadline();
     loop {
-        let read = title_on(device);
+        let read = title_on(device, workspace);
         if read.as_deref() == Some(wanted) {
             return wanted.to_owned();
         }
@@ -110,9 +164,10 @@ fn title_rect(device: &Device) -> [f64; 4] {
     let title = targets
         .iter()
         .find(|target| {
+            // The field an item's title is bound to, as the window names the control.
             target["identity"]
                 .as_str()
-                .is_some_and(|identity| identity.starts_with("title:"))
+                .is_some_and(|identity| identity.contains(declared("Item.title")))
         })
         .unwrap_or_else(|| {
             panic!(
@@ -161,45 +216,56 @@ fn press_key(device: &Device, key: &str) {
     );
 }
 
-/// The checklist's versions as the app on `device` lists them, each with the member it is
-/// attributed to: an entry that leaves `by` out is the version before's, as the answer says.
+/// One change of the checklist as `device` keeps it: the stamp it was written with (who made
+/// it, the action it was, the invocation it belongs to, the one it takes back).
+type Step = tilo_actions::stamp::Stamp;
+
+/// Whether the member whose key is `member` (hex) made `step`.
+fn by(step: &Step, member: &str) -> bool {
+    step.invoker.contains(member)
+}
+
+/// Whether `step` is text typed into a field: the only field this test types in is a title.
+fn is_title_edit(step: &Step) -> bool {
+    step.undoes.is_none() && step.verb == "edit-text"
+}
+
+/// The checklist's changes as `device` keeps them, oldest first.
 #[track_caller]
-fn attributed_history(device: &Device) -> Vec<(String, Value)> {
-    let answer = device.app_act(SHARED_CHECKLIST, "history", &json!({}));
-    let versions = answer
-        .pointer("/update/output/value/versions")
-        .and_then(Value::as_array)
-        .unwrap_or_else(|| {
-            panic!(
-                "{} lists its checklist's history: {answer}\n{}",
-                device.label,
-                device.diagnostic()
-            )
-        });
-    let mut author = String::new();
-    versions
+fn history(device: &Device, workspace: &str) -> Vec<Step> {
+    let mut document = checklist_document(device, workspace)
+        .unwrap_or_else(|| panic!("{} keeps the checklist", device.label));
+    document
+        .get_changes(&[])
         .iter()
-        .map(|version| {
-            if let Some(by) = version["by"].as_str() {
-                by.clone_into(&mut author);
-            }
-            (author.clone(), version.clone())
-        })
+        .filter_map(Step::of)
         .collect()
 }
 
-/// What the version records: the action it ran, the field it edited, or the history move.
-fn did(version: &Value) -> &str {
-    version
-        .pointer("/what/did")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-}
-
-/// Whether `version` is the item's title being edited.
-fn is_title_edit(version: &Value) -> bool {
-    did(version) == "edit"
-        && version.pointer("/what/field").and_then(Value::as_str) == Some("title")
+/// Take back the last change `device`'s open app made, through the undo its window bar and its
+/// shortcut reach.
+#[track_caller]
+fn undo(device: &Device) {
+    let deadline = tilo_test_env::hang_deadline();
+    loop {
+        if let Some(target) = device.offered("tilo.host:edit", "undo") {
+            let answer = device.act_wait(&target, &json!({}));
+            assert!(
+                answer.get("err").is_none(),
+                "{} takes back its own step: {answer}\n{}",
+                device.label,
+                device.diagnostic()
+            );
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{} never offered undo after typing\n{}",
+            device.label,
+            device.diagnostic()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// A picture of `device`'s screen, kept at `path`.
@@ -310,10 +376,10 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
 
     // The checklist starts empty on both devices: nobody has put anything on it yet.
     assert!(
-        title_on(&first).is_none(),
+        title_on(&first, &site.workspace).is_none(),
         "{} opens an empty checklist, not {:?}\n{}",
         first.label,
-        title_on(&first),
+        title_on(&first, &site.workspace),
         first.diagnostic()
     );
 
@@ -325,22 +391,22 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
         first.label,
         first.diagnostic()
     );
-    wait_for_title(&first, ADDED);
+    wait_for_title(&first, &site.workspace, ADDED);
 
     // The other's open checklist shows the same item: the record reached its device, and its app
     // merged the change into its own document.
-    assert_eq!(wait_for_title(&second, ADDED), ADDED);
+    assert_eq!(wait_for_title(&second, &site.workspace, ADDED), ADDED);
 
     // Typed into the item's title on the first device, through its own window.
     press_in_the_title(&first);
     press_key(&first, "End");
     first.type_text(TYPED);
     let titled = format!("{ADDED}{TYPED}");
-    wait_for_title(&first, &titled);
+    wait_for_title(&first, &site.workspace, &titled);
 
     // The other's open checklist shows the same words: a field edit is collaborative text, not a
     // value that replaces the other's.
-    assert_eq!(wait_for_title(&second, &titled), titled);
+    assert_eq!(wait_for_title(&second, &site.workspace, &titled), titled);
 
     // The first member's caret arrives on the second device: it is drawn in the title at rest,
     // moves when they move it, and moves again, while the words stay the ones already read.
@@ -369,7 +435,7 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
         "the caret moved with the first member, so it is theirs and it is here"
     );
     assert_eq!(
-        title_on(&second).as_deref(),
+        title_on(&second, &site.workspace).as_deref(),
         Some(titled.as_str()),
         "the caret moved and no word did\n{}",
         second.diagnostic()
@@ -408,7 +474,7 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
         "the caret moved with the second member, so it is theirs and it is here"
     );
     assert_eq!(
-        title_on(&first).as_deref(),
+        title_on(&first, &site.workspace).as_deref(),
         Some(titled.as_str()),
         "the caret moved and no word did\n{}",
         first.diagnostic()
@@ -423,113 +489,75 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
     first.type_text(AT_END);
     second.type_text(AT_START);
     let merged = format!("{AT_START}{titled}{AT_END}");
-    assert_eq!(wait_for_title(&second, &merged), merged);
-    assert_eq!(wait_for_title(&first, &merged), merged);
+    assert_eq!(wait_for_title(&second, &site.workspace, &merged), merged);
+    assert_eq!(wait_for_title(&first, &site.workspace, &merged), merged);
 
     // One undo takes back the first member's own step, and only that: both devices read the
     // second member's word still there.
-    let undone = first.app_act(SHARED_CHECKLIST, "undo", &json!({}));
-    assert!(
-        undone.get("err").is_none(),
-        "{} takes back its own step: {undone}\n{}",
-        first.label,
-        first.diagnostic()
-    );
+    undo(&first);
     let ada_hex = hex::encode(ada.public);
-    let taken = undone
-        .pointer("/update/output/value/undone")
-        .and_then(Value::as_array)
-        .unwrap_or_else(|| panic!("{} names the step it took back: {undone}", first.label));
-    assert_eq!(taken.len(), 1, "one step went back: {undone}");
-    assert_eq!(
-        taken[0]
-            .pointer("/actor/by/member/person")
-            .and_then(Value::as_str),
-        Some(ada_hex.as_str()),
-        "the step taken back is the first member's: {undone}"
-    );
-    assert!(
-        is_title_edit(&taken[0]),
-        "the step taken back is their title edit: {undone}"
-    );
-    let after = format!("{AT_START}{titled}");
-    assert_eq!(wait_for_title(&first, &after), after);
-    assert_eq!(wait_for_title(&second, &after), after);
-
-    // The second device's history names each edit by the member who made it: the first member's
-    // added item and title edits, the second member's concurrent edit, and the first member's undo
-    // taking back only their own step.
     let bob_hex = hex::encode(bob.public);
-    let history = attributed_history(&second);
+    let after = format!("{AT_START}{titled}");
+    assert_eq!(wait_for_title(&first, &site.workspace, &after), after);
+    assert_eq!(wait_for_title(&second, &site.workspace, &after), after);
+
+    // The second device's history names each change by the member who made it: the first
+    // member's added item and title edits, the second member's concurrent edit, and the first
+    // member's undo taking back only their own step.
+    let steps = history(&second, &site.workspace);
     assert!(
-        history.iter().any(|(by, version)| {
-            by == &ada_hex
-                && did(version) == "verb"
-                && version
-                    .pointer("/what/action/action")
-                    .and_then(Value::as_str)
-                    == Some("add")
-        }),
-        "the second device reads the first's added item as theirs: {history:#?}"
-    );
-    assert!(
-        history
+        steps
             .iter()
-            .any(|(by, version)| by == &ada_hex && is_title_edit(version)),
-        "the second device reads the first's title edits as theirs: {history:#?}"
+            .any(|step| by(step, &ada_hex) && step.verb == declared("add@Checklist")),
+        "the second device reads the first's added item as theirs: {steps:#?}"
     );
     assert!(
-        history
+        steps
             .iter()
-            .any(|(by, version)| by == &bob_hex && is_title_edit(version)),
-        "the second device reads its own title edit as its member's: {history:#?}"
+            .any(|step| by(step, &ada_hex) && is_title_edit(step)),
+        "the second device reads the first's title edits as theirs: {steps:#?}"
     );
-    for (by, version) in &history {
-        if is_title_edit(version) {
-            assert!(
-                by == &ada_hex || by == &bob_hex,
-                "every title edit names one of the two members, not {by:?}: {version}"
-            );
-        }
+    assert!(
+        steps
+            .iter()
+            .any(|step| by(step, &bob_hex) && is_title_edit(step)),
+        "the second device reads its own title edit as its member's: {steps:#?}"
+    );
+    for step in steps.iter().filter(|step| is_title_edit(step)) {
+        assert!(
+            by(step, &ada_hex) || by(step, &bob_hex),
+            "every title edit names one of the two members: {step:#?}"
+        );
     }
-    let undo_step = history
+    let undo_step = steps
         .iter()
-        .find(|(by, version)| {
-            by == &ada_hex
-                && did(version) == "history"
-                && version.pointer("/what/op").and_then(Value::as_str) == Some("undo")
-        })
+        .find(|step| step.undoes.is_some() && by(step, &ada_hex))
         .unwrap_or_else(|| {
-            panic!("the second device reads the first's undo as theirs: {history:#?}")
+            panic!("the second device reads the first's undo as theirs: {steps:#?}")
         });
-    let taken_back: Vec<&str> = undo_step.1["takes_back"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the undo names what it took back: {:#?}", undo_step.1))
+    let undone = undo_step.undoes.as_deref().unwrap_or_default();
+    let taken_back = steps
         .iter()
-        .filter_map(Value::as_str)
-        .collect();
+        .filter(|step| step.undoes.is_none() && step.invocation == undone)
+        .collect::<Vec<_>>();
     assert!(
         !taken_back.is_empty(),
-        "the undo names its step: {undo_step:#?}"
+        "the undo names its step: {undo_step:#?}\n{steps:#?}"
     );
-    for short in taken_back {
-        let (by, version) = history
-            .iter()
-            .find(|(_, version)| version["change"].as_str() == Some(short))
-            .unwrap_or_else(|| panic!("the undo names a step history lists: {short}"));
-        assert_eq!(
-            by, &ada_hex,
-            "the undo took back only the first member's step"
+    for step in taken_back {
+        assert!(
+            by(step, &ada_hex),
+            "the undo took back only the first member's step: {step:#?}"
         );
         assert!(
-            is_title_edit(version),
-            "the step it took back is a title edit: {version}"
+            is_title_edit(step),
+            "the step it took back is a title edit: {step:#?}"
         );
     }
     assert!(
-        !history.iter().any(
-            |(by, version)| by == &bob_hex && version.get("undone") == Some(&Value::Bool(true))
-        ),
-        "the second member's edit stayed: {history:#?}"
+        !steps
+            .iter()
+            .any(|step| step.undoes.is_some() && by(step, &bob_hex)),
+        "the second member took nothing back: {steps:#?}"
     );
 }

@@ -29,19 +29,31 @@ fn same(word: &str) -> bool {
 const IRREGULAR: &[(&str, &str)] = &[
     ("analysis", "analyses"),
     ("basis", "bases"),
+    ("calf", "calves"),
     ("child", "children"),
     ("crisis", "crises"),
     ("criterion", "criteria"),
     ("die", "dice"),
+    ("elf", "elves"),
     ("foot", "feet"),
     ("goose", "geese"),
+    ("half", "halves"),
+    ("knife", "knives"),
+    ("leaf", "leaves"),
+    ("life", "lives"),
+    ("loaf", "loaves"),
     ("man", "men"),
     ("mouse", "mice"),
     ("ox", "oxen"),
     ("person", "people"),
     ("phenomenon", "phenomena"),
+    ("self", "selves"),
+    ("shelf", "shelves"),
     ("thesis", "theses"),
+    ("thief", "thieves"),
     ("tooth", "teeth"),
+    ("wife", "wives"),
+    ("wolf", "wolves"),
     ("woman", "women"),
 ];
 
@@ -213,6 +225,9 @@ mod tests {
             ("person", "people"),
             ("child", "children"),
             ("foot", "feet"),
+            ("shelf", "shelves"),
+            ("knife", "knives"),
+            ("leaf", "leaves"),
         ] {
             assert_eq!(plural(one), many, "{one}");
             assert_eq!(singular(many), one, "{many}");

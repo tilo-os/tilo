@@ -446,6 +446,11 @@ pub struct FieldSurface {
     /// so its setter takes no edit inside it ([`Surface::with_setters`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// A text whose concurrent edits merge character by character: two people typing in it at
+    /// once both keep what they typed. Without it a text is one value, and of two concurrent
+    /// writes one stands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merges: bool,
     /// The schema of the field's own operations, for a type with its own
     /// vocabulary (rich text).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -466,6 +471,7 @@ pub fn map_field(path: &str, owner: &str, title: &str) -> FieldSurface {
         unit: false,
         label: false,
         whole: false,
+        merges: false,
         ops: None,
     }
 }

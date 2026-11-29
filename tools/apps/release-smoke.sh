@@ -79,7 +79,7 @@ first_frame() (
   runtime=$(mktemp -d)
   chmod 700 "$runtime"
   drawn=0 failed=()
-  for manifest in apps/*/tilo-app.toml examples/apps/*/tilo-app.toml; do
+  for manifest in apps/*/tilo-app.toml; do
     binary=$(sed -n 's/^bin  *= *"bin\/\([^"]*\)".*/\1/p' "$manifest" | head -1)
     [[ -x $target/thin-app/$binary ]] || continue
     grep -Eq '^kind *= *"service"' "$manifest" && continue

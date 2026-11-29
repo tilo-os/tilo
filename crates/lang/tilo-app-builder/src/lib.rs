@@ -23,7 +23,6 @@ pub mod capability_usage;
 pub mod ci;
 pub mod contract;
 mod dev_reload;
-pub mod examples;
 mod font_assets;
 pub mod interface_versions;
 mod json;
@@ -213,7 +212,6 @@ pub struct NewAppRequest {
     /// `None` prompts in an interactive terminal and defaults to `Starter` for deterministic
     /// non-interactive use.
     pub template: Option<Template>,
-    pub example: Option<&'static examples::Example>,
     pub directory: Option<PathBuf>,
     /// `None` discovers `TILO_UI_PATH`, a surrounding checkout, the running executable's checkout, then
     /// the public toolkit.
@@ -8821,7 +8819,7 @@ fn create_app_interactive_from(
             validate_app_id,
         )?);
     }
-    if request.template.is_none() && request.example.is_none() {
+    if request.template.is_none() {
         request.template = Some(if interactive {
             prompt_template(input, output)?
         } else {
@@ -8956,10 +8954,7 @@ fn create_app_from(current_dir: &Path, request: NewAppRequest) -> Result<CreateO
         sdk,
         template: request.template.unwrap_or(Template::Starter),
     };
-    let mut rendered = render(&spec)?;
-    if let Some(example) = request.example {
-        examples::overlay(&mut rendered, example, &spec)?;
-    }
+    let rendered = render(&spec)?;
     let files = rendered.iter().map(|(path, _)| path.clone()).collect();
 
     if !request.dry_run {

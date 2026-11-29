@@ -129,6 +129,7 @@ fn field_type_of(meta: &Meta, ty: &Ty, types: &mut TypeSet) -> FieldType {
                                     name: field.name.clone(),
                                     ty: field_type_of_type(meta, &field.ty, types),
                                     title: String::new(),
+                                    merges: false,
                                 })
                                 .collect(),
                         })
@@ -743,6 +744,10 @@ fn field_surfaces(
             unit: false,
             label: false,
             whole: false,
+            // A text that merges as text keeps both of two people typing in it at once, wherever
+            // the store holds it.
+            merges: field.merge == tilolang_runtime::meta::MergeKind::Text
+                && matches!(field.ty.trim(), "Text" | "Text?" | "Option<Text>"),
             ops: None,
         });
         if let Some((inner, items)) = nested {
@@ -995,6 +1000,7 @@ pub fn queued_effect_surface() -> Surface {
         unit: false,
         label: false,
         whole: false,
+        merges: false,
         ops: None,
     };
     let mut fields: Vec<FieldSurface> = [

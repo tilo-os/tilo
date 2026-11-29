@@ -2,63 +2,64 @@
 
 ```bash
 tilolang new shared-list --from-example shared-checklist
-cd shared-list
-tilolang test
+tilolang check apps/tl/shared-list
 ```
 
 The app starts empty and uses shared controls, theme values and Fluent labels.
-Read `src/lib.rs` for the model and `tests/app.rs` for executable examples.
-Without creating a project, retrieve just either file with
-`tilolang examples shared-checklist --file tests/app.rs --json` (or
-`--file src/lib.rs`). This guide also answers `tilolang guide undo`,
-`guide history` and `guide sync`, including `--json`.
+Read `app.tl` for the types and actions; nothing in it is about collaboration
+except the types of its fields. Without creating an app, print just that file
+with `tilolang examples shared-checklist --file app.tl --json`. This guide also
+answers `tilolang guide undo`, `guide history` and `guide sync`, including
+`--json`.
 
-Put durable fields in the `Model` resource and edits in `#[action]` methods.
-Bind controls to generated descriptors through `ViewCx`. One action becomes
-one attributed version and undo step; a bulk operation belongs in one action.
-Use `Collection` item ids from `ActionCx::id()` so an edit follows its item.
-`String` fields merge concurrent text edits; booleans and numbers resolve as
-registers. Put visual caches and member-local state outside the shared
-model. External effects need their own effect contract; replaying a resource
-edit must not repeat a network request or file write.
+Put durable state in the fields of a `type` and changes in its `action`s. Bind
+controls to those fields and actions in the view. An edit of a field is one
+attributed version and one undo step, and so is each action; a bulk operation
+belongs in one action. A `Collection` gives each item an id of its own, so an
+edit follows its item and concurrent adds keep both. A `Text` field merges
+concurrent typing character by character; a `Bool` or a number is a register
+and settles on one value everywhere. What a window holds for itself (the title
+of the item about to be added, a scroll position) stays in the view and is
+nobody's change until an action records it. External effects need their own
+effect contract; replaying a resource edit must not repeat a network request
+or file write.
 
-The example's production-path tests show what to assert:
+The example's tests (`crates/lang/tilolang-tilo/tests/example_shared_checklist.rs`)
+show what to assert:
 
-- `concurrent_adds_keep_both_items`: fork `Replica<Checklist>`, give the two
-  replicas different `as_author` values, apply edits and `sync_with` the peer.
-  Check both items survive and both states agree.
-- `undo_takes_back_only_my_own_actions`: invoke the action through `TestApp`,
-  merge a peer edit and check the rendered result. Undo removes the local
-  action while retaining the peer's item; redo restores the local action.
-- `history_is_attributed`: inspect `Replica::versions()` and check the author
-  and action summary. Use host-provided identity in the running app.
+- `concurrent_adds_keep_both_items`: fork the replica, give each side its own
+  member, add on both and `sync_with` the peer. Both items survive and both
+  states agree.
+- `concurrent_typing_in_one_title_merges`: two people type in the same title;
+  the merged title keeps what each of them typed.
+- `undo_takes_back_only_my_own_actions`: call the action, merge a peer's edit,
+  undo. The local step goes and the peer's item stays.
+- `history_is_attributed`: read the replica's versions and check who made each
+  one and what it says it did.
 
-The resource runtime supplies storage, history, per-author undo and merge
-semantics. On Tilo, workspace members and roles govern access; agents
-use the same permission-filtered resource/action API as other members.
-Device delivery uses the host's collaboration transport. Replica tests prove
-merge behavior; sign-in, authorization and delivery between actual devices
-still need host integration tests. They do not require an app-local database,
-undo stack, identity service or sync loop.
+The runtime supplies storage, history, per-member undo and merge semantics. On
+Tilo, workspace members and roles govern access; agents use the same
+permission-filtered resource and action API as other members. Device delivery
+uses the host's collaboration transport. Replica tests prove merge behaviour;
+sign-in, authorization and delivery between actual devices still need host
+integration tests, such as
+`crates/desktop/session/tests/shared_checklist_between_devices.rs`, which runs
+the same example on two signed-in devices. None of this needs an app-local
+database, undo stack, identity service or sync loop.
 
 ## Evolve an existing resource
 
-Changing a Rust field type does not convert documents stored on other
-devices. `Collection<T>` stores a map keyed by item id, with order keys and
-item values; an Automerge list at that path is a different storage shape.
-An absent collection reads as empty. An `expected a collection` error means
-a present value has the wrong shape: inspect its actual type and conflicts
-before changing it. Keep the retained document; do not replace it with defaults.
-
-Declare `#[resource(version = N, migrate = path)]` when changing the storage
-schema. The migration receives the document and prior version. Preserve
-item ids, values and order while converting the known old shape. The runtime
-runs the callback on a fork and applies the housekeeping change only if it
-succeeds. Test an actual old document, migration failure leaving it unchanged,
-and a second open preserving the migrated content. A fresh empty app test does
-not exercise an upgrade.
+Changing a field's type does not convert documents stored on other devices. A
+field the type no longer declares is dropped once the workspace runs the
+version that retired it, so to move data keep the old field declared and add a
+`migration action` on the type. The platform runs it once on each resource of
+that type, as an ordinary action in history that can be undone, and records in
+the same change that it ran. A migration never deletes data or changes an id:
+what it can't read it leaves where it stands. Test it against a resource an
+earlier version wrote; a fresh empty app does not exercise an upgrade.
 
 Next: `tilolang guide actions` to expose the capability or `guide verify` to
 inspect its public surface.
 More: [Build an app](../../app-development.md), the
-[`shared-checklist` example](../../../examples/apps/shared-checklist).
+[`shared-checklist` example](../../../examples/apps/shared-checklist),
+[versions and migrations](../../designs/app-language/authority.md).

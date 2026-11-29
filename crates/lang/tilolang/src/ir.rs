@@ -69,7 +69,8 @@ pub enum Stmt {
     Eval(Expr),
     If(Expr, Vec<Stmt>, Vec<Stmt>),
     ForList(Box<ForList>),
-    /// Leaves the innermost `ForList`.
+    ForRange(Box<ForRange>),
+    /// Leaves the innermost `ForList` or `ForRange`.
     Break,
     Return(Option<Expr>),
 }
@@ -84,6 +85,18 @@ pub struct ForList {
     pub item_local: LocalId,
     pub get: Imp,
     pub get_conv: Option<Conv>,
+    pub body: Vec<Stmt>,
+}
+
+/// `for i in lo..hi { body }`: each whole number from `lo` up to, not including, `hi`, counted
+/// here: nothing is built for the numbers, so a loop over a hundred million of them holds one.
+#[derive(Clone, Debug)]
+pub struct ForRange {
+    pub lo: Expr,
+    pub hi: Expr,
+    pub hi_local: LocalId,
+    pub idx_local: LocalId,
+    pub item_local: LocalId,
     pub body: Vec<Stmt>,
 }
 

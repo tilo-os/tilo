@@ -44,11 +44,17 @@ pub(crate) const ARG_PREFIX: &str = "arg.";
 pub(crate) const FOR_EACH: &str = "for:";
 /// The property of a loop's node that holds its items.
 pub const ITEMS: &str = "items";
+/// The properties of a loop's node over a range (`for i in 0..n`) in place of its items: the
+/// range's first number, and the number it stops before. Nothing is built for the numbers.
+pub const ITEMS_FROM: &str = "items_from";
+pub const ITEMS_TO: &str = "items_to";
 /// The property of a `ui.VirtualList` naming the item where the person looking has seen
 /// nothing yet (`first_unseen`): the list draws its divider over the row that shows it.
 pub const UNSEEN_FROM: &str = "unseen_from";
 /// The property of a loop's node that names the parameter of its row view the item goes to.
 const EACH: &str = "each";
+/// The kind of a named part of a node (a table's `columns:`).
+const PART: &str = "part";
 /// The property of a loop's node that holds the key suffix of the rows around it.
 const SUFFIX: &str = "suffix";
 /// The parameter of a row view that takes the row's key suffix (`<suffix>/<item key>`).
@@ -238,6 +244,8 @@ pub(crate) trait Boundaries {
 pub(crate) enum RowSource {
     Coll(Rc<crate::value::CollRef>),
     List(Rc<[Value]>),
+    /// The whole numbers from the first up to the second, none of them built.
+    Range(i64, i64),
 }
 
 /// The rows of a `list` that the host shows as it scrolls: the list's key, how each row is
@@ -874,11 +882,25 @@ impl Core {
         let mut shown = 0usize;
         let mut keys = HashSet::new();
         let mut children = Vec::with_capacity(n.children.len());
-        for c in &n.children {
+        // A virtual list's named parts (a table's `columns:`) are no rows of it: the rows beside
+        // them still stand alone, and the parts go after them, so a row's place among the list's
+        // children is its place among the rows built.
+        let virtual_list = crate::view::is_virtual(&n.kind);
+        let is_part = |c: &usize| cx.nodes.get(*c).is_some_and(|child| child.kind == PART);
+        let alone = n.children.len() == 1
+            || (virtual_list && n.children.iter().filter(|c| !is_part(c)).count() == 1);
+        let order: Vec<&usize> = if virtual_list {
+            let (parts, rest): (Vec<&usize>, Vec<&usize>) =
+                n.children.iter().partition(|c| is_part(c));
+            rest.into_iter().chain(parts).collect()
+        } else {
+            n.children.iter().collect()
+        };
+        for c in order {
             let rows = match cx.nodes.get(*c) {
                 Some(loop_node) if loop_node.kind.starts_with(FOR_EACH) => {
                     // Rows alone among their parent's children can follow their collection.
-                    let parent = (n.children.len() == 1).then_some(key);
+                    let parent = alone.then_some(key);
                     let (rows, total) =
                         self.build_rows(cx, (loop_node, parent), below, acc, hook.as_deref_mut())?;
                     rows_total = rows_total.saturating_add(total);
@@ -912,6 +934,30 @@ impl Core {
         Ok((children, rows_total))
     }
 
+    /// The items of the loop's node `n`: its list, its collection as read now, or its range.
+    fn loop_items<'n>(&self, n: &'n NodeBuild) -> Result<Items<'n>, RuntimeError> {
+        Ok(
+            match (
+                n.props.get(ITEMS),
+                n.props.get(ITEMS_FROM),
+                n.props.get(ITEMS_TO),
+            ) {
+                (Some(Value::List(items)), ..) => Items::List(items),
+                (Some(Value::Coll(coll)), ..) => Items::Coll(
+                    coll,
+                    self.coll_listing(coll).map_err(RuntimeError::Package)?,
+                ),
+                (None, Some(Value::Int(lo)), Some(Value::Int(hi))) => Items::Range(*lo, *hi),
+                _ => {
+                    return Err(RuntimeError::Package(format!(
+                        "the loop `{}` has no list of items",
+                        n.key
+                    )));
+                }
+            },
+        )
+    }
+
     /// The rows of a loop's node, in its place among its parent's children: per item, a
     /// `fragment` keyed by the item that stands for the row view called on it. With
     /// `boundaries` each row is a boundary of its own (rendered when shown, for a row of a
@@ -934,19 +980,7 @@ impl Core {
             Some(prefix) => format!("{prefix}~{}", n.key),
             None => n.key.clone(),
         };
-        let items = match n.props.get(ITEMS) {
-            Some(Value::List(items)) => Items::List(items),
-            Some(Value::Coll(coll)) => Items::Coll(
-                coll,
-                self.coll_listing(coll).map_err(RuntimeError::Package)?,
-            ),
-            _ => {
-                return Err(RuntimeError::Package(format!(
-                    "the loop `{}` has no list of items",
-                    n.key
-                )));
-            }
-        };
+        let items = self.loop_items(n)?;
         let suffix = match n.props.get(SUFFIX) {
             Some(Value::Text(suffix)) => suffix.clone(),
             _ => String::new(),
@@ -957,7 +991,8 @@ impl Core {
             .props
             .iter()
             .filter(|(name, _)| {
-                ![ITEMS, SUFFIX, EACH].contains(&name.as_str()) && !name.starts_with(ARG_PREFIX)
+                ![ITEMS, ITEMS_FROM, ITEMS_TO, SUFFIX, EACH].contains(&name.as_str())
+                    && !name.starts_with(ARG_PREFIX)
             })
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
@@ -989,6 +1024,7 @@ impl Core {
                     RowSource::Coll(Rc::clone(coll))
                 }
                 Items::List(values) => RowSource::List(Rc::from(*values)),
+                Items::Range(lo, hi) => RowSource::Range(*lo, *hi),
             };
             let rows = boundaries.virtual_rows(VirtualRows {
                 list: list.to_owned(),
@@ -1019,12 +1055,12 @@ impl Core {
                     .push((coll.target.id_string(), coll.field.clone()));
             }
         }
-        let mut rows = Vec::with_capacity(shown);
+        let mut rows = Vec::with_capacity(shown.min(FIRST_ROWS));
         for i in 0..shown {
             let Some(item) = items.get(self, i) else {
                 break;
             };
-            let (row_key, args) = template.row(&item, i);
+            let (row_key, args) = items.row(&template, &item, i);
             let children = if let Some(boundaries) = hook.as_deref_mut() {
                 boundaries.boundary(template.stub(&row_key, args))?
             } else {
@@ -1400,6 +1436,8 @@ enum Items<'a> {
         &'a std::rc::Rc<crate::value::CollRef>,
         std::rc::Rc<crate::store::Listing>,
     ),
+    /// The whole numbers `lo..hi`.
+    Range(i64, i64),
 }
 
 impl Items<'_> {
@@ -1407,6 +1445,7 @@ impl Items<'_> {
         match self {
             Self::List(items) => items.len(),
             Self::Coll(_, listing) => listing.len(),
+            Self::Range(lo, hi) => range_len(*lo, *hi),
         }
     }
 
@@ -1415,8 +1454,33 @@ impl Items<'_> {
         match self {
             Self::List(items) => items.get(index).cloned(),
             Self::Coll(coll, listing) => listing.get(index).map(|id| core.item_ref(coll, &id)),
+            Self::Range(lo, hi) => range_item(*lo, *hi, index),
         }
     }
+
+    /// The key and arguments of the row of `item`, the `index`th: a number of a range is keyed
+    /// by itself, as the same loop lowered in place keys it.
+    fn row(&self, template: &RowsOf, item: &Value, index: usize) -> (String, Vec<Value>) {
+        match (self, item) {
+            (Self::Range(..), Value::Int(number)) => template.row_keyed(item, &number.to_string()),
+            _ => template.row(item, index),
+        }
+    }
+}
+
+/// How many rows a loop makes room for before it builds them: a loop over a range of any
+/// length grows as it builds, rather than holding room for every number at once.
+const FIRST_ROWS: usize = 64;
+
+/// How many whole numbers `lo..hi` holds: none when it ends where or before it starts.
+pub(crate) fn range_len(lo: i64, hi: i64) -> usize {
+    usize::try_from(hi.saturating_sub(lo)).unwrap_or(0)
+}
+
+/// The `index`th whole number of `lo..hi`, when it holds one.
+pub(crate) fn range_item(lo: i64, hi: i64, index: usize) -> Option<Value> {
+    let number = lo.checked_add(i64::try_from(index).ok()?)?;
+    (number < hi).then_some(Value::Int(number))
 }
 
 /// What keys the row of `item`, the `index`th of its loop: a resource by its id, any other
@@ -1463,7 +1527,12 @@ impl RowsOf {
 
     /// The key of the row of `item`, the `index`th, and the row view's arguments.
     pub fn row(&self, item: &Value, index: usize) -> (String, Vec<Value>) {
-        let item_key = item_key(item, index);
+        self.row_keyed(item, &item_key(item, index))
+    }
+
+    /// The key of the row of `item`, keyed `item_key` among its loop's rows, and the row view's
+    /// arguments.
+    pub fn row_keyed(&self, item: &Value, item_key: &str) -> (String, Vec<Value>) {
         let row_key = format!("{}/{item_key}", self.key);
         let args = self
             .args

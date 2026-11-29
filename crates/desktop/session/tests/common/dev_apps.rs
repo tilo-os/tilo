@@ -524,25 +524,48 @@ fn install_tapp(tapp: &Path, store: &Path) {
 /// # Panics
 /// The package does not compile, or the store refuses it.
 pub fn install_tree_app(app: &str, store: &Path) -> String {
-    static BUILT: OnceLock<std::sync::Mutex<std::collections::HashMap<String, (String, PathBuf)>>> =
-        OnceLock::new();
+    install_built_once(&packages().join(app), store)
+}
+
+/// Install the example package `examples/apps/<example>` into the store `store`, as
+/// [`install_tree_app`] installs one of the tree's apps.
+///
+/// # Panics
+/// The package does not compile, or the store refuses it.
+pub fn install_example_app(example: &str, store: &Path) -> String {
+    install_built_once(&packages().join("../../examples/apps").join(example), store)
+}
+
+/// [`install_tree_app`] for the package in `source`.
+fn install_built_once(source: &Path, store: &Path) -> String {
+    static BUILT: OnceLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, (String, PathBuf)>>,
+    > = OnceLock::new();
     static SCRATCH: OnceLock<tempfile::TempDir> = OnceLock::new();
-    let (id, tapp) = BUILT
+    let mut built = BUILT
         .get_or_init(Default::default)
         .lock()
-        .expect("the tree apps this process built")
-        .entry(app.to_owned())
+        .expect("the tree apps this process built");
+    // Each build has a directory of its own: an example and an app may share a name.
+    let count = built.len();
+    let (id, tapp) = built
+        .entry(source.to_path_buf())
         .or_insert_with(|| {
             let scratch = SCRATCH
                 .get_or_init(|| tempfile::tempdir().expect("a directory for the tree apps' builds"))
-                .path();
-            let copy = scratch.join(app);
-            copy_tree(&packages().join(app), &copy);
-            build_package(&copy, &scratch.join(format!("{app}-built")))
+                .path()
+                .join(count.to_string());
+            let name = source
+                .file_name()
+                .expect("a package's directory has a name");
+            let copy = scratch.join(name);
+            copy_tree(source, &copy);
+            build_package(&copy, &scratch.join("built"))
                 .pop()
-                .unwrap_or_else(|| panic!("apps/tl/{app} builds no app"))
+                .unwrap_or_else(|| panic!("{} builds no app", source.display()))
         })
         .clone();
+    drop(built);
     install_tapp(&tapp, store);
     id
 }

@@ -5,6 +5,7 @@
 mod action_routes;
 pub mod describe;
 pub mod dev;
+pub mod examples;
 pub mod fonts;
 pub mod layout_check;
 pub mod package;

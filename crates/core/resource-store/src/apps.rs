@@ -138,6 +138,7 @@ pub fn schema() -> Schema {
         kind: FieldKind::Scalar,
         value,
         optional,
+        merges: false,
     };
     let fields = vec![
         field(ID, Expected::Text, false),

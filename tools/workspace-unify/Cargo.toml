@@ -276,16 +276,6 @@ doc = false
 "event-listener-2_5_3" = { package = "event-listener", version = "^2.5.3", default-features = false, features = [] }
 "event-listener-5_4_1" = { package = "event-listener", version = "^5.4.1", default-features = false, features = ["default", "parking", "std"] }
 "event-listener-strategy-0_5_4" = { package = "event-listener-strategy", version = "^0.5.4", default-features = false, features = ["default", "std"] }
-"example-background-task" = { path = "../../examples/apps/background-task", default-features = false, features = [] }
-"example-bound-controls" = { path = "../../examples/apps/bound-controls", default-features = false, features = [] }
-"example-counter" = { path = "../../examples/apps/counter", default-features = false, features = [] }
-"example-data-table" = { path = "../../examples/apps/data-table", default-features = false, features = [] }
-"example-graph-screens" = { path = "../../examples/apps/graph-screens", default-features = false, features = [] }
-"example-localized" = { path = "../../examples/apps/localized", default-features = false, features = [] }
-"example-qr-code" = { path = "../../examples/apps/qr-code", default-features = false, features = [] }
-"example-shared-checklist" = { path = "../../examples/apps/shared-checklist", default-features = false, features = [] }
-"example-tree-browser" = { path = "../../examples/apps/tree-browser", default-features = false, features = [] }
-"example-virtual-list" = { path = "../../examples/apps/virtual-list", default-features = false, features = [] }
 "fake-discord" = { path = "../../tools/fake-discord", default-features = false, features = [] }
 "fake-model-providers" = { path = "../../tools/fake-model-providers", default-features = false, features = [] }
 "fallible-iterator-0_2_0" = { package = "fallible-iterator", version = "^0.2.0", default-features = false, features = ["default", "std"] }
@@ -2813,16 +2803,6 @@ doc = false
 "event-listener-2_5_3" = { package = "event-listener", version = "^2.5.3", default-features = false, features = [] }
 "event-listener-5_4_1" = { package = "event-listener", version = "^5.4.1", default-features = false, features = ["default", "parking", "std"] }
 "event-listener-strategy-0_5_4" = { package = "event-listener-strategy", version = "^0.5.4", default-features = false, features = ["default", "std"] }
-"example-background-task" = { path = "../../examples/apps/background-task", default-features = false, features = [] }
-"example-bound-controls" = { path = "../../examples/apps/bound-controls", default-features = false, features = [] }
-"example-counter" = { path = "../../examples/apps/counter", default-features = false, features = [] }
-"example-data-table" = { path = "../../examples/apps/data-table", default-features = false, features = [] }
-"example-graph-screens" = { path = "../../examples/apps/graph-screens", default-features = false, features = [] }
-"example-localized" = { path = "../../examples/apps/localized", default-features = false, features = [] }
-"example-qr-code" = { path = "../../examples/apps/qr-code", default-features = false, features = [] }
-"example-shared-checklist" = { path = "../../examples/apps/shared-checklist", default-features = false, features = [] }
-"example-tree-browser" = { path = "../../examples/apps/tree-browser", default-features = false, features = [] }
-"example-virtual-list" = { path = "../../examples/apps/virtual-list", default-features = false, features = [] }
 "fake-discord" = { path = "../../tools/fake-discord", default-features = false, features = [] }
 "fake-model-providers" = { path = "../../tools/fake-model-providers", default-features = false, features = [] }
 "fallible-iterator-0_2_0" = { package = "fallible-iterator", version = "^0.2.0", default-features = false, features = ["default", "std"] }

@@ -979,6 +979,39 @@ pub fn bound_key(view: &ViewInstance, field: &str) -> String {
     find(view.tree(), field).unwrap_or_else(|| panic!("the view binds {field}"))
 }
 
+/// Every control `view` draws that changes something is bound: to the field it edits or the
+/// action its press runs, never a handler of its own. What the toolkit's audit of a window asks of
+/// its controls.
+pub fn every_control_is_bound(view: &ViewInstance) {
+    const CONTROLS: &[&str] = &[
+        "ui.Button",
+        "ui.Checkbox",
+        "ui.Chip",
+        "ui.Dropdown",
+        "ui.EnumField",
+        "ui.MenuItem",
+        "ui.NumberInput",
+        "ui.Slider",
+        "ui.TextInput",
+        "ui.Toggle",
+    ];
+    let controls: Vec<&UiNode> = nodes(view.tree())
+        .into_iter()
+        .filter(|node| CONTROLS.contains(&node.kind.as_str()))
+        .collect();
+    assert!(
+        !controls.is_empty(),
+        "the view draws controls: {}",
+        drawn(view.tree())
+    );
+    let loose: Vec<String> = controls
+        .iter()
+        .filter(|node| node.binding.is_none() && node.events.is_empty())
+        .map(|node| format!("{} {}", node.kind, node.key))
+        .collect();
+    assert!(loose.is_empty(), "bound to nothing: {loose:?}");
+}
+
 /// The resource `value` refers to.
 pub fn target(value: &Value) -> tilolang_runtime::ResourceRef {
     match value {

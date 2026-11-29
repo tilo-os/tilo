@@ -213,7 +213,7 @@ tilo_test_env::scenario! {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|file| file == "tests/app.rs")
+                .any(|file| file == "app.tl")
         );
         assert_eq!(
             result["result"]["create_command"],
@@ -222,13 +222,13 @@ tilo_test_env::scenario! {
         assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
     }
 
-    phase focused_examples_emit_exact_embedded_tests_once_in_each_mode;
+    phase focused_examples_emit_exact_embedded_sources_once_in_each_mode;
     {
         let dir = tempfile::tempdir().unwrap();
-        let args = ["examples", "shared-checklist", "--file", "tests/app.rs"];
+        let args = ["examples", "shared-checklist", "--file", "app.tl"];
         let human = tilo_app(dir.path(), &args);
         assert!(human.status.success(), "{human:?}");
-        let expected = include_str!("../../../../examples/apps/shared-checklist/tests/app.rs");
+        let expected = include_str!("../../../../examples/apps/shared-checklist/app.tl");
         assert_eq!(human.stdout, expected.as_bytes());
         let mut args = args.to_vec();
         args.push("--json");
@@ -239,7 +239,7 @@ tilo_test_env::scenario! {
             "source is not duplicated to stderr"
         );
         let result = document(&output);
-        assert_eq!(result["result"]["file"], "tests/app.rs");
+        assert_eq!(result["result"]["file"], "app.tl");
         assert_eq!(result["result"]["content"], expected);
         assert_eq!(result["result"]["example"]["name"], "shared-checklist");
     }
@@ -259,12 +259,12 @@ tilo_test_env::scenario! {
             assert_eq!(report["command"], "examples");
             let error = report["error"].as_str().unwrap();
             assert!(error.contains("choose one of:"));
-            assert!(error.contains("src/lib.rs"));
+            assert!(error.contains("app.tl"));
             assert!(!String::from_utf8_lossy(&output.stdout).contains("outside example fixture"));
         }
         let missing_name = tilo_app(
             dir.path(),
-            &["examples", "--file", "tests/app.rs", "--json"],
+            &["examples", "--file", "app.tl", "--json"],
         );
         assert!(!missing_name.status.success());
         assert_eq!(document(&missing_name)["ok"], false);

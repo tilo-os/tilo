@@ -745,6 +745,15 @@
           "name": "selectable",
           "doc": "Whether pressing a row picks it.",
           "type": "bool"
+        },
+        {
+          "name": "chosen_values",
+          "doc": "The rows selected, by the values they stand for (`DataTableRow.value`), among rows given whole: a selection the view keeps, given back whole. Rows a host renders keep their selection by their keys as they come and go.",
+          "type": {
+            "option": {
+              "list": "text"
+            }
+          }
         }
       ],
       "parts": [
@@ -758,7 +767,7 @@
         },
         {
           "name": "rows",
-          "doc": "The rows, in order.",
+          "doc": "The rows, in order: given whole, or, from a loop, rendered by the host as the table shows them, so a table over a source of any length builds the rows in view.",
           "accepts": {
             "component": "DataTableRow"
           },
@@ -776,6 +785,16 @@
           "name": "activate",
           "doc": "A row was activated (a double click, Enter, an assistive technology): carries the resource it shows.",
           "value": "resource"
+        },
+        {
+          "name": "select_value",
+          "doc": "A row that stands for a value was selected: carries its value.",
+          "value": "text"
+        },
+        {
+          "name": "activate_value",
+          "doc": "A row that stands for a value was activated: carries its value.",
+          "value": "text"
         }
       ],
       "state": [
@@ -11628,6 +11647,11 @@
           "type": {
             "option": "text"
           }
+        },
+        {
+          "name": "controls",
+          "doc": "Its cells hold controls (a button that acts on the row) rather than text: each cell's `control` is built as its row is shown.",
+          "type": "bool"
         }
       ],
       "semantics": {
@@ -11648,10 +11672,17 @@
         },
         {
           "name": "value",
-          "doc": "What it reads: absent (dimmed) when not given.",
+          "doc": "What it reads: absent (dimmed) when not given. In a column of controls it is what the cell says to assistive technology beside its control.",
           "type": {
             "option": "text"
           }
+        }
+      ],
+      "parts": [
+        {
+          "name": "control",
+          "doc": "The control the cell holds, in a column of controls (`controls`): built when its row is shown, so each row's control is its own and acts on its own row.",
+          "accepts": "view"
         }
       ],
       "semantics": {
@@ -11660,14 +11691,22 @@
     },
     {
       "name": "DataTableRow",
-      "doc": "One row of a table: the resource it stands for, and the cells its columns read in it.",
+      "doc": "One row of a table: the resource or the value it stands for, and the cells its columns read in it.",
       "props": [
         {
           "name": "item",
           "doc": "The resource the row stands for: its stable key, and what selecting or activating it reports.",
-          "type": "resource",
-          "required": true,
+          "type": {
+            "option": "resource"
+          },
           "positional": true
+        },
+        {
+          "name": "value",
+          "doc": "What the row stands for when it stands for no resource of the workspace (a row of a database, a line of a log): its stable key, what the table's `select_value` and `activate_value` report of it, and what its `chosen_values` names it by.",
+          "type": {
+            "option": "text"
+          }
         }
       ],
       "parts": [

@@ -1103,11 +1103,21 @@ mod store {
     /// A store that declares the issues these tests write, as every workspace store declares the
     /// types of the surfaces it holds: one that declares none admits no change it receives.
     fn issues() -> Store {
+        issues_titled(false)
+    }
+
+    /// [`issues`], whose titles merge character by character when `merging`.
+    fn issues_titled(merging: bool) -> Store {
         let field = |name: &str, kind: FieldKind| tilo_resource_store::Field {
             name: name.to_owned(),
             kind,
-            value: tilo_resource_store::Expected::Any,
+            value: if merging && name == "title" {
+                tilo_resource_store::Expected::Text
+            } else {
+                tilo_resource_store::Expected::Any
+            },
             optional: true,
+            merges: merging && name == "title",
         };
         let mut store = Store::new(crate::WORKSPACE);
         store
@@ -1195,6 +1205,7 @@ mod store {
             kind,
             value: Expected::Text,
             optional: true,
+            merges: false,
         };
         tilo_resource_store::Type {
             name: name.to_owned(),
@@ -1373,6 +1384,7 @@ mod store {
                             kind: FieldKind::Scalar,
                             value: Expected::Any,
                             optional: true,
+                            merges: false,
                         })
                         .to_vec(),
                     nested: Vec::new(),
@@ -1802,6 +1814,64 @@ mod store {
             assert_eq!(stored.scalar("title"), Value::from("Renamed"));
             assert_eq!(stored.scalar("state"), Value::from("done"));
         }
+    }
+
+    #[test]
+    fn two_devices_typing_in_one_merging_text_keep_both() {
+        let mut here = issues_titled(true);
+        let mut there = issues_titled(true);
+        let made = put(&mut here, "a", resource("board", "a0", "Buy milk", "open"));
+        send(&made, &mut there);
+
+        let oat = put(
+            &mut here,
+            "a",
+            resource("board", "a0", "Buy oat milk", "open"),
+        );
+        let today = put(
+            &mut there,
+            "a",
+            resource("board", "a0", "Buy milk today", "done"),
+        );
+        send(&oat, &mut there);
+        send(&today, &mut here);
+        for store in [&here, &there] {
+            let stored = store.index().get(ISSUE, "a").unwrap();
+            assert_eq!(
+                stored.scalar("title"),
+                Value::from("Buy oat milk today"),
+                "both splices are kept"
+            );
+            assert_eq!(stored.scalar("state"), Value::from("done"));
+        }
+        // A text that is not declared to merge stays one value: of two writes, one stands.
+        let mut here = issues();
+        let mut there = issues();
+        send(
+            &put(&mut here, "a", resource("board", "a0", "Buy milk", "open")),
+            &mut there,
+        );
+        let oat = put(
+            &mut here,
+            "a",
+            resource("board", "a0", "Buy oat milk", "open"),
+        );
+        let today = put(
+            &mut there,
+            "a",
+            resource("board", "a0", "Buy milk today", "open"),
+        );
+        send(&oat, &mut there);
+        send(&today, &mut here);
+        let title = here.index().get(ISSUE, "a").unwrap().scalar("title");
+        assert!(
+            [Value::from("Buy oat milk"), Value::from("Buy milk today")].contains(&title),
+            "{title:?}"
+        );
+        assert_eq!(
+            there.index().get(ISSUE, "a").unwrap().scalar("title"),
+            title
+        );
     }
 
     #[test]
@@ -4199,6 +4269,7 @@ mod store {
             kind: FieldKind::Scalar,
             value: Expected::Any,
             optional: true,
+            merges: false,
         });
         let declares_two = |store: &mut Store| {
             store
@@ -4389,6 +4460,7 @@ mod store {
             kind,
             value,
             optional,
+            merges: false,
         };
         let schema = Schema {
             types: vec![Type {
@@ -4956,6 +5028,7 @@ mod store {
             kind,
             value: tilo_resource_store::Expected::Any,
             optional: true,
+            merges: false,
         };
         let ty = |name: &str| tilo_resource_store::Type {
             name: name.to_owned(),
@@ -5635,6 +5708,7 @@ mod outside_effects {
             kind: FieldKind::Scalar,
             value: Expected::Text,
             optional: true,
+            merges: false,
         }
     }
 
@@ -5644,6 +5718,7 @@ mod outside_effects {
             kind: FieldKind::Scalar,
             value: Expected::Bool,
             optional: true,
+            merges: false,
         }
     }
 
@@ -6208,6 +6283,7 @@ fn kind_without_owner(kind: &str) -> tilo_resource_store::Store {
                     kind: FieldKind::Scalar,
                     value: tilo_resource_store::Expected::Any,
                     optional: true,
+                    merges: false,
                 }],
                 nested: Vec::new(),
                 live: None,

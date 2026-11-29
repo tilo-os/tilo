@@ -1,0 +1,15 @@
+# tilolang ids: generated, commit it. Edit only through `tilolang ids --rename`.
+Shelf = 2xj2b6pr
+Shelf.books = 74y5rq33
+Shelf.reader = cjne4kic
+add_book@Shelf = nja2r52d
+remove_book@Shelf = 4xvszjgy
+remove_book@Shelf~present = f4xkbq2v
+shelf = wafnhwyk
+shelf#add_button = 36otypra
+shelf#book_count = n4dk63zj
+shelf#greeting = nmcaj54e
+shelf#greeting_named = fsbyjiw2
+shelf#reader_input = rl3b3nae
+shelf#remove_button = d363cem6
+shelf_count = fbbfkpoh

@@ -2,15 +2,18 @@
 
 An example of **generated visuals**.
 
-A QR code drawn from resource text. `cx.value` follows the payload into view
-state and `ModelView` rebuilds only the code when it changes. The image
-carries alternative text naming what it encodes, and until there is a payload
-the app shows an empty state saying what to do.
+A QR code drawn from a resource's text. The view reads the payload, so the code is drawn again
+whenever the payload changes, from the field, another member or an undo; nothing copies it into
+the picture. The image carries alternative text naming what it encodes, for screen readers,
+agents and tests, and until there is a payload the window shows an empty state saying what to do
+instead of a code for sample text.
 
 Read:
 
-- `src/lib.rs`: the resource, the followed value, the generated widget with its alt text.
-- `tests/app.rs`: starts empty, describes the code, clearing is undoable.
+- `app.tl`: the resource, the field that edits it, the code with its alternative text, the empty
+  state, and a scenario that stages a link.
+- `crates/lang/tilolang-tilo/tests/example_qr_code.rs`: it starts empty, the code follows the
+  payload and names it, and clearing is undoable.
 
 Start your own app from it:
 

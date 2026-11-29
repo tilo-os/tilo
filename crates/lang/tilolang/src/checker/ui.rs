@@ -464,11 +464,22 @@ impl Checker<'_> {
     /// A loop whose items get keys built from the item's identity (a record's reference id, or the index
     /// for plain values).
     fn ui_for(&mut self, var: &str, iter: &ast::Expr, body: &[UiStmt], parent: LocalId) {
+        if let Some((lo, hi)) = self.int_range(iter) {
+            let counted = super::boundary::Rows::Counted(lo, hi);
+            if let Some(super::boundary::Rows::Counted(lo, hi)) =
+                self.rows_of(var, counted, &Ty::Int, body, parent)
+            {
+                self.ui_for_range(var, lo, hi, body, parent);
+            }
+            return;
+        }
         let list = self.expr(iter, None);
         let Some(elem) = self.element_of(&list.ty, iter.span) else {
             return;
         };
-        let Some(list) = self.rows_of(var, list, &elem, body, parent) else {
+        let Some(super::boundary::Rows::Of(list)) =
+            self.rows_of(var, super::boundary::Rows::Of(list), &elem, body, parent)
+        else {
             return;
         };
         let mut fl = self.new_for(list, &elem);
@@ -504,6 +515,30 @@ impl Checker<'_> {
         self.st.keys.pop();
         fl.body = self.pop_sink();
         self.emit(Stmt::ForList(Box::new(fl)));
+    }
+
+    /// A loop over a range lowered in place: each row keyed by its number.
+    fn ui_for_range(&mut self, var: &str, lo: Ex, hi: Ex, body: &[UiStmt], parent: LocalId) {
+        let mut fr = self.new_for_range(lo, hi);
+        let part = Ex::host(
+            Imp::IntToStr,
+            vec![Ex::local(fr.item_local, Ty::Int)],
+            Ty::Text,
+        );
+        let sep = Ex::host(Imp::StrConcat, vec![Ex::str("/"), part], Ty::Text);
+        let suffix = match self.st.keys.last() {
+            Some(k) => Ex::host(Imp::StrConcat, vec![Ex::local(*k, Ty::Text), sep], Ty::Text),
+            None => sep,
+        };
+        let key_local = self.fresh(Ty::Text);
+        self.push_sink();
+        self.bind_local(var, fr.item_local);
+        self.emit(Stmt::Set(key_local, suffix));
+        self.st.keys.push(key_local);
+        self.ui_stmts(body, parent);
+        self.st.keys.pop();
+        fr.body = self.pop_sink();
+        self.emit(Stmt::ForRange(Box::new(fr)));
     }
 
     /// The key of a node: its call id, combined with the identity of the enclosing items.
@@ -1106,9 +1141,12 @@ impl Checker<'_> {
             self.prop(Ex::local(n, Ty::View), &name, v, a.value.span);
             return;
         }
-        if p.name == "field" && matches!(name.as_str(), "label" | "help" | "error") {
+        if (p.name == "field" && matches!(name.as_str(), "label" | "help" | "error"))
+            || (p.name == "button" && matches!(name.as_str(), "label" | "description"))
+        {
             // A field's label, its help line and what is wrong with its value are words the
-            // window shows: the view's message, in the person's language.
+            // window shows, and so are a plain button's label and the line that describes it: the
+            // view's message, in the person's language.
             if self.st.ctx == Ctx::View {
                 self.mark_shown(&a.value);
             }

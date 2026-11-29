@@ -74,8 +74,8 @@ cargo commands on warm builds, so the machine you edit on keeps its cores and
 its memory for the editor.
 
 ```sh
-t cargo build --locked -p example-counter
-t cargo test --locked -p example-counter
+t cargo build --locked -p tilolang-cli
+t cargo test --locked -p tilolang-tilo --test it example_counter
 ```
 
 For an app, `t cargo build --locked -p messages` builds it on the server, and
@@ -149,8 +149,8 @@ development VM: `cargo run --locked -p tilo-vm -- guide quickstart`.
 
 ## Write your first app
 
-Apps use the `tilo-app` SDK and the `tilolang` command. The quickest start is
-an example from `examples/apps`:
+Apps are written in tilolang and built with the `tilolang` command. The
+quickest start is an example from `examples/apps`:
 
 ```sh
 cargo run --locked -p tilolang-cli -- new my-list --from-example shared-checklist

@@ -1089,30 +1089,26 @@ mod image_interface_tests {
             );
         }
 
-        // The examples are copied into new apps (`tilolang new --from-example`), so they must fit the
-        // image they are scaffolded on as well.
-        let mut checked = [0usize; 2];
-        for (index, root) in ["apps", "examples/apps"].into_iter().enumerate() {
-            for entry in std::fs::read_dir(repo.join(root))
-                .unwrap_or_else(|e| panic!("{root}/ is readable: {e}"))
-            {
-                let path = entry.expect("dir entry").path().join("tilo-app.toml");
-                let Ok(raw) = std::fs::read_to_string(&path) else {
-                    continue;
-                };
-                let manifest = tilo_app_package::Manifest::from_toml_str(&raw)
-                    .unwrap_or_else(|e| panic!("{} does not parse: {e}", path.display()));
-                let unmet = provided.unmet(&manifest.interface_versions());
-                assert!(
-                    unmet.is_empty(),
-                    "{} requires {}",
-                    path.display(),
-                    tilo_app_package::interfaces::describe_unmet(&unmet)
-                );
-                checked[index] += 1;
-            }
-            assert!(checked[index] > 0, "no app manifests found under {root}/");
+        let mut checked = 0usize;
+        for entry in std::fs::read_dir(repo.join("apps"))
+            .unwrap_or_else(|e| panic!("apps/ is readable: {e}"))
+        {
+            let path = entry.expect("dir entry").path().join("tilo-app.toml");
+            let Ok(raw) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let manifest = tilo_app_package::Manifest::from_toml_str(&raw)
+                .unwrap_or_else(|e| panic!("{} does not parse: {e}", path.display()));
+            let unmet = provided.unmet(&manifest.interface_versions());
+            assert!(
+                unmet.is_empty(),
+                "{} requires {}",
+                path.display(),
+                tilo_app_package::interfaces::describe_unmet(&unmet)
+            );
+            checked += 1;
         }
+        assert!(checked > 0, "no app manifests found under apps/");
 
         // What the image packs is the default collection, not whatever this
         // scan happens to find: every native app it names is checked above, and
@@ -1123,10 +1119,10 @@ mod image_interface_tests {
         // of its own.
         let (native, tilolang) = default_collection(repo);
         assert_eq!(
-            checked[0],
+            checked,
             native.len(),
             "the scan read {} native app manifests, but the default collection packages {}",
-            checked[0],
+            checked,
             native.len()
         );
         assert!(

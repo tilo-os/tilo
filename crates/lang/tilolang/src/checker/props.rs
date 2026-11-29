@@ -48,6 +48,11 @@ impl Nodes {
                     self.expr(&list.list, func, diags);
                     self.stmts(&list.body, func, diags);
                 }
+                Stmt::ForRange(range) => {
+                    self.expr(&range.lo, func, diags);
+                    self.expr(&range.hi, func, diags);
+                    self.stmts(&range.body, func, diags);
+                }
                 Stmt::Return(None) | Stmt::Break => {}
             }
         }

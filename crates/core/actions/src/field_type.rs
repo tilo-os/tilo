@@ -244,6 +244,10 @@ pub struct TypeField {
     pub ty: FieldType,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// A text whose concurrent edits merge character by character
+    /// ([`crate::surface::FieldSurface::merges`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merges: bool,
 }
 
 /// A case of a named enum, with the fields its value carries.

@@ -20,8 +20,8 @@
 #   TZ=UTC, a fresh HOME and XDG config/data/state/cache/runtime tree removed afterwards, and no
 #   desktop session: DISPLAY, WAYLAND_*, the session bus and keyring sockets removed);
 # - `--build` runs a command in the caller's environment with the build inputs above and nothing
-#   else, for a command that builds and then runs what it built: tools/ci/layout-check.sh and
-#   tools/ci/example-scenarios.sh build that way and then run themselves under this script.
+#   else, for a command that builds and then runs what it built: tools/ci/layout-check.sh builds
+#   that way and then runs itself under this script.
 #
 # A command started in the environment that builds the app it then starts finds the environment a
 # build gets (`--build`'s: the caller's and the build inputs) beside the fresh HOME, so what it

@@ -96,6 +96,7 @@ pub fn schema() -> Schema {
         kind: FieldKind::Scalar,
         value: Expected::Text,
         optional,
+        merges: false,
     };
     let fields = vec![
         text(WORKSPACE, false),

@@ -1,19 +1,29 @@
 # Graph Screens
 
-An example of **serialized screens**.
+An example of **screens, places and views that compose**.
 
-Presentation as data: the top of the window is a serialized UI graph under
-`ui/`, validated at startup and editable while the app runs with
-`tilolang ui edit`. A component node mounts a widget built by Rust
-(`src/components/`), and every screen `tilolang add screen` registered is
-hosted by the router. Durable state still goes through the resource and its
-actions, bound by the native controls below the screens.
+The window has two screens, the projects and About. Each is a place of the
+window (`on show about "About"`), and places are the window's router: a
+press of the About link, the palette and an agent all reach a screen the
+same way. Opening the window at `about` is a published way in, so an agent
+asked to show About takes the window there as the link does, and the
+shell's Back returns.
+
+A piece of a screen that stands on its own is a view of its own, called by
+name with its arguments: the project summary here. Views compose like
+functions and can be shown again anywhere, inside another app's window too.
+
+What is durable goes through the resource. The draft name and the projects
+made from it are stored, synced and undoable, and `create` is an action
+anyone can invoke.
 
 Read:
 
-- `ui/main.json`, `ui/about.json`: the screens.
-- `src/components/project_summary.rs`: a component the graph mounts by name.
-- `tests/app.rs`: the component renders, every screen builds, the About link navigates through a published action, graph edits have their own undo.
+- `app.tl`: the places, the summary view, the draft and `create`.
+- `crates/lang/tilolang-tilo/tests/example_graph_screens.rs`: create needs
+  a name and clears the draft, the field and its preview share the
+  resource, every place builds, and the link and the place reach About
+  alike.
 
 Start your own app from it:
 

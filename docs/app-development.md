@@ -103,8 +103,7 @@ Store know the app by while it is not installed, `locales/` holds the text,
 
 ## The model: resources, actions, bound views
 
-This is the whole of [`examples/apps/counter`](../examples/apps/counter),
-slightly shortened. The state is a model:
+The state is a model:
 
 ```rust
 use ui::prelude::*;

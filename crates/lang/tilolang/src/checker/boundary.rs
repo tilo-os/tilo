@@ -23,6 +23,13 @@ const ROW_KEY: &str = "$key";
 /// The item parameter of the rows of a list that names no item: the rows of its type's `row view`.
 const ROW_ITEM: &str = "$item";
 
+/// What a UI loop walks: a list's items, or the whole numbers of a range (`for i in 0..n`), which
+/// the loop node holds as its two ends, so a range of a hundred million costs the rows shown.
+pub(super) enum Rows {
+    Of(Ex),
+    Counted(Ex, Ex),
+}
+
 impl Checker<'_> {
     /// Lowers `for var in list { body }` (in a view) to one node whose rows the host renders as
     /// boundaries of their own. Returns `list` back when the loop must be lowered in place instead: in
@@ -31,11 +38,11 @@ impl Checker<'_> {
     pub(super) fn rows_of(
         &mut self,
         var: &str,
-        list: Ex,
+        list: Rows,
         elem: &Ty,
         body: &[UiStmt],
         parent: LocalId,
-    ) -> Option<Ex> {
+    ) -> Option<Rows> {
         // A loop in a named part of a component makes parts of it (the commands of a menu, the actions
         // of a header): it lowers in place.
         if self.st.ctx != Ctx::View || !passable(elem) || self.st.ui.parts {
@@ -238,7 +245,7 @@ impl Checker<'_> {
             .into_iter()
             .map(|(name, local, ty)| (name, Ex::local(local, ty)))
             .collect();
-        self.loop_node(&id, list, var, &[], around, list_node);
+        self.loop_node(&id, Rows::Of(list), var, &[], around, list_node);
         None
     }
 
@@ -328,7 +335,7 @@ impl Checker<'_> {
     fn loop_node(
         &mut self,
         target: &str,
-        list: Ex,
+        list: Rows,
         item: &str,
         hoisted: &[ast::Arg],
         around: Vec<(String, Ex)>,
@@ -339,7 +346,13 @@ impl Checker<'_> {
         let key = self.loop_key(n);
         let node = self.new_node(&format!("{FOR_EACH}{}:{target}", self.env.app), key);
         let at = || Ex::local(node, Ty::View);
-        self.arg_prop(at(), "items", list);
+        match list {
+            Rows::Of(list) => self.arg_prop(at(), "items", list),
+            Rows::Counted(lo, hi) => {
+                self.arg_prop(at(), "items_from", lo);
+                self.arg_prop(at(), "items_to", hi);
+            }
+        }
         self.arg_prop(at(), "each", Ex::str(item));
         // The row stands where the body's node stood: it takes that node's sizing and placement.
         for arg in hoisted {

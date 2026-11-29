@@ -14,13 +14,14 @@ use crate::value::{ResourceRef, Value};
 use crate::view_state::StateKey;
 
 /// Whether nodes of `kind` hold a virtual list: rows built only when the host shows them,
-/// absent from the tree until then. The content's `list`, and the toolkit's `VirtualList` and
-/// `TreeView`, whose rows are built the same way and stand in the same rows on the wire.
+/// absent from the tree until then. The content's `list`, and the toolkit's `VirtualList`,
+/// `TreeView`, `MediaGrid` and `DataTable`, whose rows are built the same way and stand in the
+/// same rows on the wire.
 #[must_use]
 pub fn is_virtual(kind: &str) -> bool {
     matches!(
         kind,
-        "list" | "ui.VirtualList" | "ui.TreeView" | "ui.MediaGrid"
+        "list" | "ui.VirtualList" | "ui.TreeView" | "ui.MediaGrid" | "ui.DataTable"
     )
 }
 

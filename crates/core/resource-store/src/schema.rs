@@ -282,6 +282,9 @@ pub struct Field {
     pub value: Expected,
     /// It may hold nothing.
     pub optional: bool,
+    /// A text whose concurrent edits merge character by character: the store holds it as text,
+    /// and a write of it is the splice that turns what it held into what it says.
+    pub merges: bool,
 }
 
 /// The values a field may hold, as a holder checks each change it receives.
@@ -682,6 +685,7 @@ fn own_type(surface: &Surface) -> NamedType {
                 },
                 ty: field.ty.clone(),
                 title: field.title.clone(),
+                merges: field.merges,
             })
             .collect(),
         cases: Vec::new(),
@@ -796,11 +800,14 @@ impl Type {
                 ty => {
                     if let Some(kind) = FieldKind::of(ty, enums) {
                         let (value, optional) = Expected::of(ty, cases);
+                        let merges =
+                            field.merges && kind == FieldKind::Scalar && value == Expected::Text;
                         fields.push(Field {
                             name: field.name.clone(),
                             kind,
                             value,
                             optional,
+                            merges,
                         });
                     }
                 }

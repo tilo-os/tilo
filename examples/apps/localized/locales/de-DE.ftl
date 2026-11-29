@@ -1,23 +1,48 @@
-localized-title = Bücherregal
-localized-reader-label = Leser
-localized-reader-placeholder = Dein Name
-localized-greeting-anonymous = Willkommen!
-localized-greeting = Willkommen, { $reader }!
-localized-books = { $count ->
-    [0] Das Regal ist leer.
-    [one] Ein Buch im Regal.
-   *[other] { $count } Bücher im Regal.
-}
-localized-add = Buch hinzufügen
-localized-remove = Eins herausnehmen
-localized-hint = Stelle die Systemsprache um, um diese App auf Englisch zu sehen.
+# Localized auf Deutsch. Keys are the declarations' stable ids (app.ids); the source's words are written from the package's sources.
 
-# What each change says in history.
-localized-add-book = Ein Buch ins Regal gestellt
-localized-remove-book = Ein Buch aus dem Regal genommen
-localized-shelf-reader = Den Namen des Lesers geändert
+d-so-tilo-example-localized = Lokalisiert
 
-## What the record and its actions are called
-example-shelf = Regal
-example-shelf-add-book = Buch ins Regal stellen
-example-shelf-remove-book = Buch aus dem Regal nehmen
+d-2xj2b6pr = Regal
+    .doc = Ein Bücherregal und die Person, die seine Bücher liest.
+    .noun = { $count ->
+        [one] Regal
+       *[other] Regale
+    }
+
+d-cjne4kic = Leser
+    .doc = Der Name des Lesers.
+
+d-74y5rq33 = Bücher
+    .doc = Wie viele Bücher im Regal stehen.
+
+d-2xj2b6pr-filter-books = Bücher
+
+d-nja2r52d = Buch ins Regal stellen
+    .doc = Stellt ein Buch ins Regal.
+    .did = stellte ein Buch ins Regal
+
+d-4xvszjgy = Buch aus dem Regal nehmen
+    .doc = Nimmt ein Buch aus dem Regal.
+    .did = nahm ein Buch aus dem Regal
+    .w-the-shelf-is-empty = das Regal ist leer
+
+# Deutsch wählt die Form selbst: ein Selektor über dasselbe Argument, das Englisch im Code wählt.
+d-fbbfkpoh = Anzahl im Regal
+    .w-the-shelf-is-empty = Das Regal ist leer.
+    .w-one-book-on-the-shelf = Ein Buch im Regal.
+    .w-books-on-the-shelf = { $count ->
+        [one] Ein Buch im Regal.
+       *[other] { $count } Bücher im Regal.
+    }
+
+d-f4xkbq2v = Buch herausnehmen
+
+d-wafnhwyk = Regal
+    .w-bookshelf = Bücherregal
+    .w-reader = Leser
+    .w-your-name = Dein Name
+    .w-welcome = Willkommen!
+    .w-welcome-2 = Willkommen, { $reader }!
+    .w-take-one-off = Eins herausnehmen
+    .w-add-a-book = Buch hinzufügen
+    .w-change-the-system-language-to-see = Stelle die Systemsprache um, um diese App auf Englisch zu sehen.

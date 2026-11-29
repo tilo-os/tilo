@@ -34,7 +34,7 @@ pub use template::is_template;
 use crate::abi::Imp;
 use crate::ast::{self, Item, StmtKind};
 use crate::diag::{Diagnostic, Span};
-use crate::ir::{self, Conv, Ek, Facts, ForList, FuncKind, LocalId, Stmt};
+use crate::ir::{self, Conv, Ek, Facts, ForList, ForRange, FuncKind, LocalId, Stmt};
 use crate::resolve::{Access, CKind, Callable, Env, ParamInfo, resolve_type_expr};
 use crate::types::{MergeKind, Ty, TypeKey};
 use std::collections::{BTreeSet, HashMap};
@@ -1500,6 +1500,17 @@ impl Checker<'_> {
             StmtKind::Let { name, ty, value } => self.let_stmt(&name.name, ty.as_ref(), value),
             StmtKind::Assign { place, op, value } => self.assign(place, *op, value, s.span),
             StmtKind::For { var, iter, body } => {
+                if let Some((lo, hi)) = self.int_range(iter) {
+                    let mut fr = self.new_for_range(lo, hi);
+                    self.push_sink();
+                    self.bind_local(&var.name, fr.item_local);
+                    for st in &body.stmts {
+                        self.stmt(st);
+                    }
+                    fr.body = self.pop_sink();
+                    self.emit(Stmt::ForRange(Box::new(fr)));
+                    return;
+                }
                 let list = self.expr(iter, None);
                 let Some(elem) = self.element_of(&list.ty, iter.span) else {
                     return;
@@ -2012,6 +2023,46 @@ impl Checker<'_> {
             );
         }
         None
+    }
+
+    /// The ends of `for i in lo..hi`, each a whole number: `None` for an iterable that is no
+    /// range. A range open at either end counts nothing a loop could walk, and says so.
+    fn int_range(&mut self, iter: &ast::Expr) -> Option<(Ex, Ex)> {
+        let ast::ExprKind::Range { lo, hi } = &iter.kind else {
+            return None;
+        };
+        let (Some(lo), Some(hi)) = (lo, hi) else {
+            self.err(
+                "E020",
+                iter.span,
+                "a `for` loop counts the whole numbers of a range closed at both ends: `for i in 0..n`",
+            );
+            return Some((Ex::error(), Ex::error()));
+        };
+        let lo = self.expr(lo, Some(&Ty::Int));
+        let hi = self.expr(hi, Some(&Ty::Int));
+        for end in [&lo, &hi] {
+            if !end.ty.is_error() && end.ty != Ty::Int {
+                let t = self.show(&end.ty);
+                self.err(
+                    "E020",
+                    iter.span,
+                    format!("a `for` loop counts the whole numbers of a range of Ints, but this end is {t}"),
+                );
+            }
+        }
+        Some((lo, hi))
+    }
+
+    fn new_for_range(&mut self, lo: Ex, hi: Ex) -> ForRange {
+        ForRange {
+            lo,
+            hi,
+            hi_local: self.fresh(Ty::Int),
+            idx_local: self.fresh(Ty::Int),
+            item_local: self.fresh(Ty::Int),
+            body: Vec::new(),
+        }
     }
 
     fn new_for(&mut self, list: Ex, elem: &Ty) -> ForList {

@@ -42,6 +42,79 @@ fn table_node(queue: &tilo_ui_base::Intents<Fired>) -> Node {
         .on("activate")
 }
 
+/// A host rendering a hundred million rows of a table, recording the ranges it is asked for: each
+/// row reads its id, and its control cell holds an Open button of its own (`open-<id>`).
+struct HostRows {
+    len: usize,
+    rendered: std::collections::BTreeSet<usize>,
+    asked: std::rc::Rc<std::cell::RefCell<Vec<std::ops::Range<usize>>>>,
+}
+
+impl RowSource for HostRows {
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn key_at(&self, index: usize) -> Option<String> {
+        (index < self.len).then(|| index.to_string())
+    }
+
+    fn index_of(&self, key: &str) -> Option<usize> {
+        key.parse().ok().filter(|index| *index < self.len)
+    }
+
+    fn request_range(&mut self, range: std::ops::Range<usize>, _open: Option<String>) {
+        self.asked.borrow_mut().push(range.clone());
+        self.rendered.extend(range);
+    }
+
+    fn rendered(&self, key: &str) -> bool {
+        key.parse()
+            .is_ok_and(|index| self.rendered.contains(&index))
+    }
+
+    fn read(
+        &mut self,
+        key: &str,
+        read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        if !self.rendered(key) {
+            return Ok(false);
+        }
+        let queue = tilo_ui_base::Intents::default();
+        let open = Box::new(tilo_ui_app::widget::Button::new(
+            &format!("open-{key}"),
+            "Open",
+        ));
+        let mut row = Node::new("DataTableRow", key, &queue)
+            .prop("value", text(key))
+            .holding("cells", cell_node("Name", &format!("Row {key}")))
+            .holding(
+                "cells",
+                Node::new("DataTableCell", "actions", &queue)
+                    .prop("column", text("Actions"))
+                    .prop("value", text("Open"))
+                    .view("control", open),
+            );
+        read(&mut row)?;
+        Ok(true)
+    }
+
+    fn key_presenting(&self, _id: &str) -> Option<String> {
+        None
+    }
+
+    fn take_changes(
+        &mut self,
+    ) -> Vec<tilo_ui_base::collection_transition::ListModelChange<String>> {
+        Vec::new()
+    }
+
+    fn has_changes(&self) -> bool {
+        false
+    }
+}
+
 tilo_test_env::scenario! {
     fn the_data_views_read_their_parts_and_report_their_items;
 
@@ -53,10 +126,13 @@ tilo_test_env::scenario! {
             .prop("selectable", Value::Bool(true));
         let props = tilo_ui_app::widget::DataTableProps::from_source(&mut node).unwrap();
         assert_eq!(props.columns.len(), 2);
-        assert_eq!(props.rows.len(), 2);
-        assert_eq!(props.rows[1].item.0, "doc/song:2");
+        assert_eq!(props.rows.given().len(), 2);
         assert_eq!(
-            props.rows[1].cell("Name"),
+            props.rows.given()[1].item.as_ref().map(|item| item.0.as_str()),
+            Some("doc/song:2")
+        );
+        assert_eq!(
+            props.rows.given()[1].cell("Name"),
             Some("second"),
             "a cell reads by its column's header"
         );
@@ -379,6 +455,56 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_table_whose_host_renders_its_rows_builds_the_rows_shown_and_their_controls;
+    {
+        let queue = tilo_ui_base::Intents::default();
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let rows: SharedRows = std::rc::Rc::new(std::cell::RefCell::new(HostRows {
+            len: 100_000_000,
+            rendered: std::collections::BTreeSet::new(),
+            asked: std::rc::Rc::clone(&asked),
+        }));
+        let mut node = Node::new("DataTable", "results", &queue)
+            .holding("columns", column("Name"))
+            .holding(
+                "columns",
+                column("Actions").prop("controls", Value::Bool(true)),
+            )
+            .prop("selectable", Value::Bool(true))
+            .on("select_value")
+            .rows(rows);
+        let props = tilo_ui_app::widget::DataTableProps::from_source(&mut node).unwrap();
+        assert!(props.rows.given().is_empty(), "the rows are the host's");
+        let mut host = harness(tilo_ui_app::widget::DescribedTable::from_props("results", props));
+        host.relayout();
+        let _ = host.poll_frame();
+        host.relayout();
+        let furthest = asked.borrow().iter().map(|range| range.end).max();
+        assert!(
+            furthest.is_some_and(|end| end > 0 && end < 200),
+            "the table asks for the rows it shows, not a hundred million: {:?}",
+            asked.borrow()
+        );
+        let targets = host.targets();
+        assert!(
+            targets.contains_key("open-3"),
+            "a shown row's control is built from its own row: {:?}",
+            targets.keys().filter(|key| key.starts_with("open-")).collect::<Vec<_>>()
+        );
+        assert!(
+            !targets.contains_key("open-5000"),
+            "a row far below the window builds no control"
+        );
+        let root = host.root::<tilo_ui_app::widget::DescribedTable>();
+        let third = root.table().row_rect(3).expect("row 3 shows");
+        host.click_at(third.x0 + 8.0, third.center().y);
+        assert_eq!(
+            queue.take(),
+            [fired("results", "select_value", Some(text("3")))],
+            "a row of a value reports its value"
+        );
+    }
+
     phase a_data_table_holds_only_table_parts;
     {
         let queue = tilo_ui_base::Intents::default();
@@ -387,7 +513,7 @@ tilo_test_env::scenario! {
             Accepts::Component("DataTableColumn".into())
         );
         assert_eq!(
-            <Vec<tilo_ui_app::widget::DataTableRowProps> as PartType>::accepts(),
+            <tilo_ui_app::widget::TableRows as PartType>::accepts(),
             Accepts::Component("DataTableRow".into())
         );
         assert_eq!(

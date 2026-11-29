@@ -2,18 +2,19 @@
 
 An example of **collaboration and undo**.
 
-What collaboration means for an app's state, shown by tests that fork a
-second replica, edit both concurrently and sync them. Text fields merge
-character by character, booleans settle on one value everywhere, collection
-items keep stable ids so concurrent adds keep both, each edit and verb is an
-attributed version, and undo takes back only your own. The next item's title
-is a form: local to the window until it is added as one invocation. The app
-contains no networking, locking or undo code.
+What collaboration means for an app's state, shown by tests that make a second device, change
+both at once and sync them. Text fields merge character by character, a flag settles on one
+value everywhere, items of a collection have ids of their own so concurrent adds keep both, each
+edit and action is a version attributed to whoever made it, and undo takes back only your own
+steps. The next item's title is the window's own state until it is added as one call of `add`.
+The app has no networking, locking or undo code.
 
 Read:
 
-- `tests/app.rs`: the lesson; each test is one merge rule.
-- `src/lib.rs`: an ordinary resource; nothing in it is collaboration-specific.
+- `crates/lang/tilolang-tilo/tests/example_shared_checklist.rs`: the lesson; each test is one
+  rule of the merge.
+- `app.tl`: an ordinary package; nothing in it is about collaboration except the types of its
+  fields.
 
 Start your own app from it:
 

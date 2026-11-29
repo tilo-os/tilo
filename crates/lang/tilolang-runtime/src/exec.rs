@@ -4199,7 +4199,7 @@ fn replay_value(entry: &JournalEntry, action: &str) -> HResult<Value> {
 
 /// The resource `first`, the action's first argument, names when the action addresses one: its
 /// published id and the kind of its type, read from `meta`.
-fn target_of(
+pub(crate) fn target_of(
     meta: &tilolang::meta::PackageMeta,
     first: Option<&crate::value::Value>,
 ) -> Option<crate::authority::ActionTarget> {

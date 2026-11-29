@@ -64,7 +64,7 @@ from ci.affected_packages import package_cost, recorded_test_seconds  # noqa: E4
 # The policy suite is not in the default stages: they are the same steps `t test policy` gives
 # jobs of their own on the build server, where they belong, and a default that took them here
 # spent the machine it was on. `--stage policy` asks for them here.
-DEFAULT_STAGES = "check,clippy,test,goldens,certify,scenarios,scoped"
+DEFAULT_STAGES = "check,clippy,test,goldens,certify,scoped"
 CHANGED_STAGES = "check,clippy,test"
 GOLDEN_PACKAGES = {"tilo-ui"}
 # Above this much recorded test time (seconds, tools/ci/recorded_test_time.json) a
@@ -564,8 +564,8 @@ def main() -> int:
     for thread in threads:
         thread.join()
 
-    # What runs after (and only where) it always did: certify, scenarios, scoped readers, tapps.
-    post = Job("post", logs) if any(want(s) for s in ("certify", "scenarios", "scoped", "tapps")) else None
+    # What runs after (and only where) it always did: certify, scoped readers, tapps.
+    post = Job("post", logs) if any(want(s) for s in ("certify", "scoped", "tapps")) else None
     if post is not None and not stop.is_set():
         jobs.append(post)
         local = Builder("local", None)
@@ -575,9 +575,6 @@ def main() -> int:
                 post.run(f"tilolang certify shard {row['shard']}", local,
                          ["env", "TILO_REQUIRE_GPU=1", "cargo", "run", "--locked", "-p", "tilolang-cli", "--bin",
                           "tilolang", "--", "certify", "--workspace", *flags(row_tests)])
-            if want("scenarios") and any(n.startswith("example-") or n == "tilo-app-builder" for n in row_tests):
-                post.run(f"example scenarios shard {row['shard']}", local,
-                         ["bash", "tools/ci/example-scenarios.sh", *flags(row_tests)])
             if want("scoped") and row.get("scoped_tests"):
                 post.run(f"scoped reader tests shard {row['shard']}", local,
                          ["env", f"SCOPED_TESTS={row['scoped_tests']}", sys.executable,

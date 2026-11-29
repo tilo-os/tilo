@@ -2,19 +2,25 @@
 
 An example of **bound controls**.
 
-Every standard control bound to a resource field by its path: `cx.input`
-for text, `cx.checkbox` for a boolean, `cx.control` for anything built from a
-`LocalState` (here a `NumberInput` and a `Slider`), and `cx.control_map` for a
-control whose value is not the field's type (a `Dropdown` of names for an
-`Atom`). A bound control shows what the resource holds at its path and edits
-it there with each value the user commits, so it follows edits from
-members, agents and undo with no code of its own, and disables itself
-for a viewer.
+Every standard control bound to a field with `bind:`: `ui.TextInput` for text, `ui.Checkbox` for
+a flag, `ui.NumberInput` and `ui.Slider` for numbers, and `ui.EnumField` for a case of an enum.
+A bound control shows what the resource holds in that field and changes it there with each value
+the person commits, so it follows changes made by other members, agents and undo with no code of
+its own.
+
+A field whose value has rules names the action that sets it with `settles:`. Every write of it
+from outside the app's own code runs that action: the control's, an agent's field edit and a
+script's. So the refresh interval and the volume are kept in range in one place, and a region is
+an enum, so a value that is no region is refused before anything is written. Someone who may only
+read sees the controls disabled.
 
 Read:
 
-- `src/lib.rs`: one field per control, bound by `cx.paths()`; the model's `check` keeps every edit in range.
-- `tests/app.rs`: each control edits its field, controls follow edits made elsewhere, a viewer cannot edit.
+- `app.tl`: one field per control, the settling actions with their `require` lines, and the
+  window that binds each control.
+- `crates/lang/tilolang-tilo/tests/example_bound_controls.rs`: out-of-range values are refused
+  however they are written, each control edits its field, controls follow changes made elsewhere,
+  and a viewer cannot change anything.
 
 Start your own app from it:
 

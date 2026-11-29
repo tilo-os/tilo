@@ -164,9 +164,10 @@ pub use sheet_component::SheetProps;
 pub use {sheet::Peer, sheet::Sheet, sheet::SheetCell, sheet::SheetSize};
 mod data_table_component;
 pub use {
-    data_table_component::DataTableCellProps, data_table_component::DataTableColumnProps,
-    data_table_component::DataTableProps, data_table_component::DataTableRowProps,
-    data_table_component::DescribedTable,
+    data_table_component::CellControl, data_table_component::DataTableCellProps,
+    data_table_component::DataTableColumnProps, data_table_component::DataTableProps,
+    data_table_component::DataTableRowProps, data_table_component::DescribedTable,
+    data_table_component::TableRows,
 };
 // The measures a strip of windows is laid out with.
 #[cfg(feature = "model")]

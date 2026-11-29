@@ -189,46 +189,6 @@
       "libraries": 6290928,
       "tests": 178071720
     },
-    "example-background-task": {
-      "libraries": 4931955,
-      "tests": 436372288
-    },
-    "example-bound-controls": {
-      "libraries": 4317042,
-      "tests": 429770880
-    },
-    "example-counter": {
-      "libraries": 3675820,
-      "tests": 428082424
-    },
-    "example-data-table": {
-      "libraries": 5295474,
-      "tests": 430957544
-    },
-    "example-graph-screens": {
-      "libraries": 6485813,
-      "tests": 670422656
-    },
-    "example-localized": {
-      "libraries": 5046444,
-      "tests": 428688192
-    },
-    "example-qr-code": {
-      "libraries": 4400920,
-      "tests": 428625488
-    },
-    "example-shared-checklist": {
-      "libraries": 7015179,
-      "tests": 431090104
-    },
-    "example-tree-browser": {
-      "libraries": 11488189,
-      "tests": 435844376
-    },
-    "example-virtual-list": {
-      "libraries": 10603157,
-      "tests": 5363000272
-    },
     "fake-discord": {
       "libraries": 11030652,
       "tests": 13410184

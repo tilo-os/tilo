@@ -1,26 +1,26 @@
 # Repository examples
 
-These workspace members demonstrate public Tilo interfaces without being
-production services or desktop applications.
+These demonstrate public Tilo interfaces without being production services or
+desktop applications.
 
 ## Apps
 
-Complete apps, each teaching one idea of the app framework: a model whose
-fields views bind by path, verbs for everything else, forms for a verb's
-parameters ([docs/app-development.md](../docs/app-development.md)).
-Read one, run it
-with `tilolang run examples/apps/NAME`, or start your own app from it with
-`tilolang new my-app --from-example NAME`. `tilolang examples` lists them.
+Complete tilolang packages, each teaching one idea of the app language:
+resources, actions on them, and views bound to both
+([docs/designs/app-language/README.md](../docs/designs/app-language/README.md)).
+Read one, run it with `tilolang run examples/apps/NAME`, or start your own app
+from it with `tilolang new my-app --from-example NAME`. `tilolang examples`
+lists them. Their tests are in `crates/lang/tilolang-tilo/tests/example_*.rs`.
 
-- [`counter`](apps/counter/): a model, its verbs and a field edited at its path: validation, undo, a reset Undo takes back, a viewer role.
-- [`bound-controls`](apps/bound-controls/): text, checkbox, number, slider and dropdown, each bound to a field by its path.
-- [`virtual-list`](apps/virtual-list/): a hundred-million-row list that loads only the rows in view.
-- [`data-table`](apps/data-table/): text and widget columns over a sparse table model.
-- [`tree-browser`](apps/tree-browser/): tree navigation in an adaptive master-detail shell.
-- [`background-task`](apps/background-task/): cancellable work on a worker thread, started through an action.
-- [`shared-checklist`](apps/shared-checklist/): what merges when two people edit at once, what undo takes back, and a form for the next item.
-- [`localized`](apps/localized/): English and German catalogs, arguments, plurals and the pseudo-locale.
-- [`graph-screens`](apps/graph-screens/): serialized screens, a mounted Rust component and the screen router.
+- [`counter`](apps/counter/): a number changed only by actions that refuse what would pass its limit: undo, a reset Undo takes back, a viewer role.
+- [`bound-controls`](apps/bound-controls/): text, toggle, number, slider and dropdown, each bound to a field.
+- [`virtual-list`](apps/virtual-list/): a hundred-million-row list that builds only the rows in view.
+- [`data-table`](apps/data-table/): text and widget columns over a sparse table.
+- [`tree-browser`](apps/tree-browser/): tree navigation in an adaptive master-detail window.
+- [`background-task`](apps/background-task/): cancellable work run in batches as a job of the app's own action.
+- [`shared-checklist`](apps/shared-checklist/): what merges when two people edit at once, what undo takes back, and a draft for the next item.
+- [`localized`](apps/localized/): English and German words, arguments, plurals and the pseudo-locale.
+- [`graph-screens`](apps/graph-screens/): places a window, a link and an agent open alike, and a component view composed into them.
 - [`qr-code`](apps/qr-code/): a generated visual with alternative text that starts empty.
 
 ## Agent trials
@@ -38,6 +38,7 @@ cards and a checker.
 - `packaging/notes-cli` is the reference command-line application and package
   manifest used by the CLI packaging walkthrough.
 
-Keeping examples outside `crates/` makes the production crate map describe
-shipped libraries and services only. The examples remain workspace members so
-dependency updates and normal checks still compile them.
+Keeping examples outside `crates/` and `apps/` makes the production crate map
+and the default apps describe what ships only. The packaging examples remain
+workspace members, and `tilolang check` covers the app examples, so normal
+checks still compile them.

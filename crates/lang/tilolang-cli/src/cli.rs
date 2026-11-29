@@ -61,7 +61,7 @@ enum Command {
     Examples {
         /// One example from `tilolang examples`.
         name: Option<String>,
-        /// Read an embedded file, such as README.md, src/lib.rs or tests/app.rs.
+        /// Read an embedded file, such as README.md or app.tl.
         #[arg(long, requires = "name")]
         file: Option<String>,
     },
@@ -1000,9 +1000,9 @@ struct NewArgs {
     #[arg(long, value_enum, conflicts_with = "from_example")]
     template: Option<TemplateArg>,
 
-    /// Start from a complete example app instead of a template, renamed to
-    /// this app; `tilolang examples` lists them.
-    #[arg(long, value_name = "EXAMPLE")]
+    /// Start from a complete example package (tilolang) instead of a
+    /// template, renamed to this app; `tilolang examples` lists them.
+    #[arg(long, value_name = "EXAMPLE", conflicts_with_all = ["ui_path", "sdk_git", "sdk_rev", "sdk_version"])]
     from_example: Option<String>,
 
     /// List the templates `--template` accepts, then exit.
@@ -2959,17 +2959,15 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
     if args.list_templates {
         return Ok(list_templates());
     }
+    if let Some(example) = args.from_example.as_deref() {
+        return new_from_example(example, &args);
+    }
     let start_dev = args.dev;
     let request = tilo_app_builder::NewAppRequest {
         name: args.name,
         app_id: args.id,
         title: args.title,
         template: args.template.map(TemplateArg::template).transpose()?,
-        example: args
-            .from_example
-            .as_deref()
-            .map(tilo_app_builder::examples::find)
-            .transpose()?,
         directory: args.directory,
         ui_path: args.ui_path,
         sdk_git: args.sdk_git,
@@ -3002,6 +3000,89 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
     Ok(report)
 }
 
+/// `tilolang new NAME --from-example EXAMPLE`: the example's package, made the app NAME. In a
+/// Tilo checkout it goes in `apps/tl/NAME` as `so.tilo.NAME`; elsewhere in `./NAME` as
+/// `local.dev.NAME`, an id for development only.
+fn new_from_example(example: &str, args: &NewArgs) -> Result<Value> {
+    let example = tilolang_cli::examples::find(example).map_err(anyhow::Error::msg)?;
+    let name = args
+        .name
+        .clone()
+        .context("name the app: `tilolang new NAME --from-example EXAMPLE`")?;
+    anyhow::ensure!(
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+        "{name:?}: an app's name is lowercase letters, digits and `-`"
+    );
+    let here = std::env::current_dir()?;
+    let checkout = here
+        .ancestors()
+        .find(|dir| dir.join("apps/tl").is_dir() && dir.join("crates/lang/tilolang").is_dir());
+    let dir = match (&args.directory, checkout) {
+        (Some(dir), _) => here.join(dir),
+        (None, Some(root)) => root.join("apps/tl").join(&name),
+        (None, None) => here.join(&name),
+    };
+    let app_id = args.id.clone().unwrap_or_else(|| match checkout {
+        Some(_) => format!("so.tilo.{name}"),
+        None => format!("local.dev.{name}"),
+    });
+    let title = args.title.clone().unwrap_or_else(|| {
+        name.split('-')
+            .filter(|word| !word.is_empty())
+            .map(|word| {
+                let mut chars = word.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+    if args.dry_run {
+        let files = example
+            .files
+            .iter()
+            .map(|(path, _)| *path)
+            .collect::<Vec<_>>();
+        println!(
+            "Would write {} from the {} example:",
+            dir.display(),
+            example.name
+        );
+        for path in &files {
+            println!("  {path}");
+        }
+        return Ok(json!({"directory": dir, "app_id": app_id, "title": title, "files": files}));
+    }
+    let files = tilolang_cli::examples::create(example, &dir, &app_id, &title)
+        .map_err(anyhow::Error::msg)?;
+    println!(
+        "Made {title} ({app_id}) in {} from the {} example.\nRun it with `tilolang run {}`.",
+        dir.display(),
+        example.name,
+        dir.display()
+    );
+    if app_id.starts_with("local.dev.") {
+        println!(
+            "Its id is for local development: before publishing, change the `app` line of app.tl to one in a namespace you prove with `tilolang apply`."
+        );
+    }
+    if args.dev {
+        let mut words = vec!["dev".to_owned(), dir.display().to_string()];
+        if let Some(root) = checkout {
+            words.extend(["--repo".to_owned(), root.display().to_string()]);
+        }
+        let status = ProcessCommand::new(std::env::current_exe()?)
+            .args(&words)
+            .status()?;
+        anyhow::ensure!(status.success(), "tilolang dev ended with {status}");
+    }
+    Ok(json!({"directory": dir, "app_id": app_id, "title": title, "files": files}))
+}
+
 fn list_templates() -> Value {
     let templates = tilo_app_builder::templates_json();
     for template in templates.as_array().into_iter().flatten() {
@@ -3024,12 +3105,12 @@ fn run_examples(name: Option<&str>, file: Option<&str>, human: bool) -> Result<V
     let Some(name) = name else {
         return Ok(list_examples(human));
     };
-    let details = tilo_app_builder::examples::details(name, file)?;
+    let details = tilolang_cli::examples::details(name, file).map_err(anyhow::Error::msg)?;
     if human {
         if let Some(content) = details.get("content").and_then(Value::as_str) {
             print!("{content}");
         } else {
-            let example = tilo_app_builder::examples::find(name)?;
+            let example = tilolang_cli::examples::find(name).map_err(anyhow::Error::msg)?;
             println!(
                 "{} — {}\n{}",
                 example.name, example.concept, example.summary
@@ -3046,7 +3127,7 @@ fn run_examples(name: Option<&str>, file: Option<&str>, human: bool) -> Result<V
 
 fn list_examples(human: bool) -> Value {
     if human {
-        for example in tilo_app_builder::examples::ALL {
+        for example in tilolang_cli::examples::ALL {
             println!("{:<17} {}", example.name, example.concept);
             println!("{:<17} {}", "", example.summary);
         }
@@ -3054,7 +3135,7 @@ fn list_examples(human: bool) -> Value {
             "\nStart an app from one with `tilolang new NAME --from-example EXAMPLE`; read one in examples/apps/."
         );
     }
-    json!({ "examples": tilo_app_builder::examples::examples_json() })
+    json!({ "examples": tilolang_cli::examples::examples_json() })
 }
 
 #[cfg(test)]
@@ -3180,7 +3261,7 @@ mod tests {
         assert_eq!(names, ["starter", "document", "collection", "graph"]);
         assert_eq!(
             list_examples(false)["examples"].as_array().map(Vec::len),
-            Some(tilo_app_builder::examples::ALL.len())
+            Some(tilolang_cli::examples::ALL.len())
         );
 
         // dev builds in the profile the command line names, a thin one for --release.

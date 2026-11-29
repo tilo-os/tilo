@@ -1,0 +1,23 @@
+# tilolang ids: generated, commit it. Edit only through `tilolang ids --rename`.
+Preferences = 5g6pe5cs
+Preferences.name = rtuls43h
+Preferences.refresh_minutes = pfrhjqdf
+Preferences.region = m5ffkhvv
+Preferences.updates = nqcax4wu
+Preferences.volume = ocjxa3kc
+Region = 7uq3lvnq
+Region.berlin = 2g7d2vda
+Region.new_york = ia4siz62
+Region.tokyo = ztdm5ucq
+preferences = w37qujae
+preferences#name_input = 7tat56ip
+preferences#refresh_input = 52lk75it
+preferences#region_select = vdegkfi3
+preferences#reset_button = hxnvahps
+preferences#updates_checkbox = uqnnxcaf
+preferences#volume_slider = l3x6qws7
+reset@Preferences = 7nxl665j
+set_refresh@Preferences = nd6uxgpy
+set_refresh@Preferences~present = miby5khh
+set_volume@Preferences = vkwkpykw
+set_volume@Preferences~present = 6boprdws

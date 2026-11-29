@@ -413,6 +413,24 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_plain_buttons_label_is_a_message;
+    // A button with words of its own (`button("Take one off", on: ...)`) shows them as the button's
+    // label, so they are the view's message like any other words it shows, positional or named.
+    {
+        let c = compile(
+            "type Shelf {\n    books: Int merge counter\n}\nroot Shelf\ndefault view shelf for Shelf\naction add_book(s: Shelf) {\n    s.books += 1\n}\nview shelf(s: Shelf) {\n    state open: Bool = false\n    stack {\n        button(\"Show more\", on: set(open, true))\n        button(label: \"Add a book\", description: \"One more on the shelf\", on: add_book(s))\n    }\n}",
+        );
+        crate::common::validate(&c.wasm);
+        let source = tilolang::messages::source_catalogue(&c.meta);
+        for line in [
+            "    .w-show-more = Show more",
+            "    .w-add-a-book = Add a book",
+            "    .w-one-more-on-the-shelf = One more on the shelf",
+        ] {
+            assert!(source.contains(line), "{line:?} in {source}");
+        }
+    }
+
     phase an_actions_label_its_reasons_and_what_it_says_are_messages;
     // Every word a person reads is a message: an action's label that follows its target, why it cannot run,
     // and the words its body writes with `say` into a record.

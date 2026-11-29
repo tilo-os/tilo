@@ -1322,6 +1322,31 @@ impl Runtime {
             .collect()
     }
 
+    /// Whether `invoker` may write a field of a resource of `app` directly, as a control's edit
+    /// or an agent's field edit does: the authority's answer to the edit, decided as the app's
+    /// own code writing it, the same answer a window's edit gets. `false` for an app this
+    /// runtime does not run.
+    #[must_use]
+    pub fn may_edit(&self, invoker: &Actor, app: &str) -> bool {
+        let Some(package) = self.core.registry.borrow().running_package_of(app) else {
+            return false;
+        };
+        let info = crate::authority::ActionInfo {
+            action: "$edit".into(),
+            app: crate::ids::AppId::from(app),
+            class: crate::meta::EffectClass::Undoable,
+            own: true,
+            module: package.hash.clone(),
+            target: None,
+            admitted: false,
+        };
+        let decided =
+            self.core
+                .authority
+                .decide(invoker, std::slice::from_ref(&package.hash), &info);
+        !matches!(decided, crate::authority::Decision::Deny)
+    }
+
     /// The metadata of the package of `app` this runtime loaded, as [`Self::metas`] lists it.
     #[must_use]
     pub fn meta_of(&self, app: &str) -> Option<Meta> {
@@ -1649,9 +1674,13 @@ impl Runtime {
         self.core.job_record(path)
     }
 
-    /// Stop the job `path` this device's engine runs: what stopping the invocation a run waiting
-    /// on it serves does. Whether the engine stopped it.
+    /// Stop the job `path`: what stopping the invocation a run waiting on it serves does. A job
+    /// whose work is the app's own action stops here, after the batch it runs now; any other is
+    /// the device's engine's to stop. Whether it was stopped.
     pub fn cancel_job(&self, path: &str) -> bool {
+        if self.cancel_step_job(path) {
+            return true;
+        }
         self.core
             .engine_work
             .borrow()

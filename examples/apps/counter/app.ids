@@ -1,0 +1,14 @@
+# tilolang ids: generated, commit it. Edit only through `tilolang ids --rename`.
+Counter = yfjhb5tf
+Counter.count = dtt4xp55
+add@Counter = 6nq6jlx4
+add@Counter~present = hsof5hz5
+counter = vrt5wai4
+counter#add_one = hcjmeuww
+counter#add_ten = nauuiqzv
+counter#count = 4qdwla4b
+counter#reset_count = p3kyhxjr
+counter#subtract_one = fdww3iec
+limit = 3qzdesad
+reset@Counter = tlrgnm6c
+scenario "counted" = xvwgw644

@@ -183,7 +183,7 @@ isolation = { nested = ["launcher", "ush", "tilo-fs", "tilo-runtime", "tilo-devi
 # this family's build makes the cdylib and every shard is told its file as T_STARTED_CDYLIB_pam_tilo,
 # which the pam-module setup step hands to the tests (.config/nextest.toml). The extension helper's
 # end-to-end test checks real manifest signatures with the tilo-crypto it is handed.
-starts = { tilo-app-launch = ["launcher:tilo-launcher=dev-overrides"], tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-device-identity = ["tilo-test-env:tilo-capability-probe"], tilo-extension = ["tilo-crypto:tilo-crypto"], tilo-files = ["tilo-test-env:tilo-capability-probe"], tilo-secrets = ["tilo-test-env:tilo-capability-probe"], tilo-identity = ["tilo-test-env:tilo-capability-probe"], tilo-runtime-portal = ["tilo-test-env:tilo-capability-probe"], linux-vm = ["tilo-test-env:tilo-capability-probe"], tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "example-shared-checklist:example-shared-checklist", "tilolang-process:tilolang-process@test=app-launch"], tilo-session-client = ["tilo-daemon:tilo-runtime=test-support,agents", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch"], pam-tilo = ["pam-tilo:cdylib:pam_tilo"], tilo-device-vpn = ["tilo-test-env:tilo-capability-probe"], tilo-install-helpers = ["tilo-test-env:tilo-capability-probe"], tilo-net = ["tilo-test-env:tilo-capability-probe"], tilo-runtime = ["tilo-test-env:tilo-capability-probe", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch"] }
+starts = { tilo-app-launch = ["launcher:tilo-launcher=dev-overrides"], tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-device-identity = ["tilo-test-env:tilo-capability-probe"], tilo-extension = ["tilo-crypto:tilo-crypto"], tilo-files = ["tilo-test-env:tilo-capability-probe"], tilo-secrets = ["tilo-test-env:tilo-capability-probe"], tilo-identity = ["tilo-test-env:tilo-capability-probe"], tilo-runtime-portal = ["tilo-test-env:tilo-capability-probe"], linux-vm = ["tilo-test-env:tilo-capability-probe"], tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@test=app-launch"], tilo-session-client = ["tilo-daemon:tilo-runtime=test-support,agents", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch"], pam-tilo = ["pam-tilo:cdylib:pam_tilo"], tilo-device-vpn = ["tilo-test-env:tilo-capability-probe"], tilo-install-helpers = ["tilo-test-env:tilo-capability-probe"], tilo-net = ["tilo-test-env:tilo-capability-probe"], tilo-runtime = ["tilo-test-env:tilo-capability-probe", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch"] }
 
 # The same packages' tests once per architecture: a result on one says nothing about the other.
 # It declares `unify` like `test`: these packages' shared libraries resolve as the whole builds of
@@ -533,7 +533,7 @@ unify = "workspace-unify"
 packages = ["tilo-session", "tilo-daemon"]
 args = ["--locked", "--profile", "ci", "--tests", "-E", "(package(tilo-session) and binary(it) and test(app_open_budget::)) or (package(tilo-daemon) and binary(it) and test(language::start_budget::))"]
 isolation = { nested = ["tilo-session", "tilo-daemon"] }
-starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["tilo-session:tilo-session@fast=dev-overrides", "launcher:tilo-launcher@fast=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "example-shared-checklist:example-shared-checklist", "tilolang-process:tilolang-process@fast=app-launch"] }
+starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["tilo-session:tilo-session@fast=dev-overrides", "launcher:tilo-launcher@fast=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@fast=app-launch"] }
 heavy = true
 on = ["dispatch", "idle", "stable"]
 
@@ -1057,8 +1057,7 @@ default = false
 # types, the OS's view of an app that is not running and another device's
 # reading of its records are built from, so a surface behind its code is a
 # wrong answer everywhere. One build of the whole application set, then each
-# binary prints what it publishes; the example apps beside the tree are
-# compared the same way, so a surface kept beside generated code cannot drift.
+# binary prints what it publishes, so a surface kept beside generated code cannot drift.
 # Each app also commits its catalogue entry beside itself (`fleet.json`, for a
 # tilolang package read from its own declaration), which is what search, the
 # Store and the SDK know an app by while it is not installed; the entry is
@@ -1075,8 +1074,8 @@ requires = ["arch=any"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 isolation = "nested"
 gate = true
-run = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- surfaces\ncargo run --locked --quiet -p tilolang-cli --bin tilolang -- surfaces examples\ncargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --check\npython3 -I tools/apps/generate_default_apps.py --check\n"
-fix = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- surfaces --write\ncargo run --locked --quiet -p tilolang-cli --bin tilolang -- surfaces examples --write\ncargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --write\npython3 -I tools/apps/generate_default_apps.py\n"
+run = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- surfaces\ncargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --check\npython3 -I tools/apps/generate_default_apps.py --check\n"
+fix = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- surfaces --write\ncargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --write\npython3 -I tools/apps/generate_default_apps.py\n"
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 
 # The device's published surface, crates/desktop/device-surfaces/device-surface.json, against
@@ -1363,14 +1362,6 @@ run = "bash tools/ci/test-vendored-crates.sh"
 # Tests vendored crates with their dev-dependencies resolved afresh, beyond the root lockfile,
 # so it needs cargo's network; t turns it off where it hands a job the state's crates.
 env = { CARGO_NET_OFFLINE = "false" }
-
-[[check]]
-name = "example-scenarios"
-egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "bash tools/ci/example-scenarios.sh -p tilo-app-builder"
-env = { TILO_REQUIRE_GPU = "1" }
-on = ["dispatch", "idle", "stable"]
-heavy = true
 
 [[check]]
 name = "certify"
@@ -1682,7 +1673,7 @@ egress = { to = ["code.tilo.so:443"], pinned = true }
 # Its `outside_repo` test runs `tilolang check`, which reads the new app's public surface in a
 # network namespace of its own: a user namespace the job's own sandbox gives only nested.
 isolation = "nested"
-run = "cargo test --locked -p tilo-caps\ncargo test --locked -p tilo-app-builder --lib targets::\ncargo build --locked -p tilolang-cli -p tilo-app-package-cli --bin tilolang --bin tilo-app-package\nbin=$CARGO_TARGET_DIR/debug\n\"$bin/tilolang\" build --target linux examples/apps/counter\ncargo test --locked -p tilolang-cli --test it outside_repo -- --ignored --nocapture\nTILO_PKG=$bin/tilo-app-package CARGO_PROFILE_THIN_APP_OPT_LEVEL=1 CARGO_PROFILE_THIN_APP_CODEGEN_UNITS=16 CARGO_PROFILE_THIN_APP_DEBUG=0 \"$bin/tilolang\" package --target linux examples/apps/counter --output \"$TMPDIR/counter.tapp\" --force\ntest -s \"$TMPDIR/counter.tapp\"\n"
+run = "cargo test --locked -p tilo-caps\ncargo test --locked -p tilo-app-builder --lib targets::\ncargo build --locked -p tilolang-cli -p tilo-app-package-cli --bin tilolang --bin tilo-app-package\nbin=$CARGO_TARGET_DIR/debug\ncargo test --locked -p tilolang-cli --test it outside_repo -- --ignored --nocapture\n"
 on = ["dispatch", "idle", "stable"]
 heavy = true
 
@@ -2226,7 +2217,7 @@ egress = { to = ["0.0.0.0/0", "::/0"] }
 # a git dependency on this tree, so it needs cargo's network; t turns it off where it hands a job
 # the state's crates.
 env = { CARGO_NET_OFFLINE = "false" }
-run = "set -eu\n# The project's environment picks Mesa's Vulkan CPU driver for Linux; on the Mac wgpu picks Metal.\nunset WGPU_BACKEND WGPU_ADAPTER_NAME\n# The Mac's own tilo test cache, which outlives jobs as the Linux nodes' does (font-catalog.py's\n# default): $TMPDIR is each job's own, and the fonts were downloaded again in every run.\nfonts=\"${TILO_TEST_CACHE_DIR:-$HOME/.cache/tilo/test-env}/font-artifacts\"\npython3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope fixtures --cache \"$fonts\"\nexport TILO_FONT_ASSET_CACHE=\"$fonts\" TILO_FONT_ASSETS_OFFLINE=1\ncargo build --locked -p tilolang-cli -p tilo-app-package-cli --bin tilolang --bin tilo-app-package\nbin=${CARGO_TARGET_DIR:-$PWD/target}/debug\nrustup target add wasm32-unknown-unknown\n# The template takes the SDK from this tree as a git repository (`--sdk-git file://\u2026`, at HEAD):\n# commit the tree here, so HEAD is exactly the files checked, a working tree's changes included.\nif ! git rev-parse --git-dir >/dev/null 2>&1; then\n  git init -q\n  git add -A\n  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost git commit -q -m 'the checked tree'\nfi\nTILO_SDK_SOURCE=git cargo test --locked -p tilolang-cli --test it outside_repo -- --ignored --nocapture\n# The installer is a host program, not an SDK app; the SDK example stands for a Rust app.\nbundle=$(\"$bin/tilolang\" build --target macos examples/apps/counter | tail -n 1)\nplutil -lint \"$bundle/Contents/Info.plist\"\ncodesign --verify --deep --strict \"$bundle\"\n\"$bundle/Contents/MacOS/example-counter\" --shots \"$TMPDIR/counter.png\"\ntest -s \"$TMPDIR/counter.png\"\n\"$bin/tilolang\" package --target macos examples/apps/counter --output \"$TMPDIR/counter-macos.zip\" --force\ntest -s \"$TMPDIR/counter-macos.zip\"\ntest -s \"$TMPDIR/counter-macos.zip.json\"\n"
+run = "set -eu\n# The project's environment picks Mesa's Vulkan CPU driver for Linux; on the Mac wgpu picks Metal.\nunset WGPU_BACKEND WGPU_ADAPTER_NAME\n# The Mac's own tilo test cache, which outlives jobs as the Linux nodes' does (font-catalog.py's\n# default): $TMPDIR is each job's own, and the fonts were downloaded again in every run.\nfonts=\"${TILO_TEST_CACHE_DIR:-$HOME/.cache/tilo/test-env}/font-artifacts\"\npython3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope fixtures --cache \"$fonts\"\nexport TILO_FONT_ASSET_CACHE=\"$fonts\" TILO_FONT_ASSETS_OFFLINE=1\ncargo build --locked -p tilolang-cli -p tilo-app-package-cli --bin tilolang --bin tilo-app-package\nbin=${CARGO_TARGET_DIR:-$PWD/target}/debug\nrustup target add wasm32-unknown-unknown\n# The template takes the SDK from this tree as a git repository (`--sdk-git file://\u2026`, at HEAD):\n# commit the tree here, so HEAD is exactly the files checked, a working tree's changes included.\nif ! git rev-parse --git-dir >/dev/null 2>&1; then\n  git init -q\n  git add -A\n  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost git commit -q -m 'the checked tree'\nfi\nTILO_SDK_SOURCE=git cargo test --locked -p tilolang-cli --test it outside_repo -- --ignored --nocapture\n"
 requires = ["os=macos", "arch=arm64"]
 on = ["dispatch", "idle", "stable"]
 heavy = true
@@ -4243,7 +4234,7 @@ default = false
 [[check]]
 name = "ask-banner-shots"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "rm -rf /target/ask-banner-shots\nbash tools/build-sibling-binaries.sh tilolang-process:tilolang-process=tilolang-process/app-launch launcher:tilo-launcher=launcher/dev-overrides tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents example-shared-checklist:example-shared-checklist\nASK_BANNER_DISPLAY=1280x800 TL_SHELL_SHOTS=/target/ask-banner-shots/desktop bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- ask_banner:: --test-threads=1\nASK_BANNER_DISPLAY=390x844 TL_SHELL_SHOTS=/target/ask-banner-shots/phone bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- ask_banner:: --test-threads=1\n"
+run = "rm -rf /target/ask-banner-shots\nbash tools/build-sibling-binaries.sh tilolang-process:tilolang-process=tilolang-process/app-launch launcher:tilo-launcher=launcher/dev-overrides tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents\nASK_BANNER_DISPLAY=1280x800 TL_SHELL_SHOTS=/target/ask-banner-shots/desktop bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- ask_banner:: --test-threads=1\nASK_BANNER_DISPLAY=390x844 TL_SHELL_SHOTS=/target/ask-banner-shots/phone bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- ask_banner:: --test-threads=1\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/ask-banner-shots/**"]
 evidence = ["/target/ask-banner-shots/**"]
@@ -4258,7 +4249,7 @@ default = false
 [[check]]
 name = "strips-shots"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "rm -rf /target/strips-shots\nbash tools/build-sibling-binaries.sh tilolang-process:tilolang-process=tilolang-process/app-launch launcher:tilo-launcher=launcher/dev-overrides tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents example-shared-checklist:example-shared-checklist\nTL_SHELL_SHOTS=/target/strips-shots bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- strips_gestures:: --test-threads=1\n"
+run = "rm -rf /target/strips-shots\nbash tools/build-sibling-binaries.sh tilolang-process:tilolang-process=tilolang-process/app-launch launcher:tilo-launcher=launcher/dev-overrides tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents\nTL_SHELL_SHOTS=/target/strips-shots bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- strips_gestures:: --test-threads=1\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/strips-shots/**"]
 evidence = ["/target/strips-shots/**"]

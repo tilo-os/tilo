@@ -1002,6 +1002,14 @@ impl ResourceStore {
             types,
             ..tilo_resource_store::Schema::default()
         });
+        // Its types as its surfaces declare them, as the workspace's store takes them in: how
+        // each field is held there (a text that merges keeps both of two people typing at once)
+        // is the same here.
+        for surface in crate::surface::package_surfaces(meta, &tilolang_runtime::SourceWords) {
+            self.inner
+                .port
+                .declare(tilo_resource_store::Schema::of_app(&meta.app, &surface));
+        }
     }
 
     /// What every loaded package's types are stored as.

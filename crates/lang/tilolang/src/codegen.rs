@@ -13,7 +13,7 @@
 //! `i32.const <slot>; call`. The runtime's ABI is unchanged and knows nothing of any of it.
 
 use crate::abi::Imp;
-use crate::ir::{BinOp, Conv, Ek, Expr, ForList, Func, Module as IrModule, Stmt};
+use crate::ir::{BinOp, Conv, Ek, Expr, ForList, ForRange, Func, Module as IrModule, Stmt};
 use crate::meta::META_SECTION;
 use crate::types::Vt;
 use std::borrow::Cow;
@@ -292,6 +292,7 @@ impl Gen<'_> {
                 self.labels.pop();
             }
             Stmt::ForList(fl) => self.for_list(fl),
+            Stmt::ForRange(fr) => self.for_range(fr),
             Stmt::Break => match self.labels.iter().rev().position(|l| *l == Label::ForBlock) {
                 Some(depth) => self.i(Instruction::Br(depth as u32)),
                 None => self.i(Instruction::Unreachable),
@@ -337,6 +338,35 @@ impl Gen<'_> {
         self.i(Instruction::I64Const(1));
         self.i(Instruction::I64Add);
         self.i(Instruction::LocalSet(fl.idx_local));
+        self.i(Instruction::Br(0));
+        self.i(Instruction::End);
+        self.labels.pop();
+        self.i(Instruction::End);
+        self.labels.pop();
+    }
+
+    /// A loop over the whole numbers `lo..hi`: the count is its own local, so the body may
+    /// rebind the item without moving the loop on.
+    fn for_range(&mut self, fr: &ForRange) {
+        self.expr(&fr.lo);
+        self.i(Instruction::LocalSet(fr.idx_local));
+        self.expr(&fr.hi);
+        self.i(Instruction::LocalSet(fr.hi_local));
+        self.i(Instruction::Block(BlockType::Empty));
+        self.labels.push(Label::ForBlock);
+        self.i(Instruction::Loop(BlockType::Empty));
+        self.labels.push(Label::ForLoop);
+        self.i(Instruction::LocalGet(fr.idx_local));
+        self.i(Instruction::LocalGet(fr.hi_local));
+        self.i(Instruction::I64GeS);
+        self.i(Instruction::BrIf(1));
+        self.i(Instruction::LocalGet(fr.idx_local));
+        self.i(Instruction::LocalSet(fr.item_local));
+        self.stmts(&fr.body);
+        self.i(Instruction::LocalGet(fr.idx_local));
+        self.i(Instruction::I64Const(1));
+        self.i(Instruction::I64Add);
+        self.i(Instruction::LocalSet(fr.idx_local));
         self.i(Instruction::Br(0));
         self.i(Instruction::End);
         self.labels.pop();

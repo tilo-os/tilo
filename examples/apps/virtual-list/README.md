@@ -2,19 +2,21 @@
 
 An example of **lists and virtualization**.
 
-A `VirtualList` over a `ListModel` that reports a hundred million rows and
-loads only the window in view, on a background thread, discarding answers
-for windows the user scrolled past. Rows have stable keys and measured
-variable heights, and each row's button is a control of its own. The rows
-are not resource state; what the user did with them is.
+A `ui.VirtualList` over `for i in 0..activity_count()` holds a hundred
+million rows without building them. The runtime builds the row of an
+activity only when the list shows it, the rows in view and a little
+overscan, and forgets it when it scrolls away. Rows are keyed by their
+number, so a chosen row stays chosen when it is built again, and they differ
+in height: every fifth row says more, and the list measures each row it
+builds. Each row's Open button is a control of its own that calls the feed's
+action. The rows are not resource state; what the person did with them is.
 
 Read:
 
-- `src/lib.rs`: the sparse model (`request_range`, `poll_changes`) and the row delegate.
-- `tests/app.rs`: only the viewport is mounted, keys are stable, heights vary, row buttons invoke actions.
-
-The work runs through `ui::background`, on a thread where the target has one
-and on the page's executor on the web, so the example runs everywhere.
+- `app.tl`: the range the list stands on, the row view, the feed's action.
+- `crates/lang/tilolang-tilo/tests/example_virtual_list.rs`: only the rows
+  shown are built, keys are stable, rows differ, a row's button opens its
+  activity, and the open is undoable.
 
 Start your own app from it:
 

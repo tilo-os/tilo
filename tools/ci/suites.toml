@@ -888,7 +888,7 @@ inputs = [
   "apps/tl/settings/",
   "crates/lang/tilolang-process/tilo-runtime.toml",
   "docs/developers/tasks/",
-  "examples/apps/",
+  "examples/apps/", "examples/README.md",
   "apps/",
   "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml", "crates/sdk/",
   # A new Rust app is scaffolded against the toolkit in the checkout, and checked under the
@@ -1027,12 +1027,14 @@ readers = [
 
 [[cargo]]
 package = "tilolang-tilo"
-# The collaboration tests compile the built-in packages and the rich-text fixture from their sources.
+# The collaboration tests compile the built-in packages, the example packages and the rich-text
+# fixture from their sources.
 # The platform apps embed the device's published surface, Settings' committed one and the settings
 # sections', and a task's session holds a native app's package from its surface.
 inputs = [
   "apps/tl/",
   "apps/tl/gallery/",
+  "examples/apps/",
   "crates/lang/tilolang-tilo/tests/native-chat/",
   "crates/lang/tilolang-tilo/tests/native-tasks/surface.json",
   "crates/lang/tilolang/tests/fixtures/",
@@ -1481,11 +1483,9 @@ readers = [
 package = "tilo-app-builder"
 # Scaffolding and the dev loop locate the SDK and the UI builder in the tree;
 # standalone scaffolds embed the workspace's lock, patches, profiles and toolchain.
-# `--from-example` embeds the example apps, and a test checks them and their index.
 inputs = [
   "crates/sdk/tilo-app/Cargo.toml", "crates/ui/ui-core/Cargo.toml", "tools/ui-builder/Cargo.toml",
   ".cargo/config.toml",
-  "examples/apps/", "examples/README.md",
   # Task guides are embedded by the CLI from the published documentation.
   "docs/developers/tasks/",
   # The capability check reads the table of what each capability's code uses.
@@ -1843,7 +1843,7 @@ inputs = [
   "crates/desktop/settings-sections/published.json",
   # What the host account reads as, which this session's tests hold the reading to.
   "crates/desktop/session/host-account-surface.json",
-  # The example Rust app a test installs beside its built binary.
+  # The example package a test builds and installs on two devices.
   "examples/apps/shared-checklist/",
   # The theme package the installs tests lay out, built from the Bauhaus theme.
   "crates/ui/themes/bauhaus/theme.json",

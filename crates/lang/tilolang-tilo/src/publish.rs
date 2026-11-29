@@ -2599,6 +2599,12 @@ pub fn edit_action(
         .and_then(|entry| entry.fields.get(&field_id))
         .map(|entry| entry.kind)
         .ok_or_else(no_field)?;
+    let ty = declared
+        .fields
+        .iter()
+        .find(|known| known.id == field_id)
+        .map(|known| tilolang_runtime::meta::parse_ty(&known.ty, &meta.app))
+        .transpose()?;
     let mutation = match (kind, value) {
         (FieldKind::Text, Json::String(text)) => Mutation::SetText {
             field: field_id.clone(),
@@ -2606,7 +2612,7 @@ pub fn edit_action(
         },
         (FieldKind::Register, value) => Mutation::SetRegister {
             field: field_id.clone(),
-            value: scalar_of(value),
+            value: register_scalar(meta, field, ty.as_ref(), value)?,
         },
         // Bytes as the stored form names them: the data itself when small, else the content
         // store's address of it, which the invoking side kept.
@@ -2711,6 +2717,63 @@ fn commit_edit(
     })
 }
 
+/// What a register field of type `ty` keeps for `value`, as an edit hands it: a flag, a whole
+/// number, a number or a text of that kind, and a case of a plain enum by its name, kept as a
+/// bound control keeps the case. A value the field's type cannot hold is refused, so an edit
+/// never writes what the app's own code could not; a type with no rule here keeps the value as
+/// it is given.
+fn register_scalar(
+    meta: &Meta,
+    field: &str,
+    ty: Option<&Ty>,
+    value: &Json,
+) -> Result<Scalar, String> {
+    let refused = |what: &str| format!("the field `{field}` takes {what}");
+    match (ty, value) {
+        (Some(Ty::Bool), Json::Bool(flag)) => Ok(Scalar::Bool(*flag)),
+        (Some(Ty::Bool), _) => Err(refused("a flag, true or false")),
+        (Some(Ty::Int), Json::Number(number)) => number
+            .as_i64()
+            .map(Scalar::Int)
+            .ok_or_else(|| refused("a whole number")),
+        (Some(Ty::Int), _) => Err(refused("a whole number")),
+        (Some(Ty::Float), Json::Number(number)) => number
+            .as_f64()
+            .map(Scalar::Float)
+            .ok_or_else(|| refused("a number")),
+        (Some(Ty::Float), _) => Err(refused("a number")),
+        (Some(Ty::Text), Json::String(text)) => Ok(Scalar::Text(text.clone())),
+        (Some(Ty::Text), _) => Err(refused("a text")),
+        (Some(Ty::Enum(key)), Json::String(case)) if key.app == meta.app => {
+            let declared = meta
+                .enums
+                .iter()
+                .find(|en| en.name == key.name)
+                .ok_or_else(|| format!("unknown enum `{}`", key.name))?;
+            let names = || {
+                declared
+                    .variants
+                    .iter()
+                    .map(|variant| variant.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let variant = declared
+                .variants
+                .iter()
+                .find(|variant| variant.name == *case)
+                .ok_or_else(|| refused(&format!("one of {}; `{case}` is none of them", names())))?;
+            let chosen = tilolang_runtime::value::Value::Enum(tilolang_runtime::value::EnumValue {
+                ty: declared.id.clone(),
+                variant: variant.id.clone(),
+                fields: BTreeMap::new(),
+            });
+            tilolang_runtime::value::to_json(&chosen).map(Scalar::Json)
+        }
+        _ => Ok(scalar_of(value)),
+    }
+}
+
 /// The value a register holds of `value`, as the API hands it: a flag, a number or a text as
 /// itself, anything else as the runtime's encoding of it.
 fn scalar_of(value: &Json) -> Scalar {
@@ -2723,6 +2786,14 @@ fn scalar_of(value: &Json) -> Scalar {
         ),
         other => Scalar::Json(other.clone()),
     }
+}
+
+/// Whether `action_id` is one of the edits that write a field or a paragraph directly, with no
+/// action of the app's run: what a control's edit and an agent's field edit are.
+#[must_use]
+pub fn is_direct_edit(action_id: &str) -> bool {
+    BLOCK_EDITS.into_iter().any(|edit| edit.id == action_id)
+        || DIRECT_EDITS.iter().any(|direct| direct.id == action_id)
 }
 
 /// The direct edit `request` asks for ([`edit_action`]), written to `store` as `invoker`'s: what

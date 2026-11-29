@@ -696,7 +696,7 @@ pub fn two_people_at_a_site() -> (Site, Person, Person, Device, Device) {
 /// The app whose record a workspace's tree is.
 pub const FILES_APP: &str = "so.tilo.file-explorer";
 
-/// The example app whose one checklist is the workspace's record: a hand-written Rust app.
+/// The example app whose one checklist is the workspace's record: a tilolang package.
 pub const SHARED_CHECKLIST: &str = "so.tilo.example.shared-checklist";
 
 /// Poker, a default Rust app: its one table is the workspace's record.
@@ -2487,27 +2487,6 @@ impl Device {
         self.home.path().join("data/tilo-apps")
     }
 
-    /// Install the app `app` in this device's store from `payload` , as a device that carries the
-    /// app has it: one row after another in the registry the session launches installed apps from.
-    /// `package` is the digest of the payload's signed root, for an app the session reads the
-    /// person's records of before it ever runs.
-    fn install(&self, app: &str, (payload, package): &(PathBuf, String)) {
-        let store = self.store();
-        std::fs::create_dir_all(&store).expect("the device's store");
-        let registry = store.join("registry.toml");
-        let mut rows = std::fs::read_to_string(&registry).unwrap_or_default();
-        writeln!(
-            rows,
-            "[[entry]]\nid = \"{app}\"\nversion = \"0.1.0\"\n\
-             payload_root = \"{payload}\"\nmanifest_path = \"{manifest}\"\n\
-             package_id_hex = \"{package}\"",
-            payload = payload.display(),
-            manifest = payload.join("manifest.toml").display(),
-        )
-        .expect("the registry is a string");
-        std::fs::write(&registry, rows).expect("the store's registry");
-    }
-
     /// Install the tilolang apps a development session runs (Chat among them) in this device's
     /// store, the packages this run built, and have its session serve them as a development
     /// session does (`--seed-apps`): each app's records published from the session itself and
@@ -2623,11 +2602,15 @@ impl Device {
         super::dev_apps::install_named(&self.store(), &[tilo_app_id::apps::SCRATCHPAD]);
     }
 
-    /// Install the Shared Checklist example app in this device's store: the Rust app whose one
+    /// Install the Shared Checklist example in this device's store: the tilolang app whose one
     /// checklist is the workspace's record, so what either device writes the other's window
     /// shows.
     pub fn install_shared_checklist(&self) {
-        self.install(SHARED_CHECKLIST, shared_checklist_install());
+        let installed = super::dev_apps::install_example_app("shared-checklist", &self.store());
+        assert_eq!(
+            installed, SHARED_CHECKLIST,
+            "the example is Shared Checklist"
+        );
     }
 
     /// Install Poker in this device's store: the tilolang app whose one table is the
@@ -3148,101 +3131,6 @@ fn end_group(mut child: Child) {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-}
-
-/// The payload Shared Checklist is installed from here ([`stage_app`]), with the digest of its
-/// signed root: the example Rust app this run built, under the manifest and surface its example
-/// directory ships.
-fn shared_checklist_install() -> &'static (PathBuf, String) {
-    static INSTALL: std::sync::OnceLock<(PathBuf, String)> = std::sync::OnceLock::new();
-    INSTALL.get_or_init(|| {
-        let directory =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/apps/shared-checklist");
-        stage_app(
-            "shared-checklist",
-            &directory,
-            &[(
-                tilo_test_env::sibling_binary(
-                    "example-shared-checklist",
-                    "example-shared-checklist",
-                ),
-                "example-shared-checklist",
-            )],
-        )
-    })
-}
-
-/// `app`'s payload staged in the build's own directory, as an install leaves a package: its
-/// manifest and the surface its package ships, the signed root and collection an install writes
-/// beside them, and each of `programs` the run built, hardlinked under `bin/` so a device pays for
-/// no copy of a debug binary. The session reads a package's surface, and with it the records and
-/// person records the app keeps, only from a payload whose signature covers it: a payload staged
-/// without one is no install of the app at all. `directory` is the app's own directory, holding
-/// the manifest it is installed from and the surface its package ships (an example app's
-/// `examples/apps/<name>` is one).
-fn stage_app(app: &str, directory: &Path, programs: &[(PathBuf, &str)]) -> (PathBuf, String) {
-    use ed25519_dalek::Signer as _;
-    use tilo_app_package::blobs::{BlobHash, Collection};
-    use tilo_app_package::signed::SignedRoot;
-
-    let exe = std::env::current_exe().expect("the test's own binary");
-    let build = programs
-        .first()
-        .and_then(|(program, _)| program.parent())
-        .unwrap_or_else(|| {
-            exe.parent()
-                .and_then(Path::parent)
-                .expect("the build's own directory")
-        });
-    let payload = build.join(format!("{app}-payload-{}", std::process::id()));
-    std::fs::create_dir_all(payload.join("bin")).expect("the package's payload");
-    for (from, name) in programs {
-        let to = payload.join("bin").join(name);
-        let _ = std::fs::remove_file(&to);
-        std::fs::hard_link(from, &to).expect("the program this run built");
-    }
-    // The product's font catalog beside the programs, where an app finds the catalog its package
-    // carries: an installed app is handed the one in its runtime bundle, which the manifest here
-    // leaves out ([`manifest_of`]). An app without one sets its text in the system's fonts, found
-    // by parsing every face the system has at each launch, which no installed app does.
-    if let Some(catalog) = tilo_ui_base::font_catalog::catalog_root() {
-        link_tree(&catalog, &payload.join("bin").join("fonts"));
-    }
-    let manifest = manifest_of(app, directory).into_bytes();
-    // A built-in app commits its compiled surface; an example ships only the surface its author
-    // writes, which is compiled here as the packer compiles it.
-    let compiled_path = directory.join("surface.json");
-    let surface = if compiled_path.is_file() {
-        std::fs::read(&compiled_path).unwrap_or_else(|error| {
-            panic!("{app}'s surface at {}: {error}", compiled_path.display())
-        })
-    } else {
-        let authored = directory.join("surface.toml");
-        tilo_surface_compile::compile_file(&authored)
-            .unwrap_or_else(|error| panic!("{app}'s surface: {error}"))
-            .into_bytes()
-    };
-    std::fs::write(payload.join("manifest.toml"), &manifest).expect("the app's manifest");
-    std::fs::write(payload.join("surface.json"), &surface).expect("the app's surface");
-    let collection =
-        Collection::from_entries([("surface.json".to_string(), BlobHash::of(&surface))]);
-    let collection_bytes = collection.encode();
-    let signing_key = ed25519_dalek::SigningKey::from_bytes(&[19_u8; 32]);
-    let mut signed = SignedRoot::unsigned(
-        BlobHash::of(&manifest),
-        BlobHash::of(&collection_bytes),
-        signing_key.verifying_key().to_bytes(),
-    );
-    // What the root's bytes sign says whether a signature is there, so one is placed before
-    // signing: an installed package's root is signed, and the store reads it as such.
-    signed.signature = Some([0; 64]);
-    signed.signature = Some(signing_key.sign(&signed.signing_bytes()).to_bytes());
-    let signed_bytes = signed.encode();
-    let package = BlobHash::of(&signed_bytes).to_hex();
-    std::fs::write(payload.join("signed-root"), signed_bytes).expect("the package's root");
-    std::fs::write(payload.join("collection.qcl"), &collection_bytes)
-        .expect("the package's collection");
-    (payload, package)
 }
 
 /// The manifest an app of this repository is installed from as one of this machine's stores

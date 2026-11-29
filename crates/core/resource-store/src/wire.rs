@@ -619,7 +619,7 @@ impl AsOf<'_> {
         }
     }
 
-    fn text(&self, obj: &ObjId) -> String {
+    pub(crate) fn text(&self, obj: &ObjId) -> String {
         match self.heads {
             Some(heads) => self.doc.text_at(obj, heads),
             None => self.doc.text(obj),

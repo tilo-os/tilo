@@ -899,6 +899,7 @@ impl Reader<'_> {
                 name: field.path.clone(),
                 ty: field.ty.clone(),
                 title: field.title.clone(),
+                merges: field.merges,
             })
             .collect::<Vec<_>>();
         let fields = declared

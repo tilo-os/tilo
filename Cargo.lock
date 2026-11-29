@@ -3808,96 +3808,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "example-background-task"
-version = "0.1.0"
-dependencies = [
- "runtime-dylib",
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
-name = "example-bound-controls"
-version = "0.1.0"
-dependencies = [
- "runtime-dylib",
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
-name = "example-counter"
-version = "0.1.0"
-dependencies = [
- "runtime-dylib",
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
-name = "example-data-table"
-version = "0.1.0"
-dependencies = [
- "runtime-dylib",
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
-name = "example-graph-screens"
-version = "0.1.0"
-dependencies = [
- "runtime-dylib",
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
-name = "example-localized"
-version = "0.1.0"
-dependencies = [
- "runtime-dylib",
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
-name = "example-qr-code"
-version = "0.1.0"
-dependencies = [
- "runtime-dylib",
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
-name = "example-shared-checklist"
-version = "0.1.0"
-dependencies = [
- "runtime-dylib",
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
-name = "example-tree-browser"
-version = "0.1.0"
-dependencies = [
- "runtime-dylib",
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
-name = "example-virtual-list"
-version = "0.1.0"
-dependencies = [
- "runtime-dylib",
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
 name = "fake-discord"
 version = "0.1.0"
 dependencies = [
@@ -28249,16 +28159,6 @@ dependencies = [
  "event-listener 2.5.3",
  "event-listener 5.4.1",
  "event-listener-strategy",
- "example-background-task",
- "example-bound-controls",
- "example-counter",
- "example-data-table",
- "example-graph-screens",
- "example-localized",
- "example-qr-code",
- "example-shared-checklist",
- "example-tree-browser",
- "example-virtual-list",
  "fake-discord",
  "fake-model-providers",
  "fallible-iterator 0.2.0",

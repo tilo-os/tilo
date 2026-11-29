@@ -187,6 +187,7 @@ fn fields_of(shape: Shape, prefix: &str, types: &mut TypeSet, out: &mut Vec<Fiel
             unit: field.unit,
             label: field.label,
             whole: false,
+            merges: false,
             ops: None,
         });
         fields_of(field.shape, &format!("{path}."), types, out);
@@ -283,6 +284,7 @@ pub fn reading_surface<R: crate::JsonSchema, E: crate::Effect>(kind: &str, label
                     unit: false,
                     label: false,
                     whole: false,
+                    merges: false,
                     ops: None,
                 })
                 .collect()
@@ -441,6 +443,7 @@ pub fn resource_type(
                 name: field.key.to_owned(),
                 ty: (field.field_type)(types),
                 title: field.title.to_owned(),
+                merges: false,
             })
             .collect(),
         cases: Vec::new(),
@@ -472,6 +475,7 @@ pub fn resource_of(
                 name: (*field).to_owned(),
                 ty: ty(types),
                 title: String::new(),
+                merges: false,
             })
             .collect(),
         cases: Vec::new(),
@@ -514,6 +518,7 @@ pub fn enum_type(
                         name: (*field).to_owned(),
                         ty: ty(types),
                         title: String::new(),
+                        merges: false,
                     })
                     .collect(),
             })

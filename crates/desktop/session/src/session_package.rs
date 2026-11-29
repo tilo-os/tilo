@@ -343,6 +343,7 @@ fn keyboard_type_fields(types: &mut TypeSet) -> Vec<TypeField> {
         name: name.to_owned(),
         ty,
         title: String::new(),
+        merges: false,
     };
     let transition = types.named("so.tilo.session::Transition", "Transition", |_| NamedType {
         name: String::new(),
@@ -411,6 +412,7 @@ fn setup_type_fields() -> Vec<TypeField> {
         name: name.to_owned(),
         ty,
         title: String::new(),
+        merges: false,
     };
     let text = |name: &str| field(name, FieldType::Text);
     let flag = |name: &str| field(name, FieldType::Bool);
@@ -484,6 +486,7 @@ fn field_surface(kind: &str, field: TypeField) -> FieldSurface {
         unit: false,
         label: false,
         whole: false,
+        merges: false,
         ops: None,
     }
 }

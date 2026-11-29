@@ -470,6 +470,8 @@ pub fn lists_under(tree: &UiNode, under: Option<&str>) -> Vec<(String, String, O
                 crate::adapter::kind("TreeViewNode")
             } else if node.kind == "ui.MediaGrid" {
                 crate::adapter::kind("MediaCard")
+            } else if node.kind == "ui.DataTable" {
+                crate::adapter::kind("DataTableRow")
             } else {
                 crate::adapter::kind("ListItem")
             };

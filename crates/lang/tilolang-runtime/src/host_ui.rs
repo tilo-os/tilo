@@ -956,18 +956,84 @@ impl Core {
         let r = self.ref_arg(a.h(1)?)?;
         let field = self.text(a.h(2)?)?;
         let (_, f) = self.lookup_field(&r.target, &field)?;
+        let author = self.module_of_frame()?;
+        let denied = self.edit_denied(&r.target, &f.id, &author)?;
         let binding = Binding {
             target: BindTarget::Field {
                 target: Rc::unwrap_or_clone(r.target),
                 field: f.id,
             },
-            author: self.module_of_frame()?,
+            author,
         };
         self.with_view(|vs| {
-            vs.nodes.get_mut(node).ok_or("unknown ui node")?.binding = Some(binding);
+            let at = vs.nodes.get_mut(node).ok_or("unknown ui node")?;
+            at.binding = Some(binding);
+            // A control bound to a field its viewer may not change stands disabled, as one bound
+            // to an action they may not run does: what it would write is refused, so it says so
+            // before anything is typed. Only a component that can stand disabled is told.
+            if denied
+                && at
+                    .kind
+                    .strip_prefix("ui.")
+                    .and_then(|name| tilolang::toolkit::catalogue().get(name))
+                    .is_some_and(|declared| declared.prop("enabled").is_some())
+            {
+                at.props.insert("enabled".to_owned(), Value::Bool(false));
+            }
             Ok(())
         })?;
         ret_void()
+    }
+
+    /// Whether the person the view is drawn for may not change the field `field` of `target`
+    /// through a control the module `author` wrote: the authority's answer to the edit the
+    /// control would make, or to the action that settles the field, which an edit of it runs.
+    fn edit_denied(
+        &self,
+        target: &crate::value::ResourceRef,
+        field: &str,
+        author: &crate::ids::ModuleHash,
+    ) -> HResult<bool> {
+        let viewer = self.with_view(|vs| Ok(vs.viewer.clone()))?;
+        let info = {
+            let registry = self.registry.borrow();
+            let Some((pkg, _)) = registry
+                .type_id(&target.ty)
+                .and_then(|ty| registry.type_info(&ty))
+            else {
+                return Ok(false);
+            };
+            let settled = crate::registry::settling_action(&pkg, field)
+                .and_then(|action| pkg.action(&action).map(|meta| (action, meta.class)));
+            let reference = Value::Ref(crate::value::RefValue {
+                target: Rc::new(target.clone()),
+                author: Some(author.clone()),
+            });
+            match settled {
+                Some((action, class)) => crate::authority::ActionInfo {
+                    action,
+                    app: crate::ids::AppId::from(pkg.meta.app.as_str()),
+                    class,
+                    own: *author == pkg.hash,
+                    module: pkg.hash.clone(),
+                    target: crate::exec::target_of(&pkg.meta, Some(&reference)),
+                    admitted: false,
+                },
+                None => crate::authority::ActionInfo {
+                    action: "$edit".into(),
+                    app: crate::ids::AppId::from(pkg.meta.app.as_str()),
+                    class: crate::meta::EffectClass::Undoable,
+                    own: *author == pkg.hash,
+                    module: pkg.hash.clone(),
+                    target: None,
+                    admitted: false,
+                },
+            }
+        };
+        let decided = self
+            .authority
+            .decide(&viewer, std::slice::from_ref(author), &info);
+        Ok(matches!(decided, crate::authority::Decision::Deny))
     }
 
     /// A node that begins binding `field`, which the next node it holds takes.

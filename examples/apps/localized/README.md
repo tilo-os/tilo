@@ -2,16 +2,25 @@
 
 An example of **localization**.
 
-Every word the user reads comes from a Fluent catalog, with arguments and
-plural forms decided per language (`locales/en-US.ftl`, `locales/de-DE.ftl`).
-Views bind a message id and its arguments rather than a formatted string, so
-a language change re-renders without a rebuild. The pseudo-locale test finds
-any text that bypassed the catalog.
+Every word a person reads is a message. The package writes its words once, in English, where
+they belong: the text of its views, its labels and placeholders, its actions' names and what
+history says they did. The compiler gives each of them a key of its own, and
+`locales/de-DE.ftl` says them in German. Nothing in `app.tl` names a key or picks a language.
+
+A value that varies is an argument named after what is interpolated: `"Welcome, {reader}!"` is
+`Welcome, { $reader }!` to a translator, who places it. English picks between its sentences for
+none, one and several books in code; the German catalogue says each of them, and picks its own
+plural forms with a Fluent selector over the same argument. A window speaks the person's language
+when the package ships it, and changes language where it stands.
 
 Read:
 
-- `locales/`: the catalogs; `tilolang add locale de-DE` created the German one.
-- `tests/app.rs`: plurals per language, live switching, and the pseudo-locale check.
+- `app.tl`: the words, written once in English.
+- `locales/de-DE.ftl`: the German. `tilolang catalogue examples/apps/localized` prints the
+  English it translates.
+- `crates/lang/tilolang-tilo/tests/example_localized.rs`: plurals per language, switching
+  language in an open window, and the pseudo-locale check that finds any text that bypassed the
+  catalogue.
 
 Start your own app from it:
 

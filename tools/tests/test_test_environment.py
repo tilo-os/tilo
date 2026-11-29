@@ -179,15 +179,13 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         scripts = dict(config["scripts"]["setup"])
         # The session's sibling binaries are built before its tests in every
         # profile: a test that started Cargo itself would build the workspace
-        # again inside the run. The runtime's test-support binary and the
-        # example checklist are siblings too: a test that starts a daemon or
-        # installs the checklist needs them.
+        # again inside the run. The runtime's test-support binary is a
+        # sibling too: a test that starts a daemon needs it.
         siblings = scripts.pop("session-siblings")
         self.assertEqual(siblings["command"][:2], ["bash", "tools/build-sibling-binaries.sh"])
         self.assertEqual(siblings["command"][2:], [
             "tilolang-process:tilolang-process=tilolang-process/app-launch", "launcher:tilo-launcher=launcher/dev-overrides",
             "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents",
-            "example-shared-checklist:example-shared-checklist",
         ])
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
@@ -840,7 +838,7 @@ class CargoRunnerTests(unittest.TestCase):
 
     def test_a_build_runs_in_the_callers_environment_with_the_build_inputs(self) -> None:
         # tools/test-env.sh --build: for a command that builds and then runs what it built
-        # (tools/ci/layout-check.sh, tools/ci/example-scenarios.sh) the build is the one every
+        # (tools/ci/layout-check.sh) the build is the one every
         # other job's build shares, and nothing of the test environment reaches it.
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

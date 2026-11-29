@@ -1,6 +1,6 @@
-//! `tilolang check`: every package in `apps/tl` checks clean, the platform's packages it uses
-//! (`use so.tilo.device`) found as `build` and `layout-check` find them; what `--write-ids`
-//! writes is what a check calls current.
+//! `tilolang check`: every package in `apps/tl` and `examples/apps` checks clean, the platform's
+//! packages it uses (`use so.tilo.device`) found as `build` and `layout-check` find them; what
+//! `--write-ids` writes is what a check calls current.
 
 use std::path::Path;
 use std::process::Command;
@@ -8,11 +8,13 @@ use tilo_test_env::SpawnUnderEnvLock as _;
 
 use crate::support::{copy_package, packages};
 
+/// The built-in packages and the examples people start an app from (`examples/apps`) alike.
 #[test]
 fn every_package_in_apps_tl_checks_clean() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl");
-    let mut dirs: Vec<_> = std::fs::read_dir(&root)
-        .unwrap()
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut dirs: Vec<_> = ["apps/tl", "examples/apps"]
+        .into_iter()
+        .flat_map(|root| std::fs::read_dir(repo.join(root)).unwrap())
         .map(|entry| entry.unwrap().path())
         // A tilolang package is a directory of `.tl` files; a native app beside them (the session's
         // committed `surface.toml`) is what packages `use`, not one to check.
@@ -20,6 +22,10 @@ fn every_package_in_apps_tl_checks_clean() {
         .collect();
     dirs.sort();
     assert!(dirs.iter().any(|dir| dir.ends_with("shell")), "{dirs:?}");
+    assert!(
+        dirs.iter().any(|dir| dir.ends_with("shared-checklist")),
+        "{dirs:?}"
+    );
     let mut failed = Vec::new();
     for dir in &dirs {
         let output = Command::new(env!("CARGO_BIN_EXE_tilolang"))

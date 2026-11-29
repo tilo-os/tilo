@@ -1,22 +1,27 @@
 # Background Task
 
-An example of **async work**.
+An example of **jobs: slow work in the background**.
 
-Slow work on a worker thread, with a spinner while it runs and the result
-when it finishes. The input is resource state; the progress is view state in
-a `LatestTask`, whose completions go stale when the task restarts or is
-cancelled, so a slow answer never overwrites a newer one. Run and Cancel are
-the app's effects (`#[derive(Effect)]`, answered with `cx.effects`), so anyone
-who can see the app's actions can start and stop the work, and Run answers
-its caller with the count when the worker finishes.
+Counting the primes below a limit takes a while, so it runs as a job whose
+work is one of the app's own actions, `count_batch`. The framework calls it
+batch after batch, with or without a window of the app, and each batch says
+how far the count has got. The window reads the job with `engine.job`, which
+draws a spinner while it runs and the result once it ends. `engine.cancel`
+stops it after the batch in progress, and starting again stops the count
+before, so a slow answer never stands in for a newer one.
+
+The limit is resource state: durable, synced and undoable, and kept to 2 to
+50,000,000 for every write, whether from the field, an agent or a script.
+Count and Cancel are actions like any other. `count` starts a count and
+waits on its job with `engine.wait`, so an agent that asks gets the number
+back once the job ends.
 
 Read:
 
-- `src/lib.rs`: the computation as plain testable functions, the effects, the worker loop.
-- `tests/app.rs`: the work itself, a completed run, a cancelled run, the durable input.
-
-The work runs through `ui::background`, on a thread where the target has one
-and on the page's executor on the web, so the example runs everywhere.
+- `app.tl`: the work as plain functions, the job, the window that follows it.
+- `crates/lang/tilolang-tilo/tests/example_background_task.rs`: the work
+  itself, a press and its spinner and result, a cancelled count, an agent's
+  count, and the limit's range and durability.
 
 Start your own app from it:
 

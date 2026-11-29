@@ -1051,15 +1051,10 @@ def app_service_versions(root: Path = ROOT) -> list[str]:
     system serves: an app runs only where every service it names is, so one
     asking for any other is refused at install on the system built beside it.
     A runtime service is served at every version from the image's oldest to its
-    current one; the others at one version. The examples are app manifests too:
-    `tilolang new --from-example` copies one into a new app, scaffolded on the
-    same image."""
+    current one; the others at one version."""
     served = service_versions(root)
     problems = []
-    manifests = [
-        *root.glob("apps/**/tilo-app.toml"),
-        *root.glob("examples/apps/**/tilo-app.toml"),
-    ]
+    manifests = list(root.glob("apps/**/tilo-app.toml"))
     for manifest in sorted(manifests):
         if "target" in manifest.parts:
             continue

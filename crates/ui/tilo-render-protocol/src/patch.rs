@@ -49,13 +49,16 @@ pub mod validate;
 /// The version both ends name. A newer end must still read this one's messages.
 pub const VERSION: u16 = 4;
 
-/// Whether a node of `kind` is a virtual list on the wire: a `ui.VirtualList` or a
-/// `ui.TreeView`, whose rows the app sends apart from the tree ([`ToUi::Rows`]) as the list
-/// shows them. A `list` in a view's content is drawn whole (a card's is its preview), so its
+/// Whether a node of `kind` is a virtual list on the wire: a `ui.VirtualList`, a `ui.TreeView`,
+/// a `ui.MediaGrid` or a `ui.DataTable`, whose rows the app sends apart from the tree
+/// ([`ToUi::Rows`]) as the list shows them. A `list` in a view's content is drawn whole (a card's is its preview), so its
 /// rows travel in the tree.
 #[must_use]
 pub fn is_virtual_list(kind: &str) -> bool {
-    matches!(kind, "ui.VirtualList" | "ui.TreeView" | "ui.MediaGrid")
+    matches!(
+        kind,
+        "ui.VirtualList" | "ui.TreeView" | "ui.MediaGrid" | "ui.DataTable"
+    )
 }
 
 /// The prop of a view's shell that says the window opened it as a page of its own

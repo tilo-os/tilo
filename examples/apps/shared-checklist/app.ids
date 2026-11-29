@@ -1,0 +1,21 @@
+# tilolang ids: generated, commit it. Edit only through `tilolang ids --rename`.
+Checklist = y2xkwjxw
+Checklist.items = vm6twah4
+Checklist.name = j7n7mq5y
+Item = 2ysssvsx
+Item.done = hyokwuav
+Item.title = imuxng6k
+add@Checklist = jtsuxezo
+add@Checklist~present = 34e2g72m
+check@Item = mb2x7nyf
+checklist = 7wv736np
+checklist#add_button = 5snlzqxi
+checklist#clear_button = xdgmr2rh
+checklist#draft_input = l2jv26uw
+checklist#name_input = 3pdxfxrs
+checklist#progress = z2jugawa
+checklist#progress_count = v7aydaw3
+checklist.draft = l7v37pvt
+clear_done@Checklist = ui7e6t4q
+clear_done@Checklist~present = grgro32c
+scenario "groceries" = yq3bvt2j

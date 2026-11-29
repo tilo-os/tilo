@@ -30,7 +30,7 @@ use super::{Bound, BoundId, Builder, Live, Pending, Steps};
 use crate::core::Core;
 use crate::error::RuntimeError;
 use crate::host_ui::{KEEP_ACTION, SET_ACTION};
-use crate::render::{RowSource, RowsOf, VirtualRows, item_key};
+use crate::render::{RowSource, RowsOf, VirtualRows, item_key, range_item, range_len};
 use crate::store::{Listing, Splice};
 use crate::surfaces::SELECTION_EVENT;
 use crate::value::{ActionRef, CollRef, Value};
@@ -60,6 +60,10 @@ pub(crate) enum Rows {
         /// [`still_kept_list`].
         kept: Vec<(usize, Value)>,
     },
+    /// The whole numbers `lo..hi`: each row's item is its number, and nothing is held for the
+    /// rows not shown, so a range of a hundred million costs the rows on screen. No change takes
+    /// a number out of it, so none is kept.
+    Range { lo: i64, hi: i64 },
 }
 
 impl Rows {
@@ -67,6 +71,7 @@ impl Rows {
         match self {
             Self::Coll { listing, kept, .. } => listing.len().saturating_add(kept.len()),
             Self::List { values, kept } => values.len().saturating_add(kept.len()),
+            Self::Range { lo, hi } => range_len(*lo, *hi),
         }
     }
 
@@ -74,7 +79,7 @@ impl Rows {
     fn coll(&self) -> Option<Rc<CollRef>> {
         match self {
             Self::Coll { coll, .. } => Some(Rc::clone(coll)),
-            Self::List { .. } => None,
+            Self::List { .. } | Self::Range { .. } => None,
         }
     }
 
@@ -85,7 +90,7 @@ impl Rows {
     fn len_is_exact(&self) -> bool {
         match self {
             Self::Coll { listing, .. } => listing.len_is_exact(),
-            Self::List { .. } => true,
+            Self::List { .. } | Self::Range { .. } => true,
         }
     }
 
@@ -121,7 +126,7 @@ impl Rows {
     fn kept(&self) -> &[(usize, Rc<str>)] {
         match self {
             Self::Coll { kept, .. } => kept,
-            Self::List { .. } => &[],
+            Self::List { .. } | Self::Range { .. } => &[],
         }
     }
 
@@ -134,6 +139,21 @@ impl Rows {
             Self::List { .. } => self
                 .list_row(index)
                 .map(|item| template.key_of(&item_key(item, index))),
+            Self::Range { lo, hi } => match range_item(*lo, *hi, index) {
+                Some(Value::Int(number)) => Some(template.key_of(&number.to_string())),
+                _ => None,
+            },
+        }
+    }
+
+    /// The key and the row view's arguments of the row of `item`, the `index`th: a number of a
+    /// range is keyed by itself, as [`Self::key`] keys it.
+    fn row(&self, template: &RowsOf, item: &Value, index: usize) -> (String, Vec<Value>) {
+        match (self, item) {
+            (Self::Range { .. }, Value::Int(number)) => {
+                template.row_keyed(item, &number.to_string())
+            }
+            _ => template.row(item, index),
         }
     }
 
@@ -142,6 +162,7 @@ impl Rows {
         match self {
             Self::Coll { coll, .. } => self.coll_row(index).map(|id| core.item_ref(coll, &id)),
             Self::List { .. } => self.list_row(index).cloned(),
+            Self::Range { lo, hi } => range_item(*lo, *hi, index),
         }
     }
 
@@ -151,6 +172,7 @@ impl Rows {
             Self::Coll { .. } => self.listing()?.position(id).flatten(),
             Self::List { .. } => (0..self.len())
                 .find(|index| self.list_row(*index).and_then(item_ref_id) == Some(id)),
+            Self::Range { .. } => None,
         }
     }
 
@@ -159,6 +181,7 @@ impl Rows {
         match self {
             Self::Coll { kept, .. } => kept.clear(),
             Self::List { kept, .. } => kept.clear(),
+            Self::Range { .. } => {}
         }
     }
 
@@ -171,7 +194,7 @@ impl Rows {
                 base: Rc::clone(listing),
                 kept: kept.clone(),
             })))),
-            Self::List { .. } => None,
+            Self::List { .. } | Self::Range { .. } => None,
         }
     }
 
@@ -219,6 +242,13 @@ impl Rows {
                 kept_mine == kept_theirs
                     && (Rc::ptr_eq(mine_values, theirs_values) || mine_values == theirs_values)
             }
+            (
+                Self::Range { lo, hi },
+                Self::Range {
+                    lo: their_lo,
+                    hi: their_hi,
+                },
+            ) => lo == their_lo && hi == their_hi,
             _ => false,
         }
     }
@@ -630,7 +660,7 @@ impl Live {
         // Where the row stands among the rows of the collection it is a row of, which its body
         // reads the rows around it by.
         let among = rows.rows.coll().map(|coll| (coll, index));
-        let (key, args) = rows.template.row(&item, index);
+        let (key, args) = rows.rows.row(&rows.template, &item, index);
         let fragment = rows.template.fragment(key.clone(), Vec::new());
         let place = rows.built.partition_point(|(other, _)| *other < index);
         // A row the host holds open carries its item's document, built with it.
@@ -959,7 +989,7 @@ impl Live {
                 }
                 .listing()?,
             ),
-            Rows::List { .. } => return None,
+            Rows::List { .. } | Rows::Range { .. } => return None,
         };
         if !Rc::ptr_eq(&coll, &rows.coll) && *coll != *rows.coll {
             return None;
@@ -1132,7 +1162,7 @@ impl Live {
         };
         // The rows of a list of values are what its holder made of them: they fit it as it
         // stands, and its holder keeps them when it runs again.
-        if matches!(list.rows, Rows::List { .. }) {
+        if matches!(list.rows, Rows::List { .. } | Rows::Range { .. }) {
             return true;
         }
         let now = Rows::Coll {
@@ -1256,6 +1286,15 @@ fn another_query(before: &Rows, now: &Rows) -> bool {
     match (before, now) {
         (Rows::Coll { coll: a, .. }, Rows::Coll { coll: b, .. }) => !Rc::ptr_eq(a, b) && a != b,
         (Rows::List { .. }, Rows::List { .. }) => false,
+        // Another range is new rows, read anew, as another query's are: finding the steps
+        // between two ranges by every row's key would build a key for each of their numbers.
+        (
+            Rows::Range { lo, hi },
+            Rows::Range {
+                lo: now_lo,
+                hi: now_hi,
+            },
+        ) => lo != now_lo || hi != now_hi,
         _ => true,
     }
 }
@@ -1285,6 +1324,7 @@ impl Builder<'_> {
                 }
                 *kept = still_kept(self.core, coll, listing, &held);
             }
+            Rows::Range { .. } => {}
             Rows::List { values, kept } => {
                 *kept = still_kept_list(
                     self.core,
@@ -1322,6 +1362,7 @@ impl Builder<'_> {
                 values,
                 kept: Vec::new(),
             },
+            RowSource::Range(lo, hi) => Rows::Range { lo, hi },
         };
         let before = self
             .live
@@ -1378,7 +1419,7 @@ impl Builder<'_> {
                 let Some(item) = rows.item(self.core, now) else {
                     continue;
                 };
-                let (row_key, args) = template.row(&item, now);
+                let (row_key, args) = rows.row(&template, &item, now);
                 let mut stub = template.stub(&row_key, args);
                 stub.menu = menu.as_deref() == Some(row_key.as_str());
                 let (id, content) = self.keep_row(stub)?;

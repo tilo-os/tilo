@@ -2,19 +2,26 @@
 
 An example of **tables**.
 
-A `DataTable` built from column definitions over a sparse `TableModel`. Text
-columns format a row into a string that is also the cell's accessible value;
-a widget column builds a live button per visible cell, bound to the
-resource through `cx.actions()` because cells are built long after the view
-function returned.
+A `ui.DataTable` is its columns and its rows. A text column reads each row's
+cell by the column's header, and that text is also what the cell says to
+assistive technology. A column of controls (`controls: true`) holds a live
+control in each cell: here an Open button that acts on its own row.
+
+The rows come from `for id in 0..row_count()`, a range of a hundred million
+standing in for a database. The host renders the rows the table shows, so
+opening the window builds a screen of rows. A row stands for its id
+(`ui.DataTableRow(value: "{id}")`), which is what selecting it reports.
+
+The rows are not resource state. What the person did with them, the rows
+they opened, is: stored, synced and undoable. Open calls the review's own
+action, so a press, the palette and an agent open a row the same way.
 
 Read:
 
-- `src/lib.rs`: the columns, the model, and the resource that records which rows were opened.
-- `tests/app.rs`: selection by stable row id, cell values, touch-sized rows, undoable cell actions.
-
-The work runs through `ui::background`, on a thread where the target has one
-and on the page's executor on the web, so the example runs everywhere.
+- `app.tl`: the columns, the rows over the range, the review's action.
+- `crates/lang/tilolang-tilo/tests/example_data_table.rs`: only the rows
+  shown are built, cells read their rows, each row's Open is its own, a row
+  is selected by its value, and opening a row is undoable.
 
 Start your own app from it:
 
