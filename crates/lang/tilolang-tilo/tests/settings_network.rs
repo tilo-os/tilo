@@ -445,7 +445,7 @@ fn diagnostics(host: &Host) -> Value {
     let ty = meta
         .types
         .iter()
-        .find(|ty| ty.name == "Diagnostics")
+        .find(|ty| ty.name == "NetworkDiagnostics")
         .expect("the device declares its check");
     let connectivity = meta
         .enums
@@ -485,8 +485,16 @@ fn diagnostics(host: &Host) -> Value {
         let field = ty
             .fields
             .iter()
-            .find(|field| field.name == name)
-            .unwrap_or_else(|| panic!("Diagnostics names {name}"));
+            .find(|field| field.name.replace('-', "_") == name || field.id.ends_with(name))
+            .unwrap_or_else(|| {
+                panic!(
+                    "NetworkDiagnostics names {name}: {:?}",
+                    ty.fields
+                        .iter()
+                        .map(|f| (&f.id, &f.name))
+                        .collect::<Vec<_>>()
+                )
+            });
         fields.insert(field.id.clone(), value);
     }
     Value::Rec(tilolang_runtime::value::RecordInit {

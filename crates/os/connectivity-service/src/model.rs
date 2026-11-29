@@ -378,7 +378,7 @@ pub enum Connectivity {
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
 )]
 #[serde(default, rename_all = "kebab-case")]
-pub struct Diagnostics {
+pub struct NetworkDiagnostics {
     /// The network service's state as it names it ("Connected", "Connecting", "Disconnected").
     pub network_manager_state: String,
     /// Whether the connection reaches the internet.
@@ -395,7 +395,7 @@ pub struct Diagnostics {
     pub recommendations: Vec<String>,
 }
 
-impl From<os_actions::ConnectionDiagnostics> for Diagnostics {
+impl From<os_actions::ConnectionDiagnostics> for NetworkDiagnostics {
     fn from(diagnostics: os_actions::ConnectionDiagnostics) -> Self {
         Self {
             network_manager_state: diagnostics.network_manager_state,

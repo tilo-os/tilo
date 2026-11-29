@@ -3,7 +3,7 @@
 
 use tilo_resource::Effect;
 
-use crate::model::Diagnostics;
+use crate::model::NetworkDiagnostics;
 use crate::{
     BluetoothAccessoryRow, BluetoothNearbyRow, SavedNetworkRow, VpnProfileRow, WifiNetworkRow,
 };
@@ -108,7 +108,7 @@ pub enum NetworkAction {
     /// Check the connection this machine leaves on: the network service's state, whether it
     /// reaches the internet, the address, gateway and name servers it runs on, and what to try
     /// where something is missing.
-    #[effect(kind = "read", returns = Diagnostics)]
+    #[effect(kind = "read", returns = NetworkDiagnostics)]
     #[effect(
         own_device,
         idempotent,

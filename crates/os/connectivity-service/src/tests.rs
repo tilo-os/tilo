@@ -8,9 +8,9 @@ use os_actions::{EnterpriseEapMethod, EnterpriseWifiConfiguration};
 
 use crate::device::{Change, Device, Readings};
 use crate::model::{
-    Accessory, Band, Bluetooth, Client, Connectivity as Connection, Diagnostics, Link, LinkKind,
-    Metered, Mobile, MobileProfile, Modem, ModemUnit, Nearby, Network, SavedKind, SavedNetwork,
-    Tethering, Vpn, VpnProfile, VpnState, Wifi, WifiNetwork, Wired,
+    Accessory, Band, Bluetooth, Client, Connectivity as Connection, Link, LinkKind, Metered,
+    Mobile, MobileProfile, Modem, ModemUnit, Nearby, Network, NetworkDiagnostics, SavedKind,
+    SavedNetwork, Tethering, Vpn, VpnProfile, VpnState, Wifi, WifiNetwork, Wired,
 };
 use crate::{BLUETOOTH, Connectivity, MODEM, NETWORK, Preferences, TETHERING, VPN};
 
@@ -200,8 +200,8 @@ impl Device for Fake {
         self.readings.lock().expect("readings").clone()
     }
 
-    fn diagnostics(&self) -> Result<Diagnostics, String> {
-        Ok(Diagnostics {
+    fn diagnostics(&self) -> Result<NetworkDiagnostics, String> {
+        Ok(NetworkDiagnostics {
             network_manager_state: "Connected".to_owned(),
             connectivity: Connection::Full,
             device: Some("wlan0".to_owned()),

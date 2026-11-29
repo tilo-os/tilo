@@ -3,8 +3,8 @@
 //! `os-actions`); a test lends one of its own.
 
 use crate::model::{
-    Accessory, Band, Bluetooth, Client, Connectivity, Diagnostics, Link, Metered, Mobile,
-    MobileProfile, Modem, ModemUnit, Nearby, Network, NetworkWake, SavedEnterprise, SavedIpv4,
+    Accessory, Band, Bluetooth, Client, Connectivity, Link, Metered, Mobile, MobileProfile, Modem,
+    ModemUnit, Nearby, Network, NetworkDiagnostics, NetworkWake, SavedEnterprise, SavedIpv4,
     SavedIpv6, SavedNetwork, Tethering, Vpn, VpnPluginKind, VpnProfile, Wifi, WifiNetwork, Wired,
     ordered,
 };
@@ -267,7 +267,7 @@ pub trait Device: Send + Sync {
     ///
     /// # Errors
     /// Why the connection could not be checked.
-    fn diagnostics(&self) -> Result<Diagnostics, String> {
+    fn diagnostics(&self) -> Result<NetworkDiagnostics, String> {
         Err("this device has no connection to check".to_string())
     }
 }
@@ -715,8 +715,8 @@ impl Device for OsDevice {
         os_actions::cancel_code(modem).map_err(String::from)
     }
 
-    fn diagnostics(&self) -> Result<Diagnostics, String> {
-        os_actions::connection_diagnostics().map(Diagnostics::from)
+    fn diagnostics(&self) -> Result<NetworkDiagnostics, String> {
+        os_actions::connection_diagnostics().map(NetworkDiagnostics::from)
     }
 }
 
