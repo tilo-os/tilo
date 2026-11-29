@@ -8,6 +8,8 @@ app so.tilo.shortcuts "Shortcuts" (
 
 use tilo.actions as actions
 use tilo.invocations as invocations
+use so.tilo.device as device
+use so.tilo.session as session
 
 /// Which block of a step the step inside it runs in.
 enum Branch {
@@ -365,7 +367,8 @@ type Suggested (untitled: "Suggested shortcut", readers: author) {
 
 /// One shortcut saved in the workspace, as the app last read the library.
 type Shortcut (title: name, untitled: "Shortcut", label: "Saved shortcut", noun: "shortcut") {
-    id: Text = ""
+    /// The id the library saves it under, which a run of it names.
+    shortcut_id: Text = ""
     name: Text = ""
     /// The saved shortcut: its steps, its grant and its triggers.
     program: Program
@@ -1800,7 +1803,7 @@ fn program_json(p: Program) -> Text {
 fn saved_json(s: Shortcut) -> Text {
     brace_open()
         + "\"id\":"
-        + js(s.id)
+        + js(s.shortcut_id)
         + ",\"name\":"
         + js(s.name)
         + ","
@@ -2734,7 +2737,7 @@ action refresh(w: Workbench) (icon: .refresh, label: "Reload shortcuts") {
             if let out = answer.output {
                 for one in entries_of(out) {
                     let saved = w.shortcuts.insert(
-                        Shortcut(id: at_text(one, "id"), name: at_text(one, "name")),
+                        Shortcut(shortcut_id: at_text(one, "id"), name: at_text(one, "name")),
                     )
                     load_saved(saved, one)
                 }
@@ -2758,7 +2761,9 @@ action save(w: Workbench, d: Draft) (icon: .check, label: "Save shortcut") {
         return
     }
     let shortcut = shortcut_json(d, d.program.grant)
-    let verb = if w.shortcuts.any(one -> one.id == d.shortcut_id) { "update" } else { "create" }
+    let verb = if w.shortcuts.any(one -> one.shortcut_id == d.shortcut_id) {
+        "update"
+    } else { "create" }
     let arguments = brace_open() + "\"shortcut\":" + shortcut + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(address: library_address() + "#" + verb, arguments: value)
@@ -2779,7 +2784,7 @@ action run(w: Workbench, s: Shortcut) (icon: .play, label: "Run") {
     let arguments = brace_open() + given + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(
-            address: "so.tilo.shortcuts/shortcuts.shortcut:{s.id}#run",
+            address: "so.tilo.shortcuts/shortcuts.shortcut:{s.shortcut_id}#run",
             arguments: value,
         )
         let called = answer.id
@@ -2797,7 +2802,7 @@ action run(w: Workbench, s: Shortcut) (icon: .play, label: "Run") {
 }
 
 action delete_saved(w: Workbench, s: Shortcut) (icon: .trash, label: "Delete") {
-    let arguments = brace_open() + "\"id\":" + js(s.id) + brace_close()
+    let arguments = brace_open() + "\"id\":" + js(s.shortcut_id) + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(address: library_address() + "#delete", arguments: value)
         if answer.status == .ended {
@@ -2812,7 +2817,7 @@ action delete_saved(w: Workbench, s: Shortcut) (icon: .trash, label: "Delete") {
 }
 
 action pause_saved(w: Workbench, s: Shortcut) (icon: .pause, label: "Pause") {
-    let arguments = brace_open() + "\"id\":" + js(s.id) + brace_close()
+    let arguments = brace_open() + "\"id\":" + js(s.shortcut_id) + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(address: library_address() + "#pause", arguments: value)
         if answer.status == .ended {
@@ -2825,7 +2830,7 @@ action pause_saved(w: Workbench, s: Shortcut) (icon: .pause, label: "Pause") {
 }
 
 action resume_saved(w: Workbench, s: Shortcut) (icon: .play, label: "Resume") {
-    let arguments = brace_open() + "\"id\":" + js(s.id) + brace_close()
+    let arguments = brace_open() + "\"id\":" + js(s.shortcut_id) + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(address: library_address() + "#resume", arguments: value)
         if answer.status == .ended {
@@ -2838,7 +2843,7 @@ action resume_saved(w: Workbench, s: Shortcut) (icon: .play, label: "Resume") {
 }
 
 action stop_saved(w: Workbench, s: Shortcut) (icon: .square, label: "Stop the run") {
-    let arguments = brace_open() + "\"id\":" + js(s.id) + brace_close()
+    let arguments = brace_open() + "\"id\":" + js(s.shortcut_id) + brace_close()
     if let value = parsed(arguments) {
         let answer = actions.call(address: library_address() + "#stop", arguments: value)
         if answer.status == .ended {
@@ -3323,6 +3328,19 @@ fn run_words(call: invocations.Invocation) -> Text {
     } else { "Finished" }
 }
 
+/// What a run is called: the name of the shortcut it runs, as the person saved it, when this app
+/// keeps that shortcut; what its caller called it otherwise.
+fn run_title(w: Workbench, call: invocations.Invocation) -> Text {
+    if let origin = call.origin {
+        if origin.kind == "shortcuts.shortcut" {
+            if let s = w.shortcuts.find(one -> one.shortcut_id == origin.id) {
+                return s.name
+            }
+        }
+    }
+    return call.title ?? "Shortcut run"
+}
+
 /// Why a run waits with no device running it, in the person's words.
 fn waiting_words(why: invocations.WaitingReason) -> Text {
     match why {
@@ -3358,7 +3376,7 @@ fn runs_shortcut(call: invocations.Invocation, s: Shortcut) -> Bool {
         return true
     }
     if let origin = call.origin {
-        return origin.kind == "shortcuts.shortcut" and origin.id == s.id
+        return origin.kind == "shortcuts.shortcut" and origin.id == s.shortcut_id
     }
     return false
 }
@@ -3509,7 +3527,7 @@ fn nav_key(showing: Text, open_draft: Option<Draft>, chosen: Option<Shortcut>) -
     if open_draft != .none {
         if let d = open_draft { "draft:{d.id()}" } else { "overview" }
     } else if showing == "saved" {
-        if let s = chosen { "saved:{s.id}" } else { "overview" }
+        if let s = chosen { "saved:{s.shortcut_id}" } else { "overview" }
     } else { "overview" }
 }
 
@@ -3622,7 +3640,7 @@ view window(w: Workbench) {
                 if not w.shortcuts.is_empty() {
                     ui.NavSection("Saved shortcuts") {
                         for s in w.shortcuts {
-                            ui.NavItem("saved:{s.id}", s.name, icon: .play) {
+                            ui.NavItem("saved:{s.shortcut_id}", s.name, icon: .play) {
                                 on select: set(showing, "saved")
                                     .then(set(chosen, .some(s)))
                                     .then(close_draft(w))
@@ -3742,10 +3760,39 @@ view overview(w: Workbench) {
         ui.Section(title: "Recent invocations") {
             for call in runs {
                 ui.ListRow(
-                    title: call.title ?? "Shortcut run",
+                    title: run_title(w, call),
                     secondary: run_words(call),
                     meta: when(call.started_ms),
-                )
+                ) {
+                    // A run that waits for a device says so, and where its person turns their
+                    // work back on: here, where they stopped it, or in Settings where the rest of
+                    // their devices stand.
+                    trailing: {
+                        if call.waiting_reason != .none {
+                            let here = device.devices.devices.find(d -> d.local)
+                            if let here = here {
+                                let mine = device.devices.access.find(a -> a.id == here.id)
+                                if let mine = mine {
+                                    if mine.runs_work {
+                                        ui.Button("Open Devices and access", size: .small) {
+                                            on press: session.open_settings(
+                                                link: "settings://devices_access",
+                                            )
+                                        }
+                                    } else {
+                                        ui.Button("Run my work here", size: .small) {
+                                            on press: device.run_work(
+                                                device.devices,
+                                                device: here.id,
+                                                runs: true,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

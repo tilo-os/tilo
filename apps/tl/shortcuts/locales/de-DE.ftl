@@ -496,7 +496,8 @@ d-wl2aiz7b = Gespeicherter Kurzbefehl
     }
     .untitled = Kurzbefehl
 
-d-l4rxg53i = ID
+d-af3wmoj6 = Kurzbefehl-Kennung
+    .doc = Die Kennung, unter der die Bibliothek ihn speichert; ein Lauf nennt ihn damit.
 
 d-2hqp5wnu = Name
 
@@ -1322,6 +1323,9 @@ d-hsc2z34w = Gerätewörter
     .w-on-a-device-you-can-t = Auf einem Gerät, das du nicht erkennen kannst, { $key }
     .w-on = Auf { $called }
     .w-on-a-device-of = Auf { $called }, einem Gerät von { $person }
+d-yubnxlk6 = Laufname
+    .w-shortcut-run = Kurzbefehl-Lauf
+
 d-2w43u3z2 = Warteworte
     .w-waiting-no-device-you-allow-runs = Wartet: Kein Gerät, das du zulässt, führt ihn aus
 
@@ -1407,7 +1411,8 @@ d-5mjt7ow2 = Übersicht
     .w-describe-one-and-the-agent-drafts = Beschreibe einen, und der Agent entwirft ihn, oder drücke Neuer Kurzbefehl und füge einen Schritt hinzu.
     .w-recent-invocations = Letzte Ausführungen
     .w-recent-invocations-could-not-be-read = Letzte Ausführungen konnten nicht gelesen werden
-    .w-shortcut-run = Kurzbefehl-Lauf
+    .w-open-devices-and-access = Geräte und Zugriff öffnen
+    .w-run-my-work-here = Meine Arbeit hier ausführen
 
 d-fghe6gsm = Editor
     .w-name = Name
