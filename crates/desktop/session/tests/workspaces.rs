@@ -174,7 +174,11 @@ fn a_branch_of_a_workspace_holds_what_it_held_and_the_person_goes_there() {
     let computer = Computer::start();
     let state = tempfile::tempdir().expect("a state directory");
     let mut session = computer.session(state.path());
-    session.step(Duration::from_millis(1)).expect("a frame");
+    // The workspace a device holds, once the daemon names it: the shell shows one of its own until
+    // then, and a branch of that one is no branch of the person's.
+    let front = crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
+        session.workspace_in_front()
+    });
     session
         .invoke(
             CHROME_RESOURCE,
@@ -182,7 +186,10 @@ fn a_branch_of_a_workspace_holds_what_it_held_and_the_person_goes_there() {
             &serde_json::Map::from_iter([("name".to_owned(), "Reading".into())]),
         )
         .expect("a strip of its own");
-    let (_, source_name, source) = held(&session)[0].clone();
+    let (_, source_name, source) = held(&session)
+        .into_iter()
+        .find(|(_, _, id)| *id == front)
+        .expect("the workspace in front is the person's own");
 
     let started = session
         .invoke(
@@ -292,7 +299,11 @@ fn a_branch_of_no_workspace_here_is_refused() {
     let computer = Computer::start();
     let state = tempfile::tempdir().expect("a state directory");
     let mut session = computer.session(state.path());
-    session.step(Duration::from_millis(1)).expect("a frame");
+    // What "nothing was made" compares is a settled shell: until the daemon names the workspace
+    // the person starts in, the shell shows one of its own, which the person's own replaces.
+    crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
+        session.workspace_in_front()
+    });
     let before = held(&session);
     assert!(
         session
