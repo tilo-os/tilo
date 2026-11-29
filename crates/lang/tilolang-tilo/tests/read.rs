@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value as Json, json};
 use tilo_action_policy::{Answer, Grant, Grantee, MemberAccess, Role, TreePath, WorkspacePolicy};
@@ -502,5 +502,196 @@ fn a_reader_gets_nothing_their_grants_keep_from_them() {
     assert_eq!(
         asks["fields"]["asks"]["items"][0]["created"]["from"],
         json!(secret)
+    );
+}
+
+/// An app of one long collection: each item is named, holds a body of its own, and has steps.
+const PAGED: (&str, &str) = (
+    r#"app test.paged "Paged"
+
+type Part {
+    said: Text
+}
+
+type Item {
+    title: Text
+    body: Text
+    parts: Collection<Part>
+}
+
+type Paged {
+    items: Collection<Item>
+}
+
+root Paged
+
+default view paged for Paged
+
+view paged(p: Paged) {
+    page {
+        for i in p.items {
+            text(i.title)
+        }
+    }
+}
+
+action add(p: Paged, title: Text, body: Text) -> Item {
+    p.items.insert(Item(title: title, body: body))
+}
+"#,
+    "",
+);
+
+/// The app [`PAGED`] declares.
+const PAGED_APP: &str = "test.paged";
+
+/// A page of ten thousand items is the page's rows and no more, each row with what a read of the
+/// item gives it: a body cut at the read's text cap, a nested collection as its count alone. The
+/// answer stays under four mebibytes however long the items' texts are — a read that walked the
+/// collection would answer hundreds of megabytes for these items, in seconds.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one page read, staged and checked top to bottom"
+)]
+#[test]
+fn a_page_of_ten_thousand_long_items_carries_the_page_alone() {
+    /// How many items the collection holds.
+    const ITEMS: usize = 10_000;
+    /// The rows a page reads unless it asks for others.
+    const ROWS: usize = 25;
+    /// A body past the read's text cap, so the page shows a cut one.
+    const LONG: usize = 200_000;
+    /// One item's body is a mebibyte of text: the page cuts it as it cuts any body.
+    const HUGE: usize = 1_000_000;
+    /// What a page of these rows may cost: the rows' cut texts, their facts, and room to spare.
+    const BOUND: usize = 4 * 1024 * 1024;
+
+    let (ada, packages) = Replica::new("ada", Workspace::new(), &[PAGED]);
+    let meta = packages[0].meta.clone();
+    let root = ada.host.root_of(PAGED_APP).unwrap();
+    ada.commit();
+    let item_ty = type_id(&meta, "Item");
+    let title = field_id(&meta, "Item", "title");
+    let body = field_id(&meta, "Item", "body");
+    let items_field = field_id(&meta, "Paged", "items");
+    let part_ty = type_id(&meta, "Part");
+    let said_field = field_id(&meta, "Part", "said");
+    let parts_field = field_id(&meta, "Item", "parts");
+    let mut written = 0;
+    while written < ITEMS {
+        let end = ITEMS.min(written.saturating_add(1000));
+        let writes: Vec<OriginWrite> = (written..end)
+            .map(|index| OriginWrite::Insert {
+                owner: root.clone(),
+                field: items_field.clone(),
+                ty: item_ty.clone(),
+                fields: vec![
+                    (title.clone(), Value::Text(format!("item {index:05}"))),
+                    (
+                        body.clone(),
+                        Value::Text(if index == 0 {
+                            "h".repeat(HUGE)
+                        } else if index < ROWS {
+                            "b".repeat(LONG)
+                        } else {
+                            format!("body {index:05}")
+                        }),
+                    ),
+                ],
+            })
+            .collect();
+        ada.host
+            .runtime()
+            .write_origin_for("seed", Some(ada.host.viewer().clone()), None, |change| {
+                change.write(writes)
+            })
+            .unwrap();
+        written = end;
+    }
+    // The first item has steps of its own, which a page names by their count, never by their text.
+    let held = match ada.host.runtime().read(&root, "items").unwrap() {
+        Value::List(held) => held,
+        other => panic!("the collection reads as a list: {other:?}"),
+    };
+    let first = match held.first() {
+        Some(Value::Ref(held)) => ResourceRef::clone(&held.target),
+        other => panic!("an item: {other:?}"),
+    };
+    let writes: Vec<OriginWrite> = (0..3)
+        .map(|index| OriginWrite::Insert {
+            owner: first.clone(),
+            field: parts_field.clone(),
+            ty: part_ty.clone(),
+            fields: vec![(said_field.clone(), Value::Text(format!("step {index}")))],
+        })
+        .collect();
+    ada.host
+        .runtime()
+        .write_origin_for("seed", Some(ada.host.viewer().clone()), None, |change| {
+            change.write(writes)
+        })
+        .unwrap();
+
+    let board = resource_id(PAGED_APP, &root.id_string());
+    let started = Instant::now();
+    let page = read(
+        &ada.host,
+        "ada",
+        &board,
+        json!({"field": "items", "limit": ROWS}),
+    )
+    .unwrap();
+    let elapsed = started.elapsed();
+    let rows = page["fields"]["items"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a page lists rows: {page:#}"));
+    assert_eq!(rows.len(), ROWS, "a page is the rows it was asked for");
+    assert!(
+        page["fields"]["items"].get("next").is_some(),
+        "ten thousand items leave a page to come"
+    );
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "a page of {ROWS} reads in {elapsed:?}"
+    );
+    // A page's body is the body its own read gives, cut where that read cuts it.
+    let of_first = rows[0]["item"].as_str().unwrap().to_owned();
+    let own = read(&ada.host, "ada", &of_first, json!({})).unwrap();
+    assert_eq!(
+        rows[0]["fields"]["body"], own["fields"]["body"],
+        "the page's first row holds the body its own read holds"
+    );
+    for (index, row) in rows.iter().enumerate() {
+        let body = &row["fields"]["body"];
+        assert_eq!(
+            body["truncated"],
+            json!(true),
+            "row {index} is a long body, cut: {body:#}"
+        );
+        let shown = body["text"].as_str().unwrap().chars().count();
+        let whole = usize::try_from(body["chars"].as_u64().unwrap()).unwrap();
+        assert!(
+            shown < whole,
+            "row {index} shows {shown} of {whole} characters"
+        );
+        let parts = &row["fields"]["parts"];
+        assert!(
+            parts.get("count").and_then(Json::as_u64).is_some(),
+            "row {index}'s steps are their count: {parts:#}"
+        );
+        assert!(
+            parts.get("items").is_none(),
+            "row {index}'s steps are no page of their own: {parts:#}"
+        );
+    }
+    assert_eq!(
+        rows[0]["fields"]["parts"]["count"],
+        json!(3),
+        "the first item's three steps are counted, not listed"
+    );
+    let bytes = serde_json::to_vec(&page).unwrap().len();
+    assert!(
+        bytes < BOUND,
+        "a page of {ROWS} long items answers {bytes} bytes, under {BOUND}"
     );
 }

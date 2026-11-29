@@ -839,8 +839,10 @@ impl Host {
     }
 
     /// A resource as a page of a collection lists it: its type, id, published id and label, who
-    /// made it, and what it holds as a read of it shows that: a page is the app's own answer
-    /// about its items, never their names alone.
+    /// made it, and what it holds as a read of it shows that — bounded as that read bounds it:
+    /// each text cut at `READ_TEXT_CHARS`, each list at `READ_ITEMS`, and a nested collection its
+    /// count alone, never its items. A page of rows costs what its rows cost, never what the
+    /// collection holds.
     fn row(&self, at: &ResourceRef, app: &str, reads: &dyn Fn(&ResourceRef) -> bool) -> Json {
         let mut row = self.runtime().project_with(
             &tilolang_runtime::Value::resource(at),
