@@ -231,6 +231,25 @@ impl Sources {
             || self.window.as_ref().is_some_and(WindowSearch::waiting)
             || self.host.iter().any(super::model::Source::waiting)
     }
+
+    /// The sources that say their answer is still coming, by id: which one a search that has not
+    /// ended waits on.
+    fn waiting_ids(&self) -> Vec<&str> {
+        let mut waiting = Vec::new();
+        if self.content.waiting() {
+            waiting.push(self.content.id());
+        }
+        if let Some(window) = self.window.as_ref().filter(|window| window.waiting()) {
+            waiting.push(window.id());
+        }
+        waiting.extend(
+            self.host
+                .iter()
+                .filter(|source| super::model::Source::waiting(*source))
+                .map(super::model::Source::id),
+        );
+        waiting
+    }
 }
 
 /// How soon a host looks again while an application's answer to the query is
@@ -529,15 +548,21 @@ impl DesktopSearch {
         self.stream.as_ref().is_some_and(SearchStream::pending)
     }
 
-    /// The sources still to answer the open search, by id: what a search that
-    /// has not ended waits on, so one that never ends says which source was
-    /// asked and never answered.
+    /// The sources still to answer the open search, by id: those the search's
+    /// own asked and has not heard from, and the host's that say their answer
+    /// is still coming. What a search that has not ended waits on, so one that
+    /// never ends says which source was asked and never answered.
     #[must_use]
     pub fn waiting_on(&self) -> Vec<String> {
-        self.stream
+        let mut waiting: Vec<String> = self
+            .stream
             .as_ref()
             .map(|stream| stream.waiting_on().into_iter().map(str::to_owned).collect())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(sources) = &self.sources {
+            waiting.extend(sources.waiting_ids().into_iter().map(str::to_owned));
+        }
+        waiting
     }
 
     /// Open over `data`, on what `data` says is typed already (an empty field when it says

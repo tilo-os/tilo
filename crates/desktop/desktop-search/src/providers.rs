@@ -38,6 +38,13 @@ pub use host_actions::HostActions;
 pub use resource_options::{LISTS, ResourceList, ResourceLists, ResourceOption, ResourceSource};
 use ui::search::system::{MAX_PROVIDER_SCORE, ResourceKind};
 
+/// How long a search waits on a source whose answer comes from elsewhere (a workspace's host,
+/// its catalogue, a record index, an application's own search) before it no longer counts the
+/// answer as coming: an answer that never arrives holds nothing back, as [`Source::waiting`]
+/// promises. The rows answered in time are the search's answer, and later ones join when they
+/// come; a search never ends saying it is still searching for an answer nothing will bring.
+pub const ANSWER_PATIENCE: ui::time::Duration = ui::time::Duration::from_secs(2);
+
 /// An application the desktop can open. A desktop lists only the apps it
 /// can run ([`crate::availability::runs_on`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -798,9 +805,11 @@ pub struct Content {
     /// Whether nothing typed asks the providers for what they list unasked
     /// (a file manager's places, a notebook's notes).
     browse: bool,
-    /// The answers still coming, by provider. Held behind a lock so the
-    /// source is `Send + Sync` however a frame and a worker share one.
-    pending: Mutex<Vec<(usize, PendingToken)>>,
+    /// The answers still coming, by provider, and when each was asked: an
+    /// answer still out after [`ANSWER_PATIENCE`] no longer holds the
+    /// search. Held behind a lock so the source is `Send + Sync` however a
+    /// frame and a worker share one.
+    pending: Mutex<Vec<(usize, PendingToken, ui::time::Instant)>>,
 }
 
 impl Content {
@@ -835,19 +844,25 @@ impl Content {
     }
 
     /// Ask the providers whose answers were still coming. Returns whether
-    /// one arrived, so the query should run again.
+    /// one arrived, so the query should run again. An answer out for longer
+    /// than [`ANSWER_PATIENCE`] is no longer waited for: it is forgotten,
+    /// and its rows join nothing.
     pub fn poll(&self) -> bool {
         let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         let waiting = std::mem::take(&mut *pending);
         drop(pending);
+        let now = ui::time::now();
         let mut arrived = false;
         let mut still = Vec::new();
-        for (at, token) in waiting {
+        for (at, token, asked) in waiting {
+            if now.saturating_duration_since(asked) >= ANSWER_PATIENCE {
+                continue;
+            }
             let Some(provider) = self.providers.get(at) else {
                 continue;
             };
             match provider.poll_page(&token) {
-                PagePoll::Pending => still.push((at, token)),
+                PagePoll::Pending => still.push((at, token, asked)),
                 PagePoll::Ready(_) | PagePoll::Answered(_) => arrived = true,
             }
         }
@@ -855,13 +870,15 @@ impl Content {
         arrived
     }
 
-    /// Whether an answer is still coming.
+    /// Whether an answer is still coming: one asked less than
+    /// [`ANSWER_PATIENCE`] ago. An answer nothing brings holds nothing back.
     pub fn waiting(&self) -> bool {
-        !self
-            .pending
+        let now = ui::time::now();
+        self.pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .is_empty()
+            .iter()
+            .any(|(.., asked)| now.saturating_duration_since(*asked) < ANSWER_PATIENCE)
     }
 }
 
@@ -884,12 +901,23 @@ impl Source for Content {
         if let Some(scope) = &self.scope {
             query = query.within(scope.clone());
         }
+        let asked = ui::time::now();
+        // A provider still answering keeps the moment it was first asked: a query that asks it
+        // again (a frame that asks the source again) does not start its patience over, so an
+        // answer nothing brings still stops being waited for.
+        let before = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let first_asked = |at: usize| {
+            before
+                .iter()
+                .find(|(provider, ..)| *provider == at)
+                .map_or(asked, |(.., asked)| *asked)
+        };
         let mut pending = Vec::new();
         let mut hits = Vec::new();
         for (at, provider) in self.providers.iter().enumerate() {
             let page = provider.search_page(&query, None, self.limit, self.limit);
             if let Some(token) = page.pending {
-                pending.push((at, token));
+                pending.push((at, token, first_asked(at)));
             }
             for result in &page.results {
                 // A hit naming no action of its own (a video, a search of

@@ -23,13 +23,13 @@ use tilo_actions::remote::{
     application_provider, application_provider_resource, provider_workspace,
 };
 use ui::search::system::ResourceKind;
-use ui::time::{Duration, Instant};
+use ui::time::Instant;
 
 use crate::model::{Hit, InvokeTarget, Source, Target};
 use crate::rank;
 
 /// How long a search waits on the catalogue's answer before it no longer counts it as coming.
-pub const PATIENCE: Duration = Duration::from_secs(2);
+pub use super::ANSWER_PATIENCE as PATIENCE;
 
 /// How many rows of the catalogue one query asks for.
 const MAX_ROWS: u32 = 40;

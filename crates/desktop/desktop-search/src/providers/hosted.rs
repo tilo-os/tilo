@@ -17,12 +17,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tilo_actions::remote::Caller;
 use tilo_workspace_records::search::{Answers, Found};
 use ui::search::system::{MAX_PROVIDER_SCORE, ResourceKind};
-use ui::time::{Duration, Instant};
+use ui::time::Instant;
 
 use crate::model::{Hit, InvokeTarget, Source, Target};
 
 /// How long a search waits on the host's answer before it no longer counts it as coming.
-pub const PATIENCE: Duration = Duration::from_secs(2);
+pub use super::ANSWER_PATIENCE as PATIENCE;
 
 /// What the source last asked, and the host's answer to it.
 #[derive(Default)]

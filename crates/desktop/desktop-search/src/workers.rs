@@ -180,7 +180,10 @@ impl SearchWorkers {
         {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if generation < state.generation {
-                // A search this one replaced: nobody reads its answer.
+                // A search this one replaced: nobody reads its answer, and the search that
+                // counted this ask still hears it, so its count comes down.
+                drop(state);
+                self.give_up(job);
                 return;
             }
             if state.running.contains(key) {

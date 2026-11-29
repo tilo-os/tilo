@@ -576,7 +576,7 @@ impl Source for IndexedContent {
         let asked = self.asked();
         asked.found.is_none()
             && asked.at.is_some_and(|at| {
-                ui::time::now().saturating_duration_since(at) < crate::providers::hosted::PATIENCE
+                ui::time::now().saturating_duration_since(at) < crate::providers::ANSWER_PATIENCE
             })
     }
 }
