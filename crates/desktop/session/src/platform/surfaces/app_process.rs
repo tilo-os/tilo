@@ -302,7 +302,9 @@ impl Published for AppProcess {
         self.app
             .semantic_tree()
             .iter()
-            .filter_map(|node| node.name.clone())
+            .flat_map(|node| node.name.iter().chain(node.value.iter()))
+            .filter(|said| !said.is_empty())
+            .cloned()
             .collect()
     }
 

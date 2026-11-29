@@ -1223,7 +1223,14 @@ fn asked_of_shell(
             let Some(text) = request.get("text").and_then(Json::as_str) else {
                 return Some(refusal("parse_error", "`says` takes `text`"));
             };
-            let says = session.shell.is_some_and(|shell| shell.says(text));
+            // What a screen reader hears: the shell's own parts, and every open app's window,
+            // whose fields say what the person typed into them.
+            let says = session.shell.is_some_and(|shell| shell.says(text))
+                || session
+                    .published
+                    .accessible_labels()
+                    .iter()
+                    .any(|said| said.contains(text));
             json!({"answer": {"says": says}})
         }
         Op::ListTargets => json!({"targets": listed_targets(request, session)}),

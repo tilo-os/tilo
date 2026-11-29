@@ -2780,6 +2780,17 @@ class Walk:
                 if isinstance(read, dict) else str(read)[:1000]
         return found
 
+    def op_says(self, value) -> dict:
+        """What a screen reader hears: `text` held by a name, a description or a value of
+        anything the shell's parts or an open app's window publishes, a field's typed words
+        included. The step fails where nothing says it."""
+        said = self.session.control({"op": "says", "text": value})
+        heard = (said.get("answer") or {}).get("says")
+        if heard is None:
+            raise Failed(f"the session does not answer what it says: {said}")
+        if not heard:
+            raise Failed(f"nothing on screen says {value!r}")
+        return {"says": value}
 
     def op_wait_for(self, value) -> dict:
         """Wait for what a person waits for before going on: a control of the

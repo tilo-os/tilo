@@ -33,6 +33,7 @@ mod common;
 
 #[path = "a11y_export.rs"]
 mod a11y_export;
+mod a11y_field_value;
 #[path = "acceptance.rs"]
 mod acceptance;
 #[path = "admission.rs"]
