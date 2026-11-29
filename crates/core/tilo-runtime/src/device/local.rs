@@ -658,6 +658,7 @@ pub(crate) mod tests;
 /// " (deleted)" kept) and the SHA-256 of the bytes running there, cached by the identity the
 /// image's file has, `(device, inode, mtime, mtime's nanoseconds, size)`: another binary at the
 /// same path is another image, hashed anew.
+#[cfg(unix)]
 pub(crate) fn image_of(pid: u32) -> Option<(String, [u8; 32])> {
     use sha2::Digest as _;
     use std::os::unix::fs::MetadataExt as _;
@@ -697,6 +698,13 @@ pub(crate) fn image_of(pid: u32) -> Option<(String, [u8; 32])> {
     let sha256: [u8; 32] = hasher.finalize().into();
     cache.lock_recover().insert(identity, sha256);
     Some((path, sha256))
+}
+
+/// No kernel here names a running process's image: a program is known by the path it was started
+/// from, and a grant or seat that binds its bytes refuses it.
+#[cfg(not(unix))]
+pub(crate) fn image_of(_pid: u32) -> Option<(String, [u8; 32])> {
+    None
 }
 
 /// Why process `pid` runs no image of the program a signed package installs.
