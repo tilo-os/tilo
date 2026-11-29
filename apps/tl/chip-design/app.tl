@@ -1202,7 +1202,10 @@ action add_operator_at(
     }
     // The operator a person just added opens in their window, as one they tap does: they see
     // what they made and can shape it, without hunting for it on the canvas.
-    p.operators.find(op -> op.node == node) ?? p
+    if let made = p.operators.find(op -> op.node == node) {
+        return made
+    }
+    p
 }
 
 fn same_operator(
