@@ -1633,20 +1633,30 @@ view home(t: Tasks) {
     state opened: Option<Task> = .none
     // What the bar's search holds: it narrows the chosen place's tasks.
     state searched: Text = ""
-    on show(x: Task): set(
-            chosen,
-            if let p = x.project {
-                "project:{p.name}"
-            } else {
-                place_of(places(workspace.members.people.len() > 1), x).key
-            },
-        )
-        .then(set(opened, x))
+    // A task the chosen place already lists opens where it stands, so a row chosen there does
+    // not move the window; one the place does not list moves the window to the place that does.
+    on show(x: Task): if chosen_items(root Tasks, chosen).contains(x) {
+        set(opened, x)
+    } else {
+        set(
+                chosen,
+                if let p = x.project {
+                    "project:{p.name}"
+                } else {
+                    place_of(places(workspace.members.people.len() > 1), x).key
+                },
+            )
+            .then(set(opened, x))
+    }
     let project = chosen_project(t, chosen)
     let label = chosen_label(chosen)
     let place = chosen_filter(chosen)
     let listed = chosen_items(t, chosen)
     let found = if searched.is_empty() { listed } else { listed.matching(searched) }
+    // What the window shows beside the list: the open task while the chosen place still holds
+    // it. A task that leaves the place, by a day planned or its work done, takes its page with
+    // it, so the page always shows a row of the list beside it.
+    let showing = shown_task(opened, listed)
     // A place of days groups by day and a project's list folds finished work under its foot.
     let by_day = place.key == "today" or place.key == "upcoming" or project != .none
     let done_place = place.key == "done" and project == .none
@@ -1679,7 +1689,7 @@ view home(t: Tasks) {
         sidebar_title: "Tasks",
         overview_title: title,
         overview_count: header_count,
-        title: if let x = opened { meta(x).title } else { title },
+        title: if let x = showing { meta(x).title } else { title },
         actions: [new_task, clear_done],
     ) {
         on search(q: Text): set(searched, q)
@@ -1709,7 +1719,7 @@ view home(t: Tasks) {
                 }
                 if all_done {
                     ui.EmptyState(phrase("tilolang-all-done"), icon: .list_checks, inline: true)
-                } else if shown.is_empty() and opened == .none {
+                } else if shown.is_empty() and showing == .none {
                     // A workspace with nothing written yet and a place that holds nothing read
                     // apart: the first says where tasks come from, the second where the rest are.
                     if t.items.is_empty() {
@@ -1734,13 +1744,18 @@ view home(t: Tasks) {
             // Nothing open: the list stands alone, as a window with one column does. An empty
             // Tasks keeps its list too, never folding into one state: the entry at the list's
             // foot is where the first task is typed, and what New task brings the keyboard to.
-            if let x = opened {
+            if let x = showing {
                 std.document_page {
                     task_body(x)
                 }
             }
         }
     }
+}
+
+/// The task a window shows beside its list: the open one while the chosen place still holds it.
+fn shown_task(opened: Option<Task>, listed: List<Task>) -> Option<Task> {
+    if let x = opened { if listed.contains(x) { .some(x) } } else { .none }
 }
 
 /// The column a place's new tasks start in.
@@ -1883,7 +1898,8 @@ view thread_item(c: discussion.Comment) {
 /// grouped by day, each opening where it stands.
 view to_do(t: Tasks) {
     state opened: Option<Task> = .none
-    on show(x: Task): set(opened, x)
+    // The window shows the task beside its list: its row stands chosen and its page opens.
+    on show(x: Task): set(opened, x).then(open(x, view: task_page))
     let open = t.items.filter(x -> not closed(x.status)).sort_by(.due)
     ui.Docked {
         foot: {
@@ -1991,7 +2007,8 @@ view task_item(
 /// A project's window: its tasks, with the entry that adds to them at their foot.
 view project_list(p: Project) {
     state opened: Option<Task> = .none
-    on show(x: Task): set(opened, x)
+    // The window shows the task beside its list: its row stands chosen and its page opens.
+    on show(x: Task): set(opened, x).then(open(x, view: task_page))
     let listed = tasks.items.filter(t -> t.project == p)
     ui.NavShell(content_kind: .list, title: p.name) {
         content: {

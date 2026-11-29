@@ -1173,6 +1173,30 @@ tilo_test_env::scenario! {
 }
 
 #[test]
+fn a_right_click_marks_its_row_without_choosing_it() {
+    let chosen = Rc::new(RefCell::new(Vec::new()));
+    let choosing = Rc::clone(&chosen);
+    let mut list = plain_rows(10)
+        .with_context_menu(
+            |_: &VecListModel<u32, u32>, _| vec![MenuItem::action("Open", || {})],
+            |_, _| {},
+        )
+        .on_select(move |key, selected| {
+            if selected {
+                choosing.borrow_mut().push(key);
+            }
+        });
+    right_click_row(&mut list, 3);
+    assert!(list.context_menu_is_open(), "the menu opens");
+    assert!(list.selection().is_selected(&3), "its row is marked");
+    assert!(
+        chosen.borrow().is_empty(),
+        "opening a menu is no choice of the row: {:?}",
+        chosen.borrow()
+    );
+}
+
+#[test]
 fn a_right_click_opened_rows_menu_offers_to_send_after_the_release() {
     use tilo_ui_controls::shared_selection::set_send_host_available;
 

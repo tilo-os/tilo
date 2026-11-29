@@ -999,73 +999,103 @@ impl Instance {
     }
 
     /// The opens the views asked for.
+    ///
+    /// A window's own view is where an item is shown: a row chosen or activated asks it (`open`
+    /// from the root view without a view named), and the view answers as its `on show` says, or
+    /// the item's page opens where it answers nothing. What that answer asks in turn (`on show`
+    /// opening the item it was shown) is the page it names, followed in the next round.
     pub(super) fn follow_opens(&mut self) {
-        let mut opens = Vec::new();
-        for view in [self.root.as_ref(), self.detail.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            opens.extend(view.view.borrow_mut().poll_events());
-        }
-        for event in opens {
-            match event {
-                ViewEvent::Open {
-                    target,
-                    view,
-                    front,
-                } => {
-                    // A shell's places show resources on the canvas, never as a detail level of
-                    // the shell's own window: what a view opened is a place the session arranges
-                    // (one-app-model.md §2, shell.md §8). Anywhere else, it opens the window's
-                    // detail level.
-                    if self.place_opens {
-                        self.opens_to_place.push((target, view, front));
-                        continue;
+        // An answer to showing an item may open what it shows (`on show` -> `open`): follow
+        // what that asks too, as the page it names, but never let a view's answer loop on
+        // itself.
+        const OPEN_WAVES: usize = 4;
+        for wave in 0..OPEN_WAVES {
+            let mut events = Vec::new();
+            for (level, view) in [
+                (Level::Root, self.root.as_ref()),
+                (Level::Detail, self.detail.as_ref()),
+            ] {
+                let Some(view) = view else {
+                    continue;
+                };
+                let asked = view.view.borrow_mut().poll_events();
+                events.extend(asked.into_iter().map(|event| (level, event)));
+            }
+            if events.is_empty() {
+                return;
+            }
+            for (level, event) in events {
+                match event {
+                    ViewEvent::Open {
+                        target,
+                        view,
+                        front,
+                    } => {
+                        // A shell's places show resources on the canvas, never as a detail
+                        // level of the shell's own window: what a view opened is a place the
+                        // session arranges (one-app-model.md §2, shell.md §8). Anywhere else,
+                        // it opens the window's detail level.
+                        if self.place_opens {
+                            self.opens_to_place.push((target, view, front));
+                            continue;
+                        }
+                        // A selection the keyboard moves shows the item beside the list without
+                        // bringing it to the front of a narrow window; an activation does.
+                        let front = front.then_some(ui::Front::Input);
+                        if wave == 0 && level == Level::Root && view.is_none() {
+                            // The window shows it where its own view says (`on show`), as a
+                            // resource's own row does; a type the view answers nothing for
+                            // opens its page, as it always has.
+                            self.show_in_window(&target, front, self.last_fire);
+                            self.commit_planned();
+                        } else {
+                            self.open_detail(&target, view.as_deref(), front, self.last_fire);
+                        }
                     }
-                    // A selection the keyboard moves shows the item beside the list without
-                    // bringing it to the front of a narrow window; an activation does.
-                    let front = front.then_some(ui::Front::Input);
-                    self.open_detail(&target, view.as_deref(), front, self.last_fire);
-                }
-                // The run's log is the system's: the window's host shows it.
-                ViewEvent::Review { run, .. } => self.out.push(ToUi::ShowRun { run }),
-                // An undo a view applied is the document's, carried out as the window's undo is.
-                ViewEvent::Undo(tilolang_runtime::UndoAsk::Step { change, .. }) => {
-                    let call = self.asked.window.clone();
-                    self.history.push_back((HistoryAsk::UndoStep(change), call));
-                }
-                ViewEvent::Undo(tilolang_runtime::UndoAsk::Run { run }) => {
-                    let call = self.asked.window.clone();
-                    self.history.push_back((HistoryAsk::UndoRun(run), call));
-                }
-                // One move marked a catch-up seen: the window says how much, and offers to take
-                // it back while it says it.
-                // A step in a call is the system's call service's to carry out: the host takes it.
-                ViewEvent::Call { target, step } => self.call_steps.push((target, step)),
-                // A line the person ran is the session's program host's to run: the host takes it.
-                ViewEvent::RunLine { target, line } => self.line_runs.push((target, line)),
-                // Copy link is the system's: the link is minted here and copied to the person.
-                ViewEvent::CopyLink { target, app } => self.copy_link(&target, &app),
-                // Export is the system's too: the resource is written out here as a file.
-                ViewEvent::Export { target, .. } => self.export(&target),
-                // A view ended the keyboard's place in an editor: the window lets the field go,
-                // as closing the editor does.
-                ViewEvent::EndEdit => self.out.push(ToUi::Focus { key: None }),
-                // A view closed its window: the window goes as the person closing it does.
-                ViewEvent::CloseWindow => self.out.push(ToUi::CloseWindow),
-                ViewEvent::Seen { count } => {
-                    self.seen_offer = true;
-                    self.out.push(ToUi::Notice {
-                        words: Words::Phrase {
-                            id: "tilolang-marked-seen".to_owned(),
-                            args: vec![("count".to_owned(), count.to_string())],
-                        },
-                        kind: ui::NoticeKind::Info,
-                        undo: true,
-                    });
+                    // The run's log is the system's: the window's host shows it.
+                    ViewEvent::Review { run, .. } => self.out.push(ToUi::ShowRun { run }),
+                    // An undo a view applied is the document's, carried out as the window's
+                    // undo is.
+                    ViewEvent::Undo(tilolang_runtime::UndoAsk::Step { change, .. }) => {
+                        let call = self.asked.window.clone();
+                        self.history.push_back((HistoryAsk::UndoStep(change), call));
+                    }
+                    ViewEvent::Undo(tilolang_runtime::UndoAsk::Run { run }) => {
+                        let call = self.asked.window.clone();
+                        self.history.push_back((HistoryAsk::UndoRun(run), call));
+                    }
+                    // One move marked a catch-up seen: the window says how much, and offers to
+                    // take it back while it says it.
+                    // A step in a call is the system's call service's to carry out: the host
+                    // takes it.
+                    ViewEvent::Call { target, step } => self.call_steps.push((target, step)),
+                    // A line the person ran is the session's program host's to run: the host
+                    // takes it.
+                    ViewEvent::RunLine { target, line } => self.line_runs.push((target, line)),
+                    // Copy link is the system's: the link is minted here and copied.
+                    ViewEvent::CopyLink { target, app } => self.copy_link(&target, &app),
+                    // Export is the system's too: the resource is written out here as a file.
+                    ViewEvent::Export { target, .. } => self.export(&target),
+                    // A view ended the keyboard's place in an editor: the window lets the field
+                    // go, as closing the editor does.
+                    ViewEvent::EndEdit => self.out.push(ToUi::Focus { key: None }),
+                    // A view closed its window: the window goes as the person closing it does.
+                    ViewEvent::CloseWindow => self.out.push(ToUi::CloseWindow),
+                    ViewEvent::Seen { count } => {
+                        self.seen_offer = true;
+                        self.out.push(ToUi::Notice {
+                            words: Words::Phrase {
+                                id: "tilolang-marked-seen".to_owned(),
+                                args: vec![("count".to_owned(), count.to_string())],
+                            },
+                            kind: ui::NoticeKind::Info,
+                            undo: true,
+                        });
+                    }
                 }
             }
         }
+        tracing::debug!("a view kept answering what it showed; the pages it asked stand");
     }
 
     /// Put the link of `target`, a resource of `app`, on the person's clipboard, minted as other

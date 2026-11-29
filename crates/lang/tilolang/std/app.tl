@@ -23,7 +23,9 @@ app tilo.std "Standard library"
 /// its own opens into it where it stands — the row grows into the item's page, and pressing it
 /// again, Escape or a press beside it closes it — while a row whose item the window shows
 /// elsewhere opens it beside the list when chosen and in front when activated, as every list of
-/// the platform does; and the row says who else is at the item. The row of the item the window
+/// the platform does; a window whose own view answers showing the item (`on show`) shows it where
+/// that view puts it, so the view's state draws the page and choosing a place lets it go; and the
+/// row says who else is at the item. The row of the item the window
 /// has open stands chosen, so the list says what is open beside it.
 ///
 /// `row` draws an item, handed the item and who else is at it, and writes the `ui.ListItem` the

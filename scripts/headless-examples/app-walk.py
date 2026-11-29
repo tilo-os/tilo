@@ -2680,7 +2680,10 @@ class Walk:
         selector = pick(value, self.variant)
         target = until_shown(f"the control {selector!r}", lambda: control(self.session, selector))
         x, y, w, h = target["rect"]
-        self.session.right_click_at(x + w / 2, y + h / 2)
+        # A row is laid out as wide as its list's content and cut by the column that holds it:
+        # its rect reaches past what the window draws of it, so the press goes just in from its
+        # leading edge, where the person reads the row, never into the pane beside it.
+        self.session.right_click_at(x + min(w / 2, 48.0), y + h / 2)
         return {"right_clicked": selector, "rect": target["rect"]}
 
     def op_drag(self, value) -> dict:

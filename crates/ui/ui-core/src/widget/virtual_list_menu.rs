@@ -10,7 +10,6 @@
 use vello::kurbo::{Point, Rect};
 use winit::event::WindowEvent;
 
-use super::Choosing;
 use super::{AnyModel, ListKey, VirtualRows};
 use tilo_ui_base::a11y::AccessNode;
 
@@ -233,7 +232,10 @@ impl VirtualRows {
             return false;
         }
         if !self.selection.is_selected(&key) {
-            self.apply_selection(key.clone(), false, false, Choosing::ByHand);
+            // The menu's row is marked without being chosen: selecting a row opens it where the
+            // list shows it, and opening the menu is not that act, so the row a person opens a
+            // menu on never opens under the menu.
+            self.choose_quietly(key.clone());
         }
         self.focus_row(key.clone());
         self.open_context_menu(Some(&key), at)

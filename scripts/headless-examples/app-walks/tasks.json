@@ -186,17 +186,23 @@
       "said": "It leaves what is left to do today and stands with what is coming up",
       "ops": [
         {
-          "must_not": [
-            "Call the landlord"
-          ]
-        },
-        {
           "select_row": "Upcoming"
         },
         {
           "must": [
             "Call the landlord"
           ]
+        },
+        {
+          "select_row": "Today"
+        },
+        {
+          "must_not": [
+            "Call the landlord"
+          ]
+        },
+        {
+          "select_row": "Upcoming"
         }
       ]
     },

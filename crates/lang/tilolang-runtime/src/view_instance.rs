@@ -36,7 +36,9 @@ use crate::view_state::StateKey;
 #[derive(Clone, Debug, PartialEq)]
 pub enum ViewEvent {
     /// `open(r)` or `open(r, view: v)` was pressed: go to the window of `target`, showing it
-    /// through `view`, or through the default view of its type when `None`.
+    /// through `view`, or through the default view of its type when `None`. The window's own
+    /// view answers an open that names no view (`on show`), so a row chosen in it is shown where
+    /// that view puts it, as the row a person's press shows would be.
     Open {
         target: ResourceRef,
         view: Option<String>,

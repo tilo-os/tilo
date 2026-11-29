@@ -511,3 +511,86 @@ fn the_assignee_offers_the_workspaces_people_and_agents() {
         "the list leads with the person the page is shown to"
     );
 }
+
+/// Choosing a place closes the task the window showed beside the list: the page the window shows
+/// is its own state, so the place chosen next leaves no task of the last one on screen.
+#[test]
+fn choosing_a_place_closes_the_task_shown_beside_the_list() {
+    let (ada, root) = workspace();
+    let milk = call(&ada, "new_task", create(&root, "Buy oat milk"));
+    ada.commit();
+    let mut view = ada.view(APP);
+    go_to(&mut view, "Inbox");
+    let Value::Ref(at) = &milk else {
+        panic!("a task: {milk:?}")
+    };
+    assert!(
+        view.show(&at.target).unwrap(),
+        "the window answers showing one of its tasks"
+    );
+    view.poll_patches().unwrap();
+    assert!(
+        page_beside_list(&view),
+        "the task's page stands beside the list"
+    );
+    assert_eq!(
+        shown_title(&view).as_deref(),
+        Some("Buy oat milk"),
+        "the window is titled after the task it shows"
+    );
+    go_to(&mut view, "Today");
+    assert!(
+        !page_beside_list(&view),
+        "choosing another place closes the task the window showed beside the list"
+    );
+    assert_eq!(
+        shown_title(&view).as_deref(),
+        Some("Today"),
+        "and the window is its place's again"
+    );
+}
+
+/// A task that leaves the place the window shows takes its page with it: the page stands beside
+/// the list only while the list still holds its task, as when its day is planned for later.
+#[test]
+fn a_task_that_leaves_the_place_takes_its_page_with_it() {
+    let (ada, root) = workspace();
+    let milk = call(&ada, "new_task", create(&root, "Buy oat milk"));
+    call(
+        &ada,
+        "schedule",
+        vec![milk.clone(), Value::some(Value::text("2026-10-29"))],
+    );
+    ada.commit();
+    let mut view = ada.view(APP);
+    go_to(&mut view, "Today");
+    let Value::Ref(at) = &milk else {
+        panic!("a task: {milk:?}")
+    };
+    assert!(view.show(&at.target).unwrap(), "the window shows the task");
+    view.poll_patches().unwrap();
+    assert!(
+        page_beside_list(&view),
+        "the task's page stands beside the list"
+    );
+    call(
+        &ada,
+        "schedule",
+        vec![milk, Value::some(Value::text("2026-10-30"))],
+    );
+    ada.commit();
+    view.poll_patches().unwrap();
+    assert!(
+        !page_beside_list(&view),
+        "the task left Today, and its page left with it"
+    );
+}
+
+/// Whether the window draws a task's page beside its list: its title is the field the page
+/// leads with.
+fn page_beside_list(view: &ViewInstance) -> bool {
+    view.tree()
+        .of_kind("ui.TextInput")
+        .iter()
+        .any(|input| input.props.get("placeholder") == Some(&Value::text("What to do")))
+}
