@@ -368,7 +368,15 @@ struct Running {
     /// Its window closed while a run of it waited on a call: it runs on without one until those
     /// calls end, so what the person started there finishes.
     closed: bool,
+    /// Its first [`EARLY_TURNS`] turns, each with when it ran, what it took and where that went:
+    /// logged on one line once they ran, so an open's timeline says what its first frames
+    /// waited on. A line each would be dropped as often as not by the relay of a spare's
+    /// output, which keeps a few lines a second.
+    turns: Vec<String>,
 }
+
+/// The turns of each instance logged as it starts ([`Running::turns`]).
+const EARLY_TURNS: usize = 6;
 
 /// An instance being opened: its module read and its connection joining its workspace's route,
 /// each waited for off the host's loop, so the instances running meanwhile keep producing frames.
@@ -396,6 +404,8 @@ struct Opening {
     /// When the host was handed the instance, and the stages it reached since, with how long
     /// after: what an instance's launch spends in the host.
     received: std::time::Instant,
+    /// [`Self::received`] on the device's clock, which the session's launch lines read by.
+    received_epoch_us: u64,
     reached: Vec<(&'static str, std::time::Duration)>,
     /// The person's environment changed while it opened — their formats, or the name the window
     /// calls someone: its first frame shows what only the window knows again.
@@ -418,6 +428,32 @@ impl Opening {
     /// The instance reached the stage `stage` now.
     fn reached(&mut self, stage: &'static str) {
         self.reached.push((stage, self.received.elapsed()));
+    }
+
+    /// Say that the instance opened, with the stages it reached and the steps its connection's
+    /// join went through, each after the instance was received.
+    fn say_opened(&self) {
+        let stages: Vec<String> = self
+            .reached
+            .iter()
+            .map(|(stage, after)| format!("{stage}={}", after.as_micros()))
+            .collect();
+        // The join's steps are marked in a host, which keeps its marks for this
+        // ([`tilo_startup_metrics::init_in_memory`]).
+        let join: Vec<String> =
+            tilo_startup_metrics::take_marks_since(self.received_epoch_us, "collab-")
+                .into_iter()
+                .map(|(step, at)| format!("{step}={}", at.saturating_sub(self.received_epoch_us)))
+                .collect();
+        tracing::info!(
+            target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+            app = self.app,
+            instance = self.instance,
+            stages_us = stages.join(","),
+            join_us = join.join(","),
+            received_epoch_us = self.received_epoch_us,
+            "tilolang instance opened"
+        );
     }
 }
 
@@ -691,6 +727,7 @@ impl TilolangProcess {
             hosted,
             window,
             closed: false,
+            turns: Vec::new(),
         });
     }
 
@@ -796,6 +833,7 @@ impl TilolangProcess {
             clipboard: clipboard_of(fds.clipboard),
             tools,
             received: std::time::Instant::now(),
+            received_epoch_us: tilo_clock::unix_now_ns() / 1_000,
             reached: Vec::new(),
             person_changed: false,
             language: None,
@@ -832,6 +870,7 @@ impl TilolangProcess {
             clipboard: None,
             tools: None,
             received: std::time::Instant::now(),
+            received_epoch_us: tilo_clock::unix_now_ns() / 1_000,
             reached: Vec::new(),
             person_changed: false,
             language: None,
@@ -1110,18 +1149,7 @@ impl TilolangProcess {
         if hosted.spec().shows == Shows::Nothing {
             hosted.offer();
         }
-        let stages: Vec<String> = opening
-            .reached
-            .iter()
-            .map(|(stage, after)| format!("{stage}={}", after.as_micros()))
-            .collect();
-        tracing::info!(
-            target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
-            app = opening.app,
-            instance = opening.instance,
-            stages_us = stages.join(","),
-            "tilolang instance opened"
-        );
+        opening.say_opened();
         Ok(Step::Open(Box::new(hosted), watched))
     }
 
@@ -1253,8 +1281,51 @@ impl TilolangProcess {
         let mut changed = self.advance();
         let _scope = self.scope.enter();
         for running in &mut self.running {
-            changed |= running.hosted.pump_step_job();
-            changed |= running.hosted.turn();
+            let early = running.turns.len() < EARLY_TURNS;
+            let (began_epoch_us, began) =
+                (tilo_clock::unix_now_ns() / 1_000, std::time::Instant::now());
+            // An early turn's named scopes are observed too, so its line says which of the
+            // app's own steps (a view opened, a read answered) its time went to.
+            let observed = early && tilo_actions::profiling::begin_live();
+            let mut turned = running.hosted.pump_step_job();
+            turned |= running.hosted.turn();
+            changed |= turned;
+            if early {
+                let mut scopes = if observed {
+                    tilo_actions::profiling::take_live()
+                } else {
+                    Vec::new()
+                };
+                scopes.sort_by_key(|scope| std::cmp::Reverse(scope.elapsed_ns));
+                let scopes: Vec<String> = scopes
+                    .iter()
+                    .take(10)
+                    .map(|scope| {
+                        format!(
+                            "{}={}x{}",
+                            scope.phase,
+                            scope.elapsed_ns / 1_000,
+                            scope.calls
+                        )
+                    })
+                    .collect();
+                // `began@took:changed[steps|scopes]`, in microseconds.
+                running.turns.push(format!(
+                    "{began_epoch_us}@{}:{turned}[{}|{}]",
+                    began.elapsed().as_micros(),
+                    running.hosted.turn_steps(),
+                    scopes.join(","),
+                ));
+                if running.turns.len() == EARLY_TURNS {
+                    tracing::info!(
+                        target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+                        app = running.hosted.spec().app,
+                        instance = running.hosted.spec().instance,
+                        turns = running.turns.join(";"),
+                        "a tilolang instance ran its first turns"
+                    );
+                }
+            }
         }
         let before = self.running.len();
         let ended = &mut self.ended;

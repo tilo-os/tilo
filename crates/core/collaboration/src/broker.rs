@@ -2847,6 +2847,7 @@ fn run_shovel(
     if let Ok(tid) = current_tid() {
         state.shovel_tid.store(tid, Ordering::Release);
     }
+    tilo_startup_metrics::startup_mark("collab-shovel-start");
     // Loading an inherited identity is blocking IPC; this thread exists so
     // that the owner never waits for it.
     let identity = match identity.resolve() {
@@ -2896,6 +2897,7 @@ fn run_shovel(
                 return;
             }
         };
+        tilo_startup_metrics::startup_mark("collab-shovel-connected");
         // The transport is ready. The manager's primary Hello and its
         // `PrimaryReady` barrier are the first commands the shovel serves.
         report_init(&state, &init_tx, InitStatus::Ready);
@@ -3315,6 +3317,7 @@ async fn drive_shovel(
                     handle: _,
                 } = hello;
                 let key = spec.channel_id();
+                tilo_startup_metrics::startup_mark("collab-hello");
                 // The join ends when the broker answers it or it fails, with
                 // the broker's reason; a broker that goes away fails it. No
                 // clock guesses that an answer is not coming: under load
@@ -3443,6 +3446,7 @@ async fn drive_shovel(
                     continue;
                 }
                 let _ = reply.send(primary_result.clone());
+                tilo_startup_metrics::startup_mark("collab-primary-answered");
                 // A manager still connecting settles on this answer.
                 inbound_tx.state.notify_events();
             }

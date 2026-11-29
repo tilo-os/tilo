@@ -24,6 +24,9 @@ use tilolang_process::wait::{Wake, wait};
 static API: OnceLock<Arc<Descriptor>> = OnceLock::new();
 
 pub(super) fn main() -> std::process::ExitCode {
+    // The steps of its first instance's join, kept to say on that instance's launch line where
+    // the join went; nothing is written.
+    tilo_startup_metrics::init_in_memory();
     // The engines this host answers its apps with, registered before any of them asks.
     tilolang_process::engines::register_all();
     tracing_subscriber::fmt()

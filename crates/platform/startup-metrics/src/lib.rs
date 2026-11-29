@@ -540,7 +540,9 @@ struct Metrics {
     origin_epoch_us: u128,
     launcher: Vec<HandoffEvent>,
     events: Mutex<Vec<Event>>,
-    output_path: std::path::PathBuf,
+    /// Where the marks are written; `None` for a process that keeps them only to read them back
+    /// itself ([`init_in_memory`]).
+    output_path: Option<std::path::PathBuf>,
     /// Serialises writes and remembers both event count and observation, so a
     /// changed observation checkpoints even when no new event was appended.
     file: Mutex<Option<(usize, Option<NativeAdmissionSnapshot>)>>,
@@ -608,7 +610,7 @@ const WRITE_SPACING: std::time::Duration = std::time::Duration::from_millis(50);
 impl Metrics {
     /// Start capturing into `output_path` now. `launcher_marks` is the value of
     /// [`LAUNCHER_MARKS_ENV`], when the process that started this one set it.
-    fn start(output_path: std::path::PathBuf, launcher_marks: Option<&str>) -> Self {
+    fn start(output_path: Option<std::path::PathBuf>, launcher_marks: Option<&str>) -> Self {
         let origin = Instant::now();
         let origin_epoch_us = u128::from(tilo_clock::unix_now_ns()) / 1_000;
         Self {
@@ -627,6 +629,9 @@ impl Metrics {
     /// Replace the file with every event so far, unless it already holds
     /// them. Atomic: a reader sees the previous file or this one, whole.
     fn write_snapshot(&self) {
+        let Some(output_path) = &self.output_path else {
+            return;
+        };
         let mut on_disk = self.file.lock_recover();
         let events = self.events.lock_recover().clone();
         let admission = self.native_admission.lock_recover().clone();
@@ -639,7 +644,7 @@ impl Metrics {
             object.insert("native_admission".into(), serde_json::json!(admission));
         }
         if tilo_files::native::atomic::write_regenerable(
-            &self.output_path,
+            output_path,
             &serde_json::to_vec_pretty(&payload).unwrap_or_default(),
         )
         .is_ok()
@@ -850,8 +855,38 @@ pub fn init() {
     METRICS.get_or_init(|| {
         let path = std::env::var_os("TILO_STARTUP_METRICS_PATH")?;
         let launcher = std::env::var(LAUNCHER_MARKS_ENV).ok();
-        Some(Metrics::start(path.into(), launcher.as_deref()))
+        Some(Metrics::start(Some(path.into()), launcher.as_deref()))
     });
+}
+
+/// Enable capture with nothing written: a process that reads its own marks back
+/// ([`take_marks_since`]) to say where a step of its own went, on its log. Idempotent, and a no-op
+/// once [`init`] ran.
+pub fn init_in_memory() {
+    METRICS.get_or_init(|| Some(Metrics::start(None, None)));
+}
+
+/// Take every mark made so far, and answer those named with `prefix` made at or after
+/// `since_epoch_us`, each with when it was made, in microseconds since the Unix epoch, oldest
+/// first: a process that reads its marks back for each step it says keeps none past it. Empty
+/// unless capture is in memory ([`init_in_memory`]).
+#[must_use]
+pub fn take_marks_since(since_epoch_us: u64, prefix: &str) -> Vec<(String, u64)> {
+    // A process whose marks go to a file keeps them for it.
+    let Some(Some(m)) = METRICS
+        .get()
+        .filter(|m| m.as_ref().is_some_and(|m| m.output_path.is_none()))
+    else {
+        return Vec::new();
+    };
+    std::mem::take(&mut *m.events.lock_recover())
+        .into_iter()
+        .filter(|event| event.name.starts_with(prefix))
+        .filter_map(|event| {
+            let epoch_us = u64::try_from(m.origin_epoch_us.checked_add(event.ns / 1_000)?).ok()?;
+            (epoch_us >= since_epoch_us).then_some((event.name, epoch_us))
+        })
+        .collect()
 }
 
 /// Record `name` at "now"; cheap when capture is disabled.
@@ -1174,7 +1209,7 @@ mod tests {
             assert_eq!(parse_handoff(&many).len(), HANDOFF_MAX_MARKS);
 
             // Starting capture writes nothing yet; the path is never touched.
-            let metrics = Metrics::start(std::env::temp_dir().join("unused.json"), Some(&value));
+            let metrics = Metrics::start(Some(std::env::temp_dir().join("unused.json")), Some(&value));
             let payload = metrics.payload(&[]);
             assert_eq!(payload["launcher"][1]["name"], "sandbox-argv-ready");
             assert_eq!(
@@ -1197,7 +1232,7 @@ mod tests {
                 epoch_us: 1,
             }]);
             let value = format!("{launcher},{}", handoff_entry("sandbox-exec").unwrap());
-            let metrics = Metrics::start(std::env::temp_dir().join("unused.json"), Some(&value));
+            let metrics = Metrics::start(Some(std::env::temp_dir().join("unused.json")), Some(&value));
             let exec = metrics.launcher.last().unwrap();
             assert_eq!(exec.name, "sandbox-exec");
             assert!(exec.epoch_us <= metrics.origin_epoch_us);
@@ -1234,7 +1269,7 @@ mod tests {
             ));
             std::fs::create_dir_all(&directory).unwrap();
             let path = directory.join("startup.json");
-            let metrics: &'static Metrics = Box::leak(Box::new(Metrics::start(path.clone(), None)));
+            let metrics: &'static Metrics = Box::leak(Box::new(Metrics::start(Some(path.clone()), None)));
 
             metrics.record("main-start");
             assert_eq!(

@@ -82,6 +82,7 @@ pub fn run() -> std::process::ExitCode {
     // Where a bound window's time goes, said on the launch timing's own line: the module read,
     // the surface's registration, the bind, and the window's connection, before its first frame.
     let bound_at = std::time::Instant::now();
+    let bound_epoch_us = tilo_clock::unix_now_ns() / 1_000;
     let bound = match read_module(&app, module) {
         Ok(bound) => bound,
         Err(error) => {
@@ -120,6 +121,14 @@ pub fn run() -> std::process::ExitCode {
         bind_took.as_micros(),
         adopt_took.as_micros()
     );
+    // Said with the window's first view: the process has no log until its window runs.
+    let _ = TOOK.set(Took {
+        bound_epoch_us,
+        module_us: module_took.as_micros() as u64,
+        surface_us: surface_took.as_micros() as u64,
+        bind_us: bind_took.as_micros() as u64,
+        adopt_us: adopt_took.as_micros() as u64,
+    });
     ui::launch::run_or_exit(&super::launch_spec());
     std::process::ExitCode::SUCCESS
 }
@@ -132,6 +141,26 @@ fn resident_kib(pid: u32) -> Option<u64> {
         let kib = line.strip_prefix("VmRSS:")?.split_whitespace().next()?;
         tilo_failure::ignored!("a status line that is no number", kib.parse().ok())
     })
+}
+
+/// Where a bound window's time went before its window ran: when it was bound, on the device's
+/// clock, and what reading its module, registering its surface, binding and adopting its first
+/// window's connections took.
+#[derive(Clone, Copy, Debug)]
+pub struct Took {
+    pub bound_epoch_us: u64,
+    pub module_us: u64,
+    pub surface_us: u64,
+    pub bind_us: u64,
+    pub adopt_us: u64,
+}
+
+static TOOK: std::sync::OnceLock<Took> = std::sync::OnceLock::new();
+
+/// What this spare's bind took, once it was bound.
+#[must_use]
+pub fn took() -> Option<Took> {
+    TOOK.get().copied()
 }
 
 /// What the session bound the spare to: the app, its module and its first window's connections.

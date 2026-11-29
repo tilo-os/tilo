@@ -694,6 +694,9 @@ pub struct HostedWindow {
     connected: Option<Connected>,
     /// Whether a frame showing the instance's tree was drawn yet.
     tree_drawn: bool,
+    /// When its connection to the instance was made and its first tree composed, for the
+    /// launch timing's line of its first view.
+    opening: Opening,
     /// Whether any frame was drawn yet.
     drawn: bool,
     /// The instance asked for the window to come forward ("Show this window").
@@ -718,6 +721,7 @@ impl HostedWindow {
             instance,
             connected: None,
             tree_drawn: false,
+            opening: Opening::default(),
             drawn: false,
             activation: std::cell::Cell::new(false),
             waiting: Box::new(ui::widget::Spinner::new()),
@@ -774,6 +778,7 @@ impl HostedWindow {
             instance: None,
             connected: None,
             tree_drawn: false,
+            opening: Opening::default(),
             drawn: false,
             activation: std::cell::Cell::new(false),
             waiting: Box::new(ui::widget::Spinner::new()),
@@ -1381,6 +1386,13 @@ impl ui::widget::AwaitsContent for HostedWindow {
     }
 }
 
+/// When a window's connection to its instance was made and its first tree composed.
+#[derive(Default)]
+struct Opening {
+    connected_epoch_us: Option<u64>,
+    composed_epoch_us: Option<u64>,
+}
+
 /// The window stands for what it shows (the app window's window, or the loading state before it)
 /// in the layout and in every walk of the widgets: it adds no node of its own.
 impl ui::widget::Decorator for HostedWindow {
@@ -1428,6 +1440,9 @@ impl ui::widget::Decorator for HostedWindow {
 
     fn update(&mut self, state: &AppModel, path: &ModelPath) -> bool {
         let connected_now = self.connect();
+        if connected_now && self.opening.connected_epoch_us.is_none() {
+            self.opening.connected_epoch_us = Some(tilo_clock::unix_now_ns() / 1_000);
+        }
         let received = match &mut self.connected {
             Some(connected) => {
                 connected.view.flush();
@@ -1439,6 +1454,14 @@ impl ui::widget::Decorator for HostedWindow {
             }
             None => false,
         };
+        if self.opening.composed_epoch_us.is_none()
+            && self
+                .connected
+                .as_ref()
+                .is_some_and(|connected| connected.view.composed().is_some())
+        {
+            self.opening.composed_epoch_us = Some(tilo_clock::unix_now_ns() / 1_000);
+        }
         let child = self.content_mut().update(state, path);
         if let Some(connected) = &mut self.connected {
             Self::play_sound(connected);
@@ -1481,6 +1504,27 @@ impl ui::widget::Decorator for HostedWindow {
         if showing_tree && !self.tree_drawn {
             self.tree_drawn = true;
             tilo_startup_metrics::mark("tilolang-first-tree-drawn");
+            // The app's own view on screen, after the loading state: when a person sees what they
+            // opened, on the launch timing's own lines.
+            // A bound window is a spare's, which only Linux runs.
+            #[cfg(target_os = "linux")]
+            if let Some(bound) = super::bound() {
+                let took = super::spare::took();
+                tracing::info!(
+                    target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+                    package_id = %bound.app,
+                    instance = self.instance,
+                    drawn_epoch_us = tilo_clock::unix_now_ns() / 1_000,
+                    bound_epoch_us = took.map(|took| took.bound_epoch_us),
+                    module_us = took.map(|took| took.module_us),
+                    surface_us = took.map(|took| took.surface_us),
+                    bind_us = took.map(|took| took.bind_us),
+                    adopt_us = took.map(|took| took.adopt_us),
+                    connected_epoch_us = self.opening.connected_epoch_us,
+                    composed_epoch_us = self.opening.composed_epoch_us,
+                    "a tilolang window drew its instance's first view"
+                );
+            }
         } else if !showing_tree && !self.drawn {
             tilo_startup_metrics::mark("tilolang-first-draw-before-tree");
         }

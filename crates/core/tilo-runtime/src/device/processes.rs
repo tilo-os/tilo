@@ -1032,6 +1032,7 @@ impl Processes {
         let revoked = self.revoked(&instance.workspace);
         let verified =
             (self.verifies)(&instance.workspace, &instance.app, &revoked).map_err(refused)?;
+        let verified_us = began.elapsed().as_micros();
         (self.opened)(&instance.app);
         let key = HostKey {
             workspace: instance.workspace.clone(),
@@ -1041,8 +1042,10 @@ impl Processes {
             app_runtime: verified.app_runtime,
         };
         let mut module = self.module_for(&instance.app, verified.module, &key);
+        let read_us = began.elapsed().as_micros();
         // The machine code this device runs it as, as the installs compiled it.
         let (parts, cached) = self.compile(&mut module);
+        let compiled_us = began.elapsed().as_micros();
         #[cfg(feature = "test-support")]
         {
             let mut last = LAST_HANDOVER
@@ -1050,8 +1053,6 @@ impl Processes {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             *last = Some((instance.app.clone(), parts, cached));
         }
-        #[cfg(not(feature = "test-support"))]
-        let _ = (parts, cached);
         // A package the app uses that is installed as an app is another app: its instance reads
         // that app's records from where it keeps them.
         let uses_packages = !module.imports.is_empty();
@@ -1112,6 +1113,7 @@ impl Processes {
             verdicts,
             provided,
         };
+        let sealed_us = began.elapsed().as_micros();
         let started = self.send(&key, &request, &fds, build)?;
         // The workspace's content is read from its store, which waits: off this call, which may
         // come on the app runtime's own thread. The instance is told it once it is read.
@@ -1128,6 +1130,13 @@ impl Processes {
             package_id = %instance.app,
             instance = instance.instance,
             handed_us = began.elapsed().as_micros(),
+            // Where the hand-over went, each after it began: the package verified, the module
+            // read, its machine code found, the request sealed.
+            steps_us = %format_args!(
+                "verified={verified_us},read={read_us},compiled={compiled_us},sealed={sealed_us}"
+            ),
+            parts,
+            cached,
             host_started = started,
             "tilolang instance handed over"
         );

@@ -713,6 +713,222 @@ fn an_apps_open_reaches_its_first_frame_within_the_bar() {
     device.stop();
 }
 
+/// Where Chat's open spends its time, from the person's ask to its channels on screen, on one
+/// timeline: the session's spawn, map and first presented frame, the spare window's bind, the
+/// host's stages of its instance (its module read, its route joined, its instance run) and the
+/// first frame the window drew of its instance's own view rather than the loading state. Every
+/// step is printed as milliseconds after the ask, so whoever cuts the open's cost sees which
+/// step holds it; the test holds the open to showing the app's view at all.
+#[test]
+fn a_tilolang_apps_open_says_where_its_time_went() {
+    const APP: &str = "so.tilo.chat";
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let ada = Person::new("Ada");
+    let mut device = ada.device("Ada's laptop");
+    device.run_session(timed_session());
+    install_tl(&device);
+    let trusted = install_runtimes(&device);
+    device.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
+    start_showing_a_workspace(&mut device);
+    // A first open warms what every open shares, as a person's session has by the time they open
+    // an app: the timeline that counts is the second's, of an open rather than of a session's
+    // start. Both are printed.
+    for app in ["so.tilo.notes", APP] {
+        let segment = open_until_drawn(&device, app);
+        println!(
+            "{app}: the open's timeline, ms after the ask\n{}\n{app}: its lines\n{}",
+            timeline(&segment, app),
+            open_phase_lines(&segment)
+                .lines()
+                .filter(|line| line.contains(app))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    device.stop();
+}
+
+/// Open `app` on `device` and wait until its window drew the app's own view: the session's log
+/// from the ask on. Bounded well under the suite's hang bound, so an open that never shows its
+/// view fails with what the log says rather than ending the run with nothing.
+fn open_until_drawn(device: &Device, app: &str) -> String {
+    const BOUND: Duration = Duration::from_secs(120);
+    let after = device.log().lines().count();
+    device.open(app);
+    let deadline = std::time::Instant::now() + BOUND;
+    loop {
+        let log = device.log();
+        let segment = log.lines().skip(after).collect::<Vec<_>>().join("\n");
+        let drawn = segment.lines().any(|line| {
+            line.contains("a tilolang window drew its instance's first view")
+                && field(line, "package_id") == Some(app)
+        });
+        if drawn && Open::logged(&segment, app).is_some() {
+            return segment;
+        }
+        if std::time::Instant::now() >= deadline {
+            // A backtrace's frames say less than the lines around them: the log without them.
+            let said: Vec<&str> = segment
+                .lines()
+                .filter(|line| {
+                    let line = line.trim_start();
+                    !(line.starts_with("at ")
+                        || line
+                            .split_once(": ")
+                            .is_some_and(|(frame, _)| frame.parse::<u32>().is_ok()))
+                })
+                .map(|line| line.get(..400).unwrap_or(line))
+                .collect();
+            let from = said.len().saturating_sub(400);
+            panic!(
+                "{app} showed no view of its own within {BOUND:?} of its open:\n  the open's \
+                 phases:\n{}\n  the log since the ask, without backtraces:\n{}",
+                open_phase_lines(&segment),
+                said[from..].join("\n"),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The timeline of `app`'s open in `segment`, one step a line, each at its milliseconds after
+/// the ask: what [`a_tilolang_apps_open_says_where_its_time_went`] prints.
+fn timeline(segment: &str, app: &str) -> String {
+    let line = |message: &str, key: &str| {
+        segment.lines().find(|line| {
+            line.contains(message)
+                && field(line, key).map(|value| value.trim_matches('"')) == Some(app)
+        })
+    };
+    let first = line("application first frame presented", "package_id")
+        .unwrap_or_else(|| panic!("{app}'s first frame in the open's log: {segment}"));
+    let request_epoch_us =
+        number(first, "presented_epoch_us") - number(first, "request_to_first_present_us");
+    let at = |epoch_us: f64| (epoch_us - request_epoch_us) / 1000.0;
+    let mut steps: Vec<(f64, String)> = Vec::new();
+    if let Some(spawned) = line("application launcher spawned", "package_id") {
+        steps.push((
+            number(spawned, "request_to_spawn_us") / 1000.0,
+            format!(
+                "spawned (dispatch {})",
+                field(spawned, "dispatch_phases").unwrap_or("none")
+            ),
+        ));
+    }
+    if let Some(handed) = line("tilolang instance handed over", "package_id") {
+        steps.push((
+            f64::NAN,
+            format!(
+                "the daemon handed the instance over in {:.1} ms ({}; {} of {} parts compiled)",
+                number(handed, "handed_us") / 1000.0,
+                field(handed, "steps_us").unwrap_or("?"),
+                field(handed, "cached").unwrap_or("?"),
+                field(handed, "parts").unwrap_or("?"),
+            ),
+        ));
+    }
+    let drawn = line(
+        "a tilolang window drew its instance's first view",
+        "package_id",
+    );
+    if let Some(spare) = drawn.filter(|line| field(line, "bound_epoch_us").is_some()) {
+        let bound = at(number(spare, "bound_epoch_us"));
+        steps.push((
+            bound,
+            format!(
+                "the spare window was bound (module {:.1} ms, surface {:.1} ms, bind {:.1} ms, \
+                 adopt {:.1} ms)",
+                number(spare, "module_us") / 1000.0,
+                number(spare, "surface_us") / 1000.0,
+                number(spare, "bind_us") / 1000.0,
+                number(spare, "adopt_us") / 1000.0,
+            ),
+        ));
+    }
+    if let Some(opened) = line("tilolang instance opened", "app") {
+        let received = at(number(opened, "received_epoch_us"));
+        steps.push((received, "the host received the instance".to_owned()));
+        for (key, what) in [
+            ("stages_us", "the host's instance"),
+            ("join_us", "its connection's join"),
+        ] {
+            for stage in field(opened, key)
+                .unwrap_or("")
+                .trim_matches('"')
+                .split(',')
+            {
+                if let Some((name, us)) = stage.split_once('=') {
+                    let us: f64 = us.parse().unwrap_or(0.0);
+                    steps.push((received + us / 1000.0, format!("{what}: {name}")));
+                }
+            }
+        }
+    }
+    // The host's first turns, on one line: `began@took:changed[steps|scopes]` each.
+    if let Some(turns) = line("a tilolang instance ran its first turns", "app") {
+        let turns = field(turns, "turns").unwrap_or("").trim_matches('"');
+        for (number, turn) in turns.split(';').enumerate() {
+            let Some((began, rest)) = turn.split_once('@') else {
+                continue;
+            };
+            let (took, rest) = rest.split_once(':').unwrap_or((rest, ""));
+            let (turned, detail) = rest.split_once('[').unwrap_or((rest, ""));
+            let detail = detail.trim_end_matches(']');
+            let (parts, scopes) = detail.split_once('|').unwrap_or((detail, ""));
+            steps.push((
+                at(began.parse().unwrap_or(0.0)),
+                format!(
+                    "the host ran turn {} in {:.1} ms (changed: {turned}; {parts}; scopes {scopes})",
+                    number + 1,
+                    took.parse::<f64>().unwrap_or(0.0) / 1000.0,
+                ),
+            ));
+        }
+    }
+    if let Some(mapped) = line("application toplevel mapped", "package_id") {
+        steps.push((
+            number(mapped, "request_to_map_us") / 1000.0,
+            "mapped".to_owned(),
+        ));
+    }
+    steps.push((
+        number(first, "request_to_first_present_us") / 1000.0,
+        format!(
+            "first frame presented ({})",
+            field(first, "present_phases").unwrap_or("")
+        ),
+    ));
+    if let Some(drawn) = drawn {
+        for (key, what) in [
+            ("connected_epoch_us", "the window connected to its instance"),
+            (
+                "composed_epoch_us",
+                "the window composed the instance's first tree",
+            ),
+            ("drawn_epoch_us", "the window drew the app's own view"),
+        ] {
+            let epoch_us = field(drawn, key)
+                .map(|value| value.trim_start_matches("Some(").trim_end_matches(')'))
+                .and_then(|value| value.parse::<f64>().ok());
+            if let Some(epoch_us) = epoch_us {
+                steps.push((at(epoch_us), what.to_owned()));
+            }
+        }
+    }
+    steps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    steps
+        .iter()
+        .map(|(ms, step)| {
+            if ms.is_nan() {
+                format!("  {:>8}  {step}", "")
+            } else {
+                format!("  {ms:>8.1}  {step}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The lines of `segment` that say where an open's time went, indented for a failure's message.
 fn open_phase_lines(segment: &str) -> String {
     segment

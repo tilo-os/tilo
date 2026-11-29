@@ -183,6 +183,29 @@ impl Spec {
     }
 }
 
+/// What each step of a turn took, in microseconds, in the order they ran.
+struct TurnClock {
+    last: std::time::Instant,
+    steps: Vec<(&'static str, u128)>,
+}
+
+impl TurnClock {
+    fn start() -> Self {
+        Self {
+            last: std::time::Instant::now(),
+            steps: Vec::new(),
+        }
+    }
+
+    /// The step `step` ended now.
+    fn mark(&mut self, step: &'static str) {
+        let now = std::time::Instant::now();
+        self.steps
+            .push((step, now.duration_since(self.last).as_micros()));
+        self.last = now;
+    }
+}
+
 /// The transport of an instance that shows nothing ([`Shows::Nothing`]): every batch the runtime
 /// sends its window is dropped, and no window ever sent one.
 #[derive(Debug, Default)]
@@ -1963,6 +1986,8 @@ struct CatalogueRead {
 
 /// One app instance. See the module docs.
 pub struct Hosted {
+    /// What each step of the last turn took ([`Self::turn_steps`]).
+    turn_steps: Vec<(&'static str, u128)>,
     spec: Spec,
     /// The app's package: what a read of a past version runs.
     bundle: Arc<Bundle>,
@@ -2542,6 +2567,7 @@ impl Hosted {
         }));
 
         Self {
+            turn_steps: Vec::new(),
             spec,
             bundle,
             instance,
@@ -3253,10 +3279,53 @@ impl Hosted {
         self.follow_shown();
     }
 
+    /// Keep what the person changed of their own state in its document, as theirs: the window's
+    /// own slots and, per level's resource it shows, the ones another view of it reads.
+    fn keep_personal(&mut self) {
+        let shown = self.instance.level_resources();
+        let keeps = self
+            .instance
+            .take_personal(self.personal.state(), self.spec.instance, &shown);
+        self.personal.keep(&self.spec.person, &keeps, &self.store);
+    }
+
+    /// Run what the broker delivered: whether anything changed. An invocation the broker
+    /// cancelled before this frame ran it writes nothing: the caller stopped waiting, so the
+    /// app's code never runs for it.
+    fn deliver(&mut self, events: Vec<CollabEvent>) -> bool {
+        let cancelled: std::collections::HashSet<u64> = events
+            .iter()
+            .filter_map(|event| match event {
+                CollabEvent::InvocationCancellation { id } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let mut changed = false;
+        for event in events {
+            changed |= self.delivered(event, &cancelled);
+        }
+        changed
+    }
+
+    /// Say where the person is, on the presence line this instance was handed, or the daemon's.
+    fn say_presence(&mut self) {
+        let presence_line = self.presence_line.clone();
+        self.presence.say(&self.instance, |said| {
+            let sent = match &presence_line {
+                Some(line) => line.say(&said),
+                None => crate::daemon_line::say_presence(&said),
+            };
+            if let Err(error) = sent {
+                tracing::debug!(%error, "the person's presence was not said");
+            }
+        });
+    }
+
     /// One frame: what the connection delivered taken in, what the person did run (its writes
     /// sent to the store as it ran), what the broker delivered run, and the surface published.
     /// Whether anything changed.
     pub fn turn(&mut self) -> bool {
+        let mut clock = TurnClock::start();
         let _code = self.scope.enter();
         let mut events = std::mem::take(&mut self.early);
         events.extend(self.connection.poll());
@@ -3268,7 +3337,9 @@ impl Hosted {
             shell.seed(&mut self.instance);
         }
         self.instance.sync();
+        clock.mark("sync");
         self.prepare();
+        clock.mark("prepare");
         // What the person picked and saw, as their own document keeps it, before the views run.
         if self.personal.take_moved(&self.store)
             && !self
@@ -3277,19 +3348,25 @@ impl Hosted {
         {
             self.personal.moved_again();
         }
+        clock.mark("personal");
         self.hear_verdicts(&events);
         // Who else is here and who is writing, before the views that show it run.
         changed |= self.take_events(&mut events);
         // What the catalogue says cannot run now, asked again as it comes due: a control the
         // views bind to another app's action draws disabled, with the reason, and enables when
         // the app publishes it can run.
+        clock.mark("events");
         self.follow_catalogue();
+        clock.mark("catalogue");
         // The platform's roots are followed before the views run, so the first frame reads what
         // the session publishes rather than an app's waiting state.
         changed |= self.read_platform();
+        clock.mark("platform");
         changed |= self.instance.update();
+        clock.mark("update");
         changed |= self.follow_verdicts();
         changed |= self.run_staged();
+        clock.mark("staged");
         // The presses the window's controls and forms ran, each recorded with the dispatch as
         // the call it ran as.
         for pressed in self.instance.take_pressed() {
@@ -3339,54 +3416,44 @@ impl Hosted {
             changed |= shell.turn(&mut self.instance);
             shell.say(|request| connection.manager().send(request));
         }
-        let presence_line = self.presence_line.clone();
-        self.presence.say(&self.instance, |said| {
-            let sent = match &presence_line {
-                Some(line) => line.say(&said),
-                None => crate::daemon_line::say_presence(&said),
-            };
-            if let Err(error) = sent {
-                tracing::debug!(%error, "the person's presence was not said");
-            }
-        });
-        // What the person changed of their own state is kept in its document, as theirs: the
-        // window's own slots and, per level's resource it shows, the ones another view of it
-        // reads.
-        let shown = self.instance.level_resources();
-        let keeps = self
-            .instance
-            .take_personal(self.personal.state(), self.spec.instance, &shown);
-        self.personal.keep(&self.spec.person, &keeps, &self.store);
-        // An invocation the broker cancelled before this frame ran it writes nothing: the caller
-        // stopped waiting, so the app's code never runs for it.
-        let cancelled: std::collections::HashSet<u64> = events
-            .iter()
-            .filter_map(|event| match event {
-                CollabEvent::InvocationCancellation { id } => Some(*id),
-                _ => None,
-            })
-            .collect();
-        for event in events {
-            changed |= self.delivered(event, &cancelled);
-        }
+        self.say_presence();
+        self.keep_personal();
+        changed |= self.deliver(events);
         // What the checks the project's host runs for served invocations reported, and how the
         // ones that ended ended, as those invocations' progress and answers.
         for (id, update) in self.checks.owed() {
             self.answer_invocation(id, update);
             changed = true;
         }
+        clock.mark("calls");
         changed |= self.records_moved();
+        clock.mark("records");
         changed |= self.read_used();
+        clock.mark("used");
 
         self.publish();
+        clock.mark("publish");
         self.answer_directory();
         if self.device_answered() {
             changed |= self.opened();
         }
+        clock.mark("opened");
         // Where what plays comes out, after this frame's views ran: a person who moved the
         // session to a speaker or a cast target hears it there from the next frame.
         changed |= self.say_outputs();
+        clock.mark("outputs");
+        self.turn_steps = clock.steps;
         changed
+    }
+
+    /// What the last turn's steps took, each as `step=µs`: what an open's early turns log.
+    #[must_use]
+    pub fn turn_steps(&self) -> String {
+        self.turn_steps
+            .iter()
+            .map(|(step, us)| format!("{step}={us}"))
+            .collect::<Vec<_>>()
+            .join(",")
     }
 
     /// Take in who else is here, who writes and what they run from the frame's `events`, before
