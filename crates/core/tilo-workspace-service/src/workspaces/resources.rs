@@ -932,8 +932,11 @@ fn read_snapshots(root: &Path, docs: &[(String, PathBuf)]) -> Vec<Option<Snapsho
 }
 
 /// Whether `app` is the system's own, whose records every workspace keeps whatever apps it
-/// runs: those the service declares as it starts ([`super::person_workspace::declare_kinds`]).
+/// runs: those the service declares as it starts (`ServiceSessions::declare_start_surfaces`).
 fn system_app(app: &str) -> bool {
+    if app == settings_store::workspace::SURFACE_APP {
+        return true;
+    }
     #[cfg(feature = "agents")]
     if app == tilo_workspace_agent::OWNER {
         return true;

@@ -98,6 +98,33 @@ fn every_kind_a_write_path_names_is_declared_in_the_store_a_start_builds() {
     );
 }
 
+/// A setting is written in a workspace that runs no app, as every start declares the settings.
+#[cfg(feature = "apps")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_setting_is_written_in_a_workspace_that_runs_no_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = super::hosting_device();
+    let server = super::test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    let signer = std::sync::Arc::new(key);
+    let device = crate::workspaces::MemberDevice { cert, signer };
+    workspaces.set_member_device(std::sync::Arc::new(device));
+    let workspace = workspaces.create("Settings").await.unwrap().workspace;
+    let (mut resource, mut stamp) = (Resource::default(), Stamp::default());
+    resource.readers = "*".to_owned();
+    stamp.verb = settings_store::workspace::verb("mode");
+    let (kind, id) = ("settings.appearance".to_owned(), "appearance".to_owned());
+    let put = Command::Put {
+        kind,
+        id,
+        resource,
+        stamp,
+    };
+    let app = settings_store::workspace::SURFACE_APP;
+    let written = workspaces.own_resource_command(&workspace, app, put, Vec::new());
+    written.await.unwrap();
+}
+
 /// A command an app asks under a verb the platform writes under is refused: the wider write set
 /// is the platform's alone. The same record under the app's own verb is written, so the refusal
 /// is the verb's, not the record's.
