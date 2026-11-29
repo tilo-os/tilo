@@ -2208,17 +2208,11 @@ fn size_of(n: Int) -> Text {
     } else if n < 1000000000 { "{n / 1000000} MB" } else { "{n / 1000000000} GB" }
 }
 
-/// The entries `entries` the person may see, named `found` where they searched, in the order the
-/// window sorts them: folders above files.
-fn shown(entries: List<Entry>, s: Session, found: Text) -> List<Entry> {
+/// The entries `entries` the person may see, in the order the window sorts them: folders above
+/// files.
+fn shown(entries: List<Entry>, s: Session) -> List<Entry> {
     let visible = entries.filter(e -> not e.hidden or s.hidden)
-    let asked = found.trim().lower()
-    let named = if asked == "" {
-        visible
-    } else {
-        visible.filter(e -> e.name.lower().contains(asked))
-    }
-    ordered_entries(named, s.sort, s.ascending)
+    ordered_entries(visible, s.sort, s.ascending)
 }
 
 /// `entries` in the order a folder shows them: folders above files, each in the order the window
@@ -2231,15 +2225,10 @@ fn ordered_entries(entries: List<Entry>, sort: SortBy, ascending: Bool) -> List<
 }
 
 /// The entries of the folder shown that the window draws, when the place is a folder of this
-/// device: what the read arranged, narrowed by what the person typed in the search. Ordering and
-/// the hidden names were decided when the folder was read, so a draw reads the rows on screen.
-fn folder_shown(l: Listing, found: Text) -> List<Entry> {
-    let asked = found.trim().lower()
-    if asked == "" {
-        l.entries
-    } else {
-        l.entries.filter(e -> e.name.lower().contains(asked))
-    }
+/// device: what the read arranged. Ordering and the hidden names were decided when the folder
+/// was read, so a draw reads the rows on screen.
+fn folder_shown(l: Listing) -> List<Entry> {
+    l.entries
 }
 
 /// The folder of the workspace's tree at `path`, as the workspace publishes it: what it holds and
@@ -2340,8 +2329,6 @@ fn kind_of(e: Entry) -> Text {
 /// Files' window: the places down the side, the folder they chose beside it, and what is chosen
 /// on the right.
 view files(f: Files) {
-    // What the person typed in the window's search: the folder shown narrows to it.
-    state found: Text = ""
     // What the person typed in the bar, when they chose to type a path there.
     state typed: Text = ""
     state typing: Bool = false
@@ -2355,11 +2342,11 @@ view files(f: Files) {
         let tree = workspace_place(s.here)
         // The trash holds what the workspace's tree put away, then what this device did.
         let visible: List<Entry> = if tree {
-            shown(workspace_entries(s.here), s, found)
+            shown(workspace_entries(s.here), s)
         } else if let l = listing {
             if s.here == "trash" {
-                shown(workspace_trash() + l.entries, s, found)
-            } else { folder_shown(l, found) }
+                shown(workspace_trash() + l.entries, s)
+            } else { folder_shown(l) }
         } else { [] }
         // The previews of the pictures in the folder shown fill in while the window shows it.
         if previews_waiting(s) {
@@ -2374,7 +2361,6 @@ view files(f: Files) {
                 device.apps.installed.len()
             } else { visible.len() },
         ) {
-            on search(t: Text): set(found, t)
             // A file dragged in from another app lands in the folder shown, under its own name.
             on drop(files: List<File>): import_dropped(f, files)
             sidebar_actions: {
@@ -2467,12 +2453,7 @@ view files(f: Files) {
                                 on act: refresh(f)
                             }
                         } else if visible.is_empty() {
-                            ui.EmptyState(
-                                if found == "" {
-                                    "This folder is empty"
-                                } else { "Nothing here matches “{found}”" },
-                                icon: .folder,
-                            )
+                            ui.EmptyState("This folder is empty", icon: .folder)
                         } else if s.grid {
                             entry_grid(f, s, visible)
                         } else {
@@ -2492,12 +2473,7 @@ view files(f: Files) {
                         } else if not l.read and visible.is_empty() {
                             ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder)
                         } else if visible.is_empty() {
-                            ui.EmptyState(
-                                if found == "" {
-                                    "This folder is empty"
-                                } else { "Nothing here matches “{found}”" },
-                                icon: .folder,
-                            )
+                            ui.EmptyState("This folder is empty", icon: .folder)
                         } else if s.grid {
                             entry_grid(f, s, visible)
                         } else {

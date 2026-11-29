@@ -928,6 +928,30 @@ fn a_folder_of_ten_thousand_entries_draws_and_scrolls_over_the_rows_on_screen() 
 }
 
 #[test]
+fn the_windows_search_is_the_platforms_search_over_this_app() {
+    let app = Files::new();
+    app.call("arrive", vec![app.root_value()]);
+    let mut window = app.window();
+    let buttons = nodes_of(&mut window, "ui.SearchButton");
+    assert_eq!(
+        buttons.len(),
+        1,
+        "the window's one search affordance is the platform's search over Files: {}",
+        {
+            let mut kinds = Vec::new();
+            kinds_of(window.tree(), &mut kinds);
+            kinds.join(", ")
+        }
+    );
+    // The window draws no field that narrows the folder itself: a device folder's search is the
+    // system search's, which finds its files and opens one here by its path.
+    assert!(
+        nodes_of(&mut window, "ui.TextInput").is_empty(),
+        "no field of the app's own stands until one is asked for"
+    );
+}
+
+#[test]
 fn the_window_shows_the_places_this_device_holds_and_the_folders_entries() {
     let app = Files::new();
     write(&app.disk.home, "Documents/plan.md", "# Plan");

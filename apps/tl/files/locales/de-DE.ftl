@@ -498,7 +498,6 @@ d-n9jkqy4o = Dateien
     .w-try-again = Erneut versuchen
     .w-reading = „{ $name_of }“ wird gelesen…
     .w-this-folder-is-empty = Dieser Ordner ist leer
-    .w-nothing-here-matches = Nichts hier passt zu „{ $found }“
     .w-files = Dateien
     .w-ctrl-c = Strg+C
     .w-ctrl-x = Strg+X
