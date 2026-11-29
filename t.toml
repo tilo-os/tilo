@@ -8795,10 +8795,12 @@ env = { TILO_SERVER_BIN = "/target/publish/lounge-check/binaries/tilo-runtime", 
 requires = ["arch=x86_64"]
 isolation = "nested"
 # What it found, not what it ran: each flow's pages, reports and consoles, and each of the stack's
-# own logs; the site it served is the web entry's laid-out context again.
-outputs = ["/target/e2e/*.log", "/target/e2e/state/logs/*.log", "/target/e2e/signin/**", "/target/e2e/directory/**", "/target/e2e/boot/**", "/target/e2e/agent-setup/**", "/target/e2e/setup-resume/**", "/target/e2e/visa/**", "/target/e2e/entry/**", "/target/e2e/passkey/**", "/target/e2e/wait-list/**", "/target/e2e/onboarding/**"]
-# What a failure keeps of why: every service's log, which says which of them did not answer.
-evidence = ["/target/e2e/state/logs/**"]
+# own logs; the site it served is the web entry's laid-out context again. The directory flow
+# reads one answer of the server's and keeps no file of its own, so it names no folder here.
+outputs = ["/target/e2e/*.log", "/target/e2e/state/logs/*.log", "/target/e2e/signin/**", "/target/e2e/boot/**", "/target/e2e/agent-setup/**", "/target/e2e/setup-resume/**", "/target/e2e/visa/**", "/target/e2e/entry/**", "/target/e2e/passkey/**", "/target/e2e/wait-list/**", "/target/e2e/onboarding/**"]
+# What a failure keeps of why: every service's log, which says which of them did not answer, and
+# what the flow itself found: its report, pages and consoles, and the logs of a stack of its own.
+evidence = ["/target/e2e/state/logs/**", "/target/e2e/{flow}/**"]
 timeout_secs = 1800
 [check.matrix]
 # test-e2e.sh's flows, as its `all` names them.

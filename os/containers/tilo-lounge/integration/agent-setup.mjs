@@ -309,14 +309,18 @@ const commandOf = prompt => {
 // page drew and replaced (or the screen left with) between two reads was
 // never seen; and the list, hidden once the screen says the agent is in,
 // reads as one run-together line.
+// Every line the tab's steps list showed, as it went. The screen leaves by loading the person's
+// own workspace, a document of its own: what the list showed is kept in the tab's session storage,
+// which that next document of the same site reads back, never in the document that drew it.
 const followSteps = async (tab, done) => {
   await tab.evaluate(`(() => {
-    const seen = globalThis.__checkSteps ??= [];
     const read = () => {
+      const seen = JSON.parse(sessionStorage.getItem('check-steps') ?? '[]');
       for (const item of document.querySelectorAll('#first-screen-steps li')) {
         const line = item.textContent.trim();
         if (line && !seen.includes(line)) seen.push(line);
       }
+      sessionStorage.setItem('check-steps', JSON.stringify(seen));
     };
     globalThis.__checkStepsWatch ??= new MutationObserver(read);
     globalThis.__checkStepsWatch.observe(document.documentElement, {subtree: true, childList: true, characterData: true});
@@ -325,8 +329,9 @@ const followSteps = async (tab, done) => {
   // The watch above keeps every line the list held; the wait ends when the
   // screen says it is done, or a step's worth of steps has gone by.
   await tab.waitFor(`!!(${done})`, {timeout: stepLimit(4)}).catch(() => {});
-  return tab.evaluate('globalThis.__checkSteps ?? []').catch(() => []);
 };
+/** The lines the tab's steps list showed (`followSteps`), read in whichever document it is in now. */
+const stepsShown = tab => tab.evaluate(`JSON.parse(sessionStorage.getItem('check-steps') ?? '[]')`).catch(() => []);
 // The person the page is, by their root, and the workspace in front.
 /** Everyone the page shows as being here, read where the page shows them: a
  * desktop's mount, or the people view the server renders, which lists each
@@ -405,7 +410,7 @@ if (!JSON.parse(kept)?.mcpServers?.tilo?.command?.endsWith('tilo')) {
 // has heard it all, so what the tab drew is read after that, never before.
 await until(first, `document.documentElement.dataset.firstScreen === undefined`, 'the first screen leaving', stepLimit(2));
 await following;
-const steps = await first.evaluate('globalThis.__checkSteps ?? []').catch(() => []);
+const steps = await stepsShown(first);
 report.steps = steps;
 if (steps.length < 2) await fail(`the tab showed no steps as the agent went: ${JSON.stringify(steps)}`);
 // The tools the tab says are added are the ones the agent's check found in
