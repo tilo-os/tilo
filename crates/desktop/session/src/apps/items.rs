@@ -27,6 +27,10 @@ pub(super) struct Items {
     /// The place inside an item a window that is still to open is to show, by the item: what a
     /// search hit on a page of a document names, the window being the document's.
     hits: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
+    /// The files whose action is under way, by workspace, app and content: a second open of one
+    /// of them before its window came (a double click, a press and an Enter) is the open already
+    /// on its way, and opens no second window.
+    opening: std::cell::RefCell<std::collections::BTreeSet<(String, String, String)>>,
 }
 
 /// What an app's action for a file answered: the workspace and app it ran in, the file it took,
@@ -272,9 +276,14 @@ impl Apps {
             Ok(action) => action,
             Err(why) => return Some(Err(ApiError::Failed(why))),
         };
+        let opening = (workspace.id.clone(), app.to_owned(), hash.to_owned());
+        if !self.items.opening.borrow_mut().insert(opening.clone()) {
+            tracing::info!(app, "the file is already opening; its window is on its way");
+            return Some(Ok(()));
+        }
         let answered = Arc::clone(&self.items.answered);
         let (at, of, file) = (workspace.id.clone(), app.to_owned(), launch.clone());
-        Some(self.deliver_answered(
+        let delivered = self.deliver_answered(
             target,
             arguments,
             &workspace.id,
@@ -289,7 +298,11 @@ impl Apps {
                         answer,
                     });
             })),
-        ))
+        );
+        if delivered.is_err() {
+            self.items.opening.borrow_mut().remove(&opening);
+        }
+        Some(delivered)
     }
 
     /// Open the item each file's action made, as its answer came: the window on it comes forward
@@ -310,6 +323,13 @@ impl Apps {
             answer,
         } in answered
         {
+            if let Some((_, hash, _)) = content_of(&launch) {
+                self.items.opening.borrow_mut().remove(&(
+                    workspace.clone(),
+                    app.clone(),
+                    hash.to_owned(),
+                ));
+            }
             let made = answer.and_then(|output| {
                 output
                     .resources

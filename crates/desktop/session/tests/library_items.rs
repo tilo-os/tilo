@@ -552,3 +552,27 @@ fn a_hit_inside_a_document_opens_its_window_at_the_hit() {
     });
     assert_eq!(windows(&laptop).len(), 1, "{:?}", windows(&laptop));
 }
+
+#[test]
+fn a_file_opened_twice_before_its_window_came_is_one_window() {
+    let (_site, laptop) = studio();
+
+    // A double click, or a press and an Enter on the same row: the file is opened again while
+    // the app's action for the first open has yet to answer. The second open is the first one
+    // on its way, and the document has one window.
+    open_file(&laptop, "First.pdf");
+    open_file(&laptop, "First.pdf");
+    let first = document(&laptop, "First.pdf");
+    window_on(&laptop, &first);
+    // A later file's window comes after every answer for the first file was followed.
+    open_file(&laptop, "Second.pdf");
+    let second = document(&laptop, "Second.pdf");
+    window_on(&laptop, &second);
+    assert_eq!(windows_on(&laptop, &first), 1, "{:?}", windows(&laptop));
+    assert_eq!(
+        windows(&laptop).len(),
+        2,
+        "a window for each document, no more: {:?}",
+        windows(&laptop)
+    );
+}
