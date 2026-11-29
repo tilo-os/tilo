@@ -39,12 +39,6 @@ pub trait DesktopRules {
     /// The refusal, in words for the person.
     fn may(&self, command: &DesktopCommand) -> Result<(), String>;
 
-    /// Whether the person may add a workspace.
-    ///
-    /// # Errors
-    /// The refusal, in words for the person.
-    fn may_create_workspace(&self) -> Result<(), String>;
-
     /// Whether the workspace `workspace` may be deleted: there is nothing of
     /// it left anywhere once it is.
     ///
@@ -60,7 +54,7 @@ pub trait DesktopRules {
     /// # Errors
     /// The refusal, in words for the person.
     fn may_branch_workspace(&self, _workspace: WorkspaceId) -> Result<(), String> {
-        self.may_create_workspace()
+        Ok(())
     }
 
     /// Whether the workspace `workspace` , which exists already, may be put on this shell: it is

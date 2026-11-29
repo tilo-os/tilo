@@ -66,8 +66,6 @@ pub enum OwnersOnly {
     /// Its strips: adding them, and renaming, moving or removing the ones
     /// nobody here made themselves.
     Strips,
-    /// More workspaces: adding another beside this one.
-    Workspaces,
 }
 
 /// Why a command is refused, in words a person reads at once.
@@ -90,9 +88,6 @@ impl std::fmt::Display for Refusal {
             }
             Self::OwnersOnly(OwnersOnly::Strips) => {
                 "Only the workspace's owner and moderators manage its strips"
-            }
-            Self::OwnersOnly(OwnersOnly::Workspaces) => {
-                "Only the workspace's owner and moderators add workspaces"
             }
             Self::Others { .. } => {
                 "Only whoever opened it, a member of the workspace or a moderator can change it"
@@ -207,16 +202,6 @@ pub fn may_set_window_state(
             owner: authors.get(&tab).cloned(),
         })
     }
-}
-
-/// Whether `requester` may add a workspace beside this one: its owner and
-/// moderators, as for its strips.
-///
-/// # Errors
-///
-/// The [`Refusal`] to show the person.
-pub fn may_create_workspace(requester: &Requester<'_>) -> Result<(), Refusal> {
-    owners_only(requester, OwnersOnly::Workspaces)
 }
 
 /// Whether `requester` may ask for `command` on `workspace`, whose strips
@@ -540,18 +525,6 @@ mod tests {
             );
         }
 
-        phase only_owner_and_moderators_add_workspaces;
-        {
-            for requester in [GUEST, MEMBER] {
-                assert_eq!(
-                    may_create_workspace(&requester),
-                    Err(Refusal::OwnersOnly(OwnersOnly::Workspaces))
-                );
-            }
-            assert_eq!(may_create_workspace(&MODERATOR), Ok(()));
-            assert_eq!(may_create_workspace(&OWNER), Ok(()));
-        }
-
         phase the_roles_that_write_in_a_workspace;
         {
             for role in [None, Some(Role::Viewer), Some(Role::Commenter)] {
@@ -587,7 +560,6 @@ mod tests {
             for refusal in [
                 Refusal::OwnersOnly(OwnersOnly::Name),
                 Refusal::OwnersOnly(OwnersOnly::Strips),
-                Refusal::OwnersOnly(OwnersOnly::Workspaces),
                 Refusal::Others { id: 2, owner: None },
                 Refusal::ReadOnly,
             ] {

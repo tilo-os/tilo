@@ -1145,9 +1145,6 @@ mod tests {
         fn may(&self, _: &tilo_desktop_model::commands::DesktopCommand) -> Result<(), String> {
             Ok(())
         }
-        fn may_create_workspace(&self) -> Result<(), String> {
-            Ok(())
-        }
         fn may_delete_workspace(&self, workspace: WorkspaceId) -> Result<(), String> {
             if workspace == self.0 {
                 Err("it is yours for good".to_owned())

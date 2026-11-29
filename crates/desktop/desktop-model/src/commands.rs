@@ -26,7 +26,7 @@ pub use admission::{check_owned, namespace_counter, resolve_open_app};
 pub use placement::{
     Border, GroupSpan, OpenContext, OpenIntent, StripViewport, open_app_placement,
 };
-pub use policy::{Refusal, Requester, may_command, may_create_workspace};
+pub use policy::{Refusal, Requester, may_command};
 
 pub const APP_ID: &str = "so.tilo.desktop";
 pub const RESOURCE: &str = "desktop:session";

@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use tilo_action_policy::Role;
-use tilo_desktop_model::commands::{DesktopCommand, Requester, may_command, may_create_workspace};
+use tilo_desktop_model::commands::{DesktopCommand, Requester, may_command};
 use tilo_desktop_model::ownership::Authors;
 use tilo_desktop_model::{StripId, WorkspaceId};
 use tilo_session_core::desktop::host::contract::DesktopRules;
@@ -63,10 +63,6 @@ impl DesktopRules for SessionRules {
         })
     }
 
-    fn may_create_workspace(&self) -> Result<(), String> {
-        may_create_workspace(&self.requester()).map_err(|refusal| refusal.to_string())
-    }
-
     fn may_delete_workspace(&self, workspace: WorkspaceId) -> Result<(), String> {
         let Some(view) = &self.view else {
             return Err(t("desktop-cannot-delete-workspace"));
@@ -89,11 +85,10 @@ impl DesktopRules for SessionRules {
         }
     }
 
-    /// A workspace may be branched by whoever may make a workspace and reads all of it: the person
-    /// is in it here and not removed. One this device holds no governance of is the shell's own,
-    /// and the person's unless it names someone else as its owner.
+    /// A workspace may be branched by anyone who may make one — anyone may — and who reads all
+    /// of it: the person is in it here and not removed. One this device holds no governance of is
+    /// the shell's own, and the person's unless it names someone else as its owner.
     fn may_branch_workspace(&self, workspace: WorkspaceId) -> Result<(), String> {
-        self.may_create_workspace()?;
         let (id, owner) = self
             .handle
             .read(|tree| {

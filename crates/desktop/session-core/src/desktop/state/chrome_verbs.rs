@@ -613,10 +613,6 @@ impl DesktopHandle {
             }
             Workspace::new(joined, workspace_names::made(name, &tree.workspaces))
         } else {
-            if let Some(Err(refusal)) = rules.as_ref().map(|rules| rules.may_create_workspace()) {
-                self.acknowledge(refusal);
-                return;
-            }
             Workspace::new(
                 WorkspaceId::new(),
                 workspace_names::made(name, &tree.workspaces),
@@ -660,5 +656,88 @@ impl DesktopHandle {
             name,
         });
         Ok(workspace)
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    reason = "a failed expect in a test is its assertion"
+)]
+mod tests {
+    use super::*;
+    use crate::desktop::host::contract::DesktopRules;
+    use crate::desktop::state::DesktopHandle;
+    use tilo_desktop_model::IdMinter;
+    use tilo_desktop_model::commands::DesktopCommand;
+
+    /// A host whose answers refuse every change: a person who administers nothing where they sit.
+    struct Refuses;
+
+    impl DesktopRules for Refuses {
+        fn may(&self, _command: &DesktopCommand) -> Result<(), String> {
+            Err("Not yours to change".to_owned())
+        }
+    }
+
+    /// Founding is not an act inside a workspace: a person whose every change is refused where
+    /// they sit still founds a workspace of their own, and the new one brings nothing across — one
+    /// empty strip, no windows, no members, no presence.
+    #[test]
+    fn a_person_who_administers_nothing_founds_a_workspace() {
+        let mut minter = IdMinter::new(7);
+        let tree = crate::desktop::seed_tree(
+            &mut minter,
+            tilo_desktop_model::WorkspaceId::new(),
+            "Office",
+            Vec::new(),
+        );
+        let desktop = DesktopHandle::new(tree, 7);
+        desktop.set_rules(std::rc::Rc::new(Refuses));
+        let carried = desktop
+            .perform_verb(&ChromeEffect::NewWorkspace {
+                workspace: None,
+                name: Some("Mine".to_owned()),
+                background: Some(false),
+            })
+            .expect("founding is admitted");
+        assert_eq!(carried, Carried::Done);
+        let tree = desktop.read(Clone::clone);
+        assert_eq!(tree.workspaces.len(), 2, "a workspace of their own stands");
+        let founded = tree
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.name == "Mine")
+            .expect("the founded workspace is named by the name it was given");
+        assert!(
+            founded.strips.len() == 1
+                && founded
+                    .strips
+                    .first()
+                    .is_some_and(|strip| strip.window_groups.is_empty()),
+            "nothing of the workspace they sit in moves across: {:?}",
+            founded.strips
+        );
+        assert!(
+            founded.members.is_empty() && founded.present.is_empty(),
+            "no member and nobody present comes with it"
+        );
+        // The stub is live: the same desktop refuses a change made inside the workspace they sit
+        // in, so founding is admitted although their other changes are not.
+        assert!(
+            desktop
+                .ruled_command(&DesktopCommand::RenameWorkspace {
+                    name: "Elsewhere".to_owned(),
+                })
+                .is_none(),
+            "the same desktop refuses what the person does not administer"
+        );
+        assert_eq!(
+            desktop.read(|tree| tree
+                .active_workspace()
+                .map(|workspace| workspace.name.clone())),
+            Some("Mine".to_owned()),
+            "the refused rename changed nothing"
+        );
     }
 }
