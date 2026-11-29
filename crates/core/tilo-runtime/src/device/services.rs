@@ -2186,7 +2186,9 @@ impl Daemon {
     /// person said yes to it there, as [`tilo_api::session::Here::enter`] answers a key: a program
     /// of this device's acting as the person ([`Self::program_tree_in`]), which comes from that
     /// seat on this device ([`Caller::handed_by_seat`]) and so reaches what that seat's shell
-    /// serves, with the task hosts its programs run in.
+    /// serves, with the task hosts its programs run in. `image` is the program's identity the
+    /// kernel named as it took the connection, the path and the SHA-256 of the bytes running
+    /// there, so a grant naming that program decides its calls ([`Caller::with_program_image`]).
     ///
     /// # Errors
     /// The workspace cannot be admitted to now.
@@ -2194,10 +2196,14 @@ impl Daemon {
         self: &Arc<Self>,
         workspace: &str,
         (seat, program): (u64, &str),
+        image: Option<&(String, [u8; 32])>,
     ) -> io::Result<tilo_api::session::Reached> {
-        let caller = Caller::local_person(&self.actor)
-            .handed_by_seat(seat, program)
-            .in_workspace(workspace);
+        let caller = Caller::local_person(&self.actor).handed_by_seat(seat, program);
+        let caller = match image {
+            Some((path, sha256)) => caller.with_program_image(path.clone(), *sha256),
+            None => caller,
+        };
+        let caller = caller.in_workspace(workspace);
         let provider = self
             .person()?
             .provider_at(workspace, caller.clone(), (None, false))?;

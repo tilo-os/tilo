@@ -523,7 +523,6 @@ scope = "vm"
 packages = ["tilo-fs"]
 bins = ["fs"]
 units = ["fs.service"]
-user_units = ["tilo-fs-cloud.service"]
 layer = "desktop-binaries"
 files = [
   { from = "fs", to = "/usr/bin/fs", mode = "0755" },

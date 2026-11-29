@@ -258,6 +258,11 @@ pub struct Folders {
     /// apart from the workspaces' own folders.
     #[serde(default)]
     pub cloud: Vec<CloudFolder>,
+    /// Whether this computer's files service answers yet: `false` while the session is starting
+    /// it, when an empty `~/Remote` is empty not because the person keeps no cloud folders but
+    /// because the service has not mounted them yet.
+    #[serde(default)]
+    pub cloud_ready: bool,
 }
 
 /// One cloud storage account's folder on this computer, as the account service keeps it.

@@ -564,6 +564,9 @@ export TILO_SYSTEM_INTERFACES=$repo_root/os/usr/share/tilo/system-interfaces.tom
 # the machine's daemons are this session's, and the system bus it starts below
 # is the one they are on.
 [[ ${TILO_MACHINE:-} == owned ]] || export TILO_MACHINE=hosted
+# This window's login still serves the person's cloud account folders: their files service is
+# one per login, and this session is the login a developer is working in.
+export TILO_CLOUD_SERVICE=1
 # The desktop this window runs in names itself for the session's bar: a session
 # hosted in a window says where the person's work really is, by that desktop's
 # name rather than by an id nothing on the bar could read. `uname -n` is the
@@ -1200,21 +1203,11 @@ else
     fi
 fi
 
-# The person's cloud account folders, served as a Tilo device serves them
-# (`tilo-fs-cloud.service`): one mount per enabled cloud storage account under ~/Remote, the
-# account socket Settings lists and syncs them on, and the file socket Files browses and imports
-# through. Without it a Nextcloud or WebDAV account signs in and never shows its files.
-mkdir -p "$HOME/Remote" "$XDG_STATE_HOME/tilo/cloud" "$runtime/tilo-fs-cloud" "$runtime/tilo-fs-cloud-files"
-chmod 700 "$runtime/tilo-fs-cloud" "$runtime/tilo-fs-cloud-files"
-# What it does with each account is logged too: a cloud account that never shows its files says why.
-RUST_LOG="$RUST_LOG,tilo_fs::cloud=info" setsid "$bin/fs" cloud-service --mounts-root "$HOME/Remote" --state-root "$XDG_STATE_HOME/tilo/cloud" \
-    --fs-binary "$bin/fs" \
-    --control-socket "$runtime/tilo-fs-cloud/control.sock" \
-    --file-socket "$runtime/tilo-fs-cloud-files/files.sock" > "$logs/cloud.log" 2>&1 &
-cloud_pid=$!
-children+=("$cloud_pid")
-wait_for_socket "$runtime/tilo-fs-cloud/control.sock" "$cloud_pid" \
-    || say "the session's cloud account folders did not start: cloud accounts show no files (see $logs/cloud.log)"
+# The person's cloud account folders are one mount per enabled cloud storage account under
+# ~/Remote, the account socket Settings lists and syncs them on, and the file socket Files
+# browses and imports through. The session starts that service itself, as it does on a Tilo
+# device, and hands its connection to the person's own API: `$bin/fs` beside the session's own
+# image is the one it starts.
 
 cat >&2 <<EOF
     drive it:  XDG_RUNTIME_DIR=$runtime TILO_TEST_CONTROL=$control $bin/tilo-control $( ((headless)) && echo 'snapshot /tmp/shot.png' || echo windows)

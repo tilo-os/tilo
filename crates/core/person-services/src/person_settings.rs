@@ -389,10 +389,13 @@ impl crate::PersonServices {
     ) -> Result<Value, ActionCallError> {
         let action = request.target.address.action.as_str();
         // What a device's cloud mount reads and signs in with: the accounts it mounts and the
-        // sign-in of one, answered to the person's own connection alone. The mount runs as the
-        // person on this computer, outside any app or page, so what it reads is decided by the
-        // workspace's own rules for them, as the vault's releases are. An app that speaks to an
-        // account's server reports only how its sync goes, and only for the device it runs on.
+        // sign-in of one, answered to the person's own code alone. The mount runs as the person
+        // on this computer, outside any app or page, so what it reads is decided by the
+        // workspace's own rules for them, as the vault's releases are. That code is the shell's
+        // own connection, or the program the shell handed over after the person's yes to it
+        // ([`Caller::handing_seat`]): a program that dialled the daemon itself has no seat and is
+        // refused. An app that speaks to an account's server reports only how its sync goes, and
+        // only for the device it runs on.
         if matches!(
             action,
             workspace_accounts::CLOUD_ACCOUNTS
@@ -513,7 +516,7 @@ impl crate::PersonServices {
         request: &InvokeRequest,
         reporting: bool,
     ) -> Result<Value, ActionCallError> {
-        if !caller.is_own_connection() && !reporting {
+        if !caller.is_own_connection() && caller.handing_seat().is_none() && !reporting {
             return Err(ActionCallError::Refused {
                 reason: "A cloud mount's sign-in is answered only to a connection of your \
                          own on this computer"

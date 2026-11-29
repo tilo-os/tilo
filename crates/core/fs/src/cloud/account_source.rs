@@ -11,8 +11,11 @@
 //! How each account's mount syncs goes back the same way (`report-sync`),
 //! as this device's report in the workspace's accounts.
 //!
-//! The daemon answers only a connection of the person's own on this computer, which is what
-//! this service's connection is.
+//! The daemon answers only a connection the person's shell handed over on this computer, which is
+//! what this service's connection is: the session starts the service and hands its connection to
+//! the person's own API at the login's `api.sock`, so every call here travels as the person, and
+//! the device's own endpoint answers a program that dialled it no person's action
+//! ([`SessionAccounts::new`]).
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -25,10 +28,7 @@ use std::time::Duration;
 use accounts::{Account, AccountId, SyncHealth};
 use cloud_source::{Credential, CredentialSource};
 use serde_json::{Map, Value};
-use tilo_action_line::LineClient;
-use tilo_actions::remote::{
-    ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus, RemoteActionTarget,
-};
+use tilo_actions::remote::{ActionCallError, ReceiptStatus, RemoteActionTarget};
 use tilo_lock::MutexRecover as _;
 use zeroize::Zeroizing;
 
@@ -118,42 +118,25 @@ impl std::fmt::Display for Asked {
     }
 }
 
-/// The daemon's dispatch over this computer's native endpoint.
+/// The daemon's dispatch, over Tilo's API at the login's socket: the connection the person's
+/// session handed over for this service, which the daemon serves as them.
 pub struct Daemon {
     socket: PathBuf,
-    line: Mutex<Option<LineClient>>,
 }
 
 impl Daemon {
-    /// The daemon of this computer, at its native endpoint.
+    /// The person's API for this computer's programs, at the socket the session serves.
     ///
     /// # Errors
-    /// This computer's daemon socket is not known.
+    /// The login's API socket is not known.
     pub fn here() -> Result<Self, String> {
-        Ok(Self::at(tilo_machine::daemon_native()?))
+        Ok(Self::at(api_socket()?))
     }
 
-    /// The daemon listening at `socket`.
+    /// The person's API listening at `socket`.
     #[must_use]
     pub fn at(socket: PathBuf) -> Self {
-        Self {
-            socket,
-            line: Mutex::new(None),
-        }
-    }
-
-    fn connected(&self) -> Result<LineClient, Asked> {
-        if let Some(line) = self.line.lock_recover().as_ref() {
-            return Ok(line.clone());
-        }
-        let line = LineClient::connect(&self.socket).map_err(|error| {
-            Asked::Offline(format!(
-                "this computer's daemon does not answer at {} ({error})",
-                self.socket.display()
-            ))
-        })?;
-        *self.line.lock_recover() = Some(line.clone());
-        Ok(line)
+        Self { socket }
     }
 }
 
@@ -164,33 +147,209 @@ impl Ask for Daemon {
         target: RemoteActionTarget,
         arguments: Map<String, Value>,
     ) -> Result<Value, Asked> {
-        let line = self.connected()?;
-        match asked(&line, workspace, target.clone(), arguments.clone()) {
-            Err(Asked::Offline(_)) => {
-                // The connection ended: the daemon restarted, or went away. Ask once more on a
-                // new one, so a restart is not seen as a refusal.
-                *self.line.lock_recover() = None;
-                let line = self.connected()?;
-                asked(&line, workspace, target, arguments)
-            }
+        let route = route(workspace, &target);
+        let body = Value::Object(arguments).to_string();
+        match post(&self.socket, &route, &body) {
+            // A connection that ended asked again on a new one: the session serves the API for
+            // as long as it runs, and a hand-over that ended with its program's connection is
+            // made again here.
+            Err(Asked::Offline(_)) => post(&self.socket, &route, &body),
             answer => answer,
         }
     }
 }
 
-/// `target` asked on `line` as a connection of the person's own in `workspace`.
-fn asked(
-    line: &LineClient,
-    workspace: Option<&str>,
-    target: RemoteActionTarget,
-    arguments: Map<String, Value>,
-) -> Result<Value, Asked> {
-    let caller = match workspace {
-        Some(workspace) => Caller::local_person("").in_workspace(workspace),
-        None => Caller::local_person(""),
+/// The person's API socket in this login's private directory: what the session serves its own
+/// programs at ([`tilo_paths::login::API_SOCKET_FILE`]).
+///
+/// # Errors
+/// The login names no private directory, and the environment names no socket.
+fn api_socket() -> Result<PathBuf, String> {
+    if let Some(named) = std::env::var_os(tilo_paths::login::API_SOCKET_ENV) {
+        let named = PathBuf::from(named);
+        if named.is_absolute() {
+            return Ok(named);
+        }
+        return Err(format!(
+            "{} names no absolute API socket: {}",
+            tilo_paths::login::API_SOCKET_ENV,
+            named.display()
+        ));
+    }
+    tilo_paths::login::session_dir(std::env::var_os("XDG_RUNTIME_DIR"))
+        .map(|directory| directory.join(tilo_paths::login::API_SOCKET_FILE))
+        .ok_or_else(|| "this login names no private directory for Tilo's API socket".to_owned())
+}
+
+/// The HTTP route that runs `target` in `workspace` (`None`: the person's account) at the API.
+fn route(workspace: Option<&str>, target: &RemoteActionTarget) -> String {
+    let action = encode(&target.address.action);
+    match workspace {
+        Some(workspace) => format!(
+            "/v1/workspaces/{}/resources/{}/{}/actions/{action}",
+            encode(workspace),
+            encode_path(&target.provider),
+            encode_path(&target.address.resource)
+        ),
+        // An account's actions are named by their resource path alone (`account/workspaces`),
+        // which the account's own provider keeps with dots (`account.workspaces`).
+        None => format!(
+            "/v1/resources/{}/actions/{action}",
+            encode_path(&target.address.resource.replace('.', "/"))
+        ),
+    }
+}
+
+/// `value` percent-encoded as one path segment: letters, digits and `-._~` kept.
+fn encode(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let nibble = |value: u8| char::from(*HEX.get(usize::from(value)).unwrap_or(&b'0'));
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push(nibble(byte >> 4));
+            encoded.push(nibble(byte & 0xf));
+        }
+    }
+    encoded
+}
+
+/// `path`, each segment percent-encoded, `/` kept as the separator a resource names its parts by.
+fn encode_path(path: &str) -> String {
+    path.split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(encode)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// `body` asked of the API at `socket` on the route `target`: its answer's value, or why there is
+/// none.
+#[cfg(unix)]
+fn post(socket: &std::path::Path, target: &str, body: &str) -> Result<Value, Asked> {
+    use std::io::{Read as _, Write as _};
+
+    let offline = |error: std::io::Error| {
+        Asked::Offline(format!(
+            "this computer's API does not answer at {} ({error})",
+            socket.display()
+        ))
     };
-    let request = InvokeRequest::plain(target, arguments);
-    answer(line.invoke(&caller, request))
+    let mut stream = std::os::unix::net::UnixStream::connect(socket).map_err(offline)?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(ANSWER_WAIT.as_secs())))
+        .map_err(offline)?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(ANSWER_WAIT.as_secs())))
+        .map_err(offline)?;
+    let request = format!(
+        "POST {target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).map_err(offline)?;
+    stream.flush().map_err(offline)?;
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).map_err(offline)?;
+    answer_http(&reply)
+}
+
+/// A non-Unix computer has no login socket the person's session serves; the service reads its
+/// accounts nowhere.
+#[cfg(not(unix))]
+fn post(_: &std::path::Path, _: &str, _: &str) -> Result<Value, Asked> {
+    Err(Asked::Offline(
+        "this computer serves no Tilo API socket".to_owned(),
+    ))
+}
+
+/// What the API answered `reply`, read as the action's answer: its `result`, or why it refused.
+fn answer_http(reply: &[u8]) -> Result<Value, Asked> {
+    let split = reply
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .ok_or_else(|| Asked::Offline("the API answered no HTTP reply".to_owned()))?;
+    let head = String::from_utf8_lossy(reply.get(..split).unwrap_or_default()).into_owned();
+    let status: u16 = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|status| status.parse().ok())
+        .ok_or_else(|| Asked::Offline(format!("the API answered no status: {head}")))?;
+    let lower = head.to_ascii_lowercase();
+    let body = if lower.contains("transfer-encoding: chunked") {
+        chunks(reply.get(split.saturating_add(4)..).unwrap_or_default())?
+    } else if let Some(length) = lower
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length:"))
+        .and_then(|length| length.trim().parse::<usize>().ok())
+    {
+        reply
+            .get(split.saturating_add(4)..)
+            .and_then(|body| body.get(..length))
+            .unwrap_or_default()
+            .to_vec()
+    } else {
+        reply
+            .get(split.saturating_add(4)..)
+            .unwrap_or_default()
+            .to_vec()
+    };
+    let answered: Value = serde_json::from_slice(&body)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into_owned()));
+    if (200..300).contains(&status) {
+        if answered.get("status").and_then(Value::as_str) == Some("pending") {
+            return Err(Asked::Offline("the daemon did not answer yet".to_owned()));
+        }
+        let mut answered = answered;
+        return Ok(match answered.as_object_mut() {
+            Some(fields) => fields
+                .remove("result")
+                .unwrap_or_else(|| Value::Object(Map::new())),
+            None => Value::Object(Map::new()),
+        });
+    }
+    let error = answered.get("error");
+    let field = |name: &str| error.and_then(|error| error.get(name));
+    let code = field("code").and_then(Value::as_str).unwrap_or("failed");
+    let message = field("message").and_then(Value::as_str).map_or_else(
+        || format!("the API refused the call with {status}: {answered}"),
+        str::to_owned,
+    );
+    // A call the daemon could not take now is asked again, as one a workspace refused for not
+    // being ready yet is: neither is the person's account's answer.
+    if status == 503 || matches!(code, "unavailable" | "not_ready" | "unanswered") {
+        return Err(Asked::Offline(message));
+    }
+    Err(Asked::Refused(message))
+}
+
+/// The body of a chunked answer.
+fn chunks(mut body: &[u8]) -> Result<Vec<u8>, Asked> {
+    let offline = |why: &str| Asked::Offline(why.to_owned());
+    let mut whole = Vec::new();
+    loop {
+        let end = body
+            .windows(2)
+            .position(|window| window == b"\r\n")
+            .ok_or_else(|| offline("a chunked answer ended early"))?;
+        let size = std::str::from_utf8(body.get(..end).unwrap_or_default())
+            .ok()
+            .and_then(|line| usize::from_str_radix(line.split(';').next()?.trim(), 16).ok())
+            .ok_or_else(|| offline("a chunked answer has no size"))?;
+        body = body.get(end.saturating_add(2)..).unwrap_or_default();
+        if size == 0 {
+            return Ok(whole);
+        }
+        let (chunk, rest) = body
+            .split_at_checked(size)
+            .ok_or_else(|| offline("a chunked answer ended early"))?;
+        whole.extend_from_slice(chunk);
+        body = rest.strip_prefix(b"\r\n").unwrap_or(rest);
+    }
 }
 
 /// What a call to the daemon answered, waited for as long as one call waits: its value, or why
@@ -549,6 +708,35 @@ mod tests {
         })))
     }
 
+    /// The request `stream` carries: its head, and the body its `Content-Length` announces. What
+    /// the API's server reads, which never waits for the connection to close under it.
+    #[cfg(unix)]
+    fn read_request(stream: &mut std::os::unix::net::UnixStream) -> String {
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let read = stream.read(&mut chunk).unwrap();
+            if read == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..read]);
+            let Some(split) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&bytes[..split]).to_ascii_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|length| length.trim().parse::<usize>().ok())
+                .unwrap_or_default();
+            if bytes.len() >= split.saturating_add(4).saturating_add(length) {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
     /// A call the daemon could not take now is asked again on a new connection, whether it was
     /// told so as the call's error or in its rejected receipt: a connection the daemon opened
     /// before this computer had its person is told so once it has one, in a receipt.
@@ -565,5 +753,84 @@ mod tests {
             reason: "not yours".to_owned(),
         });
         assert!(matches!(refused, Err(Asked::Refused(_))), "{refused:?}");
+    }
+
+    /// The service asks the person's account through Tilo's API at their login's socket, as the
+    /// program the session handed over: an account's action is an HTTP request on the route its
+    /// resource is published at, and its `result` is what the service reads.
+    #[test]
+    #[cfg(unix)]
+    fn an_accounts_action_is_asked_at_the_api_its_resource_is_published_at() {
+        use std::io::Write as _;
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("api.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let answered = Arc::new(std::sync::Mutex::new(None));
+        let seen = Arc::clone(&answered);
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let text = read_request(&mut stream);
+            *seen.lock().unwrap() = Some(text);
+            let body = r#"{"status":"ok","result":{"workspaces":[{"id":"w","kept_here":true}]}}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+
+        let daemon = super::Daemon::at(socket);
+        let target = super::account::account_workspaces::list();
+        let answer = super::Ask::invoke(&daemon, None, target, serde_json::Map::new())
+            .expect("the person's API answers");
+        assert_eq!(answer["workspaces"][0]["id"], "w");
+        let request = answered.lock().unwrap().clone().unwrap();
+        assert!(
+            request.starts_with("POST /v1/resources/account/workspaces/actions/list HTTP/1.1\r\n"),
+            "{request}"
+        );
+    }
+
+    /// A workspace's accounts are asked at the route its provider and resource name, and a
+    /// refusal says what the daemon refused it with.
+    #[test]
+    #[cfg(unix)]
+    fn a_workspaces_action_is_asked_at_its_providers_route_and_a_refusal_says_why() {
+        use std::io::Write as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("api.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (asked, request) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = asked.send(read_request(&mut stream));
+            let body = r#"{"error":{"code":"failed","message":"no such account"}}"#;
+            let reply = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+
+        let daemon = super::Daemon::at(socket);
+        let target = super::workspace_accounts::accounts::cloud_accounts();
+        let refused = super::Ask::invoke(&daemon, Some("w1"), target, serde_json::Map::new());
+        assert!(
+            matches!(refused, Err(Asked::Refused(ref why)) if why == "no such account"),
+            "{refused:?}"
+        );
+        let request = request.recv().unwrap();
+        assert!(
+            request.starts_with(
+                "POST /v1/workspaces/w1/resources/tilo.accounts/accounts/actions/cloud-accounts \
+                 HTTP/1.1\r\n"
+            ),
+            "{request}"
+        );
     }
 }

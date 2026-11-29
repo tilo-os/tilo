@@ -1,6 +1,7 @@
 //! The per-user cloud account service and its mount processes.
 //!
-//! `fs cloud-service` (user unit `tilo-fs-cloud.service`) follows the cloud accounts of the
+//! `fs cloud-service` (started by the person's session, which hands its connection to their own
+//! API) follows the cloud accounts of the
 //! workspaces this device holds, as the daemon that keeps them tells them
 //! ([`super::account_source`]), and keeps exactly one mount per enabled cloud account at
 //! `~/Remote/<account label>`. An account that appears or is enabled gets a mount

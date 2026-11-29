@@ -57,6 +57,10 @@ pub(crate) use tilo_device_surfaces::lists::{
 /// socket that stalls never holds the shell, and every session's reading reads the same list.
 static CLOUD_MOUNTS: std::sync::OnceLock<Arc<Mutex<Vec<CloudFolder>>>> = std::sync::OnceLock::new();
 
+/// Whether the cloud service answered its control socket yet: while it has not, a folder under
+/// `~/Remote` is empty because nothing mounted it yet, never because the person keeps none.
+static CLOUD_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// How long the cloud mounts are read again: an account signed in again, paused or gone shows
 /// within this.
 const CLOUD_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
@@ -72,9 +76,16 @@ pub(crate) fn cloud_mounts() -> Vec<CloudFolder> {
                 loop {
                     let mounts = tilo_fs_client::cloud::default_socket()
                         .and_then(|socket| tilo_fs_client::cloud::CloudClient::connect(socket).ok())
-                        .and_then(|mut client| client.mounts().ok())
-                        .unwrap_or_default();
-                    let folders: Vec<CloudFolder> = mounts.iter().map(cloud_folder).collect();
+                        .and_then(|mut client| client.mounts().ok());
+                    if mounts.is_some() {
+                        CLOUD_READY.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    let folders: Vec<CloudFolder> = mounts
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(cloud_folder)
+                        .collect();
                     if let Ok(mut held) = writing.lock() {
                         *held = folders;
                     }
@@ -89,8 +100,14 @@ pub(crate) fn cloud_mounts() -> Vec<CloudFolder> {
     held.lock().map(|held| held.clone()).unwrap_or_default()
 }
 
+/// Whether this computer's files service answered its control socket: `false` while the session
+/// starts it, when the cloud folder's emptiness says nothing yet.
+pub(crate) fn cloud_ready() -> bool {
+    CLOUD_READY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// What the cloud mounts stood as, as one number: the lists move when an account, a place or a
-/// health moved, so the shell reads them again.
+/// health moved, or the service starts answering, so the shell reads them again.
 fn cloud_revision(cloud: &[CloudFolder]) -> u64 {
     let mut hash = 14_695_981_039_346_656_037_u64;
     for folder in cloud {
@@ -103,6 +120,8 @@ fn cloud_revision(cloud: &[CloudFolder]) -> u64 {
         hash ^= u64::from(folder.paused);
         hash = hash.wrapping_mul(1_099_511_628_211);
     }
+    hash ^= u64::from(cloud_ready());
+    hash = hash.wrapping_mul(1_099_511_628_211);
     hash
 }
 
@@ -742,6 +761,7 @@ impl DeviceLists {
                     .map(Folder::from)
                     .collect(),
                 cloud: cloud_mounts(),
+                cloud_ready: cloud_ready(),
             })),
             SEARCH_RESOURCE => Some(reading(&self.search())),
             WALLPAPER_RESOURCE => Some(reading(&self.wallpaper())),

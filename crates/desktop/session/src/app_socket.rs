@@ -101,6 +101,10 @@ pub(crate) struct Programs {
     grants: tilo_peer_state::DeviceGrants,
     /// The connections of each run the person is being asked about, waiting for the answer.
     waiting: std::sync::Mutex<std::collections::HashMap<peer_facts::Process, Vec<Told>>>,
+    /// The programs this session starts itself for the person (the files service): it is the
+    /// person's own act that started them, so they act as them without a question, and no other
+    /// program of the login does.
+    started: std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
 }
 
 /// Where one waiting connection of a program is told the person's answer.
@@ -116,7 +120,15 @@ impl Programs {
             questions,
             grants,
             waiting: std::sync::Mutex::default(),
+            started: std::sync::Mutex::default(),
         })
+    }
+
+    /// Say that this session starts `program` for the person: a connection it makes at the API
+    /// socket is handed over as them without a question, since starting it is already their own
+    /// act. It is no other program of the login: a run at any other path is asked about as before.
+    pub(crate) fn started_here(&self, program: &std::path::Path) {
+        let _ = self.started.lock_recover().insert(program.to_path_buf());
     }
 
     /// Whether the person lets `program` act as them: at once when they said so before, else
@@ -137,6 +149,11 @@ impl Programs {
         card: Option<crate::agent_admission::Admission>,
     ) -> Result<Option<Preset>, String> {
         self.forget_ended();
+        // A program this session started for the person is theirs already: the person's act was
+        // starting it, and it is the same program the same session runs, whatever its pid.
+        if self.started.lock_recover().contains(&program.exe) {
+            return Ok(None);
+        }
         let allowed = self
             .grants
             .given(&answers_of(program), DeviceCap::Api)
@@ -554,5 +571,38 @@ async fn accept(
                 tracing::error!(%app, %error, "the device's daemon did not take an app's connection");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The programs a session starts itself for the person (the files service) act as them
+    /// without a question, and the same session asks about every other program of the login.
+    #[test]
+    fn a_program_the_session_started_is_handed_over_without_a_question() {
+        let programs = Programs::new(None, tilo_peer_state::DeviceGrants::unkept());
+        let ours = std::path::PathBuf::from("/usr/bin/fs");
+        programs.started_here(&ours);
+        let run = |exe: &str| peer_facts::Process {
+            pid: 4242,
+            started: 99,
+            exe: std::path::PathBuf::from(exe),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let admitted = runtime.block_on(programs.admit(&run("/usr/bin/fs"), None, None));
+        assert!(
+            matches!(admitted, Ok(None)),
+            "the program this session started is handed over: {admitted:?}"
+        );
+        let other = runtime.block_on(programs.admit(&run("/usr/bin/other"), None, None));
+        assert!(
+            other.is_err(),
+            "a program this session did not start is not: {other:?}"
+        );
     }
 }

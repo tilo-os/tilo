@@ -4590,3 +4590,82 @@ fn a_connection_from_before_the_person_is_told_to_connect_again() {
     );
     device.stop().expect("the device's daemon stops");
 }
+
+/// A program of the person's own account that dialled the computer's endpoint itself is refused
+/// the person's workspaces, however the account signed in: on the system's daemon only a path the
+/// person's shell set up reaches them, and the connection this program made is none. The files
+/// service reaches them the other way, handed over by the session it starts, so this is the
+/// refusal the device's endpoint keeps for every program no seat handed over.
+#[test]
+fn an_accounts_program_the_shell_did_not_hand_over_is_refused_the_persons_workspaces() {
+    use crate::seats::{Seat, Seated, Seats};
+    use tilo_actions::remote::{
+        ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus,
+        RemoteActionTarget,
+    };
+    use tilo_api::daemon::admission::{Admission, Admitted, ROOT};
+
+    let Some(_root) = crate::device::services::tests::isolated_root(
+        "daemon::tests::an_accounts_program_the_shell_did_not_hand_over_is_refused_the_persons_workspaces",
+    ) else {
+        return;
+    };
+    let profile = super::default_profile().unwrap();
+    let keys = tilo_api::calls::device_keys();
+    let (key, _) = tilo_device_identity::persist::load_or_create_device_key(&keys).unwrap();
+    let answers = crate::device::unclaimed::DeviceOnly::at(
+        key,
+        tilo_device_identity::login::Place::here(keys).expect("this computer's login"),
+        profile.clone(),
+        crate::device::services::this_account_uid(),
+    );
+    let mut device = crate::in_process::Device::start(&profile).unwrap();
+    device.found().expect("the device starts its person");
+    let person = answers
+        .person()
+        .expect("the person's certificate names this computer");
+    // The account is signed in as the person: the refusal is not one about who signed in.
+    let admission: &'static Admission = Box::leak(Box::new(Admission::new(990, true)));
+    admission.signed_in(ROOT, 1000, person).unwrap();
+    assert_eq!(admission.admit(1000), Admitted::Person(person));
+    let seats = std::sync::Arc::new(Seats::new(admission, answers.clone(), founding_peer));
+    // The connection the program dialled: its account, with no shell link and no app behind it,
+    // which the system daemon withholds from the person's endpoint.
+    let program = Seated::new(
+        Seat {
+            uid: 1000,
+            pid: Some(4242),
+            admitted: Admitted::Stranger,
+            account: Admitted::Person(person),
+            app: None,
+            founding: false,
+            linked: false,
+        },
+        seats,
+    );
+    let request = InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: tilo_api::account::PROVIDER.into(),
+            address: tilo_actions::ActionAddress::new(tilo_api::account::WORKSPACES, "list"),
+        },
+        serde_json::Map::new(),
+    );
+    let refused = answers
+        .seated(program)
+        .invoke(&Caller::local_person(""), request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the device answers")
+        .and_then(|receipt| match receipt.status {
+            ReceiptStatus::Rejected { error } => Err(error),
+            _ => Ok(receipt),
+        })
+        .expect_err("the device's own actions list no program's person's workspaces");
+    assert!(
+        matches!(&refused, ActionCallError::Refused { reason }
+            if reason.contains("which this endpoint does not serve")),
+        "the unhanded program is refused the person's workspaces: {refused:?}"
+    );
+    device.stop().expect("the device's daemon stops");
+}

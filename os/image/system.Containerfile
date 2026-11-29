@@ -206,7 +206,6 @@ RUN --mount=type=bind,from=external-assets,source=/,target=/tilo-assets,ro \
     bash /tmp/install-pdfium.sh /tilo-assets /usr /tmp/tilo-assets.tsv
 COPY \
     os/usr/lib/systemd/user/tilo-ush.socket \
-    os/usr/lib/systemd/user/tilo-fs-cloud.service \
     /usr/lib/systemd/user/
 # Exercise the AirPlay CLI path that ships: PIN pairing, FairPlay setup,
 # encrypted RTSP/video transport and H.264 media into the
@@ -790,7 +789,6 @@ RUN --mount=type=bind,source=os/usr/lib/systemd/system/authselect-apply-changes.
     systemctl --global enable tilo-model-gateway.socket && \
     systemctl --global enable tilo-projector.socket && \
     systemctl --global enable tilo-ush.socket && \
-    systemctl --global enable tilo-fs-cloud.service && \
     systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service && \
     systemctl enable cups.socket && \
     systemctl enable tilo-security-audit.timer && \

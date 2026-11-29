@@ -83,7 +83,11 @@ done
 require_file /usr/lib/systemd/system/fs.service
 require_file /usr/lib/systemd/system/tilo-fs-start.timer
 require_file /usr/lib/systemd/system/fs-identity.path
-require_file /usr/lib/systemd/user/tilo-fs-cloud.service
+# The files service is the person's session's: one starter, which hands its connection to the
+# person's own API. A unit that starts it beside the session would be a second owner of the
+# mounts and the control socket.
+[ ! -e /usr/lib/systemd/user/tilo-fs-cloud.service ] \
+  || die "the files service has a unit apart from the person's session"
 require_file /usr/lib/systemd/user/tilo-graphical-session.target
 require_file /usr/share/tilo/selinux/tilo-base.cil
 require_file /usr/share/wayland-sessions/tilo-session.desktop
@@ -109,7 +113,8 @@ fi
 require_link /etc/systemd/system/timers.target.wants/tilo-fs-start.timer
 require_link /etc/systemd/system/timers.target.wants/tilo-growfs-sysroot.timer
 require_link /etc/systemd/system/multi-user.target.wants/fs-identity.path
-require_link /etc/systemd/user/graphical-session.target.wants/tilo-fs-cloud.service
+[ ! -e /etc/systemd/user/graphical-session.target.wants/tilo-fs-cloud.service ] \
+  || die "the files service is wanted by the graphical session beside the person's session"
 require_file /usr/lib/systemd/system/tilo-growfs-sysroot.service
 require_file /usr/lib/systemd/system/tilo-growfs-sysroot.timer
 require_file /usr/lib/systemd/system/systemd-growfs-root.service.d/10-tilo-composefs.conf

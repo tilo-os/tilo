@@ -105,16 +105,20 @@ impl ApiLane {
 
 /// The API `program` is served, a program the shell of `seat` handed over once the person said
 /// yes to it there: each workspace entered as that program ([`Daemon::enter_handed_program`]),
-/// with the person's account beside it, and named by what it runs in History.
+/// with the person's account beside it, and named by what it runs in History. `image` is the
+/// program's identity as the kernel named it: the path and the SHA-256 of the bytes running
+/// there, which a grant naming that program is matched on.
 pub(crate) fn handed_program(
     daemon: &Arc<Daemon>,
     seat: u64,
     program: &str,
+    image: Option<(String, [u8; 32])>,
 ) -> Result<Arc<Direct>, String> {
     let here = HandedHere {
         daemon: Arc::downgrade(daemon),
         seat,
         program: program.to_owned(),
+        image,
         account: daemon.api_here(),
     };
     daemon
@@ -129,6 +133,8 @@ struct HandedHere {
     daemon: Weak<Daemon>,
     seat: u64,
     program: String,
+    /// The image the program runs, as the kernel named it when the daemon took its connection.
+    image: Option<(String, [u8; 32])>,
     account: Arc<dyn Here>,
 }
 
@@ -139,14 +145,14 @@ impl Here for HandedHere {
 
     fn enter(&self, workspace: &str, _: &tilo_api::grant_key::GrantKey) -> Asked<'_, Reached> {
         let (daemon, workspace) = (self.daemon.clone(), workspace.to_owned());
-        let (seat, program) = (self.seat, self.program.clone());
+        let (seat, program, image) = (self.seat, self.program.clone(), self.image.clone());
         Box::pin(async move {
             // Admission waits on the workspaces, which are served on the runtime this runs on.
             tokio::task::spawn_blocking(move || {
                 daemon
                     .upgrade()
                     .ok_or_else(|| "this computer's daemon is stopping".to_owned())?
-                    .enter_handed_program(&workspace, (seat, &program))
+                    .enter_handed_program(&workspace, (seat, &program), image.as_ref())
                     .map_err(|error| error.to_string())
             })
             .await

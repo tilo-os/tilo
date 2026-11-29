@@ -82,8 +82,10 @@ if [ "$mode" = static ]; then
       "$repo/os/usr/lib/systemd/system/tilo-runtime.service"; then
     bad 'the device daemon is capped or demoted below the session it answers'
   fi
-  grep -Fqx 'Slice=background.slice' "$repo/os/usr/lib/systemd/user/tilo-fs-cloud.service" \
-    || bad 'tilo-fs-cloud sync is not background'
+  # The files service syncs cloud accounts as batch work. The person's session starts it (there
+  # is no unit of its own to slice), and it runs at the idle priority its own start gives it.
+  grep -Fq 'nice' "$repo/crates/desktop/session/src/cloud_service.rs" \
+    || bad 'the files service no longer yields as background work'
   # Everything else nobody is waiting on: updates, catalogue and model
   # downloads, cache collection, and the runtime prefetch. A person's launch
   # runs in app.slice, which outweighs all of them.

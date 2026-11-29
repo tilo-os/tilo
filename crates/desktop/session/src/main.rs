@@ -1102,12 +1102,16 @@ fn run(
     let mut child = command
         .split_first()
         .and_then(|(program, rest)| start_command(program, rest, &environment, session_bus));
-    match session.run(|_| {
+    let ended = session.run(|_| {
         tilo_session::termination::asked()
             || child
                 .as_mut()
                 .is_some_and(|child| child.try_wait().is_ok_and(|status| status.is_some()))
-    }) {
+    });
+    // The login is over: the files service this session started ends with it, as a sign-out
+    // ends everything the person's session ran.
+    tilo_session::cloud_service::stop();
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("tilo-session: {error}");

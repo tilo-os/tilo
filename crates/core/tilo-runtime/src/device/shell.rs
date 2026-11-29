@@ -363,7 +363,11 @@ impl Dispatching {
         let api = if let Some(api) = programs.get(&key) {
             Arc::clone(api)
         } else {
-            let api = super::api_lane::handed_program(&daemon, seat, &key.3)?;
+            // The program's identity, as the kernel names the process behind this connection:
+            // the path it runs and the SHA-256 of the bytes there, which a grant naming that
+            // program decides its calls by.
+            let image = super::local::image_of(pid);
+            let api = super::api_lane::handed_program(&daemon, seat, &key.3, image)?;
             programs.insert(key.clone(), Arc::clone(&api));
             forget_when_ended(Arc::downgrade(&self.programs), key, run);
             api

@@ -2502,6 +2502,17 @@ view files(f: Files) {
                             }
                         } else if not l.read and visible.is_empty() {
                             ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder)
+                        } else if visible.is_empty()
+                            and s.here == "~/Remote"
+                            and not device.folders.cloud_ready {
+                            // The cloud accounts mount under ~/Remote once the login's files
+                            // service reaches them: until it answers, the folder is not empty of
+                            // the person's accounts, it is not filled yet.
+                            ui.EmptyState(
+                                "Waiting for your cloud folders",
+                                icon: .cloud,
+                                message: "The files service is starting; your cloud accounts appear here once it mounts them.",
+                            )
                         } else if visible.is_empty() {
                             ui.EmptyState("This folder is empty", icon: .folder)
                         } else if s.grid {

@@ -67,7 +67,7 @@ if [ -z "$identity_line" ] || [ -z "$shell_start_line" ] \
 fi
 # The production sandbox holds everywhere, dev images included: a tilo-vm
 # slot's user manager runs these units exactly as a login does.
-for unit in tilo-fs-cloud.service tilo-models.service; do
+for unit in tilo-models.service; do
   prod="$repo/os/usr/lib/systemd/user/$unit"
   for kept in \
     'ProtectSystem=strict' \

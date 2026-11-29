@@ -1476,10 +1476,22 @@ impl Session {
                         shell.clone(),
                         std::sync::Arc::clone(&api_programs),
                     ) {
-                        Ok(()) => tracing::info!(
-                            path = %path.display(),
-                            "taking this computer's programs to the device's API"
-                        ),
+                        Ok(()) => {
+                            tracing::info!(
+                                path = %path.display(),
+                                "taking this computer's programs to the device's API"
+                            );
+                            // The files service is the person's own program too: this session
+                            // starts it and its connection here is handed over as them, so the
+                            // cloud accounts mount as soon as the login is up. The machine's own
+                            // login serves them; a session in another desktop's window does not,
+                            // unless a development run asks it to.
+                            if options.machine.is_owned()
+                                || std::env::var_os("TILO_CLOUD_SERVICE").is_some()
+                            {
+                                crate::cloud_service::start(path, &api_programs);
+                            }
+                        }
                         Err(error) => tracing::warn!(
                             %error,
                             path = %path.display(),

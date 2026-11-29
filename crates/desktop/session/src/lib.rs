@@ -176,6 +176,8 @@ mod clipboard;
 #[cfg(target_os = "linux")]
 mod clock_wait;
 #[cfg(target_os = "linux")]
+pub mod cloud_service;
+#[cfg(target_os = "linux")]
 mod collaboration;
 #[cfg(target_os = "linux")]
 pub mod comforts;
