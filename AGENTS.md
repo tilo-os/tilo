@@ -135,11 +135,21 @@ ask whether the larger thing could be done a better way; if it could, say so bef
 
 ## Run and inspect
 
-- Tilo is primarily a native desktop/OS. Drive native apps and the desktop
-  headlessly with `cargo headless` (no window; prints how to drive it, `--ready
-  FILE` for scripts) and `tilo` / `tilo-control` resources and actions (`--help`
-  on each, `--check` for a smoke test). Use `cargo desktop` for a window on the
-  developer's desktop.
+- Tilo is primarily a native desktop/OS. Run it headless from your worktree, one
+  session per worktree (its state in `target/headless`, ended with the command):
+
+  ```
+  cargo headless --apps notes --ready s.json &   # t builds; it runs here
+  tilo-control snapshot                          # the screen's targets as text
+  tilo-control screenshot shot.png               # a PNG, rendered on the CPU
+  tilo-control click "New note"; tilo-control type "hello"
+  cargo headless swap notes                      # after an edit: a .tl app in seconds;
+                                                 # a program is rebuilt on t, the session restarts
+  ```
+
+  Prefer actions to pointer input (`tilo mcp`, `tilo do`; `--help` on each);
+  `cargo headless --check --apps notes` is the smoke test. Use `cargo desktop`
+  for a window on the developer's desktop.
 - Use `cargo web` and headless Chromium only when changing web/WASM code, never
   as a substitute for native headless testing. Never leave persistent browser
   driver servers running; always close browsers on exit with a short timeout.

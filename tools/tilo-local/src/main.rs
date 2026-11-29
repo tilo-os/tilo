@@ -13,6 +13,7 @@ mod check;
 mod daemon;
 mod json;
 mod session;
+mod swap;
 mod web;
 
 use std::path::{Path, PathBuf};

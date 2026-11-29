@@ -7,6 +7,21 @@ use std::time::{Duration, Instant};
 
 use crate::{check, json, repo_root, seconds, state_home, target_dir};
 
+/// Where `cargo headless` keeps its state by default: the checkout's own target directory, so each
+/// worktree (each agent working in one) has a session of its own, and `tilo-control` run in the
+/// worktree finds it there (`target/headless/ready.json`).
+pub const HEADLESS_STATE: &str = "headless";
+
+/// The file in a session's state its runner writes once it answers, beside any `--ready` file.
+pub const READY_FILE: &str = "ready.json";
+
+/// The file `cargo headless swap` leaves in a session's state to have its runner start it again
+/// on the build now in the target directory.
+pub const RESTART_FILE: &str = "headless-restart";
+
+/// The apps a running session was started with, which a swap's rebuild builds again.
+pub const APPS_FILE: &str = "headless-apps";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Desktop,
@@ -70,11 +85,14 @@ session's person without a click. The person's root certifies the key's
 grant, which is listed and revoked with their devices.
 
 Usage: cargo headless [OPTIONS] [-- SESSION ARGUMENTS]
+       cargo headless swap NAME [--state DIR]
 
 Options:
   --apps \"NAME ...\"   apps to install, directory names under apps/ or apps/tl
                       (default: every app the session builds; \"\" for none)
-  --state DIR         state directory (default: $XDG_STATE_HOME/tilo-headless)
+  --state DIR         state directory (default: target/headless in this checkout,
+                      so each worktree has its own session; tilo-control run
+                      anywhere in the worktree reaches it)
   --fresh             forget workspaces and open windows; keep identity and apps
   --reset-identity    discard the throwaway identity and mint a new one
   --no-build          run the last build (target/nested-session) as it is
@@ -87,11 +105,20 @@ Options:
                       tilo-control, take a snapshot, stop it; fails if any of
                       that fails or anything reached the host's buses
 
+swap NAME brings an edit into the running session: a tilolang app (apps/tl/NAME)
+is compiled and taken over by its open window, state kept, in seconds; any other
+NAME (a program of the session's build, such as tilo-session or tilo-launcher)
+is rebuilt on t with the session's build, and the session starts again on it,
+its state kept.
+
+The session ends with this command, however it ends.
+
 Environment: TILO_HEADLESS_SIZE=WxH sizes the output (default 1280x800).
 Logs: STATE/logs/session.log.
 
 Examples:
-  cargo headless --apps notes --ready /tmp/tilo.json &   # then read the file
+  cargo headless --apps notes --ready s.json &   # then: tilo-control snapshot
+  cargo headless swap notes                      # after editing apps/tl/notes
   cargo headless --check --apps notes
 ";
 
@@ -118,10 +145,10 @@ pub struct Options {
 fn parse(mode: Mode, args: Vec<String>) -> Result<Option<Options>, String> {
     let mut options = Options {
         mode,
-        state: state_home(match mode {
-            Mode::Desktop => "tilo-nested",
-            Mode::Headless => "tilo-headless",
-        }),
+        state: match mode {
+            Mode::Desktop => state_home("tilo-nested"),
+            Mode::Headless => target_dir(&repo_root()?).join(HEADLESS_STATE),
+        },
         build: true,
         check: false,
         ready: None,
@@ -190,6 +217,9 @@ fn parse(mode: Mode, args: Vec<String>) -> Result<Option<Options>, String> {
 }
 
 pub fn main(mode: Mode, args: Vec<String>) -> Result<ExitCode, String> {
+    if mode == Mode::Headless && args.first().map(String::as_str) == Some("swap") {
+        return crate::swap::main(args.get(1..).unwrap_or_default());
+    }
     let Some(options) = parse(mode, args)? else {
         return Ok(ExitCode::SUCCESS);
     };
@@ -219,6 +249,10 @@ pub fn script(repo: &Path, options: &Options, ready: &Path, build: bool) -> Comm
     if !build {
         command.arg("--no-build");
     }
+    if options.mode == Mode::Headless && !options.check {
+        // The session ends when its runner does, however that ends (`started`).
+        command.arg("--until-stdin-closes");
+    }
     apps_to_build(&mut command, options);
     let mut session = options.session.clone();
     if options.mode == Mode::Headless {
@@ -238,10 +272,7 @@ pub fn apps_to_build(command: &mut Command, options: &Options) {
     if let Some(apps) = &options.apps
         && std::env::var_os("TILO_NESTED_APPS").is_none()
     {
-        let names: Vec<&str> = apps
-            .split_whitespace()
-            .map(|app| if app == "files" { "file-explorer" } else { app })
-            .collect();
+        let names: Vec<&str> = apps.split_whitespace().collect();
         command.env("TILO_NESTED_APPS", names.join(" "));
     }
 }
@@ -268,24 +299,73 @@ pub fn wait_ready(child: &mut Child, ready: &Path, limit: Duration) -> Result<St
 
 fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
     let began = Instant::now();
-    let ready = options
-        .ready
-        .clone()
-        .unwrap_or_else(|| options.state.join("ready.json"));
+    std::fs::create_dir_all(&options.state)
+        .map_err(|error| format!("{}: {error}", options.state.display()))?;
+    // The session's own record of where it is, which `tilo-control` and `swap` find it by, and the
+    // one a caller asked for (`--ready`), written once it answers.
+    let ready = options.state.join(READY_FILE);
     let _ = std::fs::remove_file(&ready);
-    let mut child = script(repo, options, &ready, options.build)
+    let _ = std::fs::remove_file(options.state.join(RESTART_FILE));
+    if let Some(asked) = &options.ready {
+        let _ = std::fs::remove_file(asked);
+    }
+    let apps = options.apps.clone().unwrap_or_default();
+    std::fs::write(options.state.join(APPS_FILE), &apps).map_err(|error| error.to_string())?;
+    let mut build = options.build;
+    loop {
+        let mut child = started(repo, options, &ready, build)?;
+        // A build and first install take minutes; a session that never answers says why in its log.
+        match wait_ready(&mut child, &ready, Duration::from_secs(3 * 3600)) {
+            Ok(text) => {
+                if let Some(asked) = &options.ready {
+                    std::fs::write(asked, &text).map_err(|error| error.to_string())?;
+                }
+                eprint!("{}", reach(options, &text, began.elapsed()));
+            }
+            Err(error) => eprintln!("tilo-local: {error}"),
+        }
+        // Until the session ends, or `swap` asks for it to start again on a new build.
+        let restart = options.state.join(RESTART_FILE);
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+                break Some(status);
+            }
+            if std::fs::remove_file(&restart).is_ok() {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let Some(status) = status else {
+            eprintln!("==> starting the session again on the new build");
+            let _ = std::fs::remove_file(&ready);
+            check::stop_group(&mut child);
+            build = false;
+            continue;
+        };
+        return Ok(status
+            .code()
+            .and_then(|code| u8::try_from(code).ok())
+            .map_or(ExitCode::FAILURE, ExitCode::from));
+    }
+}
+
+/// nested-session.sh started for `options`. A headless one runs in a process group of its own
+/// (a restart stops the group) and ends when this process does: its stdin is a pipe only this
+/// process writes, and the script ends the session when that pipe closes
+/// (`--until-stdin-closes`), so a runner killed outright leaves no session behind.
+fn started(repo: &Path, options: &Options, ready: &Path, build: bool) -> Result<Child, String> {
+    let mut command = script(repo, options, ready, build);
+    // A desktop stays in this terminal's process group, which Ctrl-C stops as a whole.
+    if options.mode == Mode::Headless {
+        command.stdin(std::process::Stdio::piped());
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    let mut child = command
         .spawn()
         .map_err(|error| format!("could not start nested-session.sh: {error}"))?;
-    // A build and first install take minutes; a session that never answers says why in its log.
-    match wait_ready(&mut child, &ready, Duration::from_secs(3 * 3600)) {
-        Ok(text) => eprint!("{}", reach(options, &text, began.elapsed())),
-        Err(error) => eprintln!("tilo-local: {error}"),
-    }
-    let status = child.wait().map_err(|error| error.to_string())?;
-    Ok(status
-        .code()
-        .and_then(|code| u8::try_from(code).ok())
-        .map_or(ExitCode::FAILURE, ExitCode::from))
+    // Held for this process's life: it closes when the process ends, however it ends.
+    std::mem::forget(child.stdin.take());
+    Ok(child)
 }
 
 /// How to reach the running session, from what it wrote once it answered.
