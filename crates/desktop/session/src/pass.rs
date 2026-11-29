@@ -17,6 +17,16 @@ use crate::Error;
 /// drawing is read this often all the same.
 const KEEP_INTERVAL: Duration = Duration::from_millis(100);
 
+/// How long until the loop looks again at a search that still fills in: an application's answer
+/// arrives on its own clock, at the search's own answer pace, and the pass that takes it in is the
+/// one that stops the card saying it is searching. `None` once every source that owed a row has
+/// answered: an over search holds no pass of its own.
+fn search_poll(search_expecting: bool, now: Instant) -> Option<Instant> {
+    search_expecting
+        .then(|| now.checked_add(tilo_session_core::desktop::state::SEARCH_ANSWER_POLL))
+        .flatten()
+}
+
 impl Session {
     /// How long this pass may sleep: no longer than `timeout` , and no longer than the next thing
     /// that is due on a clock of its own — a held direction repeating, or a profile the owner asked
@@ -716,11 +726,7 @@ impl Session {
             // loop looks again at the search's pace. Without this the pass that takes the answer
             // in waits for some other event, and the card keeps saying it is searching after the
             // answer came.
-            self.shared
-                .handle
-                .search_expecting()
-                .then(|| now.checked_add(tilo_session_core::desktop::state::SEARCH_ANSWER_POLL))
-                .flatten(),
+            search_poll(self.shared.handle.search_expecting(), now),
         ];
         deadlines.into_iter().flatten().min()
     }
@@ -1157,6 +1163,29 @@ fn session<'a>(
         notifications: shared.notifications.borrow().desktop(),
         #[cfg(unix)]
         link: shared.link.as_ref(),
+    }
+}
+
+#[cfg(test)]
+mod search_poll_tests {
+    use super::search_poll;
+    use std::time::Instant;
+
+    /// A search still filling in is looked at at the answer pace, so the pass that takes an
+    /// application's answer in is the loop's own; a search every source answered holds no pass.
+    #[test]
+    fn a_search_still_filling_in_is_looked_at_at_its_answer_pace() {
+        let now = Instant::now();
+        let due = search_poll(true, now).expect("a search still filling in is due");
+        assert!(
+            due.saturating_duration_since(now)
+                <= tilo_session_core::desktop::state::SEARCH_ANSWER_POLL,
+            "the loop looks again at the search's own pace"
+        );
+        assert!(
+            search_poll(false, now).is_none(),
+            "a search every source answered holds no pass of its own"
+        );
     }
 }
 
