@@ -50,14 +50,22 @@ if [[ $arch == aarch64 ]]; then export TILO_DEV_DIRECT_BUNDLE_DIR=$out/disk/dire
 # ends. A descriptor held open on the outputs' share for the whole install went bad partway
 # (writes to it failed with EBADF while new opens of the same file succeeded): tee, writing
 # bootc's output there, then failed the install after it had completed, and every message
-# after that point, the die that said why among them, was lost with it.
+# after that point, the die that said why among them, was lost with it. Its lines also go to the
+# step's own log as they come, each stamped with the seconds since the install began: written
+# only to the file, an install that hung (r815a7574c4: 8,853 s, then its timeout) left a log of
+# nothing but t's own lines, and one that passed said nothing of where its 30 minutes went.
 log=$scratch/install.log
-status=0
+started=$SECONDS
+set +e
 TILO_IMAGE=localhost/tilo-vm:ci TILO_SKIP_BUILD=1 TILO_OUTPUT=$scratch/dev-disk TILO_RUN=$scratch/dev-disk-run \
   TILO_DISK_SIZE=64G TILO_TARGET_IMGREF="registry.tilo.so/tilo/tilo-vm:$arch-ci" \
-  bash os/dev/build-image.sh > "$log" 2>&1 || status=$?
+  bash os/dev/build-image.sh 2>&1 \
+  | while IFS= read -r line; do printf '[+%ss] %s\n' "$((SECONDS - started))" "$line"; done \
+  | tee "$log"
+status=${PIPESTATUS[0]}
+set -e
 cp "$log" "$out/install.log"
-(( status == 0 )) || { tail -n 80 "$log"; die 'the dev image does not install onto a disk'; }
+(( status == 0 )) || die 'the dev image does not install onto a disk'
 mv "$scratch/dev-disk/qcow2/disk.qcow2" "$out/disk/disk.qcow2"
 printf '%s\n' "$revision" > "$out/disk/revision"
 cp "$dev/digest" "$out/disk/image-digest"
