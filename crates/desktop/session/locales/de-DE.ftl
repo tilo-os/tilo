@@ -237,6 +237,7 @@ session-access-allows-folder-write = Darf den Ordner lesen und ändern
 session-access-no-records = Dieses Gerät führt keine Liste gewählter Dateien
 session-access-already-gone = Dieser Zugriff ist bereits weg
 session-keyboard = Tastatur
+session-spares = Bereitgehaltene Prozesse
 wireless-unavailable = Kabellose Bildschirme sind gerade nicht verfügbar
 wireless-unavailable-detail = Versuch es gleich noch einmal.
 wireless-search-failed = Die Suche nach kabellosen Bildschirmen ist fehlgeschlagen

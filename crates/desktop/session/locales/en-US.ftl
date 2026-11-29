@@ -228,6 +228,7 @@ session-access-allows-folder-write = Read and change the folder
 session-access-no-records = This device keeps no record of chosen files
 session-access-already-gone = That access is already gone
 session-keyboard = Keyboard
+session-spares = Spare processes
 wireless-unavailable = Wireless displays aren't available right now
 wireless-unavailable-detail = Try again in a moment.
 wireless-search-failed = Couldn't look for wireless displays

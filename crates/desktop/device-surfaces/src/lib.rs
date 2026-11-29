@@ -35,6 +35,7 @@ pub mod privacy;
 pub mod quick_settings;
 pub mod room;
 pub mod shares;
+pub mod spares;
 pub mod time;
 pub mod windows;
 pub mod workspace_settings;
@@ -131,6 +132,8 @@ pub fn device_surfaces() -> Vec<Surface> {
         // Who is here, the windows this device shares and the invitations into a workspace.
         people::surface(),
         shares::shares_surface(),
+        // Whether this device keeps a process ready so apps open without waiting for one.
+        spares::surface(),
         lists::invite_surface(),
         // The person's Tilo below their workspaces: their workspaces elsewhere, and the hosts
         // running theirs with the plan, what it used and its credit.

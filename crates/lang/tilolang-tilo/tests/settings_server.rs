@@ -48,7 +48,12 @@ fn server_settings(web: Json) -> Json {
 /// The pane the window shows, opened on its own with this device's server settings.
 fn pane(web: Json) -> ViewInstance {
     let (host, _compiled) = crate::fixtures::settings_host();
-    publish(&host, &server_settings(web));
+    pane_on(&host, web)
+}
+
+/// The pane `host` shows with this device's server settings.
+fn pane_on(host: &Host, web: Json) -> ViewInstance {
+    publish(host, &server_settings(web));
     let id = host
         .package(APP)
         .expect("the app is loaded")
@@ -91,6 +96,67 @@ fn a_server_with_no_domain_name_says_browsers_outside_its_workspace_warn() {
     assert!(
         shown.iter().any(|text| text == WARNING),
         "the pane warns about the certificate: {shown:?}"
+    );
+}
+
+/// The launch-speed switch: the pane reads whether this device keeps a process ready, says what it
+/// costs, and pressing it asks the device's own action to do the other.
+#[test]
+fn the_pane_keeps_a_process_ready_for_apps_as_the_device_does() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use tilolang_runtime::delegate::Invocation;
+
+    use crate::fixtures::Sent;
+    use crate::fixtures::control_under;
+    use crate::fixtures::invoker::Answered as _;
+
+    let (host, _compiled) = crate::fixtures::settings_host();
+    let (published, ty) = platform_roots()
+        .into_iter()
+        .find(|(_, root)| root == "so.tilo.device#Spares")
+        .expect("the spare processes are one of the platform's resources");
+    let spares = ResourceRef::parse_id(&published, ty).expect("a resource id");
+    host.runtime()
+        .set_reading(&spares, &json!({ "keeping": true }).to_string())
+        .expect("the reading is handed in");
+    let view = pane_on(&host, json!({ "domain": null }));
+    let shown = texts(&view);
+    assert!(
+        shown
+            .iter()
+            .any(|text| text.starts_with("This device then keeps one spare process")),
+        "the pane says what a spare costs: {shown:?}"
+    );
+
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    host.runtime().set_invoker(Sent(Rc::clone(&sent)));
+    view.press_answering(
+        &host,
+        &tilolang_runtime::Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
+        &control_under(
+            view.tree(),
+            "Keep a process ready to open apps",
+            "ui.Button",
+        ),
+    )
+    .expect("keeping is turned off");
+    let sent = sent.borrow().clone();
+    let [
+        Invocation::Action {
+            app, name, args, ..
+        },
+    ] = sent.as_slice()
+    else {
+        panic!("one verb of the device: {sent:?}");
+    };
+    assert_eq!((app.as_str(), name.as_str()), ("so.tilo.device", "keep"));
+    assert!(
+        args.iter()
+            .any(|(named, value)| named == "on"
+                && *value == tilolang_tilo::runtime::Value::Bool(false)),
+        "the switch that showed it on turns it off: {args:?}"
     );
 }
 

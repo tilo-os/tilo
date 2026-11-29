@@ -432,6 +432,8 @@ pub mod shell;
 #[cfg(target_os = "linux")]
 mod sockets;
 #[cfg(target_os = "linux")]
+mod spare_setting;
+#[cfg(target_os = "linux")]
 mod speakers;
 #[cfg(target_os = "linux")]
 pub mod startup;

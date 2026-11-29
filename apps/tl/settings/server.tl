@@ -65,6 +65,22 @@ view device_server_pane() {
                 on change(v): set_memory_room(v)
             }
         }
+        setting(
+            "Keep a process ready to open apps",
+            "An app starts without waiting for its process to start and enter its sandbox",
+        ) {
+            ui.Button(
+                if device.spares.keeping { "On" } else { "Off" },
+                toggled: device.spares.keeping,
+            ) {
+                on press: device.keep(device.spares, on: not device.spares.keeping)
+            }
+        }
+        ui.Text(
+            "This device then keeps one spare process for each workspace, and the memory it holds until an app opens.",
+            role: .caption,
+            secondary: true,
+        )
     }
     ui.Section("Services this device offers") {
         service_row(

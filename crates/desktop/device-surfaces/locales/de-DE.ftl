@@ -35,6 +35,7 @@ so-tilo-session-clipboard-copy = Text kopieren
 so-tilo-session-clipboard-paste = Eine Kopie einfügen
 so-tilo-session-clipboard-paste-files = Dateien einfügen
 so-tilo-session-clipboard-keep-copies = Behalten, was kopiert wird
+so-tilo-session-spares-keep = Einen Prozess bereithalten, damit Apps schneller öffnen
 so-tilo-session-clipboard-pin = Die Kopie anheften
 so-tilo-session-clipboard-remove = Eine Kopie aus dem Verlauf entfernen
 so-tilo-session-devices-back-up-identity = Die Identität dieses Rechners sichern

@@ -262,10 +262,32 @@ impl Apps {
         }
     }
 
-    /// Whether the device keeps a spare host: one where it costs too much turns it off.
+    /// Whether the device keeps a spare host: one where it costs too much turns it off, and a
+    /// spare already waiting ends.
     fn spare_processes(&self) -> bool {
-        let mut state = self.state.borrow_mut();
-        state.spares.spare_processes()
+        let on = {
+            let mut state = self.state.borrow_mut();
+            state.spares.spare_processes()
+        };
+        if !on {
+            self.end_ready_hosts();
+        }
+        on
+    }
+
+    /// Let go every spare host waiting to be claimed: the device keeps none.
+    fn end_ready_hosts(&self) {
+        let hosts: Vec<Spare> = {
+            let mut state = self.state.borrow_mut();
+            let (hosts, ready) = std::mem::take(&mut state.spares.ready)
+                .into_iter()
+                .partition(|spare| spare.connection.is_none());
+            state.spares.ready = ready;
+            hosts
+        };
+        for spare in hosts {
+            self.end_by_pid(spare.pid);
+        }
     }
 
     /// Let go every spare host no launch claimed within the daemon's idle wait.

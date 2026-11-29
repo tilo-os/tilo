@@ -2166,6 +2166,12 @@ impl Session {
             .add(Box::new(crate::notifications::Served::new(Rc::clone(
                 &shared.notifications,
             ))));
+        // Whether this device keeps a process ready so apps open without waiting for one, read
+        // and set from Settings.
+        shared
+            .services
+            .borrow_mut()
+            .add(Box::new(crate::spare_setting::Served::new()));
         shared
             .services
             .borrow_mut()
