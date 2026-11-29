@@ -689,8 +689,10 @@ pub struct WorkspaceService {
     /// while it serves.
     actions: std::sync::RwLock<Option<Arc<dyn AppActionServer>>>,
     handlers: Vec<(&'static [u8], Arc<dyn DynProtocolHandler>)>,
-    /// The thread the service makes its writes on, once it made one.
-    writes: std::sync::OnceLock<Option<crate::workspaces::WritesThread>>,
+    /// The thread the service makes its writes on, once it made one. Shared with the names of
+    /// handles that write on it ([`crate::workspaces::Workspaces::carry_record_writes_on`]),
+    /// which keep it running for as long as they can write.
+    writes: std::sync::OnceLock<Option<Arc<crate::workspaces::WritesThread>>>,
 }
 
 impl std::fmt::Debug for WorkspaceService {
@@ -767,15 +769,14 @@ impl WorkspaceService {
                     tracing::warn!(%error, "the workspace service's writes thread did not start");
                 })
                 .ok()
+                .map(Arc::new)
         });
-        let runtime = started
-            .as_ref()
-            .map(crate::workspaces::WritesThread::runtime);
+        let runtime = started.as_ref().map(|thread| thread.runtime());
         // The records this service serves carry their writes there too: a write waits on the key
         // service or a link, and the thread that asked for it may be a record's reactor, which
         // the write needs to run what it awaited.
-        if let Some(runtime) = &runtime {
-            self.workspaces.carry_record_writes_on(runtime.clone());
+        if let Some(thread) = started {
+            self.workspaces.carry_record_writes_on(Arc::clone(thread));
         }
         runtime
     }

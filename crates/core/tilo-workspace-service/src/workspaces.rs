@@ -1275,6 +1275,14 @@ struct WorkspacesInner {
     /// asked for it — nor on the reactor a record's read was made on. `None` when the embedder
     /// named none, in which case the service's own writes thread serves
     /// ([`WorkspacesInner::own_writes`]).
+    ///
+    /// The thread is kept, not only its runtime: a copy of these workspaces outlives the service
+    /// that named it, and a write made through the copy is still one that thread has to run.
+    #[cfg(not(target_arch = "wasm32"))]
+    record_writes: std::sync::OnceLock<Option<std::sync::Arc<WritesThread>>>,
+    /// [`WorkspacesInner::record_writes`] where this device keeps no thread of its own: the
+    /// runtime is all it has.
+    #[cfg(target_arch = "wasm32")]
     record_writes: std::sync::OnceLock<Option<tokio::runtime::Handle>>,
     /// The writes thread this host starts for itself when its embedder names no runtime for its
     /// writes: a host that keeps workspaces without a [`crate::service::WorkspaceService`], as a
@@ -3088,11 +3096,31 @@ impl Workspaces {
             .collect()
     }
 
-    /// Carry this device's writes of a record on `runtime` from now on
+    /// Carry this device's writes of a record on `thread`'s runtime from now on
     /// ([`WorkspacesInner::record_writes`]): the runtime of the service's writes thread, which
-    /// nothing else drives. The first embedder to name one decides it.
-    pub(crate) fn carry_record_writes_on(&self, runtime: tokio::runtime::Handle) {
-        let _ = self.inner.record_writes.set(Some(runtime));
+    /// nothing else drives. The first embedder to name one decides it. The thread itself is kept
+    /// here, not only its runtime: a copy of these workspaces outlives the service that started
+    /// it, and a write made through the copy is still one a thread has to run.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn carry_record_writes_on(&self, thread: std::sync::Arc<WritesThread>) {
+        let _ = self.inner.record_writes.set(Some(thread));
+    }
+
+    /// The runtime an embedder named for this device's writes of a record
+    /// ([`WorkspacesInner::record_writes`]), when it named one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn named_writes_runtime(&self) -> Option<tokio::runtime::Handle> {
+        self.inner
+            .record_writes
+            .get()
+            .and_then(|named| named.as_ref())
+            .map(|thread| thread.runtime())
+    }
+
+    /// [`Self::named_writes_runtime`] where this device keeps no thread of its own.
+    #[cfg(target_arch = "wasm32")]
+    fn named_writes_runtime(&self) -> Option<tokio::runtime::Handle> {
+        self.inner.record_writes.get().cloned().flatten()
     }
 
     /// The runtime a record's writes are carried on: the one the embedder named, else this host's
@@ -3101,11 +3129,7 @@ impl Workspaces {
     /// write never runs on the runtime that asked for it.
     #[must_use]
     pub(crate) fn record_writes_runtime(&self) -> Option<tokio::runtime::Handle> {
-        self.inner
-            .record_writes
-            .get()
-            .cloned()
-            .flatten()
+        self.named_writes_runtime()
             .or_else(|| self.own_writes_runtime())
             .or_else(|| tokio::runtime::Handle::try_current().ok())
     }
@@ -3147,7 +3171,7 @@ impl Workspaces {
         &self,
         work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
     ) -> Result<T, String> {
-        match self.inner.record_writes.get().cloned().flatten() {
+        match self.named_writes_runtime() {
             Some(runtime) => runtime
                 .spawn(work)
                 .await
