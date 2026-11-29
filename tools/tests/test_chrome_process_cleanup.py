@@ -222,7 +222,15 @@ class ChromeProcessCleanup(unittest.TestCase):
             if profile.parent not in homes or not profile.name.startswith('tilo-chrome-'):
                 raise AssertionError('refuse deleting an unidentified profile')
             if profile.exists():
-                shutil.rmtree(profile)
+                try:
+                    shutil.rmtree(profile)
+                except FileNotFoundError:
+                    # chrome.mjs removes its own throwaway profile as the
+                    # browser closes, and it can be mid-way through that as
+                    # this runs: the profile leaving under the walk is that
+                    # cleanup, not a profile left behind.
+                    if profile.exists():
+                        raise
 
     def fixture_facts(self, *, independent=False, root_failure=False, stalled_close=False, close_reply=False, mode=None):
         with tempfile.TemporaryDirectory(prefix='tilo-chrome-lifecycle-') as temporary:
