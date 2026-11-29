@@ -23,13 +23,42 @@ pub(super) fn is_person_here(
     caller: &Caller,
     origin: Option<&super::super::published_invocation::InvocationCaller>,
 ) -> bool {
+    // The person at this device, also when they act through one of their apps here
+    // (`Caller::through_app`): what that app may reach is the workspace's grant to decide.
+    // Never another device, an agent, a bot or a Shortcut's step.
     caller.acting().is_person()
         && super::super::provided::is_local_host_caller(caller, origin)
-        && caller.acting_for_person().is_none()
+        && (caller.acting().app().is_some() || caller.acting_for_person().is_none())
         && !caller.is_foreign_device()
 }
 
 impl AppBrokerState {
+    /// Whether the workspace's policy grants `app` the right to drive `device`, as the person
+    /// made it in Settings › Access: one ordinary grant naming the app on the device's node.
+    fn drive_granted(
+        &self,
+        caller: &Caller,
+        workspace: &str,
+        app: &str,
+        device: &[u8; 32],
+    ) -> bool {
+        self.decide_for(caller, workspace, |workspace, _actor, now| {
+            let node = tilo_action_policy::TreePath::workspace(workspace.id().to_string())
+                .resource(own_device::drive_node(device));
+            workspace
+                .policy
+                .party_of(tilo_action_policy::Grantee::app(app.to_owned()))
+                .decide(
+                    &node,
+                    tilo_action_types::ActionKind::Undoable,
+                    &tilo_action_policy::Context::at_secs(now),
+                )
+                .answer
+                == tilo_action_policy::Answer::Allow
+        })
+        .unwrap_or(false)
+    }
+
     /// Admit one own-device invocation for `caller` and send it on.
     ///
     /// The caller must be the person at this device, confined to a workspace
@@ -76,6 +105,18 @@ impl AppBrokerState {
         let checked = own_device::Invocation::from_argument(&request.argument)
             .and_then(|invocation| invocation.check())
             .map_err(abandon)?;
+        // Another app's actions on the device are reached only where the
+        // workspace grants this app on the device's node. The person's own
+        // actions there need no such grant, as they always did. A missing one
+        // is refused in words naming it, never as an action that does not exist.
+        if let Some(app) = caller.acting().app()
+            && checked.app != app.as_ref()
+            && !self.drive_granted(caller, workspace, app.as_ref(), &checked.device)
+        {
+            return Err(abandon(ActionCallError::Refused {
+                reason: own_device::missing_drive_grant(app.as_ref(), &checked.device),
+            }));
+        }
         let descriptor = forwarding_descriptor();
         let admitted = self
             .admit_host_action(
@@ -210,6 +251,35 @@ mod tests {
         let mut workspace = Workspace::new(WorkspaceId::from_u128(9), "Devices");
         workspace.policy.set_owner(owner.clone());
         let workspace_id = workspace.id().to_string();
+        let mut tree = WorkspaceTree::default();
+        tree.workspaces.push(workspace);
+        let (state, _bridge_rx) = AppBrokerState::test_state(
+            Some(tree.shared().authority()),
+            crate::services::ProcessServices {
+                own_device: Some(network),
+                ..Default::default()
+            },
+        );
+        (state, owner, workspace_id)
+    }
+
+    /// A broker whose workspace grants `app` the right to drive device `[42; 32]`, as the person
+    /// makes it in Settings › Access: one ordinary grant on the device's node.
+    fn granting_state(network: Arc<Network>, app: &str) -> (Arc<AppBrokerState>, String, String) {
+        let owner = hex::encode([41; 32]);
+        let mut workspace = Workspace::new(WorkspaceId::from_u128(9), "Devices");
+        workspace.policy.set_owner(owner.clone());
+        let workspace_id = workspace.id().to_string();
+        let node = tilo_action_policy::TreePath::workspace(workspace_id.clone())
+            .resource(own_device::drive_node(&[42; 32]));
+        workspace.policy.grant(tilo_action_policy::Grant::new(
+            own_device::drive_grant_id(app, &[42; 32]),
+            tilo_action_policy::Grantee::app(app),
+            node,
+            tilo_action_types::KindSet::ALL,
+            tilo_action_policy::Answer::Allow,
+            tilo_action_policy::Grantee::person(owner.clone()),
+        ));
         let mut tree = WorkspaceTree::default();
         tree.workspaces.push(workspace);
         let (state, _bridge_rx) = AppBrokerState::test_state(
@@ -723,24 +793,90 @@ mod tests {
             ));
         }
 
-        phase an_app_reaches_only_its_own_actions_on_another_device;
-        // An application reaches its own actions on another device as the
-        // person using it; another application's actions are not reachable
-        // this way at all, whatever it declared.
+        phase an_app_reaches_another_apps_action_on_a_device_only_with_its_grant;
+        // Its own actions there need no grant. Another app's action needs the
+        // workspace's grant naming this app on the device's node; without it
+        // the call is refused in words naming the grant, never as an action
+        // that does not exist.
         {
-            let (state, owner, workspace) = broker(Arc::new(Network::default()));
+            let network = Arc::new(Network::default());
+            let (state, owner, workspace) = broker(Arc::clone(&network));
             let person = Caller::local_person(owner).in_workspace(workspace);
-            let own = RemoteActionMessage::Invoke(request(&invocation(SETTINGS)));
+            // Its own action is reached; no grant is asked for.
+            let own = request(&invocation(SETTINGS));
+            let own_caller = state
+                .app_api(&person, SETTINGS, &RemoteActionMessage::Invoke(own.clone()))
+                .expect("an app reaches its own action on another device");
+            invoked(&state, &own_caller, &own).expect("its own action is forwarded");
+            // Another app's action is admitted to be decided, then refused for
+            // the missing grant.
+            let other = request(&invocation("so.tilo.notes"));
+            let other_caller = state
+                .app_api(&person, SETTINGS, &RemoteActionMessage::Invoke(other.clone()))
+                .expect("the call is admitted and the grant decides it");
+            match invoked(&state, &other_caller, &other) {
+                Err(ActionCallError::Refused { reason }) => assert!(
+                    reason.contains("no grant") && reason.contains("Settings › Access"),
+                    "the refusal names the missing grant: {reason}"
+                ),
+                other => panic!("expected a refusal naming the grant, got {other:?}"),
+            }
             assert_eq!(
-                state
-                    .app_api(&person, SETTINGS, &own)
-                    .map(|caller| caller.acting().clone())
-                    .ok(),
-                Some(person.acting().clone())
+                network.sent.lock().unwrap().len(),
+                1,
+                "only its own action left this device"
             );
-            let other = RemoteActionMessage::Invoke(request(&invocation("so.tilo.notes")));
-            assert!(state.app_api(&person, SETTINGS, &other).is_err());
-            assert!(state.app_api(&person, "so.tilo.notes", &own).is_err());
+        }
+
+        phase a_grant_lets_the_app_drive_the_device_and_its_absence_refuses;
+        {
+            // With the person's grant naming the app on the device's node, the
+            // app drives another app's action there.
+            let network = Arc::new(Network::default());
+            let (state, owner, workspace) = granting_state(Arc::clone(&network), SETTINGS);
+            let person = Caller::local_person(owner).in_workspace(workspace);
+            let other = request(&invocation("so.tilo.notes"));
+            let caller = state
+                .app_api(&person, SETTINGS, &RemoteActionMessage::Invoke(other.clone()))
+                .expect("admitted");
+            invoked(&state, &caller, &other).expect("the grant lets it drive the device");
+            let sent = network.sent.lock().unwrap().clone();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].0.app, "so.tilo.notes");
+            assert_eq!(sent[0].0.device, [42; 32]);
+
+            // Taking the grant back (a workspace with no such grant) refuses the
+            // same call in words; nothing is sent.
+            let revoked = Arc::new(Network::default());
+            let (state, owner, workspace) = broker(Arc::clone(&revoked));
+            let person = Caller::local_person(owner).in_workspace(workspace);
+            let caller = state
+                .app_api(&person, SETTINGS, &RemoteActionMessage::Invoke(other.clone()))
+                .expect("admitted");
+            assert!(matches!(
+                invoked(&state, &caller, &other),
+                Err(ActionCallError::Refused { .. })
+            ));
+            assert!(revoked.sent.lock().unwrap().is_empty());
+
+            // A device that is not the person's is refused by the host, in words.
+            let refusing = Arc::new(Network {
+                refuse: Some(ActionCallError::Refused {
+                    reason: "the device is not one of the person's enrolled devices".into(),
+                }),
+                ..Network::default()
+            });
+            let (state, owner, workspace) = granting_state(Arc::clone(&refusing), SETTINGS);
+            let person = Caller::local_person(owner).in_workspace(workspace);
+            let caller = state
+                .app_api(&person, SETTINGS, &RemoteActionMessage::Invoke(other.clone()))
+                .expect("admitted");
+            match invoked(&state, &caller, &other) {
+                Err(ActionCallError::Refused { reason }) => {
+                    assert!(reason.contains("not one of"), "{reason}");
+                }
+                other => panic!("a device that is not theirs is refused: {other:?}"),
+            }
         }
     }
 }

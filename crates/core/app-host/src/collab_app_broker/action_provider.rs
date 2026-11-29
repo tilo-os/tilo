@@ -798,15 +798,16 @@ impl AppBrokerState {
                 (access.query || own_view_lookup(app_id, query) || availability_lookup(query))
                     .then(|| person.clone())
             }
-            // Another of the person's devices is reached only for the app's
-            // own actions there, as the person using it; never under the
-            // app's own identity, which holds no reach across devices.
+            // Another of the person's devices is reached as the person using
+            // this app: its own actions there as before, and another app's
+            // where the workspace grants this app on that device, which the
+            // own-device provider decides and refuses in words when missing.
             RemoteActionMessage::Invoke(request)
                 if request.target.provider == tilo_action_services::own_device::PROVIDER =>
             {
                 tilo_action_services::own_device::Invocation::from_argument(&request.argument)
-                    .is_ok_and(|invocation| invocation.app == app_id)
-                    .then(|| person.clone())
+                    .ok()
+                    .map(|_| person.clone().through_app(app_id))
             }
             // A node of the person's own workspace asked about, shared or
             // unshared: what the person did in the app (a window shared to a
