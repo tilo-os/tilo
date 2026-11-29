@@ -41,6 +41,11 @@ struct Fixture {
     workspaces: Workspaces,
     workspace: String,
     author: [u8; 32],
+    /// Another member device of the host's person, certified here and not the writer of the
+    /// frames the fixture makes: a sender that is not a write's author.
+    stranger: [u8; 32],
+    host_key: ed25519_dalek::SigningKey,
+    host_cert: tilo_user_identity::DeviceCert,
     frames: Frames,
 }
 
@@ -115,6 +120,7 @@ async fn fixture() -> Fixture {
     let workspace = created.workspace.clone();
     declare_app(&server, APP, &surface());
     let (member_key, member_cert) = member_device(&workspaces, &workspace, &cert, 3).await;
+    let (stranger_key, _stranger_cert) = member_device(&workspaces, &workspace, &cert, 4).await;
     let workspace_id = collab_types::WorkspaceId::parse(&workspace).unwrap();
     let content = key_group::KeyGroup::create(
         workspace_id,
@@ -137,6 +143,9 @@ async fn fixture() -> Fixture {
         workspaces,
         workspace: workspace.clone(),
         author,
+        stranger: stranger_key.verifying_key().to_bytes(),
+        host_key: key.clone(),
+        host_cert: cert.clone(),
         frames: Frames {
             peer,
             doc: automerge::AutoCommit::new(),
@@ -154,6 +163,53 @@ impl Fixture {
         (0..count)
             .map(|n| self.frames.next(&format!("w{n}")))
             .collect()
+    }
+
+    /// Fold the record's sealed history on the host's copy, as the host does at its bound: the
+    /// fold covers every write the copy holds, so the exact index drops them.
+    async fn fold(&self) {
+        let held = self.workspaces.workspace(&self.workspace).await.unwrap();
+        let hosted = held.lock().await;
+        let artifact = collab_types::document_artifact_id(APP, &self.workspace, RECORD);
+        let content = self.frames.content.clone();
+        let mut open = |op: &collab_types::SignedOp| {
+            let ciphertext =
+                collab_types::sealed_ciphertext(op).map_err(|error| error.to_string())?;
+            let metadata = op.encryption.ok_or("not sealed")?;
+            content
+                .open_content(op.artifact, &metadata, &ciphertext)
+                .map(|bytes| bytes.to_vec())
+                .map_err(|error| error.to_string())
+        };
+        let mut seal = |frame: &[u8]| {
+            content
+                .seal_content(
+                    artifact,
+                    collab_types::ContentRetention::of_frame(frame),
+                    frame,
+                )
+                .map_err(|error| error.to_string())
+        };
+        let now = tilo_clock::wall();
+        let mut peer = hosted.peer();
+        let mut ops = peer
+            .publication()
+            .draft_sealed_compaction(
+                (APP, RECORD),
+                None,
+                None,
+                &mut open,
+                &mut seal,
+                self.host_cert.device_public_key,
+                now,
+            )
+            .expect("the host drafts the record's compaction");
+        for op in &mut ops {
+            collab_types::sign_op(op, &self.host_key).expect("the host signs its compaction");
+        }
+        peer.publication_mut()
+            .admit_sealed_compaction(APP, RECORD, None, ops, now)
+            .expect("the host admits its compaction");
     }
 
     /// Carry `frames` to the host as its workspace's link does, and as the workspace's follower
@@ -220,6 +276,224 @@ async fn a_write_the_link_never_admitted_is_admitted_in_full() {
         Some(automerge::Value::from("second".to_owned()).into_owned()),
         "both writes the link never admitted are in the copy"
     );
+    fixture.server.shutdown().await;
+}
+
+/// The envelope one carried frame holds.
+fn envelope(frame: &(neighbour_wire::NeighbourMsg, Vec<u8>)) -> collab_types::SignedOp {
+    let neighbour_wire::NeighbourMsg::AppDocument { envelope, .. } = &frame.0 else {
+        panic!("a member's write is a document frame")
+    };
+    (**envelope).clone()
+}
+
+/// The frame `base` carries, with `envelope` as its write.
+fn with_envelope(
+    base: &(neighbour_wire::NeighbourMsg, Vec<u8>),
+    envelope: collab_types::SignedOp,
+) -> neighbour_wire::NeighbourMsg {
+    let neighbour_wire::NeighbourMsg::AppDocument {
+        peer,
+        app_id,
+        cluster_id,
+        document_id,
+        readers,
+        ..
+    } = &base.0
+    else {
+        panic!("a member's write is a document frame")
+    };
+    neighbour_wire::NeighbourMsg::AppDocument {
+        peer: *peer,
+        app_id: app_id.clone(),
+        cluster_id: cluster_id.clone(),
+        document_id: document_id.clone(),
+        readers: readers.clone(),
+        envelope: Box::new(envelope),
+    }
+}
+
+/// The same write with other bytes, signed by `key`: another sealed change at the same number.
+fn other_bytes(
+    envelope: &collab_types::SignedOp,
+    key: &ed25519_dalek::SigningKey,
+) -> collab_types::SignedOp {
+    let mut copy = envelope.clone();
+    if let Some(first) = copy.payload.first_mut() {
+        *first ^= 0xff;
+    }
+    collab_types::sign_op(&mut copy, key).expect("the member signs another write");
+    copy
+}
+
+/// The host's copy answers only for the very bytes its exact index holds. A number a fold
+/// covered is no evidence: a frame at it is admitted in full. A forged one is refused, and the
+/// host files its verdict; one with other bytes is decided again, never passed over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_frame_the_exact_index_holds_is_the_only_one_let_go() {
+    let mut fixture = fixture().await;
+    let frames = fixture.frames_of(3);
+    let folded = envelope(&frames[1]);
+    let link = fixture
+        .workspaces
+        .direct()
+        .link(collab_types::WorkspaceId::parse(&fixture.workspace).unwrap())
+        .expect("the host serves the workspace");
+    for (message, body) in &frames {
+        link.admit_one(fixture.author, message.clone()).await;
+        fixture
+            .workspaces
+            .absorb_member_write(&fixture.workspace, fixture.author, body)
+            .await
+            .expect("the workspace follows the write");
+    }
+    drop(link);
+    {
+        let held = fixture
+            .workspaces
+            .workspace(&fixture.workspace)
+            .await
+            .unwrap();
+        let hosted = held.lock().await;
+        assert!(
+            hosted
+                .peer()
+                .holds_recorded_write(APP, RECORD, fixture.author, &folded),
+            "the write the link admitted is the one let go"
+        );
+    }
+
+    fixture.fold().await;
+    {
+        let held = fixture
+            .workspaces
+            .workspace(&fixture.workspace)
+            .await
+            .unwrap();
+        let hosted = held.lock().await;
+        assert!(
+            !hosted
+                .peer()
+                .holds_recorded_write(APP, RECORD, fixture.author, &folded),
+            "a folded number is no evidence of the bytes it was written with"
+        );
+        let elsewhere = other_bytes(&folded, &fixture.frames.key);
+        assert!(
+            !hosted
+                .peer()
+                .holds_recorded_write(APP, RECORD, fixture.author, &elsewhere),
+            "other bytes at a folded number reach the full admission"
+        );
+        assert!(
+            !hosted
+                .peer()
+                .holds_recorded_write(APP, RECORD, [0x42; 32], &folded),
+            "a sender that is not its author reaches the full admission"
+        );
+    }
+
+    // A write the index holds exactly is let go, as the link admits it.
+    let next = fixture.frames.next("after the fold");
+    let next_envelope = envelope(&next);
+    let link = fixture
+        .workspaces
+        .direct()
+        .link(collab_types::WorkspaceId::parse(&fixture.workspace).unwrap())
+        .expect("the host serves the workspace");
+    link.admit_one(fixture.author, next.0.clone()).await;
+    fixture
+        .workspaces
+        .absorb_member_write(&fixture.workspace, fixture.author, &next.1)
+        .await
+        .expect("the workspace follows the write");
+    drop(link);
+    {
+        let held = fixture
+            .workspaces
+            .workspace(&fixture.workspace)
+            .await
+            .unwrap();
+        let hosted = held.lock().await;
+        assert!(
+            hosted
+                .peer()
+                .holds_recorded_write(APP, RECORD, fixture.author, &next_envelope),
+            "the exact write the copy holds is let go"
+        );
+    }
+    fixture.server.shutdown().await;
+}
+
+/// A forged frame at a folded number is refused by the full admission, and the host files its
+/// verdict where its author reads why it is not there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_forged_frame_at_a_folded_number_is_refused_and_filed() {
+    let mut fixture = fixture().await;
+    let frames = fixture.frames_of(3);
+    let folded = envelope(&frames[1]);
+    let link = fixture
+        .workspaces
+        .direct()
+        .link(collab_types::WorkspaceId::parse(&fixture.workspace).unwrap())
+        .expect("the host serves the workspace");
+    for (message, body) in &frames {
+        link.admit_one(fixture.author, message.clone()).await;
+        fixture
+            .workspaces
+            .absorb_member_write(&fixture.workspace, fixture.author, body)
+            .await
+            .expect("the workspace follows the write");
+    }
+    drop(link);
+    fixture.fold().await;
+
+    let mut forged = folded.clone();
+    forged.signature.0[0] ^= 0xff;
+    let message = with_envelope(&frames[1], forged);
+    {
+        let held = fixture
+            .workspaces
+            .workspace(&fixture.workspace)
+            .await
+            .unwrap();
+        let hosted = held.lock().await;
+        let followed = hosted.follow(fixture.author, message.clone());
+        assert!(
+            followed.refused.is_some(),
+            "a signature that is no author's is refused, not let go as a folded number"
+        );
+    }
+    fixture
+        .workspaces
+        .absorb_member_write(
+            &fixture.workspace,
+            fixture.author,
+            &postcard::to_stdvec(&message).unwrap(),
+        )
+        .await
+        .expect("the workspace files its verdict on the write");
+    {
+        let held = fixture
+            .workspaces
+            .workspace(&fixture.workspace)
+            .await
+            .unwrap();
+        let hosted = held.lock().await;
+        assert!(
+            hosted
+                .peer()
+                .workspace()
+                .files_write_refusal(&fixture.host_cert, &message),
+            "the host filed why the write is not there"
+        );
+        assert!(
+            hosted
+                .follow(fixture.stranger, with_envelope(&frames[1], folded.clone()))
+                .refused
+                .is_some(),
+            "a certified sender that is not the write's author is refused"
+        );
+    }
     fixture.server.shutdown().await;
 }
 

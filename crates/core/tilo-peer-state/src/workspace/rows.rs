@@ -253,9 +253,9 @@ pub(crate) fn written_rows(
 const WRITTEN_SINCE_STEPS: usize = 8;
 
 /// The document keys the changes `doc` holds beyond `heads` wrote under, as [`touched`] names
-/// them: read back from the newest change along single parents, a few at most, so a document
-/// a few changes of its own past `heads` costs those changes. `None` when the history since is
-/// any other shape, or the changes do not say where they wrote.
+/// them: read back from the newest change through its parents, a few at most, so a document a few
+/// changes of its own past `heads` costs those changes. `None` when `heads` is not reached in
+/// those changes, or the changes do not say where they wrote.
 pub(crate) fn written_since(
     doc: &AutoCommit,
     heads: &[automerge::ChangeHash],
@@ -267,9 +267,11 @@ pub(crate) fn written_since(
 }
 
 /// The changes `doc` holds beyond the first heads `reached` accepts, read back from its newest
-/// change along single parents, at most `steps` of them: `None` when the history is any other
-/// shape. The walk reads the change graph alone, and the changes found are built in one pass:
-/// building each change from the operations costs the document, not the change.
+/// change through its parents, at most `steps` of them: `None` when no state within them is
+/// reached. A merge's dependencies name more than the state they reach, so each step's heads are
+/// the frontier's changes no other of them descends from ([`state_heads`]), and the walk reads the
+/// change graph alone: the changes found are built in one pass, which costs the document, not the
+/// change.
 pub(crate) fn changes_back_to(
     doc: &AutoCommit,
     steps: usize,

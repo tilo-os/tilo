@@ -245,6 +245,33 @@ pub enum TransportOrigin {
     RetainedNativePublication { publisher: [u8; 32] },
     UntrustedPresence([u8; 32]),
 }
+impl StatePeer {
+    /// The address of the certificate roster this copy holds: a copy of it has the same, one a
+    /// certificate was added to another.
+    pub(crate) fn certificates_address(&self) -> usize {
+        self.core.certificates.address()
+    }
+
+    /// The revocations this copy holds, each as its root, device and time, in one order: two
+    /// copies that hold the same answer equal, and one a revocation joined answers another.
+    pub(crate) fn revocations_held(&self) -> Vec<([u8; 32], [u8; 32], u64)> {
+        let mut held: Vec<_> = self
+            .core
+            .revocations
+            .iter()
+            .map(|entry| {
+                (
+                    entry.user_public_key,
+                    entry.revoked_device_public_key,
+                    entry.revoked_at_ns,
+                )
+            })
+            .collect();
+        held.sort_unstable();
+        held
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Route {
     app: String,

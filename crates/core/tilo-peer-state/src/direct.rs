@@ -1327,12 +1327,16 @@ struct Admission {
     workspace: tilo_desktop_model::WorkspaceId,
 }
 
-/// What [`Inner::retire_asked`] remembers: the workspace's heads, and each unchecked
-/// checkpoint's app, record, author and number with the signature of the checkpoint leading its
-/// record.
+/// What [`Inner::retire_asked`] remembers: the workspace's heads, the certificate roster and
+/// revocations a device's keys are counted under, and each unchecked checkpoint's app, record,
+/// author and number with the signature of the checkpoint leading its record. A check arrives as
+/// a workspace change, a revocation as a hello of its own, and another checkpoint leading a
+/// record is a new lead; nothing else decides whether the writes a checkpoint stands for may go.
 #[cfg(not(target_arch = "wasm32"))]
 type RetireAsked = Option<(
     Option<Vec<automerge::ChangeHash>>,
+    usize,
+    Vec<([u8; 32], [u8; 32], u64)>,
     Vec<(String, String, [u8; 32], u64, Option<[u8; 64]>)>,
 )>;
 
@@ -5333,18 +5337,19 @@ impl DirectSync {
             .collect())
     }
 
-    /// Let go of the writes of each sealed compaction every device with its record's keys has
-    /// checked: the checks reach this device in the workspace's own document, any message later.
-    #[cfg(not(target_arch = "wasm32"))]
     /// Whether the question [`Self::retire_checked`] asks of `unchecked` was answered at this
-    /// workspace state already: a device's check of a checkpoint arrives as a workspace change,
-    /// and one checkpoint leading a record in another's place is a new lead, so nothing else
-    /// decides whether the writes a checkpoint stands for may go.
+    /// workspace state already. A device's check of a checkpoint arrives as a workspace change; a
+    /// revocation arrives as a hello of its own, under the roster and revocations the devices
+    /// holding the record's keys are counted with; and a checkpoint leading a record in another's
+    /// place is a new lead. Nothing else decides whether the writes a checkpoint stands for may
+    /// go.
     #[cfg(not(target_arch = "wasm32"))]
     fn retire_answered(&self, unchecked: &[crate::store::UncheckedCheckpoint]) -> bool {
         let asked: RetireAsked = {
             let replica = self.0.replica.lock();
             let heads = replica.workspace_heads();
+            let certificates = replica.certificates_address();
+            let revocations = replica.revocations_held();
             let led = unchecked
                 .iter()
                 .map(|checkpoint| {
@@ -5362,7 +5367,7 @@ impl DirectSync {
                 })
                 .collect();
             drop(replica);
-            Some((heads, led))
+            Some((heads, certificates, revocations, led))
         };
         let mut last = self.0.retire_asked.lock_recover();
         if last.as_ref() == asked.as_ref() {
@@ -5372,6 +5377,9 @@ impl DirectSync {
         false
     }
 
+    /// Let go of the writes of each sealed compaction every device with its record's keys has
+    /// checked: the checks reach this device in the workspace's own document, any message later.
+    #[cfg(not(target_arch = "wasm32"))]
     fn retire_checked(&self, store: &Store, workspace: WorkspaceId) {
         let unchecked = store.unchecked(workspace);
         if !unchecked.is_empty() && !self.retire_answered(&unchecked) {
@@ -6325,6 +6333,47 @@ mod tests {
         )
         .unwrap();
         DirectSync::new(peer, key.clone())
+    }
+
+    /// A checkpoint's retirement question is asked again when a revocation arrives, though no
+    /// workspace change came with it: the devices with the record's keys are counted under the
+    /// revocations this copy holds.
+    #[test]
+    fn a_revocation_alone_asks_a_checkpoints_question_again() {
+        let root = SigningKey::from_bytes(&[0x61; 32]);
+        let roster = vec![device(&root, 0x62), device(&root, 0x63)];
+        let link = link(&roster, RevocationList::new());
+        let unchecked = vec![crate::store::UncheckedCheckpoint {
+            app: "so.tilo.chat".into(),
+            record: "lounge".into(),
+            author: roster[0].0.verifying_key().to_bytes(),
+            seq: 1,
+        }];
+        assert!(!link.retire_answered(&unchecked), "the question is asked");
+        assert!(
+            link.retire_answered(&unchecked),
+            "and not asked again as the state stands"
+        );
+        // The authority's device carries the other one's revocation: revocations alone, no
+        // change to the workspace's document.
+        let hello = NeighbourMsg::IdentityHello {
+            protocol: neighbour_wire::PEER_PROTOCOL_VERSION,
+            cert: Box::new(roster[0].1.clone()),
+            revocations: vec![revocation(&root, roster[1].0.verifying_key().to_bytes())],
+        };
+        link.replica()
+            .write(|peer| {
+                peer.receive_from(
+                    TransportOrigin::UntrustedPresence(roster[0].1.device_public_key),
+                    hello,
+                    tilo_clock::wall(),
+                )
+            })
+            .unwrap();
+        assert!(
+            !link.retire_answered(&unchecked),
+            "a revocation asks the checkpoint's question again"
+        );
     }
 
     /// A copy reads the apps the workspace runs only from the host it dialled, in that host's own

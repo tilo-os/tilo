@@ -3451,6 +3451,73 @@ fn check_as(peer: &mut StatePeer, key: &SigningKey, keys: &ContentKeys, now: Sys
         .unwrap();
 }
 
+/// A checkpoint whose only device with the record's keys is its author is reached by that
+/// device's own check, and its writes may go: the key holders are counted under the revocations
+/// this copy holds, and a revocation arrives without a workspace change.
+#[test]
+fn a_checkpoint_the_only_device_that_holds_its_keys_checked_is_reached() {
+    let mut f = fixture();
+    let keys = f.keys();
+    let first = write(
+        &f.replica,
+        &f.other,
+        &keys,
+        &Author::new(&f.replica).edit("other", "kept"),
+        f.now,
+    );
+    admit(&mut f.replica, &f.other, first, f.now);
+    let compaction = envelope_of(&mint(&mut f.replica, &keys, &f.owner, f.now).unwrap());
+    let reached = |peer: &StatePeer, compaction: &SignedOp| {
+        peer.publication().checkpoint_reached(
+            (APP, RECORD),
+            (*compaction.author.as_bytes(), compaction.seq),
+        )
+    };
+    check_as(&mut f.replica, &f.owner, &keys, f.now);
+    assert!(
+        !reached(&f.replica, &compaction),
+        "the other devices with the keys have not checked it"
+    );
+
+    // The other two devices with the keys are revoked: no workspace change, only revocations the
+    // copy holds. The checkpoint's author is the only device with the record's keys then, and its
+    // own check reaches the checkpoint.
+    revoke(&mut f.replica, &SigningKey::from_bytes(&[1; 32]), &f.other);
+    revoke(
+        &mut f.replica,
+        &SigningKey::from_bytes(&[110; 32]),
+        &f.editor,
+    );
+    assert_eq!(
+        f.replica
+            .document_key_holders(APP, RECORD, f.now)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        vec![f.owner.verifying_key().to_bytes()],
+        "the checkpoint's author alone holds the record's keys"
+    );
+    assert!(
+        reached(&f.replica, &compaction),
+        "its only key holder checked it: a store drops its writes"
+    );
+}
+
+/// Revoke `device` of `root`'s person in `peer`'s revocations, as a hello of that person's
+/// device carries it: no change to the workspace's document.
+fn revoke(peer: &mut StatePeer, root: &SigningKey, device: &SigningKey) {
+    use tilo_user_identity::{RevocationEntry, RevocationReason, sign_revocation_entry};
+    let mut entry = RevocationEntry {
+        user_public_key: root.verifying_key().to_bytes(),
+        revoked_device_public_key: device.verifying_key().to_bytes(),
+        revoked_at_ns: 1,
+        reason: RevocationReason::Retired,
+        signature: [0; 64],
+    };
+    sign_revocation_entry(&mut entry, root).unwrap();
+    peer.core.revocations.insert(entry).unwrap();
+}
+
 /// A checkpoint that holds exactly what the writes it stands in for merge to is read, and those
 /// writes stay beside it, where a reader checks it, until every device with the record's keys
 /// checked it: only the next checkpoint drops them then.

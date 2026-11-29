@@ -275,18 +275,30 @@ impl StatePeer {
         }
     }
 
-    /// Whether this copy recorded `op`, a sealed write of `record` of `app`, exactly: the write a
-    /// link admits before the workspace's copy follows it, so the follower's own decision would
-    /// be its duplicate. Answered from the exact admission index (a logarithm in the record's
-    /// history); `false` for anything this copy has no evidence of, which is then admitted in
-    /// full.
+    /// Whether this copy recorded `op`, a sealed write `author`'s device of `record` of `app`, as
+    /// itself: the write a link admits before the workspace's copy follows it, so the follower's
+    /// decision would be its duplicate. Only an entry the exact index holds for these very bytes
+    /// answers yes. One a compaction folded names its writers' numbers, never their signatures,
+    /// so a frame at a folded number is no evidence of this one and is admitted in full. Costs the
+    /// record's history a logarithm, never a walk.
     #[must_use]
-    pub fn holds_recorded_write(&self, app: &str, record: &str, op: &SignedOp) -> bool {
-        self.core.exact_selected
-            && op.encryption.is_some()
-            && self
-                .recorded_write(app, &self.core.workspace, record, op)
-                .is_ok_and(|recorded| recorded.is_some())
+    pub fn holds_recorded_write(
+        &self,
+        app: &str,
+        record: &str,
+        author: [u8; 32],
+        op: &SignedOp,
+    ) -> bool {
+        if !self.core.exact_selected
+            || op.encryption.is_none()
+            || op.author.as_bytes() != &author
+            || self.quarantined_route(app, record)
+        {
+            return false;
+        }
+        DocumentAdmission::from_op(&self.core.workspace, app, record, op).is_ok_and(|admission| {
+            self.core.exact_admissions.get(&admission.key) == Some(&admission.operation_id)
+        })
     }
 
     /// Whether `op` is a sealed write the checkpoint leading the record's history stands in for

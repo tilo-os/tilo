@@ -129,6 +129,31 @@ fn fixture_now() -> SystemTime {
         .unwrap()
 }
 
+/// A history kept and opened again still says its writes await resealing: the one bit survives
+/// the durable encoding, so a device that restarts still seals the document again.
+#[test]
+fn a_history_kept_and_opened_again_still_awaits_resealing() {
+    let Sealed { peer, .. } = sealed();
+    assert!(peer.publication().awaiting_reseal(APP, DOC));
+    let again = StatePeer::restore(
+        &peer.durable().unwrap(),
+        WORKSPACE,
+        device(1, 2).1,
+        vec![],
+        RevocationList::new(),
+        fixture_now(),
+    )
+    .unwrap();
+    assert!(
+        again.publication().awaiting_reseal(APP, DOC),
+        "the writes still await resealing after a restart"
+    );
+    assert_eq!(
+        again.publication().sealed_to_compact(),
+        vec![(APP.to_owned(), DOC.to_owned())]
+    );
+}
+
 tilo_test_env::scenario! {
     fn a_document_sealed_before_reader_sets_is_sealed_again_and_keeps_its_originals;
 

@@ -21,6 +21,10 @@ impl<T> Shared<T> {
     pub(crate) fn ptr_eq(a: &Self, b: &Self) -> bool {
         Arc::ptr_eq(&a.0, &b.0)
     }
+    /// The address of the value shared: a copy of it has the same, one changed from it another.
+    pub(crate) fn address(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
 }
 impl<T> Clone for Shared<T> {
     fn clone(&self) -> Self {

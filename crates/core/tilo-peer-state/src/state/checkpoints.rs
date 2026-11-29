@@ -570,21 +570,12 @@ impl StatePeer {
         let Ok(wrapper) = SealedCompaction::parse(checkpoint) else {
             return false;
         };
-        let checks = self.checkpoint_checks(app, record);
-        // No device but the checkpoint's author checked it, so not every device with the record's
-        // keys has, whatever they are: the set of them is not worked out for an answer that is
-        // already no.
-        if !checks
-            .iter()
-            .any(|check| check.by != *checkpoint.author.as_bytes())
-        {
-            return false;
-        }
         let checkers = self.checkpoint_checkers(app, record);
         if checkers.is_empty() {
             return false;
         }
-        let reached: BTreeSet<[u8; 32]> = checks
+        let reached: BTreeSet<[u8; 32]> = self
+            .checkpoint_checks(app, record)
             .into_iter()
             .filter(|check| check.reaches(&wrapper))
             .map(|check| check.by)
