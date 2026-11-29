@@ -590,13 +590,23 @@ fn paint_art(
 ) {
     let theme = ctx.theme;
     let colors = &theme.tokens.colors;
+    // A cover that has none yet still stands as one: its tile wears an edge, so a pale theme's
+    // raised fill does not melt into the ground it lands on.
     let neutral_tile = |ctx: &mut PaintCtx<'_>| {
+        let shape = RoundedRect::from_rect(art, radius);
         ctx.scene.fill(
             Fill::NonZero,
             ctx.transform,
             colors.surfaces.raised,
             None,
-            &RoundedRect::from_rect(art, radius),
+            &shape,
+        );
+        ctx.scene.stroke(
+            &vello::kurbo::Stroke::new(1.0),
+            ctx.transform,
+            tilo_ui_base::surface::edge_on(colors.surfaces.raised),
+            None,
+            &shape,
         );
     };
     match kind {

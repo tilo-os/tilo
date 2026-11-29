@@ -5,7 +5,7 @@ use tilo_actions::ActionBinding;
 use tilo_ui_app::app::driver::Driver;
 use tilo_ui_app::state::State;
 use tilo_ui_app::widget::Text;
-use tilo_ui_app::widget::internals::media_transport::{Metrics, layout_for_test};
+use tilo_ui_app::widget::internals::media_transport::{Form, Metrics, layout_for_test};
 use tilo_ui_app::widget::media_transport::*;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::ContentKind;
@@ -448,6 +448,52 @@ fn a_band_laid_out_for_a_finger_keeps_its_controls_their_target() {
     assert!(
         checked >= 7,
         "the band was laid out at every width: {checked}"
+    );
+}
+
+/// A track whose length nothing knows has no rail and no time to read: the band says what plays
+/// and who made it, and nothing of a position it cannot tell.
+#[test]
+fn a_track_of_no_known_length_shows_no_rail_or_times() {
+    let mut state = playing();
+    state.duration_ms = 0.0;
+    let mut m = Metrics::of(&Theme::dark());
+    m.time = 32.0;
+    for width in [320.0, 768.0, 1280.0] {
+        let (_, rects, height) = layout_for_test(&state, &handed_for_test(&actions()), &m, width);
+        for index in [ELAPSED, SCRUBBER, TOTAL] {
+            assert_eq!(
+                rects[index].area(),
+                0.0,
+                "at {width}: no time or rail stands without a length"
+            );
+        }
+        let (_, _, found) = layout_for_test(&playing(), &handed_for_test(&actions()), &m, width);
+        assert!(
+            height < found,
+            "at {width}: the band is shorter without a rail ({height:.0} against {found:.0})"
+        );
+    }
+}
+
+/// A cover that has none yet takes no room in a narrow band: the words that say what plays take
+/// its place instead of standing beside a blank tile.
+#[test]
+fn a_narrow_band_leaves_an_empty_cover_out() {
+    let mut state = playing();
+    state.art = TransportArt::Placeholder;
+    state.art_name = String::new();
+    let mut m = Metrics::of(&Theme::dark());
+    m.time = 32.0;
+    let (form, empty, _) = layout_for_test(&state, &handed_for_test(&actions()), &m, 320.0);
+    assert_eq!(form, Form::Compact);
+    assert_eq!(empty[ART].area(), 0.0, "the blank cover takes nothing");
+    let (_, covered, _) = layout_for_test(&playing(), &handed_for_test(&actions()), &m, 320.0);
+    assert!(
+        empty[SONG].width() > covered[SONG].width(),
+        "the song gets the cover's room ({:.0} against {:.0})",
+        empty[SONG].width(),
+        covered[SONG].width()
     );
 }
 

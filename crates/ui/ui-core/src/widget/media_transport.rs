@@ -1146,8 +1146,16 @@ impl tilo_ui_base::widget::Decorator for Scrubber {
     }
 }
 
+#[cfg(not(any(test, feature = "test-support")))]
 const ART: usize = 0;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub const ART: usize = 0;
+#[cfg(not(any(test, feature = "test-support")))]
 const SONG: usize = 1;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub const SONG: usize = 1;
 const LIKE: usize = 2;
 const LYRICS: usize = 3;
 const SHUFFLE: usize = 4;
@@ -1203,9 +1211,21 @@ fn present(index: usize, state: &TransportState, form: Form, handed: &[bool; CHI
     if !handed[index] {
         return false;
     }
+    // A track whose length nothing knows has no rail to stand on and no time to read: the band
+    // shows what plays and who made it, and nothing of a position it cannot tell.
+    if matches!(index, ELAPSED | SCRUBBER | TOTAL) && state.duration_ms <= 0.0 {
+        return false;
+    }
     let wide = form != Form::Compact;
     match index {
-        ART => state.art != TransportArt::None,
+        // An empty cover is no cover: a narrow band keeps the room for the words that say what
+        // plays, not for a blank tile.
+        ART => {
+            state.art != TransportArt::None
+                && !(form == Form::Compact
+                    && state.art == TransportArt::Placeholder
+                    && state.art_name.trim().is_empty())
+        }
         LIKE => wide && state.liked.is_some(),
         LYRICS => wide && state.lyrics.is_some(),
         SHUFFLE => wide && state.shuffle.is_some(),
@@ -1721,7 +1741,12 @@ fn layout(
     let form = m.form(width);
     let on = std::array::from_fn(|index| present(index, state, form, handed));
     let mut rects = [Rect::ZERO; CHILDREN];
-    let height = m.height(form);
+    let known = state.duration_ms > 0.0;
+    let height = if known {
+        m.height(form)
+    } else {
+        m.height(form) - m.tight - m.scrub()
+    };
     let (x0, x1) = (m.section, (width - m.section).max(m.section));
     let y0 = m.sibling;
     let top = m.top(form);
@@ -1738,10 +1763,12 @@ fn layout(
         run.push_back(VOLUME_MENU, m.control_side(), m.control_side(), m.sibling);
         run.push_back(NEXT, m.skip, m.skip, m.related);
         run.push_back(PLAY, m.play, m.play, m.related);
-        run.push_back(PREVIOUS, m.skip, m.skip, m.sibling);
+        run.push_back(PREVIOUS, m.skip, m.skip, m.related);
         let end = run.x;
         place_song(&mut rects, on, m, (x0, end), top, mid);
-        place_scrub(&mut rects, m, x0, x1, scrub_y);
+        if known {
+            place_scrub(&mut rects, m, x0, x1, scrub_y);
+        }
         return (form, rects, height);
     }
     let inner = x1 - x0;
@@ -1788,7 +1815,9 @@ fn layout(
     run.push(PLAY, m.play, m.related);
     run.push(NEXT, m.skip, m.sibling);
     run.push(REPEAT, m.control_side(), 0.0);
-    place_scrub(&mut rects, m, c0, c1, scrub_y);
+    if known {
+        place_scrub(&mut rects, m, c0, c1, scrub_y);
+    }
     (form, rects, height)
 }
 
