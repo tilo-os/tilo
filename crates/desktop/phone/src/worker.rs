@@ -384,7 +384,11 @@ fn serve(
                 refused,
                 apps_refused: now.apps_refused.take(),
             };
-            drop(now);
+        }
+        // The view reads what was seen on every frame: the wait for the next ask, and a sign-in
+        // it runs, never hold it.
+        drop(now);
+        if moved {
             wake();
         }
         match asked.recv_timeout(READ_AGAIN) {

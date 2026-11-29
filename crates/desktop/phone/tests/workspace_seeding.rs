@@ -60,4 +60,19 @@ fn a_tampered_package_the_apk_carries_is_refused_at_seeding() {
     )
     .expect("the phone's device starts");
     assert_eq!(worker.seen().apps_refused.as_deref(), Some(words.as_str()));
+
+    // The view reads what the worker saw on every frame, so a read never waits on the worker:
+    // not while it waits for the next ask, nor while it reads the device again.
+    let reading = std::time::Instant::now();
+    let mut slowest = std::time::Duration::ZERO;
+    while reading.elapsed() < std::time::Duration::from_secs(5) {
+        let read = std::time::Instant::now();
+        drop(worker.seen());
+        slowest = slowest.max(read.elapsed());
+        std::thread::park_timeout(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        slowest < std::time::Duration::from_millis(500),
+        "a frame's read of what the phone saw waited {slowest:?}"
+    );
 }
