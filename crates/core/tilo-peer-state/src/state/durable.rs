@@ -280,104 +280,6 @@ enum Digests {
     Taken,
 }
 
-/// Each document of `documents` decoded, in their order: a few at a time, as a start with
-/// many documents spends its time here and one decoded at a time made it wait for every part
-/// in turn.
-fn decode_documents(documents: &[DurableDocument]) -> Vec<Result<CachedDocument, String>> {
-    /// Documents decoded at once: enough to keep the cores and the disks busy without
-    /// holding a workspace's worth of decoders.
-    #[cfg(not(target_arch = "wasm32"))]
-    const AT_ONCE: usize = 4;
-    // A wasm build has no threads to decode on: it decodes in this one.
-    #[cfg(target_arch = "wasm32")]
-    let workers = 1;
-    #[cfg(not(target_arch = "wasm32"))]
-    let workers = std::thread::available_parallelism()
-        .map_or(1, std::num::NonZeroUsize::get)
-        .clamp(1, AT_ONCE)
-        .min(documents.len().max(1));
-    if workers == 1 {
-        return documents.iter().map(decode_document).collect();
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        documents.iter().map(decode_document).collect()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let ready: std::sync::Mutex<Vec<Option<Result<CachedDocument, String>>>> =
-            std::sync::Mutex::new(documents.iter().map(|_| None).collect());
-        // The helpers decode for this thread's caller: a workspace restoring many documents
-        // takes its turn at the shared workers as one caller, not as one per helper.
-        let caller = tilo_automerge_isolate::Caller::current();
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| {
-                    caller.enter(|| {
-                        loop {
-                            let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            let Some(document) = documents.get(at) else {
-                                break;
-                            };
-                            let decoded = decode_document(document);
-                            let mut ready = ready
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            if let Some(held) = ready.get_mut(at) {
-                                *held = Some(decoded);
-                            }
-                        }
-                    });
-                });
-            }
-        });
-        let ready = ready
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        ready
-            .into_iter()
-            .map(|held| held.unwrap_or_else(|| Err("a document was not decoded".to_owned())))
-            .collect()
-    }
-}
-
-fn decode_document(document: &DurableDocument) -> Result<CachedDocument, String> {
-    loaded(
-        &document.bytes,
-        &format!("{}/{}", document.route.app, document.route.record),
-    )
-}
-
-/// `bytes`, a document as durable state kept it, loaded. One an earlier layout kept with a
-/// waiting change that no longer applies beside its history loads without that change
-/// ([`crate::cached_document::load_without_superseded_waiting`]), and says what it left out:
-/// what it applied is all there, and it is written in this build's layout when next kept.
-fn loaded(bytes: &[u8], what: &str) -> Result<CachedDocument, String> {
-    let error = match tilo_automerge_isolate::load(bytes) {
-        Ok(doc) => return Ok(CachedDocument::from(doc)),
-        Err(error) => error.to_string(),
-    };
-    let (mut doc, left_out) = crate::cached_document::load_without_superseded_waiting(bytes)
-        .map_err(|recovering| {
-            format!("{error} (and without its superseded waiting changes: {recovering})")
-        })?;
-    for change in &left_out {
-        tracing::warn!(
-            document = what,
-            actor = %change.actor_id(),
-            seq = change.seq(),
-            hash = %change.hash(),
-            %error,
-            "a stored document kept a waiting change of a history its own replaced; it opens without it"
-        );
-    }
-    // Loaded again in isolation, as every stored document is.
-    tilo_automerge_isolate::load(&doc.save())
-        .map(CachedDocument::from)
-        .map_err(err)
-}
-
 impl StatePeer {
     /// A coverage assertion alone is insufficient: bind it to the accepted exact checkpoint.
     pub fn durable_coverage(
@@ -902,11 +804,9 @@ impl StatePeer {
         peer.core.receipts = durable.receipts.into();
         peer.core.workspace_doc =
             restored_governance(durable.workspace_bytes.as_deref(), workspace, owner)?;
-        // The workspace's documents are decoded side by side: a workspace keeps a chain of
-        // documents, each with its history, and one decoded at a time made a start wait for
-        // every part in turn.
-        let decoded = decode_documents(&durable.documents);
-        for (document, decoded) in durable.documents.into_iter().zip(decoded) {
+        // A record's document opens the first time something reads it: a start reads what the
+        // state keeps beside each one, and opens none.
+        for document in durable.documents {
             check_coverage_snapshot(
                 peer.core.workspace_doc.as_deref(),
                 &document.route,
@@ -921,10 +821,14 @@ impl StatePeer {
                     .collect(),
                 ..InboundState::default()
             };
+            let doc = CachedDocument::kept(
+                &document.bytes,
+                format!("{}/{}", document.route.app, document.route.record),
+            );
             peer.core.documents.insert(
                 document.route,
                 Document {
-                    doc: decoded?.stored_as(&document.bytes)?,
+                    doc,
                     channel,
                     encryption_required: document.encryption_required,
                     covered: document.covered,
@@ -1657,7 +1561,9 @@ fn digest_document(route: &Route, entry: &Document) -> Result<Vec<super::Stretch
 /// The workspace document a peer kept, loaded in isolation so it stays in a
 /// worker and the first inbound change does not pay a full rebuild.
 fn restored_workspace(bytes: &[u8]) -> Result<CachedDocument, String> {
-    loaded(bytes, "the workspace's member list").and_then(|doc| doc.stored_as(bytes))
+    let doc = CachedDocument::kept(bytes, "the workspace's member list".to_owned());
+    doc.open()?;
+    Ok(doc)
 }
 
 /// `bytes`, the workspace's governance as durable state kept it, checked as

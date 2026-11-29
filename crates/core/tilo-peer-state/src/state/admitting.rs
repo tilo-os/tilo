@@ -349,7 +349,6 @@ impl StatePeer {
             .insert(envelope.artifact, route.record.clone());
         candidate.channel.workspace.clone_from(&self.core.workspace);
         let mut inbound = candidate.channel.clone();
-        inbound.grants.clone_from(&member.policy.grants);
         inbound.surfaces.clone_from(&self.surfaces);
         // A write an import step holds: what it made naming no one is the person's.
         inbound.imported = self.governance().imported_invoker(

@@ -5,13 +5,18 @@
 //! detaches it (`Arc::make_mut`). A staged admission that clones a whole peer
 //! therefore copies only the documents it actually changes, and a durable
 //! snapshot re-saves only those.
+//!
+//! A document a store kept ([`CachedDocument::kept`]) opens the first time
+//! something reads it: until then it answers what a store asks of it (its
+//! bytes, their layout and digest) from the bytes alone, so a workspace of
+//! thousands of records starts without opening any of them.
 use automerge::AutoCommit;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone)]
 pub(crate) struct CachedDocument {
-    doc: Arc<AutoCommit>,
+    doc: Arc<Body>,
     serialized: Arc<OnceLock<Vec<u8>>>,
     policy: Arc<OnceLock<Arc<PolicyData>>>,
     identities: Arc<OnceLock<IdentityViews>>,
@@ -70,6 +75,155 @@ pub(crate) struct CachedDocument {
     /// [`Self::newest_change_secs`], once asked.
     newest_change: Arc<OnceLock<Option<i64>>>,
 }
+/// A document state, opened, or as a store kept it until something reads it.
+struct Body {
+    doc: OnceLock<Result<Opened, String>>,
+    /// What a store kept the state as: `None` for a state made here, which is open.
+    kept: Option<Kept>,
+}
+/// A document state open.
+struct Opened {
+    doc: AutoCommit,
+    /// Whether it opened as the bytes it was kept as hold it: a state an earlier layout kept
+    /// with a change it no longer holds opens without it, and is stored anew.
+    as_kept: bool,
+}
+/// A document state as a store kept it: the saved base its bytes lead with, the changes since
+/// it, and what the document is, for a refusal to name.
+struct Kept {
+    base: Arc<[u8]>,
+    since: Option<Arc<[u8]>>,
+    what: Box<str>,
+}
+impl Body {
+    fn open(doc: AutoCommit) -> Self {
+        Self {
+            doc: OnceLock::from(Ok(Opened { doc, as_kept: true })),
+            kept: None,
+        }
+    }
+    /// The document, opened from the bytes it was kept as the first time it is asked for.
+    fn opened(&self) -> Result<&Opened, &str> {
+        self.doc
+            .get_or_init(|| {
+                let Some(kept) = &self.kept else {
+                    return Err("a document made here holds no state".to_owned());
+                };
+                let since = kept.since.as_deref().unwrap_or_default();
+                let mut bytes = Vec::with_capacity(kept.base.len().saturating_add(since.len()));
+                bytes.extend_from_slice(&kept.base);
+                bytes.extend_from_slice(since);
+                loaded(&bytes, &kept.what).map(|(doc, as_kept)| Opened { doc, as_kept })
+            })
+            .as_ref()
+            .map_err(String::as_str)
+    }
+    /// [`Self::opened`]. A state a store kept that does not open is a store that no longer holds
+    /// what it wrote: nothing reading the record can go on.
+    #[expect(
+        clippy::panic,
+        reason = "a kept record that no longer opens is a damaged store, and every read of it fails"
+    )]
+    fn get(&self) -> &AutoCommit {
+        match self.opened() {
+            Ok(opened) => &opened.doc,
+            Err(error) => {
+                panic!("a record this device kept does not open ({error}): its store is damaged")
+            }
+        }
+    }
+    /// [`Self::get`], to change: the state is this one's own from here, never as it was kept.
+    #[expect(
+        clippy::panic,
+        reason = "a kept record that no longer opens is a damaged store, and every change of it fails"
+    )]
+    fn get_mut(&mut self) -> &mut AutoCommit {
+        let _ = self.opened();
+        self.kept = None;
+        match self.doc.get_mut() {
+            Some(Ok(opened)) => &mut opened.doc,
+            Some(Err(error)) => {
+                panic!("a record this device kept does not open ({error}): its store is damaged")
+            }
+            None => panic!("a record this device kept did not open"),
+        }
+    }
+    /// How the state is stored while that is as it was kept: unopened, or opened as the bytes
+    /// hold it.
+    fn as_kept(&self) -> Option<Stored> {
+        let kept = self.kept.as_ref()?;
+        if let Some(Ok(opened)) = self.doc.get()
+            && !opened.as_kept
+        {
+            return None;
+        }
+        let mut since_digest = Box::new(blake3::Hasher::new());
+        if let Some(since) = &kept.since {
+            since_digest.update(since);
+        }
+        Some(Stored {
+            base: Arc::clone(&kept.base),
+            since: kept.since.iter().cloned().collect(),
+            since_digest,
+            heads: None,
+            waiting: Arc::default(),
+        })
+    }
+    /// Whether the state opened as the bytes it was kept as hold it.
+    fn opened_as_kept(&self) -> bool {
+        self.opened().is_ok_and(|opened| opened.as_kept)
+    }
+}
+impl Clone for Body {
+    fn clone(&self) -> Self {
+        Self::open(self.get().clone())
+    }
+}
+
+/// `bytes`, a document as a store kept it, loaded in isolation, and whether it loaded as they
+/// hold it. One an earlier layout kept with a waiting change that no longer applies beside its
+/// history loads without that change ([`load_without_superseded_waiting`]), and says what it
+/// left out: what it applied is all there, and it is written in this build's layout when next
+/// kept.
+///
+/// A record opens whenever something first reads it, long after the start: workers that cannot
+/// serve the load then (all busy past their deadline, or gone) do not fail the read. The bytes are
+/// this device's own, each change in them admitted when it was written, and open here instead.
+fn loaded(bytes: &[u8], what: &str) -> Result<(AutoCommit, bool), String> {
+    let error = match tilo_automerge_isolate::load(bytes) {
+        Ok(doc) => return Ok((doc, true)),
+        Err(error) if !error.refuses_input() => {
+            tracing::warn!(document = what, %error, "no worker opened a kept document; it opens here");
+            return AutoCommit::load_with_options(
+                bytes,
+                automerge::LoadOptions::new()
+                    .on_partial_load(automerge::OnPartialLoad::Error)
+                    .verification_mode(automerge::VerificationMode::Check),
+            )
+            .map(|doc| (doc, true))
+            .map_err(|error| format!("{what}: {error}"));
+        }
+        Err(error) => error.to_string(),
+    };
+    let (mut doc, left_out) = load_without_superseded_waiting(bytes).map_err(|recovering| {
+        format!("{what}: {error} (and without its superseded waiting changes: {recovering})")
+    })?;
+    for change in &left_out {
+        tracing::warn!(
+            document = what,
+            actor = %change.actor_id(),
+            seq = change.seq(),
+            hash = %change.hash(),
+            %error,
+            "a stored document kept a waiting change of a history its own replaced; it opens without it"
+        );
+    }
+    // Loaded again in isolation, as every stored document is.
+    tilo_automerge_isolate::load(&doc.save())
+        .map(|doc| (doc, false))
+        .map_err(|error| format!("{what}: {error}"))
+}
+
 /// What a state read under one document key, handed on to the states changed from it: one of
 /// them reads it again only once a change since wrote under that key.
 struct Carried<T> {
@@ -170,8 +324,9 @@ struct Stored {
     /// from, so a governance state kept beside an access read, and every
     /// future holding one across an await, would carry it inline.
     since_digest: Box<blake3::Hasher>,
-    /// The heads the base and the runs hold the changes of.
-    heads: Vec<automerge::ChangeHash>,
+    /// The heads the base and the runs hold the changes of: `None` for a state as a store
+    /// kept it, whose heads are read once it opens ([`CachedDocument::stored_before`]).
+    heads: Option<Vec<automerge::ChangeHash>>,
     /// The changes of this state still waiting for what they build on, as
     /// they wait now. Never part of the base or the runs a later state builds
     /// on: a waiting change a later state drops (one of a history a base
@@ -270,8 +425,14 @@ pub(crate) struct PolicyData {
 }
 impl From<AutoCommit> for CachedDocument {
     fn from(doc: AutoCommit) -> Self {
+        Self::of(Body::open(doc))
+    }
+}
+impl CachedDocument {
+    /// The state `body` holds, with nothing read of it yet.
+    fn of(body: Body) -> Self {
         Self {
-            doc: Arc::new(doc),
+            doc: Arc::new(body),
             serialized: Arc::default(),
             policy: Arc::default(),
             identities: Arc::default(),
@@ -299,7 +460,7 @@ impl From<AutoCommit> for CachedDocument {
 impl Deref for CachedDocument {
     type Target = AutoCommit;
     fn deref(&self) -> &AutoCommit {
-        &self.doc
+        self.doc.get()
     }
 }
 impl DerefMut for CachedDocument {
@@ -322,15 +483,15 @@ impl DerefMut for CachedDocument {
         self.since_checked = None;
         self.stored_policy = Arc::default();
         self.workspace_policy = Arc::default();
-        self.map_apps = self.map_apps.passed_on(&self.doc);
-        self.keeping = self.keeping.passed_on(&self.doc);
-        self.grants = self.grants.passed_on(&self.doc);
-        self.imported = self.imported.passed_on(&self.doc);
+        self.map_apps = self.map_apps.passed_on(self.doc.get());
+        self.keeping = self.keeping.passed_on(self.doc.get());
+        self.grants = self.grants.passed_on(self.doc.get());
+        self.imported = self.imported.passed_on(self.doc.get());
         self.redemptions = Arc::default();
         self.security_basis = Arc::default();
         self.named = Arc::default();
         self.newest_change = Arc::default();
-        Arc::make_mut(&mut self.doc)
+        Arc::make_mut(&mut self.doc).get_mut()
     }
 }
 impl CachedDocument {
@@ -357,7 +518,7 @@ impl CachedDocument {
         let policy = self.workspace_policy.get_or_init(|| {
             // The grants the workspace's operations keep, which the policy a call is decided by
             // leaves out: an app's is added back for each app `apps` runs.
-            let recorded = crate::members::stored(&self.doc, workspace).grants;
+            let recorded = crate::members::stored(self.doc.get(), workspace).grants;
             Arc::new(crate::state::with_installed_apps(
                 self.stored_policy(workspace).clone(),
                 &self.apps(),
@@ -374,11 +535,11 @@ impl CachedDocument {
     /// records: built once per document state.
     fn stored_policy(&self, workspace: &str) -> &tilo_action_policy::WorkspacePolicy {
         self.stored_policy.get_or_init(|| {
-            let mut policy = crate::members::replay(&self.doc, workspace);
+            let mut policy = crate::members::replay(self.doc.get(), workspace);
             // What the workspace's entry opens to visitors is decided by the entry itself, so
             // every device reading this state admits a visitor's call alike.
             policy.grants.extend(
-                tilo_desktop_model::projection::workspace_entry_of(&self.doc)
+                tilo_desktop_model::projection::workspace_entry_of(self.doc.get())
                     .visitor_grants(workspace),
             );
             policy
@@ -392,8 +553,8 @@ impl CachedDocument {
             Some(apps) => Arc::clone(apps),
             None => self
                 .map_apps
-                .read(&self.doc, crate::state::APP_VERSIONS, || {
-                    crate::state::apps_in_map(&self.doc)
+                .read(self.doc.get(), crate::state::APP_VERSIONS, || {
+                    crate::state::apps_in_map(self.doc.get())
                 }),
         }
     }
@@ -403,10 +564,10 @@ impl CachedDocument {
         &self,
     ) -> Arc<Vec<(tilo_workspace_join::TransportHint, crate::state::CopyRole)>> {
         self.keeping.read(
-            &self.doc,
+            self.doc.get(),
             crate::state::WORKSPACE_KEEPING_DEVICES_KEY,
             || {
-                crate::state::keeping_devices_of(&self.doc)
+                crate::state::keeping_devices_of(self.doc.get())
                     .into_iter()
                     .map(|hint| {
                         let role = crate::state::holder_role(&hint);
@@ -422,9 +583,9 @@ impl CachedDocument {
     ) -> Arc<std::collections::BTreeMap<String, collab_types::workspace_grant::WorkspaceGrant>>
     {
         self.grants.read(
-            &self.doc,
+            self.doc.get(),
             collab_types::workspace_grant::WORKSPACE_GRANTS_KEY,
-            || crate::state::workspace_grants::key_grants_of(&self.doc),
+            || crate::state::workspace_grants::key_grants_of(self.doc.get()),
         )
     }
     /// The import steps this state keeps for `workspace`, each signed by its importing device.
@@ -433,9 +594,9 @@ impl CachedDocument {
         workspace: &str,
     ) -> Arc<Vec<crate::state::ImportedHistory>> {
         self.imported.read_where(
-            &self.doc,
+            self.doc.get(),
             |key| key.starts_with(crate::state::IMPORTED_HISTORY_PREFIX),
-            || crate::state::imported_history::signed_steps(&self.doc, workspace),
+            || crate::state::imported_history::signed_steps(self.doc.get(), workspace),
         )
     }
     /// The apps the copy holding this state read, if it read any.
@@ -456,14 +617,14 @@ impl CachedDocument {
     }
     /// The workspace's entry this state records: whom it lets in.
     pub(crate) fn workspace_entry(&self) -> tilo_action_policy::EntryPolicy {
-        tilo_desktop_model::projection::workspace_entry_of(&self.doc)
+        tilo_desktop_model::projection::workspace_entry_of(self.doc.get())
     }
     /// The changes this state holds by the bytes a write names each by, and
     /// those that build on no other: read once per state.
     pub(crate) fn changes_named(&self) -> &Named {
         self.named.get_or_init(|| {
             let mut named = Named::default();
-            for change in self.doc.committed_document().get_changes_meta(&[]) {
+            for change in self.doc.get().committed_document().get_changes_meta(&[]) {
                 if change.deps.is_empty() {
                     named.roots.push(change.hash);
                 }
@@ -482,6 +643,7 @@ impl CachedDocument {
     pub(crate) fn newest_change_secs(&self) -> Option<i64> {
         *self.newest_change.get_or_init(|| {
             self.doc
+                .get()
                 .committed_document()
                 .get_changes_meta(&[])
                 .iter()
@@ -502,7 +664,7 @@ impl CachedDocument {
     /// one its `owner` row names: the transfer it carries
     /// ([`crate::members::replay::owner_moved`]).
     pub(crate) fn owner_moved(&self, workspace: &str) -> bool {
-        crate::members::replay::owner_moved(&self.doc, workspace)
+        crate::members::replay::owner_moved(self.doc.get(), workspace)
     }
     /// The redemption receipts the device rows keep, by the invitation each
     /// redeemed: whether an invitation was redeemed is then a lookup, not a
@@ -544,7 +706,7 @@ impl CachedDocument {
     /// Note that every invitation receipt this state holds was checked.
     pub(crate) fn receipts_checked(&self) {
         use automerge::transaction::Transactable as _;
-        let _ = self.receipts.set(self.doc.base_heads());
+        let _ = self.receipts.set(self.doc.get().base_heads());
     }
     /// `doc`, a later state of this document (a received change applied to
     /// a copy of it), keeping what reading this state's rows took for the
@@ -562,10 +724,10 @@ impl CachedDocument {
             before: self.stored_before(),
             since_checked,
             apps: self.apps.clone(),
-            map_apps: self.map_apps.passed_on(&self.doc),
-            keeping: self.keeping.passed_on(&self.doc),
-            grants: self.grants.passed_on(&self.doc),
-            imported: self.imported.passed_on(&self.doc),
+            map_apps: self.map_apps.passed_on(self.doc.get()),
+            keeping: self.keeping.passed_on(self.doc.get()),
+            grants: self.grants.passed_on(self.doc.get()),
+            imported: self.imported.passed_on(self.doc.get()),
             ..Self::from(doc)
         }
     }
@@ -627,7 +789,7 @@ impl CachedDocument {
     /// decisions must still be evaluated against the caller's current inputs.
     pub(crate) fn policy(&self) -> &PolicyData {
         self.policy
-            .get_or_init(|| crate::workspace::policy::read(&self.doc))
+            .get_or_init(|| crate::workspace::policy::read(self.doc.get()))
     }
     /// The identity rows of [`Self::policy`], each decoded once per
     /// document state rather than on every membership lookup. Data only, like
@@ -691,8 +853,29 @@ impl CachedDocument {
         })
     }
     /// How this state is stored, or the state it was changed from.
+    ///
+    /// A state as a store kept it is read once it opens: its heads are the opened state's, and
+    /// a state that holds changes waiting for what they build on is stored anew, as its bytes
+    /// do not say which of their changes wait.
     fn stored_before(&self) -> Option<Stored> {
-        self.stored.get().cloned().or_else(|| self.before.clone())
+        let stored = self
+            .stored
+            .get()
+            .cloned()
+            .or_else(|| self.before.clone())
+            .or_else(|| self.doc.as_kept())?;
+        if stored.heads.is_some() {
+            return Some(stored);
+        }
+        let doc = self.doc.get();
+        if !self.doc.opened_as_kept() || doc.committed_document().queued_changes().next().is_some()
+        {
+            return None;
+        }
+        Some(Stored {
+            heads: Some(doc.committed_heads()),
+            ..stored
+        })
     }
 
     /// The lengths and digests of the parts of [`Self::stored`], without the parts: what
@@ -707,15 +890,18 @@ impl CachedDocument {
                 if let Some(stored) = self.stored.get() {
                     return layout_of(stored);
                 }
+                if let Some(kept) = self.doc.as_kept() {
+                    return layout_of(&kept);
+                }
                 // The split [`Self::stored`] would make for this state: the base of the state it
                 // was changed from while the changes since weigh no more than half of it, a
                 // base saved anew otherwise. Taken the same way here, so the two never disagree
                 // about the bytes a store would write.
                 let copy;
-                let committed = if self.doc.pending_ops() == 0 {
-                    &*self.doc
+                let committed = if self.doc.get().pending_ops() == 0 {
+                    self.doc.get()
                 } else {
-                    let mut doc = AutoCommit::clone(&self.doc);
+                    let mut doc = AutoCommit::clone(self.doc.get());
                     let _ = doc.document();
                     copy = doc;
                     &copy
@@ -723,12 +909,12 @@ impl CachedDocument {
                 let doc = committed.committed_document();
                 let waiting = waiting_bytes(doc);
                 if let Some(before) = &self.before
-                    && before
-                        .heads
+                    && let Some(stored_heads) = &before.heads
+                    && stored_heads
                         .iter()
                         .all(|head| doc.get_change_meta_by_hash(head).is_some())
                 {
-                    let added = doc.save_after(&before.heads);
+                    let added = doc.save_after(stored_heads);
                     crate::work::read(added.len());
                     let since_len = before.since_len().saturating_add(added.len());
                     if since_len.saturating_mul(2) <= before.base.len() {
@@ -779,14 +965,17 @@ impl CachedDocument {
     pub(crate) fn stored(&self) -> StoredParts {
         use automerge::transaction::Transactable as _;
         let stored = self.stored.get_or_init(|| {
+            if let Some(kept) = self.doc.as_kept() {
+                return kept;
+            }
             // Copying the document to close a transaction cost a copy of its
             // whole history per write; a document with nothing pending is
             // read as it is.
             let copy;
-            let committed = if self.doc.pending_ops() == 0 {
-                &*self.doc
+            let committed = if self.doc.get().pending_ops() == 0 {
+                self.doc.get()
             } else {
-                let mut doc = AutoCommit::clone(&self.doc);
+                let mut doc = AutoCommit::clone(self.doc.get());
                 let _ = doc.document();
                 copy = doc;
                 &copy
@@ -795,12 +984,12 @@ impl CachedDocument {
             let heads = committed.committed_heads();
             let waiting = waiting_bytes(doc);
             if let Some(before) = &self.before
-                && before
-                    .heads
+                && let Some(stored_heads) = &before.heads
+                && stored_heads
                     .iter()
                     .all(|head| doc.get_change_meta_by_hash(head).is_some())
             {
-                let added = doc.save_after(&before.heads);
+                let added = doc.save_after(stored_heads);
                 crate::work::read(added.len());
                 let since = before.since_len().saturating_add(added.len());
                 if since.saturating_mul(2) <= before.base.len() {
@@ -815,7 +1004,7 @@ impl CachedDocument {
                         base: before.base.clone(),
                         since: runs,
                         since_digest,
-                        heads,
+                        heads: Some(heads),
                         waiting,
                     };
                 }
@@ -830,7 +1019,7 @@ impl CachedDocument {
                 base,
                 since: Vec::new(),
                 since_digest: Box::new(blake3::Hasher::new()),
-                heads,
+                heads: Some(heads),
                 waiting,
             }
         });
@@ -840,62 +1029,36 @@ impl CachedDocument {
             stored.stored_since_digest(),
         )
     }
-    /// A document as a store kept it: [`Self::stored`]'s saved base, then
-    /// the changes made since it, which [`AutoCommit::load`] reads as one
-    /// state. Its base is the saved chunk the bytes lead with, so the state
-    /// reopens on the base it was stored on and stores as these very bytes
-    /// again. A state reopened as one whole save would be saved anew on its
-    /// next change, and the aggregate a peer reports for an unchanged state
-    /// would differ after every restart.
-    ///
-    /// Bytes that are one whole saved chunk are the base: a store wrote the
-    /// state whole, and saving it again would encode the same changes anew.
-    /// Bytes that do not lead with a saved base, or whose changes since it
-    /// are not what storing the state again makes of them, reopen whole.
-    pub(crate) fn stored_as(mut self, bytes: &[u8]) -> Result<Self, String> {
-        if chunk_len(bytes) == Some(bytes.len())
-            && self.committed_document().queued_changes().next().is_none()
-        {
-            let _ = self.stored.set(Stored {
-                base: bytes.into(),
-                since: Vec::new(),
-                since_digest: Box::new(blake3::Hasher::new()),
-                heads: self.committed_heads(),
-                waiting: Arc::default(),
-            });
-            return Ok(self);
-        }
-        let Some(base_len) = saved_chunk(bytes) else {
-            return Ok(self);
-        };
-        let Some((base_bytes, since)) = bytes.split_at_checked(base_len) else {
-            return Ok(self);
-        };
-        let mut base = AutoCommit::load(base_bytes).map_err(|error| error.to_string())?;
-        let heads = base.get_heads();
-        if heads.is_empty() {
-            return Ok(self);
-        }
-        let applied = self.save_after(&heads);
-        let waiting = waiting_bytes(self.committed_document());
-        if since.get(..applied.len()) != Some(applied.as_slice())
-            || since.get(applied.len()..) != Some(&*waiting)
-        {
-            return Ok(self);
-        }
-        // Nothing has kept this state yet: the memo this state was made with
-        // holds no base.
-        crate::work::read(since.len());
-        let mut since_digest = Box::new(blake3::Hasher::new());
-        since_digest.update(&applied);
-        let _ = self.stored.set(Stored {
-            base: base_bytes.into(),
-            since: vec![applied.into()],
-            since_digest,
-            heads: self.committed_heads(),
-            waiting,
-        });
-        Ok(self)
+    /// A document as a store kept it, `bytes` being [`Self::stored`]'s saved base and the changes
+    /// made since it, unopened: it opens the first time something reads it, and until then
+    /// stores as these very bytes, its base the saved chunk they lead with. A state reopened as
+    /// one whole save would be saved anew on its next change, and the aggregate a peer reports
+    /// for an unchanged state would differ after every restart. `what` names the document in
+    /// what its opening refuses.
+    pub(crate) fn kept(bytes: &[u8], what: String) -> Self {
+        let base_len = chunk_len(bytes).unwrap_or(bytes.len());
+        let (base, since) = bytes.split_at(base_len);
+        Self::of(Body {
+            doc: OnceLock::new(),
+            kept: Some(Kept {
+                base: base.into(),
+                since: (!since.is_empty()).then(|| since.into()),
+                what: what.into(),
+            }),
+        })
+    }
+    /// The document opened, or what its opening refused: a state a store kept is opened here,
+    /// once.
+    pub(crate) fn open(&self) -> Result<&AutoCommit, String> {
+        self.doc
+            .opened()
+            .map(|opened| &opened.doc)
+            .map_err(str::to_owned)
+    }
+    /// Whether the document is open: a state a store kept and nothing has read yet is not.
+    #[cfg(test)]
+    pub(crate) fn is_open(&self) -> bool {
+        self.doc.doc.get().is_some()
     }
     pub(crate) fn saved(&self) -> Vec<u8> {
         self.saved_bytes().to_vec()
@@ -903,7 +1066,7 @@ impl CachedDocument {
     /// [`Self::saved`] without copying the bytes.
     pub(crate) fn saved_bytes(&self) -> &[u8] {
         self.serialized.get_or_init(|| {
-            let saved = AutoCommit::clone(&self.doc).save();
+            let saved = AutoCommit::clone(self.doc.get()).save();
             crate::work::read(saved.len());
             saved
         })
@@ -1122,9 +1285,7 @@ mod tests {
                 "the changes since the base are stored beside it, run by run"
             );
             let bytes = [&*base, &since.concat()].concat();
-            let reopened = CachedDocument::from(AutoCommit::load(&bytes).unwrap())
-                .stored_as(&bytes)
-                .unwrap();
+            let reopened = CachedDocument::kept(&bytes, "a record".into());
             let (reopened_base, reopened_since, reopened_digest) = reopened.stored();
             assert_eq!(
                 [&*reopened_base, &reopened_since.concat()].concat(),
@@ -1135,6 +1296,29 @@ mod tests {
                 (reopened_since.concat(), reopened_digest),
                 (since.concat(), digest),
                 "the reopened state keeps the changes beside the base it was stored on"
+            );
+            assert_eq!(reopened.stored_layout(), cached.stored_layout());
+            assert!(
+                !reopened.is_open(),
+                "a kept state answers how it is stored without opening"
+            );
+            // Read, it opens as the state that was stored, and a change to it is stored on the
+            // base it was kept on.
+            let mut reopened = reopened;
+            assert_eq!(reopened.committed_heads(), cached.committed_heads());
+            assert!(reopened.is_open());
+            for document in [&mut cached, &mut reopened] {
+                document.put(ROOT, "after", "a restart").unwrap();
+                document.commit();
+            }
+            let (after_base, after_since, _) = reopened.stored();
+            assert!(Arc::ptr_eq(&after_base, &reopened_base));
+            let mut after = AutoCommit::load(&[&*after_base, &after_since.concat()].concat()).unwrap();
+            assert_eq!(after.get_heads().len(), 1);
+            assert_eq!(
+                after.get_heads(),
+                reopened.committed_heads(),
+                "what the changed state stores loads as it"
             );
         }
 
@@ -1161,7 +1345,7 @@ mod tests {
                 after, before,
                 "queued changes must survive the durable snapshot"
             );
-            assert_eq!(after, (*cached.doc).clone().save());
+            assert_eq!(after, cached.doc.get().clone().save());
             let mut restored = AutoCommit::load(&after).unwrap();
             restored.load_incoming(&remote.save_after(&heads)).unwrap();
             assert_eq!(restored.get_heads(), remote.get_heads());
@@ -1201,7 +1385,8 @@ mod tests {
             let mut reopened = AutoCommit::load(&stored).expect("the stored state loads");
             assert_eq!(reopened.get_heads(), cached.committed_heads());
             assert_eq!(reopened.committed_document().queued_changes().count(), 0);
-            let reopened = CachedDocument::from(reopened).stored_as(&stored).unwrap();
+            drop(reopened);
+            let reopened = CachedDocument::kept(&stored, "a record".into());
             assert_eq!(
                 reopened.stored().2,
                 digest,

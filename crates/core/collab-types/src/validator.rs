@@ -14,14 +14,14 @@ use web_time::{Duration, SystemTime};
 
 use thiserror::Error;
 
-use tilo_action_policy::{Grant, Grantee, TreePath, roles};
+use tilo_action_policy::TreePath;
 
 use crate::artifact::ArtifactId;
 use crate::compaction::{CompactionCheckpoint, CompactionError, hash_op_prefix};
 use crate::crypto::{Ed25519PublicKey, VerifyError, verify_op};
 use crate::op::SignedOp;
 use crate::redaction::{OpId, RedactRequest, RedactedMarker, RedactionError, parse_redact_payload};
-use crate::role::{ArtifactKind, OpKind, Role};
+use crate::role::{ArtifactKind, OpKind};
 
 /// Default upper bound on the in-memory op log; the oldest op is evicted on
 /// overflow. 4096 balances "enough scrollback to satisfy a rejoin" against
@@ -105,9 +105,10 @@ pub enum ValidationError {
 pub const DEFAULT_WORKSPACE: &str = "workspace";
 
 /// What inbound ops are validated against and recorded in: the artifact map
-/// that places each change in the tree, the grants and app surfaces its
-/// claims are decided with, the replay watermarks, and the op log with the
-/// redactions applied to it.
+/// that places each change in the tree, the app surfaces its claims are
+/// decided with, the replay watermarks, and the op log with the redactions
+/// applied to it. The grants a change is decided by are the caller's, read
+/// from the workspace's governance where the change is authorized.
 ///
 /// Built by the broker (or a test) from cheap accessors, handed in by value.
 /// Only `last_seq_per_author` is mutated on success; everything else is
@@ -136,10 +137,6 @@ pub struct InboundState {
     /// The app surfaces changes are decided against by their claims;
     /// without a source, a change is decided as an edit of its record.
     pub surfaces: crate::receipt::Surfaces,
-
-    /// The workspace's grants, role presets included: the author's changes
-    /// are decided with them.
-    pub grants: Vec<Grant>,
 
     /// Last-seen sequence number per author. Updated in-place on success;
     /// non-destructive callers pass `&mut clone()`.
@@ -174,15 +171,6 @@ pub struct InboundState {
     pub imported: Option<tilo_member_types::Acting>,
 }
 
-/// The grants a state starts with, the owner's role presets: built once, as every record's
-/// channel state starts from them and a workspace restores thousands at a start.
-fn default_grants() -> &'static Vec<Grant> {
-    static GRANTS: std::sync::OnceLock<Vec<Grant>> = std::sync::OnceLock::new();
-    GRANTS.get_or_init(|| {
-        roles::workspace_role_grants(DEFAULT_WORKSPACE, &Grantee::role(Role::Owner))
-    })
-}
-
 impl Default for InboundState {
     fn default() -> Self {
         Self {
@@ -192,7 +180,6 @@ impl Default for InboundState {
             artifact_kinds: HashMap::new(),
             workspace: DEFAULT_WORKSPACE.to_owned(),
             surfaces: crate::receipt::Surfaces::default(),
-            grants: default_grants().clone(),
             last_seq_per_author: HashMap::new(),
             op_log: VecDeque::new(),
             max_in_memory_ops: DEFAULT_MAX_IN_MEMORY_OPS,
