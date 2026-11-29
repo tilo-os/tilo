@@ -3062,7 +3062,12 @@ impl Button {
         }
         if let Some(cb) = &mut self.on_click {
             cb();
+            return;
         }
+        // A button nothing is bound to and nothing answers runs nothing: it says so with the
+        // label the person read on it, so the window refuses the press at it instead of taking
+        // the press and answering nothing.
+        tilo_ui_base::widget::controls::note_unanswered_press(&self.label, self.hit_rect());
     }
 }
 

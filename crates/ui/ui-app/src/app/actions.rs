@@ -2864,12 +2864,18 @@ impl App {
     #[cfg(feature = "model")]
     fn refuse_at(&mut self, error: &tilo_actions::ApiError, anchor: Option<vello::kurbo::Rect>) {
         self.actions.refused.push(error.to_string());
+        self.refuse_press_at(crate::bound_dispatch::refusal_reason(error), anchor);
+    }
+
+    /// A press no control answered is refused at the control it landed on, in the words the
+    /// window says there: the same notice a refused action stands in
+    /// ([`Self::say_refusals`]), so a press that runs nothing is never silent.
+    #[cfg(feature = "model")]
+    pub(super) fn refuse_press_at(&mut self, reason: String, anchor: Option<vello::kurbo::Rect>) {
         // Said once the pass ends ([`Self::say_refusals`]): the window's own
         // nodes stay mapped until then, so what the pass still records of
         // them (an edit's history) is kept.
-        self.actions
-            .refusals
-            .push((crate::bound_dispatch::refusal_reason(error), anchor));
+        self.actions.refusals.push((reason, anchor));
         self.layout.layout_dirty = true;
     }
 

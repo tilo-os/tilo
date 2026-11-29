@@ -1327,6 +1327,55 @@ impl App {
             )
         })
     }
+    /// The innermost control the window exports under `at`, in logical pixels: a node it
+    /// identifies (what a control does, or the field it edits), named by the words the person
+    /// reads on it where it has them. A press there that nothing answers is refused at it
+    /// ([`super::App::refuse_unanswered_press`]), so it says which control that was.
+    #[cfg(feature = "model")]
+    pub(super) fn control_under(
+        &mut self,
+        at: vello::kurbo::Point,
+    ) -> Option<(String, vello::kurbo::Rect)> {
+        let mut found: Option<(String, vello::kurbo::Rect, f64)> = None;
+        for (_, described) in self.build_a11y_tree_update(1.0).nodes {
+            if described.role() == crate::accesskit::Role::Window || described.is_hidden() {
+                continue;
+            }
+            let Some(identity) = described
+                .author_id()
+                .map(str::trim)
+                .filter(|identity| !identity.is_empty())
+            else {
+                continue;
+            };
+            let words = described
+                .label()
+                .map(str::trim)
+                .filter(|words| !words.is_empty())
+                .unwrap_or(identity);
+            let Some(bounds) = described.bounds() else {
+                continue;
+            };
+            if !(bounds.x0.is_finite()
+                && bounds.y0.is_finite()
+                && bounds.x1.is_finite()
+                && bounds.y1.is_finite())
+                || bounds.x1 <= bounds.x0
+                || bounds.y1 <= bounds.y0
+            {
+                continue;
+            }
+            let rect = vello::kurbo::Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1);
+            if !rect.contains(at) {
+                continue;
+            }
+            let area = rect.width() * rect.height();
+            if found.as_ref().is_none_or(|(_, _, held)| area < *held) {
+                found = Some((format!("\"{words}\""), rect, area));
+            }
+        }
+        found.map(|(words, rect, _)| (words, rect))
+    }
     fn find_resource_action(
         resources: &[tilo_actions::ResourceSpec],
         target: accesskit::NodeId,

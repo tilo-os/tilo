@@ -446,6 +446,10 @@ pub(super) struct ActionRuntime {
     /// Why the invocations made here that did not run did not, the person's and the app's own
     /// alike, oldest first: what the window's host reads of them after they were said.
     pub(super) refused: RefusedLog,
+    /// What the press the input just ran answered nothing to, said as the window says it at the
+    /// control: kept for the caller that asked the press (an assistive technology's activation)
+    /// and forgotten by the next one.
+    pub(super) press_refusal: Option<String>,
     /// What stands at the control the person last used, until their next
     /// press or key ([`crate::control_notice`]).
     pub(super) control_notice: Option<crate::control_notice::ControlNotice>,
@@ -658,6 +662,7 @@ impl ActionRuntime {
             #[cfg(feature = "model")]
             refusals: Vec::new(),
             refused: RefusedLog::default(),
+            press_refusal: None,
             control_notice: None,
             #[cfg(feature = "model")]
             search_in_host: false,

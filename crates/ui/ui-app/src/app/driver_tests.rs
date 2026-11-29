@@ -1064,3 +1064,87 @@ fn activating_a_painted_control_still_presses_it() {
         .expect("a painted control answers the press");
     assert_eq!(presses.get(), 1, "the painted control was pressed once");
 }
+
+/// Where the control `author` stands in `driver`'s window: the middle of the box its
+/// accessibility node is drawn in, in logical pixels.
+fn centre_of_control(driver: &Driver, author: &str) -> (f64, f64) {
+    let (_, node) = driver
+        .a11y_nodes()
+        .into_iter()
+        .find(|(_, node)| node.author_id() == Some(author))
+        .expect("the control is in the tree");
+    let bounds = node.bounds().expect("the control is drawn");
+    (
+        f64::midpoint(bounds.x0, bounds.x1),
+        f64::midpoint(bounds.y0, bounds.y1),
+    )
+}
+
+/// A pointer press on a control nothing answers is refused at it, as an assistive technology's
+/// activation is: the window says which control answered nothing, rather than swallowing the
+/// press.
+#[cfg(feature = "model")]
+#[test]
+fn a_pointer_press_on_a_control_nothing_answers_is_refused() {
+    use tilo_ui_base::widget::Identified;
+    let text = crate::widget::Text::new("Nothing answers this");
+    let identified = Identified::new(Box::new(text), "test:nothing");
+    let mut driver = Driver::new(State::new(), Box::new(identified), (WIDTH, HEIGHT));
+    let (x, y) = centre_of_control(&driver, "test:nothing");
+    driver.click_at(x, y);
+    let _ = driver.poll_frame();
+    let refused = driver
+        .refusal()
+        .expect("the window says which control answered nothing");
+    assert!(
+        refused.contains("Nothing answers this") || refused.contains("test:nothing"),
+        "the refusal names the control: {refused}"
+    );
+}
+
+/// A button nothing is bound to and nothing answers takes the press and runs nothing: it refuses
+/// the press in the window's own words, naming the button, rather than returning handled and
+/// doing nothing with it.
+#[cfg(feature = "model")]
+#[test]
+fn a_pointer_press_on_a_button_nothing_runs_is_refused() {
+    use tilo_ui_base::widget::Identified;
+    let button = Button::new("dead", "Add trigger");
+    let identified = Identified::new(Box::new(button), "test:dead");
+    let mut driver = Driver::new(State::new(), Box::new(identified), (WIDTH, HEIGHT));
+    let (x, y) = centre_of_control(&driver, "test:dead");
+    driver.click_at(x, y);
+    let _ = driver.poll_frame();
+    let refused = driver
+        .refusal()
+        .expect("the press that ran nothing is refused");
+    assert!(
+        refused.contains("Add trigger"),
+        "the refusal names the button: {refused}"
+    );
+}
+
+/// An assistive technology's activation of a button nothing runs is refused in the same words
+/// the window says at it: an activation the app answers with nothing is never reported as
+/// acted on.
+#[cfg(feature = "model")]
+#[test]
+fn activating_a_button_nothing_runs_is_refused() {
+    use tilo_ui_base::widget::Identified;
+    let button = Button::new("dead", "Add trigger");
+    let identified = Identified::new(Box::new(button), "test:dead");
+    let mut driver = Driver::new(State::new(), Box::new(identified), (WIDTH, HEIGHT));
+    let node = driver
+        .a11y_nodes()
+        .into_iter()
+        .find(|(_, node)| node.author_id() == Some("test:dead"))
+        .map(|(id, _)| id)
+        .expect("the button is in the tree");
+    let refused = driver
+        .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)
+        .expect_err("a button that runs nothing answers nothing");
+    assert!(
+        refused.contains("Add trigger"),
+        "the refusal names the button: {refused}"
+    );
+}

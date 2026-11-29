@@ -58,6 +58,9 @@ impl App {
         ) -> bool,
     ) -> bool {
         let _entry = self.enter_wake_scope();
+        // What a control said of an earlier input is no answer to this one.
+        #[cfg(feature = "model")]
+        drop(tilo_ui_base::widget::controls::take_unanswered_press());
         let Some(root_node) = self.live_app_node() else {
             return false;
         };
@@ -105,6 +108,19 @@ impl App {
             self.needs_sync = true;
             self.layout.layout_dirty |= self.root_widget.is_layout_dirty();
         }
+        #[cfg(feature = "model")]
+        self.refuse_unanswered_press(
+            matches!(
+                event,
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    button: winit::event::MouseButton::Left,
+                    ..
+                }
+            ),
+            took || handled,
+            scale,
+        );
         took || handled
     }
 
@@ -221,7 +237,19 @@ impl App {
         let stale = self.accessibility.semantic_tree_stale;
         self.mark_semantic_tree_stale();
         let marks = self.accessibility.semantic_tree_marks;
+        // What a control said of an earlier input is no answer to this one.
+        #[cfg(feature = "model")]
+        drop(tilo_ui_base::widget::controls::take_unanswered_press());
         let pointer_move = matches!(event, WindowEvent::CursorMoved { .. });
+        // A press of the left button is what a control nothing answers answers nothing to.
+        let pressed = matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: winit::event::MouseButton::Left,
+                ..
+            }
+        );
         #[cfg(test)]
         let route_probe = crate::frame_probe::span("input.route");
         let handled = self.route_surface_input(window, event, synthesized_touch);
@@ -240,7 +268,49 @@ impl App {
         if inert {
             self.accessibility.semantic_tree_stale = stale;
         }
+        #[cfg(feature = "model")]
+        self.refuse_unanswered_press(pressed, handled, window.scale_factor().max(f64::EPSILON));
         handled
+    }
+
+    /// A press no control answered is refused where it landed, in the words the person reads
+    /// there: a control that took the press and had nothing to run (it says so itself,
+    /// [`tilo_ui_base::widget::controls::note_unanswered_press`]), or a press that nothing took
+    /// over a control the window identifies. The refusal is the window's own, said at the
+    /// control's place once the pass ends ([`super::App::refuse_press_at`]), and kept as the
+    /// answer of the press for the caller that asked it (`press_refusal`): an
+    /// assistive technology's activation hears the same refusal a person sees.
+    #[cfg(feature = "model")]
+    fn refuse_unanswered_press(&mut self, pressed: bool, handled: bool, scale: f64) {
+        if let Some((words, rect)) = tilo_ui_base::widget::controls::take_unanswered_press() {
+            let reason = answered_nothing(&format!("\"{words}\""));
+            self.actions.press_refusal = Some(reason.clone());
+            self.refuse_press_at(reason, Some(rect));
+            return;
+        }
+        if !pressed {
+            return;
+        }
+        if handled
+            || tilo_ui_base::widget::controls::has_pending_control_invocation(
+                self.root_widget.as_ref(),
+            )
+        {
+            return;
+        }
+        let Some(at) = self.input.pointer.pressed_at else {
+            return;
+        };
+        let at = vello::kurbo::Point::new(
+            at.x / scale.max(f64::EPSILON),
+            at.y / scale.max(f64::EPSILON),
+        );
+        let Some((name, rect)) = self.control_under(at) else {
+            return;
+        };
+        let reason = answered_nothing(&name);
+        self.actions.press_refusal = Some(reason.clone());
+        self.refuse_press_at(reason, Some(rect));
     }
 
     #[allow(
@@ -2134,6 +2204,12 @@ impl SurfaceDamage {
                 .map(|rect| to_scene.transform_rect_bbox(rect)),
         );
     }
+}
+
+/// What the window says of a press a control answered nothing to, at the control: it runs
+/// nothing, and the person and an assistive technology that asked hear which control that was.
+pub(super) fn answered_nothing(control: &str) -> String {
+    format!("the control {control} answered nothing: nothing under the press took it")
 }
 
 #[cfg(test)]

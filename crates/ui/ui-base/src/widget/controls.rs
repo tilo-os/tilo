@@ -394,3 +394,26 @@ pub fn has_pending_control_invocation(widget: &dyn Widget) -> bool {
         .into_iter()
         .any(has_pending_control_invocation)
 }
+
+/// A control whose press has nothing to run — no bound action and no handler of its own — says
+/// so, with the words it answers to and the place it stands: the window refuses the press at the
+/// control, as it refuses an assistive technology's activation of one, rather than taking the
+/// press and doing nothing with it. A widget that would otherwise swallow the press calls this
+/// from the gesture that answered it.
+pub fn note_unanswered_press(words: &str, rect: crate::kurbo::Rect) {
+    UNANSWERED_PRESS.with(|note| {
+        *note.borrow_mut() = Some((words.to_owned(), rect));
+    });
+}
+
+/// What a control this window answered nothing to says, taken: the control's words and where it
+/// stands, or `None` when every press the input ran answered something.
+#[must_use]
+pub fn take_unanswered_press() -> Option<(String, crate::kurbo::Rect)> {
+    UNANSWERED_PRESS.with(|note| note.borrow_mut().take())
+}
+
+thread_local! {
+    static UNANSWERED_PRESS: std::cell::RefCell<Option<(String, crate::kurbo::Rect)>> =
+        const { std::cell::RefCell::new(None) };
+}

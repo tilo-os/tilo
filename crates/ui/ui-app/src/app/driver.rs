@@ -2699,6 +2699,8 @@ impl Driver {
             ));
         }
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Action);
+        // What a control said of an earlier input is no answer to this one.
+        drop(tilo_ui_base::widget::controls::take_unanswered_press());
         let running = self.running();
         let bar_took = self
             .bar
@@ -2710,20 +2712,37 @@ impl Driver {
             self.run_frame();
             return Ok(());
         }
-        if let Some((x, y)) = self.app.dispatch_a11y_action_checked(target, action)? {
+        let dispatched = self.app.dispatch_a11y_action_checked(target, action)?;
+        // A control the app answered with nothing to run says so itself
+        // ([`tilo_ui_base::widget::controls::note_unanswered_press`]): its activation is refused
+        // in the window's own words at it, never reported as acted on.
+        if let Some((words, rect)) = tilo_ui_base::widget::controls::take_unanswered_press() {
+            let reason = super::surface::answered_nothing(&format!("\"{words}\""));
+            #[cfg(feature = "model")]
+            self.app.refuse_press_at(reason.clone(), Some(rect));
+            #[cfg(not(feature = "model"))]
+            let _ = rect;
+            self.run_frame();
+            return Err(reason);
+        }
+        if let Some((x, y)) = dispatched {
             // The widget left the action to the pointer: what the press does is the answer, not
-            // that it was aimed. A control that answers nothing — no widget under the press takes
-            // it and no action is queued — refuses, so an assistive technology hears that its
-            // request was not acted on instead of a success nothing answered.
+            // that it was aimed. A control that answers nothing — one that took the press and
+            // had nothing to run, or one no widget under the press took — refuses, through the
+            // one refusal the window says at a control, so an assistive technology hears that
+            // its request was not acted on instead of a success nothing answered.
+            self.app.actions.press_refusal = None;
             let took = self.press_handled_at(Point::new(x, y), winit::event::MouseButton::Left);
             let queued = tilo_ui_base::widget::controls::has_pending_control_invocation(
                 self.app.root_widget.as_ref(),
             );
+            if let Some(refusal) = self.app.actions.press_refusal.take() {
+                self.run_frame();
+                return Err(refusal);
+            }
             if !took && !queued {
                 self.run_frame();
-                return Err(format!(
-                    "the control {target:?} answered nothing: nothing under the press took it"
-                ));
+                return Err(super::surface::answered_nothing(&format!("{target:?}")));
             }
         }
         self.run_frame();
