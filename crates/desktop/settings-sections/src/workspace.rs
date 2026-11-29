@@ -275,16 +275,22 @@ impl WorkspaceSettings {
     /// Keep the settings in `stores` from now on: what was written before is written there, and
     /// what they hold is read.
     pub fn attach(&self, stores: Arc<dyn Stores>) {
-        *ATTACHED.lock_recover() = Some(Arc::clone(&stores));
-        *self.stores.lock_recover() = Some(stores);
-        {
-            let mut state = self.state.lock_recover();
-            state.stored.clear();
-            state.made.clear();
-            state.seen.clear();
-        }
+        self.attach_unread(stores);
         self.refresh();
         self.sync();
+    }
+
+    /// [`Self::attach`] without reading or writing: the sections start empty, and the caller
+    /// reads them on a thread of its own ([`Self::refresh`]). A caller on the loop that switches
+    /// the theme, draws the shell and answers its own controls attaches this way, so a round trip
+    /// to the device's daemon never holds the loop that shows them.
+    pub fn attach_unread(&self, stores: Arc<dyn Stores>) {
+        *ATTACHED.lock_recover() = Some(Arc::clone(&stores));
+        *self.stores.lock_recover() = Some(stores);
+        let mut state = self.state.lock_recover();
+        state.stored.clear();
+        state.made.clear();
+        state.seen.clear();
     }
 
     /// Write every change waiting for the store. A change the store refuses is dropped, and its

@@ -632,6 +632,15 @@ impl SurfaceFrame {
         drop(held);
     }
 
+    /// How many draws of the frame were asked for and how many are in the pixels: a look that
+    /// must not wait on a draw which cannot finish reads this to tell a redraw still handing over
+    /// newer scenes from one that stopped.
+    #[must_use]
+    pub fn draw_progress(&self) -> (u64, u64) {
+        let held = self.held();
+        (held.draws.asked, held.draws.finished)
+    }
+
     /// Wait until every draw handed to another thread so far is in the pixels, for at most
     /// `timeout`: `false` when one is still drawing then. A look that must not be held by a
     /// surface that cannot finish its draw waits this way, and says whose picture it left out.
@@ -976,11 +985,30 @@ pub trait ShellSurface {
     }
 
     /// Wait until every frame of its layers that a draw on another thread was handed shows that
-    /// draw, for at most `timeout`: `false` when one is still drawing then. A capture waits this
-    /// way so a surface whose draw cannot finish holds no more than that, and names it with
-    /// [`Self::settle_name`] instead of waiting on it without end.
-    fn wait_drawn_within(&self, timeout: std::time::Duration) -> bool {
-        let deadline = std::time::Instant::now().checked_add(timeout);
+    /// draw, while those draws keep progressing: `false` when none has reached the pixels or
+    /// handed another scene for `stall`, or when `budget` runs out. A capture waits this way so a
+    /// surface still redrawing for a change reaches the picture, and one whose renderer is gone
+    /// (nothing finished, nothing new asked) holds it no longer than the stall.
+    ///
+    /// [`Self::draw_progress`] is what tells the two apart: a redraw that hands over newer
+    /// scenes keeps moving it, a surface whose render service went away never moves it again.
+    fn wait_drawn_progressing(
+        &self,
+        stall: std::time::Duration,
+        budget: std::time::Duration,
+    ) -> bool {
+        /// How long one slice of the wait is: small enough that two handed-over scenes are told
+        /// apart, large enough not to spin on the frames' condvars.
+        const SLICE: std::time::Duration = std::time::Duration::from_millis(100);
+        let started = std::time::Instant::now();
+        let progress = || -> Vec<(u64, u64)> {
+            self.layers()
+                .into_iter()
+                .map(|layer| layer.frame.draw_progress())
+                .collect()
+        };
+        let mut last = progress();
+        let mut moved_at = started;
         loop {
             let drawing: Vec<SurfaceFrame> = self
                 .layers()
@@ -991,16 +1019,20 @@ pub trait ShellSurface {
             if drawing.is_empty() {
                 return true;
             }
-            let left = deadline.map_or(timeout, |deadline| {
-                deadline.saturating_duration_since(std::time::Instant::now())
-            });
-            if left.is_zero() {
+            let spent = started.elapsed();
+            if spent >= budget {
                 return false;
             }
+            let slice = SLICE.min(budget.saturating_sub(spent));
             for frame in &drawing {
-                if !frame.wait_drawn_within(left) {
-                    return false;
-                }
+                let _ = frame.wait_drawn_within(slice);
+            }
+            let now = progress();
+            if now != last {
+                last = now;
+                moved_at = std::time::Instant::now();
+            } else if moved_at.elapsed() >= stall {
+                return false;
             }
         }
     }

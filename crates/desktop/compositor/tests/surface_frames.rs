@@ -442,6 +442,32 @@ tilo_test_env::scenario! {
         release.send(()).expect("the drawing thread waits");
     }
 
+    phase a_look_at_the_display_waits_for_a_redraw_that_keeps_progressing;
+    // A surface drawing a change the person made hands over newer scenes for longer than the
+    // stall; the capture waits for them, because the change (a theme switch, say) must reach the
+    // picture, and takes the last one.
+    {
+        let surface = RedrawsForAWhile::new((640, 480));
+        let mut compositor = Compositor::headless(Box::new(StackPolicy)).expect("compositor");
+        compositor
+            .add_output(&OutputConfig::new("HEADLESS-1", 640, 480))
+            .expect("output");
+        compositor.add_surface(Rc::new(RefCell::new(surface)));
+        compositor.render().expect("a frame");
+        let began = std::time::Instant::now();
+        let shot = compositor.screenshot("HEADLESS-1").expect("a screenshot");
+        assert!(
+            began.elapsed() >= std::time::Duration::from_secs(2),
+            "the screenshot waited out the redraw's progress: {:?}",
+            began.elapsed()
+        );
+        let middle = shot.pixel(320, 240).expect("a pixel of the frame");
+        assert!(
+            middle[1] > 128 && middle[0] < 128,
+            "the last scene the redraw handed over is in the picture: {middle:?}"
+        );
+    }
+
     phase a_press_while_a_panel_draws_its_first_frame_reaches_the_panel;
     // The pointer goes where a surface's frame shows something. A panel that just opened shows
     // nothing until its first frame is drawn on another thread: a press made meanwhile waits for
@@ -545,6 +571,87 @@ impl ShellSurface for DrawnElsewhere {
     fn pointer_button(&mut self, _button: u32, pressed: bool) {
         self.buttons.push(pressed);
     }
+}
+
+/// A surface whose redraw hands over a newer scene every quarter second for three seconds, as a
+/// surface drawing a change the person made reaches the right picture only after several frames:
+/// every scene but the last is red, the last green.
+struct RedrawsForAWhile {
+    frame: SurfaceFrame,
+    size: (i32, i32),
+    started: std::cell::Cell<bool>,
+}
+
+impl RedrawsForAWhile {
+    fn new(size: (i32, i32)) -> Self {
+        let frame = SurfaceFrame::new((
+            u32::try_from(size.0).unwrap(),
+            u32::try_from(size.1).unwrap(),
+        ));
+        Self {
+            frame,
+            size,
+            started: std::cell::Cell::new(false),
+        }
+    }
+}
+
+impl ShellSurface for RedrawsForAWhile {
+    fn layers(&self) -> Vec<SurfaceLayer> {
+        vec![SurfaceLayer {
+            pose: LayerPose::SETTLED,
+            over_windows: false,
+            location: (0, 0),
+            size: self.size,
+            frame: self.frame.clone(),
+        }]
+    }
+
+    fn prepare_frame(&mut self) -> bool {
+        if self.started.replace(true) {
+            return false;
+        }
+        let frame = self.frame.clone();
+        // The first scene is handed over here, before the capture asks whether the surface is
+        // drawing: a frame that a thread has yet to ask for is not in flight, and a look taken
+        // then would not wait for it.
+        let first = frame.drawing();
+        let (width, height) = self.size;
+        let (width, height) = (
+            u32::try_from(width).unwrap(),
+            u32::try_from(height).unwrap(),
+        );
+        std::thread::spawn(move || {
+            // The next scene is handed over before the one in flight finishes, as a surface
+            // drawing on never falls out of flight between frames; a gap would let a capture
+            // take an earlier scene for the last.
+            let mut ticket = first;
+            for step in 0_u32..=12 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let colour = if step == 12 {
+                    [0_u8, 255, 0, 255]
+                } else {
+                    [255, 0, 0, 255]
+                };
+                let pixels = colour.repeat((width * height) as usize);
+                frame.set_pixels(&pixels, &[Region::new(0, 0, width, height)]);
+                let next = (step < 12).then(|| frame.drawing());
+                frame.finished(ticket);
+                if let Some(next) = next {
+                    ticket = next;
+                }
+            }
+        });
+        false
+    }
+
+    fn accepts_pointer(&self, _x: f64, _y: f64) -> bool {
+        false
+    }
+
+    fn pointer_motion(&mut self, _x: f64, _y: f64) {}
+
+    fn pointer_button(&mut self, _button: u32, _pressed: bool) {}
 }
 
 /// A surface that takes the keyboard and starts a draw on another thread for each key pressed, as a

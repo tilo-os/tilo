@@ -130,11 +130,16 @@ pub use tablet::PadMap;
 /// arriving work.
 const WAKE_MARGIN: Duration = Duration::from_millis(1);
 
-/// How long a capture waits for the surfaces' draws before it reads back. A surface still
-/// drawing then shows its last drawn picture, which is what the display shows, so the capture
-/// goes on without it and says which surface it left out: a draw that does not finish (its
-/// render service gone, its worker waiting on a channel nobody answers on) holds no picture.
-const SETTLE_WAIT: Duration = Duration::from_secs(2);
+/// How long a capture waits for a surface making no progress at all: nothing finished and no
+/// newer scene handed over. A surface whose render service went away never moves again, so it
+/// holds no picture past this, and the capture names it. A redraw still handing over scenes keeps
+/// the capture waiting, up to [`SETTLE_BUDGET`]: a change the caller made — switching the theme,
+/// say — must reach the picture, however slowly its surface draws.
+const SETTLE_STALL: Duration = Duration::from_secs(2);
+
+/// The longest a capture waits on any one surface, even while it keeps drawing: a surface stuck
+/// cycling scenes holds a look no longer than this, and the capture says so.
+const SETTLE_BUDGET: Duration = Duration::from_secs(30);
 pub use output::{ModeRequest, OutputChange, OutputConfig, OutputInfo};
 
 /// What the person is in the middle of, as the compositor sees it: an arranging change moves
@@ -2565,11 +2570,12 @@ impl Compositor {
         if !drawing && !owed {
             return Ok(());
         }
-        // A capture is of what the displays show, and a surface still drawing shows what it last
-        // drew until it finishes. So the wait is bounded: a surface whose draw does not finish is
-        // left out of this frame, its last drawn picture stands, and the capture says which one.
-        // Waiting on it without end is what held a screenshot for fifteen seconds the once.
-        let deadline = Instant::now().checked_add(SETTLE_WAIT);
+        // A capture waits for a surface that is still redrawing a change the caller made, but not
+        // on one that has stopped moving: its render service is gone, and its last drawn picture
+        // stands, which is what the display shows. Skipping every slow redraw would show the
+        // theme before a theme switch; waiting on a dead one held a screenshot for fifteen
+        // seconds the once.
+        let deadline = Instant::now().checked_add(SETTLE_BUDGET);
         let mut late = self.wait_surfaces_drawn(deadline);
         // The frame that shows them is drawn at the display's next blank, as every frame is.
         self.draw_frame()?;
@@ -2590,23 +2596,24 @@ impl Compositor {
         if !late.is_empty() {
             tracing::warn!(
                 surfaces = ?late,
-                waited = ?SETTLE_WAIT,
-                "a capture settled without the draws of these surfaces in it"
+                stall = ?SETTLE_STALL,
+                "a capture settled without the draws of these surfaces in it: they stopped drawing"
             );
         }
         Ok(())
     }
 
-    /// Wait for every surface's draws so far, no later than `deadline`: the names of the surfaces
-    /// still drawing then. A surface that cannot finish its draw holds a capture no longer than
-    /// this, and the capture names it instead of waiting on it silently.
+    /// Wait for every surface's draws so far, while they keep progressing, no later than
+    /// `deadline`: the names of the surfaces that stopped drawing. A surface whose render service
+    /// is gone holds a capture no longer than the stall, and the capture names it instead of
+    /// waiting on it silently; a surface still redrawing its change reaches the picture.
     fn wait_surfaces_drawn(&self, deadline: Option<Instant>) -> Vec<String> {
         let mut late = Vec::new();
         for surface in &self.data.state.surfaces {
-            let left = deadline.map_or(SETTLE_WAIT, |deadline| {
+            let budget = deadline.map_or(SETTLE_BUDGET, |deadline| {
                 deadline.saturating_duration_since(Instant::now())
             });
-            if !surface.wait_drawn_within(left) {
+            if !surface.wait_drawn_progressing(SETTLE_STALL, budget) {
                 late.push(surface.settle_name());
             }
         }

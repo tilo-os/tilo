@@ -41,6 +41,18 @@ fn install(device: &mut Device) {
     device.seed_apps();
 }
 
+/// Start `device`'s session and wait until it holds the workspace in front: an open reaches a
+/// workspace the device has joined, not one a start is still finding.
+fn start(device: &mut Device) {
+    device.start();
+    // A start that joins gives up the workspace it started with for the one it joined: the
+    // workspace to wait for is the one the device keeps, then shows.
+    let held = tilo_test_env::wait_for(format!("{} to hold a workspace", device.label), || {
+        device.held().into_iter().next()
+    });
+    device.wait_showing(&held);
+}
+
 /// Keep what `device` shows now as `name`.png, and answer how long the session took to settle it
 /// and write it.
 fn screenshot(device: &Device, name: &str) -> Duration {
@@ -59,6 +71,50 @@ fn screenshot(device: &Device, name: &str) -> Duration {
     took
 }
 
+/// The frames the compositor has taken of `APP`'s window: what a wait for the window to draw
+/// again reads.
+fn window_frames(device: &Device) -> u64 {
+    let answer = device.ask(&json!({"op": "windows", "app_id": APP}));
+    answer["answer"]["windows"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["app_id"] == APP))
+        .and_then(|row| row["frames"].as_u64())
+        .unwrap_or_else(|| panic!("{APP}'s window is in {}'s list: {answer}", device.label))
+}
+
+/// Choose the person's appearance, dark or light, as Settings' setter does: the mode every window
+/// and the shell read.
+fn choose(device: &Device, dark: bool) {
+    let target = tilo_test_env::wait_for(
+        format!("{} to publish the appearance's set-dark-mode", device.label),
+        || device.offered("settings/appearance", "set-dark-mode"),
+    );
+    let answer = device.act_wait(&target, &json!({ "on": dark }));
+    assert!(
+        answer.get("err").is_none(),
+        "{} switches the appearance: {answer}\n{}",
+        device.label,
+        device.warnings()
+    );
+}
+
+/// What the picture at `name.png` shows in the middle of the display: the ground the app's
+/// window draws on, which is the theme.
+fn ground(device: &Device, name: &str) -> [u8; 4] {
+    let path = device.directory().join(format!("{name}.png"));
+    let picture = image::open(&path)
+        .unwrap_or_else(|error| panic!("{} reads: {error}", path.display()))
+        .into_rgba8();
+    picture
+        .get_pixel(picture.width() / 2, picture.height() / 2)
+        .0
+}
+
+/// Whether `ground` is a dark theme's: the light themes' grounds are near white.
+fn dark(ground: [u8; 4]) -> bool {
+    u32::from(ground[0]) + u32::from(ground[1]) + u32::from(ground[2]) < 3 * 128
+}
+
 #[test]
 fn a_tl_windows_first_screenshot_is_prompt_and_its_render_channel_stays() {
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -70,10 +126,7 @@ fn a_tl_windows_first_screenshot_is_prompt_and_its_render_channel_stays() {
     let ada = Person::new("Ada");
     let mut device = ada.device("Ada's laptop");
     install(&mut device);
-    device.start();
-    tilo_test_env::wait_for(format!("{} showing a workspace", device.label), || {
-        device.showing().filter(|showing| !showing.is_empty())
-    });
+    start(&mut device);
 
     let opened_at = device.log().lines().count();
     device.open(APP);
@@ -100,6 +153,76 @@ fn a_tl_windows_first_screenshot_is_prompt_and_its_render_channel_stays() {
     assert!(
         !log.contains("render service gone"),
         "{APP}'s window kept its render channel from its first frame\n{}",
+        device.warnings()
+    );
+    device.stop();
+}
+
+#[test]
+fn a_screenshot_after_a_theme_switch_shows_the_new_theme() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    crate::common::people::log_sessions_at("warn,tilo_render_service=info");
+    let ada = Person::new("Ada");
+    let mut device = ada.device("Ada's laptop");
+    install(&mut device);
+    start(&mut device);
+    device.open(APP);
+    device.wait_for_window(APP);
+
+    // The walk's shots are of the light theme unless a step says dark.
+    choose(&device, false);
+    let light = screenshot(&device, "theme-light");
+    let light_ground = ground(&device, "theme-light");
+    eprintln!("theme: light shot {light:?}, ground {light_ground:?}");
+    assert!(
+        !dark(light_ground),
+        "the light theme's shot is light: {light_ground:?}\n{}",
+        device.warnings()
+    );
+
+    let before = window_frames(&device);
+    let switched = Instant::now();
+    choose(&device, true);
+    // How long the shell took to wear the new theme, and the window to draw it: the two answer
+    // whether a slow shot is the shell's settings or the window's own redraw.
+    tilo_test_env::wait_for("the person's settings to name the dark mode", || {
+        let settings = device.ask(&json!({"op": "settings"}));
+        (settings["answer"]["appearance"]["mode"].as_str() == Some("dark")).then_some(())
+    });
+    let settings_latency = switched.elapsed();
+    // The window draws the dark theme on its next frame; a screenshot taken when it has must
+    // show it, not the theme before the switch.
+    tilo_test_env::wait_for(
+        format!("{APP}'s window to draw again in the dark theme"),
+        || (window_frames(&device) > before).then_some(()),
+    );
+    let redrawn = switched.elapsed();
+    eprintln!(
+        "theme: settings named dark after {settings_latency:?}, the window drew it after {redrawn:?}"
+    );
+    let dark_shot = screenshot(&device, "theme-dark");
+    let dark_ground = ground(&device, "theme-dark");
+    eprintln!("theme: redraw {redrawn:?}, dark shot {dark_shot:?}, ground {dark_ground:?}");
+    assert!(
+        dark(dark_ground),
+        "the screenshot after the switch shows the dark theme, and its redraw took {redrawn:?}: \
+         {dark_ground:?}\n{}",
+        device.warnings()
+    );
+
+    // Back to light: the other direction must land too.
+    let before = window_frames(&device);
+    choose(&device, false);
+    tilo_test_env::wait_for(
+        format!("{APP}'s window to draw again in the light theme"),
+        || (window_frames(&device) > before).then_some(()),
+    );
+    let light_again = screenshot(&device, "theme-light-again");
+    let light_again_ground = ground(&device, "theme-light-again");
+    eprintln!("theme: light again {light_again:?}, ground {light_again_ground:?}");
+    assert!(
+        !dark(light_again_ground),
+        "the screenshot after switching back shows the light theme: {light_again_ground:?}\n{}",
         device.warnings()
     );
     device.stop();

@@ -133,7 +133,10 @@ impl SessionSettings {
             if !sealing(&workspace) {
                 return;
             }
-            self.settings.attach(Arc::new(SessionStores {
+            // The sections start empty and are read on the next pass's own thread: attaching
+            // must not hold the loop that draws the shell and answers its controls on a round
+            // trip to the device's daemon, which stays slow for as long as the device is busy.
+            self.settings.attach_unread(Arc::new(SessionStores {
                 daemon: daemon.clone(),
                 workspace,
                 person,
@@ -141,6 +144,7 @@ impl SessionSettings {
                 wake: Arc::clone(wake),
             }));
             self.attached.set(true);
+            self.looked.set(None);
             return;
         }
         if due {
