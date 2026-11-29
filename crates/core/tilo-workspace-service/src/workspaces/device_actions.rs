@@ -104,6 +104,8 @@ pub(crate) struct DeviceWork {
     /// The person this device belongs to: whose services the providers registered on it keep, so
     /// that their own devices, and the agents their keys certified, reach them here.
     person: [u8; 32],
+    /// This device's key: the node a grant letting an app drive it names.
+    device: [u8; 32],
     runtime: tokio::runtime::Handle,
     /// This work itself, which a call its person approved runs on again.
     this: std::sync::Weak<Self>,
@@ -326,7 +328,7 @@ impl DeviceWork {
     /// id), and is decided as that record is read ([`Caller::follows_by_identity`]): by whoever
     /// asked it, or the device that brought it, on whatever link they ask. To anyone else it is
     /// as unknown as an id nothing here admitted.
-    fn logged(&self, caller: &Caller, id: &InvocationId) -> Option<InvocationState> {
+    pub(super) fn logged(&self, caller: &Caller, id: &InvocationId) -> Option<InvocationState> {
         let log = self.log.lock_recover();
         if let Some(state) = log.get(caller, id) {
             return Some(state.clone());
@@ -367,7 +369,7 @@ impl DeviceWork {
     fn new(
         workspaces: Arc<WorkspacesMap>,
         surfaces: Arc<collab_types::app_surface::Surfaces>,
-        person: [u8; 32],
+        (person, device): ([u8; 32], [u8; 32]),
     ) -> Arc<Self> {
         Arc::new_cyclic(|this| Self {
             content: std::sync::RwLock::default(),
@@ -386,6 +388,7 @@ impl DeviceWork {
             governance: std::sync::OnceLock::new(),
             providers: super::providers::Providers::default(),
             person,
+            device,
             runtime: tokio::runtime::Handle::current(),
             this: this.clone(),
         })
@@ -480,6 +483,11 @@ impl DeviceWork {
     /// The person this device belongs to: whose providers registered here answer.
     fn person(&self) -> &[u8; 32] {
         &self.person
+    }
+
+    /// This device's key.
+    pub(super) const fn device(&self) -> &[u8; 32] {
+        &self.device
     }
 
     /// Answer `request`, what an agent's turn asks of `answers`, a provider registered to answer
@@ -1047,7 +1055,11 @@ pub(crate) fn action_service(
     device: Arc<dyn collab_types::signer::DeviceSigner>,
     person: [u8; 32],
 ) -> (ActionService, Arc<DeviceWork>, Arc<Answers>) {
-    let work = DeviceWork::new(Arc::clone(&workspaces), surfaces, person);
+    let work = DeviceWork::new(
+        Arc::clone(&workspaces),
+        surfaces,
+        (person, device.device_public_key()),
+    );
     let answers = Answers::over(Arc::clone(&work));
     let action_service = ActionService::over(
         device,

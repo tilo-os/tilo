@@ -1172,3 +1172,356 @@ fn the_same_inputs_written_differently_lease_one_turn() {
     assert_ne!(once(r#"{"run": 1}"#), once(r#"{"run": 2}"#));
     assert_ne!(once(r#"{"run": 1.5}"#), once(r#"{"run": 1}"#));
 }
+
+/// The app another device's person drives this device through.
+const REMOTE: &str = "so.tilo.remote";
+
+/// The guest's change of one picture, asked from their device through [`REMOTE`].
+fn retouch_through_remote(workspace: &str) -> tilo_actions::remote::InvokeRequest {
+    let mut request = job_of(RETOUCH, [9; 32]).take_request(tilo_actions::InvocationId::new());
+    request.target = tilo_actions::remote::application_action_target(
+        workspace,
+        PHOTOS,
+        "photos.library",
+        RETOUCH,
+    );
+    request.argument = tilo_actions::remote::InvokeArgument::Json(
+        serde_json::json!({ "photos": [hex::encode([9; 32])] })
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    request
+}
+
+/// A host keeping Photos for the guest of `seed`, whose changes of it the workspace leaves to
+/// them: their asked records kept, and Photos served to other devices.
+async fn photos_asking(
+    dir: &std::path::Path,
+    (key, cert): (&ed25519_dalek::SigningKey, &DeviceCert),
+    photos: &Arc<Photos>,
+) -> super::fixtures::TestHost {
+    let host = test_host(dir, key, cert).await;
+    declare_photos(&host);
+    assert!(
+        host.workspaces().asked_store().is_some(),
+        "the host keeps asked records"
+    );
+    host.workspaces().providers().provide(
+        "test/photos",
+        PHOTOS,
+        crate::workspaces::providers::Reach::Devices,
+        Arc::clone(photos) as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+    );
+    host
+}
+
+/// Where `caller`'s `invocation` stands on `workspaces`' device, once it satisfies `done`.
+async fn standing(
+    workspaces: &Workspaces,
+    caller: &tilo_actions::remote::Caller,
+    invocation: tilo_actions::InvocationId,
+    done: impl Fn(&InvocationUpdate) -> bool + Send + Sync,
+) -> InvocationUpdate {
+    tilo_test_env::within("the call moves", async {
+        loop {
+            if let Some(state) = workspaces.inner.jobs.logged(caller, &invocation)
+                && done(&state.update)
+            {
+                return state.update;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+}
+
+/// `request`, which `caller` sends this device from another: how it answers at once, and the
+/// record it waits in for its person's yes when it does.
+async fn asked_from_another_device(
+    workspaces: &Workspaces,
+    caller: &tilo_actions::remote::Caller,
+    request: tilo_actions::remote::InvokeRequest,
+) -> Result<tilo_actions::remote::asked::RecordRef, ActionCallError> {
+    let invocation = request.invocation;
+    let work = &workspaces.inner.jobs;
+    work.providers
+        .device_call(caller, request, work)
+        .expect("Photos serves other devices")
+        .await
+        .expect("the device answers")?;
+    let waiting = standing(workspaces, caller, invocation, |update| {
+        tilo_actions::remote::asked::RecordRef::waited_in(update).is_some()
+    })
+    .await;
+    Ok(tilo_actions::remote::asked::RecordRef::waited_in(&waiting).unwrap())
+}
+
+/// The guest says yes to the call waiting in `at`, on their device.
+async fn approve(
+    workspaces: &Workspaces,
+    guest: &DeviceCert,
+    at: &tilo_actions::remote::asked::RecordRef,
+) {
+    workspaces
+        .asked_store()
+        .unwrap()
+        .resolve(
+            at,
+            &tilo_actions::remote::Caller::authenticated(
+                guest.user_public_key,
+                guest.device_public_key,
+            ),
+            &tilo_actions::remote::asked::Resolve::default(),
+        )
+        .await
+        .expect("the store answers")
+        .expect("the guest answers their own call");
+}
+
+/// A workspace of the host's person's with Photos in it, and a guest whose changes of Photos it
+/// leaves to them.
+async fn guest_asked_for_changes(
+    workspaces: &Workspaces,
+    cert: &DeviceCert,
+) -> (String, DeviceCert) {
+    let workspace = workspaces.create("Photos").await.unwrap().workspace;
+    super::fixtures::install_app(workspaces, &workspace, PHOTOS)
+        .await
+        .unwrap();
+    let (guest_key, guest) = guest_device();
+    entry_join_as(
+        workspaces,
+        cert,
+        &workspace,
+        (&guest_key, &guest),
+        91,
+        Role::Viewer,
+    )
+    .await;
+    super::fixtures::answer_grant(
+        workspaces,
+        &workspace,
+        tilo_action_policy::Grant::new(
+            "guest-asks-for-changes",
+            tilo_action_policy::Grantee::person(hex::encode(guest.user_public_key)),
+            tilo_action_policy::TreePath::workspace(&workspace).app(PHOTOS),
+            tilo_action_types::KindSet::UNDOABLE,
+            tilo_action_policy::Answer::Ask,
+            tilo_action_policy::Grantee::person(hex::encode(cert.user_public_key)),
+        ),
+    )
+    .await
+    .expect("the owner leaves the guest's changes of Photos to the guest");
+    (workspace, guest)
+}
+
+/// The guest's change through Remote, which waits for their yes: its invocation and its record.
+async fn waits(
+    workspaces: &Workspaces,
+    caller: &tilo_actions::remote::Caller,
+    workspace: &str,
+) -> (
+    tilo_actions::InvocationId,
+    tilo_actions::remote::asked::RecordRef,
+) {
+    let request = retouch_through_remote(workspace);
+    let invocation = request.invocation;
+    let at = asked_from_another_device(workspaces, caller, request)
+        .await
+        .expect("it waits");
+    (invocation, at)
+}
+
+/// Let Remote drive the host's device for `kinds` in `workspace`, as its owner does in Settings ›
+/// Access, or take that back with none.
+async fn let_remote_drive(
+    workspaces: &Workspaces,
+    workspace: &str,
+    cert: &DeviceCert,
+    kinds: Option<tilo_action_types::KindSet>,
+) {
+    use tilo_action_policy::roles::{drive_grant, drive_grant_id};
+    let here = cert.device_public_key;
+    let change = match kinds {
+        Some(kinds) => {
+            let owner = tilo_action_policy::Grantee::person(hex::encode(cert.user_public_key));
+            super::fixtures::answer_grant(
+                workspaces,
+                workspace,
+                drive_grant(workspace, REMOTE, &here, kinds, owner),
+            )
+            .await
+        }
+        None => {
+            super::fixtures::revoke_grant(workspaces, workspace, drive_grant_id(REMOTE, &here))
+                .await
+        }
+    };
+    change.expect("the owner changes what Remote may do here");
+}
+
+// A call another device sends through an app, of another app's action on this device, that waits
+// for its person's yes is decided again when it runs: the grant letting that app drive this
+// device as it stands then, across this device starting again too, and never by the yes alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_driving_this_device_is_decided_again_when_its_yes_runs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let photos = Arc::new(Photos::default());
+    let host = photos_asking(dir.path(), (&key, &cert), &photos).await;
+    let workspaces = host.workspaces();
+    let (workspace, guest) = guest_asked_for_changes(workspaces, &cert).await;
+    let here = cert.device_public_key;
+    let caller =
+        tilo_actions::remote::Caller::authenticated(guest.user_public_key, guest.device_public_key)
+            .from_another_device()
+            .in_workspace(workspace.clone())
+            .through_app(REMOTE.to_owned());
+    let refused_for_the_grant = |update: &InvocationUpdate| {
+        matches!(
+            update,
+            InvocationUpdate::Failed { error, .. }
+                if error.message.ends_with(
+                    &tilo_action_services::own_device::missing_drive_grant(REMOTE, &here),
+                )
+        )
+    };
+    let ended = |update: &InvocationUpdate| update.is_terminal();
+
+    // With no grant letting Remote drive this device, the call is refused in words naming it,
+    // and the guest is never asked.
+    let unasked =
+        asked_from_another_device(workspaces, &caller, retouch_through_remote(&workspace)).await;
+    assert_eq!(
+        unasked,
+        Err(ActionCallError::Refused {
+            reason: tilo_action_services::own_device::missing_drive_grant(REMOTE, &here),
+        })
+    );
+
+    // With the grant, the guest's yes runs it.
+    let_remote_drive(
+        workspaces,
+        &workspace,
+        &cert,
+        Some(tilo_action_types::KindSet::ALL),
+    )
+    .await;
+    let (invocation, at) = waits(workspaces, &caller, &workspace).await;
+    approve(workspaces, &guest, &at).await;
+    let ran = standing(workspaces, &caller, invocation, ended).await;
+    assert!(
+        matches!(ran, InvocationUpdate::Succeeded { .. }),
+        "the yes runs it: {ran:?}"
+    );
+    assert_eq!(photos.ran.lock().unwrap().len(), 1);
+
+    // The grant taken back while it waits: the yes runs nothing, and says why.
+    let (invocation, at) = waits(workspaces, &caller, &workspace).await;
+    let_remote_drive(workspaces, &workspace, &cert, None).await;
+    approve(workspaces, &guest, &at).await;
+    let refused = standing(workspaces, &caller, invocation, ended).await;
+    assert!(
+        refused_for_the_grant(&refused),
+        "taken back, it is refused: {refused:?}"
+    );
+
+    // Narrowed to reads while it waits: the change is decided against what it lets now.
+    let_remote_drive(
+        workspaces,
+        &workspace,
+        &cert,
+        Some(tilo_action_types::KindSet::ALL),
+    )
+    .await;
+    let (invocation, at) = waits(workspaces, &caller, &workspace).await;
+    let_remote_drive(workspaces, &workspace, &cert, None).await;
+    let_remote_drive(
+        workspaces,
+        &workspace,
+        &cert,
+        Some(tilo_action_types::KindSet::READ),
+    )
+    .await;
+    approve(workspaces, &guest, &at).await;
+    let narrowed = standing(workspaces, &caller, invocation, ended).await;
+    assert!(
+        refused_for_the_grant(&narrowed),
+        "narrowed, the change is refused: {narrowed:?}"
+    );
+    assert_eq!(photos.ran.lock().unwrap().len(), 1, "nothing more ran");
+    host.shutdown().await;
+}
+
+// A call another device sends through an app that waits for its person's yes across this device
+// starting again is still that device's call when it runs: the grant taken back meanwhile
+// refuses it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_call_driving_this_device_stays_another_devices_across_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let photos = Arc::new(Photos::default());
+    let host = photos_asking(dir.path(), (&key, &cert), &photos).await;
+    let workspaces = host.workspaces();
+    let (workspace, guest) = guest_asked_for_changes(workspaces, &cert).await;
+    let here = cert.device_public_key;
+    let caller =
+        tilo_actions::remote::Caller::authenticated(guest.user_public_key, guest.device_public_key)
+            .from_another_device()
+            .in_workspace(workspace.clone())
+            .through_app(REMOTE.to_owned());
+    let refused_for_the_grant = |update: &InvocationUpdate| {
+        matches!(
+            update,
+            InvocationUpdate::Failed { error, .. }
+                if error.message.ends_with(
+                    &tilo_action_services::own_device::missing_drive_grant(REMOTE, &here),
+                )
+        )
+    };
+    let ended = |update: &InvocationUpdate| update.is_terminal();
+
+    // Waiting across this device starting again, it is still the other device's call: the grant
+    // taken back meanwhile refuses it.
+    let_remote_drive(
+        workspaces,
+        &workspace,
+        &cert,
+        Some(tilo_action_types::KindSet::ALL),
+    )
+    .await;
+    let request = retouch_through_remote(&workspace);
+    let invocation = request.invocation;
+    asked_from_another_device(workspaces, &caller, request)
+        .await
+        .expect("it waits");
+    // Kept in its workspace's record a moment after it answers that it waits.
+    let kept = tilo_test_env::within("the call is kept", async {
+        loop {
+            if let Some(kept) = workspaces.asked_record(&workspace, invocation).await {
+                return kept;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    host.shutdown().await;
+    let host = photos_asking(dir.path(), (&key, &cert), &photos).await;
+    let workspaces = host.workspaces();
+    let_remote_drive(workspaces, &workspace, &cert, None).await;
+    approve(workspaces, &guest, &kept.at).await;
+    let restarted = standing(
+        workspaces,
+        &kept.caller.clone().restored(),
+        invocation,
+        ended,
+    )
+    .await;
+    assert!(
+        refused_for_the_grant(&restarted),
+        "after a restart, it is refused: {restarted:?}"
+    );
+    assert!(photos.ran.lock().unwrap().is_empty(), "nothing ran");
+    host.shutdown().await;
+}

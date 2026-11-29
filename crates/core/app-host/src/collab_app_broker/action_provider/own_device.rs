@@ -44,18 +44,12 @@ impl AppBrokerState {
         device: &[u8; 32],
     ) -> bool {
         self.decide_for(caller, workspace, |workspace, _actor, now| {
-            let node = workspace
-                .policy
-                .node()
-                .resource(tilo_action_policy::roles::device_resource(device));
-            let grantee = tilo_action_policy::Grantee::app(app.to_owned());
-            let cx = tilo_action_policy::Context::at_secs(now);
-            workspace.policy.grants.iter().any(|grant| {
-                grant.grantee == grantee
-                    && grant.node == node
-                    && grant.answer == tilo_action_policy::Answer::Allow
-                    && grant.is_live(&cx)
-            })
+            tilo_action_policy::roles::drives(
+                &workspace.policy.grants,
+                (workspace.policy.workspace.as_str(), app, device),
+                None,
+                &tilo_action_policy::Context::at_secs(now),
+            )
         })
         .unwrap_or(false)
     }

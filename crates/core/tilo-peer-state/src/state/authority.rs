@@ -1049,6 +1049,29 @@ impl StatePeer {
         Ok(member.answer(&node, need.kind, &tilo_action_policy::Context::at_time(now)))
     }
 
+    /// Whether this workspace's grants let `app` drive `device` now, for a call of `kind`
+    /// ([`tilo_action_policy::roles::drives`]): what a call another device sends through an app
+    /// to another app's action on `device` needs besides its own caller's grants.
+    #[must_use]
+    pub fn drives(
+        &self,
+        app: &str,
+        device: &[u8; 32],
+        kind: tilo_actions::ActionKind,
+        now: SystemTime,
+    ) -> bool {
+        let Some(document) = self.core.workspace_doc.as_ref() else {
+            return false;
+        };
+        let policy = document.shared_policy(&self.core.workspace);
+        tilo_action_policy::roles::drives(
+            &policy.grants,
+            (policy.workspace.as_str(), app, device),
+            Some(kind),
+            &tilo_action_policy::Context::at_time(now),
+        )
+    }
+
     /// Whether the device `source` may open `resource` of `app` here now: read
     /// the record the work it would take is about.
     ///

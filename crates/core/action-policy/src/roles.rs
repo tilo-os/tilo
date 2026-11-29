@@ -723,6 +723,27 @@ pub fn drive_grant(
     }
 }
 
+/// Whether `grants`, a workspace's, let `app` drive `device` in `workspace` now: a live grant
+/// naming the app on the device's node ([`drive_grant`]), of `kind` where a call of that kind is
+/// decided, of any kind where only whether the app drives the device at all is.
+#[must_use]
+pub fn drives(
+    grants: &[Grant],
+    (workspace, app, device): (&str, &str, &[u8; 32]),
+    kind: Option<tilo_action_types::ActionKind>,
+    cx: &Context<'_>,
+) -> bool {
+    let node = TreePath::workspace(workspace).resource(device_resource(device));
+    let grantee = Grantee::app(app.to_owned());
+    grants.iter().any(|grant| {
+        grant.grantee == grantee
+            && grant.node == node
+            && grant.answer == Answer::Allow
+            && kind.is_none_or(|kind| grant.kinds.contains(kind))
+            && grant.is_live(cx)
+    })
+}
+
 /// The device a grant node names, when it is a device's own resource ([`device_resource`]): the
 /// node a drive grant is kept on.
 #[must_use]

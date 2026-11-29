@@ -1124,6 +1124,7 @@ impl Providers {
             return Some(listed);
         }
         let (app, work) = (Arc::clone(&registered.app), Arc::clone(work));
+        let driving = driving(caller, &app, &work);
         let (completer, answer) = tilo_actions::remote::pending();
         work.runtime().clone().spawn(async move {
             let page = match listed.await {
@@ -1142,7 +1143,15 @@ impl Providers {
                         action.address.action.as_str(),
                     );
                     let stores = (work.workspaces(), work.surfaces());
-                    let decided = permits(stores, Some(action), kind, device, &workspace, &app, at);
+                    let decided = permits(
+                        stores,
+                        Some(action),
+                        kind,
+                        (device, driving.as_ref()),
+                        &workspace,
+                        &app,
+                        at,
+                    );
                     if let Err(Asks::Refused(_)) = decided.await {
                         continue;
                     }
@@ -1214,6 +1223,8 @@ impl Providers {
             return Some(Pending::ready(Err(ActionCallError::NotPermitted)));
         }
         let placing_host = self.0.placing_host.get() == Some(&device);
+        // Decided whenever the call is: a call that waited for its person's yes too, when it runs.
+        let driving = driving(&caller, &app, &work);
         let argument = request.argument.to_slot();
         // Only a call the workspace's grants decide is judged by what its action is declared as.
         let judged = placed.is_none() && !placing_host;
@@ -1253,7 +1264,7 @@ impl Providers {
                     (work.workspaces(), work.surfaces()),
                     declared.as_ref(),
                     resource_kind.as_deref(),
-                    device,
+                    (device, driving.as_ref()),
                     &workspace,
                     &app,
                     (&address.resource, &address.action),
@@ -1515,6 +1526,24 @@ fn moves(
 /// a move names the record's app.
 pub const RECORD_MOVES: &str = "tilo.record-moves";
 
+/// The app another device's `caller` drives this device through, and this device, where its call
+/// is of another app's action, `app`'s: such a call reaches it only where this device's workspace
+/// lets that app drive this device ([`permits`]).
+fn driving(
+    caller: &Caller,
+    app: &str,
+    work: &super::device_actions::DeviceWork,
+) -> Option<(String, [u8; 32])> {
+    if !caller.is_from_another_device() {
+        return None;
+    }
+    caller
+        .acting()
+        .app()
+        .filter(|driver| driver.as_str() != app)
+        .map(|driver| (driver.as_str().to_owned(), *work.device()))
+}
+
 /// Whether `workspace`'s grants let `device` run `action` on `resource` of the application `app`
 /// now, judged at what the action is declared as: by the provider that answers it (`declared`)
 /// and by `app`'s surface in the workspace's store (`surfaces` names what this device knows of
@@ -1524,7 +1553,9 @@ pub const RECORD_MOVES: &str = "tilo.record-moves";
 /// is theirs, though the same kind on the record is not, and an answer its person gave for the
 /// action reaches the call at the kind its app publishes it on. The refusal its caller reads when
 /// they do not; one the grants leave to the caller's person asks them ([`Asks::Person`]). An
-/// action declared nowhere is refused: nothing says what it is able to do.
+/// action declared nowhere is refused: nothing says what it is able to do. `driving`, the app
+/// another device's call came through and this device, needs a grant letting that app drive this
+/// device for the action's kind as well, which no answer of its person stands in for.
 async fn permits(
     (workspaces, surfaces): (
         &super::device_actions::WorkspacesMap,
@@ -1532,7 +1563,7 @@ async fn permits(
     ),
     declared: Option<&tilo_actions::ActionDescriptor>,
     resource_kind: Option<&str>,
-    device: [u8; 32],
+    (device, driving): ([u8; 32], Option<&(String, [u8; 32])>),
     workspace: &str,
     app: &str,
     (resource, action): (&str, &str),
@@ -1558,6 +1589,15 @@ async fn permits(
             reason: format!("{app} declares no action {resource}#{action}"),
         }));
     };
+    if let Some((driver, here)) = driving
+        && !kept
+            .peer()
+            .drives(driver, here, need.kind, tilo_clock::wall())
+    {
+        return Err(Asks::Refused(ActionCallError::Refused {
+            reason: tilo_action_services::own_device::missing_drive_grant(driver, here),
+        }));
+    }
     let answered = kept.peer().app_action_answer(
         device,
         (app, resource, action),

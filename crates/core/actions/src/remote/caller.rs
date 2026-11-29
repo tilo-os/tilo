@@ -1254,6 +1254,7 @@ impl Caller {
                 system: false,
                 shortcut_grant: None,
                 program: None,
+                from_another_device: self.is_from_another_device(),
             };
         }
         KeptCaller {
@@ -1272,6 +1273,7 @@ impl Caller {
             system: self.system,
             shortcut_grant: self.shortcut_grant.clone(),
             program: self.program.clone(),
+            from_another_device: self.is_from_another_device(),
         }
     }
 }
@@ -1305,6 +1307,11 @@ pub struct KeptCaller {
     /// The program its calls came from ([`Caller::handed_program`]): never the person's own act.
     #[serde(default)]
     program: Option<String>,
+    /// Whether another device sent the call over its link ([`Caller::from_another_device`]):
+    /// a call that waited for its person's yes is decided again as that device's when it runs,
+    /// the grant letting an app drive this device included.
+    #[serde(default)]
+    from_another_device: bool,
 }
 
 impl KeptCaller {
@@ -1346,8 +1353,12 @@ impl KeptCaller {
             asked: self.asked,
             system: self.system,
             // A kept call is admitted again for what it was made for, never as a live
-            // connection's own act.
-            came: Came::OverALink,
+            // connection's own act, and as another device's where another device sent it.
+            came: if self.from_another_device {
+                Came::FromAnotherDevice
+            } else {
+                Came::OverALink
+            },
             // A redemption never waits for a person's yes, so no kept call carries one.
             invited: None,
             forwarded_by: None,
@@ -1409,6 +1420,7 @@ mod tests {
         for caller in [
             Caller::own_person(ada.as_str()),
             Caller::own_person(ada.as_str()).running_shortcut("reminder"),
+            Caller::authenticated([1; 32], [2; 32]).from_another_device(),
         ] {
             let kept = caller.kept();
             let wire = postcard::to_allocvec(&kept).unwrap();
@@ -1465,6 +1477,23 @@ mod tests {
             agent.acting().principal(),
             &agent.acting().by,
             "an agent writes as itself"
+        );
+    }
+
+    /// A call another device sent that waits for its person's yes is still that device's when
+    /// it runs: kept and restored, it keeps the mark the drive grant is decided by, and a call
+    /// made here never gains it.
+    #[test]
+    fn a_kept_call_from_another_device_stays_another_devices() {
+        let from_laptop = Caller::authenticated([1; 32], [2; 32])
+            .from_another_device()
+            .through_app("so.tilo.remote".to_owned());
+        assert!(from_laptop.kept().restored().is_from_another_device());
+        assert!(
+            !Caller::authenticated([1; 32], [2; 32])
+                .kept()
+                .restored()
+                .is_from_another_device()
         );
     }
 
