@@ -26,6 +26,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
+use app_catalogue::apps::InstalledApp;
 use runtime_collab::wire::shell::{
     Adopt, HostEntry, HostKind, LaunchAsk, LaunchEnd, LaunchEvent, LaunchKind, LaunchOrder,
     MemoryTier, OrderCommand,
@@ -309,7 +310,14 @@ impl super::Apps {
     /// # Errors
     /// Why the launch is refused.
     pub(crate) fn decide(&self, ask: &LaunchAsk) -> Result<u64, String> {
-        let kind = match &ask.kind {
+        self.decide_resolved(ask).map(|(ticket, _)| ticket)
+    }
+
+    /// [`Self::decide`], with the installed package it checked for a package launch: the order
+    /// made right after needs it, and reading the device's catalogue again for it is work an open
+    /// would pay twice.
+    fn decide_resolved(&self, ask: &LaunchAsk) -> Result<(u64, Option<InstalledApp>), String> {
+        let (kind, package) = match &ask.kind {
             LaunchKind::Package => {
                 if !self.launches_into(&ask.workspace) {
                     return Err(format!(
@@ -317,28 +325,29 @@ impl super::Apps {
                         ask.workspace
                     ));
                 }
-                if ask.windowless {
-                    self.installed_app(&ask.app)?;
+                let app = if ask.windowless {
+                    self.installed_app(&ask.app)?
                 } else {
-                    self.launchable(&ask.app)?;
-                }
-                Kind::Package
+                    self.launchable(&ask.app)?
+                };
+                (Kind::Package, Some(app))
             }
             LaunchKind::Host { kind, entry } => {
                 host_may_launch(self, ask, entry)?;
-                Kind::Host(*kind)
+                (Kind::Host(*kind), None)
             }
             LaunchKind::Session => {
                 session_may_launch(&ask.app)?;
-                Kind::Session
+                (Kind::Session, None)
             }
         };
-        Ok(self.tickets.decide(
+        let ticket = self.tickets.decide(
             &ask.app,
             &ask.workspace,
             (ask.window, ask.windowless, ask.member.clone()),
             kind,
-        ))
+        );
+        Ok((ticket, package))
     }
 
     /// Decide `ask`, the person's own launch, and answer the order their shell starts it by: the
@@ -348,8 +357,8 @@ impl super::Apps {
     /// # Errors
     /// Why the launch is refused.
     pub(crate) fn order_for_shell(&self, ask: &LaunchAsk) -> Result<LaunchOrder, String> {
-        let ticket = self.decide(ask)?;
-        self.order(ticket, ask)
+        let (ticket, package) = self.decide_resolved(ask)?;
+        self.order(ticket, ask, package.as_ref())
             .inspect_err(|_| self.tickets.forget(ticket))
     }
 
@@ -361,13 +370,13 @@ impl super::Apps {
     /// # Errors
     /// The launch is refused, or its process could not be started here.
     pub(crate) fn launch_asked(&self, ask: &LaunchAsk) -> Result<u64, String> {
-        let ticket = self.decide(ask)?;
+        let (ticket, package) = self.decide_resolved(ask)?;
         // A daemon of the device's own account starts no window: the seat's shell holds the
         // person's display and their grants.
         let ordered = matches!(ask.kind, LaunchKind::Host { .. })
             || (!ask.windowless && self.executor == Executor::Seat);
         let executed = if ordered {
-            self.order(ticket, ask)
+            self.order(ticket, ask, package.as_ref())
                 .map(|order| self.orders.order(order))
         } else {
             let shows = if ask.windowless {
@@ -391,11 +400,19 @@ impl super::Apps {
 
     /// The order the seat's shell starts the decided launch `ticket` by: a package's command
     /// built here from its signed manifest, a host app's entry for the shell to resolve.
-    fn order(&self, ticket: u64, ask: &LaunchAsk) -> Result<LaunchOrder, String> {
+    fn order(
+        &self,
+        ticket: u64,
+        ask: &LaunchAsk,
+        package: Option<&InstalledApp>,
+    ) -> Result<LaunchOrder, String> {
         let (command, title) = match &ask.kind {
             LaunchKind::Package => (
-                OrderCommand::Package(self.package_command(ask)?),
-                self.display_name(&ask.app),
+                OrderCommand::Package(self.package_command(ask, package)?),
+                package.map_or_else(
+                    || self.display_name(&ask.app),
+                    |package| package.display_name.clone(),
+                ),
             ),
             LaunchKind::Host { kind, entry } => (
                 OrderCommand::Host {
@@ -425,13 +442,19 @@ impl super::Apps {
     }
 
     /// The launcher's command for the package `ask` names, from the package this device installed
-    /// and its signed manifest, with the grants the person gave it in the workspace.
+    /// and its signed manifest, with the grants the person gave it in the workspace. `package` is
+    /// the copy [`Self::decide_resolved`] checked: the same package, never a second read of what
+    /// is installed.
     #[cfg(target_os = "linux")]
     fn package_command(
         &self,
         ask: &LaunchAsk,
+        package: Option<&InstalledApp>,
     ) -> Result<runtime_collab::wire::shell::PackageCommand, String> {
-        let app = self.launchable(&ask.app)?;
+        let app = match package {
+            Some(package) => package.clone(),
+            None => self.launchable(&ask.app)?,
+        };
         let original = self.original_launch(&app)?;
         self.run_with_signed_surface(&app);
         Ok(runtime_collab::wire::shell::PackageCommand {
@@ -452,6 +475,7 @@ impl super::Apps {
     fn package_command(
         &self,
         ask: &LaunchAsk,
+        _package: Option<&InstalledApp>,
     ) -> Result<runtime_collab::wire::shell::PackageCommand, String> {
         Err(format!(
             "refusing to launch {}: no seat starts packages on this platform",

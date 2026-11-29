@@ -176,7 +176,7 @@ pub(crate) fn services(
                 changed: standing.changed(),
             }),
             dispatching,
-            by_workspace: Mutex::default(),
+            by_workspace: Arc::default(),
             agents: Arc::default(),
         }),
         standing,
@@ -425,7 +425,7 @@ struct Actions {
     kept: Arc<Kept>,
     dispatching: Arc<Dispatching>,
     /// The dispatch of each workspace a shell called in, admitted once.
-    by_workspace: Mutex<HashMap<String, Arc<dyn ActionProvider + Send + Sync>>>,
+    by_workspace: Arc<Mutex<HashMap<String, Arc<dyn ActionProvider + Send + Sync>>>>,
     /// The run of each agent the shell named as a caller, in each workspace, admitted once.
     agents: Arc<AgentRuns>,
 }
@@ -508,23 +508,8 @@ impl ShellActions for Actions {
             workspace: workspace.clone(),
             runs: Arc::clone(&self.agents),
         };
-        let admitted = match cached.flatten() {
-            Some(dispatch) => Ok(dispatch),
-            None => person
-                .provider_pressed(&workspace, pressed)
-                .map(|provider| Arc::new(provider) as Arc<dyn ActionProvider + Send + Sync>)
-                .map_err(|error| error.to_string())
-                .inspect(|dispatch| {
-                    if keep {
-                        self.by_workspace
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .insert(workspace.clone(), Arc::clone(dispatch));
-                    }
-                }),
-        };
-        Box::pin(std::future::ready(admitted.map(|dispatch| {
-            (
+        if let Some(dispatch) = cached.flatten() {
+            return Box::pin(std::future::ready(Ok((
                 Arc::new(Shell {
                     kept,
                     caller: shell,
@@ -532,8 +517,37 @@ impl ShellActions for Actions {
                     agents: Some(agents),
                 }) as Arc<dyn ActionProvider + Send + Sync>,
                 caller,
-            )
-        })))
+            ))));
+        }
+        // Admitting this workspace's dispatch waits on the device's workspaces, and so does a
+        // call that arrives as a login enters one. It runs on a thread of its own: this is the
+        // one thread every shell's calls are served on, and an admission that waits must not
+        // hold up the calls beside it, a launch's among them.
+        let by_workspace = Arc::clone(&self.by_workspace);
+        Box::pin(async move {
+            let asked = workspace.clone();
+            let admitted =
+                tokio::task::spawn_blocking(move || person.provider_pressed(&asked, pressed))
+                    .await
+                    .map_err(|error| format!("the dispatch's admission stopped: {error}"))?
+                    .map(|provider| Arc::new(provider) as Arc<dyn ActionProvider + Send + Sync>)
+                    .map_err(|error| error.to_string())?;
+            if keep {
+                by_workspace
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(workspace.clone(), Arc::clone(&admitted));
+            }
+            Ok((
+                Arc::new(Shell {
+                    kept,
+                    caller: shell,
+                    workspace: Some(admitted),
+                    agents: Some(agents),
+                }) as Arc<dyn ActionProvider + Send + Sync>,
+                caller,
+            ))
+        })
     }
 
     fn dispatch_state(&self, after: Option<u64>, wait_ms: u32) -> Pending<u64> {
