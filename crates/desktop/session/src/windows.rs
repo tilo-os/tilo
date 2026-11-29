@@ -61,6 +61,7 @@ fn window_reading(
     handle: &DesktopHandle,
     fullscreen: bool,
     display: String,
+    here: &str,
 ) -> Window {
     let app = app_of(&tab.tile);
     let title = tab.title.trim();
@@ -78,11 +79,14 @@ fn window_reading(
         _ => None,
     };
     // A window that runs only on another device may not be pictured here yet: it says which
-    // device it is on.
+    // device it is on. A window hosted here — a tilolang app's, whose instance this device runs —
+    // runs here like any other, so it draws its content, opens tabs and stands in the switcher.
     let (elsewhere, device, device_name) = match &tab.tile {
         TileContent::HostedWindow {
             host, host_label, ..
-        } => (true, host.clone(), host_label.clone()),
+        } if here.is_empty() || !host.eq_ignore_ascii_case(here) => {
+            (true, host.clone(), host_label.clone())
+        }
         _ => (false, String::new(), String::new()),
     };
     let controls_desktop = tilo_desktop_model::commands::has_control_at(
@@ -148,10 +152,15 @@ fn window_reading(
             tab.tile,
             TileContent::Foreign { .. } | TileContent::HostedWindow { .. }
         ),
-        opens_tabs: matches!(
-            tab.tile,
-            TileContent::Foreign { .. } | TileContent::LocalApp { .. }
-        ),
+        // A window that runs here opens another tab of its app here, whether its app draws a
+        // surface of its own or a host runs it. One that runs elsewhere opens none.
+        opens_tabs: !elsewhere
+            && matches!(
+                tab.tile,
+                TileContent::Foreign { .. }
+                    | TileContent::LocalApp { .. }
+                    | TileContent::HostedWindow { .. }
+            ),
         controls_desktop,
         display_id: display,
         bar_location: handle.window_name(tab.id).unwrap_or_default(),
@@ -406,6 +415,9 @@ pub(crate) fn windows(tree: &Layout, handle: &DesktopHandle) -> Vec<Window> {
     let Some(front) = tree.active_workspace() else {
         return Vec::new();
     };
+    // Which device runs here, as the session told the handle: a window hosted by this one runs
+    // here, and every other device's runs elsewhere.
+    let here = handle.this_device();
     let focused_place = front_window(tree, handle);
     let focused_tab = focused_place.map(|(_, _, tab)| tab);
     // The tabs the focus history remembers, most recent first.
@@ -464,6 +476,7 @@ pub(crate) fn windows(tree: &Layout, handle: &DesktopHandle) -> Vec<Window> {
                         tree.outputs
                             .display_of(group.id)
                             .map_or_else(String::new, |display| display.to_string()),
+                        &here,
                     ));
                 }
             }
@@ -686,6 +699,121 @@ pub(crate) fn select_switcher(handle: &DesktopHandle, walk: &Overlays, at: i64) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A layout of one workspace holding `tiles` as one place each, in one strip.
+    fn layout_of(tiles: Vec<TileContent>) -> Layout {
+        use tilo_desktop_model::{Strip, StripId, Tab, WindowGroup, Workspace, WorkspaceId};
+        let workspace = WorkspaceId::from_u128(1);
+        let tabs: Vec<Tab> = tiles
+            .into_iter()
+            .enumerate()
+            .map(|(at, tile)| Tab {
+                id: u64::try_from(at).map_or(10, |at| at.saturating_add(10)),
+                title: String::new(),
+                tile,
+                app_title: None,
+                view: String::new(),
+                pinned: false,
+            })
+            .collect();
+        let mut strip = Strip::new(StripId(2), "Main");
+        strip.window_groups = vec![WindowGroup {
+            id: 3,
+            tabs,
+            active_tab: 10,
+            width: tilo_desktop_model::WindowWidth::Normal,
+            maximized: false,
+            focus_history: Vec::new(),
+        }];
+        let mut held = Workspace::new(workspace, "Office");
+        held.strips = vec![strip];
+        Layout {
+            active: workspace,
+            workspaces: vec![held],
+            ..Layout::default()
+        }
+    }
+
+    /// Elsewhere means exactly "runs on another device": a window the layout records as hosted by
+    /// this device runs here, draws its content and opens another tab of its app, and only a
+    /// window hosted by another device reads as elsewhere.
+    #[test]
+    fn a_window_hosted_here_runs_here_and_one_hosted_elsewhere_reads_as_elsewhere() {
+        const HERE: &str = "aa11";
+        const THEIRS: &str = "bb22";
+        let layout = layout_of(vec![
+            TileContent::LocalApp {
+                app_id: "so.tilo.notes".into(),
+                label: "Notes".into(),
+                note: String::new(),
+            },
+            TileContent::HostedWindow {
+                app_id: "so.tilo.chat".into(),
+                label: "design".into(),
+                host: HERE.into(),
+                host_label: "This laptop".into(),
+            },
+            TileContent::HostedWindow {
+                app_id: "so.tilo.tasks".into(),
+                label: "today".into(),
+                host: THEIRS.into(),
+                host_label: "Laptop".into(),
+            },
+        ]);
+        let handle = DesktopHandle::new(layout, 7);
+        handle.set_this_device(HERE);
+        let held = handle.read(Clone::clone);
+        let readings = windows(&held, &handle);
+        assert_eq!(readings.len(), 3, "three windows: {readings:?}");
+
+        let local = &readings[0];
+        assert!(!local.elsewhere, "a local app's window runs here");
+        assert!(local.opens_tabs, "and opens another tab of its app here");
+        assert_eq!(local.device, "", "a window running here names no device");
+
+        let hosted_here = &readings[1];
+        assert!(
+            !hosted_here.elsewhere,
+            "a hosted window whose host is this device runs here"
+        );
+        assert!(
+            hosted_here.opens_tabs,
+            "so it opens another tab of its app here"
+        );
+        assert_eq!(hosted_here.device, "", "and names no other device");
+
+        let theirs = &readings[2];
+        assert!(
+            theirs.elsewhere,
+            "a window another device hosts runs elsewhere"
+        );
+        assert!(
+            !theirs.opens_tabs,
+            "and opens no tab here, where its app does not run"
+        );
+        assert_eq!(theirs.device, THEIRS, "it says which device it is on");
+        assert_eq!(theirs.device_name, "Laptop");
+
+        // A shell told no device of its own — a test, or a computer with no identity yet — reads a
+        // hosted window as another device's, as every hosted window read before a session named
+        // itself.
+        let unknown = DesktopHandle::new(
+            layout_of(vec![TileContent::HostedWindow {
+                app_id: "so.tilo.chat".into(),
+                label: "design".into(),
+                host: HERE.into(),
+                host_label: "This laptop".into(),
+            }]),
+            7,
+        );
+        let held = unknown.read(Clone::clone);
+        let unhosted = windows(&held, &unknown);
+        assert!(
+            unhosted[0].elsewhere,
+            "with no device named, a hosted window reads as elsewhere"
+        );
+        assert!(!unhosted[0].opens_tabs);
+    }
 
     fn test_window(key: &str, app_key: &str, workspace: WorkspaceId, focused: bool) -> Window {
         Window {

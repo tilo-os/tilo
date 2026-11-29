@@ -358,6 +358,10 @@ impl Session {
         presentation.theme = warmth.theme().clone();
         tilo_startup_metrics::mark("shell-build-done");
         let handle = desktop.with_policy(|policy| policy.handle().clone());
+        // A window the workspace records as hosted here runs here: this device's key names it, so
+        // the shell draws its content and offers another tab of its app, and only a window hosted
+        // by another device reads as elsewhere.
+        handle.set_this_device(own.device.clone().unwrap_or_default());
         // The shell is the workspaces' layouts, which the first pass lays out as their records hold
         // them; what this device keeps of its own is what it showed.
         let restore = crate::restore::Restore::default();

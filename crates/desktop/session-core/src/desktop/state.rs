@@ -203,6 +203,11 @@ pub type SearchAsk = (usize, Option<String>, Option<String>, Option<u32>);
 
 pub struct Shared {
     pub tree: Layout,
+    /// This device's key, as the fabric names it, as the session told the handle
+    /// ([`DesktopHandle::set_this_device`]): a window the layout records as hosted here runs here,
+    /// and one hosted anywhere else runs elsewhere. Empty until a session says, which reads every
+    /// hosted window as another device's.
+    pub here: String,
     /// The windows that opened here as cards: snapped into their strip and floated again, they go
     /// back to the card they were, not over the shell at a window's size.
     pub cards_born: std::collections::BTreeSet<GroupId>,
@@ -432,6 +437,25 @@ pub struct DesktopHandle {
 }
 
 impl DesktopHandle {
+    /// Say which device this shell runs on, by its key as the fabric names it: a window the layout
+    /// records as hosted here runs here, and one hosted anywhere else runs elsewhere. A session
+    /// says it once, from its identity; a shell told nothing reads every hosted window as another
+    /// device's.
+    pub fn set_this_device(&self, key: impl Into<String>) {
+        let key = key.into();
+        let mut shared = self.shared.borrow_mut();
+        if shared.here != key {
+            shared.here = key;
+            shared.note_change();
+        }
+    }
+
+    /// This device's key, as [`Self::set_this_device`] was told it: empty until a session says.
+    #[must_use]
+    pub fn this_device(&self) -> String {
+        self.shared.borrow().here.clone()
+    }
+
     /// The desktop holding `tree`, minting new ids salted with `salt`, this device's peer salt.
     #[must_use]
     pub fn new(tree: Layout, salt: u16) -> Self {
