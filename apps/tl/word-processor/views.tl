@@ -47,7 +47,7 @@ view writer(d: Document) {
     state comment_open: Text = ""
     // The panel beside the page opens as a sheet in a window too narrow to dock it, so a person
     // on a phone sees the panel they asked for, and the sheet leaves when they close it.
-    ui.NavShell(content_kind: .document, title: meta(d).title, inspector_open: panel != "") {
+    ui.NavShell(content_kind: .document, title: meta(d).title, inspector_open: .some(panel != "")) {
         // What a person types in the window's search shows the paragraph holding it: the page
         // moves there and the caret stands at its start.
         on search(words: Text): set(reveal, words_place(d, words, asked))
@@ -177,8 +177,13 @@ view writer(d: Document) {
                         }
                     }
                 }
-                status_band(d, page_shown, page_count, zoom)
             }
+        }
+        // What the document says about itself stands across the window's foot, where the shell
+        // measures it at the window's width and keeps the page above it: words and sheets a
+        // person reads a line of at any size, never a line the page pushes past its edge.
+        band: {
+            status_band(d, page_shown, page_count, zoom)
         }
     }
 }
@@ -1007,7 +1012,7 @@ view review_panel(
                             text(change_author(id), role: .caption)
                         }
                         text(
-                            "{change_kind(change_ids, change_kinds, id)} “{change_quote(change_ids, change_words, id)}”",
+                            "{change_kind(change_ids, change_kinds, id)} {std.quote(change_quote(change_ids, change_words, id))}",
                             role: .caption,
                             secondary: true,
                         )
