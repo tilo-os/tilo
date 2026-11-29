@@ -215,20 +215,48 @@ impl WorkspaceDocuments {
             link.carry(author, &message)?;
             return Ok(host_order());
         }
-        if let Ok(frame) = tilo_peer_state::store::Frame::of(&message) {
+        self.keep(workspace_id, author, &message)?;
+        Ok(host_order())
+    }
+
+    /// Complete, in the order it was staged, what [`Self::stage_carry`] staged while a
+    /// workspace's lock was held: kept at the store with one sync for all of them, then each that
+    /// was not held already gone out.
+    ///
+    /// # Errors
+    ///
+    /// The store could not keep them; the ones kept before the one that failed are served as the
+    /// store serves every frame it keeps.
+    pub(crate) fn finish(&self, staged: Vec<Carrying>) -> Result<(), String> {
+        for carrying in staged {
+            self.carried(carrying)
+                .map_err(|error| format!("this host's change was not carried: {error}"))?;
+        }
+        Ok(())
+    }
+
+    /// Keep `message`, `author`'s, in the store of a workspace with no link on this device: live
+    /// to those linked later, as the store serves every frame it keeps.
+    fn keep(
+        &self,
+        workspace_id: WorkspaceId,
+        author: [u8; 32],
+        message: &NeighbourMsg,
+    ) -> Result<(), String> {
+        if let Ok(frame) = tilo_peer_state::store::Frame::of(message) {
             self.store
                 .retain(workspace_id, &frame)
                 .map_err(|error| error.to_string())?;
         } else if message.governance_workspace().is_some() {
             self.store
-                .keep_channel(workspace_id, author, &message)
+                .keep_channel(workspace_id, author, message)
                 .map_err(|error| error.to_string())?;
         } else {
             self.store
-                .keep_workspace_change(workspace_id, author, &message)
+                .keep_workspace_change(workspace_id, author, message)
                 .map_err(|error| error.to_string())?;
         }
-        Ok(host_order())
+        Ok(())
     }
 
     /// [`Self::carry`] each of `messages`, `author`'s, in order: the frames among them are

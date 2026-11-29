@@ -234,6 +234,24 @@ impl GroupKeys for DeviceGroupKeys {
         })
     }
 
+    fn group_keys_now<'a>(
+        &'a self,
+        workspace: &'a str,
+        readers: &'a str,
+    ) -> GroupKeysAnswerFuture<'a> {
+        Box::pin(async move {
+            if readers == collab_types::EVERY_MEMBER
+                && let Some(keys) = self.handed.as_ref().and_then(|handed| handed(workspace))
+            {
+                return Some(Ok(keys));
+            }
+            if self.keys.get().is_none() {
+                return Some(Err("this device's key service is not running".into()));
+            }
+            self.keys.group_keys_now(workspace, readers)
+        })
+    }
+
     fn keys_changed<'a>(&'a self, workspace: &'a str, after: u64) -> KeysChangedFuture<'a> {
         Box::pin(async move {
             let workspace = tilo_desktop_model::WorkspaceId::parse(workspace)?;

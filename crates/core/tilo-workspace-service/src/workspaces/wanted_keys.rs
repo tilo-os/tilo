@@ -67,13 +67,15 @@ impl WantedKeys {
 }
 
 /// The keys `ask` names, looked up and never waited for: what a holder of a workspace's lock
-/// reads a document's keys with. [`Unkept::Keys`] when this device holds none of the group yet.
+/// reads a document's keys with. [`Unkept::Keys`] when this device holds none of the group yet,
+/// or while its key service is busy with a pass of its own: the ask is made again where the
+/// write is, and the group is joined by the pump.
 pub(in crate::workspaces) async fn looked_up(
     device: &DeviceKeys,
     ask: DocumentKeyAsk,
 ) -> Result<DocumentKeys, Unkept> {
-    match device.group_keys(&ask.group, ask.readers(), false).await {
-        Some(Ok(keys)) => Ok(ask.with_keys(device, keys).await),
+    match device.group_keys_now(&ask.group, ask.readers()).await {
+        Some(Ok(keys)) => Ok(ask.with_keys_now(device, keys).await),
         Some(Err(_)) | None => Err(Unkept::Keys(WantedKeys::new(
             device,
             ask.group.clone(),

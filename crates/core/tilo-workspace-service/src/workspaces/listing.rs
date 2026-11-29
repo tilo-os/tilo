@@ -258,11 +258,17 @@ impl Workspaces {
 
     /// The entry `workspace`'s governance records here now: whether a directory
     /// lists it, whom it lets in, and how many requests it keeps. `None` when
-    /// this device does not host the workspace.
+    /// this device does not host the workspace. Read off the workspace's copy,
+    /// as [`Self::policy_of`] is: a write under way holds its lock, not this read.
     pub async fn entry_policy(&self, workspace: &str) -> Option<EntryPolicy> {
-        let hosted = self.workspace(workspace).await.ok()?;
-        let hosted = hosted.lock().await;
-        Some(Self::entry_of(&hosted))
+        let Ok(reading) = self.reading_now(workspace).await else {
+            return None;
+        };
+        Some(
+            reading
+                .replica
+                .read(|peer| peer.governance().workspace_entry()),
+        )
     }
 
     /// Whether a directory lists `workspace` here now.
@@ -280,9 +286,14 @@ impl Workspaces {
         &self,
         workspace: &str,
     ) -> Option<tilo_action_policy::ContentPolicy> {
-        let hosted = self.workspace(workspace).await.ok()?;
-        let hosted = hosted.lock().await;
-        Some(hosted.peer().governance().content_policy())
+        let Ok(reading) = self.reading_now(workspace).await else {
+            return None;
+        };
+        Some(
+            reading
+                .replica
+                .read(|peer| peer.governance().content_policy()),
+        )
     }
 
     /// Settle `workspace`'s entry as `change` asks, as `device`, this host's own: where a

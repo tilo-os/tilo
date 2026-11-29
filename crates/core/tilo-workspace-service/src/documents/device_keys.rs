@@ -67,6 +67,18 @@ pub trait GroupKeys: collab_types::signer::MaybeSendSync + 'static {
         create: bool,
     ) -> GroupKeysAnswerFuture<'a>;
 
+    /// [`Self::group_keys`] as a lookup that never waits for the device's key service: the keys
+    /// it holds now, and [`Err`] while that service is busy with a pass of its own. What reads a
+    /// record's keys under a workspace's lock asks, so that lock never waits on the service,
+    /// which reads the workspace's governance in return.
+    fn group_keys_now<'a>(
+        &'a self,
+        workspace: &'a str,
+        readers: &'a str,
+    ) -> GroupKeysAnswerFuture<'a> {
+        self.group_keys(workspace, readers, false)
+    }
+
     /// Wait until the keys or access of `workspace`'s groups change after `after` (0 at first),
     /// and answer the value to wait from next: at once when they changed since. `None` when this
     /// device never says, so a wait for keys it does not hold yet would never end.

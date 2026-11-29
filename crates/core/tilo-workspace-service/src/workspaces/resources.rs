@@ -1766,7 +1766,7 @@ impl HostedWorkspace {
                 else {
                     return Ok(OpenedWrite::Waiting(Taken::Partial));
                 };
-                let keys = device.group_keys(&scope.to_string(), readers, false).await;
+                let keys = device.group_keys_now(&scope.to_string(), readers).await;
                 (scope.to_string(), keys)
             }
             _ => (self.workspace().to_owned(), self.reader_keys(readers).await),
@@ -2819,6 +2819,7 @@ impl Workspaces {
                 self.follow_member_document(hosted, author, message);
                 self.forward_member_document(hosted.workspace_id(), message.clone());
             } else {
+                let mut staged = Vec::new();
                 self.follow_write(
                     hosted,
                     author,
@@ -2826,8 +2827,10 @@ impl Workspaces {
                     (app.to_owned(), document.clone()),
                     compact && last,
                     notice,
+                    &mut staged,
                 )
                 .await;
+                self.inner.records.finish(staged).map_err(Unkept::Refused)?;
             }
         }
         if notice && hosted.member.is_some() {
@@ -4049,8 +4052,12 @@ impl Workspaces {
             {
                 return (Err(Unkept::Refused(error)), None);
             }
-            if let Err(error) = self.compact_sealed_histories(hosted).await {
+            let mut staged = Vec::new();
+            if let Err(error) = self.compact_sealed_histories(hosted, &mut staged).await {
                 tracing::warn!(workspace = %hosted.workspace(), %error, "hosted workspace did not compact a sealed record");
+            }
+            if let Err(error) = self.inner.records.finish(staged) {
+                tracing::warn!(workspace = %hosted.workspace(), %error, "hosted workspace did not carry a compaction");
             }
         }
         (Ok(collab_types::store::wire::Reply::Written), carrying)

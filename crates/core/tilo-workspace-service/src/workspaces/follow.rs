@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crate::workspace_documents::Carrying;
 use neighbour_wire::NeighbourMsg;
 
 use super::{HostedWorkspace, KEEP_FOLLOWED, WeakWorkspaces, Workspaces, peer_parts};
@@ -242,27 +243,31 @@ impl HostedWorkspace {
         Ok(())
     }
 
-    /// Carry this host's own changes of the workspace not carried yet, in the
+    /// Stage this host's own changes of the workspace not carried yet, in the
     /// order they were made, each as the frame its device signed, and answer
-    /// them: a host tells the devices on its link there what it changed here.
-    /// Stops at a change that could not be carried, with why, for the next
+    /// them with what is left to make durable: a host tells the devices on its
+    /// link there what it changed here. The store's sync waits for the disk, so
+    /// it is done by [`crate::workspace_documents::WorkspaceDocuments::finish`] once the workspace's lock is
+    /// let go. Stops at a change that could not be staged, with why, for the next
     /// settle to carry again.
-    pub(super) fn carry_unsent(
+    pub(super) fn stage_unsent(
         &mut self,
         records: &crate::workspace_documents::WorkspaceDocuments,
-    ) -> Result<Vec<neighbour_wire::NeighbourMsg>, String> {
+    ) -> Result<(Vec<neighbour_wire::NeighbourMsg>, Vec<Carrying>), String> {
         let mut carried = Vec::with_capacity(self.unsent.len());
+        let mut staged = Vec::new();
         while let Some(frame) = self.unsent.first() {
-            let body = postcard::to_stdvec(frame).map_err(|error| error.to_string())?;
-            records
-                .commit(
-                    self.record.workspace_id,
-                    &crate::workspace_documents::HostCommit { body },
-                )
-                .map_err(|error| format!("this host's change was not carried: {error}"))?;
+            let carrying = records.stage_carry(
+                self.record.workspace_id,
+                records.device(),
+                std::slice::from_ref(frame),
+            )?;
+            if let Some(carrying) = carrying {
+                staged.push(carrying);
+            }
             carried.push(self.unsent.remove(0));
         }
-        Ok(carried)
+        Ok((carried, staged))
     }
 
     /// Keep the host's copy, as following members' writes changed it, on disk before this

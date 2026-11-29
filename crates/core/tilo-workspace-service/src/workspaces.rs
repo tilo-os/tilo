@@ -3583,10 +3583,6 @@ impl Workspaces {
             .await
     }
 
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the workspace stays locked until its decision is committed, published and answered"
-    )]
     async fn absorb_carried(
         &self,
         workspace: &str,
@@ -3623,6 +3619,7 @@ impl Workspaces {
             .await
             .map_err(|error| error.to_string())?;
         let mut workspace = held.lock().await;
+        let mut staged = Vec::new();
         if workspace.peer().holds_document(&app_id, &document_id) {
             let refused = self
                 .follow_write(
@@ -3633,6 +3630,7 @@ impl Workspaces {
                     // Compact the record's sealed histories, and raise its notice.
                     true,
                     true,
+                    &mut staged,
                 )
                 .await;
             // On disk before it is answered: a part that ends now leaves the workspace opening as
@@ -3644,7 +3642,11 @@ impl Workspaces {
                 Ok(None)
             };
             drop(workspace);
+            // The changes this settled are made durable with the lock let go: the store's sync
+            // waits for the disk, and a member's write is still kept before it is answered.
+            let finished = self.inner.records.finish(staged);
             Self::write_kept(&held, kept).await?;
+            finished?;
             // This host's own write is answered to whoever made it: a change the workspace
             // refuses here is an error of the write, not a verdict to file for another device.
             // A member's reaches it as their driver's answer, filed where they read it.
@@ -3706,7 +3708,9 @@ impl Workspaces {
         self.tell_followers(&workspace, author, &message, false)
             .await;
         self.wrote_frame(workspace.workspace(), &message);
-        self.settle(&mut workspace).await
+        self.settle_staged(&mut workspace, &mut staged).await?;
+        drop(workspace);
+        self.inner.records.finish(staged)
     }
 
     /// Take `message`, `author`'s change to the workspace's own document, into
@@ -3773,9 +3777,11 @@ impl Workspaces {
         }
         let removed = removed.into_inner();
         workspace.keep_out_removed(&removed, author_person, tilo_clock::unix_now_ns())?;
-        let settled = self.settle(&mut workspace).await;
+        let mut staged = Vec::new();
+        let settled = self.settle_staged(&mut workspace, &mut staged).await;
         drop(workspace);
-        settled
+        // The changes this settled are made durable with the lock let go, before it answers.
+        settled.and_then(|()| self.inner.records.finish(staged))
     }
 
     /// Take `message`, `author`'s write to the record `(app, record)` the
@@ -3794,6 +3800,7 @@ impl Workspaces {
         (app, record): (String, String),
         compact: bool,
         notice: bool,
+        staged: &mut Vec<crate::workspace_documents::Carrying>,
     ) -> Option<tilo_peer_state::AdmissionError> {
         // A sealed compaction this copy is behind in is taken as the record's base rather than
         // refused ([`HostedWorkspace::follow_kept`]).
@@ -3835,12 +3842,12 @@ impl Workspaces {
             self.replay_soon(workspace.workspace().to_owned());
         }
         if let Some(reason) = &followed.refused
-            && let Err(error) = self.file_refusal(workspace, &message, reason).await
+            && let Err(error) = self.file_refusal(workspace, &message, reason, staged).await
         {
             tracing::warn!(workspace = %workspace.workspace(), %reason, %error, "the host did not publish a refusal of a record write");
         }
         #[cfg(feature = "device-keys")]
-        if compact && let Err(error) = self.compact_sealed_histories(workspace).await {
+        if compact && let Err(error) = self.compact_sealed_histories(workspace, staged).await {
             tracing::warn!(workspace = %workspace.workspace(), %error, "hosted workspace did not compact a sealed record");
         }
         #[cfg(not(feature = "device-keys"))]
@@ -3862,6 +3869,7 @@ impl Workspaces {
         workspace: &mut HostedWorkspace,
         message: &neighbour_wire::NeighbourMsg,
         refusal: &tilo_peer_state::AdmissionError,
+        staged: &mut Vec<crate::workspace_documents::Carrying>,
     ) -> Result<(), String> {
         let host = &self.inner.host;
         let now = tilo_clock::wall();
@@ -3879,7 +3887,7 @@ impl Workspaces {
         if !filed {
             return Ok(());
         }
-        self.settle(workspace).await
+        self.settle_staged(workspace, staged).await
     }
 
     /// Forget this device's verdicts on the writes of `message`'s route up to
@@ -3905,16 +3913,30 @@ impl Workspaces {
         }
     }
 
-    /// Bring the server in line with the workspace's kept state: admit exactly
-    /// the members its signed list has, then carry this host's own changes of
-    /// it not yet carried. Runs after each decision, before the decision is
-    /// answered.
-    ///
-    /// The changes are carried on the workspace's link here, under the
-    /// workspace's lock, in the order they were made. A change that could not
-    /// be carried is carried by the next settle; a device that links later is
-    /// sent the workspace as it stands.
+    /// [`Self::settle_staged`], its staged changes made durable here: for the callers that keep
+    /// the workspace's lock past the settle and so cannot let the disk wait go.
     async fn settle(&self, workspace: &mut HostedWorkspace) -> Result<(), String> {
+        let mut staged = Vec::new();
+        self.settle_staged(workspace, &mut staged).await?;
+        self.inner.records.finish(staged)
+    }
+
+    /// Bring the server in line with the workspace's kept state: admit exactly
+    /// the members its signed list has, then stage this host's own changes of
+    /// it not yet carried into `staged`. Runs after each decision, before the
+    /// decision is answered.
+    ///
+    /// The changes are staged on the workspace's link, under the workspace's
+    /// lock, in the order they were made, and made durable by
+    /// [`crate::workspace_documents::WorkspaceDocuments::finish`] once the lock
+    /// is let go: the store's sync waits for the disk, and no workspace's lock
+    /// waits with it. A change that could not be carried is carried by the next
+    /// settle; a device that links later is sent the workspace as it stands.
+    async fn settle_staged(
+        &self,
+        workspace: &mut HostedWorkspace,
+        staged: &mut Vec<crate::workspace_documents::Carrying>,
+    ) -> Result<(), String> {
         // A governance change made here is a change of this device's, numbered beside the next
         // part's: a service the part that served on it ended builds none.
         if self.stopped() {
@@ -3983,7 +4005,8 @@ impl Workspaces {
         } else {
             Vec::new()
         };
-        let own = workspace.carry_unsent(&self.inner.records)?;
+        let (own, left) = workspace.stage_unsent(&self.inner.records)?;
+        staged.extend(left);
         for message in forwarded {
             self.forward_member_document(workspace_id, message);
         }

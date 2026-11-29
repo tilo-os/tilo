@@ -206,9 +206,12 @@ impl HostedWorkspace {
 
     /// The keys of the group of `readers` in this workspace as this device
     /// holds them, without opening a group it has none of: `None` when it takes part in none.
+    /// Answered without waiting for the key service, as every read of a record's keys under the
+    /// workspace's lock is: a lookup that waited there would wait on a service that reads this
+    /// workspace's governance in return.
     pub(super) async fn reader_keys(&self, readers: &str) -> Option<Result<ContentKeys, String>> {
         let device = self.device.as_ref()?;
-        device.group_keys(self.workspace(), readers, false).await
+        device.group_keys_now(self.workspace(), readers).await
     }
 
     /// Whether this host holds the workspace's keys: it can then read sealed
@@ -856,6 +859,7 @@ impl Workspaces {
     pub(super) async fn compact_sealed_histories(
         &self,
         workspace: &mut HostedWorkspace,
+        staged: &mut Vec<crate::workspace_documents::Carrying>,
     ) -> Result<(), String> {
         let due = workspace.peer().publication().sealed_to_compact();
         if due.is_empty() || self.holds_as_store(workspace) {
@@ -900,7 +904,7 @@ impl Workspaces {
         workspace.keep(candidate, &self.inner.host.key, now, |_, _| {
             Ok(collaboration)
         })?;
-        self.settle(workspace).await?;
+        self.settle_staged(workspace, staged).await?;
         // The compaction reaches the members as a member's own does: this host is the device
         // that wrote it.
         self.carry_written(workspace.workspace_id(), &written)

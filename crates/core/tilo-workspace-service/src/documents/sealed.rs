@@ -103,11 +103,21 @@ pub(crate) async fn read_document_keys_for(
     named: Option<String>,
 ) -> Result<DocumentKeys, String> {
     let ask = DocumentKeyAsk::of(device, workspace, route, scoped, named)?;
+    // A lookup that never waits for the key service: a record's keys are read under its
+    // workspace's lock too, and the service reads the workspace's governance in return. Keys
+    // that are not here yet are asked for where they are wanted ([`DocumentKeyAsk`]).
+    if create {
+        let keys = device
+            .group_keys(&ask.group, ask.readers(), true)
+            .await
+            .ok_or("no keys are available for this document")??;
+        return Ok(ask.with_keys(device, keys).await);
+    }
     let keys = device
-        .group_keys(&ask.group, ask.readers(), create)
+        .group_keys_now(&ask.group, ask.readers())
         .await
         .ok_or("no keys are available for this document")??;
-    Ok(ask.with_keys(device, keys).await)
+    Ok(ask.with_keys_now(device, keys).await)
 }
 
 /// The group a document's keys are asked of, and what else opens it: what a holder that must
@@ -169,7 +179,7 @@ impl DocumentKeyAsk {
     }
 
     /// The document's keys, `keys` its group's: with the workspace's and the reader set's
-    /// earlier keys where `device` holds them, looked up and never waited for.
+    /// earlier keys where `device` holds them.
     pub(crate) async fn with_keys(self, device: &DeviceKeys, keys: ContentKeys) -> DocumentKeys {
         let workspace = self.workspace.as_str();
         let workspace_keys = if self.scoped || self.named.is_some() {
@@ -190,6 +200,48 @@ impl DocumentKeyAsk {
         } else {
             None
         };
+        self.holding(keys, workspace_keys, prior_reader_keys)
+    }
+
+    /// [`Self::with_keys`] with the workspace's and the reader set's keys looked up without
+    /// waiting for the key service, as its caller holds a workspace's lock: a set it is in a
+    /// pass of its own for is left out, and what wanted it reads the record again once the keys
+    /// are here.
+    pub(crate) async fn with_keys_now(
+        self,
+        device: &DeviceKeys,
+        keys: ContentKeys,
+    ) -> DocumentKeys {
+        let workspace = self.workspace.as_str();
+        let workspace_keys = if self.scoped || self.named.is_some() {
+            device
+                .group_keys_now(workspace, collab_types::EVERY_MEMBER)
+                .await
+                .and_then(Result::ok)
+        } else {
+            None
+        };
+        let prior_reader_keys = if self.scoped && self.named.is_some() {
+            device
+                .group_keys_now(workspace, self.readers())
+                .await
+                .and_then(Result::ok)
+        } else if self.scoped {
+            workspace_keys.clone()
+        } else {
+            None
+        };
+        self.holding(keys, workspace_keys, prior_reader_keys)
+    }
+
+    /// The document's keys `keys` opens it with, and the earlier keys of the workspace and of
+    /// its reader set that open what those do.
+    fn holding(
+        self,
+        keys: ContentKeys,
+        workspace_keys: Option<ContentKeys>,
+        prior_reader_keys: Option<ContentKeys>,
+    ) -> DocumentKeys {
         DocumentKeys {
             keys,
             workspace_keys,

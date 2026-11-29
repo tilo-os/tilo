@@ -3014,3 +3014,30 @@ fn pages_found_their_calls_keys_and_a_device_the_call_leaves_out_opens_none_of_t
         "the workspace's keys open the call"
     );
 }
+
+/// A lookup of a record's keys taken under a workspace's lock answers while the key service is
+/// in a pass of its own, instead of waiting for that pass: the pass reads a workspace's
+/// governance in return, and would wait on the very lock the lookup is taken under.
+#[test]
+fn a_lookup_under_a_workspace_lock_never_waits_for_the_key_service() {
+    let workspace = Arc::new(Workspace::default());
+    let workspace_id = WorkspaceId::new();
+    let policy = Policy::readers([1]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut owner = device(&workspace, workspace_id, 0, 1, &policy, dir.path());
+    assert!(ready_epoch(&create(&mut owner, workspace_id, Instant::now())).is_some());
+    let keys = KeyProvider::default();
+    keys.set(Some(SharedKeys::new(owner.service)));
+    let access = keys.get().expect("the key service is installed");
+
+    // A pass of the service holds its state: the lookup answers, and answers at once.
+    let answered = access.with_service(|_| access.record_keys_now(workspace_id));
+    assert!(
+        matches!(answered, Some(Some(Err(_)))),
+        "a lookup taken while the service is in a pass answers that it is busy: {answered:?}"
+    );
+    assert!(
+        matches!(access.record_keys_now(workspace_id), Some(Ok(_))),
+        "the keys are read once the pass let go"
+    );
+}

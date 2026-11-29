@@ -2557,6 +2557,20 @@ impl SharedKeys {
             .unwrap_or_else(|| Some(Err("the key service is unavailable".into())))
     }
 
+    /// [`Self::record_keys`] as a lookup that never waits: the keys where this device holds
+    /// them, and [`Err`] while the service is busy with a pass of its own. What reads a record's
+    /// keys under a workspace's lock asks, so that lock never waits on the service — which
+    /// reads the workspace's governance in return, and would then wait on the lock it holds.
+    pub fn record_keys_now(&self, workspace: WorkspaceId) -> Option<Result<ContentKeys, String>> {
+        match self.inner.try_lock() {
+            Ok(service) => service.record_keys(workspace),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                Some(Err("the key service is busy with a pass of its own".into()))
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => None,
+        }
+    }
+
     /// See [`WorkspaceKeys::reader_groups_of`]; none when the service is unavailable.
     #[must_use]
     pub fn reader_groups_of(&self, workspace: WorkspaceId) -> Vec<(WorkspaceId, u64)> {
@@ -2599,6 +2613,11 @@ impl SharedKeys {
             .unwrap_or(false)
     }
 
+    /// [`Self::reader_group`] as a lookup that never waits, as [`Self::record_keys_now`] is.
+    pub fn reader_group_now(&self, workspace: WorkspaceId, readers: &str) -> Option<WorkspaceId> {
+        self.inner.try_lock().ok()?.reader_group(workspace, readers)
+    }
+
     /// See [`WorkspaceKeys::reader_group`]; `None` also when the service is unavailable.
     pub fn reader_group(&self, workspace: WorkspaceId, readers: &str) -> Option<WorkspaceId> {
         self.inner.lock().ok()?.reader_group(workspace, readers)
@@ -2625,6 +2644,11 @@ impl SharedKeys {
     pub fn register_scope(&self, scope: neighbour_wire::KeyScope) -> Option<WorkspaceId> {
         self.with_service(|service| service.remember_scope(scope))
             .flatten()
+    }
+
+    /// [`Self::register_scope`] as a lookup that never waits, as [`Self::record_keys_now`] is.
+    pub fn register_scope_now(&self, scope: neighbour_wire::KeyScope) -> Option<WorkspaceId> {
+        self.inner.try_lock().ok()?.remember_scope(scope)
     }
 
     /// See [`WorkspaceKeys::frames_for`], under the policy now.
@@ -2973,6 +2997,31 @@ impl KeyProvider {
             return access.record_keys(workspace);
         }
         self.open_record(workspace, wait).await
+    }
+
+    /// [`Self::group_keys`] with `create` false and answered without waiting for the key
+    /// service: the keys of the group of `readers` in `workspace` as this device holds them now,
+    /// and [`Err`] while the service is busy with a pass of its own. What reads a record's keys
+    /// under a workspace's lock asks, so that lock never waits on the service — which reads the
+    /// workspace's governance in return, and would wait on the lock it is asked under.
+    #[must_use]
+    pub fn group_keys_now(
+        &self,
+        workspace: &str,
+        readers: &str,
+    ) -> Option<Result<ContentKeys, String>> {
+        let service = self.get()?;
+        let scope = KeyScope::parse(workspace)?;
+        let workspace = match scope {
+            KeyScope::Workspace(workspace) => service.reader_group_now(workspace, readers)?,
+            KeyScope::Document {
+                readers: ref named, ..
+            } if readers == named.as_deref().unwrap_or(collab_types::EVERY_MEMBER) => {
+                service.register_scope_now(scope)?
+            }
+            KeyScope::Document { .. } => return None,
+        };
+        self.get()?.record_keys_now(workspace)
     }
 
     /// `route`'s group's keys, opening the group when it has none yet
