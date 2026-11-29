@@ -197,13 +197,19 @@ async fn an_app_opens_an_app_only_for_the_persons_press_in_it() {
             )
             .await;
             assert!(refused(&stale), "an old press proves nothing");
+            // A serial nobody issued is refused once the compositor attests a later press in the
+            // same window: its serials are ordered, so this one can never come.
+            rig.state.note_press(WINDOW, 100, None);
             let synthetic = app_asks_pressed(
                 &app,
                 open_app_request(&workspace, "so.tilo.chat", None),
                 Some(99),
             )
             .await;
-            assert!(refused(&synthetic), "a serial nobody issued proves nothing");
+            assert!(
+                refused(&synthetic),
+                "a serial the compositor pressed past proves nothing"
+            );
             assert_eq!(launcher.opened(), ["so.tilo.chat"]);
             rig.stop().await;
         })

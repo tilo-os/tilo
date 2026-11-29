@@ -384,8 +384,7 @@ async fn a_call_continuing_the_persons_press_is_theirs_and_an_app_cannot_make_on
             let forged = app_asks(&app, new_note(Some(unpressed))).await;
             assert!(refused(&forged), "{forged:?}");
             // Nor does a serial the compositor issued to another window, or one that proved its
-            // call already. (A serial the compositor never attested anywhere is waited for, not
-            // refused: the app's call may have arrived ahead of the shell link's attestation.)
+            // call already.
             rig.state.note_press(WINDOW + 1, 8, None);
             for (serial, own) in [(8, id(0xc4c3)), (7, id(0xc4c4))] {
                 use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
@@ -396,10 +395,44 @@ async fn a_call_continuing_the_persons_press_is_theirs_and_an_app_cannot_make_on
                 let forged = app_asks(&app, new_note(Some(own))).await;
                 assert!(refused(&forged), "serial {serial}: {forged:?}");
             }
+
+            // A serial the compositor never attested is refused as soon as it attests a later
+            // press in the same window: its serials are ordered, so the call it names cannot have
+            // been pressed, and it is answered in words rather than held open.
+            rig.state.note_press(WINDOW, 15, None);
+            {
+                use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
+                let own_call = RemoteActionMessage::Invoke(durable_request(id(0xc4c5)));
+                let frame = RemoteActionFrame::new(own_call).pressed(Some(14));
+                let answer = app.remote_action(&frame.encode().unwrap()).await.unwrap();
+                let answer = RemoteActionFrame::decode(&answer).unwrap().message;
+                assert_eq!(
+                    refused_in_words(&answer).as_deref(),
+                    Some("the press never reached this window"),
+                    "a serial the compositor pressed past is refused in words: {answer:?}"
+                );
+            }
             assert!(notes.try_recv().is_err(), "nothing more reached Notes");
             rig.stop().await;
         })
         .await;
+}
+
+/// The words `answer` refuses with, when it refuses a call whose press the compositor never
+/// attested.
+fn refused_in_words(answer: &tilo_actions::remote::RemoteActionMessage) -> Option<String> {
+    match answer {
+        tilo_actions::remote::RemoteActionMessage::Receipt(
+            tilo_actions::remote::InvocationReceipt {
+                status:
+                    tilo_actions::remote::ReceiptStatus::Rejected {
+                        error: tilo_actions::remote::ActionCallError::Refused { reason },
+                    },
+                ..
+            },
+        ) => Some(reason.clone()),
+        _ => None,
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

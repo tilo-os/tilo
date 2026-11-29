@@ -11,12 +11,14 @@
 //! and the app connections the broker admits are that same desktop's. The attestation and the
 //! call it proves travel the shell's and the app's own connections, so a call may arrive first:
 //! [`Presses::take`] waits for the serial it names, with no time limit, until the attestation
-//! arrives or the window it was made in goes away.
+//! arrives or the window it was made in goes away. The compositor's serials are ordered, so once
+//! it has attested a later serial in that window, a serial the call named that was never attested
+//! will never come: the call is refused rather than held open.
 //!
 //! A press also says where in its window it was ([`Presses::find`]): a question the call it
 //! made raises stands there, whether or not the press proved the call.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use tilo_clock::time::{Duration, Instant};
 
@@ -60,6 +62,10 @@ pub(super) enum Pressed {
     Signed(Arc<tilo_user_identity::DeviceCert>),
     /// The member signed the press for another call: it is spent, and proves nothing.
     Elsewhere,
+    /// The compositor pressed past the serial the call named in that window: its serials are
+    /// ordered, so the press the call says made it will never be attested, and the call is
+    /// refused rather than left waiting for one that cannot come.
+    Never,
 }
 
 /// What [`Presses::look`] found in its window: no press of that serial at all, or the answer
@@ -69,6 +75,8 @@ enum Looked<T> {
     NotThere,
     /// The press is there, and `answer` answered this of it.
     Answered(Option<T>),
+    /// The compositor attested a later press in that window: this one will never come.
+    PressedPast,
 }
 
 /// The person's presses the compositor attested, each proving one call.
@@ -84,6 +92,10 @@ pub(super) struct Presses {
     /// The serials the compositor attested too late to prove anything, by window and serial: a
     /// call waiting on one waits no more.
     stale: Mutex<BTreeSet<(u64, u32)>>,
+    /// The newest press serial the compositor attested in each window. Its serials are ordered,
+    /// so a call naming an older serial there that was never attested is refused: the press it
+    /// says made it will never come.
+    newest: Mutex<BTreeMap<u64, u32>>,
     /// The person's own calls a press on the shell's own surfaces proved, by invocation and the
     /// person, and when: what the app the call is delivered to runs as their act.
     proved: Mutex<VecDeque<(tilo_actions::InvocationId, String, Instant)>>,
@@ -127,6 +139,14 @@ impl Presses {
                 marked.remove(&(window, serial));
             }
         }
+        // The compositor issues its serials in order, so the newest press it attested in a window
+        // is what every older serial there has to come before: one that did not is refused.
+        if let Ok(mut newest) = self.newest.lock() {
+            let newest = newest.entry(window).or_insert(serial);
+            if serial > *newest {
+                *newest = serial;
+            }
+        }
         // A window id is the session's to issue: a press in one that came back is a press in a
         // window that is there, so a call waiting on it is no longer waiting on one that went.
         if let Ok(mut gone) = self.gone.lock() {
@@ -148,35 +168,42 @@ impl Presses {
     /// A serial the compositor issued to another window, or to nobody, proves nothing; neither
     /// does one older than the window or already taken. A serial not attested yet is waited for
     /// until it is, so a call the app makes before the shell link carries the press it names is
-    /// not decided against it; a window that goes away ends the wait.
+    /// not decided against it; a window that goes away ends the wait, and one the compositor
+    /// pressed past in that window is refused at once ([`Pressed::Never`]).
     pub(super) async fn take(&self, window: Option<u64>, serial: Option<u32>) -> bool {
         matches!(self.taken(window, serial, None).await, Some(Pressed::Here))
     }
 
     /// [`Self::take`] for the call that hashes to `call` ([`tilo_actions::remote::press_call`]),
     /// answering who pressed. A press a member signed on a page is for the one call they signed
-    /// it for: named by any other, it is spent and answers [`Pressed::Elsewhere`]. `None` where
-    /// it proves nothing.
+    /// it for: named by any other, it is spent and answers [`Pressed::Elsewhere`]. A serial the
+    /// compositor pressed past answers [`Pressed::Never`]. `None` where it proves nothing.
     async fn taken(
         &self,
         window: Option<u64>,
         serial: Option<u32>,
         call: Option<&str>,
     ) -> Option<Pressed> {
-        self.wait_for(window, serial, |press| {
-            if press.used {
-                return None;
-            }
-            press.used = true;
-            Some(match &press.signer {
-                None => Pressed::Here,
-                Some(signer) if press.call.as_deref() == call && call.is_some() => {
-                    Pressed::Signed(Arc::clone(signer))
+        match self
+            .wait_for(window, serial, |press| {
+                if press.used {
+                    return None;
                 }
-                Some(_) => Pressed::Elsewhere,
+                press.used = true;
+                Some(match &press.signer {
+                    None => Pressed::Here,
+                    Some(signer) if press.call.as_deref() == call && call.is_some() => {
+                        Pressed::Signed(Arc::clone(signer))
+                    }
+                    Some(_) => Pressed::Elsewhere,
+                })
             })
-        })
-        .await
+            .await
+        {
+            Looked::Answered(found) => found,
+            Looked::PressedPast => Some(Pressed::Never),
+            Looked::NotThere => None,
+        }
     }
 
     /// Where in `window` the person's press issued serial `serial` was, while it is kept,
@@ -200,26 +227,29 @@ impl Presses {
             &mut |press: &mut Press| Some(press.point),
         ) {
             Looked::Answered(found) => found,
-            Looked::NotThere => None,
+            Looked::NotThere | Looked::PressedPast => None,
         }
     }
 
     /// What `answer` makes of the press in `window` issued `serial`, once the compositor attests
-    /// it, or `None` for a window that went away first.
+    /// it: [`Looked::NotThere`] for a window that went away first, and [`Looked::PressedPast`]
+    /// once the compositor attests a later press there, after which this one will never come.
     async fn wait_for<T>(
         &self,
         window: Option<u64>,
         serial: Option<u32>,
         mut answer: impl FnMut(&mut Press) -> Option<T>,
-    ) -> Option<T> {
-        let (window, serial) = (window?, serial?);
+    ) -> Looked<T> {
+        let (Some(window), Some(serial)) = (window, serial) else {
+            return Looked::NotThere;
+        };
         loop {
             // The wakes are registered before the look, so an attestation that lands between
             // the two is not missed.
             let attested = self.attested.notified();
             let departed = self.departed.notified();
             if self.gone.lock().is_ok_and(|gone| gone.contains(&window)) {
-                return None;
+                return Looked::NotThere;
             }
             // The compositor attested the serial, but too late to prove the call.
             if self
@@ -227,16 +257,25 @@ impl Presses {
                 .lock()
                 .is_ok_and(|stale| stale.contains(&(window, serial)))
             {
-                return None;
+                return Looked::NotThere;
             }
             // The serial was issued to another window: it proves nothing here, now or later.
             if self.issued_elsewhere(window, serial) {
-                return None;
+                return Looked::NotThere;
             }
             if let Looked::Answered(found) =
                 self.look(window, serial, tilo_clock::now(), &mut answer)
             {
-                return found;
+                return Looked::Answered(found);
+            }
+            // The compositor attested a later press in this window: its serials are ordered, so
+            // this one will never come.
+            if self
+                .newest
+                .lock()
+                .is_ok_and(|newest| newest.get(&window).is_some_and(|newest| *newest > serial))
+            {
+                return Looked::PressedPast;
             }
             tokio::select! {
                 () = attested => {}
@@ -631,5 +670,32 @@ mod tests {
             "the window went away and proves nothing"
         );
         departing.await.expect("the window goes");
+    }
+
+    /// A call names a serial the compositor never attested. Once the compositor attests a later
+    /// press in that window, its serials being ordered say the named one will never come: the
+    /// call is refused instead of holding the connection open. A real press attested later still
+    /// proves its own call.
+    #[tokio::test]
+    async fn a_serial_the_compositor_pressed_past_is_refused() {
+        let presses = std::sync::Arc::new(Presses::default());
+        let behind = std::sync::Arc::clone(&presses);
+        let start = tilo_clock::now();
+        let noting = tokio::task::spawn_blocking(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            behind.note(5, 34, None, start);
+        });
+        let taken = presses.taken(Some(5), Some(33), None).await;
+        assert!(
+            matches!(taken, Some(Pressed::Never)),
+            "the press the call named can never come: {taken:?}"
+        );
+        noting.await.expect("the note lands");
+        // A press the compositor attested before its call still proves that call.
+        presses.note(5, 35, None, tilo_clock::now());
+        assert!(
+            presses.take(Some(5), Some(35)).await,
+            "the later press proves its own call"
+        );
     }
 }

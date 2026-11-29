@@ -810,6 +810,19 @@ impl JoinedChannel {
                         Err(error) => Err(error),
                     };
                 }
+                // The compositor pressed past the serial in this window: the press this call says
+                // made it will never be attested, so the call is refused rather than held open.
+                Some(super::presses::Pressed::Never) => {
+                    return match refusal(
+                        &request.message,
+                        tilo_actions::remote::ActionCallError::Refused {
+                            reason: "the press never reached this window".to_owned(),
+                        },
+                    ) {
+                        Ok(answer) => answer.await,
+                        Err(error) => Err(error),
+                    };
+                }
                 None => false,
             };
             // An application reaching for another app's action it holds no grant for waits for the
