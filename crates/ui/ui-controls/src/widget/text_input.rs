@@ -3721,11 +3721,17 @@ impl TextInput {
     }
 
     /// The room a message line takes under a field: one caption line and the rhythm's tight
-    /// gap between it and the field, on whole device pixels so the field's own edge lands on one.
+    /// gap between it and the field.
     #[must_use]
     pub fn message_room(theme: &Theme) -> f64 {
         let line = f64::from(theme.text(TextRole::Caption).line_height_px());
-        (line + f64::from(theme.tokens.spacing.rhythm.tight)).ceil()
+        Self::on_device_grid(line + f64::from(theme.tokens.spacing.rhythm.tight))
+    }
+
+    /// `height` rounded up to an even whole pixel: an even offset lands on a device pixel at 1×,
+    /// 1.5× and 2× alike, so a field's own edges stay on the grid the box it stands in is on.
+    fn on_device_grid(height: f64) -> f64 {
+        (height / 2.0).ceil() * 2.0
     }
 
     /// Where the message's words begin: the field's own text inset, past the glyph when it has
@@ -5139,11 +5145,14 @@ impl Widget for TextInput {
             let reserve = self.message_reserve as f32;
             // A fine pointer keeps the size's band (a Small field beside a
             // Small button); a coarse one grows it to the touch target. The message's line
-            // stands under the band, kept whether or not it says anything.
+            // stands under the band, kept whether or not it says anything; both land on the
+            // device grid.
             if self.interaction.supports_hover() {
-                Dimension::length(band + reserve)
+                Dimension::length(Self::on_device_grid(f64::from(band) + f64::from(reserve)) as f32)
             } else {
-                Dimension::length(band.max(self.interaction.minimum_target()) + reserve)
+                Dimension::length(Self::on_device_grid(
+                    f64::from(band.max(self.interaction.minimum_target())) + f64::from(reserve),
+                ) as f32)
             }
         };
         let style = Style {
@@ -5306,9 +5315,9 @@ impl Widget for TextInput {
                 // Taffy rounds layout boxes to pixels. Never round intrinsic
                 // text below its last row: subpixel inner overflow would eat
                 // the first wheel event instead of scrolling the outer pane.
-                height: (height + self.message_reserve)
-                    .max(self.multiline_floor(scale))
-                    .ceil() as f32,
+                height: Self::on_device_grid(
+                    (height + self.message_reserve).max(self.multiline_floor(scale)),
+                ) as f32,
             };
         }
         let avail_w = (f64::from(width) - self.ml_left() - self.ml_pad_x()).max(1.0);
@@ -5317,9 +5326,10 @@ impl Widget for TextInput {
             clippy::cast_possible_truncation,
             reason = "content height is a bounded on-screen size for taffy layout, never near f32's range"
         )]
-        let height = (self.content_height() + self.message_reserve)
-            .max(self.multiline_floor(self.layout_text_scale.unwrap_or(1.0)))
-            as f32;
+        let height = Self::on_device_grid(
+            (self.content_height() + self.message_reserve)
+                .max(self.multiline_floor(self.layout_text_scale.unwrap_or(1.0))),
+        ) as f32;
         self.layout_dirty = false;
         taffy::Size { width, height }
     }
