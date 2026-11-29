@@ -334,6 +334,13 @@ pub trait ContentBackend: Send + Sync {
 
     fn has(&self, hash: &str) -> bool;
 
+    /// [`Self::has`] for each of `hashes`, answered in order: a host keeping
+    /// the folders a member pushes asks once for every content of a frame, not
+    /// once a call that reads the store's generation anew.
+    fn has_many(&self, hashes: &[&str]) -> Vec<bool> {
+        hashes.iter().map(|hash| self.has(hash)).collect()
+    }
+
     /// The length of the content at `hash`, when the store knows it without
     /// reading the bytes: what a reader serving one piece of a large file
     /// asks before it seeks there.
@@ -469,6 +476,10 @@ impl ContentBackend for OneWorkspace {
 
     fn has(&self, hash: &str) -> bool {
         self.0.has(hash)
+    }
+
+    fn has_many(&self, hashes: &[&str]) -> Vec<bool> {
+        self.0.has_many(hashes)
     }
 
     fn size(&self, hash: &str) -> Option<u64> {
@@ -1093,6 +1104,18 @@ impl ContentStore {
 
     pub fn has(&self, reference: &str) -> bool {
         self.backend.has(&address_of(reference))
+    }
+
+    /// [`Self::has`] for each of `references`, answered in order: what a host
+    /// keeping a folder's contents asks once for all of them, so the store's
+    /// generation is read once rather than once a content.
+    pub fn has_many(&self, references: &[&str]) -> Vec<bool> {
+        let addresses: Vec<String> = references
+            .iter()
+            .map(|reference| address_of(reference))
+            .collect();
+        let refs: Vec<&str> = addresses.iter().map(String::as_str).collect();
+        self.backend.has_many(&refs)
     }
 
     pub fn state(&self, reference: &str) -> ContentState {

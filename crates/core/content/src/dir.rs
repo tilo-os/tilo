@@ -1135,6 +1135,39 @@ impl ContentBackend for DirBackend {
             .is_some_and(|path| self.intact(&path, hash, self.limits.max_item_bytes))
     }
 
+    fn has_many(&self, hashes: &[&str]) -> Vec<bool> {
+        // The packs are read once for the batch, not once a content: reading the generation
+        // and the index again for every one of a folder's files was most of what asking after
+        // them cost. A batch whose index cannot be read is answered a content at a time.
+        let generation = self.read_generation();
+        let packed: Vec<Option<Packed>> = {
+            let Ok(mut packs) = self.packs.lock() else {
+                return hashes.iter().map(|hash| self.has(hash)).collect();
+            };
+            if !packs.read_at(generation) && packs.load(generation).is_err() {
+                return hashes.iter().map(|hash| self.has(hash)).collect();
+            }
+            hashes
+                .iter()
+                .map(|hash| {
+                    let hash = hash.to_ascii_lowercase();
+                    valid_hash(&hash).then(|| packs.get(&hash)).flatten()
+                })
+                .collect()
+        };
+        hashes
+            .iter()
+            .zip(packed)
+            .map(|(hash, packed)| {
+                packed.is_some_and(|packed| {
+                    self.within_item_limit(&packed) && self.packed_intact(hash, &packed)
+                }) || self
+                    .existing(hash)
+                    .is_some_and(|path| self.intact(&path, hash, self.limits.max_item_bytes))
+            })
+            .collect()
+    }
+
     fn size(&self, hash: &str) -> Option<u64> {
         if let Some(packed) = self.packed(hash) {
             return Some(packed.len);

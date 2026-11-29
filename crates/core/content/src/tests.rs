@@ -280,6 +280,11 @@ fn stores_keep_refuse_and_repair_what_people_and_peers_put_in_them() {
         let missing = hash_bytes(b"never stored");
         assert_eq!(store.read(&missing), None);
         assert_eq!(store.state(&missing), ContentState::Unavailable);
+        assert_eq!(
+            store.has_many(&[hash.as_str(), missing.as_str(), hash.as_str()]),
+            vec![true, false, true],
+            "many at once answer each in its place, as one does"
+        );
 
         // A store is a handle: clones share it, separate stores share nothing.
         let clone = store.clone();

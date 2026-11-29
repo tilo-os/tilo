@@ -892,16 +892,28 @@ impl KeptContent {
         // What the store keeps already is looked up before the lock is taken: each look waits on
         // the disk, and every piece waits on the lock.
         let store = self.store.get(workspace).ok();
-        let kept: BTreeSet<String> = pieces
+        // Every content the frame names is asked after in one look, not one each: each look
+        // read the store's generation and the pack index again.
+        let named: Vec<String> = pieces
             .iter()
             .map(|piece| piece.hash.to_ascii_lowercase())
+            .filter(|hash| tilo_content::valid_hash(hash))
             .collect::<BTreeSet<String>>()
             .into_iter()
-            .filter(|hash| {
-                tilo_content::valid_hash(hash)
-                    && store.as_ref().is_some_and(|store| store.has(hash))
-            })
             .collect();
+        let kept: BTreeSet<String> = match store.as_ref() {
+            Some(store) => {
+                let asked: Vec<&str> = named.iter().map(String::as_str).collect();
+                store
+                    .has_many(&asked)
+                    .into_iter()
+                    .zip(named)
+                    .filter(|(kept, _)| *kept)
+                    .map(|(_, hash)| hash)
+                    .collect()
+            }
+            None => BTreeSet::new(),
+        };
         let kept_here = |hash: &str| kept.contains(hash);
         let Some(Sorted {
             mut refused,
