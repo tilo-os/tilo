@@ -22,6 +22,7 @@ mod declared_kinds;
 mod frames;
 #[cfg(feature = "agents")]
 mod host_address;
+#[cfg(all(feature = "apps", feature = "test-support"))]
 mod installed_surfaces;
 mod invitation_read;
 #[cfg(all(feature = "apps", feature = "test-support"))]
