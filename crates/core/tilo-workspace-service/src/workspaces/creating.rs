@@ -53,6 +53,15 @@ impl Creating {
     }
 }
 
+/// How a workspace made for a person goes on their list.
+#[derive(Clone, Copy)]
+enum Listed {
+    /// With this device's address, where their other devices enter it.
+    Here,
+    /// By name alone, while this device places it at their server ([`super::Workspaces::list_unplaced`]).
+    Unplaced,
+}
+
 impl super::Workspaces {
     /// Create a new hosted workspace named `name`.
     ///
@@ -119,10 +128,11 @@ impl super::Workspaces {
         String,
     > {
         let person = self.device_cert().user_public_key;
-        let summary = self.create_for(name, workspace, person).await?;
         let Some((device, addr)) = at else {
+            let summary = self.create_for(name, workspace, person).await?;
             return Ok((summary, None));
         };
+        let summary = self.create_to_place(name, workspace, person).await?;
         self.place_after_answering(summary.clone(), person, device, addr);
         Ok((summary, None))
     }
@@ -147,11 +157,16 @@ impl super::Workspaces {
         String,
     > {
         let person = self.device_cert().user_public_key;
-        let summary = self.create_for(name, workspace, person).await?;
         let Some((device, addr)) = at else {
+            let summary = self.create_for(name, workspace, person).await?;
             return Ok((summary, None));
         };
-        let hint = self.place(&summary, device, addr).await?;
+        let summary = self.create_to_place(name, workspace, person).await?;
+        let placed = self.place(&summary, device, addr).await;
+        // Placed or not, this device keeps it, and the person's other devices reach it here.
+        self.list_for(&person, &summary.workspace, &summary.name)
+            .await;
+        let hint = placed?;
         if !self.list_placed(&summary, person, device, &hint).await {
             tracing::warn!(workspace = %summary.workspace, "a workspace placed for the person was not listed as kept there");
         }
@@ -219,7 +234,12 @@ impl super::Workspaces {
             let Some(workspaces) = workspaces.upgrade() else {
                 return;
             };
-            let unfinished = match workspaces.place(&summary, device, addr).await {
+            let placed = workspaces.place(&summary, device, addr).await;
+            // Placed or not, this device keeps it, and the person's other devices reach it here.
+            workspaces
+                .list_for(&person, &summary.workspace, &summary.name)
+                .await;
+            let unfinished = match placed {
                 Ok(hint) => {
                     if workspaces
                         .list_placed(&summary, person, device, &hint)
@@ -348,14 +368,27 @@ impl super::Workspaces {
         workspace: Option<&str>,
         person: [u8; 32],
     ) -> Result<WorkspaceSummary, String> {
-        Box::pin(self.make_workspace(name, workspace, Some(person), true)).await
+        Box::pin(self.make_workspace(name, workspace, Some((person, Listed::Here)), true)).await
+    }
+
+    /// [`Self::create_for`] for a workspace this device places at the person's server next: it
+    /// is listed by name alone until the placement settles ([`Self::list_unplaced`]). Governance
+    /// orders the server's entry: it takes the workspace in from the hand-over, never by joining
+    /// it here first, which would sign it in twice.
+    async fn create_to_place(
+        &self,
+        name: &str,
+        workspace: Option<&str>,
+        person: [u8; 32],
+    ) -> Result<WorkspaceSummary, String> {
+        Box::pin(self.make_workspace(name, workspace, Some((person, Listed::Unplaced)), true)).await
     }
 
     async fn make_workspace(
         &self,
         name: &str,
         workspace: Option<&str>,
-        person: Option<[u8; 32]>,
+        person: Option<([u8; 32], Listed)>,
         seed_defaults: bool,
     ) -> Result<WorkspaceSummary, String> {
         // A device confined to one workspace makes none: it would hold the new one's keys.
@@ -421,7 +454,7 @@ impl super::Workspaces {
         let mut hosted = workspace.lock().await;
         self.settle(&mut hosted).await?;
         self.name_own_host(&mut hosted).await?;
-        if let Some(person) = person {
+        if let Some((person, _)) = person {
             self.give_ownership(&mut hosted, person, None).await?;
         }
         self.serve_direct(&hosted).await?;
@@ -439,9 +472,16 @@ impl super::Workspaces {
         tracing::info!(workspace = %summary.workspace, workspace_id = %summary.workspace_id, "hosted workspace created");
         // The person's list names the workspace they now have, where this device holds their own
         // list: a daemon that makes one for them writes it without a desktop session.
-        if let Some(person) = person {
-            self.list_for(&person, &summary.workspace, &summary.name)
-                .await;
+        match person {
+            Some((person, Listed::Here)) => {
+                self.list_for(&person, &summary.workspace, &summary.name)
+                    .await;
+            }
+            Some((person, Listed::Unplaced)) => {
+                self.list_unplaced(&person, &summary.workspace, &summary.name)
+                    .await;
+            }
+            None => {}
         }
         Ok(summary)
     }

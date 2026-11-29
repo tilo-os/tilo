@@ -131,6 +131,22 @@ impl Workspaces {
         self.write_person_list(person, changes).await
     }
 
+    /// [`Self::list_for`] by name alone, with no address to enter it at yet: a workspace on its
+    /// way to the person's server, whose keep pass takes it in from the hand-over, never by
+    /// joining it here first as a member. Whether it wrote.
+    pub(super) async fn list_unplaced(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        name: &str,
+    ) -> bool {
+        if workspace == person_workspace_id(person) {
+            return false;
+        }
+        self.write_person_list(person, listing(workspace, name, None))
+            .await
+    }
+
     /// Take `workspace` off `person`'s own list, remembered as gone, where this device holds it:
     /// whether it wrote.
     pub async fn unlist_for(&self, person: &[u8; 32], workspace: &str) -> bool {

@@ -5,8 +5,8 @@
 //! a device that keeps the root, asked as itself, a device of theirs
 //! ([`Workspaces::found_at_their_root`]): the same record and runner every other device of
 //! theirs makes a workspace through ([`crate::workspaces::at_root::found_request`]). That device
-//! founds it and lists it with the person's others, and the server takes it in from that list as
-//! every device of theirs does. The server founds nothing itself: it keeps the workspace as the
+//! founds it, places it at the server and lists it with the person's others; the server takes it
+//! in from that placement. The server founds nothing itself: it keeps the workspace as the
 //! person's own once it holds it, and answers with what their root's device answered.
 
 use std::time::Duration;
@@ -113,9 +113,7 @@ impl Workspaces {
                 ActionCallError::refused("the device that keeps your identity made no workspace")
             })?
             .to_owned();
-        self.held_within(&workspace, REACHED_WITHIN)
-            .await
-            .map_err(ActionCallError::refused)?;
+        self.handed_here(&workspace).await?;
         if let Some(own) = self.own() {
             own.record(&person, &workspace)
                 .map_err(ActionCallError::refused)?;
@@ -135,6 +133,23 @@ impl Workspaces {
         })
         .map(Answered::Value)
         .map(Some)
+    }
+
+    /// Wait until `workspace`, which a device that keeps the person's root made at this host's
+    /// ask, is kept here: that device places it here, as the host the make was asked of, and
+    /// this host takes it in from that hand-over, never by joining it on its own first.
+    ///
+    /// # Errors
+    /// It was not handed here in time, or taking it in was refused.
+    async fn handed_here(&self, workspace: &str) -> Result<(), ActionCallError> {
+        match tokio::time::timeout(REACHED_WITHIN, self.workspace_kept(workspace)).await {
+            Ok(kept) => kept.map_err(ActionCallError::refused),
+            Err(_) => Err(ActionCallError::Unavailable {
+                reason: "the device that keeps your identity made the workspace, and hasn't \
+                         handed it to this server yet"
+                    .into(),
+            }),
+        }
     }
 
     /// Whether another device of `person`'s founds the workspace asked for here, as their own

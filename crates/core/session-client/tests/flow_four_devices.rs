@@ -157,7 +157,30 @@ async fn four_devices() -> Four {
     let in_person = ServerWorkspaceId::parse(&person_workspace).unwrap();
     let work = flow::create_workspace(&maker, in_person, "Work").await;
     let home = flow::create_workspace(&maker, in_person, "Home").await;
+    // The server asks the computer that founded the person's own workspace, which founds each
+    // and places it at the server: the server keeps it as the person's own.
+    let server_key = flow::key_of(&server_device.cert);
     for (workspace, name) in [(&work, "Work"), (&home, "Home")] {
+        let founder = desk_workspaces
+            .state(workspace)
+            .await
+            .and_then(|founded| founded.governance().founder());
+        assert_eq!(
+            founder,
+            Some(desk.cert.device_public_key),
+            "the person's own computer founds {name}"
+        );
+        crate::support::wait_for(
+            &format!("the server keeps {name} as placed there"),
+            || async {
+                desk_workspaces
+                    .keeping_devices(workspace)
+                    .await
+                    .is_ok_and(|keeping| keeping.iter().any(|device| device.device == server_key))
+                    .then_some(())
+            },
+        )
+        .await;
         assert!(
             desk_workspaces.list_for(&person, workspace, name).await,
             "the person's own computer lists {name} in their list"

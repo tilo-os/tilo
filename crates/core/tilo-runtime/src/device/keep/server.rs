@@ -1793,6 +1793,147 @@ mod tests {
         desk.shutdown().await;
     }
 
+    /// The workspaces the person makes on the computer that founds theirs are founded there and
+    /// kept at their server, which keeps every workspace of their list: the computer places each
+    /// at the server while the server's follower of the list enters it too, and the server
+    /// keeps it as the person's own once it is handed it, with no notice that it was not placed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario: the person's computer, their server and the workspaces it comes to keep"
+    )]
+    async fn workspaces_founded_on_the_persons_computer_are_kept_at_their_server() {
+        let (root, user) = UserIdentity::generate("owner", 1);
+        let certified = |label: &str, seed: u64, capabilities: DeviceCapabilities| {
+            let (key, device) = DeviceIdentity::generate(label, seed);
+            let mut cert = DeviceCert {
+                user_public_key: user.public_key,
+                device_public_key: device.public_key,
+                device_label: device.label,
+                capabilities,
+                issued_at_ns: 4,
+                expires_at_ns: None,
+                signature: [0; 64],
+                issuer: None,
+            };
+            sign_device_cert(&mut cert, &root).unwrap();
+            ServerIdentity {
+                user_public_key: user.public_key,
+                device_signing_key: key,
+                device_cert: cert,
+                revocations: RevocationList::new(),
+            }
+        };
+        let server_identity = certified("attic", 2, DeviceCapabilities::member());
+        let server_cert = server_identity.device_cert.clone();
+        let computer_identity = certified("computer", 3, DeviceCapabilities::primary());
+        let computer_device = computer_identity.device_cert.device_public_key;
+        let server_state = tempfile::tempdir().unwrap();
+        let server = KeptServer::start(
+            ServerConfig {
+                trust_policy: TrustPolicy::AllowMatchingUser,
+                ..ServerConfig::default()
+            }
+            .on_loopback(),
+            server_state.path().to_path_buf(),
+            server_identity,
+        )
+        .await
+        .unwrap();
+        let computer_state = tempfile::tempdir().unwrap();
+        let computer = KeptServer::start(
+            ServerConfig::default().on_loopback(),
+            computer_state.path().to_path_buf(),
+            computer_identity,
+        )
+        .await
+        .unwrap();
+        let (kept, founding) = (
+            server.workspaces().expect("the server keeps workspaces"),
+            computer
+                .workspaces()
+                .expect("the computer keeps workspaces"),
+        );
+
+        // The computer founds the person and their own workspace, enters the server among their
+        // servers and hands it their own workspace.
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(founding)
+            .await
+            .unwrap();
+        tilo_workspace_service::workspaces::servers::admit(
+            founding,
+            &server_cert,
+            &server.node_addr(),
+        )
+        .await
+        .unwrap();
+        founding
+            .attach_server(
+                &tilo_server_protocol::servers::person_workspace_id(&user.public_key),
+                server_cert.device_public_key,
+                server.node_addr(),
+                tilo_peer_state::CopyRole::KeyHolder,
+            )
+            .await
+            .unwrap();
+
+        // The server knows from the workspace it was handed which device founds the person's.
+        let handed = kept
+            .state(&tilo_server_protocol::servers::person_workspace_id(
+                &user.public_key,
+            ))
+            .await
+            .expect("the server keeps the person's own workspace");
+        assert_eq!(
+            handed.governance().founder(),
+            Some(computer_device),
+            "the server reads the computer as the founder of the person's own workspace"
+        );
+
+        // The person makes two workspaces on the computer, as `workspace.create` there does.
+        let server_device = hex::encode(server_cert.device_public_key);
+        for name in ["Work", "Home"] {
+            let made = founding.found(name, None).await.unwrap().workspace;
+            let founded = founding.state(&made).await.expect("the computer keeps it");
+            assert_eq!(
+                (founded.governance().founder(), founded.owner()),
+                (Some(computer_device), user.public_key),
+                "the computer founds {name}, as its person's own"
+            );
+            tilo_test_env::within(
+                format!("the server keeps {name} as the computer placed it there"),
+                async {
+                    loop {
+                        let placed = founding.keeping_devices(&made).await.is_ok_and(|keeping| {
+                            keeping.iter().any(|device| device.device == server_device)
+                        });
+                        let named_here = kept
+                            .keeping_devices(&made)
+                            .await
+                            .is_ok_and(|keeping| keeping.iter().any(|device| device.here));
+                        if placed && named_here && kept.is_member(&made).await == Ok(false) {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                },
+            )
+            .await;
+            let notices = tilo_workspace_service::workspaces::person_workspace::read::<
+                tilo_workspace_service::workspaces::person_workspace::devices::Devices,
+            >(
+                founding,
+                tilo_workspace_service::workspaces::person_workspace::devices::DEVICES,
+            )
+            .await
+            .map(|record| record.notices.iter().count())
+            .unwrap_or_default();
+            assert_eq!(notices, 0, "nothing tells the person {name} was not placed");
+        }
+        server.shutdown().await;
+        computer.shutdown().await;
+    }
+
     /// Wait until `kept`, a server's workspaces, holds `made` as the person's list names it. The
     /// workspace it was handed and its own entry there are in its copy once its hand-over
     /// answers.
