@@ -32,7 +32,14 @@
       "ops": {
         "tl": [
           {
-            "press_any": [
+            "wait_for": {
+              "shown": {
+                "prefix": "Type a calculation"
+              }
+            }
+          },
+          {
+            "click_any": [
               "Expression",
               "Type a calculation"
             ]
@@ -79,6 +86,11 @@
               "Calculator key 8",
               "8"
             ]
+          },
+          {
+            "wait_for": {
+              "shown": "Copy result"
+            }
           },
           {
             "press_any": [
@@ -131,6 +143,11 @@
             ]
           },
           {
+            "wait_for": {
+              "shown": "Copy result"
+            }
+          },
+          {
             "press_any": [
               "Evaluate expression",
               "="
@@ -161,6 +178,11 @@
               "Calculator key !",
               "!"
             ]
+          },
+          {
+            "wait_for": {
+              "shown": "Copy result"
+            }
           },
           {
             "press_any": [
