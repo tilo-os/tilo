@@ -166,3 +166,41 @@ fn a_call_of_a_provided_packages_action_reaches_its_provider() {
         other => panic!("the caller is answered with the provider's answer: {other:?}"),
     }
 }
+
+/// A window the session binds offers the provided package's actions in the surface it publishes:
+/// the catalogue the broker holds after every delta lists `add-provider` on the package's `models`
+/// resource, so a caller naming it finds the row that hands the call to the provider.
+#[test]
+fn a_bound_window_offers_a_provided_packages_actions() {
+    let route = RouteSpec::app(APP, uuid::Uuid::new_v4());
+    let mut host = TilolangProcess::new(wake());
+    let package = package();
+    let mut attributes = spec(1, "ada", &route).showing(Shows::View);
+    attributes.provided = vec![package.clone()];
+    let (mut window, sent, _inbox) = instance_on(
+        &mut host,
+        attributes,
+        bundle(&package),
+        &route,
+        Rc::default(),
+        &Rc::default(),
+    );
+    settle(&mut host, &mut window);
+    let mut table = collaboration::SurfaceTable::default();
+    for request in sent.borrow().iter() {
+        if let CollabRequest::PublishActionSurface { delta, .. } = request {
+            table.apply(delta).expect("the broker takes every delta");
+        }
+    }
+    let offered: Vec<(String, String)> = table
+        .actions()
+        .into_iter()
+        .map(|action| (action.resource, action.action))
+        .collect();
+    assert!(
+        offered
+            .iter()
+            .any(|(resource, action)| resource == "models" && action == "add-provider"),
+        "the window offers the provider's action: {offered:?}"
+    );
+}
