@@ -689,7 +689,6 @@ view account_to_connect(g: Migration, x: Item, begin: Bool) {
                 ui.Button("Sign in", icon: .link) {
                     on press: {
                         let step = accounts.begin_sign_in(
-                            accounts.accounts,
                             provider: provider,
                             address: typed,
                             mail: true,
@@ -702,7 +701,6 @@ view account_to_connect(g: Migration, x: Item, begin: Bool) {
             } else {
                 after 0s: {
                     let step = accounts.begin_sign_in(
-                        accounts.accounts,
                         provider: provider,
                         address: typed,
                         mail: true,

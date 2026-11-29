@@ -134,7 +134,6 @@ view accounts_pane() {
                                     ) {
                                         on choose: {
                                             let step = accounts.begin_sign_in(
-                                                accounts.accounts,
                                                 provider: account.provider,
                                                 address: account.address,
                                                 account: account.id,
@@ -145,25 +144,16 @@ view accounts_pane() {
                                     }
                                 } else {
                                     ui.MenuItem("Sign in again") {
-                                        on choose: accounts.reconnect(
-                                            accounts.accounts,
-                                            account: account.id,
-                                        )
+                                        on choose: accounts.reconnect(account: account.id)
                                     }
                                 }
                                 ui.MenuItem("Check the server") {
-                                    on choose: accounts.check(
-                                        accounts.accounts,
-                                        account: account.id,
-                                    )
+                                    on choose: accounts.check(account: account.id)
                                 }
                                 if account.provider == "sftp" {
                                     ui.MenuItem("Check the server's key") {
                                         on choose: {
-                                            let step = accounts.check_host_key(
-                                                accounts.accounts,
-                                                account: account.id,
-                                            )
+                                            let step = accounts.check_host_key(account: account.id)
                                             set(host_key_host, step.host_key?.host ?? "")
                                                 .then(
                                                     set(host_key_port, step.host_key?.port ?? 0),
@@ -198,7 +188,6 @@ view accounts_pane() {
                                         checked: account.services.calendar,
                                     ) {
                                         on choose: accounts.set_services(
-                                            accounts.accounts,
                                             account: account.id,
                                             mail: account.services.mail,
                                             calendar: not account.services.calendar,
@@ -213,7 +202,6 @@ view accounts_pane() {
                                     checked: account.services.files,
                                 ) {
                                     on choose: accounts.set_services(
-                                        accounts.accounts,
                                         account: account.id,
                                         mail: account.services.mail,
                                         calendar: account.services.calendar,
@@ -225,7 +213,6 @@ view accounts_pane() {
                                     checked: account.files_mode == "sync",
                                 ) {
                                     on choose: accounts.set_files_mode(
-                                        accounts.accounts,
                                         account: account.id,
                                         mode: "sync",
                                     )
@@ -239,7 +226,6 @@ view accounts_pane() {
                                     ) {
                                         on choose: accounts
                                             .set_files_mode(
-                                                accounts.accounts,
                                                 account: account.id,
                                                 mode: "import",
                                             )
@@ -260,24 +246,15 @@ view accounts_pane() {
                                     }
                                 }
                                 ui.MenuItem("Sync now") {
-                                    on choose: accounts.sync_now(
-                                        accounts.accounts,
-                                        account: account.id,
-                                    )
+                                    on choose: accounts.sync_now(account: account.id)
                                 }
                                 if account.paused {
                                     ui.MenuItem("Resume sync") {
-                                        on choose: accounts.resume_sync(
-                                            accounts.accounts,
-                                            account: account.id,
-                                        )
+                                        on choose: accounts.resume_sync(account: account.id)
                                     }
                                 } else {
                                     ui.MenuItem("Pause sync") {
-                                        on choose: accounts.pause_sync(
-                                            accounts.accounts,
-                                            account: account.id,
-                                        )
+                                        on choose: accounts.pause_sync(account: account.id)
                                     }
                                 }
                                 ui.MenuItem("Open its files in Files") {
@@ -288,7 +265,6 @@ view accounts_pane() {
                                 ui.MenuItem("Choose calendars") {
                                     on choose: accounts
                                         .discover_calendars(
-                                            accounts.accounts,
                                             account: account.id,
                                         )
                                         .then(
@@ -297,7 +273,7 @@ view accounts_pane() {
                                 }
                             }
                             ui.MenuItem("Remove {account.name}") {
-                                on choose: accounts.remove(accounts.accounts, account: account.id)
+                                on choose: accounts.remove(account: account.id)
                             }
                         }
                     }
@@ -320,7 +296,6 @@ view accounts_pane() {
                     ) {
                         ui.MenuItem("Forget {connected.name}") {
                             on choose: accounts.forget_connected_account(
-                                accounts.accounts,
                                 app: connected.app,
                                 issuer: connected.issuer,
                             )
@@ -359,7 +334,6 @@ view accounts_pane() {
                                 size: .small,
                             ) {
                                 on press: accounts.set_calendars(
-                                    accounts.accounts,
                                     account: account.id,
                                     calendars: account.calendars
                                         .filter(
@@ -434,7 +408,7 @@ view accounts_pane() {
             )
             ui.Button("Use a password from Passwords") {
                 on press: {
-                    let found = accounts.sign_ins(accounts.accounts)
+                    let found = accounts.sign_ins()
                     set(sign_in_choices, found.sign_ins.filter(choice -> is_mail_login(choice)))
                 }
             }
@@ -453,7 +427,6 @@ view accounts_pane() {
                     ui.Button("Sign in with Google", size: .small) {
                         on press: {
                             let step = accounts.begin_sign_in(
-                                accounts.accounts,
                                 provider: "google",
                                 address: address,
                                 name: name,
@@ -469,7 +442,6 @@ view accounts_pane() {
                     ui.Button("Sign in with Microsoft", size: .small) {
                         on press: {
                             let step = accounts.begin_sign_in(
-                                accounts.accounts,
                                 provider: "microsoft",
                                 address: address,
                                 name: name,
@@ -496,10 +468,7 @@ view accounts_pane() {
                     )
                     ui.Button("Cancel the sign-in") {
                         on press: accounts
-                            .cancel_sign_in(
-                                accounts.accounts,
-                                signIn: sign_in,
-                            )
+                            .cancel_sign_in(signIn: sign_in)
                             .then(set(sign_in, ""))
                             .then(set(sign_in_open, ""))
                             .then(set(sign_in_prompt, ""))
@@ -541,7 +510,6 @@ view accounts_pane() {
                     ui.Button("Add from Passwords", role: .primary) {
                         on press: accounts
                             .add_mail_with_item(
-                                accounts.accounts,
                                 address: address,
                                 displayName: name,
                                 username: if username == "" { .none } else { .some(username) },
@@ -567,7 +535,6 @@ view accounts_pane() {
                     ) {
                         on press: accounts
                             .add_mail(
-                                accounts.accounts,
                                 address: address,
                                 displayName: name,
                                 username: if username == "" { .none } else { .some(username) },
@@ -797,7 +764,6 @@ view accounts_pane() {
                         ui.Button("Connect", role: .primary) {
                             on press: accounts
                                 .add_calendar(
-                                    accounts.accounts,
                                     server: cloud_server,
                                     username: cloud_username,
                                     password: cloud_password,
@@ -811,7 +777,6 @@ view accounts_pane() {
                         ui.Button("Continue", role: .primary) {
                             on press: {
                                 let step = accounts.begin_sign_in(
-                                    accounts.accounts,
                                     provider: "nextcloud",
                                     server: cloud_server,
                                     name: cloud_name,
@@ -832,7 +797,6 @@ view accounts_pane() {
                         ui.Button("Continue", role: .primary) {
                             on press: {
                                 let step = accounts.begin_cloud_sign_in(
-                                    accounts.accounts,
                                     kind: cloud_kind,
                                     name: cloud_name,
                                     server: cloud_server,
@@ -910,7 +874,6 @@ view accounts_pane() {
                     ui.Button("Finish signing in", role: .primary) {
                         on press: accounts
                             .submit_sign_in_code(
-                                accounts.accounts,
                                 signIn: sign_in,
                                 code: sign_in_code,
                             )
@@ -926,7 +889,7 @@ view accounts_pane() {
             if sign_in != "" and host_key_fingerprint == "" {
                 ui.Button("Cancel the sign-in") {
                     on press: accounts
-                        .cancel_sign_in(accounts.accounts, signIn: sign_in)
+                        .cancel_sign_in(signIn: sign_in)
                         .then(set(sign_in, ""))
                         .then(set(sign_in_open, ""))
                         .then(set(sign_in_prompt, ""))
@@ -967,10 +930,7 @@ view accounts_pane() {
                 row(gap: .related, align: .center) {
                     ui.Button("Trust", role: .primary) {
                         on press: accounts
-                            .trust_host_key(
-                                accounts.accounts,
-                                signIn: sign_in,
-                            )
+                            .trust_host_key(signIn: sign_in)
                             .then(set(cloud_kind, ""))
                             .then(set(sign_in, ""))
                             .then(set(sign_in_open, ""))
@@ -985,10 +945,7 @@ view accounts_pane() {
                     }
                     ui.Button("Cancel") {
                         on press: accounts
-                            .cancel_sign_in(
-                                accounts.accounts,
-                                signIn: sign_in,
-                            )
+                            .cancel_sign_in(signIn: sign_in)
                             .then(set(cloud_kind, ""))
                             .then(set(sign_in, ""))
                             .then(set(sign_in_open, ""))

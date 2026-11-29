@@ -41,7 +41,7 @@ action open_model_settings(a: Assistant) (icon: .settings, label: "Open the mode
 
 /// Whether the workspace has a model its agents can answer with: a provider it offers them that
 /// has its key or its sign-in.
-fn has_model(p: models.Models) -> Bool {
+fn has_model(p: models.ModelProviders) -> Bool {
     p.providers.any(x -> x.enabled and x.configured)
 }
 
@@ -188,7 +188,7 @@ fn ideas() -> List<Text> {
 /// Setting up the model the assistant answers with, in the window itself: signing in to an account
 /// the person already pays for, or keeping an API key. Everything is kept where Settings keeps it,
 /// through the same actions, and Settings has every other choice.
-view setup(a: Assistant, p: models.Models) {
+view setup(a: Assistant, p: models.ModelProviders) {
     state sign_in: Text = ""
     state sign_in_code: Text = ""
     state sign_in_page: Text = ""
@@ -221,7 +221,7 @@ view setup(a: Assistant, p: models.Models) {
                     row(gap: .related, align: .center) {
                         ui.Button("I've signed in", role: .primary) {
                             on press: {
-                                let state = models.wait_sign_in(models.models, signIn: sign_in)
+                                let state = models.wait_sign_in(signIn: sign_in)
                                 match state {
                                     .done(provider) => set(sign_in, "").then(set(note, "")),
                                     .waiting => set(note, "The sign-in isn't finished yet."),
@@ -233,12 +233,7 @@ view setup(a: Assistant, p: models.Models) {
                             }
                         }
                         ui.Button("Cancel") {
-                            on press: models
-                                .cancel_sign_in(
-                                    models.models,
-                                    signIn: sign_in,
-                                )
-                                .then(set(sign_in, ""))
+                            on press: models.cancel_sign_in(signIn: sign_in).then(set(sign_in, ""))
                         }
                     }
                 }
@@ -254,7 +249,6 @@ view setup(a: Assistant, p: models.Models) {
                         ui.Button("Use this key", role: .primary) {
                             on press: models
                                 .set_key(
-                                    models.models,
                                     provider: provider.id,
                                     key: key,
                                 )
@@ -262,14 +256,14 @@ view setup(a: Assistant, p: models.Models) {
                         }
                     }
                     ui.Button("Choose another way", role: .plain, size: .small) {
-                        on press: models.remove_provider(models.models, provider: provider.id)
+                        on press: models.remove_provider(provider: provider.id)
                     }
                 }
             } else {
                 stack(gap: .related, align: .center) {
                     ui.Button("Sign in with ChatGPT", icon: .fingerprint, role: .primary) {
                         on press: {
-                            let step = models.begin_sign_in(models.models, using: .subscription)
+                            let step = models.begin_sign_in(using: .subscription)
                             set(sign_in, step.sign_in)
                                 .then(set(sign_in_code, step.code))
                                 .then(set(sign_in_page, step.page))
@@ -277,10 +271,7 @@ view setup(a: Assistant, p: models.Models) {
                     }
                     ui.Button("Sign in with GitHub Copilot", icon: .fingerprint) {
                         on press: {
-                            let step = models.begin_sign_in(
-                                models.models,
-                                service: "github-copilot",
-                            )
+                            let step = models.begin_sign_in(service: "github-copilot")
                             set(sign_in, step.sign_in)
                                 .then(set(sign_in_code, step.code))
                                 .then(set(sign_in_page, step.page))
@@ -290,10 +281,7 @@ view setup(a: Assistant, p: models.Models) {
                         ui.MenuButton("Use an API key", icon: .key) {
                             for preset in p.presets {
                                 ui.MenuItem(preset.name) {
-                                    on choose: models.add_preset(
-                                        models.models,
-                                        preset: preset.preset,
-                                    )
+                                    on choose: models.add_preset(preset: preset.preset)
                                 }
                             }
                         }

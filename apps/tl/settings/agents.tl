@@ -81,7 +81,7 @@ view agent_models_pane() {
             row(gap: .related, align: .center, wrap: true) {
                 ui.Button("Check the sign-in", size: .small) {
                     on press: {
-                        let state = models.wait_sign_in(models.models, signIn: sign_in)
+                        let state = models.wait_sign_in(signIn: sign_in)
                         match state {
                             .done(provider) => set(
                                     sign_in_note,
@@ -101,7 +101,7 @@ view agent_models_pane() {
                 }
                 ui.Button("Cancel the sign-in", size: .small) {
                     on press: models
-                        .cancel_sign_in(models.models, signIn: sign_in)
+                        .cancel_sign_in(signIn: sign_in)
                         .then(set(sign_in, ""))
                         .then(set(sign_in_note, ""))
                 }
@@ -112,7 +112,7 @@ view agent_models_pane() {
                 row(gap: .related, align: .center, wrap: true) {
                     ui.Button("Sign in with ChatGPT", icon: .fingerprint) {
                         on press: {
-                            let step = models.begin_sign_in(models.models, using: .subscription)
+                            let step = models.begin_sign_in(using: .subscription)
                             set(providers_before, models.models.providers.len())
                                 .then(set(sign_in, step.sign_in))
                                 .then(set(sign_in_code, step.code))
@@ -122,7 +122,7 @@ view agent_models_pane() {
                     }
                     ui.Button("Sign in with API usage instead", size: .small) {
                         on press: {
-                            let step = models.begin_sign_in(models.models, using: .api-usage)
+                            let step = models.begin_sign_in(using: .api-usage)
                             set(providers_before, models.models.providers.len())
                                 .then(set(sign_in, step.sign_in))
                                 .then(set(sign_in_code, step.code))
@@ -141,10 +141,7 @@ view agent_models_pane() {
                 ui.MenuButton("Sign in to another provider", icon: .fingerprint) {
                     ui.MenuItem("GitHub Copilot", icon: .fingerprint) {
                         on choose: {
-                            let step = models.begin_sign_in(
-                                models.models,
-                                service: "github-copilot",
-                            )
+                            let step = models.begin_sign_in(service: "github-copilot")
                             set(providers_before, models.models.providers.len())
                                 .then(set(sign_in, step.sign_in))
                                 .then(set(sign_in_code, step.code))
@@ -154,7 +151,7 @@ view agent_models_pane() {
                     }
                     ui.MenuItem("OpenRouter", icon: .key) {
                         on choose: {
-                            let step = models.begin_sign_in(models.models, service: "openrouter")
+                            let step = models.begin_sign_in(service: "openrouter")
                             set(providers_before, models.models.providers.len())
                                 .then(set(sign_in, step.sign_in))
                                 .then(set(sign_in_code, step.code))
@@ -167,7 +164,7 @@ view agent_models_pane() {
                         icon: .download,
                     ) {
                         on choose: {
-                            let step = models.begin_sign_in(models.models, service: "hugging-face")
+                            let step = models.begin_sign_in(service: "hugging-face")
                             set(providers_before, models.models.providers.len())
                                 .then(set(sign_in, step.sign_in))
                                 .then(set(sign_in_code, step.code))
@@ -198,7 +195,6 @@ view agent_models_pane() {
                 ui.Button("Sign in to Vertex AI", size: .small) {
                     on press: {
                         let step = models.begin_sign_in(
-                            models.models,
                             service: "google-vertex",
                             project: vertex_project,
                             model: vertex_model,
@@ -213,7 +209,6 @@ view agent_models_pane() {
                 ui.Button("Sign in to Gemini", size: .small) {
                     on press: {
                         let step = models.begin_sign_in(
-                            models.models,
                             service: "google-gemini",
                             project: vertex_project,
                             model: vertex_model,
@@ -261,14 +256,13 @@ view agent_models_pane() {
                         icon_only: true,
                     ) {
                         ui.MenuItem("Follow the default") {
-                            on choose: models.set_assignments(models.models, kinds: [kind])
+                            on choose: models.set_assignments(kinds: [kind])
                         }
                         for provider in p.providers {
                             if provider.enabled {
                                 for model in provider.models {
                                     ui.MenuItem("{provider.name}: {model.label}") {
                                         on choose: models.set_assignments(
-                                            models.models,
                                             kinds: [kind],
                                             provider: provider.id,
                                             model: model.id,
@@ -309,7 +303,6 @@ view agent_models_pane() {
                             if let model = first_model(provider) {
                                 ui.MenuItem("Make it the default") {
                                     on choose: models.set_default(
-                                        models.models,
                                         provider: provider.id,
                                         model: model,
                                     )
@@ -322,13 +315,12 @@ view agent_models_pane() {
                             } else { "Offer it to agents" },
                         ) {
                             on choose: models.set_enabled(
-                                models.models,
                                 provider: provider.id,
                                 enabled: not provider.enabled,
                             )
                         }
                         ui.MenuItem("Ask it for its models again") {
-                            on choose: models.refresh_models(models.models, provider: provider.id)
+                            on choose: models.refresh_models(provider: provider.id)
                         }
                         ui.MenuItem("Add a model by hand") {
                             on choose: set(adding_for, provider.id)
@@ -351,10 +343,7 @@ view agent_models_pane() {
                         if not provider.signs_in {
                             if provider.configured {
                                 ui.MenuItem("Remove its key") {
-                                    on choose: models.remove_key(
-                                        models.models,
-                                        provider: provider.id,
-                                    )
+                                    on choose: models.remove_key(provider: provider.id)
                                 }
                             } else {
                                 ui.MenuItem("Keep its key") {
@@ -363,11 +352,11 @@ view agent_models_pane() {
                             }
                         } else if provider.configured {
                             ui.MenuItem("Sign out") {
-                                on choose: models.remove_key(models.models, provider: provider.id)
+                                on choose: models.remove_key(provider: provider.id)
                             }
                         }
                         ui.MenuItem("Remove this provider") {
-                            on choose: models.remove_provider(models.models, provider: provider.id)
+                            on choose: models.remove_provider(provider: provider.id)
                         }
                     }
                 }
@@ -382,11 +371,7 @@ view agent_models_pane() {
                     )
                     ui.Button("Keep the key", role: .primary, size: .small) {
                         on press: models
-                            .set_key(
-                                models.models,
-                                provider: provider.id,
-                                key: key,
-                            )
+                            .set_key(provider: provider.id, key: key)
                             .then(set(key, ""))
                             .then(set(key_for, ""))
                     }
@@ -405,7 +390,6 @@ view agent_models_pane() {
                     ui.Button("Add the model", role: .primary, size: .small) {
                         on press: models
                             .add_model(
-                                models.models,
                                 provider: provider.id,
                                 model: adding_model,
                             )
@@ -438,7 +422,6 @@ view agent_models_pane() {
                     ui.Button("Save", role: .primary, size: .small) {
                         on press: models
                             .update_provider(
-                                models.models,
                                 provider: provider.id,
                                 name: edit_name,
                                 endpoint: edit_endpoint,
@@ -466,11 +449,7 @@ view agent_models_pane() {
                         and p.default_provider == .some(provider.id),
                     icon: .sparkles,
                 ) {
-                    on activate: models.set_default(
-                        models.models,
-                        provider: provider.id,
-                        model: model.id,
-                    )
+                    on activate: models.set_default(provider: provider.id, model: model.id)
                     trailing: {
                         ui.MenuButton(
                             "More for {model.label}",
@@ -480,7 +459,6 @@ view agent_models_pane() {
                             if provider.default_model != .some(model.id) {
                                 ui.MenuItem("Make it the default") {
                                     on choose: models.set_default(
-                                        models.models,
                                         provider: provider.id,
                                         model: model.id,
                                     )
@@ -553,7 +531,6 @@ view agent_models_pane() {
                         ui.Button("Save", role: .primary, size: .small) {
                             on press: {
                                 models.set_model_request_limits(
-                                    models.models,
                                     provider: provider.id,
                                     model: model.id,
                                     max_output_tokens: number_or_none(limit_output),
@@ -561,7 +538,6 @@ view agent_models_pane() {
                                     plan_timeout_ms: number_or_none(limit_plan),
                                 )
                                 models.set_model_capabilities(
-                                    models.models,
                                     provider: provider.id,
                                     model: model.id,
                                     vision: limits_vision,
@@ -573,7 +549,6 @@ view agent_models_pane() {
                         ui.Button("Restore its own limits", size: .small) {
                             on press: {
                                 models.set_model_request_limits(
-                                    models.models,
                                     provider: provider.id,
                                     model: model.id,
                                     max_output_tokens: .none,
@@ -581,7 +556,6 @@ view agent_models_pane() {
                                     plan_timeout_ms: .none,
                                 )
                                 models.set_model_capabilities(
-                                    models.models,
                                     provider: provider.id,
                                     model: model.id,
                                     vision: .none,
@@ -619,7 +593,7 @@ view agent_models_pane() {
                         x -> x.phase.state == "downloading" or x.phase.state == "installing",
                     )
                 if moving {
-                    every 1s: models.local_models(models.models)
+                    every 1s: models.local_models()
                 }
                 ui.Text(
                     "{local_fit_words(local.hardware.fit)}: {local.hardware.reason}",
@@ -628,7 +602,7 @@ view agent_models_pane() {
                 )
                 if local.accelerator == "available" {
                     ui.Button("Set up the accelerator this computer needs", size: .small) {
-                        on press: models.stage_accelerator(models.models)
+                        on press: models.stage_accelerator()
                     }
                 } else if local.accelerator == "queued" or local.accelerator == "staging" {
                     ui.Text(
@@ -652,7 +626,6 @@ view agent_models_pane() {
                         trailing: {
                             ui.Button("Install", role: .primary, size: .small) {
                                 on press: models.install_local_model(
-                                    models.models,
                                     model: package.id,
                                     revision: package.revision,
                                     acceptLicense: true,
@@ -682,27 +655,18 @@ view agent_models_pane() {
                                 if model.phase.state == "ready" {
                                     if model.phase.running {
                                         ui.Button("Stop", size: .small) {
-                                            on press: models.stop_local_model(
-                                                models.models,
-                                                model: model.id,
-                                            )
+                                            on press: models.stop_local_model(model: model.id)
                                         }
                                         if local_in_use(p, model) {
                                             ui.Chip("In use")
                                         } else {
                                             ui.Button("Use it", size: .small) {
-                                                on press: models.use_local_model(
-                                                    models.models,
-                                                    model: model.id,
-                                                )
+                                                on press: models.use_local_model(model: model.id)
                                             }
                                         }
                                     } else {
                                         ui.Button("Start", size: .small) {
-                                            on press: models.start_local_model(
-                                                models.models,
-                                                model: model.id,
-                                            )
+                                            on press: models.start_local_model(model: model.id)
                                         }
                                     }
                                 }
@@ -711,10 +675,7 @@ view agent_models_pane() {
                                     or model.phase.state == "installing"
                                     or model.phase.state == "downloading" {
                                     ui.Button("Remove", size: .small) {
-                                        on press: models.remove_local_model(
-                                            models.models,
-                                            model: model.id,
-                                        )
+                                        on press: models.remove_local_model(model: model.id)
                                     }
                                 }
                             }
@@ -733,7 +694,6 @@ view agent_models_pane() {
                             if model.phase.state == "" or model.phase.state == "error" {
                                 ui.Button("Install", size: .small) {
                                     on press: models.install_local_model(
-                                        models.models,
                                         model: model.id,
                                         revision: model.revision,
                                         acceptLicense: true,
@@ -741,10 +701,7 @@ view agent_models_pane() {
                                 }
                             } else {
                                 ui.Button("Remove", size: .small) {
-                                    on press: models.remove_local_model(
-                                        models.models,
-                                        model: model.id,
-                                    )
+                                    on press: models.remove_local_model(model: model.id)
                                 }
                             }
                         }
@@ -758,7 +715,7 @@ view agent_models_pane() {
                 }
             }
         } else {
-            after 0s: models.local_models(models.models)
+            after 0s: models.local_models()
             ui.Text("Looking for the models this computer runs…", role: .caption, secondary: true)
         }
     }
@@ -785,11 +742,7 @@ view agent_models_pane() {
             }
             ui.Button("Search", size: .small) {
                 on press: {
-                    let found = models.search_hub_models(
-                        models.models,
-                        query: hub_query,
-                        format: hub_format,
-                    )
+                    let found = models.search_hub_models(query: hub_query, format: hub_format)
                     set(hub_models, found.models).then(set(hub_note, found.problem ?? ""))
                 }
             }
@@ -802,7 +755,7 @@ view agent_models_pane() {
                 trailing: {
                     ui.Button("Choose", size: .small) {
                         on press: {
-                            let shown = models.show_hub_model(models.models, model: found.repo)
+                            let shown = models.show_hub_model(model: found.repo)
                             set(hub_offer, shown.offer).then(set(hub_note, shown.problem ?? ""))
                         }
                     }
@@ -839,7 +792,6 @@ view agent_models_pane() {
                         if variant.runtime_available {
                             ui.Button("Download", size: .small) {
                                 on press: models.install_hub_model(
-                                    models.models,
                                     repo: offer.repo,
                                     revision: offer.revision,
                                     variant: variant.variant,
@@ -863,7 +815,7 @@ view agent_models_pane() {
         ui.MenuButton("Add a provider", icon: .plus) {
             for preset in p.presets {
                 ui.MenuItem(preset.name) {
-                    on choose: models.add_preset(models.models, preset: preset.preset)
+                    on choose: models.add_preset(preset: preset.preset)
                 }
             }
         }
@@ -962,7 +914,7 @@ fn local_phase_words(model: models.LocalModel) -> Text {
 
 /// Whether the workspace already asks `model` at the address this computer serves it at, and
 /// work runs on it.
-fn local_in_use(p: models.Models, model: models.LocalModel) -> Bool {
+fn local_in_use(p: models.ModelProviders, model: models.LocalModel) -> Bool {
     model.phase.endpoint != ""
         and p.providers.any(
             x -> x.endpoint == model.phase.endpoint and p.default_provider == .some(x.id),
@@ -1001,13 +953,13 @@ fn work_kinds() -> List<Text> {
 }
 
 /// What people call the provider `id`, or the id itself when the workspace no longer keeps it.
-fn provider_name(p: models.Models, id: Text) -> Text {
+fn provider_name(p: models.ModelProviders, id: Text) -> Text {
     if let provider = p.providers.find(x -> x.id == id) { provider.name } else { id }
 }
 
 /// What people call the model `model` of `provider`, or its id when the provider no longer
 /// offers it.
-fn model_label(p: models.Models, provider: Text, model: Text) -> Text {
+fn model_label(p: models.ModelProviders, provider: Text, model: Text) -> Text {
     if let found = p.providers.find(x -> x.id == provider) {
         if let offered = found.models.find(x -> x.id == model) { offered.label } else { model }
     } else { model }
