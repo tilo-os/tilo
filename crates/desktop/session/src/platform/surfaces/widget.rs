@@ -1001,6 +1001,12 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
 }
 
 impl ShellSurface for WidgetSurface {
+    fn settle_name(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| "a widget surface".to_owned())
+    }
+
     /// The lifted parts, posed, then the rest of the tree over them, then the parts that stand
     /// over the windows.
     fn layers(&self) -> Vec<SurfaceLayer> {

@@ -246,6 +246,8 @@ mod refounded_workspace;
 mod refused_writes;
 #[path = "region_formats.rs"]
 mod region_formats;
+#[path = "render_channel.rs"]
+mod render_channel;
 #[path = "reopened_tl_window.rs"]
 mod reopened_tl_window;
 #[path = "repl_api.rs"]

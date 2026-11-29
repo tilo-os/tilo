@@ -5,7 +5,10 @@
 //! The launcher writes each app's id and workspace before the app holds the broker's connection
 //! ([`tilo_render_protocol::broker`]); the broker reads that, never what the app says. The
 //! person's private workspaces share one service and every other workspace gets its own, so an
-//! app never shares a device, a cache or GPU memory with another workspace's apps.
+//! app never shares a device, a cache or GPU memory with another workspace's apps. A workspace
+//! that turns private keeps the service it draws on: its own shares a device with no other
+//! workspace's apps, which is stricter than the private one, and a window that just opened must
+//! not lose the channel it drew its first frame on.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io;
@@ -54,6 +57,14 @@ pub fn render_key(private: &BTreeSet<String>, workspace: Option<&str>) -> String
         // Launched outside any workspace: by the person, from their own session.
         _ => PRIVATE.to_owned(),
     }
+}
+
+/// Whether an app's channel moves to another service now that its workspace draws where `key`
+/// says: out of the private service when the workspace gains another member, never into it. A
+/// workspace that turns private keeps the service it draws on, which shares a device with no
+/// other workspace's apps.
+fn moves(current: &str, key: &str, workspace: Option<&str>) -> bool {
+    key != current && !(key == PRIVATE && workspace.is_some())
 }
 
 /// Whether a broker answers at the socket the launcher connects apps to: a session's, or one
@@ -215,8 +226,15 @@ impl Broker {
         Ok(Self { inner })
     }
 
-    /// The workspaces nobody but the person may read are `private` now: move apps whose
-    /// workspace changed hands between private and shared to the right service.
+    /// The workspaces nobody but the person may read are `private` now: move apps of a workspace
+    /// that changed hands out of the private service, and close their channels to do it.
+    ///
+    /// A workspace that turns out private keeps the service it draws on: a service of its own
+    /// shares a device with no other workspace's apps, which is stricter than the one private
+    /// workspaces share, and a window that has just opened must not lose the channel it drew its
+    /// first frame on because the workspace's membership settled a moment after it did. Only a
+    /// workspace that gains another member moves, and it must: what it drew on the private
+    /// service may not stay there, shared with the person's private workspaces.
     pub fn set_private(&self, private: BTreeSet<String>) {
         *self.inner.private.lock_recover() = private;
         let mut moved = Vec::new();
@@ -224,7 +242,7 @@ impl Broker {
             let mut live = self.inner.live.lock_recover();
             live.retain(|connection, channel| {
                 let key = self.inner.key(channel.workspace.as_deref());
-                if key == channel.key {
+                if !moves(&channel.key, &key, channel.workspace.as_deref()) {
                     return true;
                 }
                 moved.push((*connection, channel.key.clone()));
@@ -295,9 +313,19 @@ impl Inner {
         }
     }
 
-    /// A channel to the service of the app's workspace.
+    /// A channel to the service of the app's workspace. A workspace that already draws on a
+    /// service of its own keeps it when it turns out private ([`Broker::set_private`]): its
+    /// windows join each other there rather than one of them standing on another device.
     fn connect(self: &Arc<Self>, handshake: &wire::Handshake) -> Result<(u64, Channel), String> {
-        let key = self.key(handshake.workspace_id.as_deref());
+        let mut key = self.key(handshake.workspace_id.as_deref());
+        if key == PRIVATE
+            && let Some(workspace) = handshake.workspace_id.as_deref()
+        {
+            let own = format!("workspace:{workspace}");
+            if self.services.lock_recover().contains_key(&own) {
+                key = own;
+            }
+        }
         let service = self.service(&key)?;
         let (app, theirs) = Channel::pair().map_err(|error| error.to_string())?;
         let connection = self.next_connection.fetch_add(1, Ordering::Relaxed);
@@ -522,6 +550,20 @@ mod tests {
             "workspace:mine",
             "a broker that knows no private workspace gives each its own service"
         );
+    }
+
+    #[test]
+    fn a_workspace_that_turns_private_keeps_the_service_it_draws_on() {
+        assert!(
+            !moves("workspace:mine", PRIVATE, Some("mine")),
+            "a window that just opened keeps the channel it drew its first frame on"
+        );
+        assert!(
+            moves(PRIVATE, "workspace:mine", Some("mine")),
+            "a workspace that gains a member leaves the private service"
+        );
+        assert!(!moves("workspace:mine", "workspace:mine", Some("mine")));
+        assert!(!moves(PRIVATE, PRIVATE, None));
     }
 
     #[test]

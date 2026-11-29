@@ -129,6 +129,12 @@ pub use tablet::PadMap;
 /// How close to the whole timeout a park must be to have ended on the deadline rather than on
 /// arriving work.
 const WAKE_MARGIN: Duration = Duration::from_millis(1);
+
+/// How long a capture waits for the surfaces' draws before it reads back. A surface still
+/// drawing then shows its last drawn picture, which is what the display shows, so the capture
+/// goes on without it and says which surface it left out: a draw that does not finish (its
+/// render service gone, its worker waiting on a channel nobody answers on) holds no picture.
+const SETTLE_WAIT: Duration = Duration::from_secs(2);
 pub use output::{ModeRequest, OutputChange, OutputConfig, OutputInfo};
 
 /// What the person is in the middle of, as the compositor sees it: an arranging change moves
@@ -2559,9 +2565,12 @@ impl Compositor {
         if !drawing && !owed {
             return Ok(());
         }
-        for surface in &self.data.state.surfaces {
-            surface.wait_drawn();
-        }
+        // A capture is of what the displays show, and a surface still drawing shows what it last
+        // drew until it finishes. So the wait is bounded: a surface whose draw does not finish is
+        // left out of this frame, its last drawn picture stands, and the capture says which one.
+        // Waiting on it without end is what held a screenshot for fifteen seconds the once.
+        let deadline = Instant::now().checked_add(SETTLE_WAIT);
+        let mut late = self.wait_surfaces_drawn(deadline);
         // The frame that shows them is drawn at the display's next blank, as every frame is.
         self.draw_frame()?;
         // That frame blurred what the translucent surfaces show through from the pixels just
@@ -2574,14 +2583,34 @@ impl Compositor {
                 .iter()
                 .filter(|surface| !surface.backdrops().is_empty())
         };
-        if !translucent().any(|surface| surface.layers().iter().any(|layer| layer.frame.unshown()))
-        {
-            return Ok(());
+        if translucent().any(|surface| surface.layers().iter().any(|layer| layer.frame.unshown())) {
+            late.extend(self.wait_surfaces_drawn(deadline));
+            self.draw_frame()?;
         }
-        for surface in translucent() {
-            surface.wait_drawn();
+        if !late.is_empty() {
+            tracing::warn!(
+                surfaces = ?late,
+                waited = ?SETTLE_WAIT,
+                "a capture settled without the draws of these surfaces in it"
+            );
         }
-        self.draw_frame()
+        Ok(())
+    }
+
+    /// Wait for every surface's draws so far, no later than `deadline`: the names of the surfaces
+    /// still drawing then. A surface that cannot finish its draw holds a capture no longer than
+    /// this, and the capture names it instead of waiting on it silently.
+    fn wait_surfaces_drawn(&self, deadline: Option<Instant>) -> Vec<String> {
+        let mut late = Vec::new();
+        for surface in &self.data.state.surfaces {
+            let left = deadline.map_or(SETTLE_WAIT, |deadline| {
+                deadline.saturating_duration_since(Instant::now())
+            });
+            if !surface.wait_drawn_within(left) {
+                late.push(surface.settle_name());
+            }
+        }
+        late
     }
 
     /// What `name` shows with the pointer and every pen's cursor in front, read back: what the

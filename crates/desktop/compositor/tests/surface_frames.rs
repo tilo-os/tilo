@@ -413,6 +413,35 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_look_at_the_display_does_not_wait_for_a_draw_that_never_finishes;
+    // A draw on another thread that does not finish (its render service gone, its worker waiting
+    // on a channel nobody answers on) holds a screenshot no longer than the bounded wait: the
+    // picture is the last frame the surface stands on, and the capture says which surface it
+    // left out instead of waiting on it without end.
+    {
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let surface = DrawnElsewhere::new((640, 480), released);
+        let frame = surface.frame.clone();
+        let mut compositor = Compositor::headless(Box::new(StackPolicy)).expect("compositor");
+        compositor
+            .add_output(&OutputConfig::new("HEADLESS-1", 640, 480))
+            .expect("output");
+        compositor.add_surface(Rc::new(RefCell::new(surface)));
+        compositor.render().expect("a frame");
+        assert!(frame.in_flight(), "the surface's first frame is drawing");
+        let began = std::time::Instant::now();
+        let shot = compositor.screenshot("HEADLESS-1").expect("a screenshot");
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(10),
+            "the screenshot returned after {:?}, bounded by the settle wait",
+            began.elapsed()
+        );
+        // The picture is of what the display showed: the surface's frame holds nothing yet, so
+        // the output's own background stands where it would.
+        assert!(shot.pixel(320, 240).is_some(), "the display was read back");
+        release.send(()).expect("the drawing thread waits");
+    }
+
     phase a_press_while_a_panel_draws_its_first_frame_reaches_the_panel;
     // The pointer goes where a surface's frame shows something. A panel that just opened shows
     // nothing until its first frame is drawn on another thread: a press made meanwhile waits for

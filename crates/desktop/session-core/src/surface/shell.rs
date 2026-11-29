@@ -632,6 +632,34 @@ impl SurfaceFrame {
         drop(held);
     }
 
+    /// Wait until every draw handed to another thread so far is in the pixels, for at most
+    /// `timeout`: `false` when one is still drawing then. A look that must not be held by a
+    /// surface that cannot finish its draw waits this way, and says whose picture it left out.
+    pub fn wait_drawn_within(&self, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now().checked_add(timeout);
+        let mut held = self.held();
+        loop {
+            if held.draws.finished >= held.draws.asked {
+                return true;
+            }
+            let left = deadline.map_or(timeout, |deadline| {
+                deadline.saturating_duration_since(std::time::Instant::now())
+            });
+            if left.is_zero() {
+                return false;
+            }
+            let (guard, wait) = self
+                .held
+                .finished
+                .wait_timeout(held, left)
+                .unwrap_or_else(PoisonError::into_inner);
+            held = guard;
+            if wait.timed_out() && held.draws.finished < held.draws.asked {
+                return false;
+            }
+        }
+    }
+
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held
             .held
@@ -937,6 +965,42 @@ pub trait ShellSurface {
             }
             for frame in &drawing {
                 frame.wait_drawn();
+            }
+        }
+    }
+
+    /// How a look that waited on this surface names it, so a capture that left its draw out says
+    /// whose picture stands instead. A surface with a name of its own gives it.
+    fn settle_name(&self) -> String {
+        "a surface".to_owned()
+    }
+
+    /// Wait until every frame of its layers that a draw on another thread was handed shows that
+    /// draw, for at most `timeout`: `false` when one is still drawing then. A capture waits this
+    /// way so a surface whose draw cannot finish holds no more than that, and names it with
+    /// [`Self::settle_name`] instead of waiting on it without end.
+    fn wait_drawn_within(&self, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now().checked_add(timeout);
+        loop {
+            let drawing: Vec<SurfaceFrame> = self
+                .layers()
+                .into_iter()
+                .map(|layer| layer.frame)
+                .filter(SurfaceFrame::in_flight)
+                .collect();
+            if drawing.is_empty() {
+                return true;
+            }
+            let left = deadline.map_or(timeout, |deadline| {
+                deadline.saturating_duration_since(std::time::Instant::now())
+            });
+            if left.is_zero() {
+                return false;
+            }
+            for frame in &drawing {
+                if !frame.wait_drawn_within(left) {
+                    return false;
+                }
             }
         }
     }

@@ -387,6 +387,12 @@ impl Published for AppProcess {
 }
 
 impl ShellSurface for AppProcess {
+    fn settle_name(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| "an app drawn in the session".to_owned())
+    }
+
     fn layers(&self) -> Vec<SurfaceLayer> {
         let size = (
             i32::try_from(self.placement.size.0).unwrap_or(i32::MAX),
