@@ -1881,8 +1881,9 @@ async fn a_workspace_moved_here_keeps_its_identity() {
 }
 
 /// A workspace made on a device no registry has answered yet — fresh from its install, or offline
-/// at first use — starts with the default apps its package cache already holds, each recorded as
-/// the release the cache has: its version, package root and publisher.
+/// at first use — starts with every default app: the ones its package cache already holds,
+/// recorded as the release the cache has (its version, package root and publisher), and the rest
+/// pending, with the reason a person reads, until a registry or the cache resolves them.
 #[tokio::test]
 async fn a_workspace_made_with_no_catalogue_starts_with_the_defaults_the_cache_holds() {
     let dir = tempfile::tempdir().unwrap();
@@ -1936,9 +1937,25 @@ async fn a_workspace_made_with_no_catalogue_starts_with_the_defaults_the_cache_h
     assert_eq!(release.file, None, "the workspace keeps no file of it");
     assert_eq!(
         running.len(),
-        1,
-        "only what the cache holds is recorded with no catalogue: {running:?}"
+        fleet_catalogue::default_apps().len(),
+        "every default app is recorded with no catalogue: {running:?}"
     );
+    for waiting in running
+        .iter()
+        .filter(|installed| installed.release.app != app)
+    {
+        assert_eq!(
+            waiting.release.pending.as_deref(),
+            Some("No app source offers it yet, and this computer has no copy of it."),
+            "a default neither a catalogue nor the cache offers waits, with its reason: {waiting:?}"
+        );
+        assert!(
+            waiting.release.version.is_empty()
+                && waiting.release.package.is_empty()
+                && waiting.release.publisher.is_empty(),
+            "nothing of a release is recorded before one is known: {waiting:?}"
+        );
+    }
     let state = server
         .workspaces()
         .workspace(&made.workspace)
