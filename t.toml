@@ -3818,6 +3818,12 @@ arch = ["x86_64", "aarch64"]
 # format, and a release signed by keys devices do not already trust. `--input apps="tl-chat"`
 # publishes only the apps named, with the runtimes; a second run of the same commit uploads and
 # submits nothing new.
+#
+# It runs every six hours as well as on dispatch. A device installs only builds that speak the
+# interfaces its Tilo serves, and main raises the oldest one it serves several times a week; a
+# store published only by hand falls behind, and every app it offers stops installing on a Tilo
+# built since. Published on a schedule, the store offers each Tilo of main a build of every app
+# within hours, and the daemon's updater moves each workspace to it.
 [[check]]
 name = "publish-apps-{arch}"
 # Publishes with a stored token, to hosts no fixed list names.
@@ -3830,7 +3836,7 @@ requires = ["arch=x86_64", "disk-100g"]
 secrets = ["TILO_PACKAGES_TOKEN", "TAPP_PUBLISHER_IDENTITY"]
 env = { TILO_ENGINE_PACKAGES = "/target/engine-release/x86_64/signed/package /target/engine-release/aarch64/signed/package" }
 cache = false
-on = ["dispatch"]
+on = ["schedule:35 */6 * * *", "dispatch"]
 timeout_secs = 3600
 dispatch_inputs = { apps = "" }
 [check.matrix]
