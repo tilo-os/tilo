@@ -146,6 +146,97 @@ fn changed_setting(session: &mut tilo_session::Session) {
     );
 }
 
+/// A display's brightness changes, as a brightness key or the displays sheet does it, and the
+/// reading a pass publishes says whether the machine has a light sensor: the runtime read it, and
+/// the loop walks no path to ask.
+#[cfg(target_os = "linux")]
+fn changed_brightness(session: &mut tilo_session::Session) {
+    use std::time::Duration;
+
+    use tilo_session_core::shell::DISPLAYS_RESOURCE;
+
+    invoke(
+        session,
+        DISPLAYS_RESOURCE,
+        "brightness-up",
+        serde_json::json!({"all": false}),
+    );
+    for _ in 0..4 {
+        session.step(Duration::from_millis(1)).expect("a turn");
+    }
+    let reading = session
+        .read(DISPLAYS_RESOURCE)
+        .expect("the displays reading");
+    // The key moved the panel by a step, and the reading shows where it stands.
+    let level = reading["displays"][0]["brightness"]
+        .as_f64()
+        .expect("the display's brightness");
+    assert!(
+        (level - 0.6).abs() < 0.01,
+        "the brightness key moved the panel: {reading}"
+    );
+    assert!(
+        reading["ambient_sensor"].is_boolean(),
+        "the reading says whether the machine has a light sensor: {reading}"
+    );
+}
+
+/// A panel this test sets, in a machine that has none of its own: it answers for the display the
+/// session shows, at the level it was last set to.
+#[cfg(target_os = "linux")]
+struct Panel {
+    level: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    shown: std::sync::Mutex<Vec<String>>,
+}
+
+#[cfg(target_os = "linux")]
+impl Panel {
+    fn new() -> Self {
+        Self {
+            level: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0.5f32.to_bits())),
+            shown: std::sync::Mutex::default(),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl tilo_session::displays::Backlights for Panel {
+    fn levels(&self) -> Vec<os_actions::brightness::MonitorLevel> {
+        use std::sync::atomic::Ordering;
+
+        let level = f32::from_bits(self.level.load(Ordering::Relaxed));
+        self.shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|connector| os_actions::brightness::MonitorLevel {
+                connector: connector.clone(),
+                level,
+                kind: os_actions::BrightnessKind::Backlight,
+            })
+            .collect()
+    }
+
+    fn set(&self, _connector: &str, percent: f32) -> bool {
+        use std::sync::atomic::Ordering;
+
+        self.level
+            .store((percent / 100.0f32).to_bits(), Ordering::Relaxed);
+        true
+    }
+
+    fn show_only(&self, connectors: &[String]) {
+        *self
+            .shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = connectors.to_vec();
+    }
+
+    fn software_levels(&self) -> Vec<(String, f32)> {
+        Vec::new()
+    }
+}
+
 /// A session driven the way the binary is built and the person uses it, from before its loop runs
 /// to the audit's report.
 #[cfg(target_os = "linux")]
@@ -195,6 +286,8 @@ fn drive() {
             // catalogue, followed by a worker.
             lists: Lists::of_device(),
             accelerometer: Accelerometer::At(sensor.path().to_path_buf()),
+            // The panel a brightness key moves, on a machine with no backlight of its own.
+            backlights: Some(Box::new(Panel::new())),
             wake,
             ..Options::default()
         },
@@ -250,6 +343,7 @@ fn drive() {
     }
 
     changed_setting(&mut session);
+    changed_brightness(&mut session);
 
     let walks = tilo_liveness::main_thread_files::report().expect("the audit's report");
     let mut listed = String::new();
