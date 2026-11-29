@@ -44,6 +44,10 @@ const CONTROL: &str = "TILO_PLAYED_APP_CONTROL";
 const WIRE: &str = "TILO_PLAYED_APP_WIRE";
 const IDENTITY: &str = "TILO_PLAYED_APP_IDENTITY";
 
+/// Where the stand-in launcher reads the workspace a host launch plays in: the machine's own app
+/// is started for a place, and the launcher's arguments name no workspace for it.
+const HOST_WORKSPACE: &str = "played-host.workspace";
+
 /// The launcher a session starts its apps through, so that each launch of an app is this test
 /// binary playing it, and the connections that come back from it.
 pub struct Played {
@@ -58,6 +62,8 @@ pub struct Played {
     /// The runs of tilolang apps this test plays, as the session handed them over, and the
     /// starts it waits on to hand one.
     hosted: std::sync::Arc<Mutex<Hosting>>,
+    /// The test's own directory: where a host launch's workspace stands for the launcher.
+    root: PathBuf,
 }
 
 /// The tilolang runs the session hands this test, which plays them as their host.
@@ -100,23 +106,34 @@ impl Played {
             .expect("the control socket is looked at, not waited on");
         let identity = launcher::services::identity_socket();
         let exe = std::env::current_exe().expect("this test's program");
-        // The launcher the session starts a package through, whose arguments name the app and the
-        // workspace: the child plays exactly the launch the session recorded for it.
+        // The launcher the session starts an app through: its arguments name the app and the
+        // workspace for a package, and the app alone for a host launch, whose workspace stands in
+        // the file this test writes before it asks for one. The child plays exactly the launch the
+        // session recorded for it.
         let stand_in = tilo_test_env::stand_in(
             root.join("tilo-launcher"),
             &format!(
                 "app=''; workspace=''\n\
-                 while [ \"$#\" -gt 1 ]; do\n\
-                 \x20 case \"$1\" in\n\
-                 \x20   --app-id) app=\"$2\" ;;\n\
-                 \x20   --workspace-id) workspace=\"$2\" ;;\n\
-                 \x20 esac\n\
-                 \x20 shift\n\
-                 done\n\
+                 if [ \"$1\" = machine-app ]; then\n\
+                 \x20 while [ \"$#\" -gt 0 ]; do\n\
+                 \x20   case \"$1\" in --desktop-id) app=\"$2\" ;; esac\n\
+                 \x20   shift\n\
+                 \x20 done\n\
+                 \x20 workspace=\"$(cat '{host}' 2>/dev/null)\"\n\
+                 else\n\
+                 \x20 while [ \"$#\" -gt 1 ]; do\n\
+                 \x20   case \"$1\" in\n\
+                 \x20     --app-id) app=\"$2\" ;;\n\
+                 \x20     --workspace-id) workspace=\"$2\" ;;\n\
+                 \x20   esac\n\
+                 \x20   shift\n\
+                 \x20 done\n\
+                 fi\n\
                  TILO_PLAYED_APP=\"$app\" TILO_PLAYED_APP_WORKSPACE=\"$workspace\" \
                  TILO_PLAYED_APP_CONTROL='{control}' TILO_PLAYED_APP_WIRE='{wire}' \
                  TILO_PLAYED_APP_IDENTITY='{identity}' \
                  exec '{exe}' --exact 'common::played_app::the_child' --nocapture\n",
+                host = root.join(HOST_WORKSPACE).display(),
                 control = control_path.display(),
                 wire = wire.display(),
                 identity = identity.display(),
@@ -130,6 +147,7 @@ impl Played {
             launches,
             children: Mutex::new(Vec::new()),
             hosted: std::sync::Arc::default(),
+            root: root.to_path_buf(),
         }
     }
 
@@ -230,6 +248,50 @@ impl Played {
         {
             hosting.wanted.remove(at);
         }
+    }
+
+    /// Start the machine's own app `app` in `workspace`, as a program the session runs itself: it
+    /// is no package, so it starts unconfined and the session records it as a program of its own,
+    /// with a window it never shows. The daemon decides the launch, and the child plays it as it
+    /// plays a package's. Runs the session's frames until the child has connected.
+    ///
+    /// # Panics
+    /// The session refused the launch, the desktop entry does not read, or the child never
+    /// connected.
+    #[track_caller]
+    pub fn start_host(&self, session: &mut Session, app: &str, workspace: &str) {
+        if self.playing(app, workspace) {
+            return;
+        }
+        std::fs::write(self.root.join(HOST_WORKSPACE), workspace)
+            .expect("the host launch's workspace");
+        declare(app);
+        // The session starts the launch on its own loop, which answers the ask once it has: the
+        // ask waits here, off the thread that steps the session.
+        let launches = std::sync::Arc::clone(&self.launches);
+        let (asks, answered) = std::sync::mpsc::channel();
+        let (named, place) = (app.to_owned(), workspace.to_owned());
+        std::thread::spawn(move || {
+            let _ = asks.send(launches.ask(
+                tilo_app_launch::Launch::Host {
+                    desktop_id: named,
+                    open: None,
+                },
+                &place,
+                tilo_app_host::services::LaunchPlace::Focus,
+                None,
+            ));
+        });
+        super::wait_for(
+            session,
+            format!("the launch of {app} in {workspace} to connect"),
+            |_| {
+                if let Ok(Err(why)) = answered.try_recv() {
+                    panic!("the session did not start {app} in {workspace}: {why}");
+                }
+                self.accepted(app, workspace)
+            },
+        );
     }
 
     /// The connections of a run of `app` in `workspace` the session handed this test, taken:
@@ -433,6 +495,26 @@ impl Drop for Played {
     }
 }
 
+/// Write the desktop entry naming `app` among the person's applications, where the session finds
+/// the machine's own apps: the entry's program is the stand-in launcher's to run, as the session
+/// starts every app through it.
+///
+/// # Panics
+/// The person has no data directory, or the entry cannot be written.
+#[track_caller]
+fn declare(app: &str) {
+    let applications = tilo_paths::xdg::data_home()
+        .expect("the person's data directory")
+        .join("applications");
+    std::fs::create_dir_all(&applications).expect("the person's applications");
+    std::fs::write(
+        applications.join(format!("{app}.desktop")),
+        format!("[Desktop Entry]\nType=Application\nName={app}\nExec=/bin/true %f\n"),
+    )
+    .expect("the app's desktop entry");
+    desktop_entry::cache::invalidate();
+}
+
 /// Whether `why` is the identity service or the workspace's store not yet holding what the window's
 /// join asks for: a window started that early joins again.
 fn waiting(why: &str) -> bool {
@@ -454,9 +536,12 @@ fn the_child() {
     let Ok(config) = Config::of_the_launch() else {
         return;
     };
-    // The session holds every launch until it recorded it: the app may connect only after the
-    // release, as the launcher's own does.
-    if runtime_portal::launch_hold::wait_on_stdin().is_err() {
+    // The session holds every launch it records before the app may connect: the app goes on only
+    // once it is released. A host launch the session starts on the shell's own pass is recorded as
+    // it starts and installed no release, and there the child goes on at once.
+    if std::env::var_os(runtime_portal::launch_hold::LAUNCH_REGISTRATION_STDIN_ENV).is_some()
+        && runtime_portal::launch_hold::wait_on_stdin().is_err()
+    {
         return;
     }
     let pid = std::process::id().to_string();

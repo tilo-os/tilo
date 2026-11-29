@@ -1,5 +1,10 @@
-//! What the person copied is the session's own reading: the device panel reads it over the wire,
-//! and an app the workspace does not grant is refused it as it is refused an action.
+//! What the person copied is the session's own reading: the panel the session runs itself reads it
+//! over the wire, and an app whose package declares none of it is refused the reading, as it is
+//! refused an action.
+//!
+//! The session is a computer's, the shell of a device daemon of its own, and both apps are
+//! launches the daemon decides: the panel is a program the person's computer has, which the
+//! session runs itself, and the app is a package it starts in the launcher's sandbox.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -18,65 +23,87 @@ use std::time::Duration;
 use runtime_collab::CollabClient;
 use tilo_compositor::clipboard_history::TEXT_MIME;
 use tilo_compositor::{OutputConfig, Selection};
-use tilo_service::LoopWake;
 use tilo_session::{AppSocket, CLIPBOARD_RESOURCE, Launches, Options, Session};
 
-/// The app the person's device shows the session's own state in, and an app of its own: what the
-/// workspace grants apart.
-const PANEL: &str = "so.tilo.quick-settings";
-const APP: &str = "so.tilo.settings";
+use crate::common::played_app::Played;
 
-/// A session serving the app wire on `socket` , having started `app` in its one workspace, which this
-/// test's own process runs.
-fn session(socket: &std::path::Path, app: &str) -> (Session, String) {
-    let wake = LoopWake::default();
-    let launches = Arc::new(Launches::default());
-    let mut session = crate::common::headless_on(
+/// The panel the person's device shows the session's own state in: a program of the computer's,
+/// which the session runs itself, as Quick Settings is a session's surface.
+const PANEL: &str = "so.tilo.quick-settings";
+/// An app of its own: a package the session starts in the launcher's sandbox, which reads what it
+/// declares and not the person's state.
+const APP: &str = "so.tilo.notes";
+
+/// A session as a computer starts one: the shell of a device daemon of its own, its app wire on
+/// `root` 's socket, its apps started through the launcher this test stands in, and the workspace
+/// the daemon holds in front.
+fn session(root: &std::path::Path, launches: Arc<Launches>) -> (Session, String, Played) {
+    let played = std::cell::RefCell::new(None);
+    let mut session = crate::common::on_its_daemon_with(
         &[OutputConfig::new("HEADLESS-1", 1280, 720)],
-        Options {
-            collab: false,
-            wake,
-            launches: Arc::clone(&launches),
-            app_socket: AppSocket::At(socket.to_path_buf()),
-            ..Options::default()
+        |device| {
+            // The app that declares none of the session's readings is a package this computer has
+            // installed: the daemon starts it from the store it reads, and the session plans the
+            // launch from the same one.
+            let installed = crate::common::dev_apps::install_named(&device.store(), &[APP]);
+            assert_eq!(
+                installed,
+                [APP],
+                "the app this session starts is installed on this computer"
+            );
+            // The launcher stands in for the computer's own, so the apps it starts are this test's
+            // children: made once this computer's home is, where the identity socket they reach is
+            // served.
+            let made = Played::new(root, Arc::clone(&launches), &root.join("app.sock"));
+            let options = made.starting(Options {
+                // This computer's own store serves its workspaces: nothing here waits on a peer
+                // network for what the person's own device holds.
+                collab: false,
+                state: Some(root.join("state")),
+                app_socket: AppSocket::At(root.join("app.sock")),
+                ..Options::default()
+            });
+            *played.borrow_mut() = Some(made);
+            options
         },
     );
-    // The app runs in the workspace the session opened its shell on, which is the workspace it reads
-    // the session's resources in, once the device holds it.
+    // The app runs in the workspace the device holds, which is the workspace it reads the session's
+    // resources in.
     let workspace =
         crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
             session.workspace_in_front()
         });
-    // The app speaks from this test's own process, so the launch the session would have recorded
-    // for it names that process: what the broker admits the connection by. The panel is the
-    // session's own program, as Quick Settings is a session's surface; the app of its own is a
-    // package's, which reads what it declares and not the person's state.
-    launches.started(std::process::id(), app, &workspace, app != PANEL);
-    // One pass of the session's own, so what its services publish is read before an app asks.
-    session.step(Duration::from_millis(1)).expect("step");
-    (session, workspace)
+    (
+        session,
+        workspace,
+        played.into_inner().expect("the played apps"),
+    )
 }
 
-/// What the app read of the clipboard: its reading now, and the one its watch began at, each the
-/// refusal when the session refused it.
+/// What the app read of the clipboard: its reading now, and the first one its watch delivered,
+/// each the refusal when the session refused it. A watch that delivered nothing is `Ok(None)`.
 #[derive(Debug)]
 struct Seen {
     snapshot: Result<Option<String>, String>,
     watched: Result<Option<String>, String>,
 }
 
-/// The app's side of the wire: the launcher's handoff on a connection to `socket` , then a read and
-/// a watch of the clipboard.
-fn app(socket: &std::path::Path, id: &str, workspace: &str, seen: &std::sync::mpsc::Sender<Seen>) {
+/// How long a watch is given to deliver its first reading: a reading the session refuses never
+/// comes, and the daemon asks again rather than answering a refusal.
+const DELIVERED: Duration = Duration::from_secs(5);
+
+/// The app's side of the wire: the connection the launch handed its process, then a read and a
+/// watch of the clipboard.
+fn app(played: &Played, id: &str, workspace: &str, seen: &std::sync::mpsc::Sender<Seen>) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("a runtime for the app");
     runtime.block_on(async {
-        let mut stream =
-            std::os::unix::net::UnixStream::connect(socket).expect("the app wire's socket");
-        launcher::services::write_collab_handoff(&mut stream, id, workspace)
-            .expect("the launcher names the app on the connection");
+        let workspace = uuid::Uuid::parse_str(workspace).expect("a workspace id");
+        let (stream, _identity) = played
+            .open(id, workspace)
+            .unwrap_or_else(|why| panic!("the app's connection: {why}"));
         stream
             .set_nonblocking(true)
             .expect("the connection is ready for the runtime");
@@ -90,9 +117,10 @@ fn app(socket: &std::path::Path, id: &str, workspace: &str, seen: &std::sync::mp
             Err(error) => Err(error.to_string()),
         };
         let watched = match services.watch(CLIPBOARD_RESOURCE).await {
-            Ok(readings) => match readings.read().await {
-                Ok(reading) => Ok(reading.reading),
-                Err(error) => Err(error.to_string()),
+            Ok(readings) => match tokio::time::timeout(DELIVERED, readings.read()).await {
+                Ok(Ok(reading)) => Ok(reading.reading),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(_never) => Ok(None),
             },
             Err(error) => Err(error.to_string()),
         };
@@ -123,31 +151,30 @@ fn copy(session: &mut Session, text: &str) {
     }
 }
 
-/// What the person copied reaches the panel's launch, and an app the workspace grants nothing reads
-/// nothing.
+/// What the person copied reaches the panel's launch, and an app whose package declares none of it
+/// reads nothing.
 #[test]
 fn the_panel_reads_what_the_person_copied_and_an_app_is_refused_it() {
     let root = crate::common::private_home();
-    let panel_socket = root.path().join("panel.sock");
-    let app_socket = root.path().join("app.sock");
-    // Both apps speak from this process, and a session admits one app of it,
-    // so each has a session of its own.
-    let (mut panel_session, panel_workspace) = session(&panel_socket, PANEL);
-    let (mut app_session, app_workspace) = session(&app_socket, APP);
-    copy(&mut panel_session, "the copied line");
+    let (mut session, workspace, played) = session(root.path(), Arc::new(Launches::default()));
+    copy(&mut session, "the copied line");
 
+    // The panel is a program the session runs itself, as it runs a surface of its own: the person's
+    // own programs read the person's clipboard, though it belongs to no app.
+    played.start_host(&mut session, PANEL, &workspace);
     let (panel_sent, panel_received) = std::sync::mpsc::channel();
-    let panel =
-        std::thread::spawn(move || app(&panel_socket, PANEL, &panel_workspace, &panel_sent));
-    let panel_seen = until_the_app_is_done(&mut panel_session, &panel_received);
-    panel.join().expect("the panel's thread");
+    let panel_seen = std::thread::scope(|scope| {
+        scope.spawn(|| app(&played, PANEL, &workspace, &panel_sent));
+        until_the_app_is_done(&mut session, &panel_received)
+    });
 
-    // The app that was granted nothing is refused as it asks: the session answers a read on its own
-    // pass, and the workspace's grants decide it there.
+    // The app that declares none of it is refused as it asks.
+    played.start(&mut session, APP, &workspace);
     let (sent, received) = std::sync::mpsc::channel();
-    let ordinary = std::thread::spawn(move || app(&app_socket, APP, &app_workspace, &sent));
-    let app_seen = until_the_app_is_done(&mut app_session, &received);
-    ordinary.join().expect("the app's thread");
+    let app_seen = std::thread::scope(|scope| {
+        scope.spawn(|| app(&played, APP, &workspace, &sent));
+        until_the_app_is_done(&mut session, &received)
+    });
 
     let reading = panel_seen
         .snapshot
@@ -172,15 +199,23 @@ fn the_panel_reads_what_the_person_copied_and_an_app_is_refused_it() {
         watched, reading,
         "the panel's watch begins where the reading stands"
     );
-    for refused in [&app_seen.snapshot, &app_seen.watched] {
-        let Err(refusal) = refused.as_ref() else {
-            panic!("an ordinary app is refused the reading");
-        };
-        assert!(
-            refusal.contains("not granted"),
-            "refused as a reading nobody granted it: {refusal}"
-        );
-    }
+    // The app that declares none of it is refused as it asks: the session answers a read on its
+    // own pass, and what the app's signed manifest declares decides it there. Its watch never
+    // delivers the person's copies either.
+    let refusal = app_seen
+        .snapshot
+        .as_ref()
+        .expect_err("an ordinary app is refused the reading");
+    assert!(
+        refusal.contains("does not declare"),
+        "refused as a reading neither the session's own program nor the app's manifest grants: \
+         {refusal}"
+    );
+    assert!(
+        !matches!(app_seen.watched, Ok(Some(_))),
+        "the person's copies never reach an app that declared none of them: {:?}",
+        app_seen.watched
+    );
 }
 
 /// A session with nobody attached: what the verbs of the clipboard can be invoked on directly.
