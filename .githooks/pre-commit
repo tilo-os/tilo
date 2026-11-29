@@ -80,8 +80,10 @@ python3 "$root/tools/policy/check_too_many_arguments.py" --staged || fail=1
 python3 "$root/tools/policy/check_words_that_go.py" --staged || fail=1
 # A commit may not add a word its translation lacks: the catalogue a lane edits
 # is judged whole, its source key beside every line the commit leaves in each
-# translation of the same unit.
-python3 "$root/tools/policy/check_catalogue_coverage.py" --staged || fail=1
+# translation of the same unit. A tilolang package's catalogue is not a file, so
+# that part runs below, with the compiler this hook builds for the packages the
+# commit stages; a package with no such compiler is left to `t test
+# policy/catalogue-coverage`, which reads the whole tree.
 # A wire enum keeps every variant it had, in its place: bytes already written
 # keep meaning what they meant (docs/policies.md). Judged against HEAD, so a
 # merge is charged only with what its resolution changed.
@@ -546,6 +548,18 @@ except ValueError:
     fi
   fi
 fi
+
+# The words a commit adds to a translation, judged whole against its source: a
+# tilolang package's source catalogue is not a file, so it is read with the
+# compiler built above, the one this hook already asked Cargo to make current.
+# No compiler there (a build that failed, or no package's words staged) leaves
+# the packages to `t test policy/catalogue-coverage`, which reads them with the
+# tree's own on every new head of main.
+catalogue_staged=(--staged)
+if [ -n "${tl_fmt:-}" ]; then
+  catalogue_staged+=(--tilolang "$tl_fmt")
+fi
+python3 "$root/tools/policy/check_catalogue_coverage.py" "${catalogue_staged[@]}" || fail=1
 
 # Require a reason for added #[ignore] attributes.
 if grep -qE '^\+\s*#\[ignore\]\s*$' <<< "$own_diff"; then

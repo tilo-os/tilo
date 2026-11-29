@@ -35,7 +35,10 @@ the app it is pointed at, so every generated registry is compared here too.
 
   check_catalogue_coverage.py [--tilolang PATH] [--list]
                                          fail on every drifted or repeated key
-  check_catalogue_coverage.py --staged   fail on the drift this commit's catalogues add
+  check_catalogue_coverage.py --staged [--tilolang PATH]
+                                         fail on the drift this commit's catalogues add; a
+                                         tilolang package's words need the compiler named
+                                         here, and are left to the whole-tree check without it
   check_catalogue_coverage.py --range BASE..HEAD
                                          fail on the drift this range's catalogues add
 """
@@ -324,6 +327,14 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
         now = {catalogue.stem: keys_in(after.get(catalogue, "")) for catalogue in files}
         was = {catalogue.stem: keys_in(before.get(catalogue, "")) for catalogue in files}
         if is_package(root / unit):
+            if head is None and TILOLANG is None:
+                # A package's source catalogue is not a file: it is the compiler's, and the
+                # commit hook judges it with the compiler it already built (`--tilolang`).
+                # Without one it names the package and leaves it to the whole-tree check,
+                # rather than build a compiler on every commit.
+                print(f"catalogue coverage: {unit.as_posix()} is a tilolang package; its words "
+                      "are judged by `t test policy/catalogue-coverage`", file=sys.stderr)
+                continue
             if head is None:
                 now[SOURCE_LOCALE] = keys_in(
                     derived_catalogue.catalogue(root / unit, TILOLANG, root=ROOT))

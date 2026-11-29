@@ -595,6 +595,86 @@ class CompilerTests(unittest.TestCase):
         self.assertIn("cargo build -p tilolang-cli --bin tilolang", str(refused.exception))
 
 
+class StagedPackageCatalogueCoverageTests(unittest.TestCase):
+    """A tilolang package's words are the compiler's, so a commit judges them with the compiler
+    it was given (the hook's own build); without one it names the package and leaves it to the
+    whole-tree check rather than build a compiler on every commit."""
+
+    def setUp(self):
+        import subprocess
+        self.subprocess = subprocess
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "test")
+        self.git("config", "user.email", "test@example.invalid")
+        self.binary = self.root / "tilolang"
+        self.binary.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "if sys.argv[1:] == ['catalogue', '--help']:\n"
+            "    print('usage: tilolang catalogue <package>')\n"
+            "    raise SystemExit(0)\n"
+            f"print({SOURCE!r}, end='')\n"
+        )
+        self.binary.chmod(0o755)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def git(self, *arguments: str) -> None:
+        self.subprocess.run(
+            ["git", "-C", str(self.root), *arguments], check=True, capture_output=True
+        )
+
+    def state(self, german: str) -> None:
+        files = {
+            "apps/tl/app/app.tl": 'app test.app "App"\n',
+            "apps/tl/app/app.ids": "App = aaaa\n",
+            "apps/tl/app/source.ftl": SOURCE,
+            "apps/tl/app/locales/de-DE.ftl": german,
+        }
+        for name, text in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "state")
+
+    def staged(self, compiler: str | None) -> tuple[int, str, str]:
+        original_root = coverage.ROOT
+        coverage.ROOT = self.root
+        out, err = io.StringIO(), io.StringIO()
+        arguments = ["check", "--staged"]
+        if compiler is not None:
+            arguments += ["--tilolang", compiler]
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = coverage.main(arguments)
+        finally:
+            coverage.ROOT = original_root
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_package_without_a_compiler_is_named_and_left_to_the_whole_tree(self):
+        self.state("a = Titel\n    .doc = Was es ist.\n\nb = Einstellungen\n")
+        (self.root / "apps/tl/app/locales/de-DE.ftl").write_text(
+            "a = Titel\n    .doc = Was es ist.\n\nb = Einstellungen\n\nz = Nur auf Deutsch\n")
+        self.git("add", "--", "apps/tl/app/locales/de-DE.ftl")
+        code, _, err = self.staged(None)
+        self.assertEqual(code, 0, err)
+        self.assertIn("apps/tl/app is a tilolang package", err)
+        self.assertIn("t test policy/catalogue-coverage", err)
+
+    def test_a_package_is_judged_with_the_compiler_it_is_given(self):
+        self.state("a = Titel\n    .doc = Was es ist.\n\nb = Einstellungen\n")
+        (self.root / "apps/tl/app/locales/de-DE.ftl").write_text(
+            "a = Titel\n    .doc = Was es ist.\n\nb = Einstellungen\n\nz = Nur auf Deutsch\n")
+        self.git("add", "--", "apps/tl/app/locales/de-DE.ftl")
+        code, out, err = self.staged(str(self.binary))
+        self.assertEqual(code, 1, err)
+        self.assertIn("z has no en-US text", out)
+
+
 if __name__ == "__main__":
     unittest.main()
 
