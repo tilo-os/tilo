@@ -192,7 +192,11 @@ pub(crate) mod metrics_local {
                 play: TransportFace::side(TransportControl::PlayPause { playing: false }, theme),
                 skip: TransportFace::side(TransportControl::Next, theme),
                 caption: line(TextRole::Caption),
-                song: line(TextRole::Body) + line(TextRole::Caption),
+                // The title and the line under it, with the gap a stack of the two keeps
+                // between them: the rect the song is given holds both without running over.
+                song: line(TextRole::Body)
+                    + line(TextRole::Caption)
+                    + f64::from(rhythm.tight) / 2.0,
                 time: 0.0,
                 large: MediaSize::Large.extent(theme),
                 small: MediaSize::Small.extent(theme),
