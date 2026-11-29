@@ -438,32 +438,51 @@ pub struct MemberMaterial {
     pub continuity: u64,
 }
 
-/// The member copy kept at `path`, by the file beside it: none for a
-/// hosted workspace, a held copy, or one whose file does not hold up.
-pub(super) fn member_of(path: &Path) -> Option<Member> {
+/// What the file beside a workspace served by another device records: that device's signed
+/// address, and whether the person joined the workspace here while their list did not read
+/// yet, so the list's follower lists it once it reads, across a restart.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct MemberFile {
+    hint: TransportHint,
+    listing_due: bool,
+}
+
+/// The file beside `path`'s copy: none for a workspace this device serves itself.
+///
+/// # Errors
+/// The file could not be read, or does not decode.
+fn member_file(path: &Path) -> Result<Option<MemberFile>, String> {
     let file = path.with_extension(MEMBER);
     let bytes = match std::fs::read(&file) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            tracing::warn!(path = %file.display(), %error, "a member copy's device was not read");
+            return Err(format!("{} was not read: {error}", file.display()));
+        }
+    };
+    postcard::from_bytes(&bytes)
+        .map(Some)
+        .map_err(|error| format!("{} does not decode: {error}", file.display()))
+}
+
+/// The member copy kept at `path`, by the file beside it: none for a
+/// hosted workspace, a held copy, or one whose file does not hold up.
+pub(super) fn member_of(path: &Path) -> Option<Member> {
+    let kept = match member_file(path) {
+        Ok(kept) => kept?,
+        Err(error) => {
+            tracing::warn!(%error, "a member copy's device was not read");
             return None;
         }
     };
-    match postcard::take_from_bytes::<TransportHint>(&bytes) {
-        Ok((hint, _)) => match WorkspaceDeviceHintV1::from_transport_hint(&hint) {
-            Ok(address) => Some(Member {
-                addr: address.endpoint_addr,
-                hint,
-                continuity: 0,
-            }),
-            Err(error) => {
-                tracing::warn!(path = %file.display(), %error, "a member copy's device is not an address");
-                None
-            }
-        },
+    match WorkspaceDeviceHintV1::from_transport_hint(&kept.hint) {
+        Ok(address) => Some(Member {
+            addr: address.endpoint_addr,
+            hint: kept.hint,
+            continuity: 0,
+        }),
         Err(error) => {
-            tracing::warn!(path = %file.display(), %error, "a member copy's device does not decode");
+            tracing::warn!(path = %path.display(), %error, "a member copy's device is not an address");
             None
         }
     }
@@ -494,34 +513,21 @@ fn keep_member(path: &Path, hint: &TransportHint) -> Result<(), String> {
 }
 
 fn write_member(path: &Path, hint: &TransportHint, due: bool) -> Result<(), String> {
-    let mut bytes = postcard::to_stdvec(hint).map_err(|error| error.to_string())?;
-    bytes.extend(due.then_some(LISTING_DUE));
+    let kept = MemberFile {
+        hint: hint.clone(),
+        listing_due: due,
+    };
+    let bytes = postcard::to_stdvec(&kept).map_err(|error| error.to_string())?;
     tilo_files::native::atomic::write(&path.with_extension(MEMBER), &bytes)
         .map_err(|error| error.to_string())
 }
 
-/// What follows the address in the file of a copy served by another device when the person joined it here and their
-/// list does not name it yet: the list's follower lists it once the list reads, across a restart.
-const LISTING_DUE: u8 = 1;
-
 /// Whether the copy at `path` is one the person joined here that their list does not name yet.
 ///
 /// # Errors
-/// Its file could not be read, or does not hold an address.
+/// Its file could not be read, or does not decode.
 pub(super) fn listing_due(path: &Path) -> Result<bool, String> {
-    let bytes = match std::fs::read(path.with_extension(MEMBER)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => {
-            return Err(format!(
-                "the file of a workspace this device joined was not read: {error}"
-            ));
-        }
-    };
-    let (_, rest) = postcard::take_from_bytes::<TransportHint>(&bytes).map_err(|error| {
-        format!("the file of a workspace this device joined holds no address: {error}")
-    })?;
-    Ok(rest == [LISTING_DUE])
+    Ok(member_file(path)?.is_some_and(|kept| kept.listing_due))
 }
 
 /// Say whether the copy at `path`, served at `hint`, is still to go on the person's list.
