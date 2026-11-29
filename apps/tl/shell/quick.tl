@@ -13,11 +13,12 @@ use so.tilo.settings.sections as settings
 view quick_settings() {
     // The panel hangs from the band's top edge, under the bar's trailing end: centred in the
     // room it would float where the height of the band, not the bar, put it, and a panel taller
-    // than the room would stand its heading above the screen.
-    row(fill, align: .start, distribute: .end, padding: .related) {
-        // A phone's band is shorter than the settings: there the panel takes the room it is
-        // given and its body scrolls inside it.
-        quick_settings_panel(fill_height: space.compact, compact: space.compact)
+    // than the room would stand its heading above the screen. The column fills the band and the
+    // panel takes its height, so a band shorter than the settings — a phone's, or a laptop's when
+    // the person keeps many controls — scrolls the panel's body inside it rather than running past
+    // the screen.
+    stack(fill, align: .end, padding: .related) {
+        quick_settings_panel(fill_height: true, compact: space.compact)
     }
 }
 
@@ -54,7 +55,7 @@ view quick_settings_panel(fill_height: Bool, compact: Bool) {
             }
         }
         body: {
-            scroll {
+            scroll(fill) {
                 stack(gap: .related) {
                     if page != "" {
                         accessory_page(page, page)

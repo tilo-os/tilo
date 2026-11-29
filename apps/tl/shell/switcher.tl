@@ -142,9 +142,11 @@ view window_card(w: device.Window, at: Int, compact: Bool) {
     }
 }
 
-/// The window's title and the app it shows, under its picture or beside it.
+/// The window's title and the app it shows, under its picture or beside it. A compact card stands
+/// one to a line at the panel's width, so the names may shrink under what they read: the titles
+/// elide inside the card rather than widen it past the panel.
 view window_names(w: device.Window) {
-    stack(gap: .tight) {
+    stack(gap: .tight, min: 0rem) {
         ui.Text(w.title, role: .label, lines: 1, truncate)
         ui.Text(w.origin_app, role: .caption, secondary: true, lines: 1, truncate)
     }
