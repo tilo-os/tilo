@@ -132,6 +132,8 @@ pub struct Fullscreen {
     theme: Theme,
     /// How far the way out has come in, and whether it is on its way.
     presence: Presence,
+    /// The way out came or went since the window last laid the view out.
+    relaid: bool,
 }
 
 impl Fullscreen {
@@ -161,9 +163,16 @@ impl Fullscreen {
         f64::from(theme.tokens.spacing.rhythm.related)
     }
 
+    /// Whether the view carries its way out: while it fills the screen. While the audience has a
+    /// window of its own, this window is the speaker's, not a full screen: the presentation's
+    /// own controls end it, and a way out over its corner would only cover what the speaker reads.
+    const fn offers_way_out(&self) -> bool {
+        self.showing && !self.audience_shown
+    }
+
     /// Put the way out in the view's leading top corner, at the width its words take.
     fn place_control(&mut self) {
-        if !self.showing || self.rect.width() <= 0.0 {
+        if !self.offers_way_out() || self.rect.width() <= 0.0 {
             return;
         }
         let inset = Self::inset(&self.theme);
@@ -193,16 +202,17 @@ impl Fullscreen {
     /// How far the way out is drawn, at `now`: it comes in as the view does.
     fn openness(&mut self, theme: &Theme) -> f64 {
         let now = tilo_ui_base::motion::frame_now();
-        if self.presence.is_open() != self.showing {
+        let shown = self.offers_way_out();
+        if self.presence.is_open() != shown {
             self.presence.show(
-                self.showing,
+                shown,
                 Transient::CONFIRMATION,
                 theme.motion(),
                 MotionSource::Keyboard,
                 now,
             );
         }
-        if !self.showing {
+        if !shown {
             self.control.set_focus(false);
         }
         self.presence.progress(now)
@@ -218,6 +228,16 @@ impl Decorator for Fullscreen {
 
     fn inner_mut(&mut self) -> &mut (dyn Widget + 'static) {
         self.body.as_mut()
+    }
+
+    fn take_structure_dirty(&mut self) -> bool {
+        let own = std::mem::take(&mut self.relaid);
+        self.body.take_structure_dirty() | own
+    }
+
+    fn take_structure_change(&mut self) -> tilo_ui_base::widget::StructureChange {
+        let own = tilo_ui_base::widget::StructureChange::of(std::mem::take(&mut self.relaid));
+        own.join(self.body.take_structure_change())
     }
 
     /// The fullscreen intent is this view's own; everything else it knows is the view's it
@@ -265,22 +285,26 @@ impl Decorator for Fullscreen {
             self.presence.snap(false);
             return body;
         }
-        let control = self.control.build_layout(taffy, theme, node_map);
-        if let Ok(style) = taffy.style(control) {
-            let mut style = style.clone();
-            style.position = taffy::Position::Absolute;
-            style.size = Size {
-                width: length(0.0_f32),
-                height: length(0.0_f32),
-            };
-            let _ = taffy.set_style(control, style);
-        }
-        self.control_node = Some(control);
         let style = taffy::Style {
             display: taffy::Display::Flex,
             size: Size::from_percent(1.0, 1.0),
             ..Default::default()
         };
+        if !self.offers_way_out() {
+            self.control_node = None;
+            return taffy.widget_node(style, &[body], node_map, self);
+        }
+        let control = self.control.build_layout(taffy, theme, node_map);
+        if let Ok(control_style) = taffy.style(control) {
+            let mut control_style = control_style.clone();
+            control_style.position = taffy::Position::Absolute;
+            control_style.size = Size {
+                width: length(0.0_f32),
+                height: length(0.0_f32),
+            };
+            let _ = taffy.set_style(control, control_style);
+        }
+        self.control_node = Some(control);
         taffy.widget_node(style, &[body, control], node_map, self)
     }
 
@@ -334,7 +358,7 @@ impl Decorator for Fullscreen {
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut EventCtx<'_>) {
-        if self.showing
+        if self.offers_way_out()
             && let Some(node) = self.control_node
         {
             self.control
@@ -348,14 +372,14 @@ impl Decorator for Fullscreen {
 
     fn children(&self) -> Vec<&(dyn Widget + '_)> {
         let mut children: Vec<&(dyn Widget + '_)> = vec![self.body.as_ref()];
-        if self.showing {
+        if self.offers_way_out() {
             children.push(&self.control);
         }
         children
     }
 
     fn children_mut(&mut self) -> Vec<&mut (dyn Widget + '_)> {
-        let showing = self.showing;
+        let showing = self.offers_way_out();
         let mut children: Vec<&mut (dyn Widget + '_)> = vec![self.body.as_mut()];
         if showing {
             children.push(&mut self.control);
@@ -365,14 +389,14 @@ impl Decorator for Fullscreen {
 
     fn for_each_child(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(self.body.as_ref());
-        if self.showing {
+        if self.offers_way_out() {
             visitor(&self.control);
         }
     }
 
     fn for_each_child_in_clip(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(self.body.as_ref());
-        if self.showing {
+        if self.offers_way_out() {
             visitor(&self.control);
         }
     }
@@ -380,13 +404,13 @@ impl Decorator for Fullscreen {
     fn needs_animation_frame(&self) -> bool {
         self.presence.is_moving(tilo_ui_base::motion::frame_now())
             || self.body.needs_animation_frame()
-            || (self.showing && self.control.needs_animation_frame())
+            || (self.offers_way_out() && self.control.needs_animation_frame())
     }
 
     fn needs_redraw(&self) -> bool {
         self.showing && self.presence.is_moving(tilo_ui_base::motion::frame_now())
             || self.body.needs_redraw()
-            || (self.showing && self.control.needs_redraw())
+            || (self.offers_way_out() && self.control.needs_redraw())
     }
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
@@ -398,7 +422,7 @@ impl Decorator for Fullscreen {
 
     fn mark_children_drawn(&mut self) {
         self.body.mark_drawn();
-        if self.showing {
+        if self.offers_way_out() {
             self.control.mark_drawn();
         }
     }
@@ -424,6 +448,7 @@ impl AudiencePresentationProvider for Fullscreen {
     }
 
     fn on_audience_presentation_changed(&mut self, active: bool) {
+        self.relaid |= self.audience_shown != active;
         self.audience_shown = active;
     }
 
@@ -463,6 +488,7 @@ impl AudiencePresentationProvider for Fullscreen {
 
     /// The person closed the audience's window: the presentation ends, as the way out ends it.
     fn on_audience_presentation_closed(&mut self) {
+        self.relaid |= self.audience_shown;
         self.audience_shown = false;
         if self.showing
             && let Some(mut exit) = self.exit.clone().handler()
@@ -506,6 +532,7 @@ impl Described for Fullscreen {
             } else {
                 Presence::closed()
             },
+            relaid: false,
         }
     }
 

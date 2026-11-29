@@ -191,11 +191,26 @@ fn a_view_for_the_audience_goes_to_a_window_of_its_own() {
         Some(true),
         "until the audience's window is up, the view's own fills the screen"
     );
+    assert_eq!(
+        Widget::children(&view).len(),
+        2,
+        "filling the screen, the view carries its way out"
+    );
     view.on_audience_presentation_changed(true);
     assert_eq!(
         view.fullscreen_intent(),
         Some(false),
         "with the audience's window up, the view's own stays the presenter's"
+    );
+    assert!(
+        Widget::take_structure_change(&mut view).rebuilds(),
+        "the way out goes from the layout the window builds next"
+    );
+    assert_eq!(
+        Widget::children(&view).len(),
+        1,
+        "the presenter's window is no full screen: it carries no way out over what the speaker \
+         reads, and the presentation's own controls end it"
     );
 
     let theme = Theme::dark();
