@@ -1567,3 +1567,83 @@ tilo_test_env::scenario! {
         assert_eq!(list.focused_key(), Some(&0), "and one row up");
     }
 }
+
+/// A row the list did not lay out is still a control: a reader, an agent pressing by name or a
+/// keyboard walk finds it, and pressing it scrolls it into view and runs it, so no row of a list
+/// is reachable only by first scrolling to it.
+#[test]
+fn a_row_below_the_fold_is_named_and_pressed() {
+    struct Labelled(Vec<u64>);
+    impl ListModel for Labelled {
+        type Key = u64;
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn key_at(&self, index: usize) -> Option<u64> {
+            self.0.get(index).copied()
+        }
+        fn index_of(&self, key: &u64) -> Option<usize> {
+            self.0.iter().position(|have| have == key)
+        }
+        fn label(&self, index: usize) -> Option<String> {
+            self.0.get(index).map(|key| format!("row {key}"))
+        }
+    }
+    let activated = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&activated);
+    let keys: Vec<u64> = (0..100).collect();
+    let model = Labelled(keys);
+    let mut list = VirtualList::new(model, 20.0, |_, _, key| {
+        Box::new(ProbeRow::new(
+            format!("row {key}"),
+            20.0,
+            false,
+            Rc::new(Cell::new(0)),
+        ))
+    })
+    .with_viewport_height(100.0)
+    .with_semantic_key(u64::to_string)
+    .on_activate(move |key| captured.borrow_mut().push(key));
+    let _ = lay_out(&mut list, 300.0);
+
+    let semantics = Widget::accessibility(&list).expect("list semantics");
+    let named: Vec<&str> = semantics
+        .children
+        .iter()
+        .filter_map(|node| node.name.as_deref())
+        .collect();
+    assert_eq!(
+        named.len(),
+        100,
+        "every row is a control a caller names: {} of 100",
+        named.len()
+    );
+    let far = semantics
+        .children
+        .iter()
+        .find(|node| node.name.as_deref() == Some("row 90"))
+        .expect("the row below the fold is named");
+    assert_eq!(far.action_target.as_deref(), Some("key:90"));
+    assert!(far.bounds.is_some(), "the row stands below the list's edge");
+
+    assert!(Widget::perform_semantic_action(
+        &mut list,
+        "key:90",
+        &tilo_ui_base::a11y::Action::Activate,
+        &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
+        &automerge::ROOT,
+    ));
+    assert_eq!(&*activated.borrow(), &[90], "the row pressed by name runs");
+    let _ = lay_out(&mut list, 300.0);
+    let after = Widget::accessibility(&list).expect("list semantics");
+    let shown = after
+        .children
+        .iter()
+        .find(|node| node.name.as_deref() == Some("row 90"))
+        .expect("the row stays named");
+    let bounds = shown.bounds.expect("the row stands somewhere").to_rect();
+    assert!(
+        bounds.y0 >= 0.0 && bounds.y1 <= 100.0,
+        "pressing it scrolled it into view: {bounds:?}"
+    );
+}

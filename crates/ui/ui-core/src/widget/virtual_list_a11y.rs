@@ -30,6 +30,11 @@ impl<K> Default for KeptAccessRows<K> {
     }
 }
 
+/// How many rows past the ones laid out a list names to assistive technology: a row a person has
+/// not scrolled to is still found, read and pressed by name, while a list of ten thousand names
+/// the rows near the viewport rather than every one of them.
+const NAMED_PAST_VIEW: usize = 128;
+
 struct KeptRow {
     inputs: RowAccessInputs,
     node: Arc<AccessNode>,
@@ -338,6 +343,9 @@ impl VirtualRows {
                         return false;
                     }
                     self.focus_row(key.clone());
+                    // A row below the edge is brought into view before it runs, so the list a
+                    // caller pressed by name shows where it went.
+                    self.scroll_to_index(index);
                     // A row whose own view says what activating it opens — a list row with its
                     // `on activate` — answers before the list does: a list that only selects
                     // would otherwise leave the row's activate unreached by assistive technology.
@@ -409,6 +417,50 @@ impl VirtualRows {
         false
     }
 
+    /// A row the list did not lay out, as a reader, an agent or a keyboard meets it: its name, its
+    /// place in the list, and — where its host names rows — the target that scrolls it into view
+    /// and runs it, so a row below the edge is pressed without scrolling to it first.
+    fn unmounted_row_node(&self, index: usize, enabled: bool) -> Option<AccessNode> {
+        let key = self.model.key_at(index)?;
+        let name = self.model.label(index)?;
+        if name.trim().is_empty() {
+            return None;
+        }
+        let mut item = AccessNode::new(if self.tree.is_some() {
+            Role::TreeItem
+        } else {
+            Role::ListItem
+        })
+        .with_name(name)
+        .with_position(index.saturating_add(1), self.model.len())
+        .with_state(
+            AccessState::new()
+                .focusable(true)
+                .focused(self.is_focused && self.focused_key.as_ref() == Some(&key))
+                .selected(self.selection.is_selected(&key))
+                .context_menu(self.menus.row_offers(&*self.model, &key))
+                .disabled(!enabled),
+        );
+        if let Some(marks) = &self.tree {
+            item = item.with_level(marks.depth(&key).saturating_add(1) as usize);
+            if marks.is_branch(&key) {
+                item.state.expanded = Some(!marks.is_folded(&key));
+            }
+        }
+        if let Some(reach) = self.row_reach(index) {
+            item = item.with_bounds(reach);
+        }
+        if let Some(encode) = &self.semantic_key {
+            // The row keeps the name its host gave it, as the rows it laid out do, so a reader
+            // and a caller find the row wherever the list has scrolled.
+            let key = encode(&key);
+            item = item
+                .with_action_target(format!("key:{key}"))
+                .with_semantic_key(key);
+        }
+        Some(item)
+    }
+
     pub(super) fn accessibility_children(&self, enabled: bool) -> Vec<Arc<AccessNode>> {
         let count = self.model.len();
         let mut kept = self.access_rows.borrow_mut();
@@ -417,12 +469,30 @@ impl VirtualRows {
         let mut children = Vec::new();
         let mut reached = 0_usize;
         let mut bands = self.tree_bands().into_iter().peekable();
-        for row in &self.mounted {
-            while bands.peek().is_some_and(|band| band.index <= row.index) {
+        // The rows past the ones laid out, as far as they are named: a row farther than this is
+        // named once the list scrolls near it.
+        let named = self.viewport.range_around(
+            NAMED_PAST_VIEW as f64 * self.viewport.estimated_height(),
+            NAMED_PAST_VIEW as f64 * self.viewport.estimated_height(),
+        );
+        let mut mounted = self.mounted.iter().peekable();
+        for index in 0..count {
+            while bands.peek().is_some_and(|band| band.index <= index) {
                 if let Some(band) = bands.next() {
                     children.push(Arc::new(self.heading_node(band, enabled)));
                 }
             }
+            while mounted.peek().is_some_and(|row| row.index < index) {
+                mounted.next();
+            }
+            let Some(row) = mounted.next_if(|row| row.index == index) else {
+                if named.contains(&index)
+                    && let Some(node) = self.unmounted_row_node(index, enabled)
+                {
+                    children.push(Arc::new(node));
+                }
+                continue;
+            };
             // Whether a row offers a menu is read off its model row, which a row built since
             // changed: a row built as it was when it was kept offers what it offered then.
             let menu = kept
