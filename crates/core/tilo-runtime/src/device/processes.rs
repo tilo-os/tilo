@@ -160,6 +160,19 @@ struct HostKey {
     app_runtime: String,
 }
 
+impl HostKey {
+    /// The name of what the process keeps within its workspace's storage: its app's id, or the
+    /// name of what runs alone.
+    fn storage_name(&self) -> &str {
+        match &self.alone {
+            Some(Alone::Task(_)) => TASK_STORAGE,
+            Some(Alone::Page(_)) => PAGE_STORAGE,
+            Some(Alone::Engines) => engines::ENGINE_STORAGE,
+            None => &self.app,
+        }
+    }
+}
+
 /// How the start of an app's run that shows nothing ends ([`Processes::starts`]).
 pub(crate) type Ends = tokio::sync::oneshot::Sender<Result<(), String>>;
 
@@ -1349,21 +1362,13 @@ impl Processes {
         Ok(view.link)
     }
 
-    /// Where the process `key` keeps what its instances keep.
-    fn storage(&self, key: &HostKey) -> std::io::Result<PathBuf> {
-        let dir = self
-            .data_home
+    /// Where the process `key` keeps what its instances keep, when this daemon's account runs it.
+    fn storage(&self, key: &HostKey) -> PathBuf {
+        self.data_home
             .join("tilo")
             .join("tilolang-processes")
             .join(&key.workspace)
-            .join(match &key.alone {
-                Some(Alone::Task(_)) => TASK_STORAGE,
-                Some(Alone::Page(_)) => PAGE_STORAGE,
-                Some(Alone::Engines) => engines::ENGINE_STORAGE,
-                None => &key.app,
-            });
-        std::fs::create_dir_all(&dir)?;
-        Ok(dir)
+            .join(key.storage_name())
     }
 
     /// Claim the spare process `host`, the session's, for the process `key` names: from the
@@ -1505,12 +1510,17 @@ impl Processes {
         key: &HostKey,
         page: Option<(Descriptor, Descriptor)>,
     ) -> std::io::Result<Host> {
-        let storage = self.storage(key)?;
+        let storage = self.storage(key);
         let revoked = self.revoked(&key.workspace);
         #[cfg(target_os = "linux")]
         let started_host = self.app_host.get().map(PathBuf::as_path);
         #[cfg(not(target_os = "linux"))]
         let started_host: Option<&Path> = None;
+        // A process the app host starts keeps its storage in that account's own data
+        // ([`spawn_host`]); one this daemon's account runs keeps it in the daemon's.
+        if started_host.is_none() {
+            std::fs::create_dir_all(&storage)?;
+        }
         let (ours, mut started) =
             spawn_host(&self.launcher, started_host, key, &storage, page, &revoked)?;
         let tag = format!("{} {}", key.workspace, key.app);
@@ -1780,12 +1790,18 @@ fn spawn_host(
     if page.is_some() {
         command.arg("--page");
     }
-    // Its storage is a directory this daemon opened, never a path: a host that runs as an
-    // account of its own could not reach one.
-    let storage = std::fs::File::open(storage)?;
     if let Some(host) = host {
-        return hosted(host, (command, &storage), page);
+        // The app host's account keeps the storage in its own data, named by the workspace and
+        // what keeps it there: a directory of this daemon's is one that account can neither write
+        // to nor reach, and bwrap mounts a directory only by a path it resolves, a descriptor's
+        // too.
+        command
+            .arg(launcher::run::tilolang_process::OWN_STORAGE_FLAG)
+            .arg(format!("{}/{}", key.workspace, key.storage_name()));
+        return hosted(host, &command, page);
     }
+    // Its storage is a directory this daemon opened, handed down as a descriptor.
+    let storage = std::fs::File::open(storage)?;
     let mut placed = vec![(
         storage.as_raw_fd(),
         runtime_portal::process_link::STORAGE_FD,
@@ -1816,13 +1832,13 @@ fn spawn_host(
 }
 
 /// [`spawn_host`] where the daemon is the device's: the app host at `host` starts the launcher as
-/// `tilo-app`, and the daemon makes the process's link and page connections and its storage's
-/// directory fd, to release to it once it recorded the process. It never inherits a descriptor of
-/// the daemon's, and the daemon never reads its `/proc`: its pidfd pins it.
+/// `tilo-app`, and the daemon makes the process's link and page connections, to release to it
+/// once it recorded the process. It never inherits a descriptor of the daemon's, and the daemon
+/// never reads its `/proc`: its pidfd pins it.
 #[cfg(target_os = "linux")]
 fn hosted(
     host: &Path,
-    (command, storage): (std::process::Command, &std::fs::File),
+    command: &std::process::Command,
     page: Option<(Descriptor, Descriptor)>,
 ) -> std::io::Result<(runtime_portal::process_link::Descriptor, Started)> {
     use std::os::fd::AsFd as _;
@@ -1843,7 +1859,7 @@ fn hosted(
         })
         .collect();
     let (ours, theirs) = runtime_portal::process_link::pair()?;
-    let mut links: Vec<Descriptor> = vec![theirs, storage.try_clone()?.into()];
+    let mut links: Vec<Descriptor> = vec![theirs];
     if let Some((patch, page)) = page {
         links.extend([patch, page]);
     }
@@ -2203,24 +2219,25 @@ mod tests {
         /// daemon handed it, and say what it held on the pipe its test reads.
         #[test]
         fn the_process_the_tests_launcher_starts() {
-            use std::os::fd::{AsFd as _, AsRawFd as _};
+            use std::os::fd::AsFd as _;
             let Some(says) = std::env::var_os(LAUNCHED_ENV) else {
                 return;
             };
-            // Started by the device's app host, its link and its storage come from what the host
-            // released it with, as the launcher takes them; started by the daemon, they are the
-            // numbers it inherits.
+            // Started by the device's app host, its link comes from what the host released it
+            // with, as the launcher takes it, and its storage is the one its arguments name in
+            // its own account's data; started by the daemon, both are the numbers it inherits.
             let (link, storage) = if std::env::var_os(HOSTED_ENV).is_some() {
                 runtime_portal::launch_hold::wait_on_stdin().unwrap();
                 let link = runtime_portal::launch_hold::take_window_link()
                     .expect("the release hands its link");
-                let storage = runtime_portal::launch_hold::take_window_link()
-                    .expect("the release hands its storage");
-                let held = std::fs::read_link(format!("/proc/self/fd/{}", storage.as_raw_fd()))
+                let args = std::env::var("TILO_TEST_LAUNCHER_ARGS").unwrap();
+                let mut words = args.split(' ');
+                let named = words
+                    .find(|word| *word == launcher::run::tilolang_process::OWN_STORAGE_FLAG)
+                    .and_then(|_| words.next())
                     .unwrap_or_default()
-                    .display()
-                    .to_string();
-                (link, held)
+                    .to_owned();
+                (link, named)
             } else {
                 let link = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
                 let held = std::fs::read_link(format!(
@@ -2582,9 +2599,9 @@ mod tests {
         }
 
         /// On a device whose daemon is the device's own, a tilolang process is started by the
-        /// app host as an account of its own: the host starts it, it holds the link and the
-        /// storage's directory descriptor the daemon made for it, the daemon records it by the
-        /// pidfd the host passed back, and stops it as it closes an idle process.
+        /// app host as an account of its own: the host starts it, it holds the link the daemon
+        /// made for it and keeps its storage in its own account's data, the daemon records it by
+        /// the pidfd the host passed back, and stops it as it closes an idle process.
         #[test]
         fn a_tilolang_process_the_device_starts_runs_at_the_app_host() {
             let device = Device::hosted();
@@ -2595,21 +2612,20 @@ mod tests {
                 "the daemon starts the process of the workspace and app"
             );
             let handed = device.handed();
-            let storage = device
-                .dir
-                .path()
-                .join("data/tilo/tilolang-processes")
-                .join(WORKSPACE)
-                .join(NOTES);
             assert_eq!(
                 handed.storage,
-                storage.display().to_string(),
-                "it holds the storage the daemon opened, never a path"
+                format!("{WORKSPACE}/{NOTES}"),
+                "it keeps its storage in its own account's data, named by the workspace and app: {}",
+                handed.args
             );
             assert!(
-                !handed.args.contains("--storage"),
-                "its storage is no path on its command line: {}",
-                handed.args
+                !device
+                    .dir
+                    .path()
+                    .join("data/tilo/tilolang-processes")
+                    .join(WORKSPACE)
+                    .exists(),
+                "the daemon keeps no storage of its own for a process its account cannot write to"
             );
             // The host started it, never the daemon: the launcher says who its parent is.
             let pids = std::fs::read_to_string(&device.pids).expect("the launcher says who ran it");

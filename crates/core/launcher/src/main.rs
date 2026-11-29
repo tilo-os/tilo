@@ -338,6 +338,11 @@ enum Cmd {
         /// launch's release, and this process, as the person, opens it.
         #[arg(long)]
         storage: Option<std::path::PathBuf>,
+        /// Keep the storage in this account's own data, at `<workspace>/<name>`, instead of
+        /// taking a directory handed over: what the device's app host starts as an account of
+        /// its own keeps its own (`launcher::run::tilolang_process::own_storage`).
+        #[arg(long)]
+        own_storage: Option<String>,
     },
     /// Serve the device daemon's order on standard input, as the device's app host
     /// (`tilo-app-host@.service`): start the app's own `run` as this unprivileged account, held
@@ -656,7 +661,8 @@ fn dispatch_command(command: Cmd) -> ExitCode {
             app_runtime,
             page,
             storage,
-        } => tilolang_process(runtime, app_runtime, page, storage),
+            own_storage,
+        } => tilolang_process(runtime, app_runtime, page, storage, own_storage.as_deref()),
         Cmd::Host => app_host(),
         Cmd::Build => {
             println!("{}", launcher::BUILD);
@@ -708,11 +714,12 @@ fn tilolang_process(
     app_runtime: String,
     page: bool,
     named_storage: Option<std::path::PathBuf>,
+    own_storage: Option<&str>,
 ) -> ExitCode {
     use launcher::run::tilolang_process::{ProcessLaunch, launch_tilolang_process};
     // A launch a session holds hands its link with the release; one a daemon orders as its own,
-    // on its standard input. Where the device's app host starts it, the release carries its link
-    // and then its storage, and a page window's two connections after them.
+    // on its standard input. Where the device's app host starts it, the release carries its link,
+    // then a page window's two connections.
     #[cfg(target_os = "linux")]
     let socket =
         launcher::launch_hold::take_window_link().or_else(runtime_portal::process_link::take);
@@ -722,23 +729,26 @@ fn tilolang_process(
         eprintln!("tilo-launcher: the tilolang host was handed no link");
         return ExitCode::FAILURE;
     };
-    // Its storage follows its link where the app host released it; a launch kept by a session or
-    // the daemon itself inherits it by number.
     // A spare host is the session's own process, started before the workspace's daemon knows it:
     // it names the storage directory the session made rather than inheriting one, and this
-    // process, as the person, is what opens it.
+    // process, as the person, is what opens it. Where the app host started it, its storage is
+    // that account's own. A launch released with its storage takes it after its link, and one
+    // kept by the daemon itself inherits it by number.
     #[cfg(target_os = "linux")]
-    let storage = match named_storage {
-        Some(path) => std::fs::File::open(&path)
+    let storage = match (named_storage, own_storage) {
+        (Some(path), _) => std::fs::File::open(&path)
             .map(std::os::fd::OwnedFd::from)
             .map_err(|error| {
                 std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
             }),
-        None => launcher::launch_hold::take_window_link().map_or_else(
+        (None, Some(named)) => launcher::run::tilolang_process::own_storage(named),
+        (None, None) => launcher::launch_hold::take_window_link().map_or_else(
             || take_directory(runtime_portal::process_link::STORAGE_FD),
             Ok,
         ),
     };
+    #[cfg(not(target_os = "linux"))]
+    let _ = (named_storage, own_storage);
     #[cfg(not(target_os = "linux"))]
     let storage: std::io::Result<std::os::fd::OwnedFd> = Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -751,8 +761,8 @@ fn tilolang_process(
             return ExitCode::FAILURE;
         }
     };
-    // A page window's two connections come after the storage where the app host released them,
-    // and by number where the launch inherited them.
+    // A page window's two connections come after the link where the app host released them, and
+    // by number where the launch inherited them.
     #[cfg(target_os = "linux")]
     let page = page.then(|| {
         let released = || {

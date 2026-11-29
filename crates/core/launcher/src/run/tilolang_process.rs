@@ -20,6 +20,57 @@ pub const SUBCOMMAND: &str = "tilolang-process";
 /// Where the host sees its storage.
 pub const STORAGE_MOUNT: &str = "/run/tilolang-process/storage";
 
+/// The flag naming the storage a launch the device's app host started keeps in this account's
+/// own data, `<workspace>/<name>` ([`own_storage`]).
+pub const OWN_STORAGE_FLAG: &str = "--own-storage";
+
+/// The storage `named` (`<workspace>/<name>`) in the data of the account this launcher runs as,
+/// made if it is not there yet and opened as the directory the host is handed.
+///
+/// The device's app host starts a process as an account of its own, which can neither write to
+/// nor reach a directory of the daemon's: bwrap mounts a directory only by a path it resolves,
+/// one handed over as a descriptor too. So what such a process keeps is that account's own.
+///
+/// # Errors
+/// A name that is not two plain path components, no data directory, or one that cannot be made.
+pub fn own_storage(named: &str) -> std::io::Result<OwnedFd> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let plain =
+        |part: &str| !part.is_empty() && part != "." && part != ".." && !part.contains(['/', '\0']);
+    let Some((workspace, name)) = named
+        .split_once('/')
+        .filter(|(workspace, name)| plain(workspace) && plain(name))
+    else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{named:?} is not a workspace and a name"),
+        ));
+    };
+    let data = tilo_paths::xdg::data_home().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "this account has no data directory: neither XDG_DATA_HOME nor HOME is set",
+        )
+    })?;
+    let dir = data
+        .join("tilo")
+        .join("tilolang-processes")
+        .join(workspace)
+        .join(name);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    let opened = std::fs::File::open(&dir)?;
+    if !opened.metadata()?.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "{} is no directory",
+            dir.display()
+        )));
+    }
+    Ok(OwnedFd::from(opened))
+}
+
 /// The zone database and the device's zone, which the host's clock reads the person's day by.
 pub const ZONE_PATHS: [&str; 2] = ["/usr/share/zoneinfo", "/etc/localtime"];
 
@@ -471,6 +522,21 @@ mod tests {
                 window.last().map(String::as_str),
                 Some("/run/tilo-runtime/0.1.0+tilolang/bin/tilolang-process")
             );
+        }
+
+        phase an_own_storage_is_a_workspace_and_a_name_and_nothing_above_them;
+        // What the app host's account keeps is named by two plain parts within its own data: a
+        // name that climbs out of it, or names more or less than both, is refused before any
+        // directory is made.
+        {
+            for named in ["", "ws", "ws/", "/notes", "ws/..", "../notes", ".", "ws/a/b", "ws/a\0"] {
+                let refused = own_storage(named).map(drop).unwrap_err();
+                assert_eq!(
+                    refused.kind(),
+                    std::io::ErrorKind::InvalidInput,
+                    "{named:?}: {refused}"
+                );
+            }
         }
     }
 }
