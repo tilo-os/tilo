@@ -277,6 +277,22 @@ fn dispatch(verb: &str, argv: Vec<OsString>, help: bool) -> ExitCode {
                 .collect(),
         );
     }
+    // `check --lint`: the lints of any app, a package's code type-checked or a Rust app's
+    // contract read, answered by the half that knows both. A package's own `check` builds it.
+    if verb == "check"
+        && words
+            .get(1..)
+            .unwrap_or_default()
+            .iter()
+            .any(|word| word == "--lint")
+    {
+        return cli::main(
+            std::iter::once("tilolang".to_owned())
+                .chain(words)
+                .map(OsString::from)
+                .collect(),
+        );
+    }
     tilolang_command(&words)
 }
 

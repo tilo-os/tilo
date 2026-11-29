@@ -990,6 +990,19 @@ egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "cargo test --locked -p tilolang-tilo --test it -- shell_compiles::"
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 
+# Each tilolang app's own check, one t job each: its code is type-checked against the platform's
+# packages and the native packages beside it (an app that calls a package by address without
+# `use`, an unknown field, a refusal to compile), and t keys each job by what it read, so a
+# change to one app re-checks that app alone and the others answer from its cache.
+[[check]]
+name = "app-lints/tl/{app}"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- check --lint apps/tl/{app}"
+env = { CARGO_PROFILE_DEV_DEBUG = "0" }
+on = ["dispatch", "idle", "stable"]
+[check.matrix]
+app = ["activity", "api-tester", "backups", "board", "browser", "calculator", "calendar", "camera", "canvas", "chat", "chip-design", "clocks", "code-editor", "console", "contacts", "containers", "counter", "db-client", "diffmerge", "discord", "discussion", "disk-usage", "disks", "ebook", "feeds", "files", "firewall", "gallery", "git-client", "hex-editor", "lock", "logs", "mail", "maps", "messages", "migrate", "monitor", "music", "notes", "onboarding", "osk", "passwords", "pdf", "photos", "playback", "poker", "print-centre", "publisher", "remote", "scratchpad", "settings", "sheets", "shell", "shortcuts", "slides", "snippets", "speed-test", "store", "tasks", "terminal", "today", "totp", "tube", "typst-editor", "video", "video-editor", "views", "weather", "windows", "word-processor"]
+
 # Pictures of the shell on two displays, in both themes: the display in use drawing its own
 # strip's window and the whole bar, and the other display drawing its own strip's window and the
 # compact bar. The captures of the test that holds each part to one window. Only when named.

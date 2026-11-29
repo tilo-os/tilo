@@ -2286,7 +2286,9 @@ fn run_setup(args: &SetupArgs) -> Result<Value> {
 
 fn run_check(args: CheckArgs) -> Result<Value> {
     let path = args.path.clone().map_or_else(std::env::current_dir, Ok)?;
-    if args.lints.all {
+    // The lints: the workspace's Rust apps with `--all`, else the one app named, each app's code
+    // type-checked. Nothing is built.
+    if args.lints.lint {
         return lint_workspace(&path);
     }
     if !args.target.is_empty() {
@@ -2294,9 +2296,6 @@ fn run_check(args: CheckArgs) -> Result<Value> {
     }
     let mut stages = Vec::new();
     check_contract(&path, &mut stages)?;
-    if args.lints.lint {
-        return Ok(json!({"stages": stages}));
-    }
 
     println!("[check] app structure");
     let report = tilo_app_builder::doctor_app(&path)?;
@@ -2517,29 +2516,18 @@ fn check_platforms(requested: &[CheckPlatformArg]) -> Vec<tilo_app_builder::Pack
 /// A `check` stage: its JSON name, its progress label, and the work.
 type CheckStage<'a> = (&'static str, &'static str, &'a dyn Fn() -> Result<()>);
 
-/// The tilolang apps the workspace holding `start` keeps: each `apps/tl/<app>` with an `app.tl`,
-/// which [`tilo_app_builder::sources::workspace_apps`] never lists, since it finds the Rust apps
-/// alone.
-fn tilolang_apps(start: &Path) -> Vec<PathBuf> {
-    let root = std::path::absolute(start).unwrap_or_else(|_| start.to_path_buf());
-    for dir in root.ancestors() {
-        let Ok(entries) = std::fs::read_dir(dir.join("apps/tl")) else {
-            continue;
-        };
-        let mut apps: Vec<PathBuf> = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.join("app.tl").is_file())
-            .collect();
-        apps.sort();
-        return apps;
-    }
-    Vec::new()
-}
-
 fn lint_workspace(start: &Path) -> Result<Value> {
-    let mut apps = tilo_app_builder::sources::workspace_apps(start)?;
-    apps.extend(tilolang_apps(start));
+    let mut apps = if start.join("app.tl").is_file() || start.join("tilo-app.toml").is_file() {
+        // One app named (`tilolang check --lint apps/tl/notes`): the check is t's per-app job,
+        // so a change to one app never re-checks the others.
+        vec![start.to_path_buf()]
+    } else {
+        // The workspace's Rust apps. Its tilolang apps are one check each, where a change to one
+        // app re-checks that app alone.
+        tilo_app_builder::sources::workspace_apps(start)?
+    };
+    apps.sort();
+    apps.dedup();
     // What each tilolang package a check has typed is, by its directory: an app is checked
     // against its siblings' metadata, as a build compiles it against theirs.
     let mut typed: std::collections::BTreeMap<PathBuf, tilolang::PackageMeta> =

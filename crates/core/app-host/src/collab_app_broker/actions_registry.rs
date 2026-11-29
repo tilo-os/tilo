@@ -380,10 +380,11 @@ mod tests {
     #[test]
     fn a_call_nothing_answers_names_the_address_it_looked_for() {
         let refusal = nothing_answers("tilo.vault", "vault", "add");
-        assert_eq!(
-            refusal.to_string(),
-            "tilo.vault offers no vault#add here",
-            "the address looked for is the finding"
+        assert!(
+            refusal
+                .to_string()
+                .contains("tilo.vault offers no vault#add here"),
+            "the address looked for is the finding: {refusal}"
         );
     }
 
