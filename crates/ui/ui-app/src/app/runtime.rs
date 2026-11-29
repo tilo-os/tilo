@@ -84,6 +84,10 @@ pub(super) struct LayoutRuntime {
     /// remounts their children in the retained tree instead of rebuilding
     /// it, unless something rebuilds it first.
     pub(super) remount: bool,
+    /// The identities of the controls the tree last showed as its keyboard's default: what a
+    /// rebuilt tree is compared against, so a default control the window had not shown is known
+    /// to have arrived, and the keyboard it had nowhere to stay goes there.
+    pub(super) defaults_shown: Vec<String>,
     /// How many times widgets changed the retained tree in place: like
     /// [`Self::rebuilds`], the widgets compared across a frame changed.
     pub(super) remounts: u64,
@@ -203,6 +207,7 @@ impl LayoutRuntime {
             structure_dirty: false,
             unsolved: true,
             remount: false,
+            defaults_shown: Vec::new(),
             remounts: 0,
             last_frame_size: None,
             last_layout_logical: None,

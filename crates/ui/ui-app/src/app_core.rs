@@ -208,6 +208,31 @@ impl AppTree<'_> {
             .or_else(|| order.first().copied())
     }
 
+    /// The controls in `order` that the tree marks as the keyboard's default, by the identity each
+    /// keeps across a rebuild, with the node each stands at.
+    pub(crate) fn default_focus_controls(&self, order: &[NodeId]) -> Vec<(String, NodeId)> {
+        let mut sweep =
+            tilo_ui_base::widget::bound_nodes::NodeSweep::new(self.bindings, self.node_map);
+        let mut controls = Vec::new();
+        for &node in order {
+            // SAFETY: the host owns this stable tree; no target reference escapes.
+            let identity = unsafe {
+                sweep.inspect(node, |widget| {
+                    widget
+                        .is_default_keyboard_focus()
+                        .then(|| tilo_ui_base::widget::layout::focus_identity(widget))
+                        .flatten()
+                })
+            }
+            .ok()
+            .flatten();
+            if let Some(identity) = identity {
+                controls.push((identity, node));
+            }
+        }
+        controls
+    }
+
     /// Whether the app's registered History is still valid over its root.
     #[cfg(feature = "model")]
     pub(crate) fn validate_history_registration(

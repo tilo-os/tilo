@@ -1062,6 +1062,13 @@ pub fn settle_widget_composition(
     Err(WidgetLayoutError::CompositionDidNotSettle)
 }
 
+/// The identity a control keeps across a rebuild: the name it answers to, else the semantic key
+/// its accessibility node carries. `None` for a control with neither, which no later tree can
+/// name, so nothing can tell whether it is the same control.
+pub fn focus_identity(widget: &dyn Widget) -> Option<String> {
+    CompositionFocus::key(widget)
+}
+
 /// Focus state for a rebuild, matched by a unique semantic or named widget
 /// identity rather than a traversal ordinal. Anonymous controls can retain focus on their existing
 /// instance; ambiguity/removal deliberately leaves no restoration target.

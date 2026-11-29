@@ -1052,6 +1052,16 @@ fn lay_out_window(
         app.layout.last_layout_logical = None;
         return None;
     }
+    // The default controls the tree shows now are the ones a later tree is compared against: a
+    // default this pass brought in is new only once, however many passes settled it.
+    if must_compute || recomposed || remounted {
+        app.layout.defaults_shown = app
+            .tree()
+            .default_focus_controls(&app.focusable_order)
+            .into_iter()
+            .map(|(identity, _)| identity)
+            .collect();
+    }
     let marked = tilo_ui_base::widget::counts::read();
     let pass = runtime::LayoutPass {
         rebuilt: structure_rebuilt || recomposed,
@@ -1121,10 +1131,32 @@ fn lay_out_window(
         };
         // Seated as any other move of the keyboard is: the control is told it holds it, so a
         // field rebuilt under the person's typing takes their next letter.
-        if let Some(node) = built.or(fallback)
+        let seated = built.or(fallback);
+        if let Some(node) = seated
             && app.focused_node != Some(node)
         {
             app.place_focus(Some(node));
+        }
+        // A tree that brings in a control marked its default keyboard target takes the keyboard
+        // when nothing in the window held it: the keyboard was on the window itself, or on a
+        // control this pass replaced. A control the person is still in that survived the pass
+        // kept the keyboard above, and a default the window already showed is no new place to
+        // put it.
+        let arrived = if seated.is_none()
+            && app.input.keyboard_held
+            && !app.presents_history()
+            && !app.embeds_history()
+        {
+            app.tree()
+                .default_focus_controls(&app.focusable_order)
+                .into_iter()
+                .find(|(identity, _)| !app.layout.defaults_shown.contains(identity))
+                .map(|(_, node)| node)
+        } else {
+            None
+        };
+        if let Some(target) = arrived {
+            app.set_focused_node(Some(target));
         }
     }
     // The keyboard follows the tree this pass built: a control that no longer takes it gives it

@@ -5024,6 +5024,10 @@ fn outermost_placed(nodes: &[(usize, String)], placed: impl Fn(&String) -> bool)
 mod tests;
 
 #[cfg(test)]
+#[path = "default_focus_tests.rs"]
+mod default_focus_tests;
+
+#[cfg(test)]
 #[path = "motion_tests.rs"]
 mod motion_tests;
 
