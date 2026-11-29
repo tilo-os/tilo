@@ -1002,33 +1002,49 @@ fn read_whole(
         return Ok(read);
     }
     let (compaction, logged) = Compaction::of_start(root, log, id, unread)?;
-    let written = compaction.write();
-    let mut taken: BTreeMap<String, Compacted> = compaction
+    // The index takes each snapshot while the files are written, as neither waits on the
+    // other: only a document whose file was not written is then read again, to be held.
+    let (written, restored) = std::thread::scope(|scope| {
+        let writing = scope.spawn(|| compaction.write());
+        let restored: BTreeSet<&str> = compaction
+            .documents
+            .iter()
+            .filter(|document| {
+                document.snapshot.as_ref().is_some_and(|(heads, snapshot)| {
+                    let heads: Vec<ChangeHash> = heads.iter().copied().map(ChangeHash).collect();
+                    store.restore(&document.doc, snapshot, &heads)
+                })
+            })
+            .map(|document| document.doc.as_str())
+            .collect();
+        let written = writing
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (written, restored)
+    });
+    let mut taken: BTreeMap<&str, &Compacted> = compaction
         .documents
-        .into_iter()
-        .map(|document| (document.doc.clone(), document))
+        .iter()
+        .map(|document| (document.doc.as_str(), document))
         .collect();
     let mut read = Vec::with_capacity(taken.len());
     for (doc, at, heads) in written.kept {
-        let Some(document) = taken.remove(&doc) else {
+        let Some(document) = taken.remove(doc.as_str()) else {
             continue;
         };
-        let restored = document.snapshot.as_ref().is_some_and(|(heads, snapshot)| {
-            let heads: Vec<ChangeHash> = heads.iter().copied().map(ChangeHash).collect();
-            store.restore(&doc, snapshot, &heads)
-        });
-        if !restored {
+        let held = !restored.contains(doc.as_str());
+        if held {
             load(store, &doc, &document.bytes)?;
         }
         read.push(Read {
             at: logged.get(&doc).map(|_| at),
             doc,
             filed: Some(heads),
-            held: !restored,
+            held,
         });
     }
     for doc in written.failed {
-        let Some(document) = taken.remove(&doc) else {
+        let Some(document) = taken.remove(doc.as_str()) else {
             continue;
         };
         load(store, &doc, &document.bytes)?;
