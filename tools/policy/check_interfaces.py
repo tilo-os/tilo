@@ -1023,7 +1023,32 @@ def check(root: Path = ROOT) -> list[str]:
         if spec.name == "package":
             problems.extend(env_runtime_format(declared, root))
     problems.extend(app_service_versions(root))
+    problems.extend(process_link_served(root))
     return problems
+
+
+# The first runtime interface version whose apps speak the device's process link at its current
+# version: an app runs on the tilolang runtime it was built with, whose process is the link's
+# other side, so the image serves no runtime interface version before it.
+PROCESS_LINK_SINCE = "crates/core/runtime-portal/src/packet.rs:SPOKEN_SINCE_RUNTIME_INTERFACE"
+
+
+def process_link_served(root: Path = ROOT) -> list[str]:
+    """Whether the oldest runtime interface version served is one whose apps speak the process
+    link at its current version."""
+    try:
+        since = code_const(PROCESS_LINK_SINCE, root)
+    except (InterfaceError, OSError) as error:
+        return [str(error)]
+    oldest = runtime_oldest(root, 0)
+    if oldest < since:
+        return [
+            f"{SYSTEM_INTERFACES}: serves the runtime interface from {oldest}, but apps built "
+            f"before {since} speak an older process link than this daemon "
+            f"({PROCESS_LINK_SINCE}): raise `[runtime] oldest` and "
+            "OLDEST_RUNTIME_INTERFACE_VERSION to it"
+        ]
+    return []
 
 
 def service_versions(root: Path = ROOT) -> dict[str, tuple[int, int]]:

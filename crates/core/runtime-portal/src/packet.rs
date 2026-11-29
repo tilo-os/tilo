@@ -103,15 +103,31 @@ pub const MAX_PACKET: usize = 96 * 1024;
 /// (`tools/policy/stored_layouts.toml`, "process link"): a change to one fails until it is raised.
 pub const VERSION: u8 = 5;
 
-/// The link [`VERSION`] and the first runtime interface version whose apps speak it. An app
-/// runs on the tilolang runtime it was built with, and that runtime's process is the other side
-/// of this link, so an app built before the link's version changed cannot talk to this daemon.
-/// The runtime interface's oldest version served
-/// (`runtime_interface::OLDEST_RUNTIME_INTERFACE_VERSION`) is kept at or above this number, so
-/// such an app is refused at install with the interfaces it needs, which sends the device for a
-/// newer build, instead of starting and never answering. Version 5 landed while the runtime
-/// interface was at 65, so 66 is the first whose every app speaks it.
-pub const SPOKEN_SINCE_RUNTIME_INTERFACE: (u8, u32) = (5, 66);
+/// The link version [`SPOKEN_SINCE_RUNTIME_INTERFACE`] is for: always [`VERSION`], which this
+/// build fails to compile without, so raising the link's version names the runtime interface
+/// version its apps start at in the same change.
+pub const SPOKEN_SINCE_VERSION: u8 = 5;
+
+/// The first runtime interface version whose apps all speak link [`VERSION`]. An app runs on the
+/// tilolang runtime it was built with, and that runtime's process is the other side of this
+/// link, so an app built before the link's version changed cannot talk to this daemon. The
+/// runtime interface's oldest version served
+/// (`runtime_interface::OLDEST_RUNTIME_INTERFACE_VERSION`) is kept at or above this number
+/// (`tools/policy/check_interfaces.py` fails a tree where it is not), so such an app is refused at
+/// install with the interfaces it needs, which sends the device for a newer build, instead of
+/// starting and never answering.
+///
+/// Raising the link's version raises the runtime interface's version past the one it landed at
+/// and sets this to that new version: version 5 landed while the runtime interface was at 65, so
+/// 66 is the first whose every app speaks it.
+pub const SPOKEN_SINCE_RUNTIME_INTERFACE: u32 = 66;
+
+const _: () = assert!(
+    SPOKEN_SINCE_VERSION == VERSION,
+    "the process link's version changed: raise the runtime interface's version, set \
+     SPOKEN_SINCE_RUNTIME_INTERFACE and OLDEST_RUNTIME_INTERFACE_VERSION to it, and \
+     SPOKEN_SINCE_VERSION to VERSION"
+);
 
 /// The byte a versioned packet starts with. No message variant has this index, so a packet that
 /// does not start with it was written before the link carried a version. A page has no
@@ -560,12 +576,7 @@ mod tests {
     /// stops serving the apps before it.
     #[test]
     fn apps_that_speak_an_older_link_are_not_served() {
-        let (version, since) = SPOKEN_SINCE_RUNTIME_INTERFACE;
-        assert_eq!(
-            version, VERSION,
-            "the link's version changed: name the first runtime interface version whose apps \
-             speak it in SPOKEN_SINCE_RUNTIME_INTERFACE"
-        );
+        let since = SPOKEN_SINCE_RUNTIME_INTERFACE;
         assert!(
             runtime_interface::OLDEST_RUNTIME_INTERFACE_VERSION >= since,
             "apps built against runtime interface versions before {since} speak an older \
