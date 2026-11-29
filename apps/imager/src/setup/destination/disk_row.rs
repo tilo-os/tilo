@@ -200,23 +200,29 @@ mod tests {
             let node = row(&target, true)
                 .accessibility()
                 .expect("disk selection semantics");
-            assert_eq!(
-                node.name.as_deref(),
-                Some("QEMU Fast Storage, /dev/vdb, Empty disk")
+            // The row is named by its title; the disk and what it holds are said after it as its
+            // description, so a person or an agent asking for the row by its model reaches it.
+            assert_eq!(node.name.as_deref(), Some("QEMU Fast Storage"));
+            let description = node.description.as_deref().unwrap_or_default();
+            assert!(
+                description.contains("/dev/vdb") && description.contains("Empty disk"),
+                "{description}"
             );
             let value = node.value.as_deref().unwrap_or_default();
             assert!(value.contains("40 GiB"), "{value}");
             assert_eq!(node.state.checked, Some(true));
             assert!(!node.state.disabled);
-            assert!(!value.contains("secret-wwn") && !value.contains("252:16"));
+            assert!(!description.contains("secret-wwn") && !description.contains("252:16"));
         }
         {
             let node = row(&disk(), false)
                 .accessibility()
                 .expect("disk selection semantics");
-            assert_eq!(
-                node.name.as_deref(),
-                Some("40 GiB storage device, /dev/vdb, Empty disk")
+            assert_eq!(node.name.as_deref(), Some("40 GiB storage device"));
+            let description = node.description.as_deref().unwrap_or_default();
+            assert!(
+                description.contains("/dev/vdb") && description.contains("Empty disk"),
+                "{description}"
             );
             assert_eq!(node.state.checked, Some(false));
         }
@@ -229,12 +235,12 @@ mod tests {
             let mut row = disk_row(&target, &control, false);
 
             let node = row.accessibility().expect("disabled disk semantics");
-            let name = node.name.as_deref().expect("disabled reason");
+            let description = node.description.as_deref().expect("disabled reason");
             assert!(node.state.disabled);
             assert!(!row.is_focusable());
-            assert!(name.contains("live system is running from"));
-            assert!(name.contains("disk is read-only"));
-            assert!(name.contains("could not verify which physical disk"));
+            assert!(description.contains("live system is running from"));
+            assert!(description.contains("disk is read-only"));
+            assert!(description.contains("could not verify which physical disk"));
 
             let mut doc = AutoCommit::new();
             assert!(!row.perform_action(
@@ -252,10 +258,10 @@ mod tests {
             let node = row.accessibility().expect("too small disk semantics");
             assert!(node.state.disabled);
             assert!(!row.is_focusable());
-            let name = node.name.as_deref().expect("too small reason");
+            let description = node.description.as_deref().expect("too small reason");
             assert!(
-                name.contains("too small: Tilo needs at least 35 GiB"),
-                "{name}"
+                description.contains("too small: Tilo needs at least 35 GiB"),
+                "{description}"
             );
         }
         {
@@ -275,9 +281,9 @@ mod tests {
             let node = row.accessibility().expect("staged disk semantics");
             assert!(!node.state.disabled);
             assert!(row.is_focusable());
-            let name = node.name.as_deref().expect("staged description");
-            assert!(name.contains("also holds the running installer"));
-            assert!(!name.contains("Unavailable"));
+            let description = node.description.as_deref().expect("staged description");
+            assert!(description.contains("also holds the running installer"));
+            assert!(!description.contains("Unavailable"));
         }
     }
 }
