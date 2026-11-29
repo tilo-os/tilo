@@ -166,12 +166,25 @@ impl Workspaces {
             pending: false,
             absent: true,
         };
-        // A workspace this device is opening is waited for rather than asked about on a clock;
-        // one it does not hold at all refuses the read.
-        let reading = self
-            .reading_now(workspace)
-            .await
-            .map_err(|error| error.to_string())?;
+        // A workspace this device is opening is waited for rather than asked about on a clock.
+        // One it does not hold at all is on its way to it, as one still opening is: the read is
+        // answered as pending, and its arrival wakes it, never refused. An app's connection
+        // reading a route it was given before the workspace came asks again rather than fails.
+        let reading = match self.reading_now(workspace).await {
+            Ok(reading) => reading,
+            Err(error) => {
+                if self.inner.workspaces.lock().await.contains_key(workspace) {
+                    return Err(error.to_string());
+                }
+                return Ok(Reply::RecordChanges {
+                    changes: Bytes::default(),
+                    heads: Vec::new(),
+                    next: None,
+                    pending: true,
+                    absent: false,
+                });
+            }
+        };
         let mut store = reading.store();
         let Some(kind) = kind_of(&self.inner.host.surfaces, &store, app, kind, record) else {
             return Ok(absent());
