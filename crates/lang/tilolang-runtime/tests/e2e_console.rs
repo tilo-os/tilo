@@ -6,9 +6,15 @@
 
 #[cfg(test)]
 mod cases {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use crate::common::*;
     use serde_json::{Value as Json, json};
-    use tilolang_runtime::{AmStore, ResourceRef, Runtime, UiNode, Value, ViewEvent, ViewInstance};
+    use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
+    use tilolang_runtime::{
+        AmStore, InvokeOutcome, ResourceRef, Runtime, UiNode, Value, ViewEvent, ViewInstance,
+    };
 
     const SOURCE: &str = include_str!("../../../../apps/tl/console/app.tl");
 
@@ -222,6 +228,18 @@ mod cases {
                 .expect("the resource opens in its own view");
             view.set_lazy_rows(false).unwrap();
             view
+        }
+    }
+
+    /// What a host answers the app's calls to other packages: each recorded, and answered as
+    /// done, since what a call comes to is not what these presses are about.
+    #[derive(Clone, Default)]
+    struct Answering(Rc<RefCell<Vec<Invocation>>>);
+
+    impl Invoker for Answering {
+        fn invoke(&self, invocation: &Invocation) -> Invoked {
+            self.0.borrow_mut().push(invocation.clone());
+            Invoked::Done(Value::Unit)
         }
     }
 
@@ -584,6 +602,55 @@ mod cases {
             assert!(
                 shows(&window, "Draft the letter"),
                 "the list is still there"
+            );
+        }
+
+        phase taking_over_opens_the_resource_the_sessions_last_action_changed;
+        // Taking over a working session stops it and opens what its last action changed: the
+        // resource the action's view names, never Console's record of it.
+        {
+            let console = Console::new(&sessions_of(), &server_of(""));
+            let calls = Answering::default();
+            console.rt.set_foreign_invoker(calls.clone());
+            let mut window = console.window();
+            activate(&mut window, "Tidy the notes");
+            let link = opened(&mut window);
+            let view = console.open(&link);
+            let key = button(&view, "Take over").key;
+            let mut pending = Some(view.fire(&key, "press").expect("the press runs"));
+            for _ in 0..8 {
+                match pending.take() {
+                    // The stop leaves the system: the run waits on it, and the person's yes
+                    // answers it and lets the chain open what changed.
+                    Some(InvokeOutcome::Waits { run, .. }) => {
+                        pending = Some(
+                            console
+                                .rt
+                                .answer_call(&run, Invoked::Done(Value::Unit))
+                                .expect("the stop is answered")
+                                .into(),
+                        );
+                    }
+                    _ => break,
+                }
+            }
+            let calls = calls.0.borrow();
+            let opened = calls
+                .iter()
+                .find_map(|call| match call {
+                    Invocation::Action {
+                        app, name, args, ..
+                    } if app == "so.tilo.history" && name == "open" => Some(args.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("the history opens what changed: {calls:?}"));
+            assert_eq!(
+                opened
+                    .iter()
+                    .find(|(named, _)| named == "id")
+                    .map(|(_, value)| value.clone()),
+                Some(Value::text("shell-1")),
+                "the resource the last action changed, never the Console record of it"
             );
         }
 

@@ -362,3 +362,83 @@ fn a_new_item_is_the_vaults_and_its_record_holds_no_secret() {
     run(&passwords, "settle", vec![Value::resource(&root)]);
     assert_eq!(items(&passwords.host).len(), 1);
 }
+
+/// This device's own older vault, as the engine answers it: one login, and every ask to take an
+/// item out of it, recorded.
+struct DeviceVault {
+    removed: Rc<RefCell<Vec<String>>>,
+}
+
+impl tilolang_runtime::host_work::EngineHost for DeviceVault {
+    fn call(&self, _app: &str, op: &str, input: &str) -> Result<String, String> {
+        match op {
+            "vault-device-items" => Ok(json!({
+                "items": [{
+                    "item_id": "dev-1",
+                    "kind": "login",
+                    "title": "Bank",
+                    "username": "ada",
+                    "origins": ["https://bank.example"],
+                    "tags": [],
+                    "password": "correct horse battery staple",
+                    "notes": "",
+                    "fields": [],
+                }],
+                "error": "",
+            })
+            .to_string()),
+            "vault-device-remove" => {
+                self.removed.borrow_mut().push(input.to_owned());
+                Ok("{}".to_owned())
+            }
+            other => Err(format!("this device has no {other}")),
+        }
+    }
+
+    fn start(
+        &self,
+        _app: &str,
+        _op: &str,
+        _input: &str,
+        _handlers: &tilolang_runtime::host_work::JobHandlers,
+    ) -> Result<String, String> {
+        Err("this device starts no job".to_owned())
+    }
+
+    fn job(&self, _path: &str) -> Result<Option<Json>, String> {
+        Ok(None)
+    }
+
+    fn cancel(&self, _job: &str) -> bool {
+        false
+    }
+}
+
+/// Importing this device's vault takes each item the workspace's vault kept out of the device's,
+/// by the id the device named it with.
+#[test]
+fn importing_this_devices_vault_takes_the_imported_items_out_of_it() {
+    let (today, vault) = passwords(Workspace::new());
+    let removed = Rc::new(RefCell::new(Vec::new()));
+    today.host.runtime().set_engine(DeviceVault {
+        removed: Rc::clone(&removed),
+    });
+    let root = today.host.root_of(APP).expect("the root");
+    run(&today, "absorb_device", vec![Value::resource(&root)]);
+
+    let asked: Vec<Json> = removed
+        .borrow()
+        .iter()
+        .map(|text| serde_json::from_str(text).expect("the ask reads"))
+        .collect();
+    assert_eq!(
+        asked,
+        [json!({ "ids": ["dev-1"] })],
+        "the item the vault took in leaves this device, named as the device named it"
+    );
+    assert_eq!(
+        text(&today.host, &root, "notice"),
+        "Imported 1 login from this device"
+    );
+    assert_eq!(vault.of("add").len(), 1, "the workspace's vault keeps it");
+}

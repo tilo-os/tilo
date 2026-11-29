@@ -1851,3 +1851,112 @@ fn word(node: &UiNode, prop: &str) -> Option<String> {
         _ => None,
     }
 }
+
+/// The identities the device's store lists, as its answer: one key kept in a private file that
+/// is not encrypted, so the pane offers using it, protecting it and removing it.
+fn listed_identities() -> serde_json::Value {
+    serde_json::json!([{
+        "identity_id": "primary",
+        "display_name": "Ada",
+        "threshold": 1,
+        "total_shares": 1,
+        "active": false,
+        "protection": "LegacyPlaintext",
+    }])
+}
+
+/// Each identity action a row offers names the identity the person chose: the device's store is
+/// asked to use, protect or remove `primary`, never the pane's record of it.
+#[test]
+fn an_identity_action_names_the_identity_the_person_chose() {
+    let (host, _) = settings();
+    let root = host.root_of(APP).expect("the app's root");
+    // The pane reads this computer's login accounts before it draws.
+    crate::fixtures::set_reading(
+        &host,
+        "users",
+        &serde_json::json!({ "serving": true, "accounts": [] }),
+    );
+    // And the people reading its "You" section shows.
+    crate::fixtures::set_reading(
+        &host,
+        "session:people",
+        &serde_json::json!({
+            "rows": [],
+            "me": {
+                "key": "self",
+                "name": "Ada",
+                "colour": "3389d1",
+                "photo": "",
+                "agent": false,
+                "bot": false,
+                "automatic": false,
+                "me": true,
+                "availability": "available",
+                "doing": "",
+                "activity": "",
+                "in_app": "",
+                "call": "",
+                "follows": "",
+                "joined": "",
+                "following": false,
+                "follower": false,
+                "can_message": false,
+                "given": "",
+                "colour_id": "",
+                "colour_slot": null,
+                "devices": [],
+                "linked": [],
+                "agent_client": "",
+                "user_key": "",
+            },
+            "showing": "",
+            "following": "",
+            "waved": "",
+            "arrived": [],
+            "arrived_seen": "",
+        }),
+    );
+    // The device's store answers the pane's read, as it does while the pane is open.
+    host.runtime().set_foreign_invoker(Workspace {
+        answer: ended(listed_identities()),
+        sent: Rc::new(RefCell::new(Vec::new())),
+    });
+    invoke(&host, "read_identities", vec![Value::resource(&root)]);
+    invoke(&host, "open_pane", vec![Value::text("users")]);
+    let view = open_window(&host);
+    let shown = texts(&view);
+    assert!(shown.contains(&"Ada".to_owned()), "{shown:?}");
+
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    host.runtime().set_foreign_invoker(Sent(Rc::clone(&sent)));
+    for (label, address) in [
+        ("Use", "tilo.device/devices#useIdentity"),
+        ("Protect now", "tilo.device/devices#protectIdentity"),
+        ("Remove identity", "tilo.device/devices#removeIdentity"),
+    ] {
+        sent.borrow_mut().clear();
+        view.press_answering(&host, &me(), &labelled(view.tree(), "ui.Button", label))
+            .unwrap_or_else(|why| panic!("{label}: {why}"));
+        let calls = sent.borrow();
+        let [
+            Invocation::Action {
+                app, name, args, ..
+            },
+        ] = calls.as_slice()
+        else {
+            panic!("{label} sends one call: {calls:?}");
+        };
+        assert_eq!(
+            (app.as_str(), name.as_str()),
+            ("tilo.actions", "call"),
+            "{label}"
+        );
+        assert_eq!(called_address(args), address, "{label}");
+        assert_eq!(
+            json_argument(args, "arguments"),
+            serde_json::json!({ "id": "primary", "confirm": true }),
+            "{label} names the identity the person chose"
+        );
+    }
+}
