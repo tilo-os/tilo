@@ -245,6 +245,10 @@ impl ProgramAsks {
 
     /// Put `question` to the person, `retry` saying why their last answer to it reached nothing.
     /// What was put under its handle before is taken back first: it showed what no longer stands.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one question's raise: its record, its call, and the retries the dispatch needs"
+    )]
     fn raise(&self, dispatch: &Dispatch, question: Question, retry: Option<Retry>) {
         let handle = question.handle.clone();
         self.withdraw(dispatch, &handle);
@@ -337,6 +341,9 @@ impl ProgramAsks {
                     asks.raise_again(&handle, invocation);
                     return;
                 }
+                // The dispatch kept the call as the person's asked record: the question is up,
+                // and its answer is the record's own.
+                Some(Err(ActionCallError::ConfirmationRequired(_))) => {}
                 Some(Err(error)) => {
                     tracing::warn!(%error, "a program's question could not be put to the person");
                     asks.ended(&handle, invocation);
@@ -348,7 +355,16 @@ impl ProgramAsks {
                     return;
                 }
             }
-            asks.follow_call(&dispatch, &handle, invocation).await;
+            asks.follow_call(
+                &dispatch,
+                &handle,
+                invocation,
+                matches!(
+                    &admitted,
+                    Some(Err(ActionCallError::ConfirmationRequired(_)))
+                ),
+            )
+            .await;
         });
     }
 
@@ -392,8 +408,16 @@ impl ProgramAsks {
     }
 
     /// Follow the call question `handle` waits in until it ends: an approve answered the program
-    /// already; anything else declines its question.
-    async fn follow_call(&self, dispatch: &Dispatch, handle: &str, invocation: InvocationId) {
+    /// already; anything else declines its question. `kept_as_asked` says the dispatch kept the
+    /// call as the person's asked record: where it cannot tell when that call is answered, the
+    /// question is still theirs to answer and is not taken back.
+    async fn follow_call(
+        &self,
+        dispatch: &Dispatch,
+        handle: &str,
+        invocation: InvocationId,
+        kept_as_asked: bool,
+    ) {
         loop {
             let ended = match dispatch.actions.observe(&dispatch.caller, &invocation) {
                 Some(state) => match state.update {
@@ -404,6 +428,7 @@ impl ProgramAsks {
                     | InvocationUpdate::Progress { .. }
                     | InvocationUpdate::Item { .. } => false,
                 },
+                None if kept_as_asked => return,
                 None => true,
             };
             if ended {
@@ -412,12 +437,16 @@ impl ProgramAsks {
             }
             let Some(change) = dispatch.actions.next_change(&dispatch.caller, &invocation) else {
                 tracing::warn!("the dispatch cannot tell when a question is answered");
-                self.ended(handle, invocation);
+                if !kept_as_asked {
+                    self.ended(handle, invocation);
+                }
                 return;
             };
             if change.await.is_none() {
                 tracing::warn!("the dispatch stopped telling when a question is answered");
-                self.ended(handle, invocation);
+                if !kept_as_asked {
+                    self.ended(handle, invocation);
+                }
                 return;
             }
         }
