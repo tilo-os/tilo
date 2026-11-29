@@ -64,6 +64,10 @@ const REPORTING: Duration = Duration::from_secs(2);
 const NO_PERSON: &str = "this device has no person yet: set it up with `tilo login \
                          --new-identity`, or log it in with a ticket from one of your devices \
                          (`tilo login <ticket>`) first";
+/// What a connection opened before this computer had its person is told when it asks one of the
+/// person's actions: a connection opened now reaches them, as the endpoint admits it.
+pub(crate) const PERSON_SINCE: &str = "this computer has its person now, which this connection \
+    was opened before: connect again to reach them";
 /// What the session a sign-in answered a founding link is told when it asks this device anything
 /// making or joining a person does not: it reaches no more of the computer than that.
 pub(crate) const FOUNDING_SETUP_ONLY: &str = "this computer is setting up its person: the \
@@ -465,6 +469,7 @@ impl ThisDevice {
                 )),
             }),
             None,
+            false,
         );
         match super::packages::PackageCache::this_device(&self.key) {
             Ok(cache) => return answers.with_packages(cache),
@@ -704,9 +709,11 @@ pub(crate) async fn take_handed_ticket(
 /// account it serves no person for: what it is ([`INFO`]), logging it in with a ticket
 /// ([`LOG_IN`]), a development build's id ([`DEV_ID`]), its package cache
 /// ([`super::packages`]), and, to root, who signed in and who left ([`crate::seats`]). Every
-/// other action needs a person, and is refused saying so.
+/// other action needs a person, and is refused saying so. The last field says whether the
+/// connection these answer was opened while no person's certificate named this device: the
+/// endpoint that answers a connection is chosen as it opens.
 #[derive(Clone)]
-pub(crate) struct DeviceOnly(Arc<Answering>, Option<crate::seats::Seated>);
+pub(crate) struct DeviceOnly(Arc<Answering>, Option<crate::seats::Seated>, bool);
 
 struct Answering {
     key: SigningKey,
@@ -790,6 +797,7 @@ impl DeviceOnly {
                 records,
             }),
             None,
+            false,
         )
     }
 
@@ -822,7 +830,7 @@ impl DeviceOnly {
     /// These actions as one connection asks them: its account, which the seats' actions are
     /// answered by.
     pub(crate) fn seated(&self, seated: crate::seats::Seated) -> Self {
-        Self(Arc::clone(&self.0), Some(seated))
+        Self(Arc::clone(&self.0), Some(seated), !self.claimed())
     }
 
     /// Whether a person's certificate names this device's key.
@@ -876,6 +884,17 @@ impl DeviceOnly {
 
     /// Why an action that needs a person is not answered now.
     fn needs_a_person(&self) -> ActionCallError {
+        // A connection opened before this computer had its person was answered by the device's
+        // own actions, and stays with them however long it is held: a program of the account
+        // that dialled as the computer started (its files service) would be refused the person's
+        // actions for its life. It is told to connect again instead, and the endpoint decides the
+        // new connection as it decides every other: by who it is now, the person's own account
+        // reaching their endpoint, root and every other account the device's actions again.
+        if self.2 && self.claimed() {
+            return ActionCallError::Unavailable {
+                reason: PERSON_SINCE.into(),
+            };
+        }
         // A device whose person exists answers this action through their own part, which this
         // endpoint never serves: what the person's services do is theirs, and a request for it
         // that needs waiting is held for them before it reaches here.

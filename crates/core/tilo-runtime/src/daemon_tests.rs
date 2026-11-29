@@ -4446,3 +4446,147 @@ fn the_shell_keeps_the_daemons_driver_but_not_the_cache_it_names() {
         );
     }
 }
+
+/// A person who signs in again on a computer they founded is answered by root's own `tilo do`,
+/// which asks the seats on the device's own endpoint in no workspace: root is no person here and
+/// has no workspace of theirs to list.
+#[test]
+fn roots_command_answers_the_sign_in_a_person_makes_again() {
+    use std::sync::atomic::Ordering;
+
+    let founded = founded_daemon(true);
+    // The endpoint where this computer's programs find its daemon, as root's command does.
+    let here = tilo_api::daemon::this_computer().unwrap().native();
+    std::fs::create_dir_all(here.parent().unwrap()).unwrap();
+    let listener = tilo_files::native::private::bind_socket(&here).unwrap();
+    {
+        let native = std::sync::Arc::clone(&founded.native);
+        std::thread::spawn(move || native.accept(&listener));
+    }
+    // Root's own command opens its calls as the device, and the sign-in the person makes again
+    // is answered with who they are.
+    FOUNDING_PEER.store(0, Ordering::SeqCst);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let signed = runtime
+        .block_on(async {
+            let calls = tilo_api::calls::Calls::open(tilo_api::calls::Reach::default()).await?;
+            calls
+                .start_waiting(
+                    None,
+                    "seats#signed-in",
+                    &serde_json::json!({"uid": founded.uid}),
+                    "seats#signed-in",
+                    tilo_api::calls::WAIT_MS,
+                )
+                .await
+        })
+        .expect("root's sign-in again is answered");
+    let said = signed.to_string();
+    assert!(
+        said.contains(&hex::encode(founded.person)),
+        "the sign-in answers the person: {said}"
+    );
+    assert!(
+        !said.contains("\"founding\":true"),
+        "the person is made already: {said}"
+    );
+}
+
+/// A program of the person's account that connected to the computer's daemon as it started,
+/// before it had its person (its files service), was answered by the device's own actions. Once
+/// the computer has its person, that connection is told to connect again, so the endpoint admits
+/// it afresh; one opened since is refused the person's actions on the device's own endpoint.
+#[test]
+fn a_connection_from_before_the_person_is_told_to_connect_again() {
+    use crate::seats::{Seat, Seated, Seats};
+    use tilo_actions::remote::{
+        ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus,
+        RemoteActionTarget,
+    };
+    use tilo_api::daemon::admission::{Admission, Admitted};
+
+    let Some(_root) = crate::device::services::tests::isolated_root(
+        "daemon::tests::a_connection_from_before_the_person_is_told_to_connect_again",
+    ) else {
+        return;
+    };
+    let profile = super::default_profile().unwrap();
+    // The device's own actions as its daemon answers them from boot, before it starts its person.
+    let keys = tilo_api::calls::device_keys();
+    let (key, _) = tilo_device_identity::persist::load_or_create_device_key(&keys).unwrap();
+    let answers = crate::device::unclaimed::DeviceOnly::at(
+        key,
+        tilo_device_identity::login::Place::here(keys).expect("this computer's login"),
+        profile.clone(),
+        crate::device::services::this_account_uid(),
+    );
+    assert!(
+        !answers.claimed(),
+        "no person's certificate names this computer yet"
+    );
+    // The computer's daemon, and a program of an account on it.
+    let admission: &'static Admission = Box::leak(Box::new(Admission::new(990, true)));
+    let seats = std::sync::Arc::new(Seats::new(admission, answers.clone(), founding_peer));
+    let program = Seated::new(
+        Seat {
+            uid: 1000,
+            pid: None,
+            admitted: Admitted::Stranger,
+            account: Admitted::Stranger,
+            app: None,
+            founding: false,
+            linked: false,
+        },
+        seats,
+    );
+    let ask = |answers: &crate::device::unclaimed::DeviceOnly| {
+        let request = InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: tilo_api::account::PROVIDER.into(),
+                address: tilo_actions::ActionAddress::new(tilo_api::account::WORKSPACES, "list"),
+            },
+            serde_json::Map::new(),
+        );
+        answers
+            .invoke(&Caller::local_person(""), request)
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the device answers")
+            .and_then(|receipt| match receipt.status {
+                ReceiptStatus::Rejected { error } => Err(error),
+                _ => Ok(receipt),
+            })
+            .expect_err("the device's own actions list no person's workspaces")
+    };
+    let early = answers.seated(program.clone());
+    let before = ask(&early);
+    assert!(
+        before.to_string().contains("no person yet"),
+        "a computer with no person says so: {before}"
+    );
+
+    let mut device = crate::in_process::Device::start(&profile).unwrap();
+    device.found().expect("the device starts its person");
+    assert!(
+        answers.claimed(),
+        "the person's certificate names this computer"
+    );
+
+    let after = ask(&early);
+    assert!(
+        matches!(&after, ActionCallError::Unavailable { reason }
+            if reason == crate::device::unclaimed::PERSON_SINCE),
+        "the connection from before the person is told to connect again: {after:?}"
+    );
+    let since = ask(&answers.seated(program));
+    assert!(
+        matches!(&since, ActionCallError::Refused { reason }
+            if reason.contains("which this endpoint does not serve")),
+        "one opened since is refused on the device's own endpoint: {since:?}"
+    );
+    device.stop().expect("the device's daemon stops");
+}

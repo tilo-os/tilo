@@ -284,8 +284,14 @@ impl Calls {
             .and_then(|who| who.person)
             .map(hex::encode)
             .unwrap_or_default();
+        // An account the daemon names no person acts as the device (root and the daemon's own
+        // account under the system unit, any account on a computer nobody set up): it acts in no
+        // workspace, and what it asks is answered by the device's own actions, the seats' among
+        // them, or refused there saying why. It has no person's workspaces to list.
+        let device = who.as_ref().is_some_and(|who| who.person.is_none());
         let workspace = match who.and_then(|who| who.home) {
             Some(home) => home.workspace,
+            None if device => String::new(),
             None => founded(&provider)
                 .await?
                 .pointer("/workspaces/0/id")
