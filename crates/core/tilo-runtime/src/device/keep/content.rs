@@ -77,7 +77,10 @@ pub fn keep_for_members(
     impl std::future::Future<Output = ()> + Send + 'static,
 ) {
     hosted.serve_content(Arc::new(StoresContent(Arc::clone(content))));
-    hosted.branch_content(Arc::new(branch::StoresBranches(Arc::clone(content))));
+    hosted.branch_content(Arc::new(branch::StoresBranches::of(
+        Arc::clone(content),
+        hosted,
+    )));
     let kept = KeptContent::new(hosted.clone(), Arc::clone(content));
     let forgetting = forget_deleted(hosted.clone(), Arc::clone(content), apps);
     let running = {

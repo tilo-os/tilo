@@ -27,7 +27,7 @@ use tilo_fs::hydration::ContentSource as _;
 use tilo_fs::namespace::{MOST_LISTED, Namespace};
 use tilo_server_protocol::WorkspaceId;
 
-use super::{OpenedFiles, files_scope};
+use super::{FILES_APP, OpenedFiles, files_scope};
 use crate::files::WorkspaceSource;
 
 /// The most of one file a text read takes, as a search of the files reads one for its words.
@@ -311,6 +311,19 @@ impl OpenedFiles {
     /// device of the workspace hands any content over: `true` once it is kept here. A reader
     /// with no content route, or an address that names none, asks nothing.
     fn fetch(&self, workspace: WorkspaceId, hash: &str) -> bool {
+        // What this device keeps for the workspace as its host (what its members pushed, what a
+        // branch of it took) is kept beside the shelf: it is taken from there, as asked content
+        // is, rather than asked of devices that may have left.
+        if let Some(kept) =
+            self.workspaces
+                .kept_record_bytes(&workspace.to_string(), FILES_APP, hash)
+            && self
+                .shelf
+                .keep(&files_scope(workspace), &hash.to_ascii_lowercase(), &kept)
+                .is_ok()
+        {
+            return true;
+        }
         let Some(content) = self.content.clone() else {
             return false;
         };

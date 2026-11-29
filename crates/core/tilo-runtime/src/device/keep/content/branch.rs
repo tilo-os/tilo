@@ -15,10 +15,79 @@ pub(super) use fs_protocol::tree::chunk_of_record as tree_chunk;
 use key_group::ContentKeys;
 use tilo_content::{ContentStore, WorkspaceStores};
 use tilo_fs::content::Manifest;
-use tilo_workspace_service::workspaces::BranchFileKeys;
+use tilo_workspace_service::workspaces::{BranchFileKeys, WeakWorkspaces, Workspaces};
 
 /// The workspaces' stores, as a branch's content is copied between them.
-pub struct StoresBranches(pub Arc<WorkspaceStores>);
+pub struct StoresBranches {
+    stores: Arc<WorkspaceStores>,
+    /// The workspaces this host serves, whose content it keeps beside the stores too: what the
+    /// host's own person wrote stays where this device keeps its own writes, and no member
+    /// pushes it here. Held weakly: the workspaces hold these branches.
+    hosted: Option<WeakWorkspaces>,
+}
+
+impl StoresBranches {
+    /// Branches copied between `stores` alone.
+    #[must_use]
+    pub const fn new(stores: Arc<WorkspaceStores>) -> Self {
+        Self {
+            stores,
+            hosted: None,
+        }
+    }
+
+    /// Branches of the workspaces `hosted` serves, whose content this host keeps in the stores
+    /// and wherever else `hosted` reads it from.
+    #[must_use]
+    pub fn of(stores: Arc<WorkspaceStores>, hosted: &Workspaces) -> Self {
+        Self {
+            stores,
+            hosted: Some(hosted.downgrade()),
+        }
+    }
+
+    /// Keep in `source`'s store everything `documents` name that this host keeps for `source`
+    /// elsewhere: a file the host's own person wrote is kept where this device keeps its own
+    /// writes, never pushed to its store as a member's is, and a branch, a backup and the
+    /// content checks below read the store. What the host keeps nowhere stays missing, as a
+    /// file still on its way from the device that wrote it does.
+    fn gather(
+        &self,
+        source: &str,
+        from: &ContentStore,
+        documents: &[((String, String), Vec<u8>)],
+    ) -> Result<(), String> {
+        let Some(hosted) = self.hosted.as_ref().and_then(WeakWorkspaces::upgrade) else {
+            return Ok(());
+        };
+        let apps: BTreeSet<&str> = documents.iter().map(|((app, _), _)| app.as_str()).collect();
+        for app in apps {
+            let kept = |address: &str| {
+                from.read(address)
+                    .or_else(|| hosted.kept_record_bytes(source, app, address))
+            };
+            let named = super::named::named_by_matching(documents, &|(of, _)| of == app, &kept)?;
+            for address in named {
+                if from.has(&address) {
+                    continue;
+                }
+                let Some(bytes) = hosted.kept_record_bytes(source, app, &address) else {
+                    continue;
+                };
+                let stored = from
+                    .put_reader(&mut bytes.as_slice(), "application/octet-stream")
+                    .map_err(|error| format!("{address}: {error}"))?;
+                if stored.hash != address {
+                    return Err(format!(
+                        "{address}: the host keeps other bytes under it ({})",
+                        stored.hash
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 impl tilo_workspace_service::workspaces::BranchContent for StoresBranches {
     fn copy(
@@ -27,7 +96,8 @@ impl tilo_workspace_service::workspaces::BranchContent for StoresBranches {
         branch: &str,
         records: &[((String, String), Vec<u8>)],
     ) -> Result<(), String> {
-        let from = self.0.get(source)?;
+        let from = self.stores.get(source)?;
+        self.gather(source, &from, records)?;
         // The files the tree names now are the branch's: each must be here
         // whole, or the branch is not made. A file the host is still gathering
         // from the devices that wrote it would be a name in the branch whose
@@ -40,7 +110,7 @@ impl tilo_workspace_service::workspaces::BranchContent for StoresBranches {
                  it is gathering them from the devices that wrote them"
             ));
         }
-        let to = self.0.get(branch)?;
+        let to = self.stores.get(branch)?;
         copy_assets((source, branch), (&from, &to), records, &BTreeSet::new())
     }
 
@@ -52,7 +122,9 @@ impl tilo_workspace_service::workspaces::BranchContent for StoresBranches {
         let Some(tree) = tree_of(documents) else {
             return Ok(BranchFileKeys::None);
         };
-        let source = self.0.get(source)?;
+        let store = self.stores.get(source)?;
+        self.gather(source, &store, documents)?;
+        let source = store;
         let mut needed = BranchFileKeys::None;
         for hash in file_versions(documents)? {
             if let Some(version) = inspect_version(&source, tree.file_hash(&hash))? {
@@ -80,8 +152,9 @@ impl tilo_workspace_service::workspaces::BranchContent for StoresBranches {
         };
         let from = WorkspaceId::parse(source).ok_or("invalid source workspace")?;
         let to = WorkspaceId::parse(branch).ok_or("invalid branch workspace")?;
-        let original_store = self.0.get(source)?;
-        let branch_store = self.0.get(branch)?;
+        let original_store = self.stores.get(source)?;
+        self.gather(source, &original_store, documents)?;
+        let branch_store = self.stores.get(branch)?;
         let gathering = not_whole_yet(&original_store, documents);
         if gathering > 0 {
             return Err(format!(
@@ -144,7 +217,7 @@ impl tilo_workspace_service::workspaces::BranchContent for StoresBranches {
     }
 
     fn discard(&self, branch: &str) -> Result<(), String> {
-        self.0.remove(branch)
+        self.stores.remove(branch)
     }
 
     fn named(
@@ -153,7 +226,8 @@ impl tilo_workspace_service::workspaces::BranchContent for StoresBranches {
         records: &[((String, String), Vec<u8>)],
         also: &[String],
     ) -> Result<Vec<(String, u64)>, String> {
-        let from = self.0.get(source)?;
+        let from = self.stores.get(source)?;
+        self.gather(source, &from, records)?;
         let mut named = super::named::named_by(records, &|address| from.read(address))?;
         named.extend(also.iter().cloned());
         Ok(named
@@ -201,12 +275,12 @@ impl tilo_workspace_service::workspaces::BranchContent for StoresBranches {
     }
 
     fn open(&self, source: &str, address: &str) -> Option<Box<dyn std::io::Read + Send>> {
-        let from = self.0.get(source).ok()?;
+        let from = self.stores.get(source).ok()?;
         from.open(address)
     }
 
     fn put(&self, workspace: &str, bytes: &mut dyn std::io::Read) -> Result<String, String> {
-        let to = self.0.get(workspace)?;
+        let to = self.stores.get(workspace)?;
         to.put_reader(bytes, "application/octet-stream")
             .map(|stored| stored.hash)
             .map_err(|error| error.to_string())
@@ -666,7 +740,7 @@ mod tests {
         assert!(namespace.set_content(ino, Some(&new), later.len() as u64, 2));
         let mut copied = snapshot(&mut namespace);
 
-        let transfer = StoresBranches(stores.clone());
+        let transfer = StoresBranches::new(stores.clone());
         assert_eq!(
             transfer.file_keys(&source, &copied).unwrap(),
             BranchFileKeys::SourceAndDestination
@@ -740,7 +814,7 @@ mod tests {
             .create_file(ROOT_INO, "empty", Some(&empty_hash.parse().unwrap()), 0, 1)
             .unwrap();
         let mut copied = snapshot(&mut namespace);
-        let transfer = StoresBranches(stores.clone());
+        let transfer = StoresBranches::new(stores.clone());
         assert_eq!(
             transfer.file_keys(&source, &copied).unwrap(),
             BranchFileKeys::Destination
