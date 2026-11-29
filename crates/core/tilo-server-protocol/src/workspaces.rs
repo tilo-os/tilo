@@ -705,6 +705,22 @@ pub const CREATE_WORKSPACE: &str = "workspace.create";
 /// hold it, as its administrator.
 pub const CREATE_OWN_WORKSPACE: &str = "workspace.create-own";
 
+/// The argument of [`CREATE_OWN_WORKSPACE`] a page that keeps its person's root gives as it makes
+/// their identity: their root's signature of [`root_here_statement`], in hex. Only on it does a
+/// site found and keep the person's own workspace, since no device of theirs can hold it while
+/// their tabs are closed; a person whose root a computer keeps has their own workspace there.
+pub const ROOT_HERE: &str = "root_here";
+
+/// What a person's root signs for [`ROOT_HERE`]: that the site keeps their own workspace.
+#[must_use]
+pub fn root_here_statement(person: &[u8; 32]) -> Vec<u8> {
+    format!(
+        "tilo: the site keeps my own workspace {}",
+        crate::servers::person_workspace_id(person)
+    )
+    .into_bytes()
+}
+
 /// The workspace a request to the host itself is signed for, where it names one: the invitation
 /// into a workspace that is there already ([`CREATE_OWN_WORKSPACE`] with its `workspace` and
 /// nothing that makes or labels another). A device entering that workspace signs for it, so an

@@ -603,6 +603,7 @@ export async function startEntryPage({mode}) {
       // Their own workspace opened in place of the invitation's: named as itself.
       if (ownFirst && peer?.workspace === ownFirst.id) workspaceName = ownFirst.name ?? workspaceName;
       letIn(peer);
+      keepOwnOnMaking(peer, currentIdentity());
       // Right after they are let in: the 24 words that are the only way back
       // to this person, shown once before the workspace opens.
       await showWordsOnce(currentIdentity());
@@ -1495,6 +1496,22 @@ async function setupPeer() {
 
 /** The person's own workspace on the home host, or null, once asked for. */
 let ownWorkspaceAsked = null;
+/** Settles once the host was asked to keep the person's own workspace (`keepOwnOnMaking`). */
+let ownKept = null;
+
+/**
+ * Have the host that just let `peer` in keep the person's own workspace, as this page makes their
+ * identity (`identity`, its root, whose words it has not shown yet): no device of theirs holds
+ * that workspace while their tabs are closed, so the host does, on their root's word, and their
+ * list, devices and agents are read there. Asked once, before their workspace is asked for.
+ */
+function keepOwnOnMaking(peer, identity) {
+  if (ownKept || !identity?.recoveryWords || !peer?.keepPersonsWorkspace
+    || peer.userPublicKey !== identity.userPublicKey) return;
+  ownKept = recoveryWordsShown().catch(() => true)
+    .then(shown => (shown ? null : peer.keepPersonsWorkspace(identity)))
+    .catch(error => console.warn('your own workspace is not kept on this host yet', error?.code ?? error?.message ?? error));
+}
 
 /** The workspace switcher's choice of the person's own hosted workspace. */
 /**
@@ -1506,6 +1523,7 @@ let ownWorkspaceAsked = null;
  * first time. Resolves to `{id, name, origin}`.
  */
 async function ensureOwnWorkspace(peer, store = globalThis.localStorage) {
+  await ownKept;
   const origin = new URL(peer.origin).origin;
   const own = await peer.enterOwnWorkspace({
     entered: id => enteredWorkspaces(store).some(kept => kept.origin === origin && kept.workspace === id),

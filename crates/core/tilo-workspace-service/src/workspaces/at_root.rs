@@ -355,9 +355,10 @@ impl Workspaces {
             Some(id) => self.workspace_identity(id).await,
             None => match reached {
                 Some(reached) if self.state(&reached).await.is_some() => Some(reached),
-                _ => caller
-                    .user_public_key()
-                    .and_then(|person| self.own_workspace_of(person)),
+                _ => match caller.user_public_key() {
+                    Some(person) => self.workspace_asks_wait_in(person).await,
+                    None => None,
+                },
             },
         };
         let Some(workspace) = workspace else {

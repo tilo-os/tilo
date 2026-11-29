@@ -2118,6 +2118,42 @@ impl WasmPeer {
         serde_json::to_string(&listing).map_err(|error| js_error(error).into())
     }
 
+    /// Have this tab's host keep its person's own workspace, as the page that keeps their root
+    /// makes their identity: `root` (the unlocked identity) signs that the host keeps it, which
+    /// no device of theirs can while their tabs are closed. Named in `locale` where it is made.
+    /// Resolves to the workspace's listing; this tab enters it as it enters its own workspace.
+    ///
+    /// # Errors
+    ///
+    /// Rejects where `root` is not this tab's person's, or with the host's refusal.
+    #[wasm_bindgen(js_name = keepPersonsWorkspace)]
+    pub async fn keep_persons_workspace(
+        &self,
+        root: JsValue,
+        locale: String,
+    ) -> Result<String, JsValue> {
+        use tilo_server_protocol::workspaces::{ROOT_HERE, root_here_statement};
+        let root = PageSigner::from_js(&root)?;
+        let person = self.own_cert.user_public_key;
+        if root.device_public_key() != person {
+            return Err(js_error("the root that signs is not this tab's person's").into());
+        }
+        let signature = root
+            .sign(root_here_statement(&person))
+            .await
+            .map_err(|error| js_error(error.0))?;
+        let arguments = serde_json::Map::from_iter([
+            (ROOT_HERE.to_owned(), hex::encode(signature).into()),
+            ("language".to_owned(), locale.into()),
+        ]);
+        let (listing, _) = self
+            .device
+            .own_workspace(arguments, tilo_actions::InvocationId::new())
+            .await
+            .map_err(|refusal| refusal_error(&refusal))?;
+        serde_json::to_string(&listing).map_err(|error| js_error(error).into())
+    }
+
     /// Report the page store's durability of a record (`unknown`,
     /// `pending`, `committing`, `durable`, `failed`).
     #[wasm_bindgen(js_name = setLocalState)]

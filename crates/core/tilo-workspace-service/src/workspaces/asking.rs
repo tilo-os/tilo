@@ -449,9 +449,10 @@ impl Workspaces {
     ) -> Option<String> {
         match workspace_id {
             Some(id) => self.workspace_identity(id).await,
-            None => caller
-                .user_public_key()
-                .and_then(|person| self.own_workspace_of(person)),
+            None => match caller.user_public_key() {
+                Some(person) => self.workspace_asks_wait_in(person).await,
+                None => None,
+            },
         }
     }
 

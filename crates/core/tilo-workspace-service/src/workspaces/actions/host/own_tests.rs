@@ -2197,6 +2197,107 @@ async fn a_server_key_reads_its_persons_account_and_an_agent_or_a_narrower_key_n
     site.server.shutdown().await;
 }
 
+/// A person whose root is kept in a page, and so on no device that holds a workspace, has their
+/// own workspace kept by the site once their root signs that it does, while every tab of theirs
+/// is closed: a plain ask answers it at the id their key names, each workspace the site makes for
+/// them is in their list there, a device their root certifies is in their devices record there,
+/// and a key they made for their programs enters it. Without their root's word it keeps none.
+#[tokio::test]
+async fn a_site_keeps_the_persons_workspace_on_their_roots_word() {
+    use ed25519_dalek::Signer as _;
+    use tilo_server_protocol::workspaces::IDENTITY_LIST;
+    use tilo_user_identity::WorkspaceList;
+    let site = Site::new().await;
+    let (workspaces, host, root, person) = site.parts();
+    let own = tilo_server_protocol::servers::person_workspace_id(&person);
+    let page = certified(
+        root,
+        &SigningKey::from_bytes(&rand::random()),
+        DeviceCapabilities::member(),
+    );
+    // A plain ask from a device of theirs founds nothing at the id their key names: their root
+    // may be on a computer that keeps their own workspace.
+    let elsewhere = create_own(host, &page, json!({})).await.unwrap();
+    assert_ne!(elsewhere.workspace.workspace, own);
+    assert!(workspaces.state(&own).await.is_none());
+    // A forged proof keeps nothing either.
+    let forged = SigningKey::from_bytes(&rand::random()).sign(
+        &tilo_server_protocol::workspaces::root_here_statement(&person),
+    );
+    assert!(
+        create_own(
+            host,
+            &page,
+            json!({"root_here": hex::encode(forged.to_bytes())})
+        )
+        .await
+        .is_err()
+    );
+    // The page that keeps their root signs that the site keeps it, as it makes their identity.
+    let proof = root.sign(&tilo_server_protocol::workspaces::root_here_statement(
+        &person,
+    ));
+    let first = create_own(
+        host,
+        &page,
+        json!({"root_here": hex::encode(proof.to_bytes())}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        first.workspace.workspace, own,
+        "the site keeps their own workspace, at the id their key names"
+    );
+    let plain = create_own(host, &page, json!({})).await.unwrap();
+    assert_eq!(plain.workspace.workspace, own, "and a plain ask answers it");
+    assert_eq!(
+        workspaces.own_workspace_of(&person),
+        Some(elsewhere.workspace.workspace.clone()),
+        "it is none of the workspaces they keep here"
+    );
+    let signing = SigningKey::from_bytes(&rand::random());
+    let key = certified(root, &signing, DeviceCapabilities::server_key_grant());
+    let named = create_own(host, &key, json!({"name": "Applicant: Jane"}))
+        .await
+        .unwrap();
+    assert_ne!(named.workspace.workspace, own);
+    let list = crate::workspaces::person_workspace::read_on::<WorkspaceList>(
+        workspaces,
+        &own,
+        IDENTITY_LIST,
+    )
+    .await
+    .unwrap();
+    let listed: Vec<String> = list.listed().map(|(id, _)| id.to_string()).collect();
+    assert_eq!(
+        listed,
+        std::slice::from_ref(&named.workspace.workspace),
+        "the site lists what it made for them once it keeps their own workspace, and never that"
+    );
+    let computer = certified_as(
+        root,
+        &SigningKey::from_bytes(&rand::random()),
+        DeviceCapabilities::member(),
+        "build-box",
+    );
+    workspaces.keep_issued_device(&computer, "build-box").await;
+    assert!(
+        workspaces
+            .devices_of(&person)
+            .await
+            .devices
+            .get(&tilo_resource::Id::from_raw(hex::encode(
+                computer.device_public_key
+            )))
+            .is_some(),
+        "a device their root certified here is in their record"
+    );
+    let entered = own_as_key(host, &key, json!({"workspace": own.clone()})).await;
+    assert_eq!(entered.workspace.workspace, own);
+    join(workspaces, &entered, (&signing, &key)).await;
+    site.server.shutdown().await;
+}
+
 /// A certificate `root` signs for `key` with `capabilities`, lasting an hour.
 fn certified(root: &SigningKey, key: &SigningKey, capabilities: DeviceCapabilities) -> DeviceCert {
     certified_as(root, key, capabilities, "key")

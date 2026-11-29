@@ -5,13 +5,15 @@
 //! into one, or lets one go, and when their device hands their own workspace to a server of
 //! theirs: the server answers the other workspaces it keeps for them, and the device, which holds
 //! their root, lists them under its own key before the hand-over is done, so a login that reads
-//! the list from that server finds their workspaces, not an empty list. A server, on Tilo OS or
-//! not, never writes the list itself; a host that merely admits someone holds no copy of their own
-//! workspace and writes nothing either.
+//! the list from that server finds their workspaces, not an empty list. A server handed their own
+//! workspace never writes the list itself; a host that merely admits someone holds no copy of
+//! their own workspace and writes nothing either. A person whose root is kept in a page has their
+//! own workspace founded by the server of the site they made it on, which writes their list as
+//! it makes their workspaces.
 //!
-//! One writer runs for the person's list: the device that keeps their root, calling these changes
-//! as part of the action that made the workspace, took the device into one that is theirs or
-//! admitted the person, and carrying them to wherever that workspace is hosted. So the list is
+//! One writer runs for the person's list: the device that founded their own workspace, calling
+//! these changes as part of the action that made the workspace, took the device into one that is
+//! theirs or admitted the person, and carrying them to wherever that workspace is hosted. So the list is
 //! complete without a desktop session, and a workspace removed is remembered as gone so a device
 //! that was away lets it go too.
 
@@ -295,11 +297,13 @@ impl Workspaces {
         known
     }
 
-    /// Apply `changes` to `person`'s own workspace as the device that keeps their root: whether
-    /// every one landed. The list is `person`'s own act, signed by a device that keeps their root:
-    /// a server handed their own workspace holds it without that root, and writes nothing here.
-    /// The device keeping the root writes it where it hosts that workspace, and where another
-    /// device keeps it, through its copy carried there, as any record of theirs is written.
+    /// Apply `changes` to `person`'s own workspace as the device that founded it: whether every
+    /// one landed. The list is written by the device that founded their own workspace: the one
+    /// that keeps their root, or the server that keeps it for a person whose root is kept in a
+    /// page and so on no device that holds a workspace. A server handed their own workspace holds
+    /// it without founding it, and writes nothing here. The founder writes it where it hosts that
+    /// workspace, and where another device keeps it, through its copy carried there, as any
+    /// record of theirs is written.
     async fn write_person_list(
         &self,
         person: &[u8; 32],
@@ -307,7 +311,13 @@ impl Workspaces {
     ) -> bool {
         let own = person_workspace_id(person);
         let cert = self.device_cert();
-        if cert.user_public_key != *person || !cert.capabilities.can_admit_devices {
+        let roots = cert.user_public_key == *person && cert.capabilities.can_admit_devices;
+        if !roots
+            && self
+                .state(&own)
+                .await
+                .is_none_or(|state| state.governance().founder() != Some(cert.device_public_key))
+        {
             return false;
         }
         // Only the device that hosts their own workspace writes its list: a device synced with

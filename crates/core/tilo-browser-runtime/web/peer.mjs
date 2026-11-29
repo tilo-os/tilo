@@ -1200,6 +1200,10 @@ async function connect({
      * typed it (`DeviceRefusal`: `code`, and `refusal` where the host gave one). */
     enterOwnWorkspace: async ({name = null, entered = () => false, invocation = null} = {}) => JSON.parse(
       await peer.enterOwnWorkspace(visitorLocale(), name, fitDisplayName(displayName), entered, invocation)),
+    /** Have this host keep the person's own workspace, as the page that keeps their `root` (an
+     * unlocked identity) makes their identity: the root signs that it does (`keepPersonsWorkspace` in
+     * wasm). Resolves to the workspace's listing. */
+    keepPersonsWorkspace: async root => JSON.parse(await peer.keepPersonsWorkspace(root, visitorLocale())),
     /** Who is in the workspace, for its owner (`workspaces.rs`): `list()`,
      * `setRole`, `remove`, `cancelInvitation`. */
     get membership() { return membership; },

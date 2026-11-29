@@ -745,6 +745,16 @@ impl Workspaces {
         self.own()?.of(person).into_iter().next()
     }
 
+    /// The workspace of `person`'s a call of theirs naming none is kept in here: the first they
+    /// made here, else their own workspace where this host keeps it for them.
+    pub(crate) async fn workspace_asks_wait_in(&self, person: &[u8; 32]) -> Option<String> {
+        if let Some(first) = self.own_workspace_of(person) {
+            return Some(first);
+        }
+        let theirs = tilo_server_protocol::servers::person_workspace_id(person);
+        self.state(&theirs).await.map(|_| theirs)
+    }
+
     /// Every workspace of `person`'s own here, in the order they made them.
     #[must_use]
     pub fn own_workspaces_of(&self, person: &[u8; 32]) -> Vec<String> {

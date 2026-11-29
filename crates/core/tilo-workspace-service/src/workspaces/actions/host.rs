@@ -25,9 +25,9 @@ use tilo_server_protocol::workspaces::BRANCH_OWN_WORKSPACE;
 use tilo_server_protocol::workspaces::{
     ActionInvitation, AdminRefusal, CREATE_OWN_WORKSPACE, CREATE_WORKSPACE, CreatedWorkspace,
     DELETE_WORKSPACE, ENTER_WORKSPACE, EnteredWorkspace, HOST_ACTIONS_PROVIDER, HOST_FRAMES,
-    HOST_WORKSPACE, HOST_WORKSPACES_RESOURCE, LIST_REVOCATIONS, LIST_WORKSPACES, UNHOST_WORKSPACE,
-    WEB_SERVE, WorkspaceHosted, WorkspaceLabels, WorkspaceListing, administered_answer,
-    administered_request, check_labels, labelled,
+    HOST_WORKSPACE, HOST_WORKSPACES_RESOURCE, LIST_REVOCATIONS, LIST_WORKSPACES, ROOT_HERE,
+    UNHOST_WORKSPACE, WEB_SERVE, WorkspaceHosted, WorkspaceLabels, WorkspaceListing,
+    administered_answer, administered_request, check_labels, labelled, root_here_statement,
 };
 use tilo_user_identity::DeviceCert;
 
@@ -580,6 +580,11 @@ fn create_own_params() -> Vec<ActionParam> {
             ParamType::Object,
             "What you label it with, for your programs to find it by: names (a-z, 0-9, `_`, `-`, `.`) to values, at most 16, which only you read. Given for one of yours, in place of its labels.",
         ),
+        ActionParam::optional(
+            ROOT_HERE,
+            ParamType::Text,
+            "Your root's signature that this site keeps your own workspace, which a page keeping your root gives as it makes your identity.",
+        ),
     ]
 }
 
@@ -791,7 +796,11 @@ impl Workspaces {
             ServiceOperation::CreateOwnWorkspace => {
                 self.authorize(device, None, WorkspaceOp::Host(operation), now)
                     .map_err(|error| ActionCallError::refused(error.to_string()))?;
-                self.create_own_invoke((caller, device), &args, now).await
+                if args.text(ROOT_HERE)?.is_some() {
+                    self.keep_persons_own((caller, device), &args).await
+                } else {
+                    self.create_own_invoke((caller, device), &args, now).await
+                }
             }
             ServiceOperation::ListWorkspaces => {
                 self.authorize(device, None, WorkspaceOp::Host(operation), now)
@@ -1457,6 +1466,49 @@ impl Workspaces {
         Ok((summary, placed))
     }
 
+    /// Keep `device`'s person's own workspace here, at the id their key names, as the page that
+    /// keeps their root asks while it makes their identity: the ask's [`ROOT_HERE`] is their
+    /// root's signature of [`root_here_statement`]. No device of theirs can hold it while their
+    /// tabs are closed, so this host founds it, called in the language they read, and keeps it as
+    /// every workspace it makes for them; their list, their devices record, their agents and their keys
+    /// read it here. A person whose root a computer keeps has their own workspace there and signs
+    /// nothing here, so no second one is founded for them. Answers it, with this device let in.
+    async fn keep_persons_own(
+        &self,
+        (caller, device): (&Caller, &DeviceCert),
+        args: &Args,
+    ) -> Result<Value, ActionCallError> {
+        let person = device.user_public_key;
+        let unsigned = |error: &dyn std::fmt::Display| {
+            ActionCallError::refused(format!("{ROOT_HERE}: {error}"))
+        };
+        let proof = hex::decode(args.text(ROOT_HERE)?.unwrap_or_default())
+            .map_err(|error| unsigned(&error))?;
+        let signature =
+            ed25519_dalek::Signature::from_slice(&proof).map_err(|error| unsigned(&error))?;
+        ed25519_dalek::VerifyingKey::from_bytes(&person)
+            .and_then(|root| root.verify_strict(&root_here_statement(&person), &signature))
+            .map_err(|error| unsigned(&error))?;
+        let own = self
+            .own()
+            .filter(|_| person != self.device_cert().user_public_key)
+            .ok_or_else(|| ActionCallError::refused(AdminRefusal::NotYourOwn.to_reason()))?;
+        let own_id = tilo_server_protocol::servers::person_workspace_id(&person);
+        // Two asks at once found it once.
+        let making = own.making(format!("own {own_id}")).await;
+        let (summary, placed) = if let Ok(kept) = self.summary(&own_id).await {
+            (kept, None)
+        } else {
+            // Not recorded among the workspaces they keep here: it holds what is theirs alone,
+            // is never deleted as one of them, and no listing of theirs names it.
+            let name = crate::i18n::workspace_name(args.text("language")?);
+            self.found_for((caller, device), &name, Some(&own_id))
+                .await?
+        };
+        drop(making);
+        self.own_person_enters_at(summary, device, placed).await
+    }
+
     /// Found the workspace `device` asks for, called `name` (under `workspace` when given), for
     /// its person. The device that founded their own workspace (or one of theirs where they have
     /// none yet) founds it as theirs for them and their agents: it places the workspace at their
@@ -1478,10 +1530,16 @@ impl Workspaces {
                 .map(|summary| (summary, None)),
             // Pages and hosted agents can't found on their own device yet; this path goes once
             // they can.
-            Err(_) if caller.is_in_process() || persons_own((caller, device)) => self
-                .create_for(name, workspace, person)
-                .await
-                .map(|summary| (summary, None)),
+            // The host that makes the workspace lists it in the person's list, where it keeps
+            // their own workspace for them ([`Workspaces::list_for`]).
+            Err(_) if caller.is_in_process() || persons_own((caller, device)) => {
+                let made = self.create_for(name, workspace, person).await;
+                if let Ok(summary) = &made {
+                    self.list_for(&person, &summary.workspace, &summary.name)
+                        .await;
+                }
+                made.map(|summary| (summary, None))
+            }
             Err(refused) => return Err(refused),
         }
         .map_err(ActionCallError::refused)
