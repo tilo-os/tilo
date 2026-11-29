@@ -64,6 +64,37 @@ pub fn window_instance() -> Option<u64> {
     requested
 }
 
+/// The call the device signs on `presses` for `press`, as JSON, and the member it names: `None`,
+/// said, where it signed none, which leaves the press's writes the app's own.
+fn signed_press(
+    presses: &runtime_portal::process_link::Descriptor,
+    press: &serde_json::Map<String, serde_json::Value>,
+) -> Option<(Vec<u8>, String)> {
+    use runtime_portal::device_processes::{Press, PressSigned};
+    use runtime_portal::packet::Packet as _;
+    let asked = Press {
+        act: serde_json::Value::Object(press.clone()).to_string(),
+    };
+    let answered = asked
+        .send(presses)
+        .and_then(|()| PressSigned::receive(presses));
+    match answered {
+        Ok(Some(PressSigned::Signed { call, invoker })) => Some((call, invoker)),
+        Ok(Some(PressSigned::Refused(why))) => {
+            tracing::warn!(%why, "the device signed no call for a press");
+            None
+        }
+        Ok(None) => {
+            tracing::warn!("the device let go of the window's presses");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the device was not asked to sign a press");
+            None
+        }
+    }
+}
+
 /// Wakes the window whenever its patch connection has something, and only then: a thread waits
 /// on the connection, wakes the window once, and waits again only after the window took what
 /// arrived. Idle, nothing runs.
@@ -705,13 +736,22 @@ impl HostedWindow {
         let Some(instance) = self.instance else {
             return false;
         };
-        let Some(patch) = ui::window_link::take_patch(instance, ui::wake::WakeHandle::new()) else {
+        let Some((patch, presses)) =
+            ui::window_link::take_patch(instance, ui::wake::WakeHandle::new())
+        else {
             return false;
         };
         match patch_connection(patch) {
             Ok(channel) => {
                 tilo_startup_metrics::mark("tilolang-patch-connected");
-                self.take_channel(channel, Arc::new(Mutex::new(ui::wake::WakeHandle::new())))
+                let connected =
+                    self.take_channel(channel, Arc::new(Mutex::new(ui::wake::WakeHandle::new())));
+                // The device signs each press of the person at the window, and only theirs: a
+                // window an agent works presses for the agent, so none of its presses is signed.
+                if let Some(presses) = presses.filter(|_| !self.visitor) {
+                    self.sign_presses(Box::new(move |press| signed_press(&presses, press)));
+                }
+                connected
             }
             Err(error) => {
                 tracing::error!(%error, "a hosted tilolang window's patch connection is unusable");
@@ -904,6 +944,15 @@ impl HostedWindow {
                 .app_gone("the app's window closed before it opened");
         }
         true
+    }
+
+    /// Have `sign` sign each press of the person at the window, which its instance serves the
+    /// call for while it carries the press out ([`AppWindow::sign_presses`]). Nothing before the
+    /// window connected.
+    pub fn sign_presses(&mut self, sign: Box<tilo_app_window::window::PressSigner>) {
+        if let Some(connected) = &mut self.connected {
+            connected.view.sign_presses(sign);
+        }
     }
 
     /// What the person does from now on serves `call`, the invocation they signed for it as its

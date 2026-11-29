@@ -952,6 +952,77 @@ pub fn verify_page_call(
     signer_of(signed, workspace, revocations, (now_ns, None))
 }
 
+/// Sign, as the device `cert` names, the call its person makes with one press in a window of
+/// `app` in `workspace`: the form a page's reader signs an act in ([`verify_page_call`]), whose
+/// argument `act` names what was pressed. The window hands it to the app's instance with the
+/// press, and every write the press makes keeps it ([`verify_act_call`]).
+///
+/// # Errors
+/// As [`sign_invocation_now`].
+pub fn sign_act_now(
+    (workspace, app): (&str, &str),
+    act: serde_json::Map<String, serde_json::Value>,
+    cert: &DeviceCert,
+    signer: &dyn DeviceSigner,
+    now_ns: u64,
+) -> Result<tilo_actions::remote::SignedCall, InvocationError> {
+    let mut request = InvokeRequest {
+        asks: false,
+        target: tilo_actions::remote::RemoteActionTarget {
+            provider: app.to_owned(),
+            address: tilo_actions::ActionAddress::new(app, "act"),
+        },
+        argument: tilo_actions::remote::InvokeArgument::Json(act),
+        invocation: tilo_actions::InvocationId::new(),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    request.signed = Some(Box::new(sign_invocation_now(
+        workspace, &request, cert, signer, now_ns,
+    )?));
+    tilo_actions::remote::SignedCall::of(&request).ok_or(InvocationError::Unsigned)
+}
+
+/// Check the call a write keeps for the act it serves, as the workspace's service does before it
+/// names the caller who signed it as the write's maker: its signature, made by the key `signer`
+/// (a page reader's device, or the device of the person whose window it is); that it names
+/// `workspace`, `app` and `invocation`, the act the write serves; and its freshness at `now_ns`.
+/// A page's act ([`verify_page_call`]) and a press in a window ([`sign_act_now`]) are both checked
+/// so. The certificate is every holder's to check again with the change ([`verify_recorded`]).
+///
+/// # Errors
+/// The first check that fails, as [`InvocationError`].
+pub fn verify_act_call(
+    call: &tilo_actions::remote::SignedCall,
+    (workspace, app, invocation): (&str, &str, &str),
+    signer: &[u8; 32],
+    now_ns: u64,
+) -> Result<(), InvocationError> {
+    let statement = call.signed.statement();
+    if statement.signer != *signer {
+        return Err(InvocationError::SignerMismatch);
+    }
+    check_signature(&call.signed, None)?;
+    if statement.workspace != workspace {
+        return Err(StatementMismatch::Workspace.into());
+    }
+    if statement.target.address.resource != app {
+        return Err(StatementMismatch::Target.into());
+    }
+    if statement.invocation.0.to_string() != invocation {
+        return Err(StatementMismatch::Invocation.into());
+    }
+    if !statement.fresh_at(now_ns) {
+        return Err(InvocationError::Stale);
+    }
+    Ok(())
+}
+
 /// Check `request` in `workspace` as [`verify_invocation`] does, for the agent `agent` acting
 /// with its own key for the person `person`: the key that signed is one that person certified
 /// for that agent, reaching this workspace, and the very key `agent_key` the caller was
@@ -2128,6 +2199,56 @@ mod tests {
                     .clone(),
             ));
             assert_eq!(check(&swapped, "so.tilo.notes", (7, Some("notes.block-text:b1"), &eggs)), mismatch);
+        }
+
+        phase a_press_call_lends_only_its_signers_act_in_its_app;
+        {
+            let (root, _) = UserIdentity::generate("Alice", 1);
+            let key = SigningKey::from_bytes(&[7; 32]);
+            let cert = cert_of(&root, &key, None);
+            let press = serde_json::json!({"key": "send", "event": "press"});
+            let call = sign_act_now(
+                (WORKSPACE, "so.tilo.chat"),
+                press.as_object().unwrap().clone(),
+                &cert,
+                &key,
+                NOW,
+            )
+            .unwrap();
+            let invocation = call.signed.statement().invocation.0.to_string();
+            let signer = key.verifying_key().to_bytes();
+            let check = |call: &tilo_actions::remote::SignedCall, (app, invocation): (&str, &str), signer: &[u8; 32], at: u64| {
+                verify_act_call(call, (WORKSPACE, app, invocation), signer, at)
+            };
+            assert_eq!(check(&call, ("so.tilo.chat", &invocation), &signer, NOW), Ok(()));
+            // Another person's key, another app, another act, or long after: it lends nothing.
+            let other = SigningKey::from_bytes(&[8; 32]).verifying_key().to_bytes();
+            assert_eq!(
+                check(&call, ("so.tilo.chat", &invocation), &other, NOW),
+                Err(InvocationError::SignerMismatch)
+            );
+            assert_eq!(
+                check(&call, ("mail", &invocation), &signer, NOW),
+                Err(InvocationError::Mismatch(StatementMismatch::Target))
+            );
+            let later = tilo_actions::InvocationId::new().0.to_string();
+            assert_eq!(
+                check(&call, ("so.tilo.chat", &later), &signer, NOW),
+                Err(InvocationError::Mismatch(StatementMismatch::Invocation))
+            );
+            assert_eq!(
+                check(&call, ("so.tilo.chat", &invocation), &signer, NOW + INVOCATION_SIGNATURE_TOLERANCE_NS + 1),
+                Err(InvocationError::Stale)
+            );
+            // A call that names the person's key without their signature is no one's.
+            let forged = tilo_actions::remote::SignedCall {
+                signed: SignedInvocation::new(call.signed.statement().clone(), [0; 64], call.signed.signer_cert().to_vec()),
+                ..call.clone()
+            };
+            assert_eq!(
+                check(&forged, ("so.tilo.chat", &invocation), &signer, NOW),
+                Err(InvocationError::Signature)
+            );
         }
     }
 

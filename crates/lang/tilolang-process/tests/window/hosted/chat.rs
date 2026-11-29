@@ -21,7 +21,7 @@ use tilolang_tilo::runtime::{Invoked, ResourceRef, Value as RtValue};
 use ui::component_lifecycle::WindowTitle as _;
 use ui::tilo_actions::MemberId;
 
-use super::{CHAT, Session, Window, find, root_id, spec_of};
+use super::{CHAT, HostedWindow, Session, Window, find, root_id, spec_of};
 
 /// The agent the person keeps in the workspace, as the policy and the member list name it.
 const AGENT: &str = "helper";
@@ -31,10 +31,21 @@ const AGENT_NAME: &str = "Helper";
 /// Ada at Chat, in a workspace whose policy holds the agent `helper` for her and whose member
 /// list names it.
 fn chat_with_an_agent() -> (Session, String) {
-    let bus = Rc::new(Bus::default());
+    chat_with_an_agent_on(
+        &Rc::new(Bus::default()),
+        &RouteSpec::app(CHAT, uuid::Uuid::new_v4()),
+        |hosted| hosted,
+    )
+}
+
+/// [`chat_with_an_agent`] on `bus`, at `route`, in the window `window` makes of the hosted one.
+fn chat_with_an_agent_on(
+    bus: &Rc<Bus>,
+    route: &RouteSpec,
+    window: impl FnOnce(HostedWindow) -> HostedWindow,
+) -> (Session, String) {
     bus.member(MemberId::person("ada"), "Ada");
     bus.member(MemberId::agent(AGENT, "ada"), AGENT_NAME);
-    let route = RouteSpec::app(CHAT, uuid::Uuid::new_v4());
     let workspace = route.cluster_id.to_string();
     let mut policy = policy::WorkspacePolicy::new(workspace.as_str(), "ada");
     // Ada's agent, admitted by her: an agent is the pair of its id and its person.
@@ -46,12 +57,12 @@ fn chat_with_an_agent() -> (Session, String) {
         policy::Answer::Allow,
         policy::Grantee::person("ada"),
     ));
-    bus.grants_changed(&route, "ada", MemberAccess::person(policy, "ada"));
-    let spec = spec_of(&route, "ada");
+    bus.grants_changed(route, "ada", MemberAccess::person(policy, "ada"));
+    let spec = spec_of(route, "ada");
     // A window tall enough to show a conversation's messages and the turn under them without
     // scrolling: what the test reads and presses is what the person sees.
-    let mut session = Session::on_bus_window(&bus, &route, spec, |hosted| {
-        Window::in_harness_sized(hosted, (1280, 1600))
+    let mut session = Session::on_bus_window(bus, route, spec, |hosted| {
+        Window::in_harness_sized(window(hosted), (1280, 1600))
     });
     session.settle();
     (session, workspace)
@@ -372,6 +383,116 @@ fn a_person_writes_a_message_in_a_conversation_with_their_agent_and_sends_it() {
         Some("Ada"),
         "the message is by the person who sent it"
     );
+}
+
+/// A press in Chat's window serves the call the person's device signed for it: the message the
+/// press sends keeps that call, so the workspace, which names Chat's shared process as the maker
+/// of every write that keeps no call its person signed, names the person who sent it, and offers
+/// them its Edit. What Chat writes with no press of theirs keeps no call, and stays Chat's own.
+#[test]
+fn a_message_a_signed_press_sends_is_its_persons_and_theirs_to_edit() {
+    let _settled = ui::motion::testing::settled();
+    let bus = Rc::new(Bus::default());
+    bus.workspace().writes_as_process_of(CHAT);
+    let route = RouteSpec::app(CHAT, uuid::Uuid::new_v4());
+    let workspace = route.cluster_id.to_string();
+    let presses = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let signed = Rc::clone(&presses);
+    let (mut session, _) = chat_with_an_agent_on(&bus, &route, move |mut hosted| {
+        // The person's device, as the session hands the window its presses to sign: each press's
+        // own call, for Chat in this workspace, by Ada.
+        hosted.sign_presses(Box::new(move |press| {
+            let call = pressed(&workspace, press);
+            signed
+                .borrow_mut()
+                .push(call.signed.statement().invocation.0.to_string());
+            let ada = ui::tilo_actions::Actor::member(MemberId::person("ada"));
+            Some((
+                serde_json::to_vec(&call).ok()?,
+                serde_json::to_string(&ada).ok()?,
+            ))
+        }));
+        hosted
+    });
+    let opened = bus.workspace().written().len();
+    open_the_agents_conversation(&mut session);
+    send_with_the_control(&mut session, "Plan the release with me");
+
+    let written = bus.workspace().written();
+    assert!(
+        written[..opened].iter().all(|stamp| stamp.signed.is_none()),
+        "what Chat wrote as it opened, with no press, keeps no call of the person's: {written:?}"
+    );
+    // The window's own state it keeps as the person moves (`view-state`) is no press's.
+    let pressed_writes: Vec<_> = written[opened..]
+        .iter()
+        .filter_map(|stamp| Some((stamp, stamp.signed.as_deref()?)))
+        .collect();
+    assert!(
+        pressed_writes.len() >= 2,
+        "the press that opened the conversation and the one that sent the message wrote under \
+         their calls: {written:?}"
+    );
+    for (stamp, call) in pressed_writes {
+        let statement = call.signed.statement();
+        assert_eq!(statement.invocation.0.to_string(), stamp.invocation);
+        assert_eq!(statement.target.address.resource, CHAT);
+        assert!(presses.borrow().contains(&stamp.invocation), "{stamp:?}");
+    }
+
+    let shown = transcript(&mut session);
+    let sent = shown.last().expect("the transcript draws the message");
+    assert_eq!(
+        sent.author.as_deref(),
+        Some("Ada"),
+        "the message is by the person whose press sent it, not by Chat"
+    );
+    let controls: Vec<String> = session
+        .controls()
+        .into_iter()
+        .map(|control| control.name)
+        .collect();
+    assert!(
+        controls.iter().any(|name| name == "Edit"),
+        "its author may edit the message: {controls:?}"
+    );
+}
+
+/// The call a person's device signs for `press` in Chat's window in `workspace`, in the form the
+/// device signs it (`tilo_server_protocol::invocation::sign_act_now`): the window carries it to the
+/// instance, and the workspace's service checks its signature, which this stand-in leaves blank.
+fn pressed(
+    workspace: &str,
+    press: &Map<String, serde_json::Value>,
+) -> ui::tilo_actions::remote::SignedCall {
+    use ui::tilo_actions::remote::signed_invocation::InvocationStatement;
+    use ui::tilo_actions::remote::{
+        InvokeArgument, InvokeRequest, RemoteActionTarget, SignedCall, SignedInvocation,
+    };
+    let mut request = InvokeRequest {
+        asks: false,
+        target: RemoteActionTarget {
+            provider: CHAT.to_owned(),
+            address: ui::tilo_actions::ActionAddress::new(CHAT, "act"),
+        },
+        argument: InvokeArgument::Json(press.clone()),
+        invocation: ui::tilo_actions::InvocationId::new(),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let statement =
+        InvocationStatement::of(workspace, &request, tilo_clock::unix_now_ns(), [5; 32]);
+    request.signed = Some(Box::new(SignedInvocation::new(
+        statement,
+        [0; 64],
+        Vec::new(),
+    )));
+    SignedCall::of(&request).expect("a signed request is the call its writes keep")
 }
 
 /// The agent answers: the answer stands in the conversation by the agent, with the turn that wrote

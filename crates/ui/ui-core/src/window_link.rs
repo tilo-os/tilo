@@ -243,9 +243,13 @@ mod transport {
         }
     }
 
+    /// A window's patch connection, with the connection its device signs its person's presses
+    /// on, when its session handed it one.
+    type Arrived = (Descriptor, Option<Descriptor>);
+
     #[derive(Default)]
     struct Patches {
-        arrived: std::collections::HashMap<u64, Descriptor>,
+        arrived: std::collections::HashMap<u64, Arrived>,
         waiting: std::collections::HashMap<u64, crate::WakeHandle>,
     }
 
@@ -258,10 +262,10 @@ mod transport {
         with(patches.get_or_insert_with(Patches::default))
     }
 
-    /// The patch connection of the window `instance`, once the shell sent it; until then,
-    /// `wake` is woken when it arrives.
+    /// The patch connection of the window `instance`, with the connection its device signs its
+    /// person's presses on, once the shell sent it; until then, `wake` is woken when it arrives.
     #[must_use]
-    pub fn take_patch(instance: u64, wake: crate::WakeHandle) -> Option<Descriptor> {
+    pub fn take_patch(instance: u64, wake: crate::WakeHandle) -> Option<Arrived> {
         patches(|patches| {
             let patch = patches.arrived.remove(&instance);
             if patch.is_none() {
@@ -273,11 +277,12 @@ mod transport {
         })
     }
 
-    /// The patch connection of the window `instance` arrived: a spare process reads it off its
-    /// link before it serves it.
-    pub fn patch_arrived(instance: u64, patch: Descriptor) {
+    /// The patch connection of the window `instance` arrived, with the connection `presses` its
+    /// device signs its person's presses on: a spare process reads it off its link before it
+    /// serves it.
+    pub fn patch_arrived(instance: u64, patch: Descriptor, presses: Option<Descriptor>) {
         let waiting = patches(|patches| {
-            patches.arrived.insert(instance, patch);
+            patches.arrived.insert(instance, (patch, presses));
             patches.waiting.remove(&instance)
         });
         if let Some(wake) = waiting {
@@ -372,8 +377,12 @@ mod transport {
                         collaboration,
                         shell_ui,
                     }) => Some(Some(opening(request, collaboration, shell_ui))),
-                    Some(ToProcess::Patch { instance, patch }) => {
-                        patch_arrived(instance, patch);
+                    Some(ToProcess::Patch {
+                        instance,
+                        patch,
+                        presses,
+                    }) => {
+                        patch_arrived(instance, patch, presses);
                         Some(None)
                     }
                     Some(other) => {

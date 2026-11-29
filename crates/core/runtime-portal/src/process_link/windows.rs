@@ -464,7 +464,9 @@ mod tests {
         if std::env::var_os(STARTED).is_some() {
             let link = take().expect("the link this process was handed");
             assert!(take().is_none(), "a link is taken once");
-            let Some(ToProcess::Patch { instance: 7, patch }) = ToProcess::receive(&link).unwrap()
+            let Some(ToProcess::Patch {
+                instance: 7, patch, ..
+            }) = ToProcess::receive(&link).unwrap()
             else {
                 panic!("the patch the starter sent");
             };
@@ -478,6 +480,7 @@ mod tests {
             ToProcess::Patch {
                 instance: 1,
                 patch: theirs,
+                presses: None,
             }
             .send(&link)
             .unwrap();
@@ -504,12 +507,15 @@ mod tests {
         ToProcess::Patch {
             instance: 7,
             patch: theirs,
+            presses: None,
         }
         .send(&link)
         .unwrap();
         let mut said = String::new();
         let mut stderr = child.stderr.take().unwrap();
-        let Some(ToProcess::Patch { instance: 1, patch }) = ToProcess::receive(&link).unwrap()
+        let Some(ToProcess::Patch {
+            instance: 1, patch, ..
+        }) = ToProcess::receive(&link).unwrap()
         else {
             panic!("the handle the started process sent up");
         };

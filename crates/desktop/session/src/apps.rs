@@ -892,6 +892,7 @@ impl Apps {
             chooser: resources.chooser,
             clipboard: resources.clipboard,
             tools: resources.tools,
+            presses: Some(hosted.presses),
         };
         let handed = HandedInstance {
             // What the person may do in the app is the device's to decide when the action reaches
@@ -2587,6 +2588,7 @@ impl Apps {
                     chooser: resources.chooser,
                     clipboard: resources.clipboard,
                     tools: resources.tools,
+                    presses: None,
                 },
             )
             .map_err(|error| ApiError::Failed(error.to_string()))?;

@@ -72,6 +72,9 @@ pub struct HostedWindow {
     pub patch: OwnedFd,
     /// The instance's collaboration connection, attested as the window.
     pub collaboration: OwnedFd,
+    /// The device's end of the connection on which the window asks it to sign each press of the
+    /// person at it: the window holds the other end, and the instance never holds either.
+    pub presses: OwnedFd,
     /// What the window was asked to show, which its instance opens on.
     pub opens: Opens,
 }
@@ -707,9 +710,11 @@ fn hosted_window(
         .collaboration(app, workspace, instance, Some(launcher_pid))
         .ok_or_else(|| std::io::Error::other("the instance has no collaboration connection"))?;
     let (window, patch) = runtime_portal::process_link::pair()?;
+    let (window_presses, presses) = runtime_portal::packet::pair()?;
     ToProcess::Patch {
         instance,
         patch: window,
+        presses: Some(window_presses),
     }
     .send(&entry.ours)?;
     Ok(HostedWindow {
@@ -719,6 +724,7 @@ fn hosted_window(
         launcher_pid,
         patch,
         collaboration,
+        presses,
         opens: opens.clone(),
     })
 }
@@ -1257,6 +1263,7 @@ mod tests {
             let Some(ToProcess::Patch {
                 instance: first,
                 patch: first_patch,
+                ..
             }) = ToProcess::receive(&launcher_end).unwrap()
             else {
                 panic!("the first window's patch connection");

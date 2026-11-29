@@ -4201,8 +4201,9 @@ fn stamp_resource_write(
         .ok_or("this resource route has no caller-scoped signer for the write")?;
     // What an app's process writes outside an invocation it serves is its own: a timer, a
     // background task or a trigger, with nobody at it, is decided by the app's own grants. Only
-    // an invocation delivered to it makes a write the invoker's; that someone looks at its window
-    // lends it nothing. A view the device opened for a caller still writes no more than that
+    // an invocation delivered to it, or a call its caller signed for the act the write serves (a
+    // press in their window), makes a write the invoker's; that someone looks at its window lends
+    // it nothing. A view the device opened for a caller still writes no more than that
     // caller may ([`may_write_as_viewer`]). The device's own callers (its shell, a runtime of its
     // own) write for its person, or for the caller the device opened the view for.
     let otherwise = if context.serves_app_process() {
@@ -4228,7 +4229,7 @@ fn stamp_resource_write(
             context
                 .invoker_of(&stamp.invocation)
                 .cloned()
-                .or_else(|| signed_by_viewer(context, stamp))
+                .or_else(|| signed_by_caller(context, workspace, stamp))
         },
         &otherwise,
         person,
@@ -4238,20 +4239,37 @@ fn stamp_resource_write(
     Ok((Some(acting), unserved))
 }
 
-/// The caller a page's view was opened for, when `stamp` keeps the call they signed, on the key
-/// the page's link verified, for this app and the very act the write serves: what the app does for
-/// a page's reader is theirs. Every holder of the change checks the call again.
+/// The caller whose call `stamp` keeps, signed for this app and the very act the write serves
+/// ([`tilo_server_protocol::invocation::verify_act_call`]): on a view the device opened for a
+/// caller (a page's reader), that caller, on the key the page's link verified; on any other route,
+/// its own certified person, on the device's key, which signs each press they make in a window of
+/// the app ([`tilo_server_protocol::invocation::sign_act_now`]). What the app does for either is
+/// theirs. That they look at its window lends it nothing: only the call they signed does, and
+/// only for the act it names. Every holder of the change checks the call again.
 #[cfg(feature = "apps")]
-fn signed_by_viewer(
+fn signed_by_caller(
     context: &tilo_broker_core::services::ResourceRequestContext,
+    workspace: &str,
     stamp: &tilo_resource_store::Stamp,
 ) -> Option<tilo_actions::Acting> {
-    let viewer = context.viewer()?;
-    let statement = stamp.signed.as_deref()?.signed.statement();
-    (statement.invocation.0.to_string() == stamp.invocation
-        && statement.target.address.resource == context.app_id()
-        && viewer.device_public_key() == Some(&statement.signer))
-    .then(|| viewer.acting().clone())
+    let call = stamp.signed.as_deref()?;
+    let (signer, acting) = if let Some(viewer) = context.viewer() {
+        (viewer.device_public_key()?, viewer.acting().clone())
+    } else {
+        let caller = context.caller();
+        (
+            caller.device_public_key()?,
+            tilo_actions::Acting::person(caller.acting().person_id()?),
+        )
+    };
+    tilo_server_protocol::invocation::verify_act_call(
+        call,
+        (workspace, context.app_id(), &stamp.invocation),
+        signer,
+        tilo_clock::unix_now_ns(),
+    )
+    .is_ok()
+    .then_some(acting)
 }
 
 /// Whether `app`'s surface makes a `kind` one it declares and only its author reads
@@ -4289,8 +4307,8 @@ fn writes_kind(command: &collab_types::store::wire::Command, kind: &str) -> bool
 
 /// The command names the verb and invocation, and the workspace service names who made it:
 /// whoever invoked the invocation a write serves, when the workspace service delivered that one
-/// to the app or the reader of the page the app's view was opened for signed it
-/// ([`signed_by_viewer`]), and otherwise `otherwise` (the app itself on its own process's route; the device's
+/// to the app or the caller signed it for the act the write serves ([`signed_by_caller`]), and
+/// otherwise `otherwise` (the app itself on its own process's route; the device's
 /// person, or the caller its view was opened for, on the device's own) for any other write, whose
 /// resource type and verb are added to `unserved`. An app's own write may name the person it acts
 /// for only on the ruled path of its own actions: a kind its surface declares that only its author

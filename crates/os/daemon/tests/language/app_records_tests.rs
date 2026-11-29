@@ -301,3 +301,129 @@ async fn a_native_apps_own_write_is_the_apps_and_stops_when_it_is_uninstalled() 
         "{refused}"
     );
 }
+
+// USER REQUIREMENT: what I write with a press in an app's window is mine, though the app's one
+// process serves everyone at its windows; what it writes with no press of mine stays its own, and
+// a call someone else signed makes nothing of its mine.
+#[tokio::test]
+async fn an_app_process_write_is_its_persons_only_under_the_press_they_signed() {
+    use collab_types::store::wire::{Command, Reply};
+    use collab_types::store::{Cell, Resource, Value};
+    use tilo_app_host::services::ResourceRequestContext;
+    use tilo_resource_store::Stamp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let desk = test_host_holding(dir.path(), &key, &cert, Arc::new(TestGroupKeys::default())).await;
+    let workspaces = desk.workspaces().clone();
+    mount(&workspaces);
+    let workspace = workspaces.create("Home").await.unwrap().workspace;
+    assert!(workspaces.join_keys(&workspace).await);
+    let packages = built_in(APP).unwrap().expect("Clocks is built in");
+    declare_app(&desk, APP, &packages.surface(APP).unwrap());
+    install_app(&workspaces, &workspace, APP).await.unwrap();
+    let person =
+        tilo_actions::remote::Caller::authenticated(cert.user_public_key, cert.device_public_key)
+            .in_workspace(workspace.clone());
+    // Clocks' own process's route on this device, as the person's window reaches it.
+    let process = ResourceRequestContext::authenticated(
+        APP,
+        workspace.clone(),
+        person.clone().through_app(APP),
+    )
+    .of_app_process();
+    // A press in the window, as the person's device signs it, and the write it serves.
+    let signed = |key: &ed25519_dalek::SigningKey, cert: &tilo_user_identity::DeviceCert| {
+        let press = serde_json::json!({"key": "add", "event": "press"});
+        tilo_server_protocol::invocation::sign_act_now(
+            (&workspace, APP),
+            press.as_object().unwrap().clone(),
+            cert,
+            key,
+            tilo_clock::unix_now_ns(),
+        )
+        .unwrap()
+    };
+    let city = |id: &str, call: Option<tilo_actions::remote::SignedCall>| Command::Put {
+        kind: "tl.so.tilo.clocks.WorldClock".into(),
+        id: id.into(),
+        resource: Resource {
+            readers: "*".into(),
+            parent: None,
+            order: None,
+            fields: [
+                ("city".to_owned(), Cell::One(Value::Text(id.into()))),
+                (
+                    "zone".to_owned(),
+                    Cell::One(Value::Text("Asia/Tokyo".into())),
+                ),
+            ]
+            .into(),
+        },
+        stamp: Stamp {
+            verb: "$create".into(),
+            invocation: call.as_ref().map_or_else(
+                || format!("background-{id}"),
+                |call| call.signed.statement().invocation.0.to_string(),
+            ),
+            signed: call.map(Box::new),
+            ..Stamp::default()
+        },
+    };
+    let made_by = async |id: &str| {
+        let device = ResourceRequestContext::authenticated(APP, workspace.clone(), person.clone());
+        let Reply::Versions(versions) = workspaces
+            .resource_command(
+                &device,
+                Command::Versions {
+                    kind: "tl.so.tilo.clocks.WorldClock".into(),
+                    id: id.into(),
+                },
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("a record's versions");
+        };
+        versions
+            .iter()
+            .map(|version| version.stamp.as_ref().and_then(Stamp::invoked_by))
+            .collect::<Vec<_>>()
+    };
+
+    workspaces
+        .resource_command(&process, city("pressed", Some(signed(&key, &cert))))
+        .await
+        .expect("the person's press writes");
+    workspaces
+        .resource_command(&process, city("unpressed", None))
+        .await
+        .expect("Clocks writes by itself");
+    let (other_key, other) = tilo_workspace_service::workspaces::fixtures::guest_device();
+    let lent = workspaces
+        .resource_command(&process, city("lent", Some(signed(&other_key, &other))))
+        .await;
+
+    let them = tilo_actions::Actor::Member(tilo_actions::MemberId::person(hex::encode(
+        cert.user_public_key,
+    )));
+    let clocks = tilo_actions::Actor::App(APP.into());
+    assert_eq!(
+        made_by("pressed").await,
+        [Some(them)],
+        "the press the person signed made it, not the app whose process carried it"
+    );
+    assert_eq!(
+        made_by("unpressed").await,
+        [Some(clocks.clone())],
+        "what Clocks writes with no press is its own"
+    );
+    match lent {
+        Ok(_) => assert_eq!(
+            made_by("lent").await,
+            [Some(clocks)],
+            "another person's call makes no write of this route theirs"
+        ),
+        Err(refused) => assert!(made_by("lent").await.is_empty(), "{refused}"),
+    }
+}

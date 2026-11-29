@@ -298,10 +298,44 @@ impl Instance {
     }
 }
 
+/// Answer each press `presses` asks the device to sign, for `app` in `workspace`, with what
+/// `signs` makes of it, on a thread of its own, until the window lets go of its end.
+#[cfg(target_os = "linux")]
+fn sign_presses(presses: Descriptor, (workspace, app): (String, String), signs: Arc<SignsPresses>) {
+    use runtime_portal::device_processes::{Press, PressSigned};
+    let signing = std::thread::Builder::new()
+        .name("tilolang-presses".into())
+        .spawn(move || {
+            while let Ok(Some(Press { act })) = Press::receive(&presses) {
+                let answer = match signs((&workspace, &app), &act) {
+                    Ok((call, invoker)) => PressSigned::Signed { call, invoker },
+                    Err(why) => {
+                        tracing::warn!(%why, app, "a press in its window was not signed");
+                        PressSigned::Refused(why)
+                    }
+                };
+                if let Err(error) = answer.send(&presses) {
+                    tracing::debug!(%error, app, "a window let go of its presses");
+                    return;
+                }
+            }
+        });
+    if let Err(error) = signing {
+        tracing::error!(%error, "a window's presses are signed by no one");
+    }
+}
+
 /// Whether the device has the person's workspace of this id: the only workspaces the shell's
 /// hand-overs run in. Only a Linux shell hands its windows' instances over.
 #[cfg(target_os = "linux")]
 pub(crate) type Has = dyn Fn(&str) -> bool + Send + Sync;
+
+/// What signs, as the device, each press of the person at a window the shell handed over: the
+/// call for one act (a JSON object) at a window of the app in the workspace, as JSON, and the
+/// member it names ([`runtime_portal::device_processes::PressSigned`]).
+#[cfg(target_os = "linux")]
+pub(crate) type SignsPresses =
+    dyn Fn((&str, &str), &str) -> Result<(Vec<u8>, String), String> + Send + Sync;
 
 /// How an installed app is verified for a process: the workspace it is installed in, the app,
 /// and the publisher keys that workspace refuses.
@@ -857,24 +891,27 @@ impl Processes {
     /// kernel names for it and a one-use secret the shell asked for on its own link
     /// (`runtime_collab::wire::shell::ShellCall::Processes`), whose one ask is answered on a
     /// thread of its own, for a workspace `has` says the device has for the person. What reaches
-    /// an app's origin connector, for a handed instance or a service of the shell, is `origins`.
-    /// Only a Linux shell hands its windows' instances over.
+    /// an app's origin connector, for a handed instance or a service of the shell, is `origins`,
+    /// and what signs each press of the person at a handed window is `signs`. Only a Linux shell
+    /// hands its windows' instances over.
     #[cfg(target_os = "linux")]
     pub(crate) fn for_the_shell(
         self: &Arc<Self>,
         has: Box<Has>,
         origins: Arc<dyn Origins>,
+        signs: Arc<SignsPresses>,
     ) -> tilo_app_host::shell::ShellProcesses {
         let (processes, has) = (Arc::clone(self), Arc::<Has>::from(has));
         Arc::new(move |connection: Descriptor| {
-            let (processes, has, origins) = (
+            let (processes, has, origins, signs) = (
                 Arc::clone(&processes),
                 Arc::clone(&has),
                 Arc::clone(&origins),
+                Arc::clone(&signs),
             );
             let answering = std::thread::Builder::new()
                 .name("tilolang-handover".into())
-                .spawn(move || processes.answer(&connection, &*has, &*origins));
+                .spawn(move || processes.answer(&connection, &*has, &*origins, signs));
             if let Err(error) = answering {
                 tracing::error!(%error, "a hand-over to the processes was not answered");
             }
@@ -883,7 +920,13 @@ impl Processes {
 
     /// Answer the one ask on `connection`, which the shell opened.
     #[cfg(target_os = "linux")]
-    fn answer(self: &Arc<Self>, connection: &Descriptor, has: &Has, origins: &dyn Origins) {
+    fn answer(
+        self: &Arc<Self>,
+        connection: &Descriptor,
+        has: &Has,
+        origins: &dyn Origins,
+        signs: Arc<SignsPresses>,
+    ) {
         let asked = match ToDevice::receive(connection) {
             Ok(Some(asked)) => asked,
             Ok(None) => return,
@@ -894,7 +937,7 @@ impl Processes {
         };
         let answer = match asked {
             ToDevice::Instance { instance, fds } => {
-                FromDevice::Handed(self.take_handed(*instance, fds, has, origins))
+                FromDevice::Handed(self.take_handed(*instance, fds, has, (origins, signs)))
             }
             ToDevice::Locale(locale) => {
                 self.locale_changed(&locale);
@@ -967,9 +1010,9 @@ impl Processes {
     fn take_handed(
         self: &Arc<Self>,
         instance: HandedInstance,
-        fds: HandedFds,
+        mut fds: HandedFds,
         has: &Has,
-        origins: &dyn Origins,
+        (origins, signs): (&dyn Origins, Arc<SignsPresses>),
     ) -> Result<bool, String> {
         if !has(&instance.workspace) {
             return Err(format!(
@@ -978,6 +1021,11 @@ impl Processes {
             ));
         }
         let (app, window) = (instance.app.clone(), instance.instance);
+        // The window's presses are signed for this app in this workspace, and nothing else: the
+        // instance never holds the connection, so its process asks for none.
+        if let Some(presses) = fds.presses.take() {
+            sign_presses(presses, (instance.workspace.clone(), app.clone()), signs);
+        }
         // The instance reaches its app's origin connector, which the daemon runs, as the daemon's
         // own instances do.
         let origin = origins.connection(&app, &instance.workspace)?;
@@ -2612,6 +2660,7 @@ mod tests {
                 let handing = self.processes.for_the_shell(
                     Box::new(|workspace| workspace == WORKSPACE),
                     Arc::new(NoOrigins),
+                    Arc::new(|_, _| Err("this test signs no press".to_owned())),
                 );
                 runtime_portal::device_processes::Device::over(Arc::new(
                     move || -> std::io::Result<OwnedFd> {
@@ -2700,6 +2749,7 @@ mod tests {
                 chooser: None,
                 clipboard: None,
                 tools: None,
+                presses: None,
             };
             (
                 instance,

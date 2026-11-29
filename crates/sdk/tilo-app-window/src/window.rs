@@ -387,6 +387,8 @@ pub struct AppWindow {
     /// The person's picker, which answers a page's file input: the host's chooser is the one
     /// place a person chooses a file, and a window the host gave none answers no chooser.
     page_picker: Option<std::sync::Arc<dyn PagePicker>>,
+    /// What signs each press of the person at the window as theirs ([`Self::sign_presses`]).
+    signs_presses: Option<Box<PressSigner>>,
     /// What opens the person's website accounts on profiles of their own: the host's, which
     /// keeps those profiles. A window the host gave none opens no account.
     page_accounts: Option<std::sync::Arc<dyn crate::page_runner::AccountProfiles>>,
@@ -514,6 +516,58 @@ pub struct AppWindow {
     call_generation: u64,
 }
 
+/// What signs one press of the person at a window: handed what was pressed ([`press_of`]), the
+/// call signed for it as JSON and the member it names, or `None` where none was signed.
+pub type PressSigner =
+    dyn FnMut(&serde_json::Map<String, serde_json::Value>) -> Option<(Vec<u8>, String)>;
+
+/// What `message` presses, as the call signed for it names it: the control and its event, or the
+/// field and the resource it edits, the form submitted, the resource opened. `None` for what the
+/// window tells of itself, which writes nothing of the person's, and for an action of the
+/// window's bar, which its instance runs on its next frame.
+#[must_use]
+pub fn press_of(message: &ToApp) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let press = match message {
+        ToApp::Fire { key, event, .. } => serde_json::json!({"key": key, "event": event}),
+        ToApp::Toggle { target, key, .. }
+        | ToApp::Splice { target, key, .. }
+        | ToApp::Edit { target, key, .. }
+        | ToApp::EditRich { target, key, .. } => {
+            serde_json::json!({"key": key, "edits": target.id})
+        }
+        ToApp::FormSubmit { form } => serde_json::json!({"form": form}),
+        ToApp::Open { resource } => serde_json::json!({"open": resource.id}),
+        ToApp::OpenReference { reference } => serde_json::json!({"reference": reference}),
+        _ => return None,
+    };
+    match press {
+        serde_json::Value::Object(press) => Some(press),
+        _ => None,
+    }
+}
+
+/// `messages` with each press in them served under the call `sign` signs for it: the instance
+/// serves it while it carries the press out, and serves none right after.
+fn signed_presses(messages: Vec<ToApp>, sign: &mut PressSigner) -> Vec<ToApp> {
+    let mut signed = Vec::with_capacity(messages.len());
+    for message in messages {
+        let Some((call, invoker)) = press_of(&message).and_then(|press| sign(&press)) else {
+            signed.push(message);
+            continue;
+        };
+        signed.push(ToApp::Serving {
+            call,
+            invoker: Some(invoker),
+        });
+        signed.push(message);
+        signed.push(ToApp::Serving {
+            call: Vec::new(),
+            invoker: None,
+        });
+    }
+    signed
+}
+
 impl AppWindow {
     /// A part of a shell (its top bar, a dock) receiving its views over `transport`: the root
     /// view's tree as it is, over the whole area the part is given, with no window shell, header or
@@ -589,6 +643,7 @@ impl AppWindow {
             pip_region_told: None,
             page_asks: BTreeMap::new(),
             page_picker: None,
+            signs_presses: None,
             page_accounts: None,
             events,
             pan_asks: Vec::new(),
@@ -708,6 +763,15 @@ impl AppWindow {
     /// record (an agent), not for the person ([`crate::page_runner::browse_as_visitor`]).
     pub fn browse_as_visitor(&mut self) {
         crate::page_runner::browse_as_visitor(&self.page);
+    }
+
+    /// Have `sign` sign each press of the person at the window, which its instance serves the call
+    /// for ([`ToApp::Serving`]) while it carries the press out: the writes a press makes are the
+    /// person's, where any other write of an instance a shared process runs is its app's own.
+    /// `sign` is handed what was pressed ([`press_of`]) and answers the call as JSON with the
+    /// member it names, or nothing, which leaves the press to the app.
+    pub fn sign_presses(&mut self, sign: Box<PressSigner>) {
+        self.signs_presses = Some(sign);
     }
 
     /// Give the window the person's picker: a page's file input is answered with the paths they
@@ -2277,7 +2341,10 @@ impl AppWindow {
         if self.out.is_empty() {
             return took;
         }
-        let messages = std::mem::take(&mut self.out);
+        let mut messages = std::mem::take(&mut self.out);
+        if let Some(sign) = self.signs_presses.as_mut() {
+            messages = signed_presses(messages, sign);
+        }
         match wire::encode_batch(&messages) {
             Ok(batch) => {
                 if let Err(error) = self.transport.send(batch) {

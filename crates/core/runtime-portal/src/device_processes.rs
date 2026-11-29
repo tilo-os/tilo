@@ -110,6 +110,28 @@ pub enum MediaChange {
 
 impl Packet for FromDevice {}
 
+/// One press of the person at a window, as the window asks its device to sign it: what was
+/// pressed, as a JSON object, which the call names as its argument. The device signs the call for
+/// the app and workspace the window's instance was handed over in, and nothing else.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Press {
+    pub act: String,
+}
+
+impl Packet for Press {}
+
+/// The device's answer to a [`Press`].
+#[derive(Debug, Serialize, Deserialize)]
+pub enum PressSigned {
+    /// The call it signed, as JSON (`tilo_actions::remote::SignedCall`), and the member it
+    /// names, as a write's stamp names its invoker.
+    Signed { call: Vec<u8>, invoker: String },
+    /// Why it signed none.
+    Refused(String),
+}
+
+impl Packet for PressSigned {}
+
 /// One process running: its workspace and app, and the calls it runs.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Running {
@@ -165,6 +187,11 @@ pub struct HandedFds {
     /// Its connection to the session's tools service, made for this app in its workspace.
     #[serde(with = "crate::packet::optional_fd")]
     pub tools: Option<Descriptor>,
+    /// The device's end of the connection on which the window asks it to sign each press of the
+    /// person at it ([`Press`]), for this app in its workspace: what makes the writes a press
+    /// makes theirs. `None` for a call that shows nothing.
+    #[serde(with = "crate::packet::optional_fd")]
+    pub presses: Option<Descriptor>,
 }
 
 /// What opens one connection to the device's processes, for one ask.

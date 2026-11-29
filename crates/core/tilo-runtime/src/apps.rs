@@ -1948,6 +1948,7 @@ impl WindowLink {
         runtime_portal::process_link::ToProcess::Patch {
             instance: window.instance,
             patch: window.patch,
+            presses: None,
         }
         .send(&ours)?;
         Ok(Self {

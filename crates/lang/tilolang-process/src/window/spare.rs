@@ -149,8 +149,12 @@ fn bound(link: &Descriptor) -> Result<Option<Bind>, String> {
     loop {
         match ToProcess::receive(link).map_err(|error| format!("its link: {error}"))? {
             None => return Ok(None),
-            Some(ToProcess::Patch { instance, patch }) => {
-                ui::window_link::patch_arrived(instance, patch);
+            Some(ToProcess::Patch {
+                instance,
+                patch,
+                presses,
+            }) => {
+                ui::window_link::patch_arrived(instance, patch, presses);
             }
             Some(ToProcess::Bind {
                 binding,

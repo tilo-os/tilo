@@ -4971,9 +4971,32 @@ fn shell_processes(
         processes.read_content_from(content);
         follow_content_changes(&processes, workspaces.copies());
         processes.decide_verdicts_with(Arc::new(DeviceVerdicts(workspaces.copies().clone())));
+        // Each press of the person at a window is signed as this device, theirs: the writes it
+        // makes are theirs, where every other write of the app's shared process is its own.
+        let signing = Arc::clone(workspaces);
+        let signs: Arc<crate::device::processes::SignsPresses> =
+            Arc::new(move |(workspace, app), act| {
+                let act = serde_json::from_str(act)
+                    .map_err(|error| format!("the press names no act: {error}"))?;
+                let cert = signing.device_cert();
+                let call = tilo_server_protocol::invocation::sign_act_now(
+                    (workspace, app),
+                    act,
+                    &cert,
+                    signing.signer().as_ref(),
+                    tilo_clock::unix_now_ns(),
+                )
+                .map_err(|error| format!("the press could not be signed: {error}"))?;
+                let person = tilo_member_types::MemberId::person(hex::encode(cert.user_public_key));
+                Ok((
+                    serde_json::to_vec(&call).map_err(|error| error.to_string())?,
+                    collab_types::Stamp::by(&tilo_member_types::Actor::member(person)),
+                ))
+            });
         Some(processes.for_the_shell(
             Box::new(move |workspace| documents.workspaces().iter().any(|has| has == workspace)),
             Arc::clone(apps) as Arc<dyn crate::device::processes::Origins>,
+            signs,
         ))
     }
     #[cfg(not(target_os = "linux"))]

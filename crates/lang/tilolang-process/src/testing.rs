@@ -46,6 +46,9 @@ pub struct Workspace {
     members_held: std::cell::Cell<bool>,
     /// How many surfaces this process had named when the store last declared them.
     declared: std::cell::Cell<Option<u64>>,
+    /// The app whose own process the writes come from, when a test says so
+    /// ([`Self::writes_as_process_of`]).
+    process_of: RefCell<Option<String>>,
 }
 
 impl Default for Workspace {
@@ -62,6 +65,7 @@ impl Default for Workspace {
             members: RefCell::default(),
             members_held: std::cell::Cell::default(),
             declared: std::cell::Cell::default(),
+            process_of: RefCell::default(),
         }
     }
 }
@@ -155,7 +159,10 @@ impl Workspace {
                 &kinds,
                 redo,
             )),
-            command if command.writes() => {
+            mut command if command.writes() => {
+                if let Some(app) = self.process_of.borrow().as_deref() {
+                    made_by_process_of(&mut command, app);
+                }
                 let stamps = stamps_of(&command);
                 let mut store = self.store.borrow_mut();
                 // Every write is judged as the workspace's store judges one: the types and verbs
@@ -235,6 +242,13 @@ impl Workspace {
         self.members_held.get()
     }
 
+    /// Take every write from now on as `app`'s own shared process makes it, as a device's
+    /// workspace service takes it: one that keeps no call its person signed for the act it serves
+    /// is the app's own, whoever the app says made it.
+    pub fn writes_as_process_of(&self, app: &str) {
+        *self.process_of.borrow_mut() = Some(app.to_owned());
+    }
+
     /// The stamps of the writes the store took, oldest first: who wrote each and the
     /// invocation it served.
     #[must_use]
@@ -288,6 +302,28 @@ impl Workspace {
                 items: Some(items),
             })
             .collect()
+    }
+}
+
+/// `command`'s writes, each that keeps no call its person signed named as `app`'s own.
+fn made_by_process_of(command: &mut Command, app: &str) {
+    match command {
+        Command::Put { stamp, .. }
+        | Command::Remove { stamp, .. }
+        | Command::Undo { stamp, .. }
+        | Command::Edit { stamp, .. }
+        | Command::Checkpoint { stamp, .. } => {
+            if stamp.signed.is_none() {
+                stamp.invoker =
+                    tilo_resource_store::Stamp::by(&tilo_actions::Actor::App(app.into()));
+            }
+        }
+        Command::Batch(commands) => {
+            for command in commands {
+                made_by_process_of(command, app);
+            }
+        }
+        _ => {}
     }
 }
 

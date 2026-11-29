@@ -127,6 +127,11 @@ pub enum ToProcess {
         instance: u64,
         #[serde(with = "crate::packet::fd")]
         patch: Descriptor,
+        /// The window's end of the connection on which its device signs each press of the
+        /// person at it ([`crate::device_processes::Press`]), when the person's session hands
+        /// its instance over; none for a window the device opens itself.
+        #[serde(with = "crate::packet::optional_fd")]
+        presses: Option<Descriptor>,
     },
     /// Run one instance of a tilolang app.
     Instance {
