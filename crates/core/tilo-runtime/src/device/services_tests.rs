@@ -402,13 +402,23 @@ async fn runtime_invocation_ownership_survives_device_normalization() {
 /// whose profile environment is private, and returns `None`; in that child,
 /// returns the profile to serve.
 pub(crate) fn isolated_root(test: &str) -> Option<PathBuf> {
-    let root = isolated_profile(test)?;
+    isolated_root_with(test, &[])
+}
+
+/// [`isolated_root`], its child run with `envs` set: a test that makes one step take long.
+fn isolated_root_with(test: &str, envs: &[(&str, &str)]) -> Option<PathBuf> {
+    let root = isolated_profile_with(test, envs)?;
     found_here();
     Some(root)
 }
 
 /// [`isolated_root`] with nobody founded: the child's profile, set up as the test sets it.
 pub(crate) fn isolated_profile(test: &str) -> Option<PathBuf> {
+    isolated_profile_with(test, &[])
+}
+
+/// [`isolated_profile`], its child run with `envs` set.
+fn isolated_profile_with(test: &str, envs: &[(&str, &str)]) -> Option<PathBuf> {
     if let Some(root) = std::env::var_os(PROCESS_ROOT) {
         return Some(PathBuf::from(root));
     }
@@ -418,9 +428,9 @@ pub(crate) fn isolated_profile(test: &str) -> Option<PathBuf> {
     let root = std::fs::canonicalize(temp.path()).unwrap();
     // Both streams: libtest says why in stderr, and a `--exact` filter that names no test of the
     // binary in stdout (it exits 0 having run none).
-    let output = isolated_command(test, &root)
-        .output_locked()
-        .expect("the isolated child runs");
+    let mut command = isolated_command(test, &root);
+    command.envs(envs.iter().copied());
+    let output = command.output_locked().expect("the isolated child runs");
     let (stdout, stderr) = (
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
@@ -2791,7 +2801,7 @@ const FIRST_LOGIN_TEST: &str =
 /// bound: a founding login is never told its workspace is not bound.
 #[test]
 fn a_computers_first_login_founds_its_workspace_as_its_person_serves() {
-    let _ = first_login(FIRST_LOGIN_TEST, &[]);
+    let _ = first_login(FIRST_LOGIN_TEST, &[], &[]);
 }
 
 const FIRST_LOGIN_WITH_TICKETS_TEST: &str =
@@ -2803,7 +2813,8 @@ const FIRST_LOGIN_WITH_TICKETS_TEST: &str =
 /// founding cannot answer before they run.
 #[test]
 fn a_computers_first_login_issues_the_first_ticket_its_founder_asks_for() {
-    let Some(answer) = first_login(FIRST_LOGIN_WITH_TICKETS_TEST, &["server".to_owned()]) else {
+    let Some((answer, _)) = first_login(FIRST_LOGIN_WITH_TICKETS_TEST, &["server".to_owned()], &[])
+    else {
         return;
     };
     let issued = answer
@@ -2823,11 +2834,54 @@ fn a_computers_first_login_issues_the_first_ticket_its_founder_asks_for() {
     );
 }
 
+const SETTLING_BESIDE_TEST: &str =
+    "device::services::tests::a_computers_first_login_is_answered_while_its_workspace_settles";
+
+/// How long the test below holds the settling of the person's workspace: longer than the answers
+/// it waits for, so an answer that waited for the settling could not pass it.
+const SETTLING_HELD_MS: &str = "30000";
+
+/// The workspace this computer just founded is settled while its apps install and its records
+/// are read, and nothing waits for that: the founding call is answered with the tickets it asks
+/// for, and a connection of theirs is admitted to the workspace held, both well inside the bound,
+/// while the settling lands beside them.
+#[test]
+fn a_computers_first_login_is_answered_while_its_workspace_settles() {
+    let held = [("TILO_TEST_HOLD_SETTLING_MS", SETTLING_HELD_MS)];
+    let Some((answer, daemon)) = first_login(SETTLING_BESIDE_TEST, &["server".to_owned()], &held)
+    else {
+        return;
+    };
+    assert!(
+        answer.as_array().is_some_and(|issued| !issued.is_empty()),
+        "the founding was answered its ticket while the workspace settles: {answer:?}"
+    );
+    // The same for a connection of theirs: it reaches the workspace this device holds, and the
+    // settling of it is no part of the admission.
+    let began = Instant::now();
+    let workspace = daemon
+        .workspace()
+        .expect("a connection is admitted to the workspace that is held");
+    let admitted = began.elapsed();
+    assert!(
+        admitted < Duration::from_secs(10),
+        "admitted without waiting for the settling: {admitted:?}"
+    );
+    assert!(
+        WorkspaceId::parse(&workspace).is_some(),
+        "the workspace it is admitted to: {workspace}"
+    );
+}
+
 /// A fresh computer, whose root this process just made, serves its person as the founding call
-/// `kinds` names waits: that call is answered served, well inside the bound. Answers what the
-/// call was answered, in the process that runs the start.
-fn first_login(test: &str, kinds: &[String]) -> Option<serde_json::Value> {
-    let root = isolated_root(test)?;
+/// `kinds` names waits, its child run with `envs` set: that call is answered served, well inside
+/// the bound. Answers what the call was answered, and the daemon that serves them.
+fn first_login(
+    test: &str,
+    kinds: &[String],
+    envs: &[(&str, &str)],
+) -> Option<(serde_json::Value, Daemon)> {
+    let root = isolated_root_with(test, envs)?;
     let keys = tilo_identity::provisioning::collaboration_identity_paths();
     let taken = tilo_device_identity::persist::take_device_key(&keys).unwrap();
     let device = taken.key().verifying_key().to_bytes();
@@ -2850,7 +2904,7 @@ fn first_login(test: &str, kinds: &[String]) -> Option<serde_json::Value> {
     assert!(took < Duration::from_secs(20), "under the bound: {took:?}");
     assert!(daemon.workspace().is_ok(), "the founded workspace is here");
     assert_eq!(taken.key().verifying_key().to_bytes(), device);
-    Some(answer.unwrap_or_default())
+    Some((answer.unwrap_or_default(), daemon))
 }
 
 const FIRST_LOGIN_INSTALLS_TEST: &str =
@@ -2969,7 +3023,8 @@ fn a_computer_given_the_persons_root_founds_no_second_workspace() {
 }
 
 /// A device no start listed with its person's — the settling that lists it failed — is listed by
-/// the first call in their workspace, before that call is answered.
+/// the first step that settles their workspace and waits for it, as an app launched in it does,
+/// before that step is answered.
 #[test]
 fn a_first_call_lists_the_device_its_start_did_not() {
     use super::super::first_workspace::{

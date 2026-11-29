@@ -715,7 +715,7 @@ async fn a_computer_holding_the_root_alone_has_no_workspace_of_the_persons() {
     assert_eq!(home.get(), None, "the other workspace is not the person's");
     assert!(!home.keeps_account(), "it keeps no account of theirs");
     let refused = home
-        .here()
+        .held()
         .await
         .expect_err("the person has no workspace here");
     assert!(refused.contains("tilo device add"), "{refused}");

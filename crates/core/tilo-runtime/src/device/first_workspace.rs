@@ -127,6 +127,14 @@ impl FirstWorkspace {
         let (Some(_), Some(settling)) = (self.get(), self.settling.get().cloned()) else {
             return Ok(());
         };
+        // A test holds the settling to prove that nothing serving a call of theirs waits for it.
+        #[cfg(test)]
+        if let Some(held) = std::env::var("TILO_TEST_HOLD_SETTLING_MS")
+            .ok()
+            .and_then(|ms| ms.trim().parse().ok())
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(held)).await;
+        }
         // A settling that failed, or found no copy of the workspace here to list this device in,
         // is not kept as done: the next caller tries it again. Only a refusal is answered.
         let settled = self
@@ -164,11 +172,10 @@ impl FirstWorkspace {
     /// it is.
     ///
     /// # Errors
-    /// The service did not found it, or this device could not be listed with its person's.
-    pub(crate) async fn found(&self) -> Result<String, String> {
-        // One step with its settling ([`Self::settle`]), one founding at a time for their
-        // person: a shell asking for their first workspace waits here and is answered it, never
-        // a second one beside it.
+    /// The service did not found it, or this device's service does not hold it once it has.
+    pub(crate) async fn found(self: &Arc<Self>) -> Result<String, String> {
+        // One founding at a time for their person: a shell asking for their first workspace
+        // waits here and is answered it, never a second one beside it.
         let _one_at_a_time =
             super::founding_create::one_at_a_time(self.workspaces.device_cert().user_public_key)
                 .await;
@@ -180,13 +187,15 @@ impl FirstWorkspace {
             self.workspaces.entered().notify_waiters();
             let _ = self.show(&[workspace]).await;
         }
-        // This device is listed with its person's, and their root marked, once it holds the
-        // workspace: one write, from [`Self::settle`].
-        self.settle().await?;
         // Answered as here only once this device's workspace service holds it: a call of the
-        // person's in it reaches that service, and one it does not hold yet is refused.
+        // person's in it reaches that service, and one it does not hold yet is refused. A
+        // settling asked while the copy is not here leaves the listing to whoever comes next.
         let named = workspace.to_string();
         self.bound(&named).await?;
+        // This device is listed with its person's, and their root marked, by the settling of it
+        // ([`Self::settle`]): started beside the founding, so neither the call that founded it
+        // nor the tickets it asks for waits for an app the workspace runs to install.
+        self.settle_beside();
         Ok(named)
     }
 
@@ -197,10 +206,30 @@ impl FirstWorkspace {
     /// made the root founds; settling it failed; or this device's workspace service does not hold
     /// it yet, so a call of theirs in it would be refused.
     pub(crate) async fn here(&self) -> Result<String, String> {
-        let workspace = self.get().ok_or_else(not_held)?.to_owned();
+        let workspace = self.held().await?;
         self.settle().await?;
+        Ok(workspace)
+    }
+
+    /// The person's workspace held here, without waiting for the settling of it ([`Self::settle`]):
+    /// what admitting a call of theirs in it takes, and nothing the listing it writes does.
+    ///
+    /// # Errors
+    /// This computer holds the person's root but not their workspace, which only the device that
+    /// made the root founds, or this device's workspace service does not hold it yet.
+    pub(crate) async fn held(&self) -> Result<String, String> {
+        let workspace = self.get().ok_or_else(not_held)?.to_owned();
         self.bound(&workspace).await?;
         Ok(workspace)
+    }
+
+    /// [`Self::held`], from a caller that does not run on the runtime.
+    ///
+    /// # Errors
+    /// As [`Self::held`].
+    pub(crate) fn held_blocking(self: &Arc<Self>) -> Result<String, String> {
+        let first = Arc::clone(self);
+        super::workspaces::block_on_owned(async move { first.held().await })
     }
 
     /// [`Self::here`], from a caller that does not run on the runtime.
@@ -242,6 +271,39 @@ impl FirstWorkspace {
             return Ok(());
         }
         self.here_blocking().map(drop)
+    }
+
+    /// Settle the person's workspace `workspace` names beside the caller, when it is theirs:
+    /// admitting a call of theirs in it takes the workspace held, never the listing the settling
+    /// writes, which lands when it lands. Any other workspace is left as it is.
+    ///
+    /// # Errors
+    /// `workspace` is the person's own and this computer does not hold it.
+    pub(crate) fn settle_beside_if_theirs(self: &Arc<Self>, workspace: &str) -> Result<(), String> {
+        if self.login
+            || workspace
+                != own_workspace(&self.workspaces.device_cert().user_public_key).to_string()
+        {
+            return Ok(());
+        }
+        self.held_blocking()?;
+        self.settle_beside();
+        Ok(())
+    }
+
+    /// Start the settling of the person's workspace ([`Self::settle`]) beside the caller, when it
+    /// has not run: this device listed with their others is this device's own writing, and a call
+    /// of theirs waits for none of it.
+    pub(crate) fn settle_beside(self: &Arc<Self>) {
+        if self.settled.initialized() {
+            return;
+        }
+        let first = Arc::clone(self);
+        tilo_rt::part().handle().spawn(async move {
+            if let Err(error) = first.settle().await {
+                tracing::warn!(%error, "this device is not listed with its person's yet");
+            }
+        });
     }
 
     /// Show the files of `workspaces` that are held here, on a thread of its own: starting a

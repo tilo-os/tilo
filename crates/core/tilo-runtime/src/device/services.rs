@@ -3729,8 +3729,8 @@ impl Daemon {
             &tickets,
             &identity.cert,
         ));
-        // The computer that just made the person's root founds their workspace now, in one step
-        // with settling it: the founding call answers once their services run, and a shell
+        // The computer that just made the person's root founds their workspace now, and settles
+        // it beside the step: the founding call answers once their services run, and a shell
         // asking for their first workspace waits on the step and is answered the founded
         // workspace, never a second one founded beside it while their list does not name it yet.
         if own && !confined && first.get().is_none() {
@@ -5250,7 +5250,10 @@ impl RuntimeServices for Daemon {
 
     /// The person's workspace here, or why this computer has none.
     fn workspace(&self) -> io::Result<String> {
-        self.first.here_blocking().map_err(io::Error::other)
+        // A connection is admitted to the workspace this device holds, never parked behind the
+        // settling of it: the settling writes the device's own listing, and the workspace's
+        // records answer without it.
+        self.first.held_blocking().map_err(io::Error::other)
     }
 
     fn mcp_workspace(&self, requested: Option<&str>) -> io::Result<String> {
@@ -5540,9 +5543,11 @@ impl PersonDispatch {
         caller: Caller,
         (pressed, own_shell): (Option<runtime_collab::wire::shell::ShellPress>, bool),
     ) -> io::Result<RuntimeActionProvider> {
-        // A person's first call in their own workspace settles it here.
+        // A person's first call in their own workspace starts its settling beside this one: the
+        // device is listed in it when that lands, and this call waits for the workspace held,
+        // never for the listing.
         self.first
-            .settle_if_theirs(workspace)
+            .settle_beside_if_theirs(workspace)
             .map_err(io::Error::other)?;
         let workspaces = Arc::clone(&self.workspaces);
         let (own, login) = (self.workspace.clone(), self.login_workspace.clone());

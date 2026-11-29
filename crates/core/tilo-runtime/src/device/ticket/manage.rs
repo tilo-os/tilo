@@ -374,7 +374,9 @@ impl Fleet {
         let first = self.first.as_ref().ok_or_else(|| {
             "This computer holds no workspace another computer can enter.".to_owned()
         })?;
-        let workspace = first.here().await?;
+        // A computer enters the workspace this device holds, never a settling of it: a ticket is
+        // issued with the workspace here, whatever its apps are still installing.
+        let workspace = first.held().await?;
         let name = self
             .workspaces
             .as_ref()
