@@ -848,9 +848,23 @@ impl CachedDocument {
     /// next change, and the aggregate a peer reports for an unchanged state
     /// would differ after every restart.
     ///
+    /// Bytes that are one whole saved chunk are the base: a store wrote the
+    /// state whole, and saving it again would encode the same changes anew.
     /// Bytes that do not lead with a saved base, or whose changes since it
     /// are not what storing the state again makes of them, reopen whole.
     pub(crate) fn stored_as(mut self, bytes: &[u8]) -> Result<Self, String> {
+        if chunk_len(bytes) == Some(bytes.len())
+            && self.committed_document().queued_changes().next().is_none()
+        {
+            let _ = self.stored.set(Stored {
+                base: bytes.into(),
+                since: Vec::new(),
+                since_digest: Box::new(blake3::Hasher::new()),
+                heads: self.committed_heads(),
+                waiting: Arc::default(),
+            });
+            return Ok(self);
+        }
         let Some(base_len) = saved_chunk(bytes) else {
             return Ok(self);
         };
@@ -901,6 +915,10 @@ impl CachedDocument {
 /// `save` writes one document chunk, while the changes after it follow as
 /// chunks of their own ([`AutoCommit::save_after`]).
 fn saved_chunk(bytes: &[u8]) -> Option<usize> {
+    chunk_len(bytes).filter(|total| *total < bytes.len())
+}
+/// The length of the saved chunk `bytes` lead with, the whole of them or not.
+fn chunk_len(bytes: &[u8]) -> Option<usize> {
     const MAGIC: [u8; 4] = [0x85, 0x6f, 0x4a, 0x83];
     /// A chunk holding a saved document, the kind [`AutoCommit::save`] writes.
     const DOCUMENT: u8 = 0;
@@ -923,7 +941,7 @@ fn saved_chunk(bytes: &[u8]) -> Option<usize> {
         }
     }
     let total = at.checked_add(data)?;
-    (total < bytes.len()).then_some(total)
+    (total <= bytes.len()).then_some(total)
 }
 /// `bytes`, a stored document automerge refuses whole, loaded without the waiting changes
 /// that hold a sequence number its applied history gives another change, and without what

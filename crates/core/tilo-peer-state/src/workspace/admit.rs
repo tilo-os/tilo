@@ -328,7 +328,9 @@ pub fn admit_workspace_changes(
             let touched = super::rows::touched(&candidate, &written);
             let changed_rows =
                 |before: &AutoCommit| super::changed_rows_by(before, &candidate, &written, true);
-            let hosted = if grown > 0 {
+            // Governance a batch changes is judged here, where the rows it wrote are read: an
+            // operation's change, or a keeper's checkpoints. Anything else it changes is refused.
+            if grown > 0 {
                 super::membership::admit_operations(
                     input.before,
                     &candidate,
@@ -337,7 +339,6 @@ pub fn admit_workspace_changes(
                     (input.now_ns, keeps_checkpoints(&input)),
                 )
                 .map_err(membership)?;
-                true
             } else if let Some(changed) = input
                 .before
                 .map(changed_rows)
@@ -349,12 +350,9 @@ pub fn admit_workspace_changes(
                 if !(changed == [super::GovernanceRow::Checkpoints] && keeps_checkpoints(&input)) {
                     return Err(WorkspaceRefusal::GovernanceWriter.into());
                 }
-                true
-            } else {
-                false
-            };
+            }
             let routes = touched.as_ref().and_then(checkpoint_routes);
-            checked(&input, &candidate, hosted, routes.as_ref())?;
+            checked(&input, &candidate, routes.as_ref())?;
             Ok(AdmittedWorkspace {
                 checkpoints_only: touched.as_ref().and_then(only_checkpoints),
                 candidate,
@@ -389,7 +387,7 @@ pub fn admit_workspace_changes(
             }
             // The receiver projects what it owns onto the base it adopts, so a
             // base leaving out or changing its entries holds only until then.
-            checked(&input, &candidate, true, None)?;
+            checked(&input, &candidate, None)?;
             Ok(AdmittedWorkspace {
                 candidate,
                 rebased: true,
@@ -534,12 +532,7 @@ fn enrolling_writes(
     {
         let author = listed(before, input.workspace, sender)?;
         own_grant((before, &candidate), &touched, &author)?;
-        checked(
-            input,
-            &candidate,
-            true,
-            checkpoint_routes(&touched).as_ref(),
-        )?;
+        checked(input, &candidate, checkpoint_routes(&touched).as_ref())?;
         return Ok(AdmittedWorkspace {
             candidate,
             rebased: false,
@@ -561,12 +554,7 @@ fn enrolling_writes(
         (input.now_ns, false),
     )
     .map_err(membership)?;
-    checked(
-        input,
-        &candidate,
-        true,
-        checkpoint_routes(&touched).as_ref(),
-    )?;
+    checked(input, &candidate, checkpoint_routes(&touched).as_ref())?;
     Ok(AdmittedWorkspace {
         candidate,
         rebased: false,
@@ -793,7 +781,8 @@ fn membership(refusal: super::membership::MembershipRefusal) -> AdmissionFailure
 ///
 /// 1. The document names this workspace ([`super::declared_workspace_mismatches`]).
 /// 2. Governance changed beyond what an operation of the batch or its writer's
-///    own membership change admits is refused ([`WorkspaceRefusal::GovernanceWriter`]).
+///    own membership change admits is refused ([`WorkspaceRefusal::GovernanceWriter`]):
+///    by the caller, which reads the rows the batch wrote rather than every row.
 /// 3. Effect receipts are immutable ([`super::immutable_receipts`]), and
 ///    one not from the owner's devices records only its writer's own
 ///    ([`super::effect_slices_kept`]).
@@ -810,7 +799,6 @@ fn membership(refusal: super::membership::MembershipRefusal) -> AdmissionFailure
 fn checked(
     input: &WorkspaceAdmission<'_>,
     candidate: &AutoCommit,
-    hosted: bool,
     routes: Option<&BTreeSet<String>>,
 ) -> Result<(), WorkspaceRefusal> {
     let WorkspaceAdmission {
@@ -827,9 +815,6 @@ fn checked(
         .map_err(|_| WorkspaceRefusal::DeclaredWorkspaceMismatch)?;
     if super::declared_workspace_mismatches(candidate, declared) {
         return Err(WorkspaceRefusal::DeclaredWorkspaceMismatch);
-    }
-    if !hosted && !super::governance_unchanged(before, candidate) {
-        return Err(WorkspaceRefusal::GovernanceWriter);
     }
     if !keeps {
         // The owner's and the administrators' devices relay what members

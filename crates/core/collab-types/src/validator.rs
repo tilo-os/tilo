@@ -174,6 +174,15 @@ pub struct InboundState {
     pub imported: Option<tilo_member_types::Acting>,
 }
 
+/// The grants a state starts with, the owner's role presets: built once, as every record's
+/// channel state starts from them and a workspace restores thousands at a start.
+fn default_grants() -> &'static Vec<Grant> {
+    static GRANTS: std::sync::OnceLock<Vec<Grant>> = std::sync::OnceLock::new();
+    GRANTS.get_or_init(|| {
+        roles::workspace_role_grants(DEFAULT_WORKSPACE, &Grantee::role(Role::Owner))
+    })
+}
+
 impl Default for InboundState {
     fn default() -> Self {
         Self {
@@ -183,7 +192,7 @@ impl Default for InboundState {
             artifact_kinds: HashMap::new(),
             workspace: DEFAULT_WORKSPACE.to_owned(),
             surfaces: crate::receipt::Surfaces::default(),
-            grants: roles::workspace_role_grants(DEFAULT_WORKSPACE, &Grantee::role(Role::Owner)),
+            grants: default_grants().clone(),
             last_seq_per_author: HashMap::new(),
             op_log: VecDeque::new(),
             max_in_memory_ops: DEFAULT_MAX_IN_MEMORY_OPS,

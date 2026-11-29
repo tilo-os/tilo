@@ -2462,6 +2462,12 @@ impl DirectSync {
         };
         let mut dropped = 0_usize;
         for (claimed, message) in store.kept_workspace_changes(workspace) {
+            // A change the replica's workspace document holds is the workspace's state, which
+            // every device it serves is sent: judging it again at every start drops nothing, and
+            // read every governance row of a workspace of thousands of records each time.
+            if self.read(|replica| holds_every_change(replica, &message)) {
+                continue;
+            }
             let author = author_of(&message).unwrap_or(claimed);
             let heard = self.judge(author, message.clone(), true, true).await;
             let refused = match &heard.report {
@@ -6308,6 +6314,20 @@ async fn read_authored(recv: &mut StreamRecv) -> Result<Option<Authored>, String
 }
 
 /// A device key, short, as the logs name it.
+/// Whether `replica`'s workspace document holds every change `message`, a kept change to the
+/// workspace's own state, carries.
+#[cfg(not(target_arch = "wasm32"))]
+fn holds_every_change(replica: &StatePeer, message: &NeighbourMsg) -> bool {
+    let NeighbourMsg::SyncResp { changes, .. } = message else {
+        return false;
+    };
+    !changes.is_empty()
+        && changes.iter().all(|bytes| {
+            automerge::Change::try_from(bytes.as_slice())
+                .is_ok_and(|change| replica.workspace_holds_change(&change.hash()))
+        })
+}
+
 fn short(key: &[u8; 32]) -> String {
     hex::encode(&key[..4])
 }

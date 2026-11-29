@@ -51,14 +51,9 @@ pub(crate) fn coverage_snapshot_matches(
             Ok(())
         }
     };
-    // Matched against the stored keys without allocating the route key.
-    let is_route = |key: &str| {
-        key.as_bytes()
-            .strip_prefix(app.as_bytes())
-            .and_then(|tail| tail.strip_prefix(&[0]))
-            == Some(record.as_bytes())
-    };
-    let mut routed = false;
+    // The route's own entry, looked up by its key: a walk of every route's key to find it made
+    // a start that checks each record's checkpoint cost the square of the records.
+    let key = super::route_key(app, record);
     let v2 = workspace.visit_property(
         &automerge::ROOT,
         super::FIELD_V2,
@@ -67,24 +62,14 @@ pub(crate) fn coverage_snapshot_matches(
             let WorkspaceValue::Object { object, .. } = value else {
                 return Ok(());
             };
-            let keys = workspace.visit_keys(&object, |key| {
-                if routed || !is_route(key) {
+            let inner = workspace.visit_property(&object, &key, Selection::Winner, |entry| {
+                let WorkspaceValue::Bytes(bytes) = entry else {
                     return Ok(());
-                }
-                let inner = workspace.visit_property(&object, key, Selection::Winner, |entry| {
-                    let WorkspaceValue::Bytes(bytes) = entry else {
-                        return Ok(());
-                    };
-                    let row = decode_row(bytes).map_err(CoverageMatchError::Decode)?;
-                    routed = true;
-                    resolve(&row)
-                });
-                match inner {
-                    Ok(_) | Err(ReadError::Malformed) => Ok(()),
-                    Err(ReadError::Visitor(error)) => Err(error),
-                }
+                };
+                let row = decode_row(bytes).map_err(CoverageMatchError::Decode)?;
+                resolve(&row)
             });
-            match keys {
+            match inner {
                 Ok(_) | Err(ReadError::Malformed) => Ok(()),
                 Err(ReadError::Visitor(error)) => Err(error),
             }
