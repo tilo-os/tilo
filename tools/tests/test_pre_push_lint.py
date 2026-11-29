@@ -504,6 +504,24 @@ class PrePushLintTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("no Rust or Cargo file changed", result.stderr)
 
+    def test_a_catalogue_judgement_stands_after_a_clean_rebase(self):
+        # Judging a tilolang package's catalogue builds this tree's compiler, minutes after a
+        # rebase onto main's newer one: the same patch replayed onto newer commits is not judged
+        # again, and a range that drifted is never remembered.
+        self.write("app/locales/en-US.ftl", "a = Title\n")
+        self.write("app/locales/de-DE.ftl", "a = Titel\n")
+        self.base = self.commit("feat: an app's catalogue")
+        self.write("app/locales/en-US.ftl", "a = Title\n\nb = Settings\n")
+        self.write("app/locales/de-DE.ftl", "a = Titel\n\nb = Einstellungen\n")
+        self.commit("feat: a word in both languages")
+        first = self.push()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertNotIn("reusing the catalogue pass", first.stderr)
+        main = self.rebase({"docs/notes.md": "words\n"})
+        retry = self.push(remote_oid=main)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertIn("pre-push: reusing the catalogue pass for patch ", retry.stderr)
+
     def test_a_key_a_later_commit_translates_is_not_drift(self):
         # The push judges the range as one change: what an early commit left behind and a
         # later one finished is whole at the head the range sends.

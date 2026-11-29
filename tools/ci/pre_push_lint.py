@@ -971,10 +971,21 @@ def catalogue_range(root: Path, push: Push) -> int:
     files on disk, so its answer is about what is sent.
     """
     for base, head in push.comparisons:
+        # A judgement that passed stands for the same patch after a clean rebase, as a lint's
+        # does: the check builds this tree's tilolang compiler for a push touching a tilolang
+        # package, which misses the cache after every rebase onto main's newer compiler, minutes
+        # in which main moves and the push loses to it again.
+        patch = patch_identity(root, base, head)
+        key = hashlib.sha256(f"catalogue {patch}".encode()).hexdigest() if patch else None
+        if key is not None and passed_before(root, key) is not None:
+            say(f"pre-push: reusing the catalogue pass for patch {patch}")
+            continue
         result = subprocess.run(
             [sys.executable, str(CATALOGUE_COVERAGE), "--range", f"{base}..{head}"],
             cwd=root, capture_output=True, text=True, check=False)
         if result.returncode == 0:
+            if key is not None:
+                remember_pass(root, key, head)
             continue
         for line in [*result.stdout.splitlines(), *result.stderr.splitlines()]:
             say(line)
@@ -1791,6 +1802,22 @@ def report(results: list[tuple[Lint, int, str]], elapsed: float, checked: str,
     return 1
 
 
+def patch_identity(root: Path, base: str, head: str) -> str | None:
+    """The push's own change from `base` to `head` as `git patch-id` names it, or None.
+
+    No context lines: patch-id hashes them, and main's change to a line beside the push's own
+    would show in them and name a clean rebase another change.
+    """
+    patch = subprocess.run(["git", "diff", "--unified=0", "--no-renames", "--binary",
+                            f"{base}..{head}", "--"],
+                           cwd=root, capture_output=True, check=False)
+    identity = subprocess.run(["git", "patch-id", "--stable"], cwd=root, input=patch.stdout,
+                              capture_output=True, check=False).stdout.split()
+    if patch.returncode != 0 or not identity:
+        return None
+    return identity[0].decode()
+
+
 def own_key(root: Path, push: Push, selection: Selection,
             runs: list[Lint]) -> tuple[str, str] | None:
     """What a pass of this push's lint is remembered by, and the patches it names.
@@ -1818,16 +1845,10 @@ def own_key(root: Path, push: Push, selection: Selection,
     parts = [f"run {run.label}" for run in runs]
     patches = []
     for base, head in push.comparisons:
-        # No context lines: patch-id hashes them, and main's change to a line beside the push's
-        # own would show in them and name a clean rebase another change.
-        patch = subprocess.run(["git", "diff", "--unified=0", "--no-renames", "--binary",
-                                f"{base}..{head}", "--"],
-                               cwd=root, capture_output=True, check=False)
-        identity = subprocess.run(["git", "patch-id", "--stable"], cwd=root, input=patch.stdout,
-                                  capture_output=True, check=False).stdout.split()
-        if patch.returncode != 0 or not identity:
+        identity = patch_identity(root, base, head)
+        if identity is None:
             return None
-        patches.append(identity[0].decode())
+        patches.append(identity)
         parts.append(f"patch {patches[-1]}")
         for name in selection.linted:
             directory = directories.get(name)
