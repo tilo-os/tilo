@@ -1,5 +1,6 @@
 //! `invoker.app()`: the app whose process a call came through, as the daemon attested it. An
 //! action admits one app's process by it and refuses another app's, and a person's own call.
+//! A person's press in an app's window is theirs, through that app.
 
 #[cfg(test)]
 mod cases {
@@ -25,6 +26,18 @@ fn the_bridge(who: Actor) -> Bool {
 action relay(b: Bridge, text: Text) {
     require the_bridge(invoker) "Only the Discord bridge relays"
     b.relayed.insert(Relayed(text: text, through: invoker.app() ?? ""))
+}
+
+/// What anyone may note: who it was, and through which app.
+action note(b: Bridge) {
+    b.relayed.insert(Relayed(text: invoker.person(), through: invoker.app() ?? ""))
+}
+
+view bridge(b: Bridge) {
+    stack {
+        button("Note", on: note(b)) as noted
+        button("Relay", on: relay(b, "pressed")) as relayed
+    }
 }
 "#;
 
@@ -62,6 +75,47 @@ action relay(b: Bridge, text: Text) {
         assert!(
             !relayed.contains("sneaky"),
             "a refused call changed nothing: {relayed}"
+        );
+    }
+
+    #[test]
+    fn a_press_in_the_apps_window_is_the_person_through_that_app() {
+        let app = App::compile(SOURCE, &[]);
+        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        app.load(&rt);
+        let bridge = rt.create("Bridge").unwrap();
+        let ada = person("ada");
+        let window = rt
+            .open_view(&ada, &app.view("bridge"), vec![Value::resource(&bridge)])
+            .unwrap();
+
+        window.press(&app.anchor("bridge", "noted")).unwrap();
+        let Value::List(noted) = rt.read(&bridge, "relayed").unwrap() else {
+            panic!("the bridge holds what was noted");
+        };
+        let [Value::Ref(noted)] = noted.as_slice() else {
+            panic!("one press notes once: {noted:?}");
+        };
+        assert_eq!(
+            rt.read(&noted.target, "through").unwrap(),
+            Value::text("so.tilo.bridge"),
+            "the press went through the window's app"
+        );
+        assert_eq!(
+            rt.read(&noted.target, "text").unwrap(),
+            Value::text("ada"),
+            "the person pressed, not the app"
+        );
+
+        // The window's app is not another app's process: the Discord bridge's action stays its own.
+        let refused = window
+            .press(&app.anchor("bridge", "relayed"))
+            .expect_err("a press in another app's window is not the bridge");
+        assert!(
+            refused
+                .to_string()
+                .contains("Only the Discord bridge relays"),
+            "{refused}"
         );
     }
 }

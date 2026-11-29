@@ -1168,6 +1168,15 @@ impl ViewInstance {
                         view: root.target.view.clone(),
                     }
                 });
+                // The window's app, the means of a press in it: the person acts through it, as
+                // `invoker.app()` reads it, and history reads "you, in it".
+                let app = context.as_ref().and_then(|context| {
+                    self.core
+                        .registry
+                        .borrow()
+                        .package(&context.module)
+                        .map(|package| package.meta.app.clone())
+                });
                 let held = self.core.invoking_window.replace(context);
                 // A person's press in their window is the person acting: what it calls on the
                 // way runs as theirs. It is not their answer to what the workspace asks them
@@ -1180,7 +1189,7 @@ impl ViewInstance {
                     .is_some_and(crate::ids::MemberId::is_person)
                 {
                     self.core.invoke_pressed(
-                        viewer,
+                        (viewer, app.as_deref()),
                         aref,
                         aref.from.as_ref(),
                         (gesture, self.shift_held.get()),

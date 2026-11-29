@@ -1483,8 +1483,8 @@ impl Core {
         self.invoke_direct_as_in(None, (invoker, app), aref, from, None, admission)
     }
 
-    /// [`Core::invoke_direct`] of the person `invoker`'s own press in their app's window, as one
-    /// part of the act `gesture`: the person acting, so what the app's code goes on to call runs
+    /// [`Core::invoke_direct`] of the person `invoker`'s own press in the window of `app`, as one
+    /// part of the act `gesture`: the person acting through that app, so what the app's code goes on to call runs
     /// as theirs, and the press answers what that code asks when undo takes the action back. An
     /// action that leaves the system confirms first, Shift or not; a rule that asks them first
     /// ([`crate::Authority::asks_first`]) waits for their yes too, unless they held Shift
@@ -1495,14 +1495,14 @@ impl Core {
     /// As [`Core::invoke_direct`].
     pub(crate) fn invoke_pressed(
         &self,
-        invoker: &Actor,
+        (invoker, app): (&Actor, Option<&str>),
         aref: &ActionRef,
         from: Option<&ResourceRef>,
         (gesture, shift): (Option<&str>, bool),
     ) -> Result<InvokeOutcome, RuntimeError> {
         self.invoke_direct_as_in(
             None,
-            (invoker, None),
+            (invoker, app),
             aref,
             from,
             gesture,

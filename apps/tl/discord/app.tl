@@ -450,9 +450,10 @@ fn moderates(who: Actor) -> Bool {
 }
 
 /// Whether `who` is the bridge's own program, carrying the workspace's changes to Discord: the
-/// app's process the daemon attested, which the invoker names in `app`.
+/// app's process the daemon attested, which the invoker names in `app`, acting for nobody. A
+/// person's press in the app's window goes through the app as well, and is theirs.
 fn the_bridge(who: Actor) -> Bool {
-    (who.app() ?? "") == "so.tilo.discord.preview"
+    who.person() == "" and (who.app() ?? "") == "so.tilo.discord.preview"
 }
 
 /// Whether `who` may change the bridge's own setup and server on Discord: the workspace's
