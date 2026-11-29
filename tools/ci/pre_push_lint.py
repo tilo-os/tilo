@@ -1818,7 +1818,10 @@ def own_key(root: Path, push: Push, selection: Selection,
     parts = [f"run {run.label}" for run in runs]
     patches = []
     for base, head in push.comparisons:
-        patch = subprocess.run(["git", "diff", "--no-renames", "--binary", f"{base}..{head}", "--"],
+        # No context lines: patch-id hashes them, and main's change to a line beside the push's
+        # own would show in them and name a clean rebase another change.
+        patch = subprocess.run(["git", "diff", "--unified=0", "--no-renames", "--binary",
+                                f"{base}..{head}", "--"],
                                cwd=root, capture_output=True, check=False)
         identity = subprocess.run(["git", "patch-id", "--stable"], cwd=root, input=patch.stdout,
                                   capture_output=True, check=False).stdout.split()
