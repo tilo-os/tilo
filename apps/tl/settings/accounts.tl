@@ -4,7 +4,11 @@
 /// (`tilo.accounts`), kept where the workspace runs with their secrets in its vault, so every
 /// member reads the same accounts and no password is ever read back. A window follows the
 /// record, so a change made on another device reaches it.
-view accounts_pane() {
+///
+/// `kind` scopes the pane to one service's accounts: an app that keeps its own place for them
+/// (Calendar's accounts) shows only the accounts that feed it, the services that reach it and
+/// the calendars they hold, so a person sets one up without leaving.
+template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
     state form: Bool = false
     state editing: Text = ""
     state choosing: Text = ""
@@ -40,15 +44,22 @@ view accounts_pane() {
     // key only reads it.
     state host_key_trust: Bool = false
     let a = accounts.accounts
+    // The accounts this pane shows: all of them, or the ones that feed the service it is scoped
+    // to — an account's services reach further than its kind says (a mail account's calendars).
+    let shown = a.accounts.filter(account -> in_scope(kind, account))
     ui.Section("Connected accounts") {
-        if a.accounts.is_empty() and a.connected.is_empty() {
+        if shown.is_empty() and (a.connected.is_empty() or kind != .none) {
             ui.Text(
-                "You have no accounts yet. Add one below to bring this workspace its mail, calendars and files.",
+                if kind == .calendar {
+                    "You have no calendar accounts yet. Add one below to bring this workspace its calendars."
+                } else {
+                    "You have no accounts yet. Add one below to bring this workspace its mail, calendars and files."
+                },
                 role: .caption,
                 secondary: true,
             )
         }
-        for account in a.accounts {
+        for account in shown {
             ui.ListRow(
                 account.name,
                 secondary: if account.kind == .mail {
@@ -99,56 +110,62 @@ view accounts_pane() {
                             icon_only: true,
                         ) {
                             if account.kind == .mail {
-                                ui.MenuItem("Edit") {
-                                    on choose: set(editing, account.id)
-                                        .then(
-                                            set(name, account.name),
-                                        )
-                                        .then(
-                                            set(address, account.address),
-                                        )
-                                        .then(
-                                            set(username, account.username),
-                                        )
-                                        .then(
-                                            set(incoming, account.incoming),
-                                        )
-                                        .then(
-                                            set(outgoing, account.outgoing),
-                                        )
-                                        .then(
-                                            set(password, ""),
-                                        )
-                                        .then(
-                                            set(identities, account.identities.join(", ")),
-                                        )
-                                        .then(
-                                            set(form, true),
-                                        )
-                                }
-                                if account.provider == "google" or account.provider == "microsoft" {
-                                    ui.MenuItem(
-                                        if account.provider == "google" {
-                                            "Sign in again on Google's page"
-                                        } else { "Sign in again on Microsoft's page" },
-                                    ) {
-                                        on choose: {
-                                            let step = accounts.begin_sign_in(
-                                                provider: account.provider,
-                                                address: account.address,
-                                                account: account.id,
-                                                mail: true,
+                                if kind == .none {
+                                    ui.MenuItem("Edit") {
+                                        on choose: set(editing, account.id)
+                                            .then(
+                                                set(name, account.name),
                                             )
-                                            set(sign_in, step.id).then(set(sign_in_open, step.open))
+                                            .then(
+                                                set(address, account.address),
+                                            )
+                                            .then(
+                                                set(username, account.username),
+                                            )
+                                            .then(
+                                                set(incoming, account.incoming),
+                                            )
+                                            .then(
+                                                set(outgoing, account.outgoing),
+                                            )
+                                            .then(
+                                                set(password, ""),
+                                            )
+                                            .then(
+                                                set(identities, account.identities.join(", ")),
+                                            )
+                                            .then(
+                                                set(form, true),
+                                            )
+                                    }
+                                    if account.provider == "google"
+                                        or account.provider == "microsoft" {
+                                        ui.MenuItem(
+                                            if account.provider == "google" {
+                                                "Sign in again on Google's page"
+                                            } else { "Sign in again on Microsoft's page" },
+                                        ) {
+                                            on choose: {
+                                                let step = accounts.begin_sign_in(
+                                                    provider: account.provider,
+                                                    address: account.address,
+                                                    account: account.id,
+                                                    mail: true,
+                                                )
+                                                set(sign_in, step.id)
+                                                    .then(
+                                                        set(sign_in_open, step.open),
+                                                    )
+                                            }
+                                        }
+                                    } else {
+                                        ui.MenuItem("Sign in again") {
+                                            on choose: accounts.reconnect(account: account.id)
                                         }
                                     }
-                                } else {
-                                    ui.MenuItem("Sign in again") {
-                                        on choose: accounts.reconnect(account: account.id)
+                                    ui.MenuItem("Check the server") {
+                                        on choose: accounts.check(account: account.id)
                                     }
-                                }
-                                ui.MenuItem("Check the server") {
-                                    on choose: accounts.check(account: account.id)
                                 }
                                 if account.provider == "sftp" {
                                     ui.MenuItem("Check the server's key") {
@@ -261,7 +278,7 @@ view accounts_pane() {
                                     on choose: session.open_app(app: "so.tilo.file-explorer")
                                 }
                             }
-                            if account.kind == .calendar {
+                            if account.kind == .calendar or account.services.calendar {
                                 ui.MenuItem("Choose calendars") {
                                     on choose: accounts
                                         .discover_calendars(
@@ -281,32 +298,34 @@ view accounts_pane() {
             }
         }
         // The accounts this person connected from an app, so the app knows who they are there:
-        // theirs alone, and forgotten here.
-        for connected in a.connected {
-            ui.ListRow(
-                connected.name,
-                secondary: "{connected.label} account, connected in {app_name(device.apps.installed, connected.app)}",
-                icon: .user,
-            ) {
-                trailing: {
-                    ui.MenuButton(
-                        "More for {connected.name}",
-                        icon: .more_horizontal,
-                        icon_only: true,
-                    ) {
-                        ui.MenuItem("Forget {connected.name}") {
-                            on choose: accounts.forget_connected_account(
-                                app: connected.app,
-                                issuer: connected.issuer,
-                            )
+        // theirs alone, and forgotten here. They feed no service this pane is scoped to.
+        if kind == .none {
+            for connected in a.connected {
+                ui.ListRow(
+                    connected.name,
+                    secondary: "{connected.label} account, connected in {app_name(device.apps.installed, connected.app)}",
+                    icon: .user,
+                ) {
+                    trailing: {
+                        ui.MenuButton(
+                            "More for {connected.name}",
+                            icon: .more_horizontal,
+                            icon_only: true,
+                        ) {
+                            ui.MenuItem("Forget {connected.name}") {
+                                on choose: accounts.forget_connected_account(
+                                    app: connected.app,
+                                    issuer: connected.issuer,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
-    for account in a.accounts {
-        if choosing == account.id and account.kind == .calendar {
+    for account in shown {
+        if choosing == account.id and (account.kind == .calendar or account.services.calendar) {
             ui.Section("Calendars of {account.name}") {
                 ui.Text(
                     "The calendars that show in Calendar. The others keep their events out of it.",
@@ -563,21 +582,30 @@ view accounts_pane() {
             }
         } else {
             ui.Text(
-                "Mail, calendars and cloud storage are connected here, once, for the whole workspace.",
+                if kind == .calendar {
+                    "Calendar accounts are connected here, once, for the whole workspace."
+                } else {
+                    "Mail, calendars and cloud storage are connected here, once, for the whole workspace."
+                },
                 role: .caption,
                 secondary: true,
             )
-            ui.MenuButton("Add an account", icon: .plus) {
-                ui.MenuItem("Email") {
-                    on choose: set(editing, "")
-                        .then(set(name, ""))
-                        .then(set(address, ""))
-                        .then(set(username, ""))
-                        .then(set(incoming, ""))
-                        .then(set(outgoing, ""))
-                        .then(set(password, ""))
-                        .then(set(identities, ""))
-                        .then(set(form, true))
+            ui.MenuButton(
+                if kind == .calendar { "Add a calendar account" } else { "Add an account" },
+                icon: .plus,
+            ) {
+                if kind == .none {
+                    ui.MenuItem("Email") {
+                        on choose: set(editing, "")
+                            .then(set(name, ""))
+                            .then(set(address, ""))
+                            .then(set(username, ""))
+                            .then(set(incoming, ""))
+                            .then(set(outgoing, ""))
+                            .then(set(password, ""))
+                            .then(set(identities, ""))
+                            .then(set(form, true))
+                    }
                 }
                 ui.MenuItem("Calendar server (CalDAV)") {
                     on choose: set(cloud_kind, "caldav")
@@ -602,41 +630,43 @@ view accounts_pane() {
                     "smb",
                     "ftps",
                 ] {
-                    ui.MenuItem(
-                        if storage == "nextcloud" {
-                            "Nextcloud"
-                        } else if storage == "google-drive" {
-                            "Google Drive"
-                        } else if storage == "onedrive" {
-                            "OneDrive"
-                        } else if storage == "dropbox" {
-                            "Dropbox"
-                        } else if storage == "icloud-drive" {
-                            "iCloud Drive"
-                        } else if storage == "sftp" {
-                            "SFTP server"
-                        } else if storage == "smb" {
-                            "Windows share (SMB)"
-                        } else if storage == "ftps" { "FTPS server" } else { "WebDAV" },
-                    ) {
-                        on choose: set(cloud_kind, storage)
-                            .then(set(cloud_name, ""))
-                            .then(set(cloud_server, ""))
-                            .then(set(cloud_username, ""))
-                            .then(set(cloud_password, ""))
-                            .then(set(cloud_share, ""))
-                            .then(set(cloud_guest, false))
-                            .then(set(cloud_key, false))
-                            .then(set(host_key_host, ""))
-                            .then(set(host_key_port, 0))
-                            .then(set(host_key_fingerprint, ""))
-                            .then(set(host_key_pinned, ""))
-                            .then(set(host_key_changed, false))
-                            .then(set(host_key_trust, false))
-                            .then(set(sign_in, ""))
-                            .then(set(sign_in_open, ""))
-                            .then(set(sign_in_prompt, ""))
-                            .then(set(sign_in_code, ""))
+                    if kind == .none or storage == "nextcloud" {
+                        ui.MenuItem(
+                            if storage == "nextcloud" {
+                                "Nextcloud"
+                            } else if storage == "google-drive" {
+                                "Google Drive"
+                            } else if storage == "onedrive" {
+                                "OneDrive"
+                            } else if storage == "dropbox" {
+                                "Dropbox"
+                            } else if storage == "icloud-drive" {
+                                "iCloud Drive"
+                            } else if storage == "sftp" {
+                                "SFTP server"
+                            } else if storage == "smb" {
+                                "Windows share (SMB)"
+                            } else if storage == "ftps" { "FTPS server" } else { "WebDAV" },
+                        ) {
+                            on choose: set(cloud_kind, storage)
+                                .then(set(cloud_name, ""))
+                                .then(set(cloud_server, ""))
+                                .then(set(cloud_username, ""))
+                                .then(set(cloud_password, ""))
+                                .then(set(cloud_share, ""))
+                                .then(set(cloud_guest, false))
+                                .then(set(cloud_key, false))
+                                .then(set(host_key_host, ""))
+                                .then(set(host_key_port, 0))
+                                .then(set(host_key_fingerprint, ""))
+                                .then(set(host_key_pinned, ""))
+                                .then(set(host_key_changed, false))
+                                .then(set(host_key_trust, false))
+                                .then(set(sign_in, ""))
+                                .then(set(sign_in_open, ""))
+                                .then(set(sign_in_prompt, ""))
+                                .then(set(sign_in_code, ""))
+                        }
                     }
                 }
             }
@@ -977,6 +1007,15 @@ view accounts_pane() {
             }
         }
     }
+}
+
+/// Whether the pane scoped to `kind` shows `account`: every account when it is not scoped, and
+/// the ones that feed the service it is scoped to. An account's kind is one thing and its
+/// services another: a mail account can feed the calendar too.
+fn in_scope(kind: Option<accounts.AccountKind>, account: accounts.AccountView) -> Bool {
+    if let k = kind {
+        account.kind == k or k == .calendar and account.services.calendar
+    } else { true }
 }
 
 /// The migration source a cloud-storage account's provider names: what copies its files into
