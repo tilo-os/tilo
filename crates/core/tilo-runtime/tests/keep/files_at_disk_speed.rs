@@ -516,7 +516,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         &copies,
         WORKSPACE,
         &state.path().join("tree"),
-        (laptop.device_pubkey(), laptop.cert.user_public_key),
+        laptop.device_pubkey(),
         Some(Arc::clone(&store)),
         Some(Arc::clone(&routed.content)),
     )

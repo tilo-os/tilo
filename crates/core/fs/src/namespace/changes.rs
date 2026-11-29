@@ -189,9 +189,14 @@ impl ChangeTrackedDoc {
         self.changes.subscribe()
     }
 
-    /// Take `doc`'s place as the document, announcing it to the same
-    /// subscribers: what a namespace that took a peer's document whole does,
-    /// so the state kept beside it follows the document that replaced it.
+    /// Write as `person`, under `actor`, from now on: what was written before is named as it
+    /// was written.
+    pub(super) fn act_as(&mut self, person: tilo_actions::MemberId, actor: automerge::ActorId) {
+        self.commit_named();
+        self.doc.set_actor(actor);
+        self.person = Some(person);
+    }
+
     /// Take `doc` in place of this document, what it holds beyond its last change committed as
     /// the mount's edit ([`Self::commit_named`]): a record founded again holds what this one read
     /// as, written by the mount.
@@ -201,6 +206,9 @@ impl ChangeTrackedDoc {
         self.announce();
     }
 
+    /// Take `doc`'s place as the document, announcing it to the same
+    /// subscribers: what a namespace that took a peer's document whole does,
+    /// so the state kept beside it follows the document that replaced it.
     pub(super) fn replace_document(&mut self, mut doc: AutoCommit) {
         if doc.get_heads() != self.doc.get_heads() {
             self.doc = doc;

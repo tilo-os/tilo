@@ -62,7 +62,7 @@ async fn a_members_device_opens_the_workspaces_tree_from_its_server() {
         &copies,
         WORKSPACE,
         &state.path().join("tree"),
-        (laptop.device_pubkey(), laptop.cert.user_public_key),
+        laptop.device_pubkey(),
         None,
         None,
     )

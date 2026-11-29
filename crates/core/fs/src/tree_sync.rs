@@ -173,6 +173,12 @@ pub trait TreePeer: collab_types::signer::MaybeSendSync {
     fn holds_workspace(&self) -> Option<bool> {
         None
     }
+
+    /// The person the workspace knows this device as, once it holds the workspace: what the
+    /// tree's writes name. `None` while it cannot say.
+    fn acting_as(&self) -> Option<[u8; 32]> {
+        None
+    }
 }
 
 /// A write of one record under way, for the tree sync's own task.
@@ -363,8 +369,9 @@ pub struct Config {
     pub workspace: String,
     /// The certified device the tree's documents name as their writer.
     pub device: [u8; 32],
-    /// The person the device belongs to.
-    pub person: [u8; 32],
+    /// The person the workspace knows the device as, when it said: a tree whose workspace is
+    /// not here yet names no one until its peer says ([`TreePeer::acting_as`]).
+    pub person: Option<[u8; 32]>,
     /// Where the namespace's records are kept between runs, one file per record.
     pub kept_at: PathBuf,
     /// The workspace's records, as this device's peer reads them.
@@ -533,10 +540,12 @@ impl TreeSync {
         // The mount of the person's certified device holds this workspace's tree: every document
         // it publishes starts from the founding every copy of the record derives, and names the
         // person whose changes it carries.
-        let mount = MountAuthor::person(
+        let mount = MountAuthor::in_workspace(
             workspace.clone(),
             hex::encode(device),
-            tilo_actions::MemberId::person(tilo_actions::PersonId::from_root(person)),
+            person.map(|person| {
+                tilo_actions::MemberId::person(tilo_actions::PersonId::from_root(person))
+            }),
         );
         // Reading the kept chunks and indexing every node they name walks the whole tree. On
         // a runtime worker it would hold that worker — and the holder's clients, and the agents
@@ -1058,6 +1067,14 @@ impl Sync {
                 // The holder is stopping: keep what this tree changed and end, rather than
                 // carrying on into a peer that is going.
                 break;
+            }
+            // The tree writes as the person the workspace knows this device as, once it says.
+            if let Some(person) = self.peer.acting_as() {
+                self.namespace
+                    .lock_recover()
+                    .act_as(tilo_actions::MemberId::person(
+                        tilo_actions::PersonId::from_root(person),
+                    ));
             }
             // A reader asked for the tree as the workspace has it now: every record the tree
             // lists is asked of the workspace again, which answers each that did not change in
@@ -2288,7 +2305,7 @@ mod tests {
         let sync = TreeSync::start(Config {
             workspace: "studio".to_owned(),
             device: [1; 32],
-            person: [2; 32],
+            person: Some([2; 32]),
             kept_at: dir.path().join("tree"),
             documents: Arc::clone(&workspace) as Arc<dyn Records>,
             writer: Box::new(Unanswered(Arc::new(std::sync::atomic::AtomicUsize::new(0)))),
@@ -2329,7 +2346,7 @@ mod tests {
             TreeSync::start(Config {
                 workspace: "studio".to_owned(),
                 device: [1; 32],
-                person: [2; 32],
+                person: Some([2; 32]),
                 kept_at,
                 documents: Arc::clone(&workspace) as Arc<dyn Records>,
                 writer: Box::new(Unanswered(Arc::new(std::sync::atomic::AtomicUsize::new(0)))),
@@ -2423,7 +2440,7 @@ mod tests {
         let sync = TreeSync::start(Config {
             workspace: "studio".to_owned(),
             device: [1; 32],
-            person: [2; 32],
+            person: Some([2; 32]),
             kept_at: dir.path().join("tree"),
             documents: Arc::clone(&workspace) as Arc<dyn Records>,
             writer: Box::new(Unanswered(Arc::clone(&writes))),
@@ -2467,7 +2484,7 @@ mod tests {
         let sync = TreeSync::start(Config {
             workspace: "studio".to_owned(),
             device: [1; 32],
-            person: [2; 32],
+            person: Some([2; 32]),
             kept_at: dir.path().join("tree"),
             documents: Arc::clone(&workspace) as Arc<dyn Records>,
             writer: Box::new(Unanswered(Arc::clone(&writes))),

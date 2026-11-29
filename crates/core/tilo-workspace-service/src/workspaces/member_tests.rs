@@ -19,6 +19,7 @@ use super::super::fixtures::{
 use super::MemberDevice;
 use ed25519_dalek::SigningKey;
 use neighbour_wire::NeighbourMsg;
+use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::WorkspaceId;
 use tilo_user_identity::DeviceCapabilities;
 
@@ -1645,7 +1646,9 @@ async fn a_member_copy_says_when_it_caught_up_with_its_serving_device() {
 }
 
 /// A folder whose workspace this device does not hold says it waits for it, and starts by
-/// itself once the workspace arrives: no timer, the arrival wakes it.
+/// itself once the workspace arrives: no timer, the arrival wakes it. Until then its writes name
+/// no one, not the person this device's service runs for; once the workspace is here they name
+/// the person the workspace knows this device as.
 #[cfg(feature = "files")]
 #[tokio::test]
 async fn a_folder_waits_for_a_workspace_this_device_does_not_hold_yet() {
@@ -1667,7 +1670,7 @@ async fn a_folder_waits_for_a_workspace_this_device_does_not_hold_yet() {
         &copies,
         workspace_id,
         &kept.path().join("tree"),
-        (member_cert.device_public_key, member_cert.user_public_key),
+        member_cert.device_public_key,
         Some(store),
         Some(crate::content::fixtures::hosts(false, false).a),
     )
@@ -1682,6 +1685,11 @@ async fn a_folder_waits_for_a_workspace_this_device_does_not_hold_yet() {
         },
     )
     .await;
+    assert_eq!(
+        folder.namespace.lock_recover().mount().named_person(),
+        None,
+        "a folder waiting for its workspace names no one"
+    );
     let joined = copies
         .join_member(&invitation)
         .await
@@ -1692,6 +1700,22 @@ async fn a_folder_waits_for_a_workspace_this_device_does_not_hold_yet() {
         "the folder stops waiting when the workspace arrives",
         async {
             while folder.status().waiting_for_workspace {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
+    let known_as = copies
+        .read_now(&workspace_id.to_string(), |peer| {
+            peer.person_of_device(&member_cert.device_public_key)
+        })
+        .and_then(|(_, person)| person)
+        .expect("the workspace knows the device as its member");
+    let named = tilo_actions::MemberId::person(tilo_actions::PersonId::from_root(known_as));
+    tilo_test_env::within(
+        "the folder names the person the workspace knows the device as",
+        async {
+            while folder.namespace.lock_recover().mount().named_person() != Some(&named) {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
         },
@@ -1725,7 +1749,7 @@ async fn a_folder_opened_before_its_workspace_is_founded_here_stops_waiting_once
         &copies,
         own,
         &kept.path().join("tree"),
-        (cert.device_public_key, cert.user_public_key),
+        cert.device_public_key,
         Some(store),
         Some(crate::content::fixtures::hosts(false, false).a),
     )

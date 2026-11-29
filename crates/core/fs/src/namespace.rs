@@ -375,6 +375,29 @@ impl MountAuthor {
         }
     }
 
+    /// The mount of a certified device holding `workspace`'s tree, which `author` (its device
+    /// key) names, as `person`'s device when the workspace said whose it is: until then it
+    /// names no one ([`Namespace::act_as`]).
+    #[must_use]
+    pub fn in_workspace(
+        workspace: impl Into<String>,
+        author: impl Into<String>,
+        person: Option<tilo_actions::MemberId>,
+    ) -> Self {
+        Self {
+            author: author.into(),
+            person,
+            workspace: workspace.into(),
+        }
+    }
+
+    /// The person whose device the mount is, as what it writes names them: `None` for a mount
+    /// that names no one (yet).
+    #[must_use]
+    pub fn named_person(&self) -> Option<&tilo_actions::MemberId> {
+        self.person.as_ref()
+    }
+
     /// The document that founds `chunk` of a mount's tree: the change every copy of the
     /// record derives, so two mounts of one tree found it as one document.
     pub(super) fn founding(&self, chunk: TreeChunk) -> Option<AutoCommit> {
@@ -559,6 +582,14 @@ fn read_u64(doc: &Chunks, obj: &Obj, key: &str) -> u64 {
     }
 }
 
+/// The actor `person`'s device writes a mount's documents under, from `base`, an actor of its
+/// own.
+fn writer_actor(person: &tilo_actions::MemberId, base: &automerge::ActorId) -> automerge::ActorId {
+    automerge::ActorId::from(
+        collab_types::actors::device_actor(&person.actor_bytes(), base).as_slice(),
+    )
+}
+
 /// `founding`, with an actor of the mount's own for what follows it: the founding change is
 /// nobody's edit, and the root id and the nodes the mount writes after it are its own. An empty
 /// document where the record is not one a founder derives.
@@ -573,16 +604,26 @@ fn started_from(founding: Option<AutoCommit>) -> AutoCommit {
 }
 
 impl Namespace {
+    /// Name what this mount writes from now on as `person`'s, the person whose device the
+    /// workspace knows it as: what it wrote before keeps the name it was written under.
+    pub fn act_as(&mut self, person: tilo_actions::MemberId) {
+        if self.person.as_ref() == Some(&person) {
+            return;
+        }
+        let writer = writer_actor(&person, self.doc.index().get_actor());
+        for (_, held) in self.doc.each_mut() {
+            held.act_as(person.clone(), writer.clone());
+        }
+        self.person = Some(person);
+    }
+
     /// A namespace over `doc`, its documents already in place, with only the root bound and
     /// every derived index empty.
     fn over(mut doc: Chunks, mount: MountAuthor, next_id: u64) -> Self {
         // The person's device writes every document of the mount: the handle keeps two of their
         // computers' actors apart, and every reader names the person from it.
         if let Some(person) = &mount.person {
-            let writer = automerge::ActorId::from(
-                collab_types::actors::device_actor(&person.actor_bytes(), doc.index().get_actor())
-                    .as_slice(),
-            );
+            let writer = writer_actor(person, doc.index().get_actor());
             for (_, held) in doc.each_mut() {
                 held.set_actor(writer.clone());
             }

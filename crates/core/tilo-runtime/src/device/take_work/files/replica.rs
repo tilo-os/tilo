@@ -78,8 +78,8 @@ pub(crate) struct ReplicaParts<'a> {
     pub(crate) author: &'a Author,
     /// Who each write into the folder is made by, from the process that made it.
     pub(crate) writers: Arc<tilo_fs::writer::WriterResolver>,
-    /// This device's key and its person's, as the workspace knows them.
-    pub(crate) keys: ([u8; 32], [u8; 32]),
+    /// This device's key: the person its writes name is the one the workspace knows it as.
+    pub(crate) device: [u8; 32],
     pub(crate) admission: Arc<tilo_fs::admission::FileAdmission>,
     /// The service whose member copy holds the workspace's tree.
     pub(crate) workspaces: Workspaces,
@@ -153,7 +153,7 @@ impl ReplicaFiles {
                     &copies,
                     workspace,
                     &kept_at,
-                    parts.keys,
+                    parts.device,
                     Some(store),
                     Some(content),
                 )
@@ -344,10 +344,7 @@ impl Replicas {
             store: Arc::clone(&self.host.store),
             author: &self.host.author,
             writers: Arc::clone(&self.host.writers),
-            keys: (
-                credentials.device_public_key(),
-                credentials.user_public_key(),
-            ),
+            device: credentials.device_public_key(),
             admission: Arc::new(admission),
             workspaces: service.copies().clone(),
             content: Arc::clone(&self.host.content),

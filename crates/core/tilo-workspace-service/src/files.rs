@@ -66,7 +66,10 @@ pub(crate) const CONTENT_WAIT: Duration = Duration::from_secs(20);
 
 /// Hold `workspace`'s tree in `workspaces`, this device's own service, kept in `kept_at` between
 /// runs, as the device whose key is `device`; its file bytes are kept in `store` and asked of
-/// the workspace through `content`, where this device keeps and asks for them.
+/// the workspace through `content`, where this device keeps and asks for them. The tree's writes
+/// name the person the workspace knows this device as: a device acts in a workspace as the
+/// person it was admitted for there, whichever person this daemon serves. A tree whose workspace
+/// is not here yet names no one until it is.
 ///
 /// # Errors
 /// The kept namespace cannot be read.
@@ -74,18 +77,18 @@ pub async fn start(
     workspaces: &Workspaces,
     workspace: WorkspaceId,
     kept_at: &Path,
-    (device, person): ([u8; 32], [u8; 32]),
+    device: [u8; 32],
     store: Option<Arc<tilo_fs::ContentStore>>,
     content: Option<Arc<RouteContent>>,
 ) -> std::io::Result<TreeSync> {
     // A workspace this device hosts has no device serving it: its copy here is the workspace. One
     // founded here after the folder opened is found hosted then ([`follow`]).
     let hosted = workspaces.hosts_here(workspace).await;
-    let backend = Backend::of(workspaces, workspace, content, hosted);
+    let backend = Backend::of(workspaces, (workspace, device), content, hosted);
     TreeSync::start(tilo_fs::tree_sync::Config {
         workspace: backend.copy.name.clone(),
         device,
-        person,
+        person: tilo_fs::tree_sync::TreePeer::acting_as(&*backend.copy),
         kept_at: kept_at.to_path_buf(),
         documents: Arc::new(backend.reads),
         writer: Box::new(backend.writer),
@@ -110,11 +113,12 @@ impl Backend {
     /// `workspace`'s copy in `workspaces`, followed until the wakes are no longer taken.
     fn of(
         workspaces: &Workspaces,
-        workspace: WorkspaceId,
+        (workspace, device): (WorkspaceId, [u8; 32]),
         content: Option<Arc<RouteContent>>,
         hosted: bool,
     ) -> Self {
         let copy = Arc::new(Copy {
+            device,
             workspaces: workspaces.clone(),
             documents: ServiceDocuments::of(workspaces.clone()),
             writes: ServiceWrites::of(workspaces.clone()),
@@ -150,6 +154,8 @@ impl Backend {
 /// This device's copy of one workspace, a member copy or the one it hosts, as its tree's sync
 /// reads and writes it.
 struct Copy {
+    /// This device's key, as the tree's writer.
+    device: [u8; 32],
     workspaces: Workspaces,
     documents: ServiceDocuments,
     writes: ServiceWrites,
@@ -298,6 +304,13 @@ impl tilo_fs::tree_sync::TreePeer for Copy {
 
     fn host_lacks(&self) -> Option<u32> {
         *self.lacks.lock_recover()
+    }
+
+    /// The person the workspace's copy here knows this device as.
+    fn acting_as(&self) -> Option<[u8; 32]> {
+        self.workspaces
+            .read_now(&self.name, |peer| peer.person_of_device(&self.device))
+            .and_then(|(_, person)| person)
     }
 
     /// The folder waits for the workspace until this device takes it in as a member copy:

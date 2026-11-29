@@ -189,9 +189,9 @@ impl Puts {
         }
         let workspaces = self.workspaces()?;
         let certificate = workspaces.device_cert();
-        let keys = (certificate.device_public_key, certificate.user_public_key);
+        let device = certificate.device_public_key;
         let kept_at = self.root.join(workspace.to_string());
-        let tree = crate::files::start(&workspaces, workspace, &kept_at, keys, None, None)
+        let tree = crate::files::start(&workspaces, workspace, &kept_at, device, None, None)
             .await
             .map_err(|error| format!("the workspace's tree does not open: {error}"))?;
         // A put that opened one meanwhile keeps the first: both sync the same records.

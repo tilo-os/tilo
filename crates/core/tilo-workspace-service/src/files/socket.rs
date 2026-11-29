@@ -276,7 +276,12 @@ async fn serve_one(
         reads,
         writer,
         wakes,
-    } = Backend::of(&workspaces, workspace, Some(content), hosted);
+    } = Backend::of(
+        &workspaces,
+        (workspace, workspaces.device_cert().device_public_key),
+        Some(content),
+        hosted,
+    );
     offers.daemons.connected(&workspace.to_string(), &lender);
     // A version the mount wrote is in its store alone: its manifest is lent by the mount, and
     // its bytes are read through the record content, which reads them from the mount too.

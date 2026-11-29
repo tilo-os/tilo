@@ -257,7 +257,7 @@ impl Service {
         let tree = TreeSync::start(Config {
             workspace,
             device: self.device,
-            person: self.person,
+            person: Some(self.person),
             kept_at,
             documents: Arc::new(Remote(Arc::clone(&self.link))),
             writer: Box::new(Remote(Arc::clone(&self.link))),

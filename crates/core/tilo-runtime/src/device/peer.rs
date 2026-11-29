@@ -439,7 +439,7 @@ impl Peer {
             workspaces,
             workspace,
             &state.join("tree"),
-            (key, person),
+            key,
             Some(Arc::clone(&self.store)),
             Some(Arc::clone(&routed.content)),
         )
