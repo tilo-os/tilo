@@ -16,6 +16,8 @@ pub struct ServiceResources {
     workspaces: Workspaces,
     /// The runtime the service makes its writes on.
     runtime: Option<tokio::runtime::Handle>,
+    /// The runtime the service carries the reads that take a store's lock on.
+    reads: Option<tokio::runtime::Handle>,
 }
 
 impl ServiceResources {
@@ -25,13 +27,15 @@ impl ServiceResources {
         Self {
             workspaces: service.workspaces().clone(),
             runtime: service.writes_runtime(),
+            reads: service.reads_runtime(),
         }
     }
 }
 
-/// `work` done on the service's writes thread, when it has one: a write holds the workspace's lock
-/// while it waits, and the broker's thread that asked may block on that lock to answer a read, so
-/// the write must not need that thread, or any other a read can block, to finish.
+/// `work` done on `runtime`, one of the service's own threads, when it has one. A write holds the
+/// workspace's lock while it waits, so it must not need the thread that asked, or any other a
+/// read can block, to finish; and a read that takes the store's lock waits there for a write,
+/// never on the broker's thread, which answers every app's commands.
 pub(super) async fn on_the_service<T: Send + 'static>(
     runtime: Option<tokio::runtime::Handle>,
     work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
@@ -49,13 +53,19 @@ impl ResourceServices for ServiceResources {
     fn command(&self, context: &ResourceRequestContext, command: Command) -> ResourceAnswer {
         let context = context.clone();
         let workspaces = self.workspaces.clone();
-        // A read answers where it is asked: it takes no lock a write holds, so the one thread
-        // that makes the service's writes must not be the queue every read of every app waits
-        // in.
         if !command.writes() {
-            return Box::pin(async move {
+            // What the store's index holds is answered here, at once: it is read off the copy
+            // the store's last write published, which takes no lock.
+            if let Some(answer) = workspaces.read_index_now(&context, &command) {
+                return Box::pin(std::future::ready(answer));
+            }
+            // Any other read takes the store's lock, which a write holds while it commits: it
+            // waits on the service's reads threads, never on the thread that asked, which answers
+            // every app's commands, nor on the one thread that makes the service's writes.
+            let reads = self.reads.clone();
+            return Box::pin(on_the_service(reads, async move {
                 Box::pin(workspaces.resource_command(&context, command)).await
-            });
+            }));
         }
         let runtime = self.runtime.clone();
         Box::pin(async move {

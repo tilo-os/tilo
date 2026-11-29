@@ -141,6 +141,10 @@ mod writes;
 mod writes_thread;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use writes_thread::WritesThread;
+#[cfg(not(target_arch = "wasm32"))]
+mod reads_threads;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use reads_threads::ReadsThreads;
 // The workspace's one vault, Passwords' document, as this device holds it.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod vault;
@@ -2815,7 +2819,7 @@ impl Workspaces {
         let Ok(reading) = self.reading_now(workspace).await else {
             return false;
         };
-        reading.store().get(kind, id, &|_| true).is_some()
+        reading.store.index().get(kind, id).is_some()
     }
 
     /// What the change `hash` of the resource store's document `doc` of `workspace` wrote: each
@@ -2863,7 +2867,7 @@ impl Workspaces {
         id: &str,
     ) -> Option<collab_types::store::Indexed> {
         let reading = self.reading_now(workspace).await.ok()?;
-        reading.store().get(kind, id, &|_| true).cloned()
+        reading.store.index().get(kind, id).cloned()
     }
 
     /// The message `id` of `workspace`, as its own record holds it: who sent it and when, and

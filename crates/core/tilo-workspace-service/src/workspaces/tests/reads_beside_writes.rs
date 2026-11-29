@@ -145,3 +145,57 @@ async fn reads_see_whole_writes_and_a_writer_its_own() {
     }
     server.shutdown().await;
 }
+
+/// While a write holds the store, a read of a note and a count of notes answer at once, from the
+/// index the last write left: neither waits for the store.
+#[tokio::test]
+async fn an_index_read_answers_while_a_write_holds_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let keys = Arc::new(TestGroupKeys::default());
+    let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
+    let workspaces = server.workspaces().clone();
+    workspaces.set_member_device(Arc::new(crate::workspaces::MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    declare_app(&server, APP, &surface());
+    let workspace = workspaces.create("Notes").await.unwrap().workspace;
+    crate::workspaces::fixtures::install_app(&workspaces, &workspace, APP)
+        .await
+        .unwrap();
+    let written = workspaces
+        .own_resource_command(&workspace, APP, titled(1, "on"), Vec::new())
+        .await;
+    assert!(matches!(written, Ok(Reply::Written)), "{written:?}");
+    let person = hex::encode(cert.user_public_key);
+    let reading = workspaces.inner.readings.held(&workspace).unwrap();
+    let held = reading.store.lock();
+    let (answers, answered) = std::sync::mpsc::channel();
+    std::thread::spawn({
+        let (workspaces, workspace) = (workspaces.clone(), workspace.clone());
+        move || {
+            let get = Command::Get {
+                kind: NOTE.to_owned(),
+                id: "note-1".to_owned(),
+            };
+            for command in [get, titled_count("on")] {
+                let _ = answers.send(workspaces.read_record_now(&workspace, &person, &command));
+            }
+        }
+    });
+    let at_once = std::time::Duration::from_secs(5);
+    let note = answered
+        .recv_timeout(at_once)
+        .expect("the note reads at once");
+    assert!(
+        matches!(note, Some(Ok(Reply::Resource(Some(_))))),
+        "{note:?}"
+    );
+    let count = answered
+        .recv_timeout(at_once)
+        .expect("the count reads at once");
+    assert!(matches!(count, Some(Ok(Reply::Count(1)))), "{count:?}");
+    drop(held);
+    server.shutdown().await;
+}

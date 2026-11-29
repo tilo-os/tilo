@@ -565,7 +565,6 @@ impl Resources {
         // A document the store holds but has not placed names no readers yet: its set is not
         // known here, and its keys are asked of the set the device's key service keeps for it.
         self.store
-            .lock()
             .index()
             .readers(doc)
             .filter(|readers| !readers.is_empty())
@@ -2917,6 +2916,35 @@ impl Workspaces {
             .map(|reading| read_from(&reading, reader, command))
     }
 
+    /// Answer an app's read `command`, sent on the route `context` names, from the copy of the
+    /// store's index its last write published, at once and without any lock: `None` for a command
+    /// that reads anything else, or a workspace whose reading is not kept here yet, which
+    /// [`Self::resource_command`] answers.
+    #[cfg(feature = "apps")]
+    pub fn read_index_now(
+        &self,
+        context: &tilo_broker_core::services::ResourceRequestContext,
+        command: &collab_types::store::wire::Command,
+    ) -> Option<Result<collab_types::store::wire::Reply, String>> {
+        use collab_types::store::wire::Command;
+        if !matches!(
+            command,
+            Command::Get { .. }
+                | Command::Query(_)
+                | Command::Fields { .. }
+                | Command::Count { .. }
+                | Command::Values { .. }
+                | Command::Positions { .. }
+                | Command::PageAt { .. }
+        ) {
+            return None;
+        }
+        let reading = self.inner.readings.held(context.workspace_id())?;
+        let reader = person_reading(context.reader());
+        let may_read = may_read_in(&reading, &reader);
+        tilo_resource_store::wire::read_index(&reading.store.index(), command, &may_read).map(Ok)
+    }
+
     /// The resources the store document `document` of `workspace` holds now, by kind and id:
     /// what search reads of one document at a time, from the store the workspace is read
     /// through, without its lock. `None` when this server does not know what the workspace is
@@ -2928,10 +2956,9 @@ impl Workspaces {
         document: &str,
     ) -> Option<Vec<(String, String)>> {
         let reading = self.inner.readings.held(workspace)?;
-        let store = reading.store.lock();
+        let index = reading.store.index();
         Some(
-            store
-                .index()
+            index
                 .held(document)
                 .map(|(kind, id)| (kind.to_owned(), id.to_owned()))
                 .collect(),

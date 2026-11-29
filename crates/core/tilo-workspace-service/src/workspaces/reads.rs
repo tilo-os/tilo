@@ -285,13 +285,13 @@ impl Workspaces {
     /// Whether `workspace`'s store holds `app`'s record `resource`, whoever may read it.
     pub fn holds_resource(&self, workspace: &str, app: &str, resource: &str) -> bool {
         self.inner.readings.held(workspace).is_some_and(|held| {
-            let store = held.store.lock();
+            let index = held.store.index();
             self.inner
                 .host
                 .surfaces
                 .kinds_of(app)
                 .iter()
-                .any(|kind| store.index().get(kind, resource).is_some())
+                .any(|kind| index.get(kind, resource).is_some())
         })
     }
 
