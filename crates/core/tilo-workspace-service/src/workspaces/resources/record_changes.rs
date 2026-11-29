@@ -17,13 +17,24 @@ use super::super::{HostedWorkspace, Workspaces};
 /// `stamp`, when one is given: the history it had stays where it was. Nothing held writes an
 /// empty document.
 ///
+/// `founding` is the founding the record is made with in the workspace it is written into, when
+/// its kind derives one there: the change every holder of that workspace makes alike. It is
+/// applied before `held` is copied onto it, so the containers the content keeps its items in are
+/// the ones every holder opens, rather than others made beside them, which a holder would read as
+/// empty.
+///
 /// # Errors
-/// `held` does not read as a document, or its content does not copy.
+/// `held` does not read as a document, its content does not copy, or the founding does not apply.
 pub(super) fn written_afresh(
     held: Option<&[u8]>,
     stamp: Option<&Stamp>,
+    founding: Option<Vec<AmChange>>,
 ) -> Result<automerge::AutoCommit, String> {
     let mut moved = automerge::AutoCommit::new();
+    if let Some(founding) = founding {
+        tilo_automerge::ApplyIncoming::apply_incoming(&mut moved, founding)
+            .map_err(|error| error.to_string())?;
+    }
     if let Some(held) = held {
         let held = automerge::AutoCommit::load(held).map_err(|error| error.to_string())?;
         tilo_resource::evolution::copy_into(&held, &mut moved)
@@ -620,18 +631,29 @@ impl Workspaces {
         let mut store = self.store_of(hosted);
         let kind = kind_of(&self.inner.host.surfaces, &store, app, None, record)
             .ok_or_else(|| format!("{app} keeps no record {record} in {workspace}"))?;
-        // A copy holds only what its founding wrote, under the move verb: any other
-        // step is someone's write since, which a withdrawal never takes away.
+        // A copy holds only what its founding wrote — the change every holder derives of the
+        // record here, and its steps — and the move that filled it, under the move verb: any
+        // other step is someone's write since, which a withdrawal never takes away.
+        let founding: Vec<ChangeHash> = store
+            .founding(&kind, record)
+            .map_err(|error| error.to_string())?
+            .unwrap_or_default()
+            .iter()
+            .map(automerge::Change::hash)
+            .collect();
         let written = store
             .content_document(&kind, record)
             .map_err(|error| error.to_string())?
             .is_some_and(|held| {
-                held.get_changes(&[]).iter().any(|change| {
-                    change
-                        .message()
-                        .and_then(Stamp::read)
-                        .is_some_and(|(_, stamp)| stamp.verb != tilo_resource_store::MOVE_VERB)
-                })
+                held.get_changes(&[])
+                    .iter()
+                    .filter(|change| !founding.contains(&change.hash()))
+                    .any(|change| {
+                        change
+                            .message()
+                            .and_then(Stamp::read)
+                            .is_some_and(|(_, stamp)| stamp.verb != tilo_resource_store::MOVE_VERB)
+                    })
             });
         if written {
             return Err(format!(
@@ -667,15 +689,21 @@ impl Workspaces {
         let (kind, held) = self
             .taken_out(from, (app, record), (caller, author), &stamp)
             .await?;
-        let content = written_afresh(held.as_deref(), Some(&stamp))?
-            .get_changes(&[])
-            .into_iter()
-            .collect();
-
         let destination = self
             .workspace(to)
             .await
             .map_err(|error| error.to_string())?;
+        let founding = {
+            let mut hosted = destination.lock().await;
+            self.store_of(&mut hosted)
+                .founding(&kind, target)
+                .map_err(|error| error.to_string())?
+        };
+        let content = written_afresh(held.as_deref(), Some(&stamp), founding)?
+            .get_changes(&[])
+            .into_iter()
+            .collect();
+
         // Both sides admit their change: keep the arrival, then the departure.
         self.found_moved(
             (destination, std::sync::Arc::clone(&device)),
@@ -2352,6 +2380,67 @@ mod tests {
                     .and_then(|(value, _)| value.into_string().ok())
             });
         assert_eq!(title.as_deref(), Some("Plan B"), "a written copy stays");
+    }
+
+    /// A copied record starts from the founding every holder derives of it in the workspace it
+    /// goes to: the change every device makes for the record there is part of the copy's content,
+    /// and the list it keeps its items in is the one every holder opens. A copy founded without
+    /// it holds two lists side by side at the same field, and a member opening it reads the one
+    /// its own founding made: the copy looks empty to them.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_copied_record_starts_from_the_founding_every_holder_derives_there() {
+        use automerge::ReadDoc as _;
+        let dir = tempfile::tempdir().unwrap();
+        let (host, kitchen_id, garage) = Box::pin(two_rooms(dir.path())).await;
+        let workspaces = host.workspaces();
+        let me = caller_of(workspaces, &kitchen_id);
+        write(
+            workspaces,
+            &kitchen_id,
+            "groceries",
+            first_item(
+                (&kitchen_id, "groceries"),
+                "laptop",
+                "Milk",
+                &me.acting().by,
+            ),
+        )
+        .await
+        .expect("the note is founded on the list every holder derives");
+
+        workspaces
+            .copy_record((&kitchen_id, &garage), (NOTES, "groceries", "copy-1"), &me)
+            .await
+            .expect("the copy is made");
+
+        let (founding, held) = {
+            let state = workspaces.workspace(&garage).await.unwrap();
+            let mut hosted = state.lock().await;
+            let mut store = workspaces.store_of(&mut hosted);
+            let founding = store
+                .founding(NOTE, "copy-1")
+                .expect("the note's founding derives")
+                .expect("the notes app declares the note's type");
+            let held = store
+                .content_document(NOTE, "copy-1")
+                .expect("the copy reads here")
+                .expect("the copy is held")
+                .clone();
+            drop(store);
+            (founding, held)
+        };
+        assert!(!founding.is_empty(), "the note's kind founds with a change");
+        for change in founding {
+            assert!(
+                held.get_change_by_hash(&change.hash()).is_some(),
+                "the copy starts from the founding every holder derives in Garage"
+            );
+        }
+        assert_eq!(
+            items_in(workspaces, &garage, "copy-1").await,
+            ["Milk"],
+            "the copy keeps what the note held"
+        );
     }
 
     /// A copy the workspace it leaves refuses (the person's agent may not move notes out of it)

@@ -42,7 +42,9 @@ impl Workspaces {
         let (kind, held) = self
             .taken_out(from, (app, record), (caller, device.device()), &stamp)
             .await?;
-        let content = written_afresh(held.as_deref(), None)?.save();
+        // The ask carries what the record holds as it is: the workspace it is taken into founds
+        // it there, on the founding every holder of that workspace derives.
+        let content = written_afresh(held.as_deref(), None, None)?.save();
         self.may(to, caller, OFFER_VERB)
             .await
             .map_err(|_| format!("{to} does not let you ask it to take a record in"))?;
@@ -98,10 +100,6 @@ impl Workspaces {
             .map_err(|error| format!("the ask {offer} carries no record: {error}"))?;
         let device = self.member_identity()?;
         let stamp = Self::move_stamp(&device, caller);
-        let content = written_afresh(Some(&held), Some(&stamp))?
-            .get_changes(&[])
-            .into_iter()
-            .collect();
         let founded = collab_types::document::DocumentId::minted()
             .as_str()
             .to_owned();
@@ -109,6 +107,16 @@ impl Workspaces {
             .workspace(workspace)
             .await
             .map_err(|error| error.to_string())?;
+        let founding = {
+            let mut hosted = destination.lock().await;
+            self.store_of(&mut hosted)
+                .founding(kind, &founded)
+                .map_err(|error| error.to_string())?
+        };
+        let content = written_afresh(Some(&held), Some(&stamp), founding)?
+            .get_changes(&[])
+            .into_iter()
+            .collect();
         let author = device.device();
         self.found_moved(
             (destination, device),
