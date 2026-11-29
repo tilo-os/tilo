@@ -134,6 +134,9 @@ impl NavPaint {
         label: &'a str,
     ) -> NavRowFace<'a> {
         let mut face = plain_face(spec, rect, label);
+        if let Some(tone) = spec.tone {
+            face.swatch = Some(tone.color(&self.theme));
+        }
         if spec.badge.is_some() {
             let codes: Vec<&str> = spec.section_badges.iter().map(String::as_str).collect();
             face.badge_column = Some(tilo_ui_base::text_render::with_layout_renderer(

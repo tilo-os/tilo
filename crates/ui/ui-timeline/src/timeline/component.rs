@@ -7,7 +7,7 @@ use tilo_ui_base::{
 };
 
 use super::widget::{ItemEvents, Timeline};
-use super::{TimelineItem, TimelineMode, TimelineTone, local_day_minute};
+use super::{ItemMenu, TimelineItem, TimelineMode, TimelineTone, local_day_minute};
 
 /// A day, week or month as a time grid: events at their hours laid side by side where they
 /// overlap, an all-day lane, the line where now is, and a month of days with what stands on each.
@@ -89,6 +89,10 @@ pub struct TimelineItemProps {
     pub tone: TimelineTone,
     /// Which column it takes among the events it overlaps, from 1; 0 lays it out by itself.
     pub stack: i64,
+    /// The item's own menu (a right click, the Menu key, a long press): what is done to the
+    /// item itself, in the order the view writes it, run by the shared context menu.
+    #[component(part)]
+    pub menu: Vec<tilo_ui::widget::MenuPart>,
     /// It was pressed: carries the resource it stands for.
     #[component(event(value = ResourceId))]
     pub pressed: Event,
@@ -102,19 +106,29 @@ pub struct TimelineItemProps {
 
 tilo_ui_base::part_type!(TimelineItemProps);
 
-/// The grid's items and each item's own handlers, in order.
-fn place(props: Vec<TimelineItemProps>, theme: &Theme) -> (Vec<TimelineItem>, Vec<ItemEvents>) {
+/// The grid's items, each item's own handlers, and each item's own menu, in order.
+fn place(
+    props: Vec<TimelineItemProps>,
+    theme: &Theme,
+) -> (Vec<TimelineItem>, Vec<ItemEvents>, Vec<ItemMenu>) {
     let mut items = Vec::with_capacity(props.len());
     let mut events = Vec::with_capacity(props.len());
+    let mut menus = Vec::new();
     for each in props {
         events.push(ItemEvents {
             press: each.pressed.clone(),
             moved: each.moved.clone(),
             resized: each.resized.clone(),
         });
+        if !each.menu.is_empty() {
+            menus.push(ItemMenu {
+                key: each.key.clone(),
+                parts: each.menu.clone(),
+            });
+        }
         items.push(item(each, theme));
     }
-    (items, events)
+    (items, events, menus)
 }
 
 fn item(props: TimelineItemProps, theme: &Theme) -> TimelineItem {
@@ -168,9 +182,10 @@ impl Described for Timeline {
         let _ = key;
         let theme = Theme::dark();
         let (anchor, _) = local_day_minute(props.start);
-        let (items, events) = place(props.items, &theme);
+        let (items, events, menus) = place(props.items, &theme);
         let mut timeline = Timeline::new(props.range, anchor, items);
         timeline.item_events = events;
+        timeline.item_menus = menus;
         timeline.slot = props.slot.max(1);
         timeline.zoom = props.zoom.max(0.1);
         timeline.min_rows = usize::try_from(props.rows.max(0)).unwrap_or(0);
@@ -186,12 +201,13 @@ impl Described for Timeline {
     fn set_props(&mut self, props: TimelineProps) -> bool {
         let theme = self.theme_for_props().unwrap_or_else(Theme::dark);
         let (anchor, _) = local_day_minute(props.start);
-        let (items, events) = place(props.items, &theme);
+        let (items, events, menus) = place(props.items, &theme);
         let forward = anchor >= self.anchor;
         self.min_rows = usize::try_from(props.rows.max(0)).unwrap_or(0);
         let period_changed = props.range != self.mode || anchor != self.anchor;
         self.retarget(props.range, anchor, items, period_changed && forward);
         self.item_events = events;
+        self.item_menus = menus;
         self.slot = props.slot.max(1);
         self.zoom = props.zoom.max(0.1);
         self.show_now = props.show_now;

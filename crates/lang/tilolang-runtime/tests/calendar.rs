@@ -938,15 +938,19 @@ mod cases {
             );
             s.repeat(&e, "Repeat.weekly");
             let w = s.place("agenda");
-            let bands: Vec<String> = of_kind(w.tree(), "ui.Section")
+            // One list holds the coming days: each row says the day it stands under, and the
+            // shared list draws that day's band.
+            let bands: Vec<String> = of_kind(w.tree(), "ui.ListItem")
                 .iter()
-                .filter_map(|section| text_prop_opt(section, "title"))
+                .filter_map(|item| text_prop_opt(item, "group"))
                 .collect();
             // Tokyo is nine hours on, so the late evening of the 24th is the 25th there.
             assert!(
                 bands.contains(&"2026-11-25".to_owned()),
                 "the band is the event's own day: {bands:?}"
             );
+            let lists = of_kind(w.tree(), "ui.VirtualList").len();
+            assert_eq!(lists, 1, "one scrolling list holds what is coming");
         }
 
         phase the_month_shows_a_series_in_every_week_it_meets;
@@ -1545,6 +1549,9 @@ mod cases {
                 "give_hours",
                 "show_today",
                 "sync_calendar",
+                "hide_calendar",
+                "show_calendar",
+                "duplicate",
             ] {
                 assert!(
                     meta.actions.iter().any(|a| a.name == name),
@@ -2343,6 +2350,159 @@ mod cases {
                 .find(|n| text_prop_opt(n, "label").as_deref() == Some("New project"))
                 .expect("the project's place");
             assert_eq!(project.props.get("count"), Some(&Value::Int(1)));
+        }
+
+        phase an_agent_keeps_a_calendar_out_of_the_window_and_shows_it_again;
+        // Keeping a calendar out is a typed action: the person's own window record says which
+        // calendars it holds out, the window draws their name as hidden, and their events leave
+        // the week until it is shown again.
+        {
+            let s = sheet();
+            s.opened();
+            let k = s.make_calendar("Work");
+            let work = k.clone();
+            let e = s.call_ref(
+                "new_event",
+                &[
+                    ("c", Value::resource(&s.root)),
+                    ("title", Value::text("Standup")),
+                    ("day", Value::some(Value::text(TODAY))),
+                    ("at", Value::some(Value::text("2026-11-24T09:00:00Z"))),
+                ],
+            );
+            s.call(
+                "file_in",
+                &[("e", Value::resource(&e)), ("k", Value::resource(&k))],
+            );
+            s.call(
+                "new_event",
+                &[
+                    ("c", Value::resource(&s.root)),
+                    ("title", Value::text("Lunch")),
+                    ("day", Value::some(Value::text(TODAY))),
+                    ("at", Value::some(Value::text("2026-11-24T12:00:00Z"))),
+                ],
+            );
+            s.call(
+                "hide_calendar",
+                &[("c", Value::resource(&s.root)), ("k", Value::resource(&k))],
+            );
+            let shown = s.projected(&s.root, "displays");
+            assert_eq!(shown.len(), 1, "one window record, the person's own");
+            assert!(
+                shown[0]["fields"]["hidden"]
+                    .as_str()
+                    .is_some_and(|held| held.contains(&work.id_string())),
+                "the calendar is kept out: {shown:#?}"
+            );
+            let w = s.timeline("week");
+            let shown = drawn(w.tree());
+            assert!(shown.iter().any(|t| t == "Lunch"), "{shown:?}");
+            assert!(
+                !shown.iter().any(|t| t == "Standup"),
+                "a calendar kept out leaves the week: {shown:?}"
+            );
+            let w = s.root_window();
+            let place = of_kind(w.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|n| text_prop_opt(n, "label").as_deref() == Some("Work"))
+                .expect("the calendar's place");
+            assert_eq!(
+                text_prop_opt(place, "secondary").as_deref(),
+                Some("Hidden"),
+                "the calendar says it is kept out"
+            );
+            // Its dot is its colour, from the theme's series.
+            let tone = format!("{:?}", place.props.get("tone"));
+            assert!(tone.contains("neutral"), "no colour of its own is a neutral dot: {tone}");
+            s.call(
+                "set_calendar_color",
+                &[
+                    ("k", Value::resource(&k)),
+                    ("color", s.case("Color", "Color.emerald")),
+                ],
+            );
+            let w = s.root_window();
+            let place = of_kind(w.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|n| text_prop_opt(n, "label").as_deref() == Some("Work"))
+                .expect("the calendar's place");
+            let tone = format!("{:?}", place.props.get("tone"));
+            assert!(
+                tone.contains("second"),
+                "emerald is the series' second place, and the dot names it: {tone}"
+            );
+            s.call(
+                "show_calendar",
+                &[("c", Value::resource(&s.root)), ("k", Value::resource(&k))],
+            );
+            let w = s.timeline("week");
+            assert!(
+                drawn(w.tree()).iter().any(|t| t == "Standup"),
+                "shown again, its events are back"
+            );
+        }
+
+        phase an_events_own_menu_is_on_the_grid_and_runs_what_it_offers;
+        // A right click, the Menu key or a long press on an event opens its own menu: open it,
+        // duplicate it, or delete it.
+        {
+            let s = sheet();
+            s.opened();
+            let e = s.make("Standup", TODAY);
+            let w = s.timeline("week");
+            // The menu's rows stand with the grid's item, in the order the view writes them.
+            let labels: Vec<String> = of_kind(w.tree(), "ui.MenuItem")
+                .iter()
+                .filter_map(|n| text_prop_opt(n, "label"))
+                .collect();
+            assert!(
+                labels.iter().any(|l| l == "Open")
+                    && labels.iter().any(|l| l == "Duplicate")
+                    && labels.iter().any(|l| l == "Delete event"),
+                "the event's own menu: {labels:?}"
+            );
+            let duplicate = of_kind(w.tree(), "ui.MenuItem")
+                .into_iter()
+                .find(|n| text_prop_opt(n, "label").as_deref() == Some("Duplicate"))
+                .expect("Duplicate")
+                .key
+                .clone();
+            let mut w = w;
+            w.fire(&duplicate, "choose").unwrap();
+            w.poll_patches().unwrap();
+            assert_eq!(
+                s.projected(&s.root, "events").len(),
+                2,
+                "the menu's Duplicate copied the event"
+            );
+            let _ = e;
+        }
+
+        phase a_duplicate_copies_what_the_event_is_where_and_for_whom;
+        {
+            let s = sheet();
+            let e = s.make("Standup", TODAY);
+            s.call(
+                "invite",
+                &[
+                    ("e", Value::resource(&e)),
+                    ("name", Value::text("Ada")),
+                    ("email", Value::text("ada@example.org")),
+                ],
+            );
+            s.call(
+                "set_categories",
+                &[("e", Value::resource(&e)), ("categories", Value::List(vec![Value::text("Team")]))],
+            );
+            let copy = s.call_ref("duplicate", &[("e", Value::resource(&e))]);
+            assert_eq!(s.text(&copy, "title"), "Standup");
+            assert_eq!(s.text(&copy, "start"), "2026-11-24T09:00:00");
+            assert_eq!(s.text(&copy, "end"), "2026-11-24T10:00:00");
+            assert_eq!(s.text(&copy, "key"), "", "a copy is a new entry");
+            assert_eq!(s.projected(&copy, "attendees").len(), 1);
+            assert_eq!(s.projected(&copy, "categories").len(), 1);
+            assert_ne!(copy.id_string(), e.id_string());
         }
 
         phase a_tasks_page_offers_any_day_for_its_due;

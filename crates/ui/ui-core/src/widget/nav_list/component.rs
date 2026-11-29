@@ -94,6 +94,9 @@ pub struct NavItemProps {
     pub label: String,
     /// Its glyph.
     pub icon: Option<Icon>,
+    /// The colour it is marked in, from the theme's series: a calendar's own colour, a list's.
+    /// A dot where the glyph stands, so the place is found by its colour and follows the theme.
+    pub tone: Option<tilo_ui_base::chart_palette::SeriesTone>,
     /// A quieter line under the name: what the place holds as it stands (the line half-written
     /// in its draft, where a conversation last left off).
     pub secondary: Option<String>,
@@ -138,6 +141,9 @@ impl From<NavItemProps> for NavItem {
         }
         if let Some(icon) = props.icon {
             item = item.icon(icon);
+        }
+        if let Some(tone) = props.tone {
+            item = item.tone(tone);
         }
         if let Some(secondary) = props.secondary {
             item = item.secondary(secondary);

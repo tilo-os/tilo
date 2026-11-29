@@ -1073,6 +1073,11 @@ d-nd2mftjh = Window
     .w-previous-or-next-period = Vorheriger oder nächster Zeitraum
     .w-close-a-sheet-or-a-menu = Ein Blatt oder ein Menü schließen
     .w-show-this-reference = Diese Übersicht zeigen
+    .w-open = Öffnen
+    .w-move-to = Nach { $name } verschieben
+    .w-duplicate = Duplizieren
+    .w-delete-event = Termin löschen
+    .w-cancel-this-date = Dieses Datum absagen
 d-li3ayrd7 = Woche
 
 d-dykpzvq6 = Monat
@@ -1105,8 +1110,7 @@ d-kergju7m = Account notices
 d-uc6iwdpn = Agenda
     .w-new-event = Neuer Termin
     .w-nothing-scheduled-in-the-next-three = In den nächsten drei Wochen ist nichts geplant
-    .w-all-day = Ganztägig
-
+    .w-what-is-coming = Was kommt
 d-nx5lspqo = Tasks
     .w-new-task-in = New task in { $name }
     .w-new-task = New task
@@ -1323,3 +1327,69 @@ d-xw3xflwt = Stunden zurückgeben
 d-7swl2djk = Make all day~present
 
 d-ghposjss = Give hours~present
+
+d-qdscp6je = Anzeige
+    .doc = Das Fenster einer Person: die Kalender, die sie darin ausblendet.
+    .noun = { $count ->
+        [one] Anzeige
+       *[other] Anzeigen
+    }
+
+d-2pw46jms = Ausgeblendet
+    .doc = Die Kalender, die sie aus dem Fenster ausblendet, als ihre Kennungen.
+
+d-ozfqicun = Anzeigen
+    .doc = Das Fenster jeder Person: die Kalender, die sie darin ausblendet, ein Eintrag je Person.
+
+d-i2idt76g = Kalender ausblenden
+    .doc = Blendet einen Kalender aus dem Fenster der Person aus: seine Termine verlassen die Woche, den Monat und die Agenda, und sein Name sagt, dass er ausgeblendet ist, bis er wieder gezeigt wird.
+    .did = hat einen Kalender aus dem Fenster ausgeblendet
+
+d-i2idt76g-k = Kalender
+
+d-dop6p4fm = Kalender zeigen
+    .doc = Zeigt einen Kalender wieder im Fenster der Person.
+    .did = hat einen Kalender im Fenster gezeigt
+    .w-it-is-shown-already = Er wird schon gezeigt
+
+d-dop6p4fm-k = Kalender
+
+d-45oagd7s = Duplizieren
+    .doc = Kopiert einen Termin daneben: wie er heißt, wann und wo er ist und wer kommt, als neuen Eintrag seines Kalenders, ohne Daten einer Reihe dahinter.
+    .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
+    .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
+
+d-n3f64efj = Show calendar~present
+
+d-6oepdofg = Duplicate~present
+
+d-t4ua5zqk = Zeile der Agenda
+    .doc = Eine Zeile dessen, was kommt, unter dem Tag, an dem sie steht.
+    .noun = { $count ->
+        [one] Zeile
+       *[other] Zeilen
+    }
+
+d-kv45267b = Tag
+    .doc = Der Tag, unter dessen Band sie steht.
+
+d-vpd7dfaq = Termin
+    .doc = Der Termin an einem seiner Zeitpunkte, wo die Zeile einer ist.
+
+d-kvxh6hdw = Aufgabe
+    .doc = Die an dem Tag fällige Aufgabe, wo die Zeile eine ist.
+
+d-xx34klu7 = Um
+    .doc = Der Zeitpunkt, an dem die Zeile eines Termins steht; Mitternacht des Tages für eine Aufgabe.
+
+d-t4ua5zqk-filter-day = Tag
+
+d-t4ua5zqk-filter-event = Termin
+
+d-t4ua5zqk-filter-task = Aufgabe
+
+d-t4ua5zqk-filter-at = Um
+
+
+d-po3e54mi = Termin der Agenda
+    .w-all-day = Ganztägig

@@ -1253,10 +1253,36 @@ impl Reconciler {
         tilo_ui_webview::set_window_surface(outer_surface);
         #[cfg(not(target_arch = "wasm32"))]
         ui::terminal::set_window_sessions(outer_terminals);
-        built.unwrap_or_else(|error| {
+        let element = built.unwrap_or_else(|error| {
             self.note_broken(node, &error);
             self.text_of(node, "", TextRole::Caption)
-        })
+        });
+        Self::with_item_menu(element)
+    }
+
+    /// The element with the menu its own items offer: a grid whose items name a menu of their
+    /// own (a calendar's event) opens it where the press or the Menu key lands, through the
+    /// shared menu, as a list's row opens its row's.
+    fn with_item_menu(content: Element) -> Element {
+        let Some(timeline) = content
+            .as_any()
+            .and_then(|any| any.downcast_ref::<tilo_ui_timeline::Timeline>())
+        else {
+            return content;
+        };
+        if !timeline.has_item_menus() {
+            return content;
+        }
+        Box::new(ui::widget::ContextMenuArea::over_content(
+            content,
+            |content, at| {
+                content
+                    .as_any()
+                    .and_then(|any| any.downcast_ref::<tilo_ui_timeline::Timeline>())
+                    .map(|timeline| timeline.menus_at(at))
+                    .unwrap_or_default()
+            },
+        ))
     }
 
     /// Bring `widget`, built for the component node `old_node`, to `new_node`: its props in place

@@ -11593,6 +11593,28 @@
           }
         },
         {
+          "name": "tone",
+          "doc": "The colour it is marked in, from the theme's series: a calendar's own colour, a list's. A dot where the glyph stands, so the place is found by its colour and follows the theme.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "SeriesTone",
+                "cases": [
+                  "first",
+                  "second",
+                  "third",
+                  "fourth",
+                  "fifth",
+                  "sixth",
+                  "seventh",
+                  "eighth",
+                  "neutral"
+                ]
+              }
+            }
+          }
+        },
+        {
           "name": "secondary",
           "doc": "A quieter line under the name: what the place holds as it stands (the line half-written in its draft, where a conversation last left off).",
           "type": {
@@ -12860,7 +12882,7 @@
           "doc": "The colour it picks from the theme's series.",
           "type": {
             "choice": {
-              "name": "TimelineTone",
+              "name": "SeriesTone",
               "cases": [
                 "first",
                 "second",
@@ -12879,6 +12901,20 @@
           "name": "stack",
           "doc": "Which column it takes among the events it overlaps, from 1; 0 lays it out by itself.",
           "type": "int"
+        }
+      ],
+      "parts": [
+        {
+          "name": "menu",
+          "doc": "The item's own menu (a right click, the Menu key, a long press): what is done to the item itself, in the order the view writes it, run by the shared context menu.",
+          "accepts": {
+            "one_of": [
+              "MenuItem",
+              "MenuSeparator",
+              "EmojiBar"
+            ]
+          },
+          "many": true
         }
       ],
       "events": [

@@ -217,6 +217,13 @@ type Calendar (origin: caldav.calendar, title: name) {
     writable: Bool = true
 }
 
+/// One person's window: the calendars they keep out of it. It is the person's own, so every
+/// member keeps their own out, and one person's window never hides a calendar from another's.
+type Display (readers: author) {
+    /// The calendars they keep out of the window, as their ids.
+    hidden: Text = ""
+}
+
 /// The workspace's events and its calendars.
 type Calendars {
     events: Collection<Event>
@@ -226,6 +233,8 @@ type Calendars {
     /// Every task the calendar keeps, in the order people put them.
     tasks: Collection<Task>
     projects: Collection<Project>
+    /// Each member's own window: the calendars they keep out of it, one record each.
+    displays: Collection<Display>
     /// The moment the window stands on: the day it shows, at that day's midnight where the person
     /// is, so the timeline's anchor is the day itself whatever their zone. This week when they
     /// open the calendar.
@@ -1159,6 +1168,36 @@ action sync_account(a: Account) (icon: .refresh, label: "Sync again") {
     outside("caldav.check", a.key)
 }
 
+/// Keeps a calendar out of the person's window: its events leave the week, the month and the
+/// agenda, and its name says it is hidden, until it is shown again.
+action hide_calendar(c: Calendars, k: Calendar) (
+    icon: .eye_off,
+    label: "Hide {k.name}",
+    did: "kept a calendar out of the window",
+) {
+    // Their record is made the first time they keep a calendar out, and their word is the only
+    // one that writes it.
+    let d = c.displays.first() ?? c.displays.insert(Display())
+    d.hidden = kept_out(d.hidden, k.id())
+}
+
+/// Shows a calendar in the person's window again.
+action show_calendar(c: Calendars, k: Calendar) (
+    icon: .eye,
+    label: "Show {k.name}",
+    did: "showed a calendar in the window",
+) {
+    require hidden_list(hidden_ids(c)).contains(k.id()) "It is shown already"
+    let d = c.displays.first() ?? c.displays.insert(Display())
+    d.hidden = shown_again(d.hidden, k.id())
+}
+
+/// Which calendars the person's window keeps out, as their ids: empty for a window that keeps
+/// none out.
+fn hidden_ids(c: Calendars) -> Text {
+    if let d = c.displays.first() { d.hidden } else { "" }
+}
+
 /// Adds a calendar of the workspace's own.
 action new_calendar(c: Calendars) -> Calendar (icon: .calendar, label: "New calendar") {
     c.calendars.insert(Calendar(name: std.say("New calendar")))
@@ -1167,6 +1206,57 @@ action new_calendar(c: Calendars) -> Calendar (icon: .calendar, label: "New cale
 /// Renames a calendar.
 action rename_calendar(k: Calendar, name: Text) {
     k.name = name
+}
+
+/// Copies an event beside it: what it is called, when it is, where it is and who is coming, as
+/// a new entry of its calendar, with no dates of a series behind it.
+action duplicate(e: Event) -> Event (icon: .copy, label: "Duplicate") {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    let made = calendar.events.insert(copied(e))
+    for g in e.attendees {
+        made.attendees.insert(
+            Attendee(name: g.name, email: g.email, status: g.status, role: g.role),
+        )
+    }
+    for c in e.categories {
+        made.categories.add(c)
+    }
+    for d in e.recurrence_weekdays {
+        made.recurrence_weekdays.add(d)
+    }
+    for d in e.exdates {
+        made.exdates.add(d)
+    }
+    made
+}
+
+/// An event's fields as the copy of it starts: everything but the ids its server knows it by,
+/// its dates of a series standing apart, and the collections filled beside it.
+fn copied(e: Event) -> Event {
+    Event(
+        title: e.title,
+        start: e.start,
+        end: e.end,
+        all_day: e.all_day,
+        timezone: e.timezone,
+        location: e.location,
+        notes: e.notes,
+        body: e.body,
+        recurrence: e.recurrence,
+        repeat: e.repeat,
+        recurrence_every: e.recurrence_every,
+        recurrence_until: e.recurrence_until,
+        recurrence_count: e.recurrence_count,
+        day: e.day,
+        end_day: e.end_day,
+        color: e.color,
+        filed_under: e.filed_under,
+        organizer: e.organizer,
+        calendar: e.calendar,
+        remind: e.remind,
+        remind_min: e.remind_min,
+    )
 }
 
 /// Deletes an event.
@@ -1979,25 +2069,25 @@ fn repeating_in(c: Calendars, k: Option<Calendar>, hidden: Text) -> List<Event> 
     }
 }
 
-/// The calendars the window keeps out of it, as their ids.
-fn hidden_ids(hidden: Text) -> List<Text> {
+/// The calendars a window record keeps out of it, as a list of their ids.
+fn hidden_list(hidden: Text) -> List<Text> {
     hidden.split(",").filter(id -> id != "")
 }
 
 /// Whether an event is in a calendar the window shows: an event of the workspace's own always is.
 fn kept(e: Event, hidden: Text) -> Bool {
-    if let k = e.calendar { not hidden_ids(hidden).contains(k.id()) } else { true }
+    if let k = e.calendar { not hidden_list(hidden).contains(k.id()) } else { true }
 }
 
 /// The calendars the window keeps out, with one more kept out.
 fn kept_out(hidden: Text, id: Text) -> Text {
-    let kept = hidden_ids(hidden).filter(x -> x != id).join(",")
+    let kept = hidden_list(hidden).filter(x -> x != id).join(",")
     if kept == "" { id } else { "{kept},{id}" }
 }
 
 /// The calendars the window keeps out, with one shown again.
 fn shown_again(hidden: Text, id: Text) -> Text {
-    hidden_ids(hidden).filter(x -> x != id).join(",")
+    hidden_list(hidden).filter(x -> x != id).join(",")
 }
 
 /// What a task list is called, in the window's title and its empty state.
@@ -2475,9 +2565,6 @@ view window(c: Calendars) {
     state place: Text = "month"
     state chosen: Option<Calendar> = .none
     state searched: Text = ""
-    // The calendars this person keeps out of the window, as their ids: a display choice of
-    // theirs, kept with the window and not the workspace.
-    state hidden: Text = ""
     // The task list the window shows, and the project it is narrowed to when one is chosen.
     state smart: Text = "today"
     state task_project: Option<Project> = .none
@@ -2514,6 +2601,7 @@ view window(c: Calendars) {
         .then(set(smart, "done"))
         .then(set(task_project, .none))
     let day = c.anchor_at.day()
+    let hidden = hidden_ids(c)
     let week_start = day.start_of_week()
     let period = if place == "month" {
         let first = first_of_month(day)
@@ -2654,27 +2742,29 @@ view window(c: Calendars) {
                         on select: set(chosen, .none)
                     }
                     for k in c.calendars.filter(k -> k.account == "") {
-                        calendar_place(k, chosen, hidden)
+                        calendar_place(c, k, chosen, hidden)
                     }
                 }
                 for a in c.accounts {
                     ui.NavSection(account_name(a)) {
                         for k in c.calendars.filter(k -> k.account == a.key) {
-                            calendar_place(k, chosen, hidden)
+                            calendar_place(c, k, chosen, hidden)
                         }
                     }
                 }
             }
         }
         content: {
-            stack(gap: .related, fill: true) {
-                account_notices(c)
-                if place == "agenda" {
-                    agenda(c, chosen, searched, hidden)
-                } else if place == "tasks" {
-                    tasks(c, smart, task_project, searched)
-                } else {
-                    timeline(c, chosen, searched, hidden, place, picked)
+            if place == "agenda" {
+                agenda(c, chosen, searched, hidden)
+            } else {
+                stack(gap: .related, fill: true) {
+                    account_notices(c)
+                    if place == "tasks" {
+                        tasks(c, smart, task_project, searched)
+                    } else {
+                        timeline(c, chosen, searched, hidden, place, picked)
+                    }
                 }
             }
         }
@@ -2689,23 +2779,41 @@ view window(c: Calendars) {
 
 /// One calendar in the sidebar: choosing it shows its events alone, and its menu keeps it out
 /// of the window or shows it again, and asks its account's server for what it holds.
-template view calendar_place(k: Calendar, chosen: State<Option<Calendar>>, hidden: State<Text>) {
+template view calendar_place(
+    c: Calendars,
+    k: Calendar,
+    chosen: State<Option<Calendar>>,
+    hidden: Text,
+) {
     ui.NavItem(
         k.id(),
         k.name,
         icon: .calendar,
         item: k,
-        secondary: if hidden_ids(hidden).contains(k.id()) { std.say("Hidden") } else { "" },
+        tone: if k.color == "emerald" {
+            .second
+        } else if k.color == "amber" {
+            .third
+        } else if k.color == "red" {
+            .fourth
+        } else if k.color == "blue" {
+            .fifth
+        } else if k.color == "violet" {
+            .sixth
+        } else if k.color == "slate" {
+            .seventh
+        } else if k.color == "indigo" { .first } else { .neutral },
+        secondary: if hidden_list(hidden).contains(k.id()) { std.say("Hidden") } else { "" },
     ) {
         on select: set(chosen, .some(k))
         menu: {
-            if hidden_ids(hidden).contains(k.id()) {
+            if hidden_list(hidden).contains(k.id()) {
                 ui.MenuItem(std.say("Show"), icon: .eye) {
-                    on choose: set(hidden, shown_again(hidden, k.id()))
+                    on choose: show_calendar(c, k)
                 }
             } else {
                 ui.MenuItem(std.say("Hide"), icon: .eye_off) {
-                    on choose: set(hidden, kept_out(hidden, k.id()))
+                    on choose: hide_calendar(c, k)
                 }
             }
             if k.account != "" {
@@ -3015,6 +3123,7 @@ template view timeline_item(
     asked_end: State<Option<Time>>,
 ) {
     let colour = event_colour(e)
+    let others = calendar.calendars.filter(k -> e.calendar != .some(k))
     ui.TimelineItem(
         e,
         title: e.title,
@@ -3043,6 +3152,26 @@ template view timeline_item(
         on resized(item: Event, end_at: Time): ended(item, end_at)
             .then(set(asked, item))
             .then(set(asked_end, end_at))
+        menu: {
+            ui.MenuItem(std.say("Open"), icon: .external_link) {
+                on choose: open(e)
+            }
+            if not others.is_empty() {
+                ui.MenuSeparator()
+                for k in others {
+                    ui.MenuItem(std.say("Move to {k.name}"), icon: .calendar) {
+                        on choose: file_in(e, k)
+                    }
+                }
+            }
+            ui.MenuSeparator()
+            ui.MenuItem(std.say("Duplicate"), icon: .copy) {
+                on choose: duplicate(e)
+            }
+            ui.MenuItem(std.say("Delete event"), icon: .trash, destructive: true) {
+                on choose: remove(calendar, e)
+            }
+        }
     }
 }
 
@@ -3057,6 +3186,7 @@ template view timeline_occurrence(
     asked_end: State<Option<Time>>,
 ) {
     let colour = event_colour(e)
+    let others = calendar.calendars.filter(k -> e.calendar != .some(k))
     ui.TimelineItem(
         e,
         title: e.title,
@@ -3084,6 +3214,26 @@ template view timeline_occurrence(
         on resized(item: Event, end_at: Time): set(asked, item)
             .then(set(asked_from, at))
             .then(set(asked_end, end_at))
+        menu: {
+            ui.MenuItem(std.say("Open"), icon: .external_link) {
+                on choose: open(e)
+            }
+            if not others.is_empty() {
+                ui.MenuSeparator()
+                for k in others {
+                    ui.MenuItem(std.say("Move to {k.name}"), icon: .calendar) {
+                        on choose: file_in(e, k)
+                    }
+                }
+            }
+            ui.MenuSeparator()
+            ui.MenuItem(std.say("Duplicate"), icon: .copy) {
+                on choose: duplicate(e)
+            }
+            ui.MenuItem(std.say("Cancel this date"), icon: .x, destructive: true) {
+                on choose: cancel_occurrence(e, at)
+            }
+        }
     }
 }
 
@@ -3098,49 +3248,58 @@ view agenda(c: Calendars, chosen: Option<Calendar>, searched: Text, hidden: Text
     } else {
         c.events.matching(Event.coming).filter(e -> kept(e, hidden))
     }
-    let rows = coming.flat_map(
+    let moments_shown = coming.flat_map(
         e -> moments(e, from, to).map(at -> Moment(event: e, at: at, day: day_of(e, at))),
     )
-    let shown = rows.filter(r -> found(r, searched))
+    let shown = moments_shown.filter(r -> found(r, searched))
     // The tasks due in the same days, each on the day it is due: what is coming is the day's
     // work, not only what stands on a calendar.
     let due = c.tasks.filter(
         t -> t.parent == .none and task_in(t, from, to) and task_named(t, searched),
     )
-    stack(gap: .group, fill: true) {
-        ui.Scroll(fill: 1.0) {
-            page {
-                if shown.is_empty() and due.is_empty() {
-                    ui.EmptyState(
-                        std.say("Nothing scheduled in the next three weeks"),
-                        icon: .calendar,
-                    )
-                } else {
-                    // One band per day, its events at their own moments and its tasks beside
-                    // them, each opening where it stands.
-                    stack(gap: .group) {
-                        for day in days_between(from, to) {
-                            let on_day = shown.filter(r -> r.day == day).sort_by(.at)
-                            let due_on = due.filter(t -> t.due == .some(day))
-                            if not on_day.is_empty() or not due_on.is_empty() {
-                                section("{day}") {
-                                    for r in on_day {
-                                        ui.ListRow(
-                                            title: r.event.title,
-                                            secondary: r.event.location,
-                                            item: r.event,
-                                            icon: .calendar,
-                                            meta: if r.event.all_day {
-                                                std.say("All day")
-                                            } else { r.at.clock() },
-                                            motion: .brisk,
-                                        ) {
-                                            on activate: open(r.event)
-                                        }
-                                    }
-                                    for t in due_on {
-                                        agenda_task(t)
-                                    }
+    // One row after another, each under the day it stands on: the shared list draws the day's
+    // band and holds the rows to the room the window leaves them.
+    let rows = agenda_rows(from, to, shown, due)
+    // What each account's server says of itself stands over the days, and the list takes the
+    // rest of the column, the entry at its foot: the shared list holds the rows to the room the
+    // window leaves, however many days they fill.
+    stack(gap: .related, fill: true) {
+        account_notices(c)
+        ui.Docked(fill: 1.0) {
+            foot: {
+                stack {
+                    std.add_entry(std.say("New event"), new_event(c))
+                }
+            }
+            if rows.is_empty() {
+                ui.EmptyState(std.say("Nothing scheduled in the next three weeks"), icon: .calendar)
+            } else {
+                stack(fill: 1.0, padding: .section) {
+                    ui.VirtualList(
+                        name: std.say("What is coming"),
+                        fill: 1.0,
+                        narrow: space.compact,
+                    ) {
+                        on activate(x: Event): open(x)
+                        // A day's events and its tasks are rows of the one list, each naming
+                        // the record it stands for so pressing it opens that record's page.
+                        for r in rows {
+                            if let e = r.event {
+                                ui.ListItem(
+                                    item: e,
+                                    group: r.day.iso(),
+                                    presence: lenses(e).find(l -> not l.mine)?.who,
+                                ) {
+                                    agenda_event(e, r.at)
+                                }
+                            } else if let t = r.task {
+                                ui.ListItem(
+                                    item: t,
+                                    group: r.day.iso(),
+                                    done: t.done,
+                                    presence: lenses(t).find(l -> not l.mine)?.who,
+                                ) {
+                                    agenda_task(t)
                                 }
                             }
                         }
@@ -3148,8 +3307,43 @@ view agenda(c: Calendars, chosen: Option<Calendar>, searched: Text, hidden: Text
                 }
             }
         }
-        std.add_entry(std.say("New event"), new_event(c))
     }
+}
+
+/// What is coming, day by day: each day's events at their moments, then the tasks due on it.
+fn agenda_rows(from: Date, to: Date, shown: List<Moment>, due: List<Task>) -> List<AgendaRow> {
+    let rows: List<AgendaRow> = []
+    for day in days_between(from, to) {
+        for r in shown.filter(x -> x.day == day).sort_by(.at) {
+            rows = rows + [AgendaRow(day: day, event: .some(r.event), at: r.at)]
+        }
+        for t in due.filter(x -> x.due == .some(day)).sort_by(.title) {
+            rows = rows + [AgendaRow(day: day, task: .some(t))]
+        }
+    }
+    rows
+}
+
+/// One row of what is coming, under the day it stands on.
+type AgendaRow {
+    /// The day whose band it stands under.
+    day: Date
+    /// The event at one of its moments, where the row is one.
+    event: Option<Event> = .none
+    /// The task due that day, where the row is one.
+    task: Option<Task> = .none
+    /// The moment an event's row stands at; the day's midnight for a task.
+    at: Time = Time("1970-01-01T00:00:00Z")
+}
+
+/// An event's own row: its name, its place and the moment it stands at.
+view agenda_event(e: Event, at: Time) {
+    row(
+        e.title,
+        icon: .calendar,
+        secondary: e.location,
+        meta: if e.all_day { std.say("All day") } else { at.clock() },
+    )
 }
 
 /// The tasks: the list chosen in the sidebar, its entry at the foot, each opening where it
@@ -3165,7 +3359,7 @@ view tasks(c: Calendars, smart: Text, project: Option<Project>, searched: Text) 
     let listed = if searched.is_empty() { found } else { found.matching(searched) }
     let title = if let p = project { p.name } else { task_list_name(smart) }
     let placeholder = if let p = project { "New task in {p.name}" } else { "New task" }
-    stack(gap: .group, fill: true) {
+    stack(gap: .group, fill: true, padding: .section) {
         ui.Text(title, role: .title)
         ui.Docked {
             foot: {
@@ -3745,6 +3939,22 @@ scenario "an event" -> Event {
     )
     e.attendees.insert(Attendee(name: "Sam Rivera", email: "sam@example.org"))
     e
+}
+
+/// One date of a repeating event on its own, open: the page it shows where it stands.
+scenario "a moment" -> Moment {
+    let e = calendar.events.insert(
+        Event(
+            title: "Standup",
+            start: "2026-06-29T09:00:00",
+            end: "2026-06-29T09:15:00",
+            day: Date("2026-06-29"),
+            end_day: Date("2026-06-29"),
+            recurrence: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+            repeat: .weekdays,
+        ),
+    )
+    Moment(event: e, at: Time("2026-06-30T09:00:00Z"), day: Date("2026-06-30"))
 }
 
 /// One task on its own, open: the page a person reads of it, its step beside it.

@@ -121,6 +121,60 @@ impl ChartPalette {
     }
 }
 
+/// A colour from the theme's categorical series, by the name a view writes: one palette for
+/// every mark and place that has a colour of its own — a chart's series, a calendar's colour,
+/// a list's row, a sidebar's dot.
+///
+/// The cases are the palette's places, not hues: the theme decides what `first` is, so a
+/// workspace's material and its light, dark and high-contrast modes all tint the same mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SeriesTone {
+    #[default]
+    First,
+    Second,
+    Third,
+    Fourth,
+    Fifth,
+    Sixth,
+    Seventh,
+    Eighth,
+    /// No colour of its own: the theme's tertiary ink.
+    Neutral,
+}
+
+impl SeriesTone {
+    /// The colour it stands for on `theme`.
+    #[must_use]
+    pub fn color(self, theme: &Theme) -> Color {
+        if self == Self::Neutral {
+            return theme.tokens.colors.text_tertiary;
+        }
+        let index = match self {
+            Self::First | Self::Neutral => 0,
+            Self::Second => 1,
+            Self::Third => 2,
+            Self::Fourth => 3,
+            Self::Fifth => 4,
+            Self::Sixth => 5,
+            Self::Seventh => 6,
+            Self::Eighth => 7,
+        };
+        ChartPalette::from_theme(theme).categorical(index)
+    }
+}
+
+crate::choice!(SeriesTone, "SeriesTone", {
+    First => "first",
+    Second => "second",
+    Third => "third",
+    Fourth => "fourth",
+    Fifth => "fifth",
+    Sixth => "sixth",
+    Seventh => "seventh",
+    Eighth => "eighth",
+    Neutral => "neutral",
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;

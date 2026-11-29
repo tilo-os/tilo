@@ -14,6 +14,44 @@ tilo_test_env::scenario! {
     /// Overlapping events share a day's width, and each gesture lands the one typed change.
     fn the_grid_lays_overlapping_events_side_by_side_and_each_gesture_lands_its_change;
 
+    phase an_items_menu_is_the_items_and_runs_where_it_is_opened;
+    {
+        let queue: tilo_ui_base::Intents<Fired> = tilo_ui_base::Intents::default();
+        let mut timeline = week(Date::new(2026, 8, 31).unwrap());
+        let day = timeline.days[2];
+        timeline.set_items_for_test(vec![item(0, day, 10 * 60, 11 * 60)]);
+        timeline.set_item_events_for_test(vec![item_events(&queue)]);
+        assert!(
+            timeline.menus_at(None).is_empty(),
+            "no menu, nothing to open"
+        );
+        // A menu the view wrote for the item, named by the item's key.
+        let menu = ItemMenu {
+            key: timeline.items[0].id.clone(),
+            parts: vec![tilo_ui::widget::MenuPart::Item(
+                tilo_ui_controls::widget::MenuItemProps {
+                    label: "Duplicate".into(),
+                    ..Default::default()
+                },
+            )],
+        };
+        timeline.set_item_menus_for_test(vec![menu]);
+        assert!(timeline.has_item_menus());
+        let rect = timeline.rect_for_test(0).unwrap();
+        let entries = timeline.menus_at(Some(rect.center()));
+        assert_eq!(entries.len(), 1, "the item under the pointer offers its menu");
+        assert_eq!(
+            entries[0].item().label(),
+            Some("Duplicate"),
+            "the entry is the one the view wrote"
+        );
+        let elsewhere = Point::new(rect.center().x, rect.y0 - 40.0);
+        assert!(
+            timeline.menus_at(Some(elsewhere)).is_empty(),
+            "nothing under the pointer where no item stands"
+        );
+    }
+
     phase overlapping_events_take_their_own_column;
     {
         let split = |index, of| Split { index, of };

@@ -25,6 +25,8 @@ pub struct NavItemSpec {
     pub badge: Option<String>,
     pub section_badges: Rc<Vec<String>>,
     pub swatch: Option<Color>,
+    /// The series place a dot stands for, where the item names one.
+    pub tone: Option<tilo_ui_base::chart_palette::SeriesTone>,
     pub art: Option<super::NavArt>,
     pub checked: Option<bool>,
     pub level: Option<f32>,
@@ -508,6 +510,7 @@ impl NavModel {
                     badge: item.badge.clone(),
                     section_badges: Rc::clone(badges),
                     swatch: item.swatch,
+                    tone: item.tone,
                     art: item.art.clone(),
                     checked,
                     level: item.level,

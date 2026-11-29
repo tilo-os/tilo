@@ -84,52 +84,18 @@ tilo_ui_base::choice!(TimelineMode, "TimelineMode", {
 });
 
 /// The colour an item is tinted with, chosen from the theme's categorical series so a calendar's
-/// colours follow the workspace's material like every other chart and mark.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TimelineTone {
-    #[default]
-    First,
-    Second,
-    Third,
-    Fourth,
-    Fifth,
-    Sixth,
-    Seventh,
-    Eighth,
-    Neutral,
-}
+/// colours follow the workspace's material like every other chart and mark: the shared palette's
+/// places, under the name the timeline has always given them.
+pub use tilo_ui_base::chart_palette::SeriesTone as TimelineTone;
 
-impl TimelineTone {
-    #[must_use]
-    pub fn color(self, theme: &Theme) -> Color {
-        if self == Self::Neutral {
-            return theme.tokens.colors.text_tertiary;
-        }
-        let index = match self {
-            Self::First | Self::Neutral => 0,
-            Self::Second => 1,
-            Self::Third => 2,
-            Self::Fourth => 3,
-            Self::Fifth => 4,
-            Self::Sixth => 5,
-            Self::Seventh => 6,
-            Self::Eighth => 7,
-        };
-        tilo_ui_base::chart_palette::ChartPalette::from_theme(theme).categorical(index)
-    }
+/// What one item on the grid offers in its own menu: the parts the view wrote for it, run by
+/// the shared context menu when a right click, the Menu key or a long press opens it on that item.
+#[derive(Clone, Debug, Default)]
+pub struct ItemMenu {
+    /// The item's stable key, which its parts belong to.
+    pub key: String,
+    pub parts: Vec<tilo_ui::widget::MenuPart>,
 }
-
-tilo_ui_base::choice!(TimelineTone, "TimelineTone", {
-    First => "first",
-    Second => "second",
-    Third => "third",
-    Fourth => "fourth",
-    Fifth => "fifth",
-    Sixth => "sixth",
-    Seventh => "seventh",
-    Eighth => "eighth",
-    Neutral => "neutral",
-});
 
 /// Something on the grid, as the grid draws it.
 ///

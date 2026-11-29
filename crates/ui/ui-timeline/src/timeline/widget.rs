@@ -42,6 +42,8 @@ pub struct Timeline {
     pub show_now: bool,
     pub(crate) items: Vec<TimelineItem>,
     pub(crate) item_events: Vec<ItemEvents>,
+    /// Each item's own menu, by the item's key.
+    pub(crate) item_menus: Vec<super::ItemMenu>,
     pub(crate) slot: i64,
     pub(crate) zoom: f64,
     pub(crate) min_rows: usize,
@@ -132,6 +134,7 @@ impl Timeline {
             today,
             show_now: true,
             item_events: vec![ItemEvents::default(); items.len()],
+            item_menus: Vec::new(),
             items,
             slot: super::SNAP_MIN,
             zoom: 1.0,
@@ -320,6 +323,31 @@ impl Timeline {
             ),
             splits[index],
         ))
+    }
+
+    /// Whether any item of the grid offers a menu of its own.
+    #[must_use]
+    pub fn has_item_menus(&self) -> bool {
+        !self.item_menus.is_empty()
+    }
+
+    /// What the menu of the item at `at` runs: the item under the pointer, or the item the
+    /// keyboard stands on when the menu is opened from the keys. Nothing where the grid holds no
+    /// menu for it.
+    #[must_use]
+    pub fn menus_at(&self, at: Option<Point>) -> Vec<tilo_ui::widget::MenuEntry> {
+        let index = match at {
+            Some(point) => self.item_at(point).map(|(index, _)| index),
+            None => self.focus,
+        };
+        let Some(item) = index.and_then(|index| self.items.get(index)) else {
+            return Vec::new();
+        };
+        self.item_menus
+            .iter()
+            .find(|menu| menu.key == item.id)
+            .map(|menu| tilo_ui::widget::attached::menu_entries(menu.parts.clone()))
+            .unwrap_or_default()
     }
 
     fn item_at(&self, point: Point) -> Option<(usize, Rect)> {
@@ -840,6 +868,11 @@ impl Timeline {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_item_events_for_test(&mut self, events: Vec<ItemEvents>) {
         self.item_events = events;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_item_menus_for_test(&mut self, menus: Vec<super::ItemMenu>) {
+        self.item_menus = menus;
     }
 }
 

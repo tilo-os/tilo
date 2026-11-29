@@ -260,6 +260,9 @@ pub struct NavItem {
     pub status_label: Option<(String, Tone)>,
     pub badge: Option<String>,
     pub swatch: Option<Color>,
+    /// The colour it is marked in, from the theme's series: what `swatch` is, by a name, so the
+    /// dot follows the theme rather than a colour a view baked in.
+    pub tone: Option<tilo_ui_base::chart_palette::SeriesTone>,
     pub art: Option<NavArt>,
     pub checked: Option<bool>,
     pub level: Option<f32>,
@@ -336,6 +339,7 @@ impl NavItem {
             status_label: None,
             badge: None,
             swatch: None,
+            tone: None,
             art: None,
             person: None,
             unread: false,
@@ -466,6 +470,14 @@ impl NavItem {
     #[must_use]
     pub fn swatch(mut self, color: Color) -> Self {
         self.swatch = Some(color);
+        self
+    }
+
+    /// A dot in the theme's series place `tone`, in the icon's place: the colour a place has of
+    /// its own, kept as the palette's name so it follows the theme it is drawn on.
+    #[must_use]
+    pub fn tone(mut self, tone: tilo_ui_base::chart_palette::SeriesTone) -> Self {
+        self.tone = Some(tone);
         self
     }
 
