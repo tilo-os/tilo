@@ -422,7 +422,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "PeerId" = "alias u64"
 "Piece" = "struct"
 "Piece.app_id" = "#0 String"
-"Piece.bytes" = "#4 Vec<u8>"
+"Piece.bytes" = "#4 Vec<u8> with=serde_bytes"
 "Piece.hash" = "#1 String"
 "Piece.offset" = "#3 u64"
 "Piece.total" = "#2 u64"
