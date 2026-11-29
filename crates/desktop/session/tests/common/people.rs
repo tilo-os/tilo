@@ -2114,8 +2114,15 @@ impl Device {
 
     /// Ask the device's session `request` , as `tilo-control` does, and return its answer.
     pub fn ask(&self, request: &Value) -> Value {
-        let mut stream = UnixStream::connect(&self.control)
-            .unwrap_or_else(|error| panic!("{}'s control socket: {error}", self.label));
+        let mut stream = UnixStream::connect(&self.control).unwrap_or_else(|error| {
+            panic!(
+                "{}'s control socket: {error}; its session {}, its daemon {}; it last logged:\n{}",
+                self.label,
+                ended(self.shell.or_else(|| self.child.as_ref().map(Child::id))),
+                ended(self.daemon.as_ref().map(Child::id)),
+                self.read_line_of_log(),
+            )
+        });
         // A request that asks the shell to hold its answer (`wait_ms`) is answered when what it
         // waits for happens: the read outlives that wait by the suite's hang bound, so a shell still
         // waiting for a change is waited for rather than reported as one that did not answer.
@@ -2890,6 +2897,28 @@ fn stacks(pid: u32) -> String {
     match read {
         Ok(output) => String::from_utf8_lossy(&output.stdout).into_owned(),
         Err(error) => format!("(gdb did not read them: {error})"),
+    }
+}
+
+/// Whether the process `pid` still runs, and its wait status when it ended unreaped
+/// (the kernel keeps it in `/proc/<pid>/stat`'s last field).
+fn ended(pid: Option<u32>) -> String {
+    let Some(pid) = pid else {
+        return "never started".to_owned();
+    };
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Err(_) => format!("{pid} is gone"),
+        Ok(stat) => match stat
+            .rsplit(") ")
+            .next()
+            .and_then(|rest| rest.split(' ').next())
+        {
+            Some("Z") => format!(
+                "{pid} exited (wait status {})",
+                stat.trim_end().rsplit(' ').next().unwrap_or("?")
+            ),
+            state => format!("{pid} runs ({})", state.unwrap_or("?")),
+        },
     }
 }
 
