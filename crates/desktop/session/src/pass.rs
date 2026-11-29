@@ -712,6 +712,15 @@ impl Session {
             self.compositor.layer_settle_deadline(),
             Some(self.update_finish.next_deadline()),
             Some(self.backup_reminder.next_deadline()),
+            // A search still filling in: an application's answer arrives on its own clock, so the
+            // loop looks again at the search's pace. Without this the pass that takes the answer
+            // in waits for some other event, and the card keeps saying it is searching after the
+            // answer came.
+            self.shared
+                .handle
+                .search_expecting()
+                .then(|| now.checked_add(tilo_session_core::desktop::state::SEARCH_ANSWER_POLL))
+                .flatten(),
         ];
         deadlines.into_iter().flatten().min()
     }
