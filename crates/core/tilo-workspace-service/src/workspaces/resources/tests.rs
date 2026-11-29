@@ -11,19 +11,18 @@ use std::collections::BTreeMap;
 use collab_types::store::{Cell, Resource, Value};
 use tilo_resource_store::Stamp;
 
-/// A workspace keeps its chain as parts of its store: 26 documents, a thousand
-/// resources each. The process is killed rather than stopped, so nothing is kept as it
-/// goes: a start reads each document's snapshot of the index, not the document, and a
-/// read is answered from that index.
-#[test]
-fn a_store_a_hard_stop_left_answers_from_its_index() {
-    /// Parts of the chain.
-    const PARTS: usize = 26;
-    /// Resources each part holds.
-    const EACH: usize = 1_000;
-    let dir = tempfile::tempdir().unwrap();
+/// Parts of the chain [`hard_stopped`] keeps.
+const PARTS: usize = 26;
+/// Resources each part holds.
+const EACH: usize = 1_000;
+
+/// A workspace that keeps its chain as parts of its store, 26 documents of a thousand
+/// resources each, in `dir`, then a hard stop: every write answered, as a write is once the
+/// log is flushed, and the process killed, so nothing writes the store out. The workspace's
+/// record and id.
+fn hard_stopped(dir: &std::path::Path) -> (std::path::PathBuf, tilo_server_protocol::WorkspaceId) {
     let id = tilo_server_protocol::WorkspaceId::new();
-    let file = dir.path().join("workspace.workspace");
+    let file = dir.join("workspace.workspace");
     let mut resources = super::Resources::open(&file, id);
     let stamp = Stamp::default();
     for part in 0..PARTS {
@@ -50,15 +49,21 @@ fn a_store_a_hard_stop_left_answers_from_its_index() {
         let doc = format!("*/{kind}#0");
         resources.kept(&doc, &before).unwrap();
     }
-    // Every write answered, as a write is once the log is flushed; then a hard stop: the
-    // process is killed, so nothing writes the store out.
     let log = resources.change_log();
     log.sync(log.appended()).unwrap();
     std::mem::forget(resources);
+    (file, id)
+}
 
-    let started = std::time::Instant::now();
+/// A workspace keeps its chain as parts of its store and is killed rather than stopped, so
+/// nothing is kept as it goes ([`hard_stopped`]): a start reads each document whole once and
+/// keeps its snapshot of the index, and a read is answered from that index without opening a
+/// document.
+#[test]
+fn a_store_a_hard_stop_left_answers_from_its_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let (file, id) = hard_stopped(dir.path());
     let reopened = super::Resources::open(&file, id);
-    let opened = started.elapsed();
     let store = reopened.store();
     assert_eq!(
         store.in_memory(),
@@ -78,8 +83,28 @@ fn a_store_a_hard_stop_left_answers_from_its_index() {
     );
     assert_eq!(store.in_memory(), 0, "reading it opened no document");
     drop(store);
+    drop(reopened);
+    // The next start reads the snapshots the first one kept, and no document.
+    let again = super::Resources::open(&file, id);
+    assert_eq!(again.store().count("issue25", &[], &|_| true), EACH);
+}
+
+/// The start after a hard stop ([`hard_stopped`]) reads 26 documents of a thousand resources
+/// whole and indexes them in under half a second, built optimised as a host runs it:
+/// `t test workspace-write-cost`. A debug build measures the compiler's leftovers and the
+/// node's other jobs, not the start.
+#[test]
+#[ignore = "measured in an optimised build, by the workspace-write-cost check"]
+fn a_start_after_a_hard_stop_reads_its_chain_within_half_a_second() {
+    let dir = tempfile::tempdir().unwrap();
+    let (file, id) = hard_stopped(dir.path());
+    let started = std::time::Instant::now();
+    let reopened = super::Resources::open(&file, id);
+    let opened = started.elapsed();
+    assert_eq!(reopened.store().count("issue13", &[], &|_| true), EACH);
+    println!("a start after a hard stop, {PARTS} documents of {EACH} resources: {opened:?}");
     assert!(
-        opened < std::time::Duration::from_secs(2),
+        opened < std::time::Duration::from_millis(500),
         "the start took {opened:?}"
     );
 }
