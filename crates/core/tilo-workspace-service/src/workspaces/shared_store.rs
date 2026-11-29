@@ -1,0 +1,88 @@
+//! A workspace's one store, as the workspace's writes and every reader outside its lock share it.
+//!
+//! The store is taken whole by one caller at a time ([`SharedStore::lock`]). How long a caller
+//! waited for it, and how long it was held, is said at the `store_lock` target: a read that waits
+//! behind a write is the time an app's command spends queued, whatever the machine's load.
+
+use std::panic::Location;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use tilo_lock::MutexRecover as _;
+use tilo_resource_store::Store;
+
+/// A wait or a hold at least this long is said at debug.
+const NOTED: Duration = Duration::from_millis(1);
+
+/// A wait or a hold at least this long is said at info: an app's command that queued this long
+/// for the store shows in a window's open.
+const LONG: Duration = Duration::from_millis(50);
+
+/// The store a workspace's writes and its readers share. See the module docs.
+pub(super) struct SharedStore {
+    store: Mutex<Store>,
+}
+
+impl SharedStore {
+    pub(super) fn new(store: Store) -> Self {
+        Self {
+            store: Mutex::new(store),
+        }
+    }
+
+    /// The store, held by this caller alone until the guard drops.
+    #[track_caller]
+    pub(super) fn lock(&self) -> StoreGuard<'_> {
+        let asked = tilo_clock::now();
+        let store = self.store.lock_recover();
+        let taken = tilo_clock::now();
+        let waited = taken.saturating_duration_since(asked);
+        let at = Location::caller();
+        if waited >= NOTED {
+            said(waited, "waited for", at);
+        }
+        StoreGuard { store, taken, at }
+    }
+}
+
+/// The store, held: see [`SharedStore::lock`].
+pub(super) struct StoreGuard<'a> {
+    store: MutexGuard<'a, Store>,
+    taken: Instant,
+    at: &'static Location<'static>,
+}
+
+impl std::ops::Deref for StoreGuard<'_> {
+    type Target = Store;
+
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl std::ops::DerefMut for StoreGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Store {
+        &mut self.store
+    }
+}
+
+impl Drop for StoreGuard<'_> {
+    fn drop(&mut self) {
+        let held = tilo_clock::now().saturating_duration_since(self.taken);
+        if held >= NOTED {
+            said(held, "held", self.at);
+        }
+    }
+}
+
+/// Say that the store was `how` for `took` by the caller at `at`, on this thread.
+fn said(took: Duration, how: &str, at: &Location<'_>) {
+    let thread = std::thread::current();
+    let thread = thread.name().unwrap_or("unnamed");
+    let ms = took.as_secs_f64() * 1000.0;
+    if took >= LONG {
+        tracing::info!(target: "store_lock", ms, how, %at, thread, "the workspace's store was taken long");
+    } else {
+        tracing::debug!(target: "store_lock", ms, how, %at, thread, "the workspace's store was taken");
+    }
+}

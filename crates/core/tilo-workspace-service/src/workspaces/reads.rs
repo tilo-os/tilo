@@ -87,7 +87,7 @@ impl Workspaces {
         };
         let reader = hex::encode(self.device_cert().user_public_key);
         let may_read = super::resources::may_read_in(&held, &reader);
-        let mut store = held.store.lock_recover();
+        let mut store = held.store.lock();
         stored_read_in(
             &mut store,
             &self.inner.host.surfaces,
@@ -103,7 +103,7 @@ impl Workspaces {
         let Some(held) = self.inner.readings.held(workspace) else {
             return Vec::new();
         };
-        let store = held.store.lock_recover();
+        let store = held.store.lock();
         stored_routes_in(&store, &self.inner.host.surfaces, workspace)
     }
 
@@ -285,7 +285,7 @@ impl Workspaces {
     /// Whether `workspace`'s store holds `app`'s record `resource`, whoever may read it.
     pub fn holds_resource(&self, workspace: &str, app: &str, resource: &str) -> bool {
         self.inner.readings.held(workspace).is_some_and(|held| {
-            let store = held.store.lock_recover();
+            let store = held.store.lock();
             self.inner
                 .host
                 .surfaces
@@ -380,7 +380,7 @@ impl Workspaces {
             .held(workspace)
             .ok_or(PeerDocumentReadError::Missing)?;
         let may_read = tilo_resource_store::wire::reads_as(reader);
-        let mut store = held.store.lock_recover();
+        let mut store = held.store.lock();
         stored_capture_in(
             &mut store,
             &self.inner.host.surfaces,

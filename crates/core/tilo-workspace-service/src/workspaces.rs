@@ -166,6 +166,7 @@ pub mod profile_import;
 mod record_authority;
 pub(crate) mod record_workers;
 mod resources;
+mod shared_store;
 pub use resources::RecordFailure;
 pub use resources::person_reading;
 mod revocations;

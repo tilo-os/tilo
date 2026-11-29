@@ -81,12 +81,11 @@ fn file_name(doc: &str) -> PathBuf {
 /// ([`super::readings::Reading`]): a read of a record answers while a write of the workspace
 /// waits on the key service or a link.
 pub(super) fn kept_document(
-    store: &std::sync::Arc<std::sync::Mutex<Store>>,
+    store: &std::sync::Arc<super::shared_store::SharedStore>,
     root: &Path,
     doc: &str,
 ) -> Option<Vec<u8>> {
-    use tilo_lock::MutexRecover as _;
-    let mut kept = store.lock_recover();
+    let mut kept = store.lock();
     if kept.document(doc).is_none() {
         let bytes = fs::read(root.join(DOCS).join(file_name(doc))).ok()?;
         kept.load(doc, &bytes).ok()?;
@@ -98,13 +97,12 @@ pub(super) fn kept_document(
 /// record's read answers, read a command at a time under the store's own lock and never the
 /// workspace's ([`super::readings::Reading`]). `None` for a record the store holds nothing of.
 pub(super) fn kept_record(
-    store: &std::sync::Arc<std::sync::Mutex<Store>>,
+    store: &std::sync::Arc<super::shared_store::SharedStore>,
     surfaces: &collab_types::app_surface::Surfaces,
     app: &str,
     record: &str,
 ) -> Option<Vec<u8>> {
-    use tilo_lock::MutexRecover as _;
-    let mut kept = store.lock_recover();
+    let mut kept = store.lock();
     let kind = record_changes::kind_of(surfaces, &kept, app, None, record)?;
     kept.content_document(&kind, record)
         .ok()
@@ -115,13 +113,12 @@ pub(super) fn kept_record(
 /// The indexed fields of `app`'s record `record`, for a record the store holds: what it holds
 /// while nothing was written to its content. `None` for a record the store holds nothing of.
 pub(super) fn kept_fields(
-    store: &std::sync::Arc<std::sync::Mutex<Store>>,
+    store: &std::sync::Arc<super::shared_store::SharedStore>,
     surfaces: &collab_types::app_surface::Surfaces,
     app: &str,
     record: &str,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
-    use tilo_lock::MutexRecover as _;
-    let kept = store.lock_recover();
+    let kept = store.lock();
     let kind = record_changes::kind_of(surfaces, &kept, app, None, record)?;
     kept.fields_of(&kind, record)
 }
@@ -187,7 +184,7 @@ pub(super) struct Resources {
     /// share. A reader holds it apart from the workspace's lock
     /// ([`super::readings::Reading`]), so what a record reads answers while a write of the
     /// workspace waits on the key service or a link.
-    store: std::sync::Arc<std::sync::Mutex<Store>>,
+    store: std::sync::Arc<super::shared_store::SharedStore>,
     root: PathBuf,
     /// The workspace's change log: what a document took is appended to it before the write
     /// that made it is answered.
@@ -435,7 +432,7 @@ impl Resources {
             }
         }
         let opened = Self {
-            store: std::sync::Arc::new(std::sync::Mutex::new(store)),
+            store: std::sync::Arc::new(super::shared_store::SharedStore::new(store)),
             root,
             log,
             logged_at,
@@ -492,11 +489,10 @@ impl Resources {
 
     /// Show the live resources again when the store's moved since they were last shown.
     fn publish_live(&mut self) {
-        use tilo_lock::MutexRecover as _;
         let Some((rows, reader)) = self.live.clone() else {
             return;
         };
-        let revision = self.store.lock_recover().live_revision();
+        let revision = self.store.lock().live_revision();
         if self.live_shown == Some(revision) {
             return;
         }
@@ -505,7 +501,7 @@ impl Resources {
         let workspace = self.workspace.clone();
         let shown: Vec<crate::live::LiveRow> = self
             .store
-            .lock_recover()
+            .lock()
             .live(&may_read)
             .into_iter()
             .map(|live| crate::live::LiveRow {
@@ -522,19 +518,18 @@ impl Resources {
 
     /// The store, for the tests of a device's own writes to it.
     #[cfg(all(test, feature = "apps", feature = "agents"))]
-    pub(super) fn store(&self) -> std::sync::MutexGuard<'_, Store> {
+    pub(super) fn store(&self) -> super::shared_store::StoreGuard<'_> {
         self.store_mut()
     }
 
     /// The store, while its workspace is held alone.
-    pub(super) fn store_mut(&self) -> std::sync::MutexGuard<'_, Store> {
-        use tilo_lock::MutexRecover as _;
-        self.store.lock_recover()
+    pub(super) fn store_mut(&self) -> super::shared_store::StoreGuard<'_> {
+        self.store.lock()
     }
 
     /// The store as a reader outside the workspace's lock holds it: the same store, read a
     /// command at a time.
-    pub(super) fn shared(&self) -> std::sync::Arc<std::sync::Mutex<Store>> {
+    pub(super) fn shared(&self) -> std::sync::Arc<super::shared_store::SharedStore> {
         std::sync::Arc::clone(&self.store)
     }
 
@@ -567,11 +562,10 @@ impl Resources {
 
     /// [`Self::readers`] while the workspace is read, not held alone.
     pub(super) fn known_readers(&self, doc: &str) -> Option<String> {
-        use tilo_lock::MutexRecover as _;
         // A document the store holds but has not placed names no readers yet: its set is not
         // known here, and its keys are asked of the set the device's key service keeps for it.
         self.store
-            .lock_recover()
+            .lock()
             .index()
             .readers(doc)
             .filter(|readers| !readers.is_empty())
@@ -581,8 +575,7 @@ impl Resources {
     /// The kinds of the records `write`, staged against the store, writes: what the sealed op
     /// that carries it claims.
     pub(super) fn written_kinds(&self, write: &tilo_resource_store::Written) -> BTreeSet<String> {
-        use tilo_lock::MutexRecover as _;
-        self.store.lock_recover().written_kinds(write)
+        self.store.lock().written_kinds(write)
     }
 
     /// Takes a member's `changes` to `doc`, read by `readers`, into the store: each is applied
@@ -736,7 +729,6 @@ impl Resources {
     /// Sends each open query whose kind a change touched its page again, when what it shows
     /// changed, and lets go of every query whose app no longer holds it.
     fn tell_opened(&mut self) {
-        use tilo_lock::MutexRecover as _;
         if self.opened.is_empty() {
             return;
         }
@@ -765,7 +757,7 @@ impl Resources {
                 continue;
             };
             let page = {
-                let store = self.store.lock_recover();
+                let store = self.store.lock();
                 store.query(&open.query, &may_read(open.reader.clone()))
             };
             let Some(open) = self.opened.get_mut(&watch) else {
@@ -787,9 +779,8 @@ impl Resources {
     /// the log sealed behind them. [`Compaction::write`] writes it without the lock, and
     /// [`Self::compacted`] takes back what it wrote.
     pub(super) fn compaction(&self) -> Compaction {
-        use tilo_lock::MutexRecover as _;
         let upto = self.log.compacting();
-        let store = self.store.lock_recover();
+        let store = self.store.lock();
         let documents = self
             .unsnapshotted
             .iter()
@@ -1490,7 +1481,7 @@ impl HostedWorkspace {
     fn store_with_surfaces<'a>(
         &'a mut self,
         surfaces: &collab_types::app_surface::Surfaces,
-    ) -> std::sync::MutexGuard<'a, Store> {
+    ) -> super::shared_store::StoreGuard<'a> {
         let named = surfaces
             .registered()
             .wrapping_add(*crate::surfaces::arrivals().borrow());
@@ -1815,9 +1806,8 @@ impl HostedWorkspace {
 
     /// Whether every write of `action`, `id`, is here: held for it, or in the store already.
     fn action_here(&self, action: &collab_types::WorkspaceCommit, id: &[u8; 32]) -> bool {
-        use tilo_lock::MutexRecover as _;
         let held = self.resources.actions.get(id);
-        let mut store = self.resources.store.lock_recover();
+        let mut store = self.resources.store.lock();
         action.parts.iter().all(|part| {
             part.heads.iter().all(|head| {
                 let hash = ChangeHash(*head);
@@ -1960,8 +1950,7 @@ impl HostedWorkspace {
         &self,
         changes: impl IntoIterator<Item = (&'a str, &'a AmChange)>,
     ) -> OriginGround {
-        use tilo_lock::MutexRecover as _;
-        let store = self.resources.store.lock_recover();
+        let store = self.resources.store.lock();
         let origins = declared_origins(&store);
         let places = origin_places(&store, changes);
         drop(store);
@@ -2938,9 +2927,8 @@ impl Workspaces {
         workspace: &str,
         document: &str,
     ) -> Option<Vec<(String, String)>> {
-        use tilo_lock::MutexRecover as _;
         let reading = self.inner.readings.held(workspace)?;
-        let store = reading.store.lock_recover();
+        let store = reading.store.lock();
         Some(
             store
                 .index()
@@ -3033,10 +3021,9 @@ fn read_from(
     command: &collab_types::store::wire::Command,
 ) -> Result<collab_types::store::wire::Reply, String> {
     use collab_types::store::wire::{Command, Reply};
-    use tilo_lock::MutexRecover as _;
     use tilo_resource_store::wire::read;
     let may_read = may_read_in(reading, reader);
-    let mut store = reading.store.lock_recover();
+    let mut store = reading.store.lock();
     let answer = match command {
         Command::Versions { kind, id } if store.get(kind, id, &may_read).is_some() => {
             Reply::Versions(
@@ -3102,11 +3089,10 @@ pub(super) fn place(owner: bool, administrator: bool, role: Option<&str>) -> Opt
 /// reads the members' resource while it answers a call, and whatever waits on that call may have
 /// the workspace locked: a read that took the lock would wait for itself.
 fn agents_named(reading: &super::readings::Reading, workspace: &str) -> Vec<AgentRow> {
-    use tilo_lock::MutexRecover as _;
     let list = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
     let bytes = reading
         .store
-        .lock_recover()
+        .lock()
         .content_document(tilo_workspace_agent::KIND, &list)
         .ok()
         .flatten()
@@ -3304,10 +3290,9 @@ impl Workspaces {
             return Ok(false);
         }
         let leave = if stamp.verb == collab_types::Stamp::ORIGIN_VERB {
-            use tilo_lock::MutexRecover as _;
             // The record stands where the store holds it: its place, and each record above it,
             // are what the origin's write is held to.
-            let store = hosted.resources.store.lock_recover();
+            let store = hosted.resources.store.lock();
             let mut places = std::collections::HashMap::new();
             chain_places(&store, &mut places, kind, id);
             let origins = declared_origins(&store);
@@ -4188,7 +4173,7 @@ impl Workspaces {
     pub(super) fn store_of<'a>(
         &self,
         hosted: &'a mut HostedWorkspace,
-    ) -> std::sync::MutexGuard<'a, Store> {
+    ) -> super::shared_store::StoreGuard<'a> {
         if let (Some(rows), Ok(device)) = (self.inner.live.get(), self.member_identity()) {
             rows.here_is(device.device());
             hosted

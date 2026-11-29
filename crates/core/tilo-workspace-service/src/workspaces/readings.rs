@@ -32,7 +32,7 @@ pub(super) struct Reading {
     pub(super) member: bool,
     /// The workspace's one store, read a command at a time: what a record's reads answer from
     /// while the workspace's lock is held by a write waiting on a key or a link.
-    pub(super) store: std::sync::Arc<std::sync::Mutex<tilo_resource_store::Store>>,
+    pub(super) store: std::sync::Arc<super::shared_store::SharedStore>,
     /// Where that store keeps the files of the documents it leaves memory.
     pub(super) root: std::path::PathBuf,
     /// The workspace as its document described it last, by that document's heads: what every
@@ -313,9 +313,8 @@ impl Reading {
     }
 
     /// The store, a command at a time, without the workspace's lock.
-    pub(super) fn store(&self) -> std::sync::MutexGuard<'_, tilo_resource_store::Store> {
-        use tilo_lock::MutexRecover as _;
-        self.store.lock_recover()
+    pub(super) fn store(&self) -> super::shared_store::StoreGuard<'_> {
+        self.store.lock()
     }
 
     /// Every resource of the store that `query` finds, page after page, by id with what the

@@ -274,8 +274,7 @@ impl Workspaces {
             return Vec::new();
         };
         let documents: Vec<String> = {
-            use tilo_lock::MutexRecover as _;
-            let store = reading.store.lock_recover();
+            let store = reading.store.lock();
             store.ids_of(KIND).map(str::to_owned).collect()
         };
         let mut standing = BTreeMap::new();
