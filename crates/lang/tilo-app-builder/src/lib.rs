@@ -7067,7 +7067,7 @@ fn build_runtime_host(app_dir: &Path) -> Result<PathBuf> {
     let root = sdk_root_from_metadata(&metadata).ok_or_else(|| {
         anyhow::anyhow!("the app's tilo-app dependency is not in a Tilo checkout")
     })?;
-    let manifest = root.join("crates/core/tilo-runtime/Cargo.toml");
+    let manifest = root.join("crates/os/daemon/Cargo.toml");
     eprintln!(
         "[tilolang] building the runtime host from {}",
         root.display()
@@ -7077,7 +7077,7 @@ fn build_runtime_host(app_dir: &Path) -> Result<PathBuf> {
             "build",
             "--locked",
             "-p",
-            "tilo-runtime",
+            "tilo-daemon",
             "--bin",
             "tilo-runtime",
         ])

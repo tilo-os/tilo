@@ -21,7 +21,7 @@ def main():
     subprocess.run(["cargo", "build", "-p", "browser", "--profile", args.profile], cwd=ROOT, check=True)
     # A package runs outside the Tilo desktop: it carries the standalone runtime.
     subprocess.run([
-        "cargo", "build", "-p", "tilo-runtime", "--bin", "tilo-runtime",
+        "cargo", "build", "-p", "tilo-daemon", "--bin", "tilo-runtime",
         "--profile", args.profile,
     ], cwd=ROOT, check=True)
     binaries = ROOT / "target" / ("debug" if args.profile == "dev" else args.profile)
