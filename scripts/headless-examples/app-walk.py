@@ -904,14 +904,19 @@ class MachineDaemon:
             # Both stores are the device's: the person's user store and the system store every
             # account reads, as /usr is in a device's image. The app host starts an app with no
             # person's session as an account of its own, and verifies the package it runs
-            # against both, so neither may be the owner's alone.
+            # against both, so neither may be the owner's alone to read. Each is its owner's to
+            # write, as on a device: the person's session installs apps and its runtime into the
+            # user store, and the system store is the image's alone.
             if path.is_dir():
                 path.chmod(0o755)
             else:
                 # A program the store keeps, a runtime's own included, stays one: the launcher
                 # runs it from the store.
                 runs = path.stat().st_mode & 0o111
-                path.chmod(0o555 if runs else 0o444)
+                if within_user:
+                    path.chmod(0o755 if runs else 0o644)
+                else:
+                    path.chmod(0o555 if runs else 0o444)
         # A device's computer store is readable by the accounts that run its apps: the app host
         # starts an app with no person's session as an account of its own, and reads the package
         # it runs — its payload, its signed record, the publishers it trusts — from here. The
