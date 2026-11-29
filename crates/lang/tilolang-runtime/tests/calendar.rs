@@ -2628,5 +2628,71 @@ mod cases {
             let events = s.projected(&s.root, "events");
             assert_eq!(events.len(), 1, "the event it holds already is kept once: {events:#?}");
         }
+
+        phase a_calendar_accounts_place_manages_the_accounts_that_feed_it;
+        // The window keeps the accounts that feed it in a place of its own: pressing its row
+        // stands the accounts pane there, scoped to the calendars it feeds. An account that is a
+        // calendar's is listed, a mail account whose calendars are turned on as well, and a cloud
+        // storage account that has none is not.
+        {
+            let s = sheet();
+            let account = |id: &str, kind: &str, name: &str, calendar: bool, files: bool| {
+                serde_json::json!({
+                    "id": id,
+                    "kind": kind,
+                    "name": name,
+                    "address": format!("{id}@example.org"),
+                    "username": id,
+                    "provider": "other",
+                    "status": "connected",
+                    "words": "",
+                    "devices": [],
+                    "enabled": true,
+                    "incoming": "",
+                    "outgoing": "",
+                    "identities": [],
+                    "calendars": [{"id": "team", "name": "Team", "visible": true, "readOnly": false}],
+                    "services": {"mail": kind == "mail", "calendar": calendar, "files": files},
+                    "filesMode": "",
+                    "paused": false,
+                    "service": "caldav",
+                    "scope": "",
+                })
+            };
+            let reading = serde_json::json!({
+                "accounts": [
+                    account("northwind", "calendar", "Northwind", true, false),
+                    account("ada", "mail", "Ada's mail", true, false),
+                    account("drive", "cloud", "Drive", false, true),
+                ],
+                "connected": [],
+                "now_ms": 0,
+            });
+            let accounts = ResourceRef::parse_id("accounts", "tilo.accounts#Accounts")
+                .expect("the accounts' address");
+            s.rt.set_reading(&accounts, &reading.to_string())
+                .expect("the accounts read");
+            let mut w = s.root_window();
+            press_nav(&mut w, "accounts");
+            let rows = labels(w.tree());
+            assert!(
+                rows.iter().any(|r| r == "Northwind"),
+                "the calendar account is managed here: {rows:?}"
+            );
+            assert!(
+                rows.iter().any(|r| r == "Ada's mail"),
+                "a mail account whose calendars are on feeds Calendar too: {rows:?}"
+            );
+            assert!(
+                !rows.iter().any(|r| r == "Drive"),
+                "an account with no calendars is not Calendar's: {rows:?}"
+            );
+            assert!(
+                !shown(w.tree())
+                    .iter()
+                    .any(|t| t.starts_with("You have no calendar accounts yet")),
+                "the accounts it shows mean the empty state is not said"
+            );
+        }
     }
 }
