@@ -209,6 +209,57 @@ tilo_test_env::scenario! {
             "no verdict filed on another author's write"
         );
     }
+
+    phase a_write_refused_for_good_is_settled_and_one_that_may_land_is_not;
+    {
+        let (mut peer, a_key, b_key, _, now) = seeded();
+        let a_cert = certificate(&peer, &a_key);
+        let b_cert = certificate(&peer, &b_key);
+        let mut theirs = peer.clone();
+        let first = write(&mut theirs, &b_key, now, "first");
+        let second = write(&mut theirs, &b_key, now, "second");
+        let third = write(&mut theirs, &b_key, now, "third");
+        assert!(
+            !peer.workspace().refused_for_good(&a_cert, &second),
+            "a write no verdict names is judged"
+        );
+        peer.workspace_mut()
+            .refuse_write(&a_cert, &second, &forbidden(), &a_key, now)
+            .unwrap();
+        assert!(
+            peer.workspace().refused_for_good(&a_cert, &second),
+            "the write refused for good is settled"
+        );
+        assert!(
+            peer.workspace().refused_for_good(&a_cert, &first),
+            "and so is an earlier write of its author to the record"
+        );
+        assert!(
+            !peer.workspace().refused_for_good(&a_cert, &third),
+            "a later write is judged"
+        );
+        assert!(
+            !peer.workspace().refused_for_good(&b_cert, &second),
+            "another device's verdict settles nothing for this one"
+        );
+        // A write refused for a reason that passes is judged again: it may land then. So is one
+        // whose writer was not certified here yet.
+        for refused in [
+            crate::AdmissionError::HistoryFull,
+            crate::AdmissionError::from(crate::MembershipError::UnknownDevice),
+        ] {
+            let (mut peer, a_key, b_key, _, now) = seeded();
+            let a_cert = certificate(&peer, &a_key);
+            let message = write(&mut peer.clone(), &b_key, now, "value");
+            peer.workspace_mut()
+                .refuse_write(&a_cert, &message, &refused, &a_key, now)
+                .unwrap();
+            assert!(
+                !peer.workspace().refused_for_good(&a_cert, &message),
+                "{refused}"
+            );
+        }
+    }
 }
 
 /// Two devices of one person, each filing its first verdict without seeing the

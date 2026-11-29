@@ -253,6 +253,45 @@ impl PeerWorkspace<'_> {
         };
         postcard::from_bytes::<WriteRefusal>(bytes).is_ok_and(|filed| filed.seq <= envelope.seq)
     }
+
+    /// Whether this device's own row files a verdict for good ([`RefusalReason::permanent`]) on
+    /// the write `message` carries, or on a later write of its author to the same record: the
+    /// write was judged and refused, its author was told, and no later attempt of it is
+    /// admitted. A replay of what the store keeps passes over it rather than judge it again. A
+    /// writer this device held no certificate of is not settled so.
+    #[must_use]
+    pub fn refused_for_good(
+        self,
+        caller: &tilo_user_identity::DeviceCert,
+        message: &NeighbourMsg,
+    ) -> bool {
+        let NeighbourMsg::AppDocument {
+            app_id,
+            document_id,
+            envelope,
+            ..
+        } = message
+        else {
+            return false;
+        };
+        let Some(doc) = self.peer.core.workspace_doc.as_deref() else {
+            return false;
+        };
+        let row =
+            super::device_rows::person_row_key(&caller.user_public_key, &caller.device_public_key);
+        let entry = entry_key(app_id, document_id, envelope.author.as_bytes());
+        refusal_in_row(doc, &row, &entry)
+            .ok()
+            .flatten()
+            .is_some_and(|filed| {
+                // A writer this device held no certificate of may be enrolled here after: its
+                // write is judged again then.
+                filed.by == caller.device_public_key
+                    && filed.reason.permanent()
+                    && filed.reason != RefusalReason::NotCertified
+                    && filed.seq >= envelope.seq
+            })
+    }
 }
 
 impl PeerWorkspaceMut<'_> {

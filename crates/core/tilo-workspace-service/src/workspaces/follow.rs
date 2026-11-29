@@ -1467,6 +1467,16 @@ impl Workspaces {
             {
                 continue;
             }
+            // A write this host refused for good is settled: its verdict is on record and its
+            // author was told. The store keeps the write, as it keeps every frame, and each start
+            // replays it; judging it again would only refuse it again.
+            if workspace
+                .peer()
+                .workspace()
+                .refused_for_good(&self.inner.host.cert, &message)
+            {
+                continue;
+            }
             let followed = self
                 .follow_kept_checked(workspace, retained.author, message.clone())
                 .await;
