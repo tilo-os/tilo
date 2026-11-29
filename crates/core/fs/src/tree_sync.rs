@@ -488,6 +488,23 @@ fn open_namespace(
     }
 }
 
+/// Let go of the device's layout where the workspace's records still hold it: a copy written while
+/// a device laid its folders out inside the tree (`.workspaces/<id>` under its root) has that
+/// folder at the tree's root, which is no file of the workspace. A kept tree like that starts new
+/// ([`TreeSync::start`]), and a record that brings the folder back, from any copy that still holds
+/// it, has it put in the trash: a change of the tree like any other, which goes out to every copy,
+/// so none of them brings it back again. Answers whether it was there.
+fn drop_device_layout(namespace: &mut Namespace) -> bool {
+    let Some(laid_out) =
+        namespace.lookup(crate::namespace::ROOT_INO, tilo_paths::WORKSPACE_TREES_DIR)
+    else {
+        return false;
+    };
+    let ino: u64 = laid_out.ino.into();
+    tracing::warn!("the workspace's tree holds the device's folders; they go to its trash");
+    namespace.remove(ino)
+}
+
 impl TreeSync {
     /// Hold `config.workspace`'s tree over its peer, kept in `config.kept_at` between runs, as
     /// the device whose key is `config.device`; its file bytes come and go through
@@ -1370,7 +1387,10 @@ impl Sync {
             let mut namespace = namespace.lock_recover();
             namespace
                 .take_documents(records)
-                .map(|()| namespace.listed_records())
+                .map(|()| {
+                    drop_device_layout(&mut namespace);
+                    namespace.listed_records()
+                })
                 .map_err(|error| error.to_string())
         })
         .await;
@@ -2343,6 +2363,53 @@ mod tests {
             assert_eq!(held(&path), kept_whole, "{path}");
             assert!(!held(".workspaces"));
         }
+    }
+
+    /// A copy of the workspace's records that still holds the device's folders (`.workspaces` at
+    /// the tree's root) loses them when it is merged here, and the change that drops them goes
+    /// out, so the copy that held them takes it and never brings them back.
+    #[test]
+    fn a_record_laid_out_under_the_device_folders_drops_them() {
+        let mut desktop = Namespace::new("desktop").unwrap();
+        let trees = desktop
+            .create_dir(
+                crate::namespace::ROOT_INO,
+                tilo_paths::WORKSPACE_TREES_DIR,
+                1,
+            )
+            .unwrap();
+        let studio = desktop.create_dir(trees, "studio", 1).unwrap();
+        desktop.create_file(studio, "a.md", None, 0, 1).unwrap();
+        desktop
+            .create_file(crate::namespace::ROOT_INO, "b.md", None, 0, 1)
+            .unwrap();
+        let records: Vec<(TreeChunk, Vec<u8>)> = desktop
+            .records()
+            .into_iter()
+            .map(|chunk| (chunk, desktop.save_document(chunk).unwrap()))
+            .collect();
+        let known: BTreeMap<TreeChunk, Vec<automerge::ChangeHash>> = desktop.document_heads();
+
+        let mut laptop = Namespace::new("laptop").unwrap();
+        laptop.take_documents(records).unwrap();
+        assert!(drop_device_layout(&mut laptop));
+        assert!(laptop.entry_at(tilo_paths::WORKSPACE_TREES_DIR).is_none());
+        assert!(
+            laptop.entry_at("b.md").is_some(),
+            "the workspace's own files stay"
+        );
+        assert!(!drop_device_layout(&mut laptop), "nothing is dropped twice");
+
+        let writes = laptop.document_writes(&known);
+        assert!(!writes.is_empty(), "the drop goes out");
+        desktop
+            .take_documents(writes.into_iter().map(|w| (w.chunk, w.changes)).collect())
+            .unwrap();
+        assert!(
+            desktop.entry_at(tilo_paths::WORKSPACE_TREES_DIR).is_none(),
+            "the copy that held the folders takes the drop"
+        );
+        assert!(desktop.entry_at("b.md").is_some());
     }
 
     /// A write that never ends holds the folder no longer than its bound: it counts as refused,
