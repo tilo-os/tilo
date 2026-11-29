@@ -824,16 +824,15 @@ fn every_bar_gives_every_part_its_own_place_at_every_width() {
     }
 }
 
-/// A row that is the app's own header row holding the window's bar keeps the window's controls
-/// and its search at its trailing end, and no new-tab API: a new tab is made from the window's own
-/// bar, so a second bare "+" here would stand among the app's actions, where a person reads it as
-/// one of them and it announces nothing of its own.
+/// A row that is the app's own header row holding the window's bar keeps the window's new-tab
+/// control at its trailing end, named for what it opens: a person reading the tree finds "New tab"
+/// and pressing it (by pointer or by a reader) opens another window of the app, as the window's own
+/// bar does in a shell. A control that only drew a bare glyph, ran nothing and announced nothing is
+/// no control at all.
 #[test]
-fn a_row_holding_the_bar_keeps_no_new_tab_beside_the_apps_actions() {
+fn a_row_holding_the_bar_names_its_new_tab_and_opens_one() {
     use crate::testing::TestLeaf;
-    use crate::widget::window_header::{
-        FurnitureControls, merged_row_width_holding, merged_row_width_with,
-    };
+    use tilo_ui::shell_tabs::TabRequest;
     let shell = tilo_ui_nav::NavShell::new()
         .sidebar(TestLeaf::fill("sidebar").boxed().0)
         .content(TestLeaf::fill("content").boxed().0)
@@ -853,21 +852,54 @@ fn a_row_holding_the_bar_keeps_no_new_tab_beside_the_apps_actions() {
     );
     driver.present_in_window_bar();
     driver.resize((1280, 800)).expect("layout");
+    tilo_ui::shell_tabs::take_requests();
+
+    // The bar reserves the room the control stands in, beside the window's search.
     let kept = driver
         .root::<tilo_ui_nav::NavShell>()
         .geometry()
         .window_controls
         .width();
-    // The driver's window is one the desktop frames: its row keeps the window's search.
-    let kind = FurnitureControls::Desktop;
     assert!(
-        (kept - merged_row_width_holding(1280.0, kind)).abs() < 0.5,
-        "the row keeps the window's search and controls, no new-tab chip: kept {kept}"
+        (kept
+            - crate::widget::window_header::merged_row_width_with(
+                1280.0,
+                crate::widget::window_header::FurnitureControls::Desktop,
+            ))
+        .abs()
+            < 0.5,
+        "the row keeps the room for its new-tab control: kept {kept}"
     );
+
+    let chip = part(&driver, crate::widget::tabs::NEW_TAB_TARGET)
+        .expect("the row holds the window's new-tab control");
+    assert_eq!(
+        chip.name.as_deref(),
+        Some("New tab"),
+        "the control names what it opens: {chip:?}"
+    );
+    assert!(chip.state.focusable, "a person reaches it by keyboard");
+    let bounds = chip.bounds.expect("the control says where it stands");
+
+    // A reader presses it: another window of the app is asked for, as the bar's control asks.
+    let node = driver
+        .a11y_node_named("New tab")
+        .expect("the control is in the window's tree");
+    driver
+        .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)
+        .expect("a reader presses it");
+    assert_eq!(
+        tilo_ui::shell_tabs::take_requests(),
+        [TabRequest::OpenBeside {
+            target: None,
+            background: false,
+        }],
+        "the reader's press opens another window of the app"
+    );
+
     assert!(
-        kept < merged_row_width_with(1280.0, kind),
-        "a row that draws no new tab keeps no room for one: kept {kept}, with a chip {}",
-        merged_row_width_with(1280.0, kind)
+        bounds.x1 > bounds.x0 && bounds.y1 > bounds.y0,
+        "the control stands in the bar where a person presses it"
     );
 }
 

@@ -8,7 +8,7 @@ use taffy::{NodeId, TaffyTree};
 use vello::kurbo::{Point, Rect};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
-use crate::widget::tabs::TOOLBAR_ROW_HEIGHT;
+use crate::widget::tabs::{NEW_TAB_TARGET, TOOLBAR_ROW_HEIGHT};
 use crate::widget::window_controls::{
     CONTROL_GAP, CONTROL_PX, ControlsState, WindowControl, WindowControls,
 };
@@ -127,6 +127,13 @@ pub struct PartRow {
     /// The window's controls stand in a row of the app's that holds the bar, not in this row:
     /// this row is hidden, and serves them alone ([`Self::hold_controls`]).
     held: bool,
+    /// Where the bar's new-tab control stands when the app's row holds the bar: the row serves
+    /// its press and its accessibility node there ([`Self::hold_new_tab`]).
+    held_new_tab: Rect,
+    /// The pointer rests on that control.
+    new_tab_hovered: bool,
+    /// The pointer pressed that control, and has not let go.
+    new_tab_pressed: bool,
     window_actions: Vec<WindowAction>,
     last_ground_press: Option<tilo_process_services::time::Instant>,
 }
@@ -163,6 +170,9 @@ impl PartRow {
             ],
             window_controls: false,
             held: false,
+            held_new_tab: Rect::ZERO,
+            new_tab_hovered: false,
+            new_tab_pressed: false,
             window_actions: Vec::new(),
             last_ground_press: None,
         }
@@ -209,6 +219,76 @@ impl PartRow {
                 self.controls_state.pressed = None;
             }
             self.repaint = true;
+        }
+    }
+
+    /// The bar's new-tab control stands in a row of the app's that holds the bar: this row serves
+    /// its press and its accessibility node there, whether or not the row also holds the window's
+    /// own controls. None while the row itself holds the bar, which draws and serves its own.
+    pub fn hold_new_tab(&mut self, rect: Rect) {
+        if self.held_new_tab == rect {
+            return;
+        }
+        self.held_new_tab = rect;
+        if rect.area() <= 0.0 {
+            self.new_tab_hovered = false;
+            self.new_tab_pressed = false;
+        }
+        self.repaint = true;
+    }
+
+    /// Whether the pointer rests on the held new-tab control, as the row paints it.
+    #[must_use]
+    pub fn new_tab_hovered(&self) -> bool {
+        self.new_tab_hovered
+    }
+
+    /// The held new-tab control's press, as the person makes it: a control of the bar the app's
+    /// own row holds. Whether the row took the event.
+    fn route_held_new_tab(&mut self, event: &WindowEvent) -> Option<(bool, bool)> {
+        if self.held_new_tab.area() <= 0.0 {
+            return None;
+        }
+        match event {
+            WindowEvent::CursorMoved { .. } => {
+                let over = self.held_new_tab.contains(self.pointer);
+                if over == self.new_tab_hovered {
+                    return over.then_some((false, false));
+                }
+                self.new_tab_hovered = over;
+                self.repaint = true;
+                over.then_some((false, true))
+            }
+            WindowEvent::CursorLeft { .. } => {
+                if !self.new_tab_hovered && !self.new_tab_pressed {
+                    return None;
+                }
+                self.new_tab_hovered = false;
+                self.repaint = true;
+                None
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if self.held_new_tab.contains(self.pointer) => {
+                self.new_tab_pressed = true;
+                Some((true, true))
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } if self.new_tab_pressed => {
+                self.new_tab_pressed = false;
+                if self.held_new_tab.contains(self.pointer) {
+                    // Another window of this app, right after this one: the shell's tab model in a
+                    // session, another instance of the app where no shell hosts it.
+                    tilo_ui::shell_tabs::open_beside(None, false);
+                }
+                Some((true, true))
+            }
+            _ => None,
         }
     }
 
@@ -549,9 +629,15 @@ impl PartRow {
         event: &WindowEvent,
         input: &RowInput<'_>,
     ) -> (bool, bool) {
-        if self.shown.is_none() && self.held {
+        if self.shown.is_none() && (self.held || self.held_new_tab.area() > 0.0) {
             if let WindowEvent::CursorMoved { position, .. } = event {
                 self.pointer = Point::new(position.x / input.scale, position.y / input.scale);
+            }
+            if let Some(routed) = self.route_held_new_tab(event) {
+                if routed.0 || routed.1 {
+                    self.repaint = true;
+                }
+                return routed;
             }
             let routed = self.route_window_controls(event).unwrap_or((false, false));
             if routed.0 || routed.1 {
@@ -778,8 +864,22 @@ impl PartRow {
         if self.shown.is_some() {
             nodes.extend(self.row.accessibility());
             nodes.extend(self.search.accessibility());
-        } else if !self.held {
+        } else if !self.held && self.held_new_tab.area() <= 0.0 {
             return nodes;
+        }
+        // The bar's new-tab control, where the app's own row holds the bar: named for what it
+        // opens, never a bare glyph.
+        if self.held_new_tab.area() > 0.0 {
+            nodes.push(
+                tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Button)
+                    .with_name(crate::widget::new_tab_name())
+                    .with_action_target(NEW_TAB_TARGET)
+                    .with_bounds(self.held_new_tab)
+                    .with_state(tilo_ui_base::a11y::AccessState {
+                        focusable: true,
+                        ..Default::default()
+                    }),
+            );
         }
         for (control, rect) in self.controls.iter() {
             nodes.push(
@@ -815,8 +915,16 @@ impl PartRow {
         target: &str,
         action: &tilo_ui_base::a11y::Action,
     ) -> bool {
-        if self.shown.is_none() && !self.held {
+        if self.shown.is_none() && !self.held && self.held_new_tab.area() <= 0.0 {
             return false;
+        }
+        if self.held_new_tab.area() > 0.0 && target == NEW_TAB_TARGET {
+            if !matches!(action, tilo_ui_base::a11y::Action::Activate) {
+                return false;
+            }
+            tilo_ui::shell_tabs::open_beside(None, false);
+            self.repaint = true;
+            return true;
         }
         if let Some(control) = WindowControl::of_target(target) {
             if self.controls.iter().all(|(shown, _)| shown != control) {
@@ -993,6 +1101,41 @@ mod tests {
             host,
             &tilo_ui_base::synthetic_input::mouse_release(),
             &input,
+        );
+    }
+
+    /// The bar's new-tab control, where the app's own row holds the bar: named for what it
+    /// opens, and a press on it asks for another window of the app through the shell's tab model
+    /// (another instance of the app where no shell hosts it).
+    #[test]
+    fn a_held_new_tab_control_is_named_and_presses_to_another_window() {
+        use tilo_ui::shell_tabs::TabRequest;
+        let mut row = PartRow::new();
+        let mut host = NoApp::new();
+        let chip = Rect::new(900.0, 4.0, 928.0, 32.0);
+        row.hold_new_tab(chip);
+        tilo_ui::shell_tabs::take_requests();
+
+        let node = row
+            .accessibility()
+            .into_iter()
+            .find(|node| node.action_target.as_deref() == Some(NEW_TAB_TARGET))
+            .expect("the held control is in the row's tree");
+        assert_eq!(node.name.as_deref(), Some("New tab"));
+        assert_eq!(
+            node.bounds,
+            Some(tilo_ui_base::a11y::AccessBounds::from(chip))
+        );
+        assert!(node.state.focusable, "a person reaches it by keyboard");
+
+        press_at(&mut row, &mut host, chip.center());
+        assert_eq!(
+            tilo_ui::shell_tabs::take_requests(),
+            [TabRequest::OpenBeside {
+                target: None,
+                background: false,
+            }],
+            "a press on the control opens another window of the app"
         );
     }
 

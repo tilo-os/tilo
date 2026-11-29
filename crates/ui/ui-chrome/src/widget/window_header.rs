@@ -231,19 +231,6 @@ impl RowFurniture {
 
     /// [`Self::of`], with `kind` of the window's own controls in it.
     pub fn with_controls(part: WindowBarPart, kind: FurnitureControls) -> Self {
-        Self::laid_out(part, kind, true)
-    }
-
-    /// [`Self::with_controls`] for a row that is the app's own header row holding the window's
-    /// bar: the window's controls and its search stand at the row's trailing end, but not the
-    /// window's new-tab API. A new tab of the window is made from the window's own bar, which the
-    /// host draws — its tab strip's "+" — so the app's row would offer a second one under the
-    /// app's own actions, a bare glyph with no name of its own beside them.
-    pub fn holding_controls(part: WindowBarPart, kind: FurnitureControls) -> Self {
-        Self::laid_out(part, kind, false)
-    }
-
-    fn laid_out(part: WindowBarPart, kind: FurnitureControls, new_tab_api: bool) -> Self {
         use crate::widget::window_controls::{CONTROL_GAP, CONTROL_PX, LEAD_GAP, WindowControls};
         let trailing = part.controls;
         let controls = match kind {
@@ -276,7 +263,7 @@ impl RowFurniture {
         } else {
             controls_end - LEAD_GAP
         };
-        let new_tab = if new_tab_api && chip_end - chip >= trailing.x0 {
+        let new_tab = if chip_end - chip >= trailing.x0 {
             centred(chip, chip_end - chip, chip_end)
         } else {
             Rect::ZERO
@@ -379,30 +366,14 @@ pub fn merged_row_width_in(width: f64) -> f64 {
 /// [`merged_row_width_in`] for a row whose furniture holds `kind` of the window's own controls.
 #[must_use]
 pub fn merged_row_width_with(width: f64, kind: FurnitureControls) -> f64 {
-    merged_row_width_of(width, kind, true)
-}
-
-/// What a row `width` wide keeps for a bar the app's own header row holds
-/// ([`RowFurniture::holding_controls`]): the window's controls and its search, never the new-tab
-/// API the app's row does not draw.
-#[must_use]
-pub fn merged_row_width_holding(width: f64, kind: FurnitureControls) -> f64 {
-    merged_row_width_of(width, kind, false)
-}
-
-/// [`merged_row_width_with`], for a row whose furniture carries the new-tab API or not.
-fn merged_row_width_of(width: f64, kind: FurnitureControls, new_tab_api: bool) -> f64 {
     let wide = Rect::new(0.0, 0.0, WIDE_ENOUGH, WIDE_ENOUGH);
     let part = WindowBarPart {
         row: wide,
         controls: wide,
     };
-    let furniture = RowFurniture::laid_out(part, kind, new_tab_api);
-    let holds_search = merged_row_holds_search(width) && furniture.search.area() > 0.0;
-    let leading = if holds_search && new_tab_api {
+    let furniture = RowFurniture::with_controls(part, kind);
+    let leading = if merged_row_holds_search(width) {
         furniture.new_tab.x0
-    } else if holds_search {
-        furniture.search.x0
     } else if furniture.controls.pill.area() > 0.0 {
         furniture.controls.pill.x0
     } else {
@@ -823,44 +794,6 @@ impl HistoryOpener {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A row that is the app's own header row holding the window's bar carries the window's
-    /// controls and its search, never the window's new-tab API: a new tab is made from the
-    /// window's own bar, and a second bare "+" here stands among the app's actions, where it
-    /// reads as one of them and announces nothing.
-    #[test]
-    fn a_row_holding_the_bar_keeps_no_new_tab_of_its_own() {
-        let part = WindowBarPart {
-            row: Rect::new(0.0, 0.0, 1280.0, 40.0),
-            controls: Rect::new(900.0, 0.0, 1280.0, 40.0),
-        };
-        for kind in [
-            FurnitureControls::Shell,
-            FurnitureControls::OwnWindow,
-            FurnitureControls::Desktop,
-        ] {
-            let host = RowFurniture::with_controls(part, kind);
-            assert!(
-                host.new_tab.area() > 0.0,
-                "{kind:?}: the window's own bar keeps its new-tab API"
-            );
-            let held = RowFurniture::holding_controls(part, kind);
-            assert_eq!(
-                held.new_tab,
-                Rect::ZERO,
-                "{kind:?}: the app's row offers no new tab"
-            );
-            assert_eq!(
-                (held.controls, held.search),
-                (host.controls, host.search),
-                "{kind:?}: the window's controls and search stand where the host's do"
-            );
-            assert!(
-                merged_row_width_holding(1280.0, kind) < merged_row_width_with(1280.0, kind),
-                "{kind:?}: a held row keeps no room for a chip it does not draw"
-            );
-        }
-    }
 
     #[test]
     fn a_press_on_the_control_goes_through_the_history_api() {

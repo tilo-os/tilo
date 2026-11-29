@@ -221,10 +221,9 @@ impl PartBar {
         // trailing end, and no row of parts stands above it.
         if may_hold {
             let bar = crate::widget::WindowBar {
-                // The row the app draws keeps the window's controls and its search, not its
-                // new-tab API: a new tab is made from the window's own bar, which the host
-                // draws, so the app's row offers no second bare "+" under its own actions.
-                controls_width: crate::widget::window_header::merged_row_width_holding(
+                // The row the app draws keeps the window's controls, its search and its new-tab
+                // control, which the row itself presses and names.
+                controls_width: crate::widget::window_header::merged_row_width_with(
                     size.0,
                     self.controls,
                 ),
@@ -284,10 +283,10 @@ impl PartBar {
     }
 
     /// The furniture the app's header row holding the bar carries at its trailing end: the
-    /// window's controls and its search, and no new-tab API of its own.
+    /// window's controls, its search and its new-tab control.
     pub(super) fn held_furniture(&self) -> Option<crate::widget::window_header::RowFurniture> {
         self.held.map(|part| {
-            crate::widget::window_header::RowFurniture::holding_controls(part, self.controls)
+            crate::widget::window_header::RowFurniture::with_controls(part, self.controls)
         })
     }
 
@@ -296,6 +295,10 @@ impl PartBar {
     fn hold_controls(&mut self) {
         let controls = self.held_furniture().map(|furniture| furniture.controls);
         self.row.hold_controls(controls);
+        let new_tab = self
+            .held_furniture()
+            .map_or(vello::kurbo::Rect::ZERO, |furniture| furniture.new_tab);
+        self.row.hold_new_tab(new_tab);
     }
 
     /// Whether the row stands across the window's top.
@@ -407,6 +410,7 @@ impl PartBar {
         if let Some(furniture) = self.held_furniture() {
             let state = crate::widget::window_header::RowFurnitureState {
                 controls: self.row.controls_state(&app.theme),
+                new_tab_hovered: self.row.new_tab_hovered(),
                 ..Default::default()
             };
             let search = self.row.search_mut();

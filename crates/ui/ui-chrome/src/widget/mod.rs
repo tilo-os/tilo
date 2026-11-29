@@ -15,10 +15,11 @@ pub use {
     window_header::STATUS_ACTION_ID, window_header::StatusAction, window_header::WindowBar,
     window_header::WindowBarPart, window_header::WindowHeader, window_header::WindowHistory,
     window_header::WindowStatus, window_header::merged_row_holds_search,
-    window_header::merged_row_width, window_header::merged_row_width_holding,
-    window_header::merged_row_width_in, window_header::merged_row_width_with,
+    window_header::merged_row_width, window_header::merged_row_width_in,
+    window_header::merged_row_width_with,
 };
 pub mod tabs;
+pub(crate) use tabs::new_tab_name;
 pub use {
     tabs::AgentMark, tabs::AppKind, tabs::PresenceFaceProps, tabs::TabAuthorProps, tabs::TabBar,
     tabs::TabDescriptor, tabs::TabFaceSpec, tabs::TabHolder, tabs::TabItemProps, tabs::TabMark,
