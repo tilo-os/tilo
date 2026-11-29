@@ -375,3 +375,49 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+/// A source that says what it was asked: one query per ask, in the order the search made them.
+struct Records {
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Source for Records {
+    fn id(&self) -> &'static str {
+        "records"
+    }
+
+    fn query(&self, needle: &str) -> Vec<Hit> {
+        self.asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(needle.to_owned());
+        Vec::new()
+    }
+}
+
+tilo_test_env::scenario! {
+    fn a_search_opened_on_a_query_asks_its_sources_that_query_alone;
+
+    phase the_words_typed_are_asked_once;
+    // A search opens on words already asked for: the sources are asked those words, not the empty
+    // query first and then asked again, where the second ask waits for the first's answer on every
+    // source and the rows a person asked for come behind a query nobody read.
+    {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let mut data = super::tests::data();
+        data.sources.push(Held::new(Records {
+            asked: Arc::clone(&asked),
+        }));
+        data.query = Some("acme".into());
+        let mut search = DesktopSearch::new();
+        search.open(data);
+        search.set_room(600.0, 400.0);
+        frames_until(&mut search, |search| !search.answering());
+        assert_eq!(search.query(), "acme", "the field holds what was asked");
+        let asked = asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(asked.as_slice(), ["acme"], "the source is asked it once");
+    }
+}

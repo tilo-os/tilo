@@ -2201,46 +2201,41 @@ impl tilo_session_core::surfaces::Published for ShellLists {
                     .open(tilo_session_core::desktop::overlays::Overlay::Launcher.name());
                 return Ok(started);
             }
+            // Nothing typed: the key itself, which opens the launcher over the search it draws.
+            // The desktop's search opens with it, so what the launcher's field finds is the one
+            // search the session publishes, and a press over the open search closes both.
+            let started = tilo_session_core::surfaces::Published::invoke(
+                &mut self.desktop,
+                address,
+                arguments,
+                look,
+            )?;
             self.surfaces
                 .toggle(tilo_session_core::desktop::overlays::Overlay::Launcher.name());
-            return Ok(
-                tilo_ui_base::host_operation::ResourceOperationStart::Completed(
-                    tilo_actions::ActionOutput::default(),
-                ),
-            );
+            return Ok(started);
         }
         // The platform search API (a window's search control, its toolbar's magnifier, Ctrl+K)
         // asks for the shell's search under the shell too: the shell draws that search, so the
         // request opens the launcher, and its query runs the shell's search as the shell's own
-        // `search` verb does, its rows published for whoever reads them.
+        // `search` verb does, its rows published for whoever reads them. With nothing typed it is
+        // that verb itself, which opens search and closes what is up.
         if ui::widget::search_request::is_search_address(address) {
             let query = ui::widget::search_request::SearchRequest::from_arguments(arguments)
                 .query
                 .filter(|query| !query.is_empty());
-            let started = match &query {
-                Some(query) => {
-                    let asked =
-                        Map::from_iter([("query".to_owned(), Value::String(query.clone()))]);
-                    tilo_session_core::surfaces::Published::invoke(
-                        &mut self.desktop,
-                        &ActionAddress::new(
-                            tilo_session_core::desktop::verbs::SHELL_RESOURCE,
-                            "search",
-                        ),
-                        &asked,
-                        look,
-                    )?
-                }
-                None => tilo_ui_base::host_operation::ResourceOperationStart::Completed(
-                    tilo_actions::ActionOutput::default(),
-                ),
+            let shell =
+                ActionAddress::new(tilo_session_core::desktop::verbs::SHELL_RESOURCE, "search");
+            let Some(query) = query else {
+                return self.invoke(&shell, &Map::new(), look);
             };
-            match &query {
-                Some(query) => self.surfaces.overlays.search(query),
-                None => self
-                    .surfaces
-                    .toggle(tilo_session_core::desktop::overlays::Overlay::Launcher.name()),
-            }
+            let asked = Map::from_iter([("query".to_owned(), Value::String(query.clone()))]);
+            let started = tilo_session_core::surfaces::Published::invoke(
+                &mut self.desktop,
+                &shell,
+                &asked,
+                look,
+            )?;
+            self.surfaces.overlays.search(&query);
             return Ok(started);
         }
         tilo_session_core::surfaces::Published::invoke(&mut self.desktop, address, arguments, look)

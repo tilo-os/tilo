@@ -573,17 +573,17 @@ impl DesktopPass {
         let refusal = self.handle.shared.borrow_mut().search_refusal.take();
         let search = Rc::clone(&self.handle.shared.borrow().search);
         let mut search = search.borrow_mut();
-        search.open(data);
+        // A row the host refused says why on the row the search opens on.
         if let Some((target, why)) = refusal {
             search.refuse(target, why);
         }
+        // A search opened on a query is the query's from its first frame: the sources are asked
+        // it once, and never asked the empty query before it, whose answers would hold theirs.
+        search.open(SearchData { query, ..data });
         if let Some(usage) = usage {
             search.set_usage(usage);
         }
         tilo_ui_base::widget::Widget::set_platform_conventions(search.palette_mut(), self.platform);
-        if let Some(query) = query {
-            search.set_query(&query);
-        }
         drop(search);
         // What a chosen application opens in: a tab of the window group the new-tab control
         // belongs to, else a window of its own.

@@ -98,6 +98,10 @@ pub struct SearchData {
     /// What the empty field says it searches, where that is not
     /// everything ("Search Tube…").
     pub placeholder: Option<String>,
+    /// What is typed when the search opens, where it opens on a query already (a
+    /// window's find handed on, a shell's search asked for words): the sources are
+    /// asked it once, rather than asked the empty query and then asked again.
+    pub query: Option<String>,
     /// What the host searches beyond these (Settings' pages, the store's
     /// catalogue, files, what apps hold), each over what is published or a
     /// service answers. The search over everything asks them, off the frame
@@ -525,9 +529,11 @@ impl DesktopSearch {
         self.stream.as_ref().is_some_and(SearchStream::pending)
     }
 
-    /// Open over `data` with an empty query.
+    /// Open over `data`, on what `data` says is typed already (an empty field when it says
+    /// nothing).
     pub fn open(&mut self, mut data: SearchData) {
         self.scope = data.scope.clone();
+        let typed = data.query.take();
         let placeholder = data.placeholder.take().unwrap_or_else(placeholder);
         self.palette.set_query_placeholder(placeholder.as_str());
         // A search over the workspace in front says so at the start of the
@@ -555,6 +561,11 @@ impl DesktopSearch {
         self.expanded.clear();
         self.everything = false;
         self.palette.open();
+        // What is typed already is the field's when the first frame is built, so the sources are
+        // asked it once: a search opened on a query never asks every source the empty query first.
+        if let Some(typed) = typed {
+            self.palette.set_query(&typed);
+        }
         self.refresh();
     }
 

@@ -7,7 +7,8 @@
 //! whose answer is still coming replaces any older one still waiting, and
 //! waits for the one running; the answer of a search that was replaced
 //! while its query ran goes to that search's own channel, which nobody
-//! reads any more, rather than into another search's rows.
+//! reads any more, rather than into another search's rows. A query a newer
+//! one replaces is answered empty: every ask a search counted is answered.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
@@ -184,13 +185,37 @@ impl SearchWorkers {
             }
             if state.running.contains(key) {
                 // The source is still answering an older query: the newer
-                // one runs as soon as that answer is in.
-                state.waiting.insert(key.to_owned(), job);
+                // one runs as soon as that answer is in. The one it pushes
+                // out answers empty, so the search that counted it stops
+                // expecting a row it will never hear of.
+                if let Some(replaced) = state.waiting.insert(key.to_owned(), job) {
+                    drop(state);
+                    self.give_up(replaced);
+                }
                 return;
             }
             state.running.insert(key.to_owned());
         }
         self.start(job, key, self.loop_wake.as_ref());
+    }
+
+    /// Answer `job` with nothing, as a source that never ran does: the search that asked it
+    /// counted one source out, and is told the source has nothing to add.
+    fn give_up(&self, job: Job) {
+        let Job {
+            source,
+            answer,
+            wake,
+            ..
+        } = job;
+        let _ = answer.send(Answer {
+            source,
+            hits: Vec::new(),
+        });
+        wake.wake();
+        if let Some(loop_wake) = &self.loop_wake {
+            loop_wake();
+        }
     }
 
     /// Run `job` away from the frame, and once it is done let the query that
@@ -283,5 +308,47 @@ impl SearchWorkers {
         if let Some(job) = next {
             self.start(job, key, self.loop_wake.as_ref());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+
+    /// Three sources of one kind, the first still answering when a newer query arrives for all of
+    /// them: one query per source is in flight at a time, so the newer ones wait, and the one a
+    /// newer query pushes out is answered empty. Every ask the search counted is answered, so the
+    /// search that made them stops expecting a row that will never come.
+    #[test]
+    fn a_query_a_newer_one_replaces_answers_the_search_that_asked_it() {
+        let workers = SearchWorkers::new();
+        let generation = workers.begin();
+        let (answer, answers) = channel();
+        let (released, release) = channel::<()>();
+        let release = std::sync::Mutex::new(release);
+        let answering = move || {
+            let _ = release.lock().map(|release| release.recv());
+            Vec::new()
+        };
+        workers.ask(
+            generation,
+            0,
+            "records",
+            Box::new(answering),
+            answer.clone(),
+        );
+        workers.ask(generation, 1, "records", Box::new(Vec::new), answer.clone());
+        workers.ask(generation, 2, "records", Box::new(Vec::new), answer);
+        released.send(()).expect("the answering source is let go");
+        let mut sources = Vec::new();
+        while sources.len() < 3 {
+            let answer = answers
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("every query the search counted is answered");
+            sources.push(answer.source);
+        }
+        sources.sort_unstable();
+        assert_eq!(sources, [0, 1, 2]);
     }
 }
