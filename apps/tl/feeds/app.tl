@@ -881,11 +881,12 @@ view feeds(lib: Library) {
                 }
             }
         }
-        // What the reading pane says before an article is opened. An article's page stands in
-        // its place once one is. A library with no subscription says what to do first in its
-        // overview, and that one state is the window's.
+        // What the reading pane shows before a person chooses: the first article of the place,
+        // so the pane reads something and the list keeps its room until one is opened.
         content: {
-            if not lib.feeds.is_empty() {
+            if let a = shown.first() {
+                article_page(a)
+            } else if not lib.feeds.is_empty() {
                 ui.EmptyState(
                     "No article selected",
                     message: "Choose a story from the list to read it here.",
@@ -1130,62 +1131,64 @@ view article_row(a: Article, place: Text) {
 view article_page(a: Article) {
     let lib = root Library
     let reader = lib.readers.first() ?? Reader()
-    page {
-        stack(gap: .group) {
-            row(gap: .related, wrap: true) {
-                row(gap: .tight, wrap: true) {
-                    ui.Button(
-                        if a.starred { "Remove star" } else { "Star article" },
-                        icon: .star,
-                        role: .plain,
-                    ) {
-                        on press: star(a)
+    // The article scrolls in the column it is read in, as a page longer than the window is.
+    ui.Scroll {
+        page {
+            stack(gap: .group) {
+                row(gap: .related, wrap: true) {
+                    row(gap: .tight, wrap: true) {
+                        ui.Button(
+                            if a.starred { "Remove star" } else { "Star article" },
+                            icon: .star,
+                            role: .plain,
+                        ) {
+                            on press: star(a)
+                        }
+                        ui.Button(
+                            if a.read { "Mark as unread" } else { "Mark as read" },
+                            icon: .mail,
+                            role: .plain,
+                        ) {
+                            on press: set_read(a)
+                        }
+                        ui.Button("Edit tags…", icon: .tag, role: .plain) {
+                            on press: set_tags(a)
+                        }
+                        reading_menu(reader)
                     }
-                    ui.Button(
-                        if a.read { "Mark as unread" } else { "Mark as read" },
-                        icon: .mail,
-                        role: .plain,
-                    ) {
-                        on press: set_read(a)
+                    if a.url != "" {
+                        ui.Link(a.url, label: "Open original", role: .caption)
                     }
-                    ui.Button("Edit tags…", icon: .tag, role: .plain) {
-                        on press: set_tags(a)
+                }
+                ui.Text(a.title, role: .large_title)
+                row(gap: .related, wrap: true) {
+                    if a.author != "" {
+                        ui.Text(a.author, role: .caption, secondary: true)
                     }
-                    reading_menu(reader)
+                    if let published = a.published {
+                        ui.Time(published, role: .caption, secondary: true)
+                    }
+                    ui.Text(a.feed.name, role: .caption, secondary: true)
                 }
-                spacer()
-                if a.url != "" {
-                    ui.Link(a.url, label: "Open original", role: .caption)
-                }
-            }
-            ui.Text(a.title, role: .large_title)
-            row(gap: .related, wrap: true) {
-                if a.author != "" {
-                    ui.Text(a.author, role: .caption, secondary: true)
-                }
-                if let published = a.published {
-                    ui.Time(published, role: .caption, secondary: true)
-                }
-                ui.Text(a.feed.name, role: .caption, secondary: true)
-            }
-            if not a.tags.is_empty() {
-                row(gap: .tight, wrap: true) {
-                    for tag in a.tags.sort_by(t -> t) {
-                        ui.Chip(tag, icon: .tag) {
-                            on press: show_tag(reader, tag)
+                if not a.tags.is_empty() {
+                    row(gap: .tight, wrap: true) {
+                        for tag in a.tags.sort_by(t -> t) {
+                            ui.Chip(tag, icon: .tag) {
+                                on press: show_tag(reader, tag)
+                            }
                         }
                     }
                 }
+                divider()
+                ui.Reading(
+                    a.body,
+                    mode: "continuous",
+                    scale: reader.scale,
+                    face: reader.face,
+                    paper: paper_of(reader),
+                    ink: ink_of(reader),
+                )
             }
-            divider()
-            ui.Reading(
-                a.body,
-                mode: "continuous",
-                scale: reader.scale,
-                face: reader.face,
-                paper: paper_of(reader),
-                ink: ink_of(reader),
-            )
         }
     }
 }
