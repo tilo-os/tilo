@@ -245,7 +245,12 @@ fn spawn(
         .env(tilo_endpoint_reachability::NETWORKS_ENV, "127.0.0.1")
         .env(
             "RUST_LOG",
-            std::env::var("TILO_SERVER_DAEMON_LOG").unwrap_or_else(|_| "info".to_owned()),
+            env.iter()
+                .find(|(name, _)| *name == "TILO_SERVER_DAEMON_LOG")
+                .and_then(|(_, level)| level.to_str())
+                .map(str::to_owned)
+                .or_else(|| std::env::var("TILO_SERVER_DAEMON_LOG").ok())
+                .unwrap_or_else(|| "info".to_owned()),
         )
         .env("NO_COLOR", "1")
         .env_remove("TILO_RUNTIME_PROFILE")
@@ -316,14 +321,23 @@ fn log_in(native: &Path, ticket: &str, label: &str, root: &Path) {
         writer
             .write_all(&RemoteActionFrame::new(message).encode().expect("a frame"))
             .and_then(|()| writer.write_all(b"\n"))
-            .expect("the call is sent");
+            .unwrap_or_else(|error| {
+                panic!(
+                    "the daemon takes the login's call ({error}):\n{}",
+                    said(root)
+                )
+            });
     };
     let mut reader = BufReader::new(stream);
     let mut answer = || {
         let mut line = String::new();
-        reader.read_line(&mut line).expect("the daemon answers");
+        reader.read_line(&mut line).unwrap_or_else(|error| {
+            panic!("the daemon answers the login ({error}):\n{}", said(root))
+        });
         RemoteActionFrame::decode(line.trim_end().as_bytes())
-            .expect("the answer is a frame")
+            .unwrap_or_else(|error| {
+                panic!("the daemon's answer is a frame ({error}):\n{}", said(root))
+            })
             .message
     };
     send(request);
