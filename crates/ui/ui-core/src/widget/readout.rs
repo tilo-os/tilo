@@ -200,7 +200,7 @@ impl Readout {
                 .with_widest(self.props.value_widest.as_deref().unwrap_or(""))
                 .with_fit()
                 .with_height(tilo_ui_base::num::f32_of_f64(height))
-                .with_ink()
+                .neutral()
                 .with_inks(self.inks());
             row = row.push(Box::new(bar));
         } else {

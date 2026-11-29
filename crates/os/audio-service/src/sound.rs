@@ -117,6 +117,9 @@ pub struct Device {
     pub channels: usize,
     /// The Bluetooth codec it is on, when it advertises one.
     pub codec: Option<String>,
+    /// What kind of thing it is, as the device reports it (`device.form-factor`):
+    /// speakers, headphones or a headset.
+    pub form_factor: Option<String>,
 }
 
 /// What an application is using the camera or the microphone for.

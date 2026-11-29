@@ -244,6 +244,7 @@ pub fn observe() -> Result<Observed, String> {
                             muted: None,
                             channels: 0,
                             codec: None,
+                            form_factor: None,
                         },
                     ),
                 );

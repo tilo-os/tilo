@@ -88,6 +88,7 @@ fn started_with_sound(root: &std::path::Path, socket: &std::path::Path) -> Room 
                 muted: Some(false),
                 channels: 2,
                 codec: None,
+                form_factor: None,
             }],
             ..AudioGraph::default()
         }));

@@ -1079,6 +1079,7 @@ mod tests {
             muted: Some(false),
             channels: 2,
             codec: None,
+            form_factor: None,
         }
     }
     tilo_test_env::scenario! {

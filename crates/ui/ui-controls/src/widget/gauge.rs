@@ -167,7 +167,6 @@ enum Fillcolor {
     Threshold(GaugeThresholds),
     Fixed(Color),
     Neutral,
-    Ink,
 }
 
 /// How large a [`ProgressRing`] is.
@@ -862,14 +861,6 @@ impl BarGauge {
         self
     }
 
-    /// A level as what it reads rather than a status: the fill takes the theme's primary ink, so
-    /// a loud volume never reads as a warning.
-    #[must_use]
-    pub fn with_ink(mut self) -> Self {
-        self.fill = Fillcolor::Ink;
-        self
-    }
-
     #[must_use]
     pub fn with_style(mut self, style: GaugeStyle) -> Self {
         self.style = style;
@@ -887,7 +878,6 @@ impl BarGauge {
             Fillcolor::Threshold(t) => t.color(theme, self.frac),
             Fillcolor::Fixed(c) => c,
             Fillcolor::Neutral => theme.tokens.colors.intent.value_fill,
-            Fillcolor::Ink => theme.text_primary,
         }
     }
 
@@ -1476,11 +1466,20 @@ mod tests {
             ] {
                 assert_eq!((inks.label, inks.value), (label, value));
             }
-            for level in [0.1_f32, 0.7, 0.95] {
-                assert_eq!(
-                    BarGauge::new(level).with_ink().resolve_color(&theme),
-                    theme.tokens.colors.text_primary
-                );
+            // A share with no status (a level, a quota) fills with the value fill, never the
+            // text's ink, and that fill reads on the trough in every look.
+            use tilo_ui_base::a11y::contrast_ratio;
+            for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
+                for level in [0.1_f32, 0.7, 0.95] {
+                    let fill = BarGauge::new(level).neutral().resolve_color(&theme);
+                    assert_eq!(fill, theme.tokens.colors.intent.value_fill);
+                    let ratio = contrast_ratio(fill, theme.tokens.colors.intent.value_track);
+                    assert!(
+                        ratio >= tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+                        "{}: the fill reads on the trough at only {ratio:.2}:1",
+                        theme.name
+                    );
+                }
             }
         }
 

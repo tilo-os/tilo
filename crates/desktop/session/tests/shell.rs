@@ -2400,6 +2400,15 @@ fn speaker() -> tilo_audio_service::sound::SoundService {
 
 /// The same sound card, its output under `description` (a long device name elides).
 fn speaker_named(description: &str) -> tilo_audio_service::sound::SoundService {
+    speaker_listening(description, None)
+}
+
+/// That card, its output reporting `form_factor` (what kind of thing it is) and nothing of the
+/// kind in its machine name.
+fn speaker_listening(
+    description: &str,
+    form_factor: Option<&str>,
+) -> tilo_audio_service::sound::SoundService {
     let card = Card {
         graph: std::sync::Mutex::new(media::audio::AudioGraph {
             sinks: vec![media::audio::AudioDevice {
@@ -2412,6 +2421,7 @@ fn speaker_named(description: &str) -> tilo_audio_service::sound::SoundService {
                 muted: Some(false),
                 channels: 2,
                 codec: None,
+                form_factor: form_factor.map(str::to_owned),
             }],
             ..media::audio::AudioGraph::default()
         }),
@@ -2437,6 +2447,7 @@ fn speaker_with_microphone() -> tilo_audio_service::sound::SoundService {
                 muted: Some(false),
                 channels: 2,
                 codec: None,
+                form_factor: None,
             }],
             sources: vec![media::audio::AudioDevice {
                 id: 50,
@@ -2448,6 +2459,7 @@ fn speaker_with_microphone() -> tilo_audio_service::sound::SoundService {
                 muted: Some(false),
                 channels: 1,
                 codec: None,
+                form_factor: None,
             }],
             ..media::audio::AudioGraph::default()
         }),
@@ -2473,6 +2485,7 @@ fn speaker_with_streams() -> tilo_audio_service::sound::SoundService {
                 muted: Some(false),
                 channels: 2,
                 codec: None,
+                form_factor: None,
             }],
             playback_streams: vec![media::audio::AudioStream {
                 id: 70,
@@ -3175,12 +3188,23 @@ fn device_session_over(width: i32, height: i32, device: Device) -> Session {
 
 /// The session over `device`, its output named `name`.
 fn device_session_named(width: i32, height: i32, device: Device, name: &str) -> Session {
+    device_session_listening(width, height, device, name, None)
+}
+
+/// The session over `device`, its output named `name` and reporting `form_factor`.
+fn device_session_listening(
+    width: i32,
+    height: i32,
+    device: Device,
+    name: &str,
+    form_factor: Option<&str>,
+) -> Session {
     let mut session = Session::headless(
         Options {
             sync: Some(crate::common::untethered(PERSON)),
             services: vec![
                 Box::new(settings_sections::service::SettingsService::new()),
-                Box::new(speaker_named(name)),
+                Box::new(speaker_listening(name, form_factor)),
                 Box::new(device),
             ],
             ..options()
@@ -3565,14 +3589,15 @@ fn a_volume_key_shows_the_readout_over_the_shell() {
             .expect("the key is taken");
         session.step(Duration::from_millis(1)).expect("step");
     }
+    // The pill waits for the level the device settles at, so it stands a pass after the key.
+    until_settled(&mut session, |session| {
+        session
+            .read("session:osd")
+            .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
+    });
     let osd = session
         .read("session:osd")
         .expect("the readout is published");
-    assert_eq!(
-        osd["visible"],
-        serde_json::json!(true),
-        "the key's readout stands: {osd}"
-    );
     assert_eq!(osd["kind"], serde_json::json!("volume"), "{osd}");
     assert!(
         osd["level"].as_f64().is_some_and(|level| level > 0.4),
@@ -3687,15 +3712,29 @@ fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_i
     // A long device name, and the pill beside a dock on a side edge, both at 1440 in the dark
     // look: the pill holds its content, and stands where the dock does.
     set_language(Some("en-US"));
-    let mut long = device_session_named(
+    // A sink whose kind is headphones and whose machine name says nothing of it: the words name
+    // it, the glyph comes from the kind.
+    let mut long = device_session_listening(
         1440,
         900,
         Device { charging: true },
-        "Studio monitoring headphones over there on the shelf beside the desk",
+        "Studio monitoring output over there on the shelf beside the desk",
+        Some("headphones"),
     );
     set_appearance_field(&mut long, "mode", serde_json::json!("dark"));
     until(&mut long, |session| says(session, &time(session).clock));
     press_volume(&mut long);
+    until(&mut long, |session| {
+        session
+            .read("session:osd")
+            .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
+    });
+    let heard = long.read("session:osd").expect("the readout is published");
+    assert_eq!(
+        heard["glyph"],
+        serde_json::json!("headphones"),
+        "the glyph is the kind the sink reports, not its machine name: {heard}"
+    );
     settled(&mut long, "osd-long-name");
     drop(long);
     let mut side = shot_session(1440, 900, false);

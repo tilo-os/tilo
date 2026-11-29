@@ -49,6 +49,7 @@ fn sound(wake: &LoopWake) -> Vec<Box<dyn Service>> {
             muted: Some(false),
             channels: 2,
             codec: None,
+            form_factor: None,
         }],
         ..AudioGraph::default()
     }));

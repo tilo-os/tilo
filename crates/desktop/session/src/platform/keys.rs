@@ -585,15 +585,17 @@ impl Shared {
                 Ok(started) => {
                     if let Some(kind) = invocation.readout {
                         let now = self.reading(kind);
-                        self.show_readout(&now);
                         if started == ResourceOperationStart::Accepted {
-                            // The device has not answered yet: the readout shows where it started,
-                            // and again where the device left it once the reading says so.
+                            // The device has not answered yet: the readout waits for the reading
+                            // it settles at, so the pill never arrives showing the level the key
+                            // left behind.
                             self.waiting.borrow_mut().push(PendingReadout {
                                 kind,
                                 before: now,
                                 at: Instant::now(),
                             });
+                        } else {
+                            self.show_readout(&now);
                         }
                     }
                 }
@@ -658,7 +660,7 @@ impl Shared {
                             } else {
                                 output.label.clone()
                             };
-                            Device::new(name, DeviceGlyph::of_sink(&output.name))
+                            Device::new(name, DeviceGlyph::of_form(output.form_factor.as_deref()))
                         });
                     (sound.volume.unwrap_or(0.0), !sound.muted, device)
                 }),
@@ -750,6 +752,9 @@ impl Shared {
                 self.show_readout(&answered);
             } else if now.saturating_duration_since(pending.at) < READOUT_SETTLE {
                 unanswered.push(pending);
+            } else {
+                // The device answered nothing: what the key read stands as it is.
+                self.show_readout(&answered);
             }
         }
         *self.waiting.borrow_mut() = unanswered;

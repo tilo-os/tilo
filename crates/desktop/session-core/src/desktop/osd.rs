@@ -14,9 +14,10 @@
 use serde::{Deserialize, Serialize};
 use tilo_actions::ResourceSpec;
 use tilo_resource::{offer, typed_resource};
+use ui::time::Duration;
 use ui::vello::kurbo::Rect;
 
-use crate::desktop::i18n::t;
+use crate::desktop::i18n::{t, t_args};
 
 /// The operation type the readout's action carries.
 pub const OPERATION: &str = <OsdShow as tilo_resource::Effect>::OPERATION;
@@ -99,7 +100,7 @@ impl OsdShow {
                             ))
                             .ok()
                         })
-                        .unwrap_or_else(|| DeviceGlyph::of_sink(name)),
+                        .unwrap_or(DeviceGlyph::Speaker),
                 }),
             })
         } else {
@@ -112,6 +113,10 @@ impl OsdShow {
         }
     }
 }
+
+/// How long the readout stays up after the last change, fade included: long enough to read after
+/// one tap, short enough that a burst of presses does not leave it hanging around.
+pub const OSD_HOLD: Duration = Duration::from_millis(1_500);
 
 /// The hint pill's height: its glyph's square and the gap above and below it. Unscaled `BASE`
 /// values because a host sizes the surface from this before any theme is in hand.
@@ -131,6 +136,14 @@ pub const OSD_MARGIN: f32 = tilo_ui_base::tokens::Spacing::BASE.s8;
 /// up): the same inset the readouts have always rested at, where a glance finds them and no bar or
 /// dock sits.
 pub const OSD_INSET: f32 = tilo_ui_base::tokens::Spacing::BASE.s16;
+
+/// The pill's content is at least this wide: a short word still leaves a bar long enough to read as
+/// a level rather than a dash.
+pub const OSD_BAR: f32 = tilo_ui_base::tokens::Metrics::BASE.icon_lg * 5.0;
+
+/// How wide the pill's content grows, in glyphs, before it stops and cuts the device's name with an
+/// ellipsis instead: a long device name widens the pill to a point, never across the display.
+pub const OSD_WIDEST: f32 = 12.0;
 
 /// Where a readout stands on its display.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -306,18 +319,25 @@ pub enum DeviceGlyph {
 }
 
 impl DeviceGlyph {
-    /// The glyph a sink called `name` plays through: headphones and headsets say so in their name,
-    /// everything else is a speaker.
+    /// The glyph an output plays through, from the form factor its device reports: headphones and
+    /// headsets draw a pair of headphones, and everything else a speaker. A device's machine name
+    /// says nothing of its kind, so it is never read.
     #[must_use]
-    pub fn of_sink(name: &str) -> Self {
-        let name = name.to_lowercase();
-        if ["headphone", "headset", "earbud", "buds", "airpods", "beats"]
-            .iter()
-            .any(|word| name.contains(word))
-        {
-            Self::Headphones
-        } else {
-            Self::Speaker
+    pub fn of_form(form_factor: Option<&str>) -> Self {
+        match form_factor.map(str::to_lowercase).as_deref() {
+            Some(form) if form.contains("headphone") || form.contains("headset") => {
+                Self::Headphones
+            }
+            _ => Self::Speaker,
+        }
+    }
+
+    const fn icon(self) -> tilo_ui_base::icons::Icon {
+        match self {
+            Self::Speaker => tilo_ui_base::icons::Icon::Speaker,
+            Self::Headphones => tilo_ui_base::icons::Icon::Headphones,
+            Self::Display => tilo_ui_base::icons::Icon::Monitor,
+            Self::Keyboard => tilo_ui_base::icons::Icon::Keyboard,
         }
     }
 }
@@ -392,7 +412,203 @@ impl From<Hint> for Osd {
     }
 }
 
+/// `level` as a whole percentage.
+fn percent(level: f32) -> u32 {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the level is clamped to 0..=1, so the percentage is 0..=100"
+    )]
+    let percent = (level.clamp(0.0, 1.0) * 100.0).round() as u32;
+    percent
+}
+
+/// What the person calls the kind of reading when no device is named.
+fn kind_name(kind: OsdKind) -> String {
+    match kind {
+        OsdKind::Volume => t("osd-volume-name"),
+        OsdKind::Brightness => t("osd-brightness-name"),
+        OsdKind::KeyboardBacklight => t("osd-keyboard-backlight-name"),
+        _ => t("osd-readout"),
+    }
+}
+
+/// How a readout's glyph is inked: lit, dimmed (the thing is off) or warning (the microphone is
+/// muted and the person may be talking to it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlyphTone {
+    On,
+    Off,
+    Warn,
+}
+
+impl Level {
+    /// The whole reading, as one line for a person who cannot see it.
+    #[must_use]
+    pub fn caption(&self) -> String {
+        t_args(
+            "osd-reading",
+            &[
+                ("device", self.device_name().into()),
+                ("value", self.value_text().into()),
+            ],
+        )
+    }
+
+    /// The short value the pill reads: `65%` , `Muted` , `Off` .
+    #[must_use]
+    pub fn value_text(&self) -> String {
+        let percent = || t_args("osd-percent", &[("percent", percent(self.level).into())]);
+        match self.kind {
+            OsdKind::Volume if !self.on => t("osd-muted"),
+            OsdKind::KeyboardBacklight if self.level <= 0.0 => t("osd-off"),
+            _ => percent(),
+        }
+    }
+
+    /// What the pill calls the thing it read: the device's name, else the kind's.
+    #[must_use]
+    pub fn device_name(&self) -> String {
+        self.device
+            .as_ref()
+            .map_or_else(|| kind_name(self.kind), |device| device.name.clone())
+    }
+
+    /// The glyph for the device it changed (its own when the session named it), and whether it
+    /// reads as on.
+    #[must_use]
+    pub fn glyph(&self) -> (tilo_ui_base::icons::Icon, GlyphTone) {
+        use tilo_ui_base::icons::Icon;
+        if let Some(device) = &self.device {
+            let tone = if self.kind == OsdKind::KeyboardBacklight && self.level <= 0.0 {
+                GlyphTone::Off
+            } else {
+                GlyphTone::On
+            };
+            return (device.glyph.icon(), tone);
+        }
+        match self.kind {
+            OsdKind::Volume if self.on => (Icon::Volume2, GlyphTone::On),
+            OsdKind::Volume => (Icon::VolumeX, GlyphTone::On),
+            OsdKind::KeyboardBacklight if self.level <= 0.0 => (Icon::Keyboard, GlyphTone::Off),
+            OsdKind::CapturedKeys | OsdKind::KeyboardBacklight => (Icon::Keyboard, GlyphTone::On),
+            _ => (Icon::Sun, GlyphTone::On),
+        }
+    }
+
+    /// How much of the level bar is filled: a muted volume keeps its bar and empties its fill, so
+    /// the pill does not change shape while still agreeing with the crossed-out volume glyph.
+    #[must_use]
+    pub fn filled(&self) -> f64 {
+        if self.kind == OsdKind::Volume && !self.on {
+            0.0
+        } else {
+            f64::from(self.level.clamp(0.0, 1.0))
+        }
+    }
+}
+
+impl Hint {
+    /// The words the pill reads: what the mode is, and where it now stands.
+    #[must_use]
+    pub fn words(&self) -> String {
+        match self.kind {
+            OsdKind::NightLight if self.on => t("osd-night-light-on"),
+            OsdKind::NightLight => t("osd-night-light-off"),
+            OsdKind::DoNotDisturb if self.on => t("osd-do-not-disturb-on"),
+            OsdKind::DoNotDisturb => t("osd-do-not-disturb-off"),
+            OsdKind::Magnifier if self.on => t("osd-magnifier-on"),
+            OsdKind::Magnifier => t("osd-magnifier-off"),
+            OsdKind::CapturedKeys => t("osd-keys-captured"),
+            OsdKind::InputSource => self.name.clone().unwrap_or_else(|| t("osd-input-source")),
+            OsdKind::Daemon => self.name.clone().unwrap_or_else(|| t("osd-reconnecting")),
+            OsdKind::PointerReleased => t("osd-pointer-released"),
+            OsdKind::Microphone if self.on => t("osd-microphone-on"),
+            OsdKind::Microphone => t("osd-microphone-muted"),
+            OsdKind::AirplaneMode if self.on => t("osd-airplane-mode-on"),
+            OsdKind::AirplaneMode => t("osd-airplane-mode-off"),
+            OsdKind::Touchpad if self.on => t("osd-touchpad-on"),
+            OsdKind::Touchpad => t("osd-touchpad-off"),
+            // What the transport did, and the song it did it to: a pause names what stopped, which
+            // the words alone cannot. The catalogue says both as one sentence, so the pill stays a
+            // single line of text.
+            kind @ (OsdKind::Play | OsdKind::Pause) => {
+                let named = if kind == OsdKind::Play {
+                    "osd-play-named"
+                } else {
+                    "osd-pause-named"
+                };
+                match &self.name {
+                    Some(name) if !name.is_empty() => {
+                        t_args(named, &[("song", name.clone().into())])
+                    }
+                    _ if kind == OsdKind::Play => t("osd-play"),
+                    _ => t("osd-pause"),
+                }
+            }
+            OsdKind::NextTrack => t("osd-next-track"),
+            OsdKind::PreviousTrack => t("osd-previous-track"),
+            OsdKind::Stop => t("osd-stop"),
+            OsdKind::NoBacklight => t("osd-no-backlight"),
+            OsdKind::Volume | OsdKind::Brightness | OsdKind::KeyboardBacklight => {
+                kind_name(self.kind)
+            }
+        }
+    }
+
+    /// The glyph for what was turned on or off, and whether it reads as on.
+    #[must_use]
+    pub fn glyph(&self) -> (tilo_ui_base::icons::Icon, GlyphTone) {
+        use tilo_ui_base::icons::Icon;
+        match self.kind {
+            OsdKind::NightLight if self.on => (Icon::Moon, GlyphTone::On),
+            OsdKind::NightLight => (Icon::Moon, GlyphTone::Off),
+            OsdKind::DoNotDisturb if self.on => (Icon::BellOff, GlyphTone::On),
+            OsdKind::DoNotDisturb => (Icon::Bell, GlyphTone::Off),
+            OsdKind::Magnifier if self.on => (Icon::ZoomIn, GlyphTone::On),
+            OsdKind::Magnifier => (Icon::ZoomIn, GlyphTone::Off),
+            OsdKind::PointerReleased => (Icon::Hand, GlyphTone::On),
+            OsdKind::Microphone if self.on => (Icon::Mic, GlyphTone::On),
+            OsdKind::Microphone => (Icon::MicOff, GlyphTone::Warn),
+            OsdKind::AirplaneMode if self.on => (Icon::WifiOff, GlyphTone::On),
+            OsdKind::AirplaneMode => (Icon::Wifi, GlyphTone::On),
+            OsdKind::Touchpad if self.on => (Icon::Mouse, GlyphTone::On),
+            OsdKind::Touchpad => (Icon::Mouse, GlyphTone::Off),
+            OsdKind::Play => (Icon::Play, GlyphTone::On),
+            OsdKind::Pause => (Icon::Pause, GlyphTone::On),
+            OsdKind::NextTrack => (Icon::SkipForward, GlyphTone::On),
+            OsdKind::PreviousTrack => (Icon::SkipBack, GlyphTone::On),
+            OsdKind::Stop => (Icon::Square, GlyphTone::On),
+            OsdKind::NoBacklight => (Icon::Monitor, GlyphTone::Off),
+            OsdKind::Volume => (Icon::Volume2, GlyphTone::On),
+            OsdKind::Brightness => (Icon::Sun, GlyphTone::On),
+            OsdKind::KeyboardBacklight | OsdKind::CapturedKeys | OsdKind::InputSource => {
+                (Icon::Keyboard, GlyphTone::On)
+            }
+            OsdKind::Daemon => (Icon::Refresh, GlyphTone::On),
+        }
+    }
+}
+
 impl Osd {
+    /// The line a person who cannot see the pill is told.
+    #[must_use]
+    pub fn caption(&self) -> String {
+        match self {
+            Self::Level(level) => level.caption(),
+            Self::Hint(hint) => hint.words(),
+        }
+    }
+
+    /// The glyph the pill leads with, and how it is inked.
+    #[must_use]
+    pub fn glyph(&self) -> (tilo_ui_base::icons::Icon, GlyphTone) {
+        match self {
+            Self::Level(level) => level.glyph(),
+            Self::Hint(hint) => hint.glyph(),
+        }
+    }
+
     /// The reading's `kind` .
     #[must_use]
     pub fn kind(&self) -> OsdKind {
@@ -449,6 +665,140 @@ pub fn osd_resource() -> ResourceSpec {
 mod tests {
     use super::*;
     use crate::desktop::i18n::ensure;
+
+    fn volume(level: f32) -> Osd {
+        Osd::from(Level {
+            kind: OsdKind::Volume,
+            level,
+            on: true,
+            device: Some(Device::new("Studio headphones", DeviceGlyph::Headphones)),
+        })
+    }
+
+    fn night_light(on: bool) -> Osd {
+        Osd::from(Hint {
+            kind: OsdKind::NightLight,
+            on,
+            chord: Some("⌃⌥N".into()),
+            name: None,
+        })
+    }
+
+    tilo_test_env::scenario! {
+        fn the_on_screen_display_reads_out_levels_and_hints;
+
+        phase a_level_names_its_device_and_the_level_is_the_bar;
+        {
+            ensure();
+            assert_eq!(
+                volume(0.65).caption(),
+                "Studio headphones, 65%",
+                "a person who cannot see it hears the device and the level"
+            );
+            assert_eq!(
+                volume(0.65).glyph(),
+                (tilo_ui_base::icons::Icon::Headphones, GlyphTone::On)
+            );
+        }
+
+        phase a_hint_says_the_mode_in_words_and_keeps_its_chord;
+        {
+            ensure();
+            let hint = night_light(true);
+            assert_eq!(hint.caption(), "Night light on");
+            // Every mode a person cannot see says what changed.
+            for (kind, on, words) in [
+                (OsdKind::DoNotDisturb, true, "Do not disturb on"),
+                (OsdKind::DoNotDisturb, false, "Do not disturb off"),
+                (OsdKind::Magnifier, true, "Magnifier on"),
+                (OsdKind::NightLight, false, "Night light off"),
+                (OsdKind::CapturedKeys, true, "Keys captured"),
+                (OsdKind::PointerReleased, true, "Pointer released"),
+                (OsdKind::Touchpad, false, "Touchpad off"),
+            ] {
+                assert_eq!(
+                    Osd::from(Hint {
+                        kind,
+                        on,
+                        chord: None,
+                        name: None,
+                    })
+                    .caption(),
+                    words
+                );
+            }
+        }
+
+        phase a_transport_hint_names_the_song_it_acted_on;
+        {
+            ensure();
+            let named = |kind, song: Option<&str>| {
+                Osd::from(Hint {
+                    kind,
+                    on: true,
+                    chord: None,
+                    name: song.map(str::to_owned),
+                })
+                .caption()
+            };
+            // A pause says what stopped, so the person knows which of the players in the room went
+            // quiet; without a song it says what the key does.
+            assert_eq!(
+                named(OsdKind::Play, Some("Glasslight")),
+                "Playing Glasslight"
+            );
+            assert_eq!(
+                named(OsdKind::Pause, Some("Glasslight")),
+                "Paused Glasslight"
+            );
+            assert_eq!(named(OsdKind::Play, None), "Play");
+            assert_eq!(named(OsdKind::Pause, Some("")), "Pause");
+        }
+
+        phase every_kind_has_a_glyph_and_says_something;
+        {
+            ensure();
+            for kind in OsdKind::ALL {
+                let hint = Osd::from(Hint {
+                    kind,
+                    on: true,
+                    chord: None,
+                    name: None,
+                });
+                let (_, tone) = hint.glyph();
+                assert!(matches!(
+                    tone,
+                    GlyphTone::On | GlyphTone::Off | GlyphTone::Warn
+                ));
+                assert!(!hint.caption().is_empty(), "{kind:?} says nothing");
+            }
+            assert!(OsdKind::Volume.has_level());
+            assert!(!OsdKind::NightLight.has_level());
+            // The kind is what the device reports, never what it is called.
+            assert_eq!(DeviceGlyph::of_form(Some("headset")), DeviceGlyph::Headphones);
+            assert_eq!(
+                DeviceGlyph::of_form(Some("headphones")),
+                DeviceGlyph::Headphones
+            );
+            assert_eq!(DeviceGlyph::of_form(Some("speaker")), DeviceGlyph::Speaker);
+            assert_eq!(DeviceGlyph::of_form(None), DeviceGlyph::Speaker);
+        }
+    }
+
+    #[test]
+    fn the_bar_empties_when_the_sound_is_muted() {
+        let level = |level: f32, on: bool| Level {
+            kind: OsdKind::Volume,
+            level,
+            on,
+            device: None,
+        };
+        assert!((level(0.37, true).filled() - 0.37).abs() < 1e-6);
+        assert_eq!(level(0.37, false).filled(), 0.0);
+        assert_eq!(level(2.0, true).filled(), 1.0);
+        assert_eq!(level(-1.0, true).filled(), 0.0);
+        assert_eq!(level(0.37, false).value_text(), "Muted");
+    }
 
     #[test]
     #[expect(
@@ -525,15 +875,7 @@ mod tests {
         let osd = OsdShow::from_payload(&encoded.payload)
             .expect("the action carries the readout it declares")
             .osd();
-        assert_eq!(
-            osd,
-            Osd::from(Hint {
-                kind: OsdKind::NightLight,
-                on: true,
-                chord: Some("⌃⌥N".into()),
-                name: None,
-            }),
-            "the action carries the mode the key switched"
-        );
+        assert_eq!(osd, night_light(true));
+        assert_eq!(osd.caption(), "Night light on");
     }
 }

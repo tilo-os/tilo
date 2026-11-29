@@ -785,6 +785,7 @@ mod tests {
             muted: None,
             channels: 2,
             codec: None,
+            form_factor: None,
         }
     }
 

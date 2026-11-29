@@ -25,6 +25,7 @@ impl From<&AudioDevice> for Device {
             muted: device.muted.unwrap_or(false),
             channels: device.channels,
             codec: device.codec.clone(),
+            form_factor: device.form_factor.clone(),
         }
     }
 }

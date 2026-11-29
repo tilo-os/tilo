@@ -20,6 +20,7 @@ fn device(id: u32, label: &str, default: bool) -> AudioDevice {
         muted: Some(false),
         channels: 2,
         codec: None,
+        form_factor: None,
     }
 }
 

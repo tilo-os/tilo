@@ -52,6 +52,10 @@ pub struct AudioDevice {
     // The active Bluetooth codec, when the `PipeWire` `BlueZ` node advertises it.
     // Informational: codec selection is exposed only through available profiles.
     pub codec: Option<String>,
+    // What kind of thing it is, as the device reports it (`device.form-factor`:
+    // speakers, headphones, a headset): what a readout leads with, rather than
+    // reading the machine name it arrives under.
+    pub form_factor: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -443,6 +447,10 @@ fn push_node(
                 channels: node_channel_count(o),
                 codec: getp("api.bluez5.codec")
                     .and_then(Value::as_str)
+                    .map(str::to_string),
+                form_factor: getp("device.form-factor")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
                     .map(str::to_string),
             };
             if media_class == "Audio/Sink" {
