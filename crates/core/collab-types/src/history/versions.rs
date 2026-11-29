@@ -232,69 +232,89 @@ impl Touches {
             *self = Self::default();
         }
         if heads != self.heads {
-            for change in doc.get_changes(&self.heads) {
-                if let Some((id, version)) = checkpoint(&change) {
-                    self.by_id.entry(id).or_default().push(version);
-                    continue;
+            let changes = doc.get_changes(&self.heads);
+            self.take(doc, doc_id, &changes, heads);
+        }
+    }
+
+    /// Read `doc` from its start, whose every change `changes` holds as
+    /// `doc.get_changes(&[])` gives them: a caller that walks them already reads them once.
+    pub fn read_whole(&mut self, doc: &Automerge, doc_id: &str, changes: &[automerge::Change]) {
+        *self = Self::default();
+        self.take(doc, doc_id, changes, doc.get_heads());
+    }
+
+    /// Take the versions `changes` of `doc` made, the changes past the last read, which leave
+    /// the document at `heads`.
+    fn take(
+        &mut self,
+        doc: &Automerge,
+        doc_id: &str,
+        changes: &[automerge::Change],
+        heads: Vec<automerge::ChangeHash>,
+    ) {
+        for change in changes {
+            if let Some((id, version)) = checkpoint(change) {
+                self.by_id.entry(id).or_default().push(version);
+                continue;
+            }
+            let Some((touched, _)) = crate::touch::touched(doc, doc_id, change) else {
+                continue;
+            };
+            let step = self.steps.len();
+            let mut stepped = false;
+            for (at, (resource, touch)) in touched.resources.iter().enumerate() {
+                let version = version(change, touch);
+                if touch.made
+                    && let (Some(parent), Some(kind)) = (&touch.parent, &touch.kind)
+                {
+                    self.made_in.entry(parent.clone()).or_default().push((
+                        step,
+                        at,
+                        kind.clone(),
+                        resource.clone(),
+                    ));
+                    stepped = true;
                 }
-                let Some((touched, _)) = crate::touch::touched(doc, doc_id, &change) else {
-                    continue;
-                };
-                let step = self.steps.len();
-                let mut stepped = false;
-                for (at, (resource, touch)) in touched.resources.iter().enumerate() {
-                    let version = version(&change, touch);
-                    if touch.made
-                        && let (Some(parent), Some(kind)) = (&touch.parent, &touch.kind)
-                    {
-                        self.made_in.entry(parent.clone()).or_default().push((
-                            step,
-                            at,
-                            kind.clone(),
-                            resource.clone(),
-                        ));
-                        stepped = true;
-                    }
-                    if touch.removed {
-                        self.removed_by
-                            .entry(resource.clone())
-                            .or_default()
-                            .push((step, at));
-                        stepped = true;
-                    }
-                    if stepped && self.steps.len() == step {
-                        self.steps.push(Version {
-                            kind: VersionKind::Changed,
-                            fields: Vec::new(),
-                            content: false,
-                            ..version.clone()
-                        });
-                    }
-                    let at = version.order();
-                    let kind = touch.kind.clone();
-                    match self.newest_of.get_mut(resource) {
-                        Some((was, held_kind)) => {
-                            self.by_newest
-                                .remove(&(std::cmp::Reverse(*was), resource.clone()));
-                            *was = at;
-                            if kind.is_some() {
-                                *held_kind = kind;
-                            }
-                        }
-                        None => {
-                            self.newest_of.insert(resource.clone(), (at, kind));
-                        }
-                    }
-                    self.by_newest
-                        .insert((std::cmp::Reverse(at), resource.clone()));
-                    self.by_id
+                if touch.removed {
+                    self.removed_by
                         .entry(resource.clone())
                         .or_default()
-                        .push(version);
+                        .push((step, at));
+                    stepped = true;
                 }
+                if stepped && self.steps.len() == step {
+                    self.steps.push(Version {
+                        kind: VersionKind::Changed,
+                        fields: Vec::new(),
+                        content: false,
+                        ..version.clone()
+                    });
+                }
+                let at = version.order();
+                let kind = touch.kind.clone();
+                match self.newest_of.get_mut(resource) {
+                    Some((was, held_kind)) => {
+                        self.by_newest
+                            .remove(&(std::cmp::Reverse(*was), resource.clone()));
+                        *was = at;
+                        if kind.is_some() {
+                            *held_kind = kind;
+                        }
+                    }
+                    None => {
+                        self.newest_of.insert(resource.clone(), (at, kind));
+                    }
+                }
+                self.by_newest
+                    .insert((std::cmp::Reverse(at), resource.clone()));
+                self.by_id
+                    .entry(resource.clone())
+                    .or_default()
+                    .push(version);
             }
-            self.heads = heads;
         }
+        self.heads = heads;
     }
 }
 

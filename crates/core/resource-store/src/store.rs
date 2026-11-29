@@ -3764,20 +3764,16 @@ impl Store {
             (Some(touched), Some(patches))
         });
         let doc = self.doc(doc_id)?;
-        let ids: BTreeSet<String> = match touched {
-            Some(touched) => touched,
-            None => doc
-                .keys(ROOT)
-                .filter_map(|key| key.strip_prefix(HELD).map(str::to_owned))
+        let reads: Vec<(String, Option<(String, Resource)>)> = match touched {
+            Some(touched) => touched
+                .into_iter()
+                .map(|id| {
+                    let found = read(doc, &id);
+                    (id, found)
+                })
                 .collect(),
+            None => read_all(doc),
         };
-        let reads: Vec<(String, Option<(String, Resource)>)> = ids
-            .into_iter()
-            .map(|id| {
-                let found = read(doc, &id);
-                (id, found)
-            })
-            .collect();
         let heads = doc.get_heads();
         let mut changes = Vec::with_capacity(reads.len());
         for (id, found) in reads {
@@ -3859,8 +3855,10 @@ impl Store {
         }
         let doc = Automerge::load(bytes)?;
         let readers = text_at(&doc, &ROOT, READERS).unwrap_or_default();
-        for change in doc.get_changes(&[]) {
-            if let Some(stamp) = Stamp::of(&change) {
+        // Every change is walked once, for its stamp here and for the history it makes below.
+        let changes = doc.get_changes(&[]);
+        for change in &changes {
+            if let Some(stamp) = Stamp::of(change) {
                 self.note_group(doc_id, &stamp);
             }
         }
@@ -3877,6 +3875,14 @@ impl Store {
             })
             .collect();
         self.index.forget(doc_id);
+        // The history every resource is indexed with is read once, from the changes walked
+        // above, before the index asks for it.
+        self.touches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(doc_id.to_owned())
+            .or_default()
+            .read_whole(&doc, doc_id, &changes);
         self.docs.insert(doc_id.to_owned(), Arc::new(doc));
         self.written(doc_id);
         self.index_resources(doc_id, &readers, None)?;
@@ -4247,6 +4253,70 @@ fn read(doc: &Automerge, id: &str) -> Option<(String, Resource)> {
     read_as_of(doc, None, id)
 }
 
+/// Every resource `doc` holds, by id in order, read in one pass: each object is read once,
+/// where a lookup by key seeks its object again for every value it reads, so reading a large
+/// document's resources one key at a time cost several seeks for each. An entry of the root that
+/// is not a resource's map reads as none.
+fn read_all(doc: &Automerge) -> Vec<(String, Option<(String, Resource)>)> {
+    let automerge::hydrate::Value::Map(root) = doc.hydrate(None) else {
+        return Vec::new();
+    };
+    let mut reads: Vec<(String, Option<(String, Resource)>)> = root
+        .iter()
+        .filter_map(|(key, entry)| {
+            let id = key.strip_prefix(HELD)?.to_owned();
+            Some((id, hydrated_resource(&entry.value)))
+        })
+        .collect();
+    reads.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    reads
+}
+
+/// The resource a hydrated map at its document's root holds, as [`read_held`] reads it.
+fn hydrated_resource(value: &automerge::hydrate::Value) -> Option<(String, Resource)> {
+    use automerge::hydrate::Value as Hydrated;
+    let Hydrated::Map(map) = value else {
+        return None;
+    };
+    let text = |key: &str| match map.get(key)? {
+        Hydrated::Scalar(automerge::ScalarValue::Str(text)) => Some(text.to_string()),
+        _ => None,
+    };
+    let kind = text(KIND)?;
+    let mut fields = BTreeMap::new();
+    if let Some(Hydrated::Map(held)) = map.get(FIELDS) {
+        for (name, entry) in held.iter() {
+            let cell = match &entry.value {
+                Hydrated::Map(set) => {
+                    let mut members: Vec<&String> = set.iter().map(|(member, _)| member).collect();
+                    members.sort_unstable();
+                    Cell::Set(
+                        members
+                            .into_iter()
+                            .map(|member| Value::Text(member.clone()))
+                            .collect(),
+                    )
+                }
+                Hydrated::Text(text) => Cell::One(Value::Text(text.to_string())),
+                Hydrated::Scalar(scalar) => Cell::One(value_of(&AmValue::Scalar(
+                    std::borrow::Cow::Borrowed(scalar),
+                ))),
+                Hydrated::List(_) => Cell::One(Value::Null),
+            };
+            fields.insert(name.clone(), cell);
+        }
+    }
+    Some((
+        kind,
+        Resource {
+            readers: String::new(),
+            parent: text(PARENT),
+            order: text(ORDER),
+            fields,
+        },
+    ))
+}
+
 /// The app each queued effect the change `touched` touches says it is for, as `doc` stands:
 /// taking an entry back before it goes is that app's, and the entry names it when it is queued.
 fn apps_of_queued_effects(
@@ -4296,7 +4366,13 @@ fn read_as_of(
     let (AmValue::Object(ObjType::Map), map) = look.get(&ROOT, held_key(id))? else {
         return None;
     };
-    let text = |key: &str| match look.get(&map, key)? {
+    read_held(&look, &map)
+}
+
+/// The resource whose map at its document's root is `map`, as `look` reads it: its kind and the
+/// resource.
+fn read_held(look: &crate::wire::AsOf<'_>, map: &ObjId) -> Option<(String, Resource)> {
+    let text = |key: &str| match look.get(map, key)? {
         (AmValue::Scalar(scalar), _) => match scalar.as_ref() {
             ScalarValue::Str(text) => Some(text.to_string()),
             _ => None,
@@ -4305,7 +4381,7 @@ fn read_as_of(
     };
     let kind = text(KIND)?;
     let mut fields = BTreeMap::new();
-    if let Some((AmValue::Object(ObjType::Map), held)) = look.get(&map, FIELDS) {
+    if let Some((AmValue::Object(ObjType::Map), held)) = look.get(map, FIELDS) {
         for name in look.keys(&held) {
             let Some((value, obj)) = look.get(&held, name.as_str()) else {
                 continue;
