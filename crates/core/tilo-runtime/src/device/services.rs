@@ -8124,6 +8124,33 @@ impl RuntimeActionProvider {
         let Some(workspace) = caller.workspace() else {
             return Pending::ready(Err(ActionCallError::UnknownAction));
         };
+        // What the person was told is their own log, which a device of theirs keeps beside the
+        // workspace's copy: a device that keeps it answers from there, and the host's version
+        // arrives with the rest of the copy. The host's answer is no fresher for the wait.
+        if request.target.provider == tilo_actions::remote::TELLING_PROVIDER
+            && let Some(id) = WorkspaceId::parse(workspace)
+            && self.workspaces.keeps_now(id)
+            && let Some(registered) = self
+                .workspaces
+                .copies()
+                .providers()
+                .get(&request.target.provider)
+        {
+            return registered.answers.invoke(caller, request);
+        }
+        // A device whose link to the device keeping the workspace is down is known away: what
+        // only that device answers is refused at once, saying so, rather than held for a call's
+        // deadline that nothing will cut short.
+        if let Some(id) = WorkspaceId::parse(workspace)
+            && let Ok(up) = self.workspaces.copies().member_up(id)
+            && !*up.borrow()
+        {
+            return Pending::ready(Err(ActionCallError::Unavailable {
+                reason: "the device keeping this workspace is away: this device's link to it is \
+                         down"
+                    .into(),
+            }));
+        }
         let hosts = self
             .workspaces
             .hosts()

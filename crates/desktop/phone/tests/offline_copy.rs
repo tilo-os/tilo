@@ -75,6 +75,39 @@ fn a_phone_kept_copy_lists_and_opens_before_its_host_and_joins_it_again_soon() {
     drop(connection);
     assert!(open.as_secs() < 2, "the window joined after {open:?}");
 
+    // What the person was told is read from the copy the phone keeps, not asked of a host that
+    // is away.
+    let told_at = std::time::Instant::now();
+    let told = phone
+        .told(&server.workspace, 0, 0, "Phone")
+        .expect("the phone reads what the person was told from its copy");
+    let told_took = told_at.elapsed();
+    assert!(
+        told_took < std::time::Duration::from_secs(1),
+        "what the person was told took {told_took:?} with the host away: {told:?}"
+    );
+    // A call the host alone answers is refused at once, saying the device keeping the workspace
+    // is away, never held for a call's deadline.
+    let call_at = std::time::Instant::now();
+    let refused = phone
+        .person_action(
+            &server.workspace,
+            tilo_actions::remote::ACCOUNTS_PROVIDER,
+            "accounts",
+            "list",
+            serde_json::Map::new(),
+        )
+        .expect_err("the host keeping the workspace is away");
+    let call_took = call_at.elapsed();
+    assert!(
+        call_took < std::time::Duration::from_secs(5),
+        "a call the away host alone answers took {call_took:?}: {refused:#}"
+    );
+    assert!(
+        format!("{refused:#}").contains("away"),
+        "the refusal says the device keeping the workspace is away: {refused:#}"
+    );
+
     // The host answers again: the person's list names the workspace made while the phone was off
     // within a few seconds, without the phone starting again: the link's changes reached the copy.
     drop(paused);
