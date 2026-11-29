@@ -1148,8 +1148,8 @@ impl Calls {
             .await
     }
 
-    /// The invocation `run` in `workspace` (the account with none), followed while it is
-    /// pending for up to `wait` seconds: its answer, `pending` while it still is.
+    /// The invocation `run` in `workspace` (the account with none), followed until it ends or
+    /// waits for its person, for up to `wait` seconds: its answer, `pending` while it still is.
     ///
     /// # Errors
     /// The invocation is not one these calls reach.
@@ -1165,8 +1165,13 @@ impl Calls {
                 )
                 .await?,
             )?;
-            let pending = answer.get("status").and_then(Value::as_str) == Some("pending");
-            if !pending || until.is_none_or(|until| Instant::now() >= until) {
+            // A call that waits for its person has not ended: what is read now is the record it
+            // waits in, and their answer is followed from it ([`Self::follow`]).
+            let unfinished = matches!(
+                answer.get("status").and_then(Value::as_str),
+                Some("pending" | "asked")
+            );
+            if !unfinished || until.is_none_or(|until| Instant::now() >= until) {
                 return Ok(answer);
             }
             tokio::time::sleep(PAUSE).await;
