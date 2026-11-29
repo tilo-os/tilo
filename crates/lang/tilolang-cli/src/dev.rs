@@ -65,6 +65,9 @@ pub struct DevOptions {
     /// The state directory the session the tool starts keeps: its identity, apps and workspace.
     pub state: Option<PathBuf>,
     pub repo: Option<PathBuf>,
+    /// Deliver the package's build once, open it, and end rather than watch: what a tool that
+    /// swaps one edit into a running session (`cargo headless swap`) asks for.
+    pub once: bool,
 }
 
 /// What wakes the loop: a file event, or the end of the session the tool started.
@@ -535,6 +538,9 @@ fn dev_in_session(
     };
     let mut dev = Dev::new(build, vec![peer], bin, Some(repo));
     dev.build_and_deliver(Instant::now())?;
+    if options.once {
+        return dev.open();
+    }
     // Watched before anything of the app runs, so that a save made while it starts is delivered.
     dev.start_watching(sender)?;
     dev.open()?;
