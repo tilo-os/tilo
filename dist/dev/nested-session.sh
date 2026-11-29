@@ -114,6 +114,18 @@ while (($#)); do
     esac
 done
 
+# The tool that started this script stops it by closing stdin, also while it is still building
+# and installing: the whole process group then ends, the build's jobs with it (bash runs no trap
+# while it waits on a command in front of it, so ending this shell alone would leave them). Once
+# the session starts, the lifeline below takes over and ends it through its cleanup.
+early_lifeline=
+if ((until_stdin_closes)); then
+    exec 3<&0
+    { cat <&3 >/dev/null; kill -TERM -- "-$$" 2>/dev/null || kill -TERM "$$"; } &
+    early_lifeline=$!
+    exec 3<&-
+fi
+
 # A headless session reaches this machine and nothing else: no relay, no number 0 DNS, no gateway
 # port mapping, and no local discovery on any network. The first setting is the one every endpoint
 # of a device reads (`TILO_RELAY`, settings_store::relay); the second is the one discovery reads
@@ -234,6 +246,8 @@ done
 # An app name is a directory under apps/ (a thin app this build carries) or
 # under apps/tl (a tilolang package, built into its signed package below from
 # the runtime the session bakes, as `--install-tapp` installs one).
+# The packages handed in with --install-tapp, before the tilolang apps' own join them below.
+handed_tapps=${#install_tapps[@]}
 selected=()
 tl_apps=()
 for app in $apps; do
@@ -652,9 +666,20 @@ done <<<"$catalog"
 # Before the packages handed in with --install-tapp: the tilolang Browser among
 # them pins this runtime, and its install is refused while the device lacks it.
 # The catalogue's installs above name no engine, and collection removes a runtime
-# that nothing names and nothing pinned.
+# that nothing names and nothing pinned. A session that installs no Browser, and
+# is handed no package that could pin the engine, signs none: nothing it installs
+# runs on it, and signing 350 MB is one of the longest steps of a first start.
 engine_tree=$build_out/chromium-engine
-if [[ -x $engine_tree/tilo-chromium-host ]]; then
+wants_engine=0
+if [[ " ${selected[*]-} " == *" browser "* ]] || ((handed_tapps)); then
+    wants_engine=1
+fi
+# The tilolang apps' packages, the ones they use among them (an app that uses the Browser's
+# package builds it beside its own).
+for tapp in "${install_tapps[@]}"; do
+    [[ $(basename "$tapp") != browser.tapp ]] || wants_engine=1
+done
+if ((wants_engine)) && [[ -x $engine_tree/tilo-chromium-host ]]; then
     engine_version=$(sed -n 's/^pub const RUNTIME_VERSION: &str = "\(.*\)";$/\1/p' \
         "$repo_root/crates/engines/tilo-webview/src/chromium/runtime.rs")
     [[ -n $engine_version ]] || die "the Chromium runtime names no RUNTIME_VERSION"
@@ -753,6 +778,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 if ((until_stdin_closes)); then
+    kill "$early_lifeline" 2>/dev/null || true
     # A job in the background reads /dev/null unless told otherwise: stdin goes to it as fd 3.
     exec 3<&0
     { cat <&3 >/dev/null; kill -TERM $$; } &
