@@ -232,6 +232,29 @@ fn a_person_types_an_app_id_and_adds_a_trigger() {
     );
 }
 
+/// What this device's log said of `so.tilo.mail`, its instance and the window it hosts: the
+/// lines a failed run keeps no room for, kept as warnings only.
+fn app_lines(device: &Device) -> String {
+    let log = device.log();
+    let kept: Vec<&str> = log
+        .lines()
+        .filter(|line| {
+            [
+                "so.tilo.mail",
+                "tilolang",
+                "instance",
+                "hosted",
+                "launch",
+                "handed",
+            ]
+            .iter()
+            .any(|word| line.contains(word))
+        })
+        .collect();
+    let from = kept.len().saturating_sub(120);
+    kept.get(from..).unwrap_or_default().join("\n")
+}
+
 /// A tl app's file chooser is the person's question: the app asks for a file, and the person's
 /// own read of the workspace's invocations shows it waiting, with the files it takes.
 #[test]
@@ -242,7 +265,16 @@ fn a_tl_apps_file_choice_is_the_persons_question() {
     device.start();
     let workspace = tilo_test_env::wait_for("a workspace in front", || device.showing());
     device.open("so.tilo.mail");
-    device.wait_for_window("so.tilo.mail");
+    // A window that does not come says what the app's own lines said, which the failed test's
+    // diagnostic keeps only warnings of: its launch, its instance and the window it hosts.
+    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        device.wait_for_window("so.tilo.mail");
+    }));
+    assert!(
+        opened.is_ok(),
+        "the Mail window did not open:\n{}",
+        app_lines(&device)
+    );
     // An app the person installed in their own workspace opens without asking: nothing waits
     // for an Allow.
     assert!(
@@ -274,8 +306,9 @@ fn a_tl_apps_file_choice_is_the_persons_question() {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "no file question; the read said {reading:?}\n{}\n{}",
+            "no file question; the read said {reading:?}\n{}\n{}\n{}",
             outline(&device),
+            app_lines(&device),
             device.diagnostic()
         );
         std::thread::sleep(std::time::Duration::from_millis(200));
