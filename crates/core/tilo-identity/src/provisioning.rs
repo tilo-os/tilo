@@ -1642,7 +1642,15 @@ pub fn create_person(
     // A root kept for an account alone is sealed with this computer's device key: the one its
     // daemon took, which makes the person.
     let root = ed25519_dalek::SigningKey::generate(&mut UnwrapErr(SysRng));
-    import_single_device_root(identity_dir, &root, display_name, storage)?;
+    import_single_device_root(identity_dir, &root, display_name, storage).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "writing the identity record in {}: {error}",
+                identity_dir.display()
+            ),
+        )
+    })?;
     ensure_collaboration_identity_in_context(
         identity_dir,
         paths,
@@ -1650,7 +1658,16 @@ pub fn create_person(
         storage,
         DeviceClass::Native,
         (!label.is_empty()).then_some(label),
-    )?;
+    )
+    .map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "certifying this device in {}: {error}",
+                paths.device_dir.display()
+            ),
+        )
+    })?;
     Ok(root.verifying_key().to_bytes())
 }
 
