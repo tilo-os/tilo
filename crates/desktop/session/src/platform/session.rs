@@ -609,8 +609,9 @@ impl Session {
         // process the session started, with connections of their own. A
         // window mapping settles what its app's API serves, so an app built
         // before the API keeps a process per window from then on.
-        let window_links = WindowLinks::new(crate::app_tabs::ServiceLinks::new(
+        let window_links = WindowLinks::new(crate::app_tabs::ServiceLinks::serving(
             std::sync::Arc::clone(&options.launches),
+            options.app_socket.clone(),
         ));
         let settling = Rc::clone(&window_links);
         // A window opens in the workspace its process was launched into: an agent's or a service's

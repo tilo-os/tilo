@@ -103,13 +103,41 @@ const MAX_TARGET_BYTES: usize = 8 * 1024;
 /// the shell-ui socket, each of the window's own, so what the window asks is answered for it alone.
 pub struct ServiceLinks {
     launches: Arc<Launches>,
+    /// Where this session serves its app wire ([`crate::Options::app_socket`]): the socket its own
+    /// window and call connections are made to.
+    app_socket: crate::AppSocket,
 }
 
 impl ServiceLinks {
-    /// The connections of a window of the apps whose launches `launches` records.
+    /// The connections of a window of the apps whose launches `launches` records, on the socket
+    /// the launcher hands the apps this session starts.
     #[must_use]
     pub fn new(launches: Arc<Launches>) -> Self {
-        Self { launches }
+        Self {
+            launches,
+            app_socket: crate::AppSocket::Launcher,
+        }
+    }
+
+    /// [`Self::new`] on `app_socket`, the socket this session serves its app wire at: a session a
+    /// test starts names its own, so its windows and its calls reach the wire it serves and not
+    /// the one a launcher would have named.
+    #[must_use]
+    pub(crate) fn serving(launches: Arc<Launches>, app_socket: crate::AppSocket) -> Self {
+        Self {
+            launches,
+            app_socket,
+        }
+    }
+
+    /// The socket this session's own connections are made to: the one it serves its app wire at,
+    /// or none when it serves no wire.
+    fn socket(&self) -> Option<PathBuf> {
+        match &self.app_socket {
+            crate::AppSocket::Off => None,
+            crate::AppSocket::Launcher => Some(launcher::services::collab_socket()),
+            crate::AppSocket::At(path) => Some(path.clone()),
+        }
     }
 
     /// The window's collaboration connection, attested as that window: the record is the session's
@@ -121,7 +149,8 @@ impl ServiceLinks {
         instance: u64,
         launch: Option<u32>,
     ) -> Option<OwnedFd> {
-        let mut stream = tilo_files::native::socket::connect(&launcher::services::collab_socket())
+        let socket = self.socket()?;
+        let mut stream = tilo_files::native::socket::connect(&socket)
             .inspect_err(|error| {
                 tracing::warn!(%error, %app, "a window could not reach the collaboration broker");
             })
@@ -182,7 +211,8 @@ impl Connects for ServiceLinks {
     /// The collaboration connection of a call of `app` that shows nothing: recorded as that call,
     /// which the broker admits and hands no view to open.
     fn collaboration_with_no_view(&self, app: &str, workspace: &str, call: u64) -> Option<OwnedFd> {
-        let mut stream = tilo_files::native::socket::connect(&launcher::services::collab_socket())
+        let socket = self.socket()?;
+        let mut stream = tilo_files::native::socket::connect(&socket)
             .inspect_err(|error| {
                 tracing::warn!(%error, %app, "a call that shows nothing could not reach its workspace");
             })
