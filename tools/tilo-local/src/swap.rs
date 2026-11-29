@@ -2,15 +2,15 @@
 //!
 //! A tilolang app (`apps/tl/NAME`) is built against the session's runtime and installed into its
 //! app store, which the open app takes over with its state: seconds. Anything else is
-//! a program of the session's build: the build is made again (on t where t is at hand, only what
-//! the edit reaches compiling), and the session's runner (`cargo headless`) starts the session
-//! again on it, its state kept.
+//! a program of the session's build: that program is built again (on t where t is at hand, only
+//! what the edit reaches compiling) and put in place, and the session's runner (`cargo headless`)
+//! starts the session again on it, its state kept.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use crate::session::{self, APPS_FILE, HEADLESS_STATE, READY_FILE, RESTART_FILE};
+use crate::session::{self, HEADLESS_STATE, READY_FILE, RESTART_FILE};
 use crate::{json, repo_root, seconds, target_dir};
 
 const HELP: &str = "\
@@ -19,8 +19,8 @@ cargo headless swap NAME [--state DIR]: bring an edit into the running headless 
   NAME a tilolang app (apps/tl/NAME): compiled and taken over by its open window,
        its state kept, in seconds
   NAME anything else, a program of the session's build (tilo-session,
-       tilo-launcher, tilo-runtime, ...): the session's build is made again (on t,
-       only what the edit reaches compiling) and the session starts again on it
+       tilo-launcher, tilo-runtime, ...): that program is built again (on t, only
+       what the edit reaches compiling) and the session starts again on it
 
   --state DIR   the session's state directory (default: target/headless)
 ";
@@ -142,33 +142,20 @@ fn swap_app(repo: &Path, state: &Path, ready_text: &str, name: &str) -> Result<(
     Ok(())
 }
 
-/// The session's build made again with `name` in it, and the session started again on it.
+/// The program `name` built again as the session's build builds it, put in place in that build,
+/// and the session started again on it.
 fn swap_program(repo: &Path, state: &Path, ready: &Path, name: &str) -> Result<(), String> {
-    let staged = session::build_dir(repo);
-    let mut build = crate::bash();
-    build.arg(repo.join("dist/dev/nested-session-build.sh"));
-    if let Ok(apps) = std::fs::read_to_string(state.join(APPS_FILE))
-        && !apps.trim().is_empty()
-        && std::env::var_os("TILO_NESTED_APPS").is_none()
-    {
-        build.env("TILO_NESTED_APPS", apps.trim());
-    }
-    eprintln!("==> rebuilding the session's build for {name}");
-    let status = build.status().map_err(|error| error.to_string())?;
+    eprintln!("==> building {name}");
+    let status = crate::bash()
+        .arg(repo.join("dist/dev/nested-session-build.sh"))
+        .arg("--program")
+        .arg(name)
+        .arg(session::build_dir(repo))
+        .status()
+        .map_err(|error| error.to_string())?;
     if !status.success() {
-        return Err("the session's build failed (above); the session runs the build it had".into());
-    }
-    if !staged.join("bin").join(name).is_file() && !staged.join("thin-app").join(name).is_file() {
-        let mut programs: Vec<String> = std::fs::read_dir(staged.join("bin"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect();
-        programs.sort();
         return Err(format!(
-            "{name} is neither an app under apps/tl nor a program of the session's build ({})",
-            programs.join(", ")
+            "{name} was not built (above); the session runs the build it had"
         ));
     }
     let _ = std::fs::remove_file(ready);

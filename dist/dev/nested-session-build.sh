@@ -20,6 +20,12 @@
 #                                               default the target directory's
 #                                               nested-session
 #   dist/dev/nested-session-build.sh --apps     print the apps it builds
+#   dist/dev/nested-session-build.sh --program NAME
+#                                               build the one program NAME of
+#                                               the session's build (tilo-session,
+#                                               tilo-runtime, tilolang, ...) and
+#                                               put it in place in the existing
+#                                               build: `cargo headless swap`
 #
 # The env-runtime is sealed from the tree built from the tree's own RPM package set, as a run's dev images get
 # theirs: TILO_ENV_RUNTIME_TREES names the directory holding
@@ -45,7 +51,12 @@ if [[ ${1:-} == --apps ]]; then
     printf '%s\n' "$apps"
     exit 0
 fi
-(($# <= 1)) || { echo "usage: nested-session-build.sh [OUT] | --apps" >&2; exit 2; }
+program=
+if [[ ${1:-} == --program ]]; then
+    program=${2:?--program needs the NAME of a program in the session build}
+    shift 2
+fi
+(($# <= 1)) || { echo "usage: nested-session-build.sh [OUT] | --apps | --program NAME" >&2; exit 2; }
 out=${1:+$(realpath -m "$1")}
 cd "$repo_root"
 arch=$(uname -m)
@@ -67,7 +78,7 @@ done
 # answers at once when nothing it reads changed. Nothing compiles on this machine, and the
 # build is the one every other checkout of this state shares. Tilolang apps need nothing beyond
 # it; a build of other Rust apps (TILO_NESTED_APPS) is made below.
-if [[ -z ${T_RUN_ID:-}${T_COMMIT:-} && -z $env_runtime_trees && ${#rust_apps[@]} -eq 0 ]] \
+if [[ -z $program && -z ${T_RUN_ID:-}${T_COMMIT:-} && -z $env_runtime_trees && ${#rust_apps[@]} -eq 0 ]] \
     && command -v t >/dev/null; then
     out=${out:-$target/nested-session}
     # Kept from one fetch to the next: t brings only the files that are not there already (a
@@ -93,7 +104,8 @@ if [[ -z ${T_RUN_ID:-}${T_COMMIT:-} && -z $env_runtime_trees && ${#rust_apps[@]}
     echo "==> the session build is in $out" >&2
     exit 0
 fi
-if [[ -z $env_runtime_trees ]]; then
+# One program builds no env-runtime: the build it goes into has one.
+if [[ -z $env_runtime_trees && -z $program ]]; then
     # A person's checkout takes the tree that check published for this commit, through t,
     # which builds it first if no run has: one command, `cargo headless`, works from a
     # checkout. A t job never fetches: its needs hand it the tree, and nothing it reaches
@@ -180,13 +192,22 @@ build_host() {
     # share, whose `dev-overrides` features unify only when the three build
     # together under the plain feature name: a `package/feature` form leaves
     # the session reading the host's declarations through a remote builder.
-    cargo build --locked --timings "${args[@]}" \
+    build_host_overridden "${args[@]}" || return 1
+    build_host_tools "${args[@]}" || return 1
+    build_host_ush "${args[@]}" || return 1
+    build_host_examples "${args[@]}" || return 1
+    build_host_gateway "${args[@]}"
+}
+build_host_overridden() {
+    cargo build --locked --timings "$@" \
         -p tilo-session --bin tilo-session \
         -p tilo-daemon --bin tilo-runtime \
         -p launcher --bin tilo-launcher \
         -p install --bin tilo-install \
-        --features dev-overrides || return 1
-    cargo build --locked --timings "${args[@]}" \
+        --features dev-overrides
+}
+build_host_tools() {
+    cargo build --locked --timings "$@" \
         -p tilo-app-package-cli --bin tilo-app-package \
         -p tilo-runtime-bundle --bin tilo-runtime-bundle \
         -p tilo-control --bin tilo-control \
@@ -194,32 +215,38 @@ build_host() {
         -p projector-stand-in --bin projector-stand-in \
         -p fake-model-providers --bin fake-model-providers \
         -p nested-session-bus --bin nested-session-bus \
-        -p tilo-unlock-helper --bin tilo-unlock-helper || return 1
+        -p tilo-unlock-helper --bin tilo-unlock-helper
+}
+build_host_ush() {
     # The supervisor reads the session's own system store, the one nested-session.sh
     # installs the env-runtime into: a device's supervisor reads /usr/share/tilo-apps,
     # and without `dev-overrides` this one would read that path on the developer's
     # machine and open no shell. Its own build, as the trio above, so the plain
     # feature name reaches the packages it shares.
-    cargo build --locked --timings "${args[@]}" \
-        -p ush --bin tilo-ush --features dev-overrides || return 1
+    cargo build --locked --timings "$@" \
+        -p ush --bin tilo-ush --features dev-overrides
+}
+build_host_examples() {
     # The stand-in mail server a user story rehearses connecting a mail account against: the
     # example a tilo.sh stack starts as mail-stand-in, so a story in a shell can start it beside
     # the session without a stack (stories/shell/mail-password.py).
-    cargo build --locked --timings "${args[@]}" \
+    cargo build --locked --timings "$@" \
         -p tilo-account-probe --example mail_stand_in || return 1
     # The iCloud-shaped double: the same mail servers beside a linked CalDAV server under one
     # app password, so a story rehearses one connect feeding Mail and Calendar.
-    cargo build --locked --timings "${args[@]}" \
+    cargo build --locked --timings "$@" \
         -p tilo-account-probe --example icloud_double || return 1
     # The power authorities a session serves on its own system bus, for a machine with no battery,
     # no platform profile and no polkit behind them (a check's VM,
     # crates/os/power/examples/fake_power.rs).
-    cargo build --locked --timings "${args[@]}" \
-        -p tilo-power-mgmt --example fake_power || return 1
+    cargo build --locked --timings "$@" \
+        -p tilo-power-mgmt --example fake_power
+}
+build_host_gateway() {
     # The gateway, on a build of its own: its binary needs `server`, which no
     # longer comes from building beside the session, and the session's gateway
     # runs with the features the workspace builds it with.
-    cargo build --locked --timings "${args[@]}" \
+    cargo build --locked --timings "$@" \
         -p tilo-model-gateway --bin tilo-model-gateway \
         --features server,host-backend,local-models,runtime-client
 }
@@ -360,6 +387,45 @@ build_host_then_tilolang() {
     build_tilolang_cli 2>&1 | label tilolang || { wait "$seal"; return 1; }
     wait "$seal"
 }
+
+# One program, built as the whole build builds it and put in place in the build there is: a
+# session started on that build runs the edit after its next start. Each file is written aside
+# and moved in place, so a program running from the build, or the fetched build it links to, is
+# never written into. The build is then recorded as this tree's: the person who asked for this
+# program said that is where the edit is.
+if [[ -n $program ]]; then
+    out=${out:-$target/nested-session}
+    [[ -d $out/bin ]] || { echo "no session build in $out to put $program in: run \`cargo headless\` first" >&2; exit 1; }
+    mapfile -t args < <(profile_args "$host_profile")
+    built=$target/$host_profile/$program
+    case $program in
+        tilo-session|tilo-runtime|tilo-launcher|tilo-install) build_host_overridden "${args[@]}" ;;
+        tilo-app-package|tilo-runtime-bundle|tilo-control|fs|projector-stand-in|fake-model-providers|nested-session-bus|tilo-unlock-helper)
+            build_host_tools "${args[@]}" ;;
+        tilo-ush) build_host_ush "${args[@]}" ;;
+        mail-stand-in|icloud-double|fake-power)
+            build_host_examples "${args[@]}"
+            built=$target/$host_profile/examples/${program//-/_} ;;
+        tilo-model-gateway) build_host_gateway "${args[@]}" ;;
+        tilo-audio) build_surfaces ;;
+        tilolang-process) build_tilolang_process ;;
+        tilolang|tilolang-std) build_tilolang_cli ;;
+        *)
+            echo "$program is no program of the session's build: one of ${host_bins[*]} tilo-audio mail-stand-in icloud-double fake-power" >&2
+            echo "(an app's or the shared runtime's edit is the whole build's: \`cargo headless\` again)" >&2
+            exit 1 ;;
+    esac
+    exec 9<&-
+    rm -f "$jobserver"
+    for place in "$out/bin/$program" "$out/thin-app/$program"; do
+        [[ -e $place ]] || continue
+        cp -p "$built" "$place.swapping"
+        mv -f "$place.swapping" "$place"
+    done
+    "$repo_root/dist/dev/build-provenance.sh" write "$out" "$out/thin-app"
+    echo "==> $program is in place in $out" >&2
+    exit 0
+fi
 
 pids=()
 build_host_then_tilolang & pids+=($!)

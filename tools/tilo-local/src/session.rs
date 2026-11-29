@@ -19,9 +19,6 @@ pub const READY_FILE: &str = "ready.json";
 /// on the build now in the target directory.
 pub const RESTART_FILE: &str = "headless-restart";
 
-/// The apps a running session was started with, which a swap's rebuild builds again.
-pub const APPS_FILE: &str = "headless-apps";
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Desktop,
@@ -312,8 +309,6 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
     if let Some(asked) = &options.ready {
         let _ = std::fs::remove_file(asked);
     }
-    let apps = options.apps.clone().unwrap_or_default();
-    std::fs::write(options.state.join(APPS_FILE), &apps).map_err(|error| error.to_string())?;
     let mut build = options.build;
     loop {
         let mut child = started(repo, options, &ready, build)?;
