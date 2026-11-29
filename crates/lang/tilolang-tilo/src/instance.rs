@@ -532,6 +532,10 @@ pub struct Instance {
     /// Why the app's root did not open, until the host that opened it takes it: a window with no
     /// root view stands empty, and shows why it does instead.
     open_failed: Option<String>,
+    /// The view states a window opens with (`--state place=Task.today`), seeded before its root
+    /// view is made: the window stands in them from its first frame, never sliding into them
+    /// after it has shown.
+    seeded_states: Vec<String>,
     started: bool,
     /// The package has no root of its own to open: everything it shows is opened by its
     /// embedder ([`Instance::without_root`]).
@@ -610,6 +614,10 @@ enum Edited {
 impl Instance {
     /// The instance of `config`, sending its window what it shows over `transport`.
     #[must_use]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one constructor of every field a window runs with"
+    )]
     pub fn new(
         config: Config,
         platform: Rc<dyn Platform>,
@@ -686,6 +694,7 @@ impl Instance {
             story: false,
             stage_failed: None,
             open_failed: None,
+            seeded_states: Vec::new(),
             started: false,
             rootless: false,
             windowless: false,
@@ -1495,6 +1504,33 @@ impl Instance {
         match self.stage_failed.take() {
             Some(why) => Err(format!("the scenario \"{scenario}\" failed: {why}")),
             None => Ok(()),
+        }
+    }
+
+    /// The view states the window opens with, seeded before its root view is made: a state a
+    /// person left the window in stands in its first frame, never one it slides into after.
+    pub fn open_with_states(&mut self, states: Vec<String>) {
+        self.seeded_states = states;
+    }
+
+    /// Seed [`Self::open_with_states`] on the host, naming a state that does not read as the
+    /// failure of the window's opening.
+    fn seed_states(&mut self, host: &Host) {
+        for state in std::mem::take(&mut self.seeded_states) {
+            let staged = state
+                .split_once('=')
+                .ok_or_else(|| {
+                    format!("--state {state} names no value: write `--state place=Task.today`")
+                })
+                .and_then(|(name, text)| {
+                    host.runtime()
+                        .stage_view_state(&self.app, name.trim(), text.trim())
+                        .map_err(|error| format!("--state {state}: {error}"))
+                });
+            if let Err(why) = staged {
+                self.open_failed = Some(why);
+                return;
+            }
         }
     }
 
@@ -3358,6 +3394,7 @@ impl Instance {
             // caller reads of it is opened when it is read ([`Self::open_to_read`]). Its first
             // frame leaves the app's views to the callers that ask for them.
             if !self.rootless && !self.windowless {
+                self.seed_states(&host);
                 let _phase = tilo_resource::profiling::Phase::start("tl.view.open_root");
                 self.open_root(&host);
             }

@@ -140,6 +140,9 @@ impl Window {
             names,
             Box::new(app_end),
         );
+        // The view states the window opens with are seeded before its root view is made: the
+        // window stands in them from its first frame, as a view opens where its state puts it.
+        instance.open_with_states(states.to_vec());
         if part.is_some() {
             instance.without_root();
         }
@@ -168,16 +171,6 @@ impl Window {
             tilolang_tilo::seed::seed(&host, app, seed, &packages.now())?;
         }
         instance.commit_planned();
-        if let Some(host) = instance.host() {
-            for state in states {
-                let (name, text) = state.split_once('=').ok_or_else(|| {
-                    format!("--state {state} names no value: write `--state place=Task.today`")
-                })?;
-                host.runtime()
-                    .stage_view_state(app, name.trim(), text.trim())
-                    .map_err(|error| format!("--state {state}: {error}"))?;
-            }
-        }
         // Its sample data is what the scenario writes without a time of its own, and what it
         // dates is the story it tells.
         if let Some(scenario) = scenario {
