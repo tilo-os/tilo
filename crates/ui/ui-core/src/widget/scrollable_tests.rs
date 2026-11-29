@@ -352,10 +352,14 @@ tilo_test_env::scenario! {
         // sideways view, the pinned run and six running tiles. The body hugging them takes the
         // tiles' width, not a share of the display; where the display is narrower than the
         // tiles it is clamped and the view scrolls.
-        let pieces = |tile: f32, launcher: f32| -> Element {
-            let pinned = Row::new()
-                .no_wrap()
-                .push(Box::new(TestLeaf::sized(launcher, 32.0)));
+        let pieces = |tile: f32| -> Element {
+            let pinned = crate::widget::DragRun::new("dock-run").push(crate::widget::RunItem {
+                key: "launcher".to_owned(),
+                item: None,
+                label: "Launcher".to_owned(),
+                view: Box::new(TestLeaf::sized(tile, 32.0)),
+                group: crate::widget::RunGroup::Leading,
+            });
             let mut running = Row::new().no_wrap();
             for _ in 0..6 {
                 running = running.push(Box::new(TestLeaf::sized(tile, 32.0)));
@@ -375,12 +379,12 @@ tilo_test_env::scenario! {
             }
             wrapped
         };
-        let hugging = |_display: f32, tile: f32, launcher: f32| -> Element {
+        let hugging = |_display: f32, tile: f32| -> Element {
             let body = Container::new()
                 .hug()
                 .with_inset(Rhythm::Related)
                 .narrows()
-                .with_child(pieces(tile, launcher));
+                .with_child(pieces(tile));
             Box::new(
                 ArrangeRow::row()
                     .fill_width()
@@ -406,10 +410,10 @@ tilo_test_env::scenario! {
         let related = f64::from(theme.tokens.spacing.rhythm.get(Rhythm::Related));
         let sibling = f64::from(theme.tokens.spacing.rhythm.get(Rhythm::Sibling));
         // A 1280 display: the body hugs the whole dock, 406 of content and its 16 of padding.
-        let mut wide = hugging(1280.0, 32.0, 142.0);
+        let mut wide = hugging(1280.0, 32.0);
         host_solve(wide.as_mut(), 1280.0, 800.0);
         let body = &wide.children()[0];
-        let content = 142.0 + sibling + 6.0 * 32.0 + 5.0 * sibling;
+        let content = 32.0 + sibling + 6.0 * 32.0 + 5.0 * sibling;
         assert!(
             (body.get_rect().width() - (content + 2.0 * related)).abs() < 1.0,
             "the body hugs its dock ({}+{}): {:?}",
@@ -436,7 +440,7 @@ tilo_test_env::scenario! {
         }
         // A 320 display: the body clamps at 304, the view at 288, and the tiles run past it
         // far enough that scrolling reaches the last.
-        let mut narrow = hugging(320.0, 48.0, 48.0);
+        let mut narrow = hugging(320.0, 48.0);
         host_solve(narrow.as_mut(), 320.0, 568.0);
         let body = &narrow.children()[0];
         assert!(
@@ -466,7 +470,7 @@ tilo_test_env::scenario! {
         let fixed = Container::new()
             .with_no_padding()
             .with_size(600.0, 300.0)
-            .with_child(pieces(32.0, 142.0));
+            .with_child(pieces(32.0));
         let mut fixed = Box::new(fixed) as Element;
         host_solve(fixed.as_mut(), 600.0, 300.0);
         let wrappers = fixed.children()[0].get_rect();

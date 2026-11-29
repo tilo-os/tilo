@@ -974,14 +974,15 @@ impl Widget for DragRun {
             return taffy.widget_leaf(Style::default(), node_map, self);
         };
         let node = Widget::build_layout(&mut **items, taffy, theme, node_map);
-        // The run takes the width it is given, never more: a bar's content stretches it across
-        // the edge, and a dock's packed group hugs its items where the run is given no width to
-        // fill. A percentage width would collapse to nothing inside a hugging parent (a dock
-        // beside nothing), and the run would then stand at its parent's middle with its items
-        // spilling both ways.
+        // The run is exactly the width it is given, and as wide as what it holds where nothing
+        // gives it one: a bar on an edge hands it the whole edge, and a dock's body that hugs its
+        // content gives it none. A percentage width alone would collapse to nothing inside that
+        // body, and the run would then stand at its middle with its items spilling both ways.
         if let Ok(style) = taffy.style(node) {
             let mut style = style.clone();
-            style.min_size.width = taffy::Dimension::length(0.0_f32);
+            style.size.width = taffy::Dimension::auto();
+            style.min_size.width = taffy::Dimension::percent(1.0);
+            style.max_size.width = taffy::Dimension::percent(1.0);
             style.flex_shrink = 1.0;
             let _ = taffy.set_style(node, style);
         }
