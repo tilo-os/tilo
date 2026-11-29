@@ -1599,14 +1599,23 @@ def show_sidebar(session: Session, window: dict | None, name: str) -> None:
 
 def press(session: Session, selector, verb: str = "activate") -> dict:
     """Press the control `selector` names, as a person's pointer does; `verb`
-    opens its context menu where the control offers one."""
+    opens its context menu where the control offers one.
+
+    A control the selector named by its words is pressed by them: one action can
+    draw more than one control — a question's Allow and Don't allow both run the
+    record's `resolve` — and a press by what it does lands on the first of them
+    drawn, not on the one named. The identity answers for a control that has no
+    words of its own (a row the app names by its id)."""
     target = control(session, selector)
     if target is None:
         raise Failed(f"no control named {selector!r} is offered")
+    name = (target.get("name") or "").strip()
+    if name:
+        return session.click_named(name, verb)
     identity = target.get("identity") or ""
     if ID_SEP in identity:
         return session.click_doing(identity, verb)
-    return session.click_named(target["name"], verb)
+    raise Failed(f"the control {selector!r} is neither named nor does an action")
 
 
 def hover(session: Session, selector: str, deadline: float = 20.0) -> dict:

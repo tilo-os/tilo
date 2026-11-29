@@ -753,6 +753,55 @@ class NamingAControl(unittest.TestCase):
         self.assertEqual(found["name"], "note-7f3a")
 
 
+class PressingTheControlASelectorNames(unittest.TestCase):
+    """A press lands on the control the selector named, by its own words where it has them.
+
+    One action can draw more than one control: a question's Allow and Don't allow both run the
+    record's `resolve`, and both carry its identity. Pressing by what it does then lands on the
+    first drawn — the decline — so the words the selector matched are what the press names."""
+
+    TARGETS = [
+        {"name": "Don't allow",
+         "identity": "240e2480\x1fresolve", "rect": [0, 0, 83, 32]},
+        {"name": "Allow",
+         "identity": "240e2480\x1fresolve", "rect": [90, 0, 56, 32]},
+        {"identity": "row-7f3a\x1fopen", "rect": [0, 40, 200, 24]},
+    ]
+
+    class Session:
+        def __init__(self, found):
+            self.found = found
+            self.pressed = []
+
+        def targets(self, names=(), identities=(), prefixes=(), doing=None):
+            if not (names or identities or prefixes or doing is not None):
+                return self.found
+            return [t for t in self.found
+                    if t.get("name") in names
+                    or t.get("identity") in identities
+                    or any(str(t.get("name") or "").startswith(p) for p in prefixes)
+                    or (doing is not None
+                        and (t.get("identity") or "").rsplit("\x1f", 1)[-1] == doing)]
+
+        def click_named(self, name, verb="activate"):
+            self.pressed.append(("named", name))
+            return {"ok": {}}
+
+        def click_doing(self, identity, verb="activate"):
+            self.pressed.append(("doing", identity))
+            return {"ok": {}}
+
+    def test_a_question_is_answered_by_the_words_the_selector_named(self):
+        session = self.Session(self.TARGETS)
+        walk.press(session, {"prefix": "Allow"})
+        self.assertEqual(session.pressed, [("named", "Allow")])
+
+    def test_a_control_with_no_words_is_pressed_by_what_it_does(self):
+        session = self.Session(self.TARGETS)
+        walk.press(session, {"doing": "open"})
+        self.assertEqual(session.pressed, [("doing", "row-7f3a\x1fopen")])
+
+
 class AskingOnlyForTheControlsAStepNames(unittest.TestCase):
     """A step asks the session for the controls it names, not for every control the desktop
     shows: one ask per look, and an ask narrowed to the names, identities or prefixes named."""
