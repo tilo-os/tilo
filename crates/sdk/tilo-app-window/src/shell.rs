@@ -111,9 +111,13 @@ pub fn as_shell(tree: &UiNode) -> UiNode {
     } else {
         // The window's content fills the room it is given: a view's root is a call of a view, a
         // fragment that draws nothing and takes no width unless it says `fill`, so the view that
-        // stands in the shell asks for the room the window gives it.
+        // stands in the shell asks for the room the window gives it. A page keeps its own
+        // height and its gutter: `fill` on a page means the page fills its pane, which reads
+        // the side gutter away, so a page root grows and scrolls in the shell instead.
         let mut content = tree.clone();
-        content.props.insert("fill".to_owned(), Value::Float(1.0));
+        if content.kind != "page" {
+            content.props.insert("fill".to_owned(), Value::Float(1.0));
+        }
         content
     };
     shell
@@ -1545,6 +1549,19 @@ mod tests {
                 .first()
                 .is_some_and(|node| node.props.contains_key("fill")),
             "the window's content fills the room it is given"
+        );
+        // A page asks for the room itself and keeps its gutter: `fill` on a page would read its
+        // side gutter away (a page that fills its pane has no sides), so the shell leaves a page
+        // root at its own height to scroll in the room.
+        let doc = UiNode::empty("page", "doc");
+        let wrapped = as_shell(&doc);
+        let content = part_children(&wrapped, "content");
+        assert_eq!(content.first().map(|node| node.kind.as_str()), Some("page"));
+        assert!(
+            !content
+                .first()
+                .is_some_and(|node| node.props.contains_key("fill")),
+            "a page keeps its own height and its gutter"
         );
     }
 
