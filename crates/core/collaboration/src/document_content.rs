@@ -256,7 +256,7 @@ impl ContentLink {
         *self.secret.lock_recover() = secret;
     }
 
-    #[cfg(any(feature = "broker-transport", feature = "test-support", test))]
+    #[cfg(any(feature = "broker-transport", test))]
     pub(crate) fn hold_document_keys(
         &self,
         spec: &crate::RouteSpec,

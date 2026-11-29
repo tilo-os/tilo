@@ -175,9 +175,6 @@ pub struct Captures {
     /// Each admission of a record on the connection, in order: the first call naming it, and
     /// each renewal of its committed read after that.
     pub joined: Vec<String>,
-    /// The records whose committed read has been bound to its window once: a later binding is a
-    /// renewal's.
-    pub committed_bound: std::collections::HashSet<String>,
     /// Each stream subscribed to, by its route, in the order asked.
     pub subscribed: Vec<(String, Topic)>,
     pub joined_resource_types: Vec<String>,
