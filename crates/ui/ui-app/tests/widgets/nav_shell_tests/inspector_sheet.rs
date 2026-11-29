@@ -131,6 +131,36 @@ tilo_test_env::scenario! {
 }
 
 #[test]
+fn a_window_opens_with_the_inspector_its_view_asks_for() {
+    use tilo_ui_base::component::Described as _;
+    // A view that asks for its inspector as the window is made is shown it at rest: the sheet
+    // rises with the window, it does not slide in over a window already shown.
+    let shell = NavShell::from_props(
+        "window",
+        NavShellProps {
+            content_kind: ContentKind::Page,
+            content: Some(TestLeaf::fill("content").boxed().0),
+            inspector: Some(TestLeaf::fill("inspector").boxed().0),
+            inspector_open: Some(true),
+            ..NavShellProps::default()
+        },
+    );
+    let mut h = harness(shell, W, H, Theme::dark());
+    assert!(
+        h.root::<NavShell>().is_inspector_open(),
+        "the inspector is open before a frame of motion is drawn"
+    );
+    h.relayout_at((W, H)).expect("layout");
+    let panel = geometry(&h).inspector_column;
+    assert!(
+        panel.height() > 0.0,
+        "the sheet stands in the first frame: {panel:?}"
+    );
+    let reveal = h.root::<NavShell>().inspector_frame().reveal;
+    assert!(reveal > 0.999, "nothing is left to slide in: {reveal}");
+}
+
+#[test]
 fn dragging_the_grip_moves_the_sheet_between_its_detents() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let (mut h, _) = sheet_open();

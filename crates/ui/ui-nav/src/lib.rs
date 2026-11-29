@@ -1239,6 +1239,12 @@ impl NavShell {
         self.sidebar_open_asked = open;
         if let Some(open) = open {
             self.set_sidebar_open(open);
+            // A window opens with its columns where the view asks them to stand: a column open
+            // as the window is made stands in its first frame, as the shell's own `snap` does,
+            // rather than sliding in after the window has shown.
+            if !self.built {
+                self.inputs.borrow_mut().sidebar.snap(open);
+            }
         }
     }
 
@@ -1251,6 +1257,9 @@ impl NavShell {
         self.inspector_open_asked = open;
         if let Some(open) = open {
             self.set_inspector_open(open);
+            if !self.built {
+                self.inputs.borrow_mut().inspector.snap(open);
+            }
         }
     }
 
