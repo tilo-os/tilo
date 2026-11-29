@@ -2338,13 +2338,16 @@ impl Button {
     }
 
     pub fn hit_rect(&self) -> Rect {
-        // A finger's control is one rect: the face it sees is where it presses and the square
-        // it is reported as, so a press never lands on a neighbour's face.
-        if !self.interaction.supports_hover() {
-            return self.rect;
-        }
-        let rect = if self.role.flush() && !self.label.is_empty() {
-            self.rect.inflate(self.metrics_now().pad_x, 0.0)
+        // A finger presses a square: the face may stand narrower than the target its press
+        // needs (an action the bar wrote compact), so the rect it is pressed and reported
+        // through is padded to the pointer's own, as a mouse's is. Bar controls stand a cluster
+        // gap apart, so a padded target reaches at most into that gap.
+        let rect = if self.interaction.supports_hover() {
+            if self.role.flush() && !self.label.is_empty() {
+                self.rect.inflate(self.metrics_now().pad_x, 0.0)
+            } else {
+                self.rect
+            }
         } else {
             self.rect
         };
