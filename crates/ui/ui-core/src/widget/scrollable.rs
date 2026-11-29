@@ -235,7 +235,6 @@ pub struct Scrollable {
     /// Let the bar stand over the content rather than take a gutter of its own: the content keeps
     /// the width its room gives it, and the thumb fades in over its trailing edge. A body that
     /// fills a panel reads with equal insets either way.
-    bar_over_content: bool,
     reserve_horizontal: bool,
     /// See [`Scrollable::with_edge_fade`].
     edge_fade: bool,
@@ -397,7 +396,6 @@ impl Scrollable {
             reserve_vertical: false,
             gutters_needed: Vec::new(),
             stable_vertical_gutter: false,
-            bar_over_content: false,
             reserve_horizontal: false,
             edge_fade: false,
             gutter_probe: None,
@@ -519,14 +517,6 @@ impl Scrollable {
     #[must_use]
     pub fn with_stable_vertical_gutter(mut self) -> Self {
         self.stable_vertical_gutter = true;
-        self
-    }
-
-    /// Let the bar stand over the content instead of taking a gutter of its own: a whole width's
-    /// content with the thumb fading in over its trailing edge, as a panel's body reads.
-    #[must_use]
-    pub fn with_bar_over_content(mut self) -> Self {
-        self.bar_over_content = true;
         self
     }
 
@@ -1357,12 +1347,6 @@ impl Scrollable {
         reserved: (bool, bool),
         content: &taffy::Layout,
     ) -> (bool, bool) {
-        if self.bar_over_content {
-            if let Some(probe) = &self.gutter_probe {
-                probe.set(0.0);
-            }
-            return (false, false);
-        }
         let pad = |held: bool| if held { self.content_gutter } else { 0.0 };
         let viewport_w = size.0 - pad(reserved.0);
         let viewport_h = size.1 - pad(reserved.1);

@@ -636,9 +636,8 @@ impl FloatingPanel {
         self.fill_height = true;
         // The panel takes the height it is offered, so what it holds must scroll inside it: a
         // page taller than the room shows under the header and scrolls, rather than growing the
-        // panel past the room or being cut off at its foot. Its bar stands over the page, so the
-        // page keeps the width between the panel's insets on both sides rather than losing a
-        // gutter to the bar.
+        // panel past the room or being cut off at its foot. The bar takes its own gutter, so no
+        // field, button or card under it is cut by the bar at the page's trailing edge.
         if self
             .body
             .as_any()
@@ -657,8 +656,6 @@ impl FloatingPanel {
                     // of what it says: a page that fills the height it is offered takes the
                     // card's, and its ways forward stand at the card's foot.
                     .with_content_min_viewport_height()
-                    // The bar stands over the page, so the page keeps the panel's full width.
-                    .with_bar_over_content()
                     .with_edge_fade()
                     .with_child(body),
             );
