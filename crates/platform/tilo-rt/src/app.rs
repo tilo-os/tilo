@@ -10,6 +10,9 @@ use tokio::task::JoinHandle;
 use crate::{Error, pool};
 
 pub(crate) const APP_THREAD: &str = "tilo-rt";
+/// The thread the link runtime is driven on: a desktop's shell link is carried here rather than
+/// among the app's own work.
+pub(crate) const LINK_THREAD: &str = "tilo-rt-link";
 
 /// The process-wide app runtime: a current-thread tokio runtime driven by a
 /// dedicated thread.
@@ -28,6 +31,11 @@ pub struct AppRuntime {
 
 static APP: OnceLock<Result<AppRuntime, String>> = OnceLock::new();
 
+/// The runtime a desktop carries its shell link on: the frames of the link, and the answers to
+/// what the shell asks the device's daemon, run on a current-thread runtime of their own, so a
+/// launch's ask and the daemon's reply never queue behind the app's bulk work.
+static LINK: OnceLock<Result<AppRuntime, String>> = OnceLock::new();
+
 #[allow(
     clippy::panic,
     reason = "a process that cannot start one thread cannot run an app; try_app reports it"
@@ -45,9 +53,40 @@ pub fn try_app() -> Result<&'static AppRuntime, Error> {
         .map_err(|message| Error::Start(std::io::Error::other(message.clone())))
 }
 
+/// The runtime a desktop carries its shell link on, started on first use. A link's frames and
+/// the asks answered over them run here, apart from [`try_app`]'s bulk work: an app's open waits
+/// on a launch the device's daemon decides, and that ask and its answer must never queue behind
+/// a store read or a listing.
+#[allow(
+    clippy::panic,
+    reason = "a process that cannot start its link's thread cannot keep its link; try_link reports it"
+)]
+pub fn link() -> &'static AppRuntime {
+    match try_link() {
+        Ok(runtime) => runtime,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+pub fn try_link() -> Result<&'static AppRuntime, Error> {
+    LINK.get_or_init(|| AppRuntime::linked().map_err(|error| error.to_string()))
+        .as_ref()
+        .map_err(|message| Error::Start(std::io::Error::other(message.clone())))
+}
+
 impl AppRuntime {
     fn start() -> std::io::Result<Self> {
-        Self::driven(APP_THREAD, |runtime| {
+        Self::started(APP_THREAD)
+    }
+
+    /// The link runtime: the same current-thread shape, on a thread of its own, so what the link
+    /// carries is driven apart from the app's tasks.
+    fn linked() -> std::io::Result<Self> {
+        Self::started(LINK_THREAD)
+    }
+
+    fn started(name: &str) -> std::io::Result<Self> {
+        Self::driven(name, |runtime| {
             runtime.block_on(std::future::pending::<()>());
         })
         .map(|(runtime, _)| runtime)

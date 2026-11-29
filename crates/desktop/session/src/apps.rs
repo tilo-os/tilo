@@ -400,9 +400,12 @@ enum Beginning {
 /// the device's daemon started this session with: what hands them this session's windows'
 /// instances and starts its tasks' hosts.
 pub(crate) fn processes_over(link: runtime_collab::ShellClient) -> DeviceProcesses {
-    let runtime = tilo_rt::app().handle().clone();
+    // The asks are the link's: they run on the runtime that carries it, so a hand-over waits on
+    // the daemon rather than on the app's own work.
+    let runtime = link.runtime();
     DeviceProcesses::over(Arc::new(move || {
         let link = link.clone();
+        let runtime = runtime.clone();
         let (opened, opening) = std::sync::mpsc::sync_channel(1);
         runtime.spawn(async move {
             let _ = opened.send(link.processes().await);

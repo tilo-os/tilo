@@ -179,7 +179,7 @@ impl Launches {
     /// and workspace is that order.
     ///
     /// # Errors
-    /// The session has no link to the daemon, or no runtime to ask it on.
+    /// The session has no link to the daemon.
     pub(crate) fn order(
         self: &std::sync::Arc<Self>,
         ask: runtime_collab::wire::shell::LaunchAsk,
@@ -205,7 +205,12 @@ impl Launches {
             .wrapping_add(1);
         let launches = std::sync::Arc::downgrade(self);
         let app = ask.app.clone();
-        self.decided.ask(
+        // The ask and the daemon's answer run on the runtime the shell link is carried on, apart
+        // from the session's own work: an open must never wait its turn behind a store read or a
+        // listing for the launch it needs decided.
+        let runtime = shell.runtime();
+        self.decided.ask_on(
+            &runtime,
             id,
             async move {
                 let answer = match tokio::time::timeout(DECISION_WAIT, shell.launch(ask)).await {
@@ -222,7 +227,7 @@ impl Launches {
                     launches.wake_loop();
                 }
             }),
-        )?;
+        );
         Ok(Decision::Deciding(id))
     }
 
@@ -255,13 +260,7 @@ impl Launches {
             let _ = answered.send(Some(false));
             return;
         };
-        let runtime = match tilo_rt::try_app() {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                unrecorded(&error.to_string());
-                return;
-            }
-        };
+        let runtime = shell.runtime();
         let (Some(pinned), ending) = (
             tilo_app_launch::kept::pidfd(pid),
             tilo_app_launch::kept::pidfd(pid),
@@ -306,13 +305,9 @@ impl Launches {
         let Some(shell) = self.shell.get().cloned() else {
             return;
         };
-        let runtime = match tilo_rt::try_app() {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                tracing::error!(%error, "the daemon's launch orders are not followed");
-                return;
-            }
-        };
+        // The orders are the link's: followed on the runtime that carries it, as the link's calls
+        // are, so none of them waits on the app's own work.
+        let runtime = shell.runtime();
         let launches = std::sync::Arc::downgrade(self);
         runtime.spawn(async move {
             let mut waiting = false;
@@ -463,9 +458,7 @@ impl Launches {
         let Some(shell) = self.shell.get().cloned() else {
             return;
         };
-        let Ok(runtime) = tilo_rt::try_app() else {
-            return;
-        };
+        let runtime = shell.runtime();
         runtime.spawn(async move {
             if let Err(error) = shell.launch_event(ticket, event).await {
                 tracing::warn!(ticket, %error, "the daemon did not keep a launch's event");
@@ -523,14 +516,8 @@ impl Launches {
             release_held(hold);
             return;
         };
-        let runtime = match tilo_rt::try_app() {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                tracing::warn!(pid, app = %adopt.app, %error, "a kept app is not adopted");
-                release_held(hold);
-                return;
-            }
-        };
+        // The adoption is one of the link's calls: it runs on the runtime that carries the link.
+        let runtime = shell.runtime();
         let Some(pinned) = tilo_app_launch::kept::pidfd(pid) else {
             tracing::warn!(pid, app = %adopt.app, "a process to adopt cannot be pinned");
             release_held(hold);

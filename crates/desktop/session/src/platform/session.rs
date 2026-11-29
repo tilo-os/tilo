@@ -146,9 +146,13 @@ impl Session {
         // Why the device's daemon answered this session no link, when it said so: a login it did
         // not start shows those words, rather than only saying that it did not start.
         let refusal = options.shell_link_refusal.take();
+        // The link is carried on the runtime of its own ([`tilo_rt::link`]): its frames, and the
+        // answers to what this session asks the daemon for, never queue behind the session's own
+        // work. A launch waits on the daemon's decision, and that ask and its reply are the first
+        // of those.
         let daemon_link = tilo_session_client::daemon_documents::inherited_link(
             options.shell_link.take(),
-            tilo_rt::app().handle(),
+            tilo_rt::link().handle(),
         );
         // A link that ends is asked for again on this computer's own socket, for the same seat:
         // a daemon that restarts leaves no dead desktop.
@@ -186,7 +190,7 @@ impl Session {
                 .wifi_sharing
                 .attach(tilo_session_client::daemon_documents::DaemonShell::new(
                     daemon_link.clone(),
-                    tilo_rt::app().handle().clone(),
+                    tilo_rt::link().handle().clone(),
                 ));
         }
         // What the session keeps for the next one is the device's, as its daemon keeps its

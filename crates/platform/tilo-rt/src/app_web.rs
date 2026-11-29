@@ -72,6 +72,20 @@ pub fn try_app() -> Result<&'static AppRuntime, Error> {
     Ok(app())
 }
 
+/// The runtime a desktop carries its shell link on. A page has one thread, so the link shares the
+/// app's: there is no second runtime to start.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as native builds, where starting the link's thread can fail"
+)]
+pub fn try_link() -> Result<&'static AppRuntime, Error> {
+    Ok(app())
+}
+
+pub fn link() -> &'static AppRuntime {
+    app()
+}
+
 impl AppRuntime {
     pub const fn thread_id(&self) -> ThreadId {
         self.thread

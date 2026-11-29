@@ -2,7 +2,8 @@
 //!
 //! Tokio is the only async runtime in Tilo, and this crate decides how a process runs it,
 //! so no app, daemon or CLI builds runtimes of its own: [`app()`] for an app's one
-//! current-thread runtime, [`daemon()`] for a bounded multi-thread one, [`block_on`] for a
+//! current-thread runtime, [`link()`] for the one a desktop's shell link is carried on,
+//! [`daemon()`] for a bounded multi-thread one, [`block_on`] for a
 //! synchronous entry point, [`cpu()`] and [`io`] for bulk work off the async workers,
 //! [`background`] for the host's executor and timers, [`spawn_thread`] for a thread of its
 //! own and [`sleep`] for a pause. Every thread this crate starts is named.
@@ -37,7 +38,7 @@ use std::future::Future;
 /// Run a future as a task on the page's own turn; a desktop starts a thread instead.
 #[cfg(target_family = "wasm")]
 pub use app::spawn_task;
-pub use app::{AppRuntime, app, try_app};
+pub use app::{AppRuntime, app, link, try_app, try_link};
 pub use caps::{Availability, Feature, availability, available};
 pub use cpu::{CpuTask, bound_parallel_pool, cpu, cpu_pool};
 #[cfg(not(target_family = "wasm"))]
