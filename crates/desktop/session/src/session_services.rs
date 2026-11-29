@@ -49,6 +49,12 @@ enum ApiAsk {
     /// (the turn's conversation, or empty for the place in front). No
     /// `reads_only`: the broker decided the step.
     Step(Box<StepAsked>),
+    /// The page `query` asks of a level of the services' records under its parent, whose items
+    /// the page they offer the device's dispatch leaves out ([`crate::services::app_wire::level_page`]).
+    Level {
+        query: Box<tilo_actions::remote::CatalogueQuery>,
+        done: tilo_actions::remote::Completer<tilo_actions::remote::CataloguePage>,
+    },
     /// The packages the session runs itself, which a task's host loads to run programs against:
     /// each one's compiled module, its description embedded, the packages it uses first
     /// ([`task_hosts`] adds every installed app).
@@ -614,6 +620,19 @@ impl SessionServices {
         });
     }
 
+    /// Read the page `query` asks of a level of the services' records on the loop's next pass,
+    /// answering `done` with it.
+    pub(crate) fn level(
+        &self,
+        query: tilo_actions::remote::CatalogueQuery,
+        done: tilo_actions::remote::Completer<tilo_actions::remote::CataloguePage>,
+    ) {
+        self.ask(ApiAsk::Level {
+            query: Box::new(query),
+            done,
+        });
+    }
+
     /// Answer what the connections asked since the last pass, from `surfaces`,
     /// the `services` the session runs, and the one `search`; `shows` names
     /// the resources a place can show, as the layout holds them, and
@@ -708,6 +727,12 @@ impl SessionServices {
                         ),
                         Err(why) => done.complete(Err(why)),
                     }
+                }
+                ApiAsk::Level { query, done } => {
+                    done.complete(crate::services::app_wire::level_page(
+                        &mut services.borrow_mut(),
+                        &query,
+                    ));
                 }
                 ApiAsk::Apps(done) => {
                     done.complete(session_packages(services));

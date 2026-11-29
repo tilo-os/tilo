@@ -67,9 +67,10 @@ pub(crate) struct SeatParts {
     /// sessions it serves: whom the daemon's broker admits as an agent, and whether a turn's
     /// session goes.
     pub agents: Option<SeatAgents>,
-    /// The desktop's one search, which the palette and text typed on the canvas run: what a
-    /// program of the person's that this session handed over finds.
-    pub search: Option<Arc<crate::session_services::SessionServices>>,
+    /// What the session's loop answers a connection: the desktop's one search, which the palette
+    /// and text typed on the canvas run (what a program of the person's that this session handed
+    /// over finds), and a level of the services' records, which their listing reads.
+    pub services: Option<Arc<crate::session_services::SessionServices>>,
 }
 
 /// What [`SeatParts::agents`] holds.
@@ -650,6 +651,9 @@ impl SeatProvider {
         if call == calls::FIND {
             return self.find(arguments);
         }
+        if call == calls::LEVEL {
+            return self.level(arguments);
+        }
         let published = Arc::clone(&self.parts.published);
         let caller = arguments.get("caller");
         let caller = match (
@@ -749,7 +753,7 @@ impl SeatProvider {
     /// What the desktop's one search finds for the `needle` the call names, in the `workspace` it
     /// names or every one the person sees: answered on the loop's pass, as the palette's search.
     fn find(&self, arguments: &Value) -> Answer {
-        let Some(search) = self.parts.search.clone() else {
+        let Some(search) = self.parts.services.clone() else {
             return Box::pin(std::future::ready(Err(
                 "this session runs no search".to_owned()
             )));
@@ -767,6 +771,31 @@ impl SeatProvider {
                 found
                     .await
                     .ok_or("the session ended before its search answered")?,
+            )
+        })
+    }
+}
+
+impl SeatProvider {
+    /// The page the call's `query` asks of a level of the services' records under its parent,
+    /// answered on the loop's pass: what the device's dispatch lists the session's services by
+    /// below the records their page names.
+    fn level(&self, arguments: &Value) -> Answer {
+        let Some(services) = self.parts.services.clone() else {
+            return Box::pin(std::future::ready(Err(
+                "this session runs no services to list".to_owned(),
+            )));
+        };
+        let query = match field::<tilo_actions::remote::CatalogueQuery>(arguments, "query") {
+            Ok(query) => query,
+            Err(why) => return Box::pin(std::future::ready(Err(why))),
+        };
+        let (done, page) = tilo_actions::remote::pending();
+        services.level(query, done);
+        Box::pin(async move {
+            answered(
+                page.await
+                    .ok_or("the session ended before it listed its services' records")?,
             )
         })
     }
@@ -859,7 +888,7 @@ mod tests {
             service_sessions: None,
             file_clipboard: None,
             agents: None,
-            search: None,
+            services: None,
         }
     }
 

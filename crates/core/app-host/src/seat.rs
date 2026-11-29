@@ -78,6 +78,7 @@ pub mod calls {
     pub const READ: &str = "read";
     pub const INVOKE: &str = "invoke";
     pub const FIND: &str = "find";
+    pub const LEVEL: &str = "level";
     pub const ASK: &str = "ask";
     pub const UPDATE: &str = "update";
     pub const SHOW: &str = "show";
@@ -494,6 +495,41 @@ impl tilo_actions::remote::ResourceReads for SeatReads {
                 None,
             ))
         })
+    }
+}
+
+impl SeatReads {
+    /// The page `query` asks of a level of what the session's services publish under its parent
+    /// (a record's tasks, a notebook's notes), read through the seat as a reading is: the page the
+    /// services offered the dispatch names each record, and leaves what it holds to be read a level
+    /// at a time. A program another seat's shell handed over never reads it.
+    pub fn level(
+        &self,
+        caller: &ActionCaller,
+        query: &tilo_actions::remote::CatalogueQuery,
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::CataloguePage, tilo_actions::remote::ActionCallError>,
+    > {
+        use tilo_actions::remote::ActionCallError;
+        if caller
+            .handing_seat()
+            .is_some_and(|seat| Some(seat) != self.serving)
+        {
+            return tilo_actions::remote::Pending::ready(Err(ActionCallError::NotPermitted));
+        }
+        let asked = self
+            .seat
+            .call(calls::PUBLISHED, calls::LEVEL, json!({ "query": query }));
+        let (done, answer) = tilo_actions::remote::pending();
+        self.seat.runtime.spawn(async move {
+            done.complete(
+                asked
+                    .await
+                    .and_then(read::<tilo_actions::remote::CataloguePage>)
+                    .map_err(|reason| ActionCallError::Unavailable { reason }),
+            );
+        });
+        answer
     }
 }
 

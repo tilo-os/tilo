@@ -73,6 +73,15 @@ impl Served {
             published: runtime_collab::wire::shell::device_app(&provider)
                 .map(|app| catalogue.handed_on(app))
                 .unwrap_or_default(),
+            listing: (provider == runtime_collab::wire::shell::SESSION_SERVICES).then(|| {
+                crate::seat::SeatReads {
+                    seat: crate::seat::Seat::new(
+                        providers.clone(),
+                        tokio::runtime::Handle::current(),
+                    ),
+                    serving: seat,
+                }
+            }),
             provider: provider.clone(),
             catalogue: RwLock::new(catalogue),
             channel,
@@ -169,6 +178,10 @@ struct LinkProvider {
     /// The seat's reads of what the person's desktop session publishes itself, through the seat's
     /// own snapshot of it ([`crate::seat::SeatReads`]); `None` for every other provider.
     reads: Option<Arc<dyn ResourceReads>>,
+    /// Where the levels below the records the session's services offer are read, through the
+    /// seat ([`crate::seat::SeatReads::level`]): their page names each record, never what it holds.
+    /// `None` for every other provider.
+    listing: Option<crate::seat::SeatReads>,
     provider: String,
     /// The resources it publishes under fixed addresses: a device provider's, read off the listing
     /// it was offered with; none for any other.
@@ -431,6 +444,18 @@ impl ActionProvider for LinkProvider {
             return Pending::ready(Err(ActionCallError::NotPermitted));
         }
         let offered = self.catalogue.read_recover();
+        // A level the offered page names no resource in (a record's tasks: the page carries the
+        // record's own actions, never what it holds) is the services' to list, a page at a time.
+        if let Some(listing) = &self.listing
+            && let Some(parent) = query.parent_resource.as_deref()
+            && !parent.is_empty()
+            && !offered
+                .rows
+                .iter()
+                .any(|row| row.parent_resource == parent && row.resource.id != parent)
+        {
+            return listing.level(caller, &query);
+        }
         // Only the rows the query admits are copied out: the shell offers about a thousand, and
         // a window asks for the few that cannot run now every few seconds.
         let admitted = offered

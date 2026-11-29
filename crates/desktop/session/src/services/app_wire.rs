@@ -156,9 +156,10 @@ pub(crate) struct Collaboration<'a> {
     /// The person's settings, offered where Settings' window invokes them: the provider its
     /// controls name, answered by the session's settings service.
     pub settings_steps: Option<std::sync::Arc<crate::settings_steps::SettingsSteps>>,
-    /// The desktop's one search, which a program of the person's that this session hands the
-    /// daemon finds through.
-    pub search: Option<std::sync::Arc<crate::session_services::SessionServices>>,
+    /// What the session's loop answers the daemon's seat: the desktop's one search, which a
+    /// program of the person's that this session hands the daemon finds through, and a level of
+    /// the services' records, which the daemon lists them by.
+    pub services: Option<std::sync::Arc<crate::session_services::SessionServices>>,
 }
 
 /// Where this session's apps reach its services, when it serves them: the
@@ -207,7 +208,7 @@ pub(crate) fn start_app_wire(
         records,
         session_actions,
         settings_steps,
-        search,
+        services: session_services,
     } = collaboration;
     let Some(path) = app_wire_path(options)? else {
         return Ok(None);
@@ -291,7 +292,7 @@ pub(crate) fn start_app_wire(
                     sessions,
                     wake: options.wake.handle(),
                 }),
-            search,
+            services: session_services,
         }),
     );
     // The session's own actions, as the daemon's endpoint and its agents ask them of the
@@ -337,7 +338,7 @@ struct SeatInputs<'a> {
     file_clipboard: &'a std::sync::Arc<crate::file_clipboard::NativeFileClipboard>,
     item_lending: &'a std::sync::Arc<crate::item_lending::ItemLending>,
     agents: Option<crate::seat_services::SeatAgents>,
-    search: Option<std::sync::Arc<crate::session_services::SessionServices>>,
+    services: Option<std::sync::Arc<crate::session_services::SessionServices>>,
 }
 
 /// What only this seat answers for the apps the device's daemon serves: the screen, the sound,
@@ -355,7 +356,7 @@ fn seat_parts(inputs: SeatInputs<'_>) -> crate::seat_services::SeatParts {
         file_clipboard,
         item_lending,
         agents,
-        search,
+        services,
     } = inputs;
     // This person's settings on this device: each app reaches its own entries and the shared
     // sections, and a display change is written here too.
@@ -398,7 +399,7 @@ fn seat_parts(inputs: SeatInputs<'_>) -> crate::seat_services::SeatParts {
         }),
         file_clipboard: Some(std::sync::Arc::clone(file_clipboard)),
         agents,
-        search,
+        services,
     }
 }
 
@@ -657,7 +658,7 @@ impl ServedServices {
 
     /// Offer the services' page again once what they publish moved and the page it makes is
     /// another: the services' revision moves with every reading, the page only with what it lists.
-    fn list(&self, services: &Services) {
+    fn list(&self, services: &mut Services) {
         let mut listing = self
             .listing
             .lock()
@@ -844,7 +845,7 @@ impl tilo_actions::remote::ActionProvider for ServicesOnDispatch {
 /// still reaches the service through here, as every press does.
 pub(crate) fn serve_services(
     served: std::sync::Arc<ServedServices>,
-    services: &Services,
+    services: &mut Services,
     daemon: &Result<runtime_collab::ShellClient, String>,
     seat_served: bool,
 ) {
@@ -911,17 +912,29 @@ pub(crate) fn serve_services(
 /// row of the resource it stands in, less what another provider of this device answers
 /// ([`serve_services`]). Its revision names what it lists, so a page that lists the same is the
 /// same page however often the services' readings moved.
-fn services_page(services: &Services, seat_served: bool) -> tilo_actions::remote::CataloguePage {
+fn services_page(
+    services: &mut Services,
+    seat_served: bool,
+) -> tilo_actions::remote::CataloguePage {
     let mut resources = services.resources();
     if seat_served {
         crate::settings_steps::SettingsSteps::leave_out(&mut resources);
         resources.retain(|resource| resource.id.as_str() != crate::activity_service::RESOURCE);
     }
     resources.retain(|resource| resource.id.as_str() != tilo_app_host::nearby_send::RESOURCE);
+    // A record whose items its service keeps apart ([`tilo_service::Service::level`]) holds rows
+    // below it when its first item is there: a listing reads them a level at a time.
+    let mut holds: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
     let rows: Vec<tilo_actions::remote::CatalogueRow> =
         tilo_actions::api::survey_placed(&resources)
             .into_iter()
-            .map(|placed| {
+            .map(|mut placed| {
+                let id = placed.action.address.resource.clone();
+                placed.has_children |= *holds.entry(id).or_insert_with_key(|id| {
+                    services
+                        .level(id, (0, 1), true, &mut |_| true)
+                        .is_some_and(|(first, _)| !first.is_empty())
+                });
                 tilo_actions::remote::CatalogueRow::for_placed_action(
                     SERVICES_PROVIDER,
                     SERVICES_PROVIDER,
@@ -936,6 +949,33 @@ fn services_page(services: &Services, seat_served: bool) -> tilo_actions::remote
         exhausted: true,
         ..tilo_actions::remote::CataloguePage::default()
     }
+}
+
+/// The page `query` asks of the level under its parent, one of the services' records whose items
+/// its service keeps apart ([`tilo_service::Service::level`]): what the device's dispatch reads a
+/// level of the session's services by, through the seat, where the page it was offered lists
+/// only each record itself. A parent no service keeps so lists nothing.
+pub(crate) fn level_page(
+    services: &mut Services,
+    query: &tilo_actions::remote::CatalogueQuery,
+) -> tilo_actions::remote::CataloguePage {
+    use tilo_actions::remote::{CataloguePage, CatalogueRow};
+    let row = |placed: &tilo_actions::api::PlacedAction| {
+        CatalogueRow::for_placed_action(SERVICES_PROVIDER, SERVICES_PROVIDER, placed.clone())
+    };
+    let parent = query.parent_resource.as_deref().unwrap_or_default();
+    let every =
+        query.needle.is_empty() && query.resource_name.is_none() && query.view_resource.is_none();
+    let (placed, more) = services
+        .level(
+            parent,
+            (query.offset(), query.page_size()),
+            every,
+            &mut |placed| query.admits(&row(placed)),
+        )
+        .unwrap_or_default();
+    let rows = placed.iter().map(row).collect();
+    CataloguePage::window(String::new(), rows, query, more)
 }
 
 #[cfg(all(test, target_os = "linux"))]

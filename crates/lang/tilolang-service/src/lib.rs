@@ -1529,6 +1529,27 @@ impl Service for ResourceService {
         reading_of(&self.host, resource)
     }
 
+    /// A record's items, a level at a time: [`Service::resources`] publishes each document
+    /// without them, so a listing of ten thousand tasks costs the page it reads.
+    fn level(
+        &mut self,
+        parent: &str,
+        page: (usize, usize),
+        every: bool,
+        admit: &mut dyn FnMut(&tilo_actions::api::PlacedAction) -> bool,
+    ) -> Option<(Vec<tilo_actions::api::PlacedAction>, bool)> {
+        let app = tilolang_tilo::publish::app_of(parent)?;
+        if !self.answers_for(app) || self.each_members_own(app) {
+            return None;
+        }
+        let level = self
+            .publications
+            .level(&self.host, &self.planner, Some(parent));
+        Some(level.page(&self.host, page, every, &mut |placed| {
+            admit(&placed).then_some(placed)
+        }))
+    }
+
     fn invoke(
         &mut self,
         resource: &str,

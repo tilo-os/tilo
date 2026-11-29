@@ -125,6 +125,22 @@ pub trait Service {
         Vec::new()
     }
 
+    /// The rows of the level directly under `parent`, a resource it publishes whose items
+    /// [`Self::resources`] leaves out (a record's tasks, a notebook's notes): the `size` rows
+    /// `admit` admits from the `offset`th on, as [`tilo_actions::api::survey_placed`] would list
+    /// them under `parent`, and whether more follow. With `every`, `admit` admits every row, so
+    /// the rows before `offset` are counted rather than published. `None` when it publishes no
+    /// resource `parent` whose items it keeps apart.
+    fn level(
+        &mut self,
+        _parent: &str,
+        _page: (usize, usize),
+        _every: bool,
+        _admit: &mut dyn FnMut(&tilo_actions::api::PlacedAction) -> bool,
+    ) -> Option<(Vec<tilo_actions::api::PlacedAction>, bool)> {
+        None
+    }
+
     /// [`Self::read`] for the app `app` reading in `workspace`: a resource of the device that
     /// answers for whoever reads it — this computer's Windows programs, whose sandbox and
     /// running state are the workspace's — reads that app's workspace. The default is the
@@ -789,6 +805,20 @@ impl Services {
             .collect()
     }
 
+    /// The rows of the level directly under `parent`, from the service publishing it whose items
+    /// it keeps apart ([`Service::level`]); `None` when none does.
+    pub fn level(
+        &mut self,
+        parent: &str,
+        page: (usize, usize),
+        every: bool,
+        admit: &mut dyn FnMut(&tilo_actions::api::PlacedAction) -> bool,
+    ) -> Option<(Vec<tilo_actions::api::PlacedAction>, bool)> {
+        self.started
+            .iter_mut()
+            .find_map(|service| service.level(parent, page, every, admit))
+    }
+
     /// The reading of `resource` for the app `app` reading in `workspace`: a device resource that
     /// answers for its reader is read as that app's workspace.
     #[must_use]
@@ -973,6 +1003,16 @@ impl Service for Services {
 
     fn read(&self, resource: &str) -> Option<Value> {
         Self::read(self, resource)
+    }
+
+    fn level(
+        &mut self,
+        parent: &str,
+        page: (usize, usize),
+        every: bool,
+        admit: &mut dyn FnMut(&tilo_actions::api::PlacedAction) -> bool,
+    ) -> Option<(Vec<tilo_actions::api::PlacedAction>, bool)> {
+        Self::level(self, parent, page, every, admit)
     }
 
     fn invoke(

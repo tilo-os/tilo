@@ -1318,7 +1318,7 @@ impl Session {
                 fanout: std::sync::Arc::clone(&channels_fanout),
                 session_actions: Some(std::sync::Arc::clone(&session_actions)),
                 settings_steps: Some(std::sync::Arc::clone(&settings_steps)),
-                search: Some(std::sync::Arc::clone(&session_services)),
+                services: Some(std::sync::Arc::clone(&session_services)),
             },
             &notifications,
         )?;
@@ -2354,7 +2354,7 @@ impl Session {
         // run as before.
         crate::services::app_wire::serve_services(
             std::sync::Arc::clone(&shared.served_services),
-            &shared.services.borrow(),
+            &mut shared.services.borrow_mut(),
             &services_link,
             // The seat's settings and activity providers are served beside these wherever the app
             // wire stands: they publish the settings' sections and the workspace's activity, and
