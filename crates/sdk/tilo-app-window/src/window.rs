@@ -3644,6 +3644,10 @@ impl AppWindow {
         if wanted.iter().all(Vec::is_empty) {
             return;
         }
+        // The room a level's own view stands in: the window, or the column a page stands beside
+        // the list. A level's view whose root draws no box of its own (a shell built around a
+        // page) is measured there rather than left out.
+        let level_boxes = self.level_boxes(taffy, body);
         let rects = widget_rects(self.body.as_ref());
         let covered = self.call_nodes(&wanted);
         // The nodes of the build this layout solved: another build's are not this tree's.
@@ -3652,24 +3656,13 @@ impl AppWindow {
             .as_ref()
             .filter(|(built, _)| *built == body)
             .map(|(_, nodes)| nodes);
-        let offered = |key: &str| {
-            let node = *nodes?.get(key)?;
-            // Only a widget this tree placed is offered its room here: a list places its rows
-            // itself, and the size their nodes were solved to is not where they stand.
-            let solved = taffy.layout(node).ok()?.size;
-            let placed = rects
-                .get(key)
-                .filter(|rect| rect.width() > 0.0 && rect.height() > 0.0)?;
-            if (f64::from(solved.width) - placed.width()).abs() > 1.0
-                || (f64::from(solved.height) - placed.height()).abs() > 1.0
-            {
-                return None;
-            }
-            let room = tilo_ui_base::widget::offered_room(taffy, node);
-            Some((f64::from(room.width), f64::from(room.height)))
-        };
+        let offered = |key: &str| offered_room(nodes, &rects, taffy, key);
         let mut told: Vec<(Level, String, (f32, f32, f32))> = Vec::new();
-        for (level, slots) in [Level::Root, Level::Detail].into_iter().zip(&wanted) {
+        for ((level, slots), level_box) in [Level::Root, Level::Detail]
+            .into_iter()
+            .zip(&wanted)
+            .zip(level_boxes)
+        {
             let spaces = match level {
                 Level::Root => &mut self.root_space,
                 Level::Detail => &mut self.detail_space,
@@ -3689,7 +3682,9 @@ impl AppWindow {
                         .filter(placed)
                         .reduce(|a, b| a.union(b))
                 });
-                let Some(rect) = rect else {
+                let Some(rect) =
+                    rect.or_else(|| key.is_empty().then_some(level_box).flatten().filter(placed))
+                else {
                     // A view call layout has not placed yet: measured again after the next one.
                     continue;
                 };
@@ -3728,6 +3723,24 @@ impl AppWindow {
                     rem,
                 }),
         );
+    }
+
+    /// The room each level's own view stands in: the window for the root's, the column a page
+    /// stands beside the list for the page's. A level's view whose root draws no box of its own
+    /// (a shell built around a page) is measured there rather than left out.
+    fn level_boxes(
+        &mut self,
+        taffy: &ui::taffy::TaffyTree<()>,
+        body: ui::taffy::NodeId,
+    ) -> [Option<ui::vello::kurbo::Rect>; 2] {
+        let window = taffy.layout(body).ok().map(|layout| {
+            ui::vello::kurbo::Rect::from_origin_size(
+                (f64::from(layout.location.x), f64::from(layout.location.y)),
+                (f64::from(layout.size.width), f64::from(layout.size.height)),
+            )
+        });
+        let page = self.shell().map(|shell| shell.geometry().content_column);
+        [window, page]
     }
 
     /// The nodes each declared view call drew, by the call's key in the window's tree, each with
@@ -3834,6 +3847,29 @@ fn keyed_nodes(
 
 /// Every widget of `window` that answers to a key, with the rect layout gave it: where a view call
 /// is placed, read from the layout that placed it.
+/// The room layout offered the view call `key`, when the build this tree solved placed it: a
+/// call packed by its content reads the room its parent has, and a node no build made (a list's
+/// row) is offered what it was given.
+fn offered_room(
+    nodes: Option<&HashMap<String, ui::taffy::NodeId>>,
+    rects: &HashMap<String, ui::vello::kurbo::Rect>,
+    taffy: &ui::taffy::TaffyTree<()>,
+    key: &str,
+) -> Option<(f64, f64)> {
+    let node = *nodes?.get(key)?;
+    let solved = taffy.layout(node).ok()?.size;
+    let placed = rects
+        .get(key)
+        .filter(|rect| rect.width() > 0.0 && rect.height() > 0.0)?;
+    if (f64::from(solved.width) - placed.width()).abs() > 1.0
+        || (f64::from(solved.height) - placed.height()).abs() > 1.0
+    {
+        return None;
+    }
+    let room = tilo_ui_base::widget::offered_room(taffy, node);
+    Some((f64::from(room.width), f64::from(room.height)))
+}
+
 fn widget_rects(window: &dyn Widget) -> HashMap<String, ui::vello::kurbo::Rect> {
     fn walk(widget: &dyn Widget, out: &mut HashMap<String, ui::vello::kurbo::Rect>) {
         if let Some(id) = widget.test_id() {
