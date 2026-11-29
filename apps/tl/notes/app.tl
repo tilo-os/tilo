@@ -600,7 +600,13 @@ action import_markdown(nb: Notebook, file: File) -> Note (
     // A Markdown or plain-text file opens in the notebook with this: Files and the person's own
     // file system hand the file over as the file it is. A file larger than a mebibyte is no
     // note: it would tell the store to hold what no person writes in one, so it says so instead.
-    if file.size() > 1048576 {
+    // Its words are read before its size is measured: a file whose content this device does not
+    // hold has no size to ask, and the note still says why it was no words.
+    let too_big = match file.text() {
+        .ok(text) => text.len() > 1048576,
+        .err => false,
+    }
+    if too_big {
         if let held = nb.notes.find(n -> n.source == file.url) {
             return held
         }

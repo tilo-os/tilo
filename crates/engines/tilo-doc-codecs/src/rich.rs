@@ -709,7 +709,7 @@ fn picture_paragraph(block: &BlockView) -> BlockView {
     // A picture the workspace keeps is named by its blob; one a file only named keeps the address
     // it named, so reading the document never reaches outside and the address is not lost.
     let address = if blob.is_empty() {
-        block.str_attr("src").unwrap_or_default()
+        block.str_attr("src").unwrap_or_default().to_owned()
     } else {
         format!("{BLOB_SCHEME}{blob}")
     };
