@@ -86,9 +86,10 @@ fn a_generated_app_goes_from_new_to_a_release_awaiting_review() {
 /// `tilolang new` from the checkout, by path or as a git repository.
 #[cfg(test)]
 fn scaffold(checkout: &Path, parent: &Path, app: &Path) {
+    // The Rust starter, whose app is the SDK's: the SDK source below is its.
     let mut new = tilo_app(parent);
-    new.args(["new", "hello", "--id", APP_ID, "--title", "Hello"])
-        .args(["--template", "starter", "--directory"])
+    new.args(["new", "hello", "--id", APP_ID, "--title", "Hello", "--rust"])
+        .arg("--directory")
         .arg(app);
     // `--sdk-git` and `--ui-path` are alternative SDK sources.
     if std::env::var("TILO_SDK_SOURCE").as_deref() == Ok("git") {
