@@ -753,22 +753,22 @@ fn fetch(
     let written = (|| -> Result<(), String> {
         let mut file =
             fs::File::create(&temp).map_err(|error| format!("{}: {error}", temp.display()))?;
-        match &found.kind {
-            cloud_source::ItemKind::Native(document) => {
-                let export = document.exports.first().ok_or_else(|| {
-                    format!("“{}” has no copy this computer can hold", found.name)
-                })?;
-                let mut download = source
-                    .export(&id, export)
-                    .map_err(|error| error.to_string())?;
-                io::copy(&mut download.body, &mut file).map_err(|error| error.to_string())?;
-            }
-            _ => {
-                let mut download = source
-                    .read(&id, None, None)
-                    .map_err(|error| error.to_string())?;
-                io::copy(&mut download.body, &mut file).map_err(|error| error.to_string())?;
-            }
+        if let cloud_source::ItemKind::Native(document) = &found.kind {
+            // A document that lives in the provider has no bytes of its own: the copy is the
+            // provider's first export of it.
+            let export = document
+                .exports
+                .first()
+                .ok_or_else(|| format!("“{}” has no copy this computer can hold", found.name))?;
+            let mut download = source
+                .export(&id, export)
+                .map_err(|error| error.to_string())?;
+            io::copy(&mut download.body, &mut file).map_err(|error| error.to_string())?;
+        } else {
+            let mut download = source
+                .read(&id, None, None)
+                .map_err(|error| error.to_string())?;
+            io::copy(&mut download.body, &mut file).map_err(|error| error.to_string())?;
         }
         file.sync_all().map_err(|error| error.to_string())
     })();
