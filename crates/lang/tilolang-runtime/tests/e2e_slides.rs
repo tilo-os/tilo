@@ -1239,8 +1239,33 @@ mod cases {
             view.poll_patches().unwrap();
             assert_eq!(
                 notes_editors(&view),
-                2,
+                1,
                 "under the shell's compact width the notes stand under the slide"
+            );
+            // There the properties are a drawer over the slide: the window keeps the slide whole
+            // until the person pulls them in, and the columns' own state stays as it was.
+            assert_eq!(
+                prop_flag(nav_shell(&view), "inspector_open"),
+                Some(false),
+                "a narrow window opens with no drawer over the slide"
+            );
+            let toggle = button_named(&view, "Properties").key.clone();
+            view.press(&toggle).unwrap();
+            view.poll_patches().unwrap();
+            assert_eq!(
+                prop_flag(nav_shell(&view), "inspector_open"),
+                Some(true),
+                "the button pulls the properties in over the slide"
+            );
+            assert_eq!(
+                notes_editors(&view),
+                2,
+                "and the drawer holds the notes too"
+            );
+            assert_eq!(
+                state_flag(&view, "properties_drawer"),
+                Some(true),
+                "the drawer keeps its own state, beside the docked column's"
             );
             assert!(
                 view.set_space("", Space::from_rem(31.0, 40.0)),

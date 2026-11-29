@@ -1466,6 +1466,10 @@ view deck(d: Deck) {
     state properties: Bool = true
     // The rail of slides: shown beside the slide, and a drawer over it in a narrow window.
     state rail_open: Bool = true
+    // A narrow window opens on the slide whole: the rail and the properties are drawers over it
+    // there, which the person pulls in, so they keep their own open state beside the columns'.
+    state rail_drawer: Bool = false
+    state properties_drawer: Bool = false
     state audience_screen: Bool = false
     // How large the stage draws the slide (0 fits it to the window) and where the person moved it.
     state zoom: Float = 0.0
@@ -1478,9 +1482,14 @@ view deck(d: Deck) {
     // A box opened from search lands on the slide it stands on with the box chosen: the hit named
     // the box, so the person gets the box's properties and its words, not just its slide.
     on show(e: Element): if let s = box_slide(e) {
-        set(current, s.id()).then(set(chosen, e.id())).then(set(properties, true))
+        set(current, s.id())
+            .then(set(chosen, e.id()))
+            .then(set(properties, true))
+            .then(set(properties_drawer, true))
     } else { set(chosen, "none") }
     let shown = current_slide(d, current)
+    let rail_shown = if space.compact { rail_drawer } else { rail_open }
+    let properties_shown = if space.compact { properties_drawer } else { properties }
     ui.Fullscreen(
         showing: presenting,
         name: "Presentation",
@@ -1509,8 +1518,8 @@ view deck(d: Deck) {
                         sidebar_title: "Slides",
                         sidebar_collapse: .drawer,
                         inspector_collapse: .drawer,
-                        sidebar_open: rail_open,
-                        inspector_open: properties,
+                        sidebar_open: rail_shown,
+                        inspector_open: properties_shown,
                         fill,
                     ) {
                         on drop(files: List<File>): import_files(d, files)
@@ -1581,18 +1590,22 @@ view deck(d: Deck) {
                                 "Slide list",
                                 icon: .panel_left,
                                 icon_only: true,
-                                toggled: rail_open,
+                                toggled: rail_shown,
                                 key: "Ctrl+Shift+L",
                             ) {
-                                on press: set(rail_open, not rail_open)
+                                on press: if space.compact {
+                                    set(rail_drawer, not rail_drawer)
+                                } else { set(rail_open, not rail_open) }
                             }
                             ui.Button(
                                 "Properties",
                                 icon: .panel_right,
                                 icon_only: true,
-                                toggled: properties,
+                                toggled: properties_shown,
                             ) {
-                                on press: set(properties, not properties)
+                                on press: if space.compact {
+                                    set(properties_drawer, not properties_drawer)
+                                } else { set(properties, not properties) }
                             }
                             ui.Button("Help", icon: .circle_help, icon_only: true, key: "Shift+?") {
                                 on press: set(help, true)
@@ -1636,7 +1649,7 @@ view deck(d: Deck) {
                             }
                         }
                         inspector: {
-                            if properties {
+                            if properties_shown {
                                 if let s = shown {
                                     inspector(d, s, chosen)
                                 }
