@@ -2068,8 +2068,8 @@ impl DirectSync {
             message,
             published: true,
         };
-        if !self.route_content(authored.clone(), None).await {
-            self.hold_content(authored, None);
+        if let Some(unsent) = self.route_content(authored, None).await {
+            self.hold_content(unsent, None);
         }
         Ok(())
     }
@@ -2118,14 +2118,23 @@ impl DirectSync {
             return Ok(());
         }
         let mut room = Some(room);
-        for link in targets {
+        let mut authored = Some(authored);
+        let mut targets = targets.into_iter().peekable();
+        while let Some(link) = targets.next() {
+            // The last link takes the frame itself: a frame of content is the bytes it carries.
+            let frame = if targets.peek().is_some() {
+                authored.clone()
+            } else {
+                authored.take()
+            };
+            let Some(frame) = frame else { break };
             match room.take() {
                 Some(reserved) if Arc::ptr_eq(&reserved.link.room, &link.room) => {
-                    let _ = link.queue.send((authored.clone(), Some(reserved.room)));
+                    let _ = link.queue.send((frame, Some(reserved.room)));
                 }
                 other => {
                     room = other;
-                    link.queue(authored.clone()).await;
+                    link.queue(frame).await;
                 }
             }
         }
@@ -2165,15 +2174,19 @@ impl DirectSync {
     }
 
     /// Queue `authored`, a content frame, on each link it goes to
-    /// ([`Self::content_targets`]), waiting for room on each; answers whether a
-    /// link took it.
-    async fn route_content(&self, authored: Authored, came_by: Option<[u8; 32]>) -> bool {
+    /// ([`Self::content_targets`]), waiting for room on each; answers it back
+    /// when no link took it.
+    async fn route_content(
+        &self,
+        authored: Authored,
+        came_by: Option<[u8; 32]>,
+    ) -> Option<Authored> {
         let targets = self.content_targets(&authored, came_by);
-        let went = !targets.is_empty();
-        for link in targets {
-            link.queue(authored.clone()).await;
+        if targets.is_empty() {
+            return Some(authored);
         }
-        went
+        queue_content(targets, authored).await;
+        None
     }
 
     /// [`Self::route_content`] without waiting for room: a caller that cannot
@@ -2192,11 +2205,7 @@ impl DirectSync {
     /// link that does ([`Self::flush_content`]). An answer no link takes is
     /// dropped instead: the link of the device that asked ended with its ask.
     fn hold_content(&self, authored: Authored, asker: Option<[u8; 32]>) {
-        if !matches!(
-            &authored.message,
-            NeighbourMsg::DocumentContentWants { .. }
-                | NeighbourMsg::DocumentContentReleased { .. }
-        ) {
+        if !held_until_linked(&authored.message) {
             return;
         }
         let mut waiting = self.0.content_waiting.lock_recover();
@@ -2256,8 +2265,18 @@ impl DirectSync {
             readers.retain(|reader| !reader.is_closed());
             readers.clone()
         };
-        for reader in readers {
-            let _ = reader.send(heard.clone()).await;
+        let mut heard = Some(heard);
+        let mut readers = readers.into_iter().peekable();
+        while let Some(reader) = readers.next() {
+            // The last reader takes the frame itself, as the last link does.
+            let told = if readers.peek().is_some() {
+                heard.clone()
+            } else {
+                heard.take()
+            };
+            if let Some(told) = told {
+                let _ = reader.send(told).await;
+            }
         }
     }
 
@@ -4462,7 +4481,7 @@ impl DirectSync {
     /// workspace's host carries it on to the links it goes to
     /// ([`Self::content_targets`]); the readers here take an ask, and an
     /// answer to this device's own.
-    async fn take_content(&self, remote: [u8; 32], admit: &LinkAdmit, authored: Authored) {
+    async fn take_content(&self, remote: [u8; 32], admit: &LinkAdmit, mut authored: Authored) {
         let refused = if !content_frame(&authored.message) {
             Some("a link's content stream carried another frame".to_owned())
         } else if !admit.permits(remote, &authored, || self.keeps_workspace(remote)) {
@@ -4492,15 +4511,23 @@ impl DirectSync {
         {
             let carried = Authored {
                 published: false,
-                ..authored.clone()
+                ..authored
             };
-            // An ask no other link can carry yet waits for one that can
-            // ([`Self::flush_content`]): a workspace's devices link at their own pace, and the
-            // device that keeps what the ask names may link after it.
-            if !self.route_content(carried.clone(), Some(remote)).await {
-                self.hold_content(carried, Some(remote));
+            // The readers here take the frame too, so a link it goes on takes a copy: none is
+            // made for a frame that goes nowhere, as content pushed to its host does.
+            let targets = self.content_targets(&carried, Some(remote));
+            if targets.is_empty() {
+                // An ask no other link can carry yet waits for one that can
+                // ([`Self::flush_content`]): a workspace's devices link at their own pace, and
+                // the device that keeps what the ask names may link after it.
+                if held_until_linked(&carried.message) {
+                    self.hold_content(carried.clone(), Some(remote));
+                }
                 self.flush_content();
+            } else {
+                queue_content(targets, carried.clone()).await;
             }
+            authored = carried;
         }
         // Every reader here takes what it asked for and passes over the rest: a
         // host's server asks under a key of its own, so whether an answer is
@@ -6228,6 +6255,28 @@ async fn answer_only_here(
         }
     }
     Ok(())
+}
+
+/// Queue `authored`, a content frame, on each of `targets`, waiting for room on each: the last
+/// takes the frame itself, the others a copy.
+async fn queue_content(targets: Vec<ContentLink>, authored: Authored) {
+    let mut targets = targets.into_iter().peekable();
+    while let Some(link) = targets.next() {
+        if targets.peek().is_none() {
+            link.queue(authored).await;
+            return;
+        }
+        link.queue(authored.clone()).await;
+    }
+}
+
+/// Whether `message`, a content frame no link could carry, waits for the first link that can
+/// ([`DirectSync::hold_content`]): an ask, or a release, does; an answer goes nowhere else.
+fn held_until_linked(message: &NeighbourMsg) -> bool {
+    matches!(
+        message,
+        NeighbourMsg::DocumentContentWants { .. } | NeighbourMsg::DocumentContentReleased { .. }
+    )
 }
 
 /// Write `authored` as this link's next record: the device that authored it,
