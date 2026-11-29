@@ -473,7 +473,15 @@ def media_assets(assets, evidence, gst_locale, deadline):
     for name, relative in media.DATA.items():
         target = ('Resources/libthai/thbrk.tri' if name == 'libthai' else
                   'Resources/Notices/libunibreak/LICENCE')
-        add_asset(assets, packages[name] / relative, f'{GSTREAMER}/{target}', (packages[name],), deadline)
+        source = packages[name] / relative
+        # The notice pass pinned the package's own licence where it stands already, so the same
+        # file is the same asset: another file at that path is a real collision the pass refuses.
+        pinned = assets.get(f'{GSTREAMER}/{target}')
+        if pinned is not None:
+            if Path(pinned['source']) != source.resolve(strict=True):
+                raise ValueError(f'a data asset collides with a notice: {target}')
+            continue
+        add_asset(assets, source, f'{GSTREAMER}/{target}', (packages[name],), deadline)
     config = HERE / 'local_media_fonts.conf'
     add_asset(assets, config, GSTREAMER + '/Resources/fontconfig/fonts.conf', (HERE,), deadline)
     locale = Path(gst_locale)

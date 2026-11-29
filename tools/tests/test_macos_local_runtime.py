@@ -140,6 +140,41 @@ class LocalRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'entry bound'):
             local.directory_entries(self.root, 256, time.monotonic() + 10)
 
+    def test_media_data_asset_already_pinned_as_a_notice_is_the_same_asset(self):
+        unibreak = self.root / 'libunibreak' / '1'
+        unibreak.mkdir(parents=True)
+        licence = unibreak / 'LICENCE'
+        licence.write_bytes(b'licence')
+        libthai = self.root / 'libthai' / '1'
+        (libthai / 'share/libthai').mkdir(parents=True)
+        (libthai / 'share/libthai/thbrk.tri').write_bytes(b'tri')
+        assets = {}
+        target = local.GSTREAMER + '/Resources/Notices/libunibreak/LICENCE'
+        local.add_asset(assets, licence, target, (unibreak,))
+        locale = self.root / 'locale'
+        (locale / 'de/LC_MESSAGES').mkdir(parents=True)
+        evidence = {str(unibreak): {}, str(libthai): {}}
+        local.media_assets(assets, evidence, str(locale), time.monotonic() + 10)
+        self.assertEqual(assets[target]['source'], str(licence.resolve()))
+        self.assertIn(local.GSTREAMER + '/Resources/libthai/thbrk.tri', assets)
+        self.assertIn(local.GSTREAMER + '/Resources/fontconfig/fonts.conf', assets)
+
+    def test_media_data_asset_at_a_notices_path_from_another_file_is_refused(self):
+        unibreak = self.root / 'libunibreak' / '1'
+        unibreak.mkdir(parents=True)
+        (unibreak / 'LICENCE').write_bytes(b'licence')
+        libthai = self.root / 'libthai' / '1'
+        (libthai / 'share/libthai').mkdir(parents=True)
+        (libthai / 'share/libthai/thbrk.tri').write_bytes(b'tri')
+        other = self.root / 'other-licence'
+        other.write_bytes(b'other')
+        assets = {}
+        target = local.GSTREAMER + '/Resources/Notices/libunibreak/LICENCE'
+        local.add_asset(assets, other, target, (self.root,))
+        evidence = {str(unibreak): {}, str(libthai): {}}
+        with self.assertRaisesRegex(ValueError, 'collides with a notice'):
+            local.media_assets(assets, evidence, str(self.root / 'locale'), time.monotonic() + 10)
+
     def test_floor_failure_terminates_only_owned_compiler_group(self):
         with patch.object(stages, 'disk_floor', side_effect=[None, ValueError('floor')]), \
                 patch.object(stages.subprocess, 'Popen') as popen, patch.object(stages.os, 'killpg') as kill:
