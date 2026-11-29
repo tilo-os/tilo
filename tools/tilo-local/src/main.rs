@@ -12,6 +12,7 @@
 mod check;
 mod daemon;
 mod json;
+mod measure;
 mod session;
 mod swap;
 mod web;
@@ -26,6 +27,8 @@ Run Tilo from this checkout, one command each.
   cargo headless [OPTIONS]   the session and its apps with no window, for agents and tests
   cargo daemon [OPTIONS]     a device daemon in the background, over a profile of its own
   cargo web [OPTIONS]        the web entry, built and served by the local tilo.sh stack
+  cargo measure COMMAND...   a command on cores of its own, on a machine that keeps some
+                             for measuring (/etc/tilo-measure-cpus); cargo headless takes them too
 
 Each command takes --help for its options, and --check to start it, ask it
 something, stop it and say whether it worked (a smoke test, run by CI too).
@@ -50,12 +53,13 @@ fn main() -> ExitCode {
         "headless" => session::main(session::Mode::Headless, args),
         "daemon" => daemon::main(args),
         "web" => web::main(&args),
+        "measure" => measure::main(&args),
         "help" | "-h" | "--help" => {
             print!("{HELP}");
             Ok(ExitCode::SUCCESS)
         }
         other => Err(format!(
-            "no command {other}: the commands are desktop, headless, daemon and web \
+            "no command {other}: the commands are desktop, headless, daemon, web and measure \
              (cargo desktop --help)"
         )),
     };
