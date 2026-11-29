@@ -1855,7 +1855,14 @@ impl Workspaces {
             .await?;
         let line = (hosted.workspace_id(), app, document.as_str(), author);
         self.number_envelopes(candidate, line, &*device.signer, &mut envelopes)?;
-        let numbered = envelopes.clone();
+        // What a refused admission hands back: the numbers it took, not a second copy of the
+        // envelopes it took them for.
+        let numbers = envelopes.first().map(|first| {
+            (
+                first.seq,
+                u64::try_from(envelopes.len()).unwrap_or(u64::MAX),
+            )
+        });
         let admitted = self
             .admit_numbered(
                 hosted,
@@ -1865,8 +1872,10 @@ impl Workspaces {
                 envelopes,
             )
             .await;
-        if admitted.is_err() {
-            self.unnumber_envelopes(line, &numbered);
+        if admitted.is_err()
+            && let Some((first, count)) = numbers
+        {
+            self.unnumber(line, first, count);
         }
         admitted
     }

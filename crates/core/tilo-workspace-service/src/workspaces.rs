@@ -2555,17 +2555,32 @@ impl Workspaces {
     /// the keys it waits for are here): the record's next write takes them again.
     pub(crate) fn unnumber_envelopes(
         &self,
-        (workspace, app, document, author): (WorkspaceId, &str, &str, [u8; 32]),
+        line: (WorkspaceId, &str, &str, [u8; 32]),
         envelopes: &[collab_types::SignedOp],
     ) {
         let Some(first) = envelopes.first() else {
             return;
         };
+        self.unnumber(
+            line,
+            first.seq,
+            u64::try_from(envelopes.len()).unwrap_or(u64::MAX),
+        );
+    }
+
+    /// [`Self::unnumber_envelopes`] for a caller that kept the numbers rather than the envelopes:
+    /// the first number [`Self::number_envelopes`] gave and how many it gave.
+    pub(crate) fn unnumber(
+        &self,
+        (workspace, app, document, author): (WorkspaceId, &str, &str, [u8; 32]),
+        first: u64,
+        count: u64,
+    ) {
         self.inner.store.release_sequence(
             workspace,
             tilo_peer_state::store::Lineage::of(app, document, author),
-            first.seq,
-            u64::try_from(envelopes.len()).unwrap_or(u64::MAX),
+            first,
+            count,
         );
     }
 
