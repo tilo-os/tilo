@@ -1297,9 +1297,6 @@ impl Sync {
                     // and its changes go out — nothing else would ever mark it.
                     let held = self.documents.entry(chunk).or_default();
                     held.founded = true;
-                    if chunk == 0 {
-                        self.status.lock_recover().opened = true;
-                    }
                     self.again.remove(&chunk);
                 }
                 Ok(Reading::Absent | Reading::Pending) => self.not_read(chunk, None),
@@ -1307,6 +1304,7 @@ impl Sync {
             }
         }
         if readings.is_empty() {
+            self.open_when_whole();
             return;
         }
         let records: Vec<(TreeChunk, Vec<u8>)> = readings
@@ -1337,9 +1335,6 @@ impl Sync {
             }
         };
         for (chunk, heads, _) in readings {
-            if chunk == 0 {
-                self.status.lock_recover().opened = true;
-            }
             let held = self.documents.entry(chunk).or_default();
             // What the record holds is not this device's to send again; what only this
             // namespace holds is. A namespace makes changes of its own before it ever merged the
@@ -1364,6 +1359,21 @@ impl Sync {
             if !self.documents.contains_key(&chunk) {
                 self.open(chunk);
             }
+        }
+        self.open_when_whole();
+    }
+
+    /// Mark the tree read here once its own record and every chunk that record lists are merged:
+    /// a change made before a listed chunk came would place its files in a tree that lacks the
+    /// nodes that chunk holds, and the folder it changes would go out without them.
+    fn open_when_whole(&self) {
+        let whole = self.documents.get(&0).is_some_and(|held| held.founded)
+            && self
+                .documents
+                .values()
+                .all(|held| held.founded || holds_none(held.answered));
+        if whole {
+            self.status.lock_recover().opened = true;
         }
     }
 
