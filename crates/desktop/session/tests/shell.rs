@@ -337,6 +337,7 @@ fn arrival_shots(
     before_name: &str,
     arriving_name: &str,
     rest_name: &str,
+    leaving_name: &str,
 ) -> (
     tilo_compositor::Screenshot,
     tilo_compositor::Screenshot,
@@ -352,17 +353,20 @@ fn arrival_shots(
         u64,
         u64,
     )> = None;
-    for pause in [10_u64, 20, 30, 45, 60, 80, 100] {
+    // The key up's own pass draws the pill a frame after it starts, which is the frame most
+    // often partway in; the pauses after it spread the later draws across the rest of the fade.
+    for pause in [0_u64, 10, 20, 30, 45, 60, 80] {
         let mut session = shot_session(width, height, light);
         let before = settled(&mut session, before_name);
         press_volume(&mut session);
-        std::thread::sleep(Duration::from_millis(pause));
-        session.step(Duration::from_millis(1)).expect("step");
+        if pause > 0 {
+            std::thread::sleep(Duration::from_millis(pause));
+            session.step(Duration::from_millis(1)).expect("step");
+        }
         let candidate = session.compositor().screenshot("HEADLESS-1").unwrap();
         std::thread::sleep(Duration::from_millis(140));
         session.step(Duration::from_millis(1)).expect("step");
         let rest = session.compositor().screenshot("HEADLESS-1").unwrap();
-        drop(session);
         let Some(room) = changed_box(&before, &rest) else {
             continue;
         };
@@ -374,6 +378,7 @@ fn arrival_shots(
         if drawn > 0 && drawn < at_rest && drawn * 4 > at_rest {
             save_whole(&candidate, arriving_name);
             save_whole(&rest, rest_name);
+            leaving_frame(&mut session, &before, &rest, leaving_name);
             return (before, candidate, rest);
         }
         let closer = match &fallback {
@@ -386,13 +391,57 @@ fn arrival_shots(
             fallback = Some((before, candidate, rest, at_rest, drawn));
         }
     }
-    let Some((before, arriving, rest, at_rest, drawn)) = fallback else {
+    let Some((before, arriving, rest, _, _)) = fallback else {
         panic!("{arriving_name}: the pill never shows on its way in");
     };
     save_whole(&arriving, arriving_name);
     save_whole(&rest, rest_name);
-    eprintln!("{arriving_name}: nearest frame {drawn} of {at_rest}");
     (before, arriving, rest)
+}
+
+/// The same spring on its way out, which the display samples midway: the entrance is a fast one
+/// and a pass of this renderer can outlast it, so the close is where a glance's half-opacity
+/// frame is caught. Saved as `name` beside the arrival.
+fn leaving_frame(
+    session: &mut Session,
+    before: &tilo_compositor::Screenshot,
+    rest: &tilo_compositor::Screenshot,
+    name: &str,
+) {
+    for _ in 0..400 {
+        if session
+            .read("session:osd")
+            .is_some_and(|osd| osd["visible"] == serde_json::json!(false))
+        {
+            break;
+        }
+        session.step(Duration::from_millis(4)).expect("step");
+    }
+    let Some(room) = changed_box(before, rest) else {
+        return;
+    };
+    let at_rest = difference_in(before, rest, room);
+    let halfway = i64::try_from(at_rest / 2).unwrap_or(i64::MAX);
+    let mut frames = Vec::new();
+    for pause in [0_u64, 25, 50, 75] {
+        if pause > 0 {
+            std::thread::sleep(Duration::from_millis(pause));
+        }
+        session.step(Duration::from_millis(1)).expect("step");
+        frames.push(session.compositor().screenshot("HEADLESS-1").unwrap());
+    }
+    let picked = frames
+        .iter()
+        .filter(|frame| {
+            let drawn = difference_in(before, frame, room);
+            drawn > 0 && drawn < at_rest
+        })
+        .min_by_key(|frame| {
+            (i64::try_from(difference_in(before, frame, room)).unwrap_or(i64::MAX) - halfway).abs()
+        });
+    if let Some(frame) = picked {
+        save_whole(frame, name);
+    }
 }
 
 /// How many pixels of `after` differ from `before` by more than a shade: what a person sees change
@@ -3801,19 +3850,33 @@ fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_i
     // Leave the person's language as the device found it: the store outlives this test.
     set_language(None);
     // Mid-entrance: the pill is drawn, and is not yet where it rests.
-    for (light, before_name, arriving_name, rest_name) in [
-        (false, "osd-before", "osd-arriving", "osd-rest-dark"),
+    for (light, before_name, arriving_name, rest_name, leaving_name) in [
+        (
+            false,
+            "osd-before",
+            "osd-arriving",
+            "osd-rest-dark",
+            "osd-leaving",
+        ),
         (
             true,
             "osd-before-light",
             "osd-arriving-light",
             "osd-rest-light",
+            "osd-leaving-light",
         ),
     ] {
         // A phone-sized screen draws the frames faster than the spring runs, so its own frames
         // catch the pill partway in.
-        let (before, arriving, rest) =
-            arrival_shots(320, 640, light, before_name, arriving_name, rest_name);
+        let (before, arriving, rest) = arrival_shots(
+            320,
+            640,
+            light,
+            before_name,
+            arriving_name,
+            rest_name,
+            leaving_name,
+        );
         let room = changed_box(&before, &rest).expect("the pill changes the screen");
         let at_rest = difference_in(&before, &rest, room);
         let arriving_at = difference_in(&before, &arriving, room);
