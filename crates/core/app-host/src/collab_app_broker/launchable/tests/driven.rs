@@ -48,6 +48,19 @@ fn device(
     String,
     tokio::sync::mpsc::UnboundedReceiver<InvocationEnvelope>,
 ) {
+    let (state, workspace, stream, _) = device_kept(grants);
+    (state, workspace, stream)
+}
+
+/// [`device`], with the workspaces it holds, which a test changes as Settings › Access does.
+fn device_kept(
+    grants: &[(Grantee, String, KindSet)],
+) -> (
+    Arc<AppBrokerState>,
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<InvocationEnvelope>,
+    crate::test_support::WorkspaceTreeHandle,
+) {
     let person = hex::encode(PERSON);
     let mut workspace = Workspace::new(WorkspaceId::from_u128(52), "Driven");
     workspace.policy.set_owner(person.clone());
@@ -66,17 +79,33 @@ fn device(
             Grantee::person(person.clone()),
         ));
     }
-    let (state, workspace) = broker(&workspace);
+    let workspace_id = workspace.id().to_string();
+    let mut tree = WorkspaceTree::default();
+    tree.desktop.workspaces.push(workspace);
+    let tree = tree.shared();
+    let (state, _bridge) = AppBrokerState::new_configured(
+        &Arc::new(FanoutState::new()),
+        Arc::new(Mutex::new(BrokerChannels::default())),
+        PeerPublisher::disabled(),
+        Some(tree.authority()),
+        None,
+        None,
+        tree.services(),
+    );
     assert!(state.certificate_authority.set(Arc::new(Here)).is_ok());
-    let mut files = surface(7, &workspace);
+    let mut files = surface(7, &workspace_id);
     files.actions.push(look());
     let stream = serve(&state, files);
-    (state, workspace, stream)
+    (state, workspace_id, stream, tree)
 }
 
 /// The grant naming `app` on this device, of `kinds`.
 fn drive(app: &str, kinds: KindSet) -> (Grantee, String, KindSet) {
-    (Grantee::app(app), own_device::drive_node(&HERE), kinds)
+    (
+        Grantee::app(app),
+        tilo_action_policy::roles::device_resource(&HERE),
+        kinds,
+    )
 }
 
 /// The person on the laptop, through `app`.
@@ -226,5 +255,39 @@ tilo_test_env::scenario! {
             })
         );
         assert!(files.try_recv().is_err());
+    }
+
+    phase the_grant_settings_writes_lets_the_call_through_and_revoking_it_refuses;
+    // The grant Settings › Access writes, and nothing else, lets Settings drive Files here; once
+    // it is taken back in Settings, the next call is refused in words naming it.
+    {
+        let (state, workspace, mut files, tree) = device_kept(&[]);
+        let grant = tilo_action_policy::roles::drive_grant(
+            &workspace,
+            REMOTE,
+            &HERE,
+            KindSet::ALL,
+            Grantee::person(hex::encode(PERSON)),
+        );
+        let person = hex::encode(PERSON);
+        let change = |change: tilo_action_policy::Change| {
+            tree.write().desktop.workspaces[0]
+                .policy
+                .change_all_as_at(&person, vec![change], tilo_clock::unix_now())
+                .expect("the person changes their own workspace's grants");
+        };
+        change(tilo_action_policy::Change::Grant(grant.clone()));
+        call(&state, &workspace, &person_through(&workspace, REMOTE), "new-window")
+            .expect("the grant lets Settings drive this device");
+        assert_eq!(recorded(&mut files).app().map(tilo_member_types::AppId::as_str), Some(REMOTE));
+
+        change(tilo_action_policy::Change::Revoke(grant.id));
+        assert_eq!(
+            call(&state, &workspace, &person_through(&workspace, REMOTE), "new-window"),
+            Err(ActionCallError::Refused {
+                reason: own_device::missing_drive_grant(REMOTE, &HERE),
+            })
+        );
+        assert!(files.try_recv().is_err(), "nothing reached the app once it was taken back");
     }
 }

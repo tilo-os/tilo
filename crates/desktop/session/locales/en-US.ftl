@@ -209,6 +209,7 @@ session-privacy = Privacy
 session-workspace-access = Workspace access
 session-access-revoke = Take back access
 session-access-set-outside = Let an app reach outside, or stop it
+session-access-set-drive = Let an app drive one of your devices, or stop it
 session-access-set-role = Give a member another role
 session-access-remove-member = Remove a member
 session-access-next-default = Have the next app open this kind here

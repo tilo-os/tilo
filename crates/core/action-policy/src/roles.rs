@@ -673,6 +673,52 @@ pub fn restriction_grant(
     }
 }
 
+/// A device's own resource in a workspace: `devices/<device hex>`, the node a grant letting an app
+/// drive that device is kept on ([`drive_grant`]).
+#[must_use]
+pub fn device_resource(device: &[u8; 32]) -> String {
+    format!("devices/{}", hex::encode(device))
+}
+
+/// The id of the grant letting `app` drive `device`: one per app and device.
+#[must_use]
+pub fn drive_grant_id(app: &str, device: &[u8; 32]) -> GrantId {
+    GrantId(format!("device-drive:{app}:{}", hex::encode(device)))
+}
+
+/// The app and device a grant id names, when it names a grant letting an app drive a device
+/// ([`drive_grant_id`]): the app's id and the device's key.
+#[must_use]
+pub fn drive_of(id: &str) -> Option<(&str, [u8; 32])> {
+    let rest = id.strip_prefix("device-drive:")?;
+    let (app, device) = rest.rsplit_once(':')?;
+    let device = <[u8; 32]>::try_from(hex::decode(device).ok()?).ok()?;
+    (!app.is_empty()).then_some((app, device))
+}
+
+/// The grant letting `app` drive `device` in `workspace`, for `kinds` of action, given by
+/// `granted_by`: the person's own calls from another of their devices through the app reach that
+/// device's actions as far as these kinds go, and the app's own node besides. It is an ordinary
+/// grant on the device's node ([`device_resource`]), listed and taken back as any is.
+#[must_use]
+pub fn drive_grant(
+    workspace: &str,
+    app: &str,
+    device: &[u8; 32],
+    kinds: KindSet,
+    granted_by: Grantee,
+) -> Grant {
+    Grant {
+        id: drive_grant_id(app, device),
+        grantee: Grantee::app(app),
+        node: TreePath::workspace(workspace).resource(device_resource(device)),
+        kinds,
+        answer: Answer::Allow,
+        lifetime: Lifetime::UntilRevoked,
+        granted_by,
+    }
+}
+
 /// The id of the grant that stops `app` carrying out one of its outside capabilities.
 #[must_use]
 pub fn outside_capability_grant_id(app: &str, capability: &str) -> GrantId {

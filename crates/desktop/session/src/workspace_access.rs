@@ -56,6 +56,10 @@ pub(crate) const REVOKE: &str = "revoke";
 #[cfg(test)]
 pub(crate) const SET_OUTSIDE: &str = "set-outside";
 
+/// The action that lets an app drive one of the person's devices, or takes that back.
+#[cfg(test)]
+pub(crate) const SET_DRIVE: &str = "set-drive";
+
 /// The action that gives a member another role, by its id.
 #[cfg(test)]
 pub(crate) const SET_ROLE: &str = "set-role";
@@ -93,6 +97,28 @@ pub enum AccessEffect {
         capability: String,
         /// Whether the app may carry it out.
         #[param("Whether the app may carry it out.")]
+        allowed: bool,
+    },
+    /// Let an app drive one of the person's devices, for reads or for every kind of action, or
+    /// take that back: the ordinary grant on the device's node the device decides calls from the
+    /// person's other devices through the app by.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-set-drive")]
+    SetDrive {
+        /// The workspace whose grant it is, by its id.
+        #[param("The workspace whose grant it is, by its id.")]
+        workspace: String,
+        /// The app, by its package id.
+        #[param("The app, by its package id.")]
+        app: String,
+        /// The device, by its key in hex.
+        #[param("The device, by its key in hex.")]
+        device: String,
+        /// `read` for what only reads, `all` for every kind of action.
+        #[param("read for what only reads, all for every kind of action")]
+        kinds: String,
+        /// Whether the app may drive the device.
+        #[param("Whether the app may drive the device.")]
         allowed: bool,
     },
     /// Give a member of the workspace in front another role.
@@ -741,6 +767,78 @@ impl Served {
         ))
     }
 
+    /// Let `app` drive `device` in `workspace` for `kinds` of action, or take that back: the grant
+    /// on the device's node ([`tilo_action_policy::roles::drive_grant`]), written through the
+    /// workspace's governance as the person at this desktop, as every grant here is.
+    fn set_drive(
+        &self,
+        workspace: &str,
+        app: &str,
+        device: &str,
+        kinds: &str,
+        allowed: bool,
+    ) -> Result<Started, ApiError> {
+        if workspace.is_empty() || app.is_empty() {
+            return Err(ApiError::InvalidArguments(
+                "a workspace and an app name which grant to set".to_owned(),
+            ));
+        }
+        let device = hex::decode(device)
+            .map_err(|error| {
+                ApiError::InvalidArguments(format!("`{device}` is no device key: {error}"))
+            })
+            .and_then(|key| {
+                <[u8; 32]>::try_from(key).map_err(|key| {
+                    ApiError::InvalidArguments(format!(
+                        "a device key is 32 bytes, not {}",
+                        key.len()
+                    ))
+                })
+            })?;
+        let kinds = match kinds {
+            "read" => tilo_action_types::KindSet::READ,
+            "all" => tilo_action_types::KindSet::ALL,
+            other => {
+                return Err(ApiError::InvalidArguments(format!(
+                    "`{other}` is neither read nor all"
+                )));
+            }
+        };
+        let mut tree = self.handle.read(Clone::clone);
+        let Some(held) = tree
+            .workspaces
+            .iter_mut()
+            .find(|held| held.id().to_string() == workspace)
+        else {
+            return Err(ApiError::Failed(t("session-access-already-gone")));
+        };
+        let id = tilo_action_policy::roles::drive_grant_id(app, &device);
+        let change = if allowed {
+            tilo_action_policy::Change::Grant(tilo_action_policy::roles::drive_grant(
+                workspace,
+                app,
+                &device,
+                kinds,
+                Grantee::person(self.person.clone()),
+            ))
+        } else if held.policy.grants.iter().any(|held| held.id == id) {
+            tilo_action_policy::Change::Revoke(id.clone())
+        } else {
+            // Nothing to take back: the app drives nothing here already.
+            return Ok(Started::Done(drive_output(id.as_str())));
+        };
+        let edit = held
+            .policy
+            .change_all_as_at(&self.person, vec![change], tilo_clock::unix_now())
+            .map_err(|refusal| ApiError::Failed(refusal.to_string()))?;
+        let view = self.view.clone();
+        let written = view
+            .as_ref()
+            .map(|view| crate::membership::Membership::of(&**view, held.id()).changes(held, &edit));
+        let workspace_id = held.id();
+        Ok(self.write(tree, workspace_id, view, written, drive_output(id.as_str())))
+    }
+
     /// Give `person` the role `role` in the workspace in front: the workspace's own rule decides,
     /// so a change the person may not make is refused whatever the page offered.
     fn set_role(&self, person: &str, role: &str) -> Result<Started, ApiError> {
@@ -1203,6 +1301,13 @@ impl Service for Served {
                 }
                 self.set_outside(&workspace, &app, &capability, allowed)
             }
+            AccessEffect::SetDrive {
+                workspace,
+                app,
+                device,
+                kinds,
+                allowed,
+            } => self.set_drive(&workspace, &app, &device, &kinds, allowed),
             AccessEffect::SetRole { person, role } => self.set_role(&person, &role),
             AccessEffect::RemoveMember { person } => self.remove_member(&person),
             AccessEffect::NextDefault { resource } => self.next_default(&resource),
@@ -1248,6 +1353,14 @@ fn output(id: &str) -> tilo_actions::ActionOutput {
 fn outside_output(id: &str) -> tilo_actions::ActionOutput {
     tilo_actions::ActionOutput {
         value: Some(serde_json::json!({ "outside": id })),
+        resources: Vec::new(),
+    }
+}
+
+/// What a device grant's change answers.
+fn drive_output(id: &str) -> tilo_actions::ActionOutput {
+    tilo_actions::ActionOutput {
+        value: Some(serde_json::json!({ "drive": id })),
         resources: Vec::new(),
     }
 }
@@ -1332,6 +1445,11 @@ fn reading_of_view(
         .iter()
         .filter_map(|workspace| outside_of(workspace, person, outside, now))
         .collect();
+    let drives: Vec<Value> = tree
+        .workspaces
+        .iter()
+        .flat_map(|workspace| drives_of(workspace, person, now))
+        .collect();
     let governance = tree
         .active_workspace()
         .map(|workspace| governance_of(tree, workspace, person, now, view));
@@ -1346,6 +1464,7 @@ fn reading_of_view(
         "known": !tree.workspaces.is_empty(),
         "workspaces": workspaces,
         "outside": outside,
+        "drives": drives,
         "shares": shares,
         "governance": governance,
         "defaults": defaults,
@@ -1603,6 +1722,36 @@ fn file_name_of(node: &str, paths: &mut Paths, mounts: u64) -> Option<String> {
 
 /// One workspace's apps that declare outside capabilities, each capability with whether it goes
 /// now and whether this person may turn it; `None` for a workspace none of whose apps does.
+/// The grants letting an app drive one of the person's devices in `workspace`, each as the
+/// grant row lists it: the app, the device, the kinds it covers and whether `person` may take it
+/// back ([`tilo_action_policy::roles::drive_grant`]).
+fn drives_of(workspace: &Workspace, person: &str, now: u64) -> Vec<Value> {
+    let context = tilo_action_policy::Context::at_secs(now);
+    let can_change =
+        workspace
+            .policy
+            .may_change_at(person, tilo_action_policy::roles::governance::REVOKE, now);
+    workspace
+        .policy
+        .grants
+        .iter()
+        .filter(|grant| grant.answer == tilo_action_policy::Answer::Allow && grant.is_live(&context))
+        .filter_map(|grant| {
+            let (app, device) = tilo_action_policy::roles::drive_of(grant.id.as_str())?;
+            Some(serde_json::json!({
+                "id": grant.id.as_str(),
+                "workspace": workspace.id().to_string(),
+                "workspace_name": workspace.name,
+                "app": app,
+                "name": crate::app_names::listed_name(app).unwrap_or_else(|| app.to_owned()),
+                "device": hex::encode(device),
+                "kinds": if grant.kinds == tilo_action_types::KindSet::READ { "read" } else { "all" },
+                "can_change": can_change,
+            }))
+        })
+        .collect()
+}
+
 fn outside_of(
     workspace: &Workspace,
     person: &str,
@@ -2269,6 +2418,99 @@ mod tests {
                 .all(|grant| grant.id != capability)),
             "the denial is taken back"
         );
+    }
+
+    /// Letting an app drive a device writes the one grant the device decides by, the reading lists
+    /// it as a row, and taking it back revokes that same grant.
+    #[test]
+    fn an_app_let_drive_a_device_is_one_grant_listed_and_taken_back() {
+        let handle = DesktopHandle::new(workspace_owned_by("ada"), 1);
+        let workspace = handle.read(|tree| tree.workspaces[0].id().to_string());
+        let mut served = Served::new(
+            handle.clone(),
+            "ada".into(),
+            None,
+            None,
+            no_outside(),
+            MountMoves::default(),
+            None,
+            test_wake(),
+        );
+        let device = [42; 32];
+        let args = |kinds: &str, allowed: bool| {
+            Map::from_iter([
+                ("workspace".to_owned(), Value::String(workspace.clone())),
+                ("app".to_owned(), Value::String("so.tilo.remote".to_owned())),
+                ("device".to_owned(), Value::String(hex::encode(device))),
+                ("kinds".to_owned(), Value::String(kinds.to_owned())),
+                ("allowed".to_owned(), Value::Bool(allowed)),
+            ])
+        };
+        served
+            .invoke(RESOURCE, SET_DRIVE, &args("read", true))
+            .expect("the app may read the device");
+        served
+            .invoke(RESOURCE, SET_DRIVE, &args("all", true))
+            .expect("and then do everything there");
+        let granted = tilo_action_policy::roles::drive_grant(
+            &workspace,
+            "so.tilo.remote",
+            &device,
+            tilo_action_types::KindSet::ALL,
+            Grantee::person("ada"),
+        );
+        let drives = || {
+            handle.read(|tree| {
+                tree.workspaces[0]
+                    .policy
+                    .grants
+                    .iter()
+                    .filter(|grant| {
+                        tilo_action_policy::roles::drive_of(grant.id.as_str()).is_some()
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            drives(),
+            vec![granted.clone()],
+            "one grant, the one the device decides by, its kinds the latest"
+        );
+        assert!(served.poll(), "the change reaches the reading");
+        let read = served.read(RESOURCE).expect("the reading");
+        assert_eq!(
+            read["drives"],
+            serde_json::json!([{
+                "id": granted.id.as_str(),
+                "workspace": workspace,
+                "workspace_name": handle.read(|tree| tree.workspaces[0].name.clone()),
+                "app": "so.tilo.remote",
+                "name": crate::app_names::listed_name("so.tilo.remote")
+                    .unwrap_or_else(|| "so.tilo.remote".to_owned()),
+                "device": hex::encode(device),
+                "kinds": "all",
+                "can_change": true,
+            }])
+        );
+
+        served
+            .invoke(RESOURCE, SET_DRIVE, &args("all", false))
+            .expect("the grant is taken back");
+        assert!(drives().is_empty());
+        served.poll();
+        assert_eq!(
+            served.read(RESOURCE).expect("the reading")["drives"],
+            serde_json::json!([])
+        );
+        assert!(matches!(
+            served.invoke(RESOURCE, SET_DRIVE, &{
+                let mut wrong = args("all", true);
+                wrong.insert("device".to_owned(), Value::String("laptop".to_owned()));
+                wrong
+            }),
+            Err(ApiError::InvalidArguments(_))
+        ));
     }
 
     /// A capability the app's package does not declare is refused, and writes no grant: the page

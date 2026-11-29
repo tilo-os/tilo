@@ -157,7 +157,7 @@ impl AppBrokerState {
         // A call another device sent through an app reaches here what this device's workspace
         // grants the app on this device's node, besides the app's own node.
         match self.driven_device(caller) {
-            Some(here) => actor.driving(tilo_action_services::own_device::drive_node(&here)),
+            Some(here) => actor.driving(tilo_action_policy::roles::device_resource(&here)),
             None => actor,
         }
     }

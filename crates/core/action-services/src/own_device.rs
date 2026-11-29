@@ -12,7 +12,7 @@
 //!
 //! An app reaches its own actions on another device as the person using it,
 //! and another app's actions only where the workspace grants it, on the
-//! device's node ([`drive_node`]): the person makes that grant, and its
+//! device's node ([`tilo_action_policy::roles::drive_grant`]): the person makes that grant, and its
 //! absence is refused in words ([`missing_drive_grant`]), never as an action
 //! that does not exist.
 
@@ -20,19 +20,6 @@ use serde::{Deserialize, Serialize};
 
 use tilo_actions::api::ActionAddress;
 use tilo_actions::remote::{ActionCallError, InvokeArgument, InvokeRequest, RemoteActionTarget};
-
-/// The workspace node a grant naming an app to drive `device` is kept on:
-/// `devices/<device hex>`, the device's own resource in the person's workspace.
-#[must_use]
-pub fn drive_node(device: &[u8; 32]) -> String {
-    format!("devices/{}", hex::encode(device))
-}
-
-/// The id of the grant naming `app` to drive `device`: one per app and device.
-#[must_use]
-pub fn drive_grant_id(app: &str, device: &[u8; 32]) -> String {
-    format!("device-drive:{app}:{}", hex::encode(device))
-}
 
 /// What an app is told when its grant to drive `device` is missing or taken back.
 #[must_use]

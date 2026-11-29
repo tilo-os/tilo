@@ -47,7 +47,7 @@ impl AppBrokerState {
             let node = workspace
                 .policy
                 .node()
-                .resource(own_device::drive_node(device));
+                .resource(tilo_action_policy::roles::device_resource(device));
             let grantee = tilo_action_policy::Grantee::app(app.to_owned());
             let cx = tilo_action_policy::Context::at_secs(now);
             workspace.policy.grants.iter().any(|grant| {
@@ -314,16 +314,15 @@ mod tests {
         let mut workspace = Workspace::new(WorkspaceId::from_u128(9), "Devices");
         workspace.policy.set_owner(owner.clone());
         let workspace_id = workspace.id().to_string();
-        let node = tilo_action_policy::TreePath::workspace(workspace_id.clone())
-            .resource(own_device::drive_node(&[42; 32]));
-        workspace.policy.grant(tilo_action_policy::Grant::new(
-            own_device::drive_grant_id(app, &[42; 32]),
-            tilo_action_policy::Grantee::app(app),
-            node,
-            tilo_action_types::KindSet::ALL,
-            tilo_action_policy::Answer::Allow,
-            tilo_action_policy::Grantee::person(owner.clone()),
-        ));
+        workspace
+            .policy
+            .grant(tilo_action_policy::roles::drive_grant(
+                &workspace_id,
+                app,
+                &[42; 32],
+                tilo_action_types::KindSet::ALL,
+                tilo_action_policy::Grantee::person(owner.clone()),
+            ));
         let mut tree = WorkspaceTree::default();
         tree.workspaces.push(workspace);
         let (state, _bridge_rx) = AppBrokerState::test_state(

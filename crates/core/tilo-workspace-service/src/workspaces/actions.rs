@@ -5114,8 +5114,8 @@ mod surface_tests {
         reason = "one description of the access reading's actions, fields and types"
     )]
     fn access_reading(resource: &mut Value) {
-        // The two actions the access view offers: take a grant or a device-record choice
-        // back, and turn one of an app's outside capabilities off or on. The session that
+        // The actions the access view offers: take a grant or a device-record choice back,
+        // turn one of an app's outside capabilities off or on, let an app drive a device. The session that
         // publishes this reading answers both where the person's own device keeps the
         // choice and the workspace keeps its grants.
         resource["verbs"] = json!([
@@ -5133,6 +5133,17 @@ mod surface_tests {
                     { "name": "workspace", "required": true, "schema": { "type": "string" } },
                     { "name": "app", "required": true, "schema": { "type": "string" } },
                     { "name": "capability", "required": true, "schema": { "type": "string" } },
+                    { "name": "allowed", "required": true, "schema": { "type": "boolean" } },
+                ],
+            },
+            {
+                "id": "set-drive",
+                "kind": "outside",
+                "params": [
+                    { "name": "workspace", "required": true, "schema": { "type": "string" } },
+                    { "name": "app", "required": true, "schema": { "type": "string" } },
+                    { "name": "device", "required": true, "schema": { "type": "string" } },
+                    { "name": "kinds", "required": true, "schema": { "type": "string" } },
                     { "name": "allowed", "required": true, "schema": { "type": "boolean" } },
                 ],
             },
@@ -5245,6 +5256,11 @@ mod surface_tests {
             {
                 "path": "outside",
                 "type": { "list": { "named": "OutsideAccess" } },
+                "readonly": true,
+            },
+            {
+                "path": "drives",
+                "type": { "list": { "named": "DriveAccess" } },
                 "readonly": true,
             },
             {
@@ -5366,6 +5382,20 @@ mod surface_tests {
                         "type": { "list": { "named": "OutsideCapability" } },
                         "title": "Each capability its code can queue, in name order.",
                     },
+                ],
+            },
+            {
+                "name": "DriveAccess",
+                "doc": "One app let drive one of the person's devices: an ordinary grant on the device's node.",
+                "fields": [
+                    { "name": "id", "type": "text", "title": "The grant, by its id." },
+                    { "name": "workspace", "type": "text", "title": "The workspace it is in, by its id." },
+                    { "name": "workspace_name", "type": "text", "title": "What the workspace is called." },
+                    { "name": "app", "type": "text", "title": "The app, by its package id." },
+                    { "name": "name", "type": "text", "title": "What the app is called." },
+                    { "name": "device", "type": "text", "title": "The device, by its key in hex." },
+                    { "name": "kinds", "type": "text", "title": "`read` for what only reads, `all` for every kind of action." },
+                    { "name": "can_change", "type": "bool", "title": "Whether the viewer may take it back." },
                 ],
             },
             {
