@@ -751,7 +751,7 @@ impl Store {
             // were synced are made again. A sealed compaction's writes stay
             // until every device with its record's keys checked it.
             store.retire_cut_off_checkpoints(&mut held);
-            retire_to_appetite(&store.disk, appetite, &mut held);
+            let _ = retire_to_appetite(&store.disk, appetite, &mut held);
             sync_writers(&held)?;
             drop(held);
         }
@@ -806,7 +806,14 @@ impl Store {
                     .push(unchecked);
                 continue;
             }
-            retire_before(&self.disk, workspace, lineage, entry.seq, held);
+            retire_before(
+                &self.disk,
+                workspace,
+                lineage,
+                entry.seq,
+                held,
+                &mut Vec::new(),
+            );
         }
     }
 
@@ -1214,14 +1221,22 @@ impl Store {
             // A checkpoint retires its own author's earlier frames: a
             // newcomer is sent the checkpoint already carrying their state,
             // not those writes as well.
-            let retired = retire_covered(&self.disk, workspace, &superseded, &mut held);
+            let retired = retire_covered(
+                &self.disk,
+                workspace,
+                &superseded,
+                &mut held,
+                &mut Vec::new(),
+            );
             tracing::debug!(
                 %retired.frames,
                 %retired.bytes,
                 "a checkpoint retired the frames it covers"
             );
         }
-        retire_to_appetite(&self.disk, self.appetite, &mut held);
+        // A retire record is a cache of what the frames say: kept with the next write of its
+        // segment, never a read's wait.
+        let _ = retire_to_appetite(&self.disk, self.appetite, &mut held);
         drop(held);
         crate::work::frame_written(len);
         Ok(outcome)
@@ -1252,46 +1267,54 @@ impl Store {
         workspace: WorkspaceId,
         checkpoint: &UncheckedCheckpoint,
     ) -> Retired {
-        let mut held = self.held.lock_recover();
-        let Some(stored) = held.workspaces.get_mut(&workspace) else {
-            return Retired::default();
+        let (retired, writers) = {
+            let mut held = self.held.lock_recover();
+            let Some(stored) = held.workspaces.get_mut(&workspace) else {
+                return Retired::default();
+            };
+            let Some(at) = stored
+                .unchecked
+                .iter()
+                .position(|unchecked| &unchecked.checkpoint == checkpoint)
+            else {
+                return Retired::default();
+            };
+            let unchecked = stored.unchecked.remove(at);
+            let own = (unchecked.lineage, unchecked.check);
+            let covered: Vec<(Lineage, u64, [u8; 8])> = unchecked
+                .covers
+                .iter()
+                .flat_map(|(author, through)| {
+                    let lineage = Lineage {
+                        record: unchecked.lineage.record,
+                        author: *author,
+                    };
+                    stored
+                        .lineages
+                        .get(&lineage)
+                        .map_or(&[][..], Vec::as_slice)
+                        .iter()
+                        .filter(move |entry| entry.seq <= *through && (lineage, entry.check) != own)
+                        .map(move |entry| (lineage, entry.seq, entry.check))
+                })
+                .collect();
+            // The writers the retirement's records went to, flushed once the store is let go: a
+            // read, or a write of another document, never waits on this flush's hold.
+            let mut writers = Vec::new();
+            let retired = retire_covered(&self.disk, workspace, &covered, &mut held, &mut writers);
+            tracing::debug!(
+                %retired.frames,
+                %retired.bytes,
+                "a checked checkpoint retired the writes it stands in for"
+            );
+            drop(held);
+            (retired, writers)
         };
-        let Some(at) = stored
-            .unchecked
-            .iter()
-            .position(|unchecked| &unchecked.checkpoint == checkpoint)
-        else {
-            return Retired::default();
-        };
-        let unchecked = stored.unchecked.remove(at);
-        let own = (unchecked.lineage, unchecked.check);
-        let covered: Vec<(Lineage, u64, [u8; 8])> = unchecked
-            .covers
-            .iter()
-            .flat_map(|(author, through)| {
-                let lineage = Lineage {
-                    record: unchecked.lineage.record,
-                    author: *author,
-                };
-                stored
-                    .lineages
-                    .get(&lineage)
-                    .map_or(&[][..], Vec::as_slice)
-                    .iter()
-                    .filter(move |entry| entry.seq <= *through && (lineage, entry.check) != own)
-                    .map(move |entry| (lineage, entry.seq, entry.check))
-            })
-            .collect();
-        let retired = retire_covered(&self.disk, workspace, &covered, &mut held);
-        tracing::debug!(
-            %retired.frames,
-            %retired.bytes,
-            "a checked checkpoint retired the writes it stands in for"
-        );
-        if let Err(error) = sync_writers(&held) {
-            tracing::warn!(%error, "the retirement of checked writes is synced with the next write");
+        for writer in &writers {
+            if let Err(error) = writer.sync_all_written() {
+                tracing::warn!(%error, "the retirement of checked writes is synced with the next write");
+            }
         }
-        drop(held);
         retired
     }
 
@@ -1557,6 +1580,7 @@ impl Store {
     pub fn compact(&self, workspace: WorkspaceId, before_ns: u64) -> Result<Retired, StoreError> {
         let mut held = self.held.lock_recover();
         let mut retired = Retired::default();
+        let mut writers: Vec<Arc<Writer>> = Vec::new();
         let Some(stored) = held.workspaces.get(&workspace) else {
             return Ok(retired);
         };
@@ -1590,10 +1614,15 @@ impl Store {
                 entry,
                 &mut held,
                 &mut retired,
+                &mut writers,
             )?;
         }
-        sync_writers(&held)?;
         drop(held);
+        // The retire records are written once the store is let go: the disk is waited on
+        // without the lock a read needs.
+        for writer in &writers {
+            writer.sync_all_written()?;
+        }
         Ok(retired)
     }
 
@@ -2718,6 +2747,7 @@ fn retire_before(
     lineage: Lineage,
     seq: u64,
     held: &mut Held,
+    writers: &mut Vec<Arc<Writer>>,
 ) -> Retired {
     let mut retired = Retired::default();
     let entries = |held: &Held| {
@@ -2741,7 +2771,7 @@ fn retire_before(
         else {
             continue;
         };
-        if let Err(error) = retire(disk, workspace, lineage, entry, held, &mut retired) {
+        if let Err(error) = retire(disk, workspace, lineage, entry, held, &mut retired, writers) {
             tracing::warn!(%error, "a covered frame could not be retired");
         }
     }
@@ -2755,6 +2785,7 @@ fn retire_covered(
     workspace: WorkspaceId,
     covered: &[(Lineage, u64, [u8; 8])],
     held: &mut Held,
+    writers: &mut Vec<Arc<Writer>>,
 ) -> Retired {
     let mut retired = Retired::default();
     for (lineage, seq, check) in covered {
@@ -2771,7 +2802,15 @@ fn retire_covered(
         else {
             continue;
         };
-        if let Err(error) = retire(disk, workspace, *lineage, entry, held, &mut retired) {
+        if let Err(error) = retire(
+            disk,
+            workspace,
+            *lineage,
+            entry,
+            held,
+            &mut retired,
+            writers,
+        ) {
             tracing::warn!(%error, "a covered frame could not be retired");
         }
     }
@@ -2787,6 +2826,7 @@ fn retire(
     entry: Entry,
     held: &mut Held,
     retired: &mut Retired,
+    writers: &mut Vec<Arc<Writer>>,
 ) -> Result<(), StoreError> {
     let generation = held
         .workspaces
@@ -2795,6 +2835,7 @@ fn retire(
         .map_or(0, |segment| segment.generation);
     let record = retire_record(lineage, entry, generation)?;
     let (writer, _) = append(disk, workspace, held, &record)?;
+    writers.push(Arc::clone(&writer));
     unindex(held, workspace, lineage, entry);
     if let Some(stored) = held.workspaces.get_mut(&workspace)
         && let Some(segment) = stored.segments.get_mut(&writer.segment)
@@ -2919,13 +2960,15 @@ fn rewrite(disk: &Disk, workspace: WorkspaceId, held: &mut Held, number: u32) ->
 }
 
 /// Retire frames until the store fits `appetite`: oldest first, and a
-/// lineage's newest checkpoint last among its own frames.
-fn retire_to_appetite(disk: &Disk, appetite: Appetite, held: &mut Held) {
+/// lineage's newest checkpoint last among its own frames. Answers the writers the retire records
+/// went to, flushed apart from the store's lock.
+fn retire_to_appetite(disk: &Disk, appetite: Appetite, held: &mut Held) -> Vec<Arc<Writer>> {
+    let mut writers = Vec::new();
     let Appetite::Bounded { max_bytes } = appetite else {
-        return;
+        return writers;
     };
     if held.bytes <= max_bytes {
-        return;
+        return writers;
     }
     let mut candidates = Vec::new();
     for (workspace, stored) in &held.workspaces {
@@ -2957,7 +3000,15 @@ fn retire_to_appetite(disk: &Disk, appetite: Appetite, held: &mut Held) {
         else {
             continue;
         };
-        if let Err(error) = retire(disk, workspace, lineage, entry, held, &mut retired) {
+        if let Err(error) = retire(
+            disk,
+            workspace,
+            lineage,
+            entry,
+            held,
+            &mut retired,
+            &mut writers,
+        ) {
             tracing::warn!(%error, "a frame the appetite retires could not be retired");
             break;
         }
@@ -2970,6 +3021,7 @@ fn retire_to_appetite(disk: &Disk, appetite: Appetite, held: &mut Held) {
             "the store's appetite retired its oldest frames"
         );
     }
+    writers
 }
 
 #[cfg(test)]
@@ -5000,5 +5052,281 @@ mod tests {
             vec![checkpoint.message, later.message],
             "the checkpoint retired what it covers, and the restart kept that"
         );
+    }
+
+    /// A disk a test holds: a sync of an appended file reaches [`Self::hold`] and returns when
+    /// the test lets the disk go, as a disk under load holds a fsync.
+    #[derive(Debug, Default)]
+    struct HeldDisk {
+        armed: std::sync::atomic::AtomicBool,
+        let_go: std::sync::Mutex<bool>,
+        released: std::sync::Condvar,
+        syncs: std::sync::Mutex<usize>,
+        arriving: std::sync::Condvar,
+    }
+
+    impl HeldDisk {
+        /// Hold every sync from now on.
+        fn arm(&self) {
+            self.armed.store(true, Ordering::Release);
+        }
+
+        /// How many syncs reached the held disk.
+        fn reached(&self) -> usize {
+            *self
+                .syncs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+
+        /// Wait until a sync reached the held disk, failing rather than hanging if none does.
+        fn wait_reached(&self) {
+            let mut reached = self
+                .syncs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            while *reached == 0 {
+                let (still, waited) = self
+                    .arriving
+                    .wait_timeout(reached, tilo_test_env::hang_bound())
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                assert!(!waited.timed_out(), "a sync reached the held disk");
+                reached = still;
+            }
+            drop(reached);
+        }
+
+        /// Let every held sync go.
+        fn let_go(&self) {
+            *self
+                .let_go
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            self.released.notify_all();
+        }
+
+        fn hold(&self) {
+            if !self.armed.load(Ordering::Acquire) {
+                return;
+            }
+            let mut reached = self
+                .syncs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *reached = reached.saturating_add(1);
+            self.arriving.notify_all();
+            drop(reached);
+            let mut let_go = self
+                .let_go
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            while !*let_go {
+                let_go = self
+                    .released
+                    .wait(let_go)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+            drop(let_go);
+        }
+    }
+
+    /// [`MemoryBackend`] whose every appended file holds its syncs at `disk`.
+    #[derive(Debug)]
+    struct HeldBackend {
+        files: MemoryBackend,
+        disk: Arc<HeldDisk>,
+    }
+
+    struct HeldFile {
+        file: Box<dyn Appender>,
+        disk: Arc<HeldDisk>,
+    }
+
+    impl Appender for HeldFile {
+        fn append(&self, bytes: &[u8]) -> io::Result<()> {
+            self.file.append(bytes)
+        }
+
+        fn truncate(&self, len: u64) -> io::Result<()> {
+            self.file.truncate(len)
+        }
+
+        fn sync(&self, through: u64) -> io::Result<()> {
+            self.disk.hold();
+            self.file.sync(through)
+        }
+    }
+
+    impl Backend for HeldBackend {
+        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            self.files.read(path)
+        }
+
+        fn open_read(&self, path: &Path) -> io::Result<Box<dyn ReadAt>> {
+            self.files.open_read(path)
+        }
+
+        fn list(&self, dir: &Path) -> io::Result<Vec<(PathBuf, bool)>> {
+            self.files.list(dir)
+        }
+
+        fn is_dir(&self, path: &Path) -> bool {
+            self.files.is_dir(path)
+        }
+
+        fn is_file(&self, path: &Path) -> bool {
+            self.files.is_file(path)
+        }
+
+        fn create_dir_all(&self, dir: &Path) -> io::Result<()> {
+            self.files.create_dir_all(dir)
+        }
+
+        fn open_append(&self, path: &Path) -> io::Result<Box<dyn Appender>> {
+            Ok(Box::new(HeldFile {
+                file: self.files.open_append(path)?,
+                disk: Arc::clone(&self.disk),
+            }))
+        }
+
+        fn create(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+            self.files.create(path, bytes)
+        }
+
+        fn replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+            self.files.replace(path, bytes)
+        }
+
+        fn truncate(&self, path: &Path, len: u64) -> io::Result<()> {
+            self.files.truncate(path, len)
+        }
+
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            self.files.rename(from, to)
+        }
+
+        fn remove(&self, path: &Path) -> io::Result<()> {
+            self.files.remove(path)
+        }
+
+        fn remove_all(&self, dir: &Path) -> io::Result<()> {
+            self.files.remove_all(dir)
+        }
+
+        fn sync_dir(&self, dir: &Path) -> io::Result<()> {
+            self.files.sync_dir(dir)
+        }
+    }
+
+    /// A store on a disk a test holds.
+    fn held_store(disk: &Arc<HeldDisk>) -> Arc<Store> {
+        let backend = Arc::new(HeldBackend {
+            files: MemoryBackend::new(),
+            disk: Arc::clone(disk),
+        });
+        Arc::new(Store::open_on(backend, Appetite::StoreAll).unwrap())
+    }
+
+    /// A checkpoint retiring a write the store never held retires nothing, and touches no disk:
+    /// a read is not made to wait on a flush that keeps nothing.
+    #[test]
+    fn a_retirement_that_retires_nothing_syncs_nothing() {
+        let disk = Arc::new(HeldDisk::default());
+        let store = held_store(&disk);
+        let absent = frame(&device(3), 1, ContentRetention::Delta);
+        let checkpoint = compaction(&device(3), 5, std::slice::from_ref(&absent));
+        let second = WorkspaceId::from_u128(8);
+        store.retain(second, &checkpoint).unwrap();
+        let unchecked = store.unchecked(second);
+        assert_eq!(
+            unchecked.len(),
+            1,
+            "the checkpoint is unchecked until retired"
+        );
+        disk.arm();
+
+        let (done, finished) = std::sync::mpsc::channel();
+        {
+            let store = Arc::clone(&store);
+            let checkpoint = unchecked[0].clone();
+            std::thread::spawn(move || {
+                let _ = done.send(store.retire_checked(second, &checkpoint));
+            });
+        }
+        match finished.recv_timeout(tilo_test_env::hang_bound()) {
+            Ok(retired) => {
+                assert_eq!(
+                    retired.frames, 0,
+                    "a checkpoint covering nothing retires nothing"
+                );
+                assert_eq!(
+                    disk.reached(),
+                    0,
+                    "a retirement that retires nothing writes and flushes nothing"
+                );
+            }
+            Err(error) => {
+                // It went to the disk: let it go, then fail.
+                disk.let_go();
+                let _ = finished.recv_timeout(tilo_test_env::hang_bound());
+                panic!("a retirement that retires nothing went to a flush: {error:?}");
+            }
+        }
+    }
+
+    /// A read is answered while a retirement's durable flush is held: the store's lock is not
+    /// held across the disk, and the retirement is answered only once the flush goes.
+    #[test]
+    fn a_read_is_answered_while_a_retirement_syncs() {
+        let disk = Arc::new(HeldDisk::default());
+        let store = held_store(&disk);
+        let key = device(2);
+        let covered = frame(&key, 1, ContentRetention::Delta);
+        store.retain(workspace(), &covered).unwrap();
+        let checkpoint = compaction(&key, 2, std::slice::from_ref(&covered));
+        store.retain(workspace(), &checkpoint).unwrap();
+        let unchecked = store.unchecked(workspace());
+        assert_eq!(
+            unchecked.len(),
+            1,
+            "the checkpoint is unchecked until retired"
+        );
+        disk.arm();
+
+        let retiring = {
+            let store = Arc::clone(&store);
+            let checkpoint = unchecked[0].clone();
+            std::thread::spawn(move || store.retire_checked(workspace(), &checkpoint))
+        };
+        disk.wait_reached();
+
+        // A read of the checkpoint itself, while the retirement's flush is held.
+        let (answered, read) = std::sync::mpsc::channel();
+        let reading = {
+            let store = Arc::clone(&store);
+            let frame = checkpoint;
+            std::thread::spawn(move || {
+                let _ = answered.send(store.holds_frame(workspace(), &frame));
+            })
+        };
+        let held = read.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(
+            matches!(held, Ok(Ok(true))),
+            "a read is answered while a retirement's durable flush is held: {held:?}"
+        );
+        assert!(
+            !retiring.is_finished(),
+            "a retirement is answered only once its flush goes"
+        );
+
+        disk.let_go();
+        let retired = retiring
+            .join()
+            .expect("the retirement thread did not panic");
+        assert_eq!(
+            retired.frames, 1,
+            "the write the checkpoint covers is retired"
+        );
+        reading.join().expect("the read thread did not panic");
     }
 }
