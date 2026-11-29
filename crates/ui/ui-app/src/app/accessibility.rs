@@ -1500,6 +1500,9 @@ impl App {
             drop(capture);
             self.drain_local_input_capture();
         }
+        // A widget the action focused — a field a session pressed by name — takes the keyboard
+        // now, so the input that follows the press reaches it, never a layout pass later.
+        self.apply_focus_request();
         result
     }
 
