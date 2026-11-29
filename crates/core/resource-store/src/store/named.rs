@@ -6,8 +6,8 @@
 use std::collections::BTreeSet;
 
 use automerge::{
-    Automerge, ObjId, ObjType, Patch, PatchAction, ROOT, ReadDoc as _, ScalarValue, Span, Value,
-    hydrate,
+    Automerge, ObjId, ObjType, Patch, PatchAction, ROOT, ReadDoc as _, ScalarValue, ScalarValueRef,
+    Span, Value, ValueRef, hydrate,
 };
 
 use super::Store;
@@ -88,18 +88,22 @@ fn named_after(
 /// What `obj` of `doc` names, and every object in it.
 fn object(doc: &Automerge, obj: &ObjId, named: &mut BTreeSet<String>) {
     match doc.object_type(obj) {
+        // Read in one pass over the object: a lookup of each key or index seeks it in the whole
+        // document again, so a walk of a large one costs its size for each of its values.
         Ok(ObjType::Map | ObjType::Table) => {
-            for key in doc.keys(obj) {
-                words(&key, named);
-                if let Ok(Some((value, id))) = doc.get(obj, key.as_str()) {
-                    value_of(doc, &value, &id, named);
+            for item in doc.map_range(obj, ..) {
+                words(&item.key, named);
+                match &item.value {
+                    ValueRef::Object(_) => object(doc, &item.id(), named),
+                    ValueRef::Scalar(value) => scalar_ref(value, named),
                 }
             }
         }
         Ok(ObjType::List) => {
-            for at in 0..doc.length(obj) {
-                if let Ok(Some((value, id))) = doc.get(obj, at) {
-                    value_of(doc, &value, &id, named);
+            for item in doc.list_range(obj, ..) {
+                match &item.value {
+                    ValueRef::Object(_) => object(doc, &item.id(), named),
+                    ValueRef::Scalar(value) => scalar_ref(value, named),
                 }
             }
         }
@@ -131,6 +135,13 @@ fn value_of(doc: &Automerge, value: &Value<'_>, id: &ObjId, named: &mut BTreeSet
 /// What a text scalar names.
 fn scalar(value: &ScalarValue, named: &mut BTreeSet<String>) {
     if let ScalarValue::Str(text) = value {
+        words(text, named);
+    }
+}
+
+/// What a text scalar read in place names.
+fn scalar_ref(value: &ScalarValueRef<'_>, named: &mut BTreeSet<String>) {
+    if let ScalarValueRef::Str(text) = value {
         words(text, named);
     }
 }
