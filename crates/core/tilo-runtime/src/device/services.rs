@@ -2141,7 +2141,19 @@ impl Daemon {
             return self.tenant_tree_in(workspace);
         }
         match workspace {
-            Some(workspace) => self.admitted_connection_tree(workspace),
+            Some(workspace) => {
+                // A call that names a workspace the login is entering is answered once the copy
+                // it brings is here, never refused as not held for the moment before: what the
+                // login's step reports reach.
+                let entering = (self.workspace.as_str(), self.login_workspace.as_deref());
+                let arriving = (workspace == entering.0 || entering.1 == Some(workspace))
+                    && WorkspaceId::parse(workspace)
+                        .is_some_and(|id| !self.workspaces.keeps_now(id));
+                if arriving {
+                    wait_while_joining(&self.workspaces, entering, workspace);
+                }
+                self.admitted_connection_tree(workspace)
+            }
             None => self.person_connection_tree(),
         }
     }
@@ -5418,6 +5430,21 @@ pub(super) async fn admit_while_joining(
 ) -> Result<Arc<tilo_workspace_service::workspaces::SessionAdmission>, String> {
     kept_while_joining(workspaces, entering, workspace).await;
     workspaces.admit_execution(workspace, actor).await
+}
+
+/// [`kept_while_joining`] as the connection's tree is made: a synchronous call on the thread that
+/// serves the action wire, as the daemon's other tree reads there are.
+pub(super) fn wait_while_joining(
+    workspaces: &Arc<ServiceWorkspaces>,
+    entering: (&str, Option<&str>),
+    workspace: &str,
+) {
+    let (workspaces, workspace) = (Arc::clone(workspaces), workspace.to_owned());
+    let (own, login) = (entering.0.to_owned(), entering.1.map(str::to_owned));
+    block_on_owned(async move {
+        let entering = (own.as_str(), login.as_deref());
+        kept_while_joining(&workspaces, entering, &workspace).await;
+    });
 }
 
 impl PersonDispatch {
