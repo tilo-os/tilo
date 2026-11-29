@@ -598,25 +598,19 @@ impl Staged {
             }
             self.exchange();
         }
-        // A frame a widget asks for is named by the widget; one a motion asks for is named
-        // where the motion was started; and what else the window is owed — a frame at rest, an
-        // image on its way, work whose answer replaces a placeholder — is named, since none of
-        // those is a motion that never ends.
-        let now = ui::time::now();
+        // What still moves is named widget by widget — its path, its concrete type, and the
+        // reason it gives — with a motion's start where no widget names it, and the frame the
+        // window asks for beside what it is owed: the frame that never stops, legibly.
         Err(format!(
-            "the window still moves after {} frames: {:?} asked, {:?} started motions, \
-             {:?} waiting on an answer, a press still drawn moving: {}, the frame held until \
-             {:?}, the schedule {:?} owed for {:?} with {} images on their way",
+            "the window still moves after {} frames:\n  {}\n  started motions: {:?}\n  \
+             a press still drawn moving: {}\n  the schedule {:?} owed for {:?}",
             ui::headless::capture_frames(SETTLE_BOUND),
-            self.window.harness.frame_requesters(),
+            self.window.harness.capture_blockers().join("\n  "),
             self.window.harness.wanting_motions(),
-            self.window.harness.pending_visual_work(),
             (self.window.harness.presence())
-                .interaction_animation_demand(now, self.window.harness.theme()),
-            self.window.harness.root_widget().holds_frame_until(now),
+                .interaction_animation_demand(ui::time::now(), self.window.harness.theme()),
             self.window.harness.frame_schedule(),
             self.window.harness.queued_work_sources(),
-            tilo_ui_base::image_store::loads_in_flight(),
         ))
     }
 

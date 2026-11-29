@@ -46,9 +46,19 @@ impl Driver {
             }
             path.push(widget.name().to_owned());
             let before = out.len();
-            widget.for_each_child(&mut |child| visit(child, path, out));
+            let mut see = |child: &dyn Widget| visit(child, path, out);
+            // A decorator's child is what it stands for, not what that widget holds: the sample
+            // that waits is named by its own type, never by the pane around it.
+            if !widget.for_each_layout_child(&mut see) {
+                widget.for_each_child(&mut see);
+            }
             if out.len() == before {
-                out.push(path.join("/"));
+                let detail = widget.animation_detail().unwrap_or_default();
+                out.push(format!(
+                    "{} <{}>: {detail}",
+                    path.join("/"),
+                    widget.concrete_type_name()
+                ));
             }
             path.pop();
         }

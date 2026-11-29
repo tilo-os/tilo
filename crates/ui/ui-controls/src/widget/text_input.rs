@@ -535,6 +535,9 @@ pub struct TextInput {
     /// The field turned invalid since its last paint: the paint starts its shake, where the
     /// person's motion setting is known.
     refused: bool,
+    /// How many times this field was drawn (diagnostics: a field that asks for a frame it is
+    /// never drawn in asks forever).
+    draws: u32,
     /// The shake a refused field gives, sideways about where it stands.
     shake: tilo_ui_base::motion::Attention,
     submit_action: Option<ActionEmitter<String>>,
@@ -839,6 +842,7 @@ impl TextInput {
             caps: tilo_ui_base::caps_lock::CapsLockEstimate::new(),
             caps_event: tilo_ui_base::component::Event::None,
             refused: false,
+            draws: 0,
             shake: tilo_ui_base::motion::Attention::default(),
             submit_action: None,
             accessory: None,
@@ -5142,6 +5146,7 @@ impl Widget for TextInput {
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         let now = tilo_ui_base::motion::frame_now();
+        self.draws = self.draws.saturating_add(1);
         if std::mem::take(&mut self.refused) {
             self.shake.refuse(theme.motion(), now);
         }
@@ -5664,6 +5669,11 @@ impl Widget for TextInput {
     /// A field that turns invalid shakes once, so the person sees which answer was refused; one
     /// that stays invalid stays still.
     fn set_invalid(&mut self, invalid: bool) {
+        if invalid && !self.invalid {
+            // The frame the refusal owes is the one that draws it: the shake starts as it is
+            // drawn, so the field asks to be drawn in the same breath.
+            self.repaint = true;
+        }
         self.refused |= invalid && !self.invalid;
         self.invalid = invalid;
     }
@@ -5960,6 +5970,21 @@ impl Widget for TextInput {
         self.repaint = true;
         self.advance_wheel_glide();
         tilo_ui_base::widget::defaults::update(self.children_mut(), state, path)
+    }
+
+    fn animation_detail(&self) -> Option<String> {
+        let now = tilo_ui_base::motion::frame_now();
+        let reasons: Vec<&str> = [
+            ("refused", self.refused),
+            ("shake", self.shake.is_moving(now)),
+            ("completion", self.completion.is_animating()),
+            ("wheel_glide", self.wheel_glide.is_active()),
+        ]
+        .into_iter()
+        .filter_map(|(why, moving)| moving.then_some(why))
+        .collect();
+        (!reasons.is_empty())
+            .then(|| format!("{} (drawn {} times)", reasons.join(", "), self.draws))
     }
 
     fn needs_animation_frame(&self) -> bool {

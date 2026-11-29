@@ -1120,10 +1120,140 @@ impl Driver {
 
     fn capture_is_ready(&self) -> bool {
         let now = crate::time::now();
-        !self.app.surface_moving(now)
-            && self.app.root_widget.holds_frame_until(now).is_none()
-            && !self.app.root_widget.has_pending_visual_work()
-            && tilo_ui_base::image_store::loads_in_flight() == 0
+        let shown = self.shown_rect();
+        if self.any_within(shown, |widget| {
+            widget.holds_frame_until(now).is_some() || widget.has_pending_visual_work()
+        }) {
+            return false;
+        }
+        if tilo_ui_base::image_store::loads_in_flight() != 0 {
+            return false;
+        }
+        if !self.app.surface_moving(now) {
+            return true;
+        }
+        // A motion a person can see keeps the capture going; one that stands outside what the
+        // window shows — a page scrolled past, a column folded away — is at rest as it is seen,
+        // though the widget asks for frames no frame draws.
+        !tilo_ui_base::motion::frames_wanted(now)
+            && !self.any_within(shown, |widget| {
+                widget.needs_animation_frame()
+                    || widget.next_wake_deadline().is_some_and(|at| at <= now)
+            })
+    }
+
+    /// What keeps a capture from settling, each as the widget's path, its type and the reason it
+    /// gives, for the failure that names a shell which keeps painting.
+    #[must_use]
+    pub fn capture_blockers(&self) -> Vec<String> {
+        let now = crate::time::now();
+        let shown = self.shown_rect();
+        let mut out = Vec::new();
+        if let Some(at) = self.app.root_widget.holds_frame_until(now) {
+            out.push(format!("the frame held until {at:?}"));
+        }
+        out.extend(self.demands_within(shown, |widget| widget.has_pending_visual_work()));
+        let images = tilo_ui_base::image_store::loads_in_flight();
+        if images != 0 {
+            out.push(format!("{images} images on their way"));
+        }
+        if tilo_ui_base::motion::frames_wanted(now) {
+            out.push("a motion on this thread wants frames".to_owned());
+        }
+        out.extend(self.demands_within(shown, |widget| {
+            widget.needs_animation_frame()
+                || widget.next_wake_deadline().is_some_and(|at| at <= now)
+        }));
+        out
+    }
+
+    /// The widgets within `shown` that answer `wanted`, each as its path, its type and the reason
+    /// it gives ([`Widget::animation_detail`]).
+    fn demands_within(
+        &self,
+        shown: Rect,
+        mut wanted: impl FnMut(&dyn Widget) -> bool,
+    ) -> Vec<String> {
+        // A container answers for what it holds: the widget that asks is the deepest one whose
+        // children ask for nothing, and it is named only where it stands within `shown`.
+        fn visit(
+            widget: &dyn Widget,
+            shown: Rect,
+            wanted: &mut dyn FnMut(&dyn Widget) -> bool,
+            path: &mut Vec<String>,
+            out: &mut Vec<String>,
+        ) -> (bool, bool) {
+            path.push(widget.name().to_owned());
+            let (mut answered, mut within) = (false, false);
+            let mut see = |child: &dyn Widget| {
+                let (asks, inside) = visit(child, shown, wanted, path, out);
+                answered |= asks;
+                within |= inside;
+            };
+            if !widget.for_each_layout_child(&mut see) {
+                widget.for_each_child(&mut see);
+            }
+            if answered {
+                path.pop();
+                return (true, within);
+            }
+            let asks = wanted(widget);
+            let inside = asks && widget.get_rect().intersect(shown).area() > 0.0;
+            if inside {
+                let detail = widget.animation_detail().unwrap_or_default();
+                out.push(format!(
+                    "{} <{}>: {detail}",
+                    path.join("/"),
+                    widget.concrete_type_name()
+                ));
+            }
+            path.pop();
+            (asks, inside)
+        }
+        let mut out = Vec::new();
+        for root in self.app.presentation_roots() {
+            visit(root, shown, &mut wanted, &mut Vec::new(), &mut out);
+        }
+        out
+    }
+
+    /// The surface a capture shows, in logical pixels.
+    fn shown_rect(&self) -> Rect {
+        let (width, height) = self.viewport();
+        Rect::new(0.0, 0.0, f64::from(width), f64::from(height))
+    }
+
+    /// Whether a widget standing within `shown` answers `wanted`: a demand a person sees, where a
+    /// widget outside it is drawn in no frame and its work never shows.
+    fn any_within(&self, shown: Rect, mut wanted: impl FnMut(&dyn Widget) -> bool) -> bool {
+        // A container answers for what it holds, so the widget that asks is the deepest one whose
+        // children ask for nothing: the demand stands where that widget stands.
+        fn visit(
+            widget: &dyn Widget,
+            shown: Rect,
+            wanted: &mut dyn FnMut(&dyn Widget) -> bool,
+        ) -> (bool, bool) {
+            let (mut answered, mut within) = (false, false);
+            let mut see = |child: &dyn Widget| {
+                let (asks, inside) = visit(child, shown, wanted);
+                answered |= asks;
+                within |= inside;
+            };
+            // A decorator's child is what it stands for: a pane's view is where the pane is.
+            if !widget.for_each_layout_child(&mut see) {
+                widget.for_each_child(&mut see);
+            }
+            if answered {
+                return (true, within);
+            }
+            let asks = wanted(widget);
+            let inside = asks && widget.get_rect().intersect(shown).area() > 0.0;
+            (asks, inside)
+        }
+        self.app
+            .presentation_roots()
+            .iter()
+            .any(|root| visit(*root, shown, &mut wanted).1)
     }
 
     /// Run frames until the visual work the widgets asked for (an image decode, a fixture read) is
@@ -3403,13 +3533,27 @@ impl Driver {
             }
             path.push(widget.name().to_owned());
             let (mut child_animating, mut child_due) = (false, false);
-            widget.for_each_child(&mut |child| {
+            let mut see = |child: &dyn Widget| {
                 let (animating, due) = visit(child, now, path, out);
                 child_animating |= animating;
                 child_due |= due;
-            });
+            };
+            // A decorator's child is what it stands for: a pane's view, an InState sample's
+            // control. Its own children walk goes through the inner to the inner's children, so
+            // the widget that asks would never be named.
+            if !widget.for_each_layout_child(&mut see) {
+                widget.for_each_child(&mut see);
+            }
             if animating && !child_animating {
-                out.push((path.join("/"), crate::headless::FrameDemand::Animation));
+                let mut named = format!("{} <{}>", path.join("/"), widget.concrete_type_name());
+                if let Some(detail) = widget.animation_detail() {
+                    named.push_str(": ");
+                    named.push_str(&detail);
+                }
+                if let Some(at) = widget.next_wake_deadline() {
+                    named.push_str(&format!(" until {at:?}"));
+                }
+                out.push((named, crate::headless::FrameDemand::Animation));
             }
             if due && !child_due {
                 out.push((path.join("/"), crate::headless::FrameDemand::Deadline));

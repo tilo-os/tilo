@@ -271,3 +271,19 @@ fn a_part_the_window_hides_from_assistive_technology_stays_a_picture() {
         "nothing painted it, so no host drew it"
     );
 }
+
+/// A control shown in a state is a picture of it, held still: the window it stands in comes to rest
+/// as a page of a style guide does, rather than a hover that never finishes fading.
+#[test]
+fn a_control_shown_in_a_state_comes_to_rest() {
+    let button = Box::new(crate::widget::Button::new("save", "Save"));
+    let sample = crate::widget::InState::new(crate::widget::shown::State::Pressed, button);
+    let mut driver = Driver::new(crate::State::new(), Box::new(sample), (240, 120));
+    driver.relayout();
+    let settled = driver.settle_for_capture(crate::time::Duration::from_secs(5));
+    assert!(
+        settled,
+        "the window comes to rest; it asks for {:?}",
+        driver.frame_requesters()
+    );
+}

@@ -116,3 +116,18 @@ fn an_edited_line_repaints_its_ink_that_rises_past_its_row() {
         &missed[..missed.len().min(8)]
     );
 }
+
+/// A field that turns invalid asks for the frame its shake plays in by asking to be drawn in it:
+/// a field that asked for the frame without a redraw was never drawn, so its refusal stayed and
+/// every frame was owed again.
+#[test]
+fn a_refused_field_asks_to_be_drawn() {
+    let mut field = TextInput::new(Vec::new());
+    field.mark_drawn();
+    assert!(!field.needs_redraw(), "a field just drawn asks for nothing");
+    field.set_invalid(true);
+    assert!(
+        field.needs_redraw(),
+        "the frame the refusal owes draws the shake"
+    );
+}
