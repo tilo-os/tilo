@@ -198,3 +198,50 @@ tilo_test_env::scenario! {
         assert!(!lines.contains("22:41"), "not the one before it: {lines}");
     }
 }
+
+/// The package whose window reads a row's second line: a row says what it holds under its
+/// title, and a reader that cannot see the window hears it too.
+const SECONDARY_ROW: &str = r#"app so.tilo.lang.secondary-row "Secondary row" (icon: .hash, category: .utility)
+
+/// Something read, with its second line.
+type Note {
+    key: Text merge register
+    /// What the row says under its title.
+    body: Text = "the second line"
+}
+
+root Note
+
+default view note for Note
+
+view note(n: Note) {
+    std.page(n) {
+        section("Rows") {
+            ui.ListRow(title: "Read", secondary: n.body)
+        }
+    }
+}
+"#;
+
+tilo_test_env::scenario! {
+    fn a_rows_second_line_is_what_the_row_says_under_its_title;
+
+    phase the_second_line_a_row_draws;
+    {
+        let app = "so.tilo.lang.secondary-row";
+        let compiled = compile(SECONDARY_ROW, &tilolang::IdsLock::new(), &[])
+            .unwrap_or_else(|diagnostics| panic!("the package compiles: {diagnostics:?}"));
+        let (mut host, sent, inbox, _workspace) =
+            running_with_no_view("ada", app, Bundle::new(&compiled, []));
+        settle_with_no_view(&mut host);
+        let lines = read(&mut host, &mut settle_with_no_view, &sent, &inbox, 1);
+        let row = lines
+            .lines()
+            .find(|line| line.trim_start().starts_with("list_row \"Read\""))
+            .unwrap_or_else(|| panic!("the row reads: {lines}"));
+        assert!(
+            row.contains("the second line"),
+            "the row reads the line it draws under its title: {lines}"
+        );
+    }
+}

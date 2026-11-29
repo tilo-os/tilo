@@ -213,12 +213,16 @@ impl Reading<'_> {
                 .into_iter()
                 .flatten()
                 .any(|flag| matches!(node.props.get(flag), Some(Value::Bool(true))));
+        // What a node says under its name: the value it holds, or the second line a row draws
+        // there. A row's second line is its content as much as its title is (the app a trigger
+        // fires on, the start of a message), and a reader that cannot see the window hears it.
         let value = if secret {
             None
         } else {
             bound
                 .or_else(|| node.props.get("value"))
                 .or_else(|| node.props.get("text"))
+                .or_else(|| node.props.get("secondary"))
                 .and_then(said)
         };
         // A row's trailing fact: a day or a moment it holds (`meta:as`) reads in the person's
