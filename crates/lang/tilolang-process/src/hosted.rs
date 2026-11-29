@@ -5434,19 +5434,6 @@ impl Hosted {
         address: &ActionAddress,
         argument: Option<&str>,
     ) -> Result<Ran, Refused> {
-        let arguments = match argument.map(serde_json::from_str::<Json>).transpose() {
-            Ok(None) => serde_json::Map::new(),
-            Ok(Some(Json::Object(arguments))) => arguments,
-            Ok(Some(_)) => {
-                return Err(Refused::new(
-                    "action_invalid_arguments",
-                    "the arguments are one object, by name",
-                ));
-            }
-            Err(error) => {
-                return Err(Refused::new("action_invalid_arguments", error.to_string()));
-            }
-        };
         let invocation = tilo_actions::InvocationId::new();
         let request = tilo_actions::remote::InvokeRequest {
             asks: false,
@@ -5457,7 +5444,7 @@ impl Hosted {
                 address.resource.clone(),
                 address.action.clone(),
             ),
-            argument: tilo_actions::remote::InvokeArgument::Json(arguments),
+            argument: tilo_actions::remote::InvokeArgument::from_slot(argument),
             context: None,
             confirmation: None,
             revision: None,

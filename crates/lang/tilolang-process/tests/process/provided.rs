@@ -87,7 +87,13 @@ fn a_call_of_a_provided_packages_action_reaches_its_provider() {
         invocation: served,
         resource: "models".to_owned(),
         action: "add-provider".to_owned(),
-        argument: Some(r#"{"name":"Copilot"}"#.to_owned()),
+        argument: tilo_actions::remote::InvokeArgument::Json(
+            serde_json::json!({"name": "Copilot"})
+                .as_object()
+                .cloned()
+                .unwrap(),
+        )
+        .to_slot(),
         actor: tilo_actions::Actor::Member(tilolang_tilo::runtime::ids::MemberId::person("ada")),
         context: None,
     });
