@@ -310,6 +310,7 @@ tilo-backups-plans-restore-ended = Eine Wiederherstellung ist zu Ende
 tilo-backups-plans-stop-work = Die Arbeit einer Sicherung anhalten
 tilo-backups-plans-work-began = Ein Gerät hat mit der Arbeit einer Sicherung begonnen
 tilo-backups-plans-work-moved = Die Arbeit einer Sicherung ist vorangekommen
+tilo-backups-plans-place-missed = Ein Gerät hat den Ort der Sicherung nicht erreicht
 tilo-backups-plans-work-ended = Die Arbeit einer Sicherung ist zu Ende
 tilo-backups-plans-scheduled = Der nächste Lauf einer Sicherung wurde bestimmt
 tilo-backups-plans-verify-ended = Eine Prüfung ist zu Ende

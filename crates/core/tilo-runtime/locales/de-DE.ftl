@@ -241,5 +241,6 @@ seats-certified = Meinen Schlüssel hier zertifizieren
 backups-app-name = Datensicherung
 backups-failed-title = { $plan } wurde nicht gesichert
 backups-place-gone = Das Konto, in dem die Sicherung liegt, ist nicht mehr mit dem Arbeitsbereich verbunden. Wähle in der Datensicherung einen anderen Ort.
+backups-disk-no-session = Auf diesem Gerät ist niemand angemeldet, deshalb erreicht es seine Laufwerke und Ordner nicht.
 backups-place-no-files = { $account } hält keine Dateien für den Arbeitsbereich. Schalte seine Dateien in den Einstellungen ein oder wähle in der Datensicherung einen anderen Ort.
 backups-place-unreachable = { $account } war nicht erreichbar: { $why }

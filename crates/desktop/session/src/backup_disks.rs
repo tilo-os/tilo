@@ -15,6 +15,7 @@ use tilo_actions::{
     OperationKind,
 };
 use tilo_broker_core::BrokerActor;
+use tilo_workspace_backup::StoreError;
 use tilo_workspace_backup::disk::Disk;
 use tilo_workspace_backup::disk::remote::{self, Ask, Steps, Which};
 
@@ -38,24 +39,26 @@ struct Asked {
 }
 
 /// The folder a drive with the file system `uuid` is mounted at now.
-fn mounted(uuid: &str) -> Result<String, String> {
+fn mounted(uuid: &str) -> Result<String, StoreError> {
     let devices = block_devices::lsblk::Lsblk::new("NAME,UUID,MOUNTPOINT,MOUNTPOINTS")
         .list()
-        .ok_or("the drives of this computer could not be read")?;
+        .ok_or_else(|| {
+            StoreError::Refused("the drives of this computer could not be read".to_owned())
+        })?;
     devices
         .iter()
         .flat_map(block_devices::lsblk::BlockDevice::descendants)
         .filter(|device| device.uuid.as_deref() == Some(uuid))
         .find_map(|device| device.all_mountpoints().first().map(|at| (*at).to_owned()))
-        .ok_or_else(|| "the drive is not plugged in here".to_owned())
+        .ok_or(StoreError::Unplugged)
 }
 
-fn disk(which: &Which) -> Result<Disk, String> {
+fn disk(which: &Which) -> Result<Disk, StoreError> {
     let root = match which {
         Which::Drive { uuid } => mounted(uuid)?,
         Which::Folder { path } => path.clone(),
     };
-    Disk::new(root).map_err(|error| error.to_string())
+    Disk::new(root).map_err(|error| StoreError::Refused(error.to_string()))
 }
 
 fn descriptor() -> ActionDescriptor {
@@ -115,10 +118,7 @@ impl tilo_actions::remote::Admits for BackupDisks {
         std::thread::spawn(move || {
             let answer = match disk(&asked.disk) {
                 Ok(disk) => steps.answer(&disk, asked.ask),
-                Err(why) => remote::Answer::Failed {
-                    why: remote::Why::Other,
-                    said: why,
-                },
+                Err(error) => remote::failed(&error),
             };
             answer_with.complete(Ok(ActionOutput {
                 value: Some(serde_json::to_value(answer).unwrap_or_default()),

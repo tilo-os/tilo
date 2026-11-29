@@ -241,5 +241,6 @@ seats-certified = Certify my key here
 backups-app-name = Backups
 backups-failed-title = { $plan } was not backed up
 backups-place-gone = The account the backup is kept in is no longer connected to the workspace. Choose another place in Backups.
+backups-disk-no-session = Nobody is signed in on this device, so it cannot reach its drives and folders.
 backups-place-no-files = { $account } keeps no files for the workspace. Turn its files on in Settings, or choose another place in Backups.
 backups-place-unreachable = { $account } could not be reached: { $why }

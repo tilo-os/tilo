@@ -10,10 +10,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use automerge::AutoCommit;
 use serde_json::json;
 use tilo_lock::RwLockRecover as _;
-use tilo_workspace_backup::Store;
+use tilo_resource::Id;
 use tilo_workspace_backup::{
     BackupKey, Item, Listed, Progress, Repository, Run, RunSummary, Snapshot, Stop, What,
 };
+use tilo_workspace_backup::{Store, StoreError};
 
 use super::plans::{BackupPlans, KeptRun, PLANS, Plan, ShownItem};
 
@@ -86,6 +87,19 @@ impl Place {
             _ => (Self::Account(plan.account.clone()), plan.folder.clone()),
         }
     }
+}
+
+/// Whether a device reaches where a plan keeps its backup.
+#[derive(Debug)]
+enum Reach {
+    Here,
+    /// Only another device does: the plan's folder is on it.
+    Elsewhere,
+    /// Not now: `why` as [`super::plans::WAITING`] says, `said` in the place's words.
+    Missed {
+        why: &'static str,
+        said: String,
+    },
 }
 
 /// The work a plan asks for.
@@ -234,10 +248,16 @@ impl Runner {
                     }
                 }
                 if let Some(work) = self.due(&workspace, id.as_str(), plan, now_ms).await {
-                    if !self.reaches(&workspace, plan).await {
-                        // Another device holds the folder, or has the drive plugged in: it takes
-                        // the turn, and this one leaves it.
-                        continue;
+                    match self.reaches(&workspace, plan).await {
+                        Reach::Here => {}
+                        // The folder is another device's: that one takes the turn.
+                        Reach::Elsewhere => continue,
+                        Reach::Missed { why, said } => {
+                            // Another device that has the drive plugged in may take the turn;
+                            // until one does, the plan says why this one did not.
+                            self.missed(&workspace, id, plan, why, said, now_ms).await;
+                            continue;
+                        }
                     }
                     let did = self.work(&workspace, id.as_str(), plan, work, now_ms).await;
                     ran.push(((workspace.clone(), id.as_str().to_owned()), did));
@@ -250,26 +270,74 @@ impl Runner {
     /// Whether this device reaches where `plan` keeps its backup: any device reaches a connected
     /// account, only the device of a folder reaches it, and a drive is reached where it is
     /// plugged in now.
-    async fn reaches(&self, workspace: &str, plan: &Plan) -> bool {
+    async fn reaches(&self, workspace: &str, plan: &Plan) -> Reach {
         let (place, _) = Place::of(plan);
         match &place {
-            Place::Account(_) => return true,
-            Place::Folder { device, .. }
-                if *device != hex::encode(self.workspaces.device_cert().device_public_key) =>
-            {
-                return false;
-            }
+            Place::Account(_) => return Reach::Here,
+            Place::Folder { device, .. } if *device != self.device() => return Reach::Elsewhere,
             Place::Folder { .. } | Place::Drive(_) => {}
         }
         let places = Arc::clone(&self.places);
         let workspace = workspace.to_owned();
-        tokio::task::spawn_blocking(move || {
-            places
+        let listed = tokio::task::spawn_blocking(move || {
+            let opened = places
                 .open(&workspace, &place)
-                .is_ok_and(|opened| opened.list(&opened.root()).is_ok())
+                .map_err(StoreError::Refused)?;
+            opened.list(&opened.root()).map(drop)
         })
         .await
-        .unwrap_or(false)
+        .unwrap_or_else(|error| Err(StoreError::Refused(error.to_string())));
+        match listed {
+            Ok(()) => Reach::Here,
+            Err(StoreError::Unplugged) => Reach::Missed {
+                why: "unplugged",
+                said: String::new(),
+            },
+            Err(StoreError::Unanswered(said)) => Reach::Missed {
+                why: "unanswered",
+                said,
+            },
+            Err(error) => Reach::Missed {
+                why: "refused",
+                said: error.to_string(),
+            },
+        }
+    }
+
+    /// This device, as the plans name it (hex).
+    fn device(&self) -> String {
+        hex::encode(self.workspaces.device_cert().device_public_key)
+    }
+
+    /// Keep in `plan` that this device did not reach its place at `now_ms`, and why, once: a
+    /// plan that says so already is left as it is.
+    async fn missed(
+        &self,
+        workspace: &str,
+        id: &Id,
+        plan: &Plan,
+        why: &'static str,
+        said: String,
+        now_ms: i64,
+    ) {
+        let device = self.device();
+        let known = plan
+            .waiting
+            .get(&Id::from_raw(device.clone()))
+            .is_some_and(|waiting| waiting.why == why && waiting.said == said);
+        if known {
+            return;
+        }
+        tracing::info!(%workspace, plan = %id.as_str(), why, %said, "a backup's place is not reached here");
+        let kept = self
+            .apply(
+                workspace,
+                BackupPlans::PLACE_MISSED.with((id.clone(), device, why.to_owned(), said, now_ms)),
+            )
+            .await;
+        if let Err(error) = kept {
+            tracing::warn!(%workspace, plan = %id.as_str(), %error, "why a backup did not run was not kept");
+        }
     }
 
     /// The work `plan` asks for at `now_ms`, if any: verification first, then a backup.

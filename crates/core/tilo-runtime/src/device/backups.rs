@@ -17,6 +17,7 @@ use tilo_actions::remote::{Caller, InvokeRequest, RemoteActionTarget};
 use tilo_fs::cloud::account_source::{AccountSource as _, Ask, Asked, SessionAccounts};
 use tilo_fs::cloud::providers;
 use tilo_server_protocol::servers::person_workspace_id;
+use tilo_workspace_backup::StoreError;
 use tilo_workspace_backup::disk::remote as disk;
 use tilo_workspace_service::workspaces::backups::{PLANS, Place, Places, Plan, Runner, Store};
 use tilo_workspace_service::workspaces::person_workspace;
@@ -153,19 +154,26 @@ impl DevicePlaces {
                 provider: disk::PROVIDER.to_owned(),
                 address: tilo_actions::ActionAddress::new(disk::RESOURCE, disk::ACTION),
             };
+            let unsaid = |error: serde_json::Error| StoreError::Refused(error.to_string());
             let mut arguments = Map::new();
             arguments.insert(
                 "disk".to_owned(),
-                serde_json::to_value(&which).map_err(|error| error.to_string())?,
+                serde_json::to_value(&which).map_err(unsaid)?,
             );
             arguments.insert(
                 "ask".to_owned(),
-                serde_json::to_value(&step).map_err(|error| error.to_string())?,
+                serde_json::to_value(&step).map_err(unsaid)?,
             );
             let answered = ask
                 .invoke(None, target, arguments)
-                .map_err(|why| why.to_string())?;
-            serde_json::from_value(answered).map_err(|error| error.to_string())
+                .map_err(|why| match why {
+                    // No session of the person's answers on this computer: none is signed in.
+                    Asked::Offline(_) => {
+                        StoreError::Unanswered(crate::i18n::t("backups-disk-no-session"))
+                    }
+                    Asked::Refused(why) => StoreError::Refused(why),
+                })?;
+            serde_json::from_value(answered).map_err(unsaid)
         }))
     }
 

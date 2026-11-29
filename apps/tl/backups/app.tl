@@ -172,7 +172,7 @@ fn progress_share(p: plans.Plan) -> Option<Float> {
 
 /// The device doing the work, by the name the person gave it.
 fn working_device(p: plans.Plan) -> Text {
-    device.devices.devices.find(d -> d.id == p.working_on)?.label ?? "another device"
+    device_name(p.working_on)
 }
 
 fn damaged(p: plans.Plan) -> Int {
@@ -181,7 +181,40 @@ fn damaged(p: plans.Plan) -> Int {
 
 /// Whether the plan needs a look: its last work failed, or a run is damaged.
 fn troubled(p: plans.Plan) -> Bool {
-    p.failure != "" or damaged(p) > 0 or not p.problems.is_empty()
+    p.failure != "" or damaged(p) > 0 or not p.problems.is_empty() or not p.waiting.is_empty()
+}
+
+/// Why the plan's backup waits, as the person reads it: on the device its newest run was made
+/// on, if that one waits, or else on the first device that found it could not run.
+fn waiting_on(p: plans.Plan) -> Option<plans.Waiting> {
+    let last = if let r = newest(p) { r.device } else { "" }
+    if let w = p.waiting.find(w -> w.id() == last) { .some(w) } else { p.waiting.first() }
+}
+
+/// A device of the person's, by the name they gave it.
+fn device_name(id: Text) -> Text {
+    device.devices.devices.find(d -> d.id == id)?.label ?? "another device"
+}
+
+/// What the person does so the backup runs.
+fn waiting_title(p: plans.Plan, w: plans.Waiting) -> Text {
+    if w.why == "unplugged" {
+        "Plug in {p.account_name} on {device_name(w.id())} to back up"
+    } else if w.why == "unanswered" {
+        "Sign in on {device_name(w.id())} to back up"
+    } else {
+        "The backup could not reach {p.account_name}"
+    }
+}
+
+fn waiting_message(p: plans.Plan, w: plans.Waiting) -> Text {
+    if w.why == "unplugged" {
+        "The backup runs by itself once the drive is plugged in there. Waiting since {when(w.since_ms)}."
+    } else if w.why == "unanswered" {
+        "{p.account_name} is reached only while you are signed in there. Waiting since {when(w.since_ms)}."
+    } else {
+        "{w.said} ({device_name(w.id())}, {when(w.since_ms)})"
+    }
 }
 
 /// How the plan stands, in one line.
@@ -221,6 +254,8 @@ fn schedule_words(p: plans.Plan) -> Text {
 fn next_run_line(p: plans.Plan) -> Text {
     if p.paused {
         "Paused"
+    } else if not p.waiting.is_empty() {
+        "Waiting for {p.account_name}"
     } else if p.every == "" {
         "By hand"
     } else if p.next_ms == 0 { "Not known yet" } else { when(p.next_ms) }
@@ -866,6 +901,11 @@ view plan_page(b: Backups, p: plans.Plan) {
             ui.ProgressBar(share, label: working_words(p))
         } else {
             ui.ProgressBar(label: working_words(p))
+        }
+    }
+    if not busy(p) {
+        if let w = waiting_on(p) {
+            ui.Banner(waiting_title(p, w), message: waiting_message(p, w), kind: .warning)
         }
     }
     if p.failure != "" {

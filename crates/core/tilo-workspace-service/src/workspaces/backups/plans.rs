@@ -111,6 +111,9 @@ pub struct Plan {
     pub total_bytes: u64,
     /// The lease the device at work holds while it works: once it is over, the work is.
     pub claim: String,
+    /// The devices that found the plan's work due and could not reach where it keeps its
+    /// backup, by device (hex), until work on it begins.
+    pub waiting: Collection<Waiting>,
     /// When the newest kept run was made.
     pub last_ms: i64,
     /// When the schedule next runs the plan, as the devices that run it last worked it out;
@@ -140,6 +143,20 @@ pub struct Plan {
     pub browsed_run: String,
     pub listing: Collection<Shown>,
 }
+
+/// Why a device could not reach where a plan keeps its backup when its work was due.
+#[derive(Model, Default, Debug, Clone, PartialEq)]
+pub struct Waiting {
+    /// `unplugged`: the drive is not plugged into it; `unanswered`: nothing on it answered for
+    /// the place (nobody is signed in there); `refused`: the place refused, as `said` tells.
+    pub why: String,
+    pub said: String,
+    /// When it first found it so.
+    pub since_ms: i64,
+}
+
+/// What [`Waiting::why`] says.
+pub const WAITING: [&str; 3] = ["unplugged", "unanswered", "refused"];
 
 /// One thing a run holds, as a person browsing it reads it.
 #[derive(Model, Default, Debug, Clone, PartialEq)]
@@ -636,6 +653,7 @@ impl BackupPlans {
         kept.job = job;
         kept.claim = claim;
         kept.began_ms = at_ms;
+        kept.waiting.retain(|_, _| false);
         kept.done_items = 0;
         kept.total_items = 0;
         kept.done_bytes = 0;
@@ -665,6 +683,46 @@ impl BackupPlans {
         kept.total_items = total_items;
         kept.done_bytes = done_bytes;
         kept.total_bytes = total_bytes;
+        Ok(())
+    }
+
+    /// A device could not reach the backup's place.
+    ///
+    /// The device `device` (hex) found the plan's work due at `at_ms` and could not reach where
+    /// it keeps its backup: `why` is one of [`WAITING`], `said` the place's own words.
+    #[action(housekeeping)]
+    pub fn place_missed(
+        &mut self,
+        plan: Id,
+        device: String,
+        why: String,
+        said: String,
+        at_ms: i64,
+    ) -> Result<(), Refusal> {
+        if !WAITING.contains(&why.as_str()) {
+            return Err(Refusal::new(format!(
+                "{why:?} is not why a place is missed"
+            )));
+        }
+        let kept = self.plan(&plan)?;
+        let id = Id::from_raw(device);
+        match kept.waiting.get_mut(&id) {
+            Some(waiting) if waiting.why == why && waiting.said == said => {}
+            Some(waiting) => {
+                waiting.why = why;
+                waiting.said = said;
+            }
+            None => {
+                kept.waiting.push(
+                    id,
+                    Waiting {
+                        why,
+                        said,
+                        since_ms: at_ms,
+                    },
+                );
+            }
+        }
         Ok(())
     }
 

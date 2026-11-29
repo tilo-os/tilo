@@ -28,6 +28,10 @@ pub enum StoreError {
     Changed,
     /// The store refused or could not be reached, in its own words.
     Refused(String),
+    /// The drive it is on is not plugged in where it was asked.
+    Unplugged,
+    /// Nothing answered for the store: the side that opens it is not there now, in its words.
+    Unanswered(String),
 }
 
 impl fmt::Display for StoreError {
@@ -36,7 +40,8 @@ impl fmt::Display for StoreError {
             Self::NotFound => f.write_str("it is not there"),
             Self::Exists => f.write_str("something of that name is there already"),
             Self::Changed => f.write_str("it changed meanwhile"),
-            Self::Refused(why) => f.write_str(why),
+            Self::Unplugged => f.write_str("the drive is not plugged in here"),
+            Self::Refused(why) | Self::Unanswered(why) => f.write_str(why),
         }
     }
 }

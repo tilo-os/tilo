@@ -47,6 +47,9 @@ mod api_model_asks;
 mod api_records;
 mod api_workspaces;
 mod app_views;
+// The device runs its backups on Linux, where a drive is reached through the person's session.
+#[cfg(target_os = "linux")]
+mod backup_drives;
 mod chat;
 mod customer_workspaces;
 mod daemon_flows;

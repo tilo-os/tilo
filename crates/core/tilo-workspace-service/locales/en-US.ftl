@@ -310,6 +310,7 @@ tilo-backups-plans-restore-ended = A restore ended
 tilo-backups-plans-stop-work = Stop a backup's work
 tilo-backups-plans-work-began = A device began a backup's work
 tilo-backups-plans-work-moved = A backup's work got further
+tilo-backups-plans-place-missed = A device could not reach the backup's place
 tilo-backups-plans-work-ended = A backup's work ended
 tilo-backups-plans-scheduled = A backup's next run was worked out
 tilo-backups-plans-verify-ended = A check ended

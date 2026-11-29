@@ -304,6 +304,7 @@ pub mod remote {
         Exists,
         Changed,
         Other,
+        Unplugged,
     }
 
     /// What a step comes to when `error` stopped it.
@@ -313,7 +314,8 @@ pub mod remote {
             StoreError::NotFound => Why::NotFound,
             StoreError::Exists => Why::Exists,
             StoreError::Changed => Why::Changed,
-            StoreError::Refused(_) => Why::Other,
+            StoreError::Unplugged => Why::Unplugged,
+            StoreError::Refused(_) | StoreError::Unanswered(_) => Why::Other,
         };
         Answer::Failed {
             why,
@@ -409,7 +411,7 @@ pub mod remote {
     }
 
     /// Asks one step of the disk, answered with what it came to or why it was not asked.
-    pub type Asking = dyn Fn(Ask) -> Result<Answer, String> + Send + Sync;
+    pub type Asking = dyn Fn(Ask) -> Result<Answer, StoreError> + Send + Sync;
 
     /// The disk another process opens, as a store: each step asked of it through `asking`.
     #[derive(Clone)]
@@ -444,10 +446,10 @@ pub mod remote {
                     Why::NotFound => StoreError::NotFound,
                     Why::Exists => StoreError::Exists,
                     Why::Changed => StoreError::Changed,
+                    Why::Unplugged => StoreError::Unplugged,
                     Why::Other => StoreError::Refused(said),
                 }),
-                Ok(answer) => Ok(answer),
-                Err(why) => Err(StoreError::Refused(why)),
+                result => result,
             }
         }
 

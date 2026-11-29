@@ -14,7 +14,7 @@ use tilo_actions::remote::{
 use tilo_resource::Id;
 use tilo_server_protocol::workspaces::Role;
 use tilo_workspace_backup::memory::Memory;
-use tilo_workspace_backup::{Object, Store, StoreResult};
+use tilo_workspace_backup::{Object, Store, StoreError, StoreResult};
 
 use super::{BackupPlans, PLANS, Place, Places, PlanSettings, Ran, Runner};
 use crate::workspaces::fixtures::{
@@ -39,6 +39,9 @@ struct Account {
     drives: Mutex<BTreeMap<String, std::path::PathBuf>>,
 }
 
+/// A drive whose device has no session that answers for it.
+const SESSIONLESS: &str = "0000-SESSIONLESS";
+
 /// A disk, asked one step at a time as the person's session answers the device: every step and
 /// its answer carried as the text the link carries.
 fn asked(root: &std::path::Path) -> Result<Arc<dyn Store>, String> {
@@ -52,6 +55,13 @@ fn asked(root: &std::path::Path) -> Result<Arc<dyn Store>, String> {
     }))))
 }
 
+impl Account {
+    /// Where the drive `uuid` is mounted, while it is plugged in.
+    fn plugged(&self, uuid: &str) -> Option<std::path::PathBuf> {
+        self.drives.lock().unwrap().get(uuid).cloned()
+    }
+}
+
 impl Places for Account {
     fn open(&self, _workspace: &str, place: &Place) -> Result<Arc<dyn Store>, String> {
         match place {
@@ -60,10 +70,25 @@ impl Places for Account {
                 None => Arc::new(self.place.clone()),
             }),
             Place::Account(account) => Err(format!("no account {account} is connected")),
-            Place::Drive(uuid) => {
-                let mounted = self.drives.lock().unwrap().get(uuid).cloned();
-                asked(&mounted.ok_or_else(|| format!("the drive {uuid} is not plugged in"))?)
-            }
+            // No session of the person's answers on the device: nobody is signed in there.
+            Place::Drive(uuid) if uuid == SESSIONLESS => Ok(Arc::new(
+                tilo_workspace_backup::disk::remote::Asked::new(Arc::new(|_| {
+                    Err(StoreError::Unanswered(
+                        "nobody is signed in here".to_owned(),
+                    ))
+                })),
+            )),
+            Place::Drive(uuid) => match self.plugged(uuid) {
+                Some(mounted) => asked(&mounted),
+                // The session answers each step: the drive is not plugged in here.
+                None => Ok(Arc::new(tilo_workspace_backup::disk::remote::Asked::new(
+                    Arc::new(|_| {
+                        Ok(tilo_workspace_backup::disk::remote::failed(
+                            &StoreError::Unplugged,
+                        ))
+                    }),
+                ))),
+            },
             Place::Folder { path, .. } => asked(std::path::Path::new(path)),
         }
     }
@@ -603,21 +628,46 @@ async fn a_backup_on_a_drive_or_a_device_folder_is_made_and_restored() {
             false,
         )))
         .await;
-    let away = setup.runner.tick(night(0).saturating_add(1)).await;
-    assert!(
-        away.is_empty(),
-        "nothing runs while the drive is away: {away:?}"
+    // Nothing runs while the drive is away, and the plan says why, once.
+    waits_as(&setup, night(0).saturating_add(1), "unplugged", "").await;
+    waits_as(&setup, night(0).saturating_add(5_000), "unplugged", "").await;
+    assert_eq!(
+        setup.plan().await.waiting.values().next().unwrap().since_ms,
+        night(0).saturating_add(1),
+        "said once"
     );
+    setup
+        .apply(place("drive", SESSIONLESS, "Tilo backups/Studio"))
+        .await;
+    waits_as(
+        &setup,
+        night(0).saturating_add(6_000),
+        "unanswered",
+        "nobody is signed in here",
+    )
+    .await;
+    setup
+        .apply(place("drive", "4C3A-91F2", "Tilo backups/Studio"))
+        .await;
     setup
         .account
         .drives
         .lock()
         .unwrap()
         .insert("4C3A-91F2".to_owned(), drive.path().to_path_buf());
-    backs_up_and_restores(&setup, night(0).saturating_add(2), "Studio, from the drive").await;
+    backs_up_and_restores(
+        &setup,
+        night(0).saturating_add(7_000),
+        "Studio, from the drive",
+    )
+    .await;
     assert!(
         drive.path().join("Tilo backups/Studio").is_dir(),
         "the backup is in its folder on the drive"
+    );
+    assert!(
+        waiting(&setup.plan().await).is_empty(),
+        "a run that began ends the wait"
     );
 
     let folder = tempfile::tempdir().unwrap();
@@ -638,6 +688,18 @@ async fn a_backup_on_a_drive_or_a_device_folder_is_made_and_restored() {
     assert!(
         elsewhere.is_empty(),
         "another device's folder is its own: {elsewhere:?}"
+    );
+    assert!(
+        waiting(&setup.plan().await).is_empty(),
+        "that device says why, not this one"
+    );
+    let gone = folder.path().join("gone").display().to_string();
+    setup.apply(place("folder", &here, &gone)).await;
+    setup.runner.tick(night(1).saturating_add(1)).await;
+    let refused = waiting(&setup.plan().await);
+    assert!(
+        refused.len() == 1 && refused[0].1 == "refused" && !refused[0].2.is_empty(),
+        "a folder that is gone is said in its own words: {refused:?}"
     );
     setup.apply(place("folder", &here, &path)).await;
     backs_up_and_restores(
@@ -661,6 +723,34 @@ async fn a_backup_on_a_drive_or_a_device_folder_is_made_and_restored() {
     .await;
     assert!(refused.is_err(), "{refused:?}");
     setup.host.shutdown().await;
+}
+
+/// Tick at `at_ms`: nothing runs, and the plan says this device waits, `why` and `said`.
+async fn waits_as(setup: &Setup, at_ms: i64, why: &str, said: &str) {
+    let ran = setup.runner.tick(at_ms).await;
+    assert!(
+        ran.is_empty(),
+        "nothing runs while the place is not reached: {ran:?}"
+    );
+    let here = hex::encode(setup.workspaces().device_cert().device_public_key);
+    assert_eq!(
+        waiting(&setup.plan().await),
+        [(here, why.to_owned(), said.to_owned())]
+    );
+}
+
+/// The devices a plan waits on, and why: `(device, why, said)`.
+fn waiting(plan: &super::Plan) -> Vec<(String, String, String)> {
+    plan.waiting
+        .iter()
+        .map(|(device, waiting)| {
+            (
+                device.as_str().to_owned(),
+                waiting.why.clone(),
+                waiting.said.clone(),
+            )
+        })
+        .collect()
 }
 
 /// Chosen records come back into the workspace as they stood when the run ran, as one step the

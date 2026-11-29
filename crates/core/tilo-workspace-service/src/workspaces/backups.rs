@@ -25,7 +25,9 @@ mod runner;
 #[cfg(feature = "agents")]
 mod tests;
 
-pub use plans::{BackupPlans, KeptRun, PLANS, Plan, PlanSettings, RunRow, Shown, ShownItem};
+pub use plans::{
+    BackupPlans, KeptRun, PLANS, Plan, PlanSettings, RunRow, Shown, ShownItem, WAITING, Waiting,
+};
 #[cfg(feature = "agents")]
 pub use runner::{Place, Places, Ran, Runner, Work};
 /// Where a plan keeps its backup, as a [`Places`] opens it.

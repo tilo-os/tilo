@@ -294,6 +294,7 @@ d-tnno3myx = Zeitplan
 
 d-rnz74k4z = Nächster Lauf
     .w-paused = Pausiert
+    .w-waiting-for = Wartet auf { $account_name }
     .w-by-hand = Von Hand
     .w-not-known-yet = Noch nicht bekannt
 
@@ -514,8 +515,17 @@ d-7z4uqamk = Entwurfszeile
 d-2zrpcv7o = Entwurf: nur diese Apps
     .doc = Die Apps, deren Einträge die Sicherung enthält, nach ID; leer heißt die aller Apps.
 
-d-3lrdingx = Arbeitendes Gerät
+d-4l7ipfc7 = Gerätename
     .w-another-device = ein anderes Gerät
+
+d-yffvq77n = Titel des Wartens
+    .w-plug-in-on-to-back-up = Schließe { $account_name } an { $device_name } an, um zu sichern
+    .w-sign-in-on-to-back-up = Melde dich an { $device_name } an, um zu sichern
+    .w-the-backup-could-not-reach = Die Sicherung hat { $account_name } nicht erreicht
+
+d-dzr2vjub = Text des Wartens
+    .w-the-backup-runs-by-itself-once = Die Sicherung läuft von selbst, sobald das Laufwerk dort angeschlossen ist. Wartet seit { $when }.
+    .w-is-reached-only-while-you-are = { $account_name } ist nur erreichbar, solange du dort angemeldet bist. Wartet seit { $when }.
 
 d-6tjbu3uz = Fortschritt
     .w-of-items-of-on = { $done_items } von { $total_items } Einträgen, { $size } von { $size2 }, auf { $working_device }
