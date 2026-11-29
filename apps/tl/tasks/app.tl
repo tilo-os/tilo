@@ -504,7 +504,7 @@ destructive action remove_project(p: Project) (icon: .trash, label: "Delete proj
 
 /// Adds a task to a project at `status`. It is the project's primary action, so its key brings the
 /// person to the entry that adds there.
-primary action add_to(p: Project, title: Text, status: Option<Status> = .none) -> Task (
+primary action add_to(p: Project, title: Text = "", status: Option<Status> = .none) -> Task (
     icon: .plus,
     label: "New task",
 ) {
@@ -2002,7 +2002,7 @@ view project_list(p: Project) {
             ui.Docked {
                 foot: {
                     stack {
-                        std.add_entry("New task in {p.name}", new_task(tasks, p: p))
+                        std.add_entry("New task in {p.name}", add_to(p))
                     }
                 }
                 if listed.is_empty() {
@@ -2025,7 +2025,7 @@ view project_board(p: Project) {
                     ui.BoardList(title: s.label(), count: cards.counted()) {
                         on drop(moved: Task, at: Int): set_status(moved, s, at)
                         foot: {
-                            std.add_entry("New task", new_task(tasks, p: p, status: .some(s)))
+                            std.add_entry("New task", add_to(p, status: .some(s)))
                         }
                         for x in cards {
                             task_card(x, .some(p))
