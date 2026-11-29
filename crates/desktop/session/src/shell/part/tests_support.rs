@@ -20,6 +20,79 @@ pub(super) fn publish_time(link: &SessionLink, clock: &str) {
     );
 }
 
+/// Who is here, as the session publishes it: `rows` and `me` given as the fields they change,
+/// every other field as `Person` defaults it, so a field the device adds reaches every fixture.
+pub(super) fn publish_people(
+    link: &SessionLink,
+    everyone: &serde_json::Value,
+    me: &serde_json::Value,
+) {
+    use tilo_device_surfaces::people::{People, Person};
+    // A person's own fields, each as `Person` writes it, with what the test gives over them: a
+    // field the device leaves out when it says nothing (an absent call channel) is still one the
+    // test may name.
+    let filled = |given: &serde_json::Value| -> Vec<Person> {
+        let nothing = serde_json::to_value(Person::default()).expect("a person writes as JSON");
+        given
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| {
+                let mut full = nothing.clone();
+                for (field, value) in row.as_object().expect("a person is a record") {
+                    full[field] = value.clone();
+                }
+                serde_json::from_value(full).expect("a person reads")
+            })
+            .collect()
+    };
+    let mut all = filled(everyone);
+    let mine = filled(&serde_json::json!([me]));
+    let people = People {
+        rows: std::mem::take(&mut all),
+        me: mine.into_iter().next().unwrap_or_default(),
+        ..People::default()
+    };
+    link.publish_reading(
+        "session:people",
+        "so.tilo.device#People",
+        serde_json::to_value(people).expect("people write as JSON"),
+    );
+}
+
+/// The workspace's history as the session publishes it, holding one change by `author`.
+pub(super) fn publish_history(
+    link: &SessionLink,
+    author: &str,
+    summary: &str,
+    id: &str,
+    at_ms: i64,
+) {
+    use tilo_session_core::desktop::activity::vocabulary::{Activity, Author, Entry, Feed};
+    let entry = Entry {
+        id: id.to_owned(),
+        author: Author {
+            name: author.to_owned(),
+            ..Author::default()
+        },
+        summary: summary.to_owned(),
+        at_ms,
+        ..Entry::default()
+    };
+    let activity = Activity {
+        feed: Some(Feed {
+            entries: vec![entry],
+            ..Feed::default()
+        }),
+        ..Activity::default()
+    };
+    link.publish_reading(
+        "workspace.activity",
+        "so.tilo.history#Activity",
+        serde_json::to_value(activity).expect("the history writes as JSON"),
+    );
+}
+
 /// The notification centre the session publishes, holding `notices`.
 pub(super) fn publish_notices(link: &SessionLink, notices: &serde_json::Value) {
     link.publish_reading(

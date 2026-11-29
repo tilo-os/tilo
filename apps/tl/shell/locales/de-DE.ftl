@@ -2301,21 +2301,6 @@ d-vb456dpi = Liste
     .w-agents = Agenten
     .w-invite-someone = Jemanden einladen
 
-d-djpxekrm = Person in der Liste
-    .w-someone = Jemand
-    .w-their-changes = Ihre Änderungen
-    .w-wave-at = { $label } zuwinken
-    .w-stop-following = { $label } nicht mehr folgen
-    .w-follow = { $label } folgen
-
-d-vyjuo52r = Zeile einer Person
-    .w-someone = Jemand
-    .w-joined = Beigetreten um { $joined }
-    .w-join = Beitreten
-    .w-join-in = { $name } in { $call } beitreten
-    .w-go-where-works = Dorthin gehen, wo { $name } arbeitet
-    .w-go-there = Dorthin
-
 d-uw37p3tz = Titel der Liste
     .w-who-is-here = Wer hier ist
     .w-people = Personen
@@ -2668,7 +2653,6 @@ d-yt2eannm = Was die Wahl bedeutet
     .w-you-don-t-appear-and-you = Du erscheinst nicht, und du siehst die Zeiger anderer nicht
     .w-your-face-the-window-you-re = Dein Gesicht, das Fenster, in dem du bist, und dein Zeiger
 
-d-hwde6vlc = Zuletzt geändert
 
 d-qgu3tolx = Diktatkarte
 
@@ -2780,3 +2764,28 @@ d-k7o5dub6 = Berechtigung geben
 d-d2xsqu3k = Datenzugriff
 d-rthbcda7 = Apps & Dateien
 d-otodkiuy = Emoji
+
+
+d-4imt46ux = Änderungszeile
+
+d-66t7byzc = Alle Änderungen
+    .w-their-changes = Ihre Änderungen
+
+
+d-djpxekrm = Person in der Liste
+    .w-someone = Jemand
+    .w-wave-at = { $label } zuwinken
+    .w-stop-following = { $label } nicht mehr folgen
+    .w-follow = { $label } folgen
+
+d-vyjuo52r = Zeile einer Person
+    .w-someone = Jemand
+    .w-joined = Beigetreten um { $joined }
+    .w-join = Beitreten
+    .w-join-in = { $name } in { $call } beitreten
+    .w-go-there = Dorthin
+    .w-go-where-works = Dorthin gehen, wo { $name } arbeitet
+    .w-their-changes = Ihre Änderungen
+    .w-their-changes-for = Ihre Änderungen für { $name }
+    .w-open-what-changed-lately = Öffnen, was { $name } zuletzt geändert hat
+

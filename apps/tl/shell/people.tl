@@ -353,15 +353,6 @@ view person_listed(p: device.Person, board: device.People, group: Text, mirror: 
     ui.ListItem(value: p.key, group: if group != "" { group }) {
         person_row(p, board, mirror)
         menu: {
-            if not recent_of(p).is_empty() {
-                ui.MenuItem("Their changes", icon: .history) {
-                    on choose: session.activity(
-                        workspace: front_workspace(),
-                        view: "explore",
-                        author: .some(p.name),
-                    )
-                }
-            }
             if not p.agent {
                 ui.MenuItem("Wave at {label}", icon: .hand) {
                     on choose: device.wave(device.people, person: p.key)
@@ -418,6 +409,8 @@ fn spoken_details(p: device.Person) -> Text {
 /// person's row stands their screen, `mirror` tall, or the line that says why it does not: they
 /// keep where they are private, or nothing stands open there.
 view person_row(p: device.Person, board: device.People, mirror: Float) {
+    // The row's changes stand open under it while the person asks for them, and closed until.
+    state open: Bool = false
     let name = if p.name != "" { p.name } else { std.say("Someone") }
     let doing = doing_line(p)
     // Someone nobody named is told apart by when they joined: their name and face are every
@@ -476,6 +469,10 @@ view person_row(p: device.Person, board: device.People, mirror: Float) {
                             channel: p.call_channel ?? "",
                         )
                     }
+                } else if board.rows.any(r -> r.call != "" and (r.call_channel ?? "") != "") {
+                    // Someone here has a call to join, so every row keeps Join's place: the names
+                    // do not shift when a call starts.
+                    ui.Text("", min: 2rem)
                 }
                 // Follow and Wave stand on the row itself, for any row, software included: an
                 // agent that has published no view yet is followed as it arrives.
@@ -497,19 +494,40 @@ view person_row(p: device.Person, board: device.People, mirror: Float) {
                         on press: device.go_to(device.people, person: p.key)
                     }
                 }
+                // A row whose person changed something opens in place to the last few, on the
+                // shell's own disclosure: the chevron turns and the rows below move down.
+                if not recent_of(p).is_empty() {
+                    ui.Button(
+                        "Their changes",
+                        icon: if open { .chevron_up } else { .chevron_down },
+                        icon_only: true,
+                        size: .small,
+                        role: .plain,
+                        accessible_name: std.say("Their changes for {name}"),
+                        description: std.say("Open what {name} changed lately"),
+                    ) {
+                        on press: set(open, not open)
+                    }
+                }
             }
         }
         below: {
             // Their screen, or the line that says why it is not shown, is part of their row: it
-            // starts in the name's column and moves, hovers and is read with the row. Under it,
-            // what they changed here lately, as quiet lines of their row: what the workspace's
-            // history names them in, so a row says what someone is working on beyond the window
-            // they are looking at.
+            // starts in the name's column and moves, hovers and is read with the row. What they
+            // changed lately stands under it while their disclosure is open, each change opening
+            // the workspace's history at it.
             stack(gap: .none) {
                 if not p.agent and mirror > 0.0 {
                     screen_under(p, mirror, followed)
                 }
-                recent_under(p)
+                if open {
+                    for e in recent_of(p) {
+                        change_row(p, e)
+                    }
+                    if not recent_of(p).is_empty() {
+                        all_changes_row(p)
+                    }
+                }
             }
         }
         on activate: device.show_person(device.people, person: p.key)
@@ -540,20 +558,30 @@ fn moment(at_ms: Int) -> Time {
     Time("1970-01-01T00:00:00Z") + Duration(at_ms / 1000)
 }
 
-/// The last things a person changed, under their row as quiet lines with when: what they are
-/// working on beyond the window they are in. A person the history names no change of shows none.
-view recent_under(p: device.Person) {
-    let recent = recent_of(p)
-    if not recent.is_empty() {
-        stack(gap: .none) {
-            for e in recent {
-                row(gap: .related, align: .center) {
-                    ui.Text(e.summary, role: .caption, secondary: true, lines: 1, truncate)
-                    spacer
-                    ui.Time(moment(e.at_ms), role: .caption, past: true, secondary: true)
-                }
-            }
+/// One thing `p` changed, as a row of the roster under theirs while their disclosure is open: a
+/// press opens the workspace's history at that change.
+view change_row(p: device.Person, e: history.Entry) {
+    ui.ListRow(e.summary, icon: .history, lead: 1) {
+        trailing: {
+            ui.Time(moment(e.at_ms), role: .caption, past: true, secondary: true)
         }
+        on activate: session.activity(
+            workspace: front_workspace(),
+            view: "explore",
+            author: .some(p.name),
+            entry: .some(e.id),
+        )
+    }
+}
+
+/// The way into everything `p` changed, at the end of their open changes.
+view all_changes_row(p: device.Person) {
+    ui.ListRow("Their changes", icon: .arrow_right, lead: 1) {
+        on activate: session.activity(
+            workspace: front_workspace(),
+            view: "explore",
+            author: .some(p.name),
+        )
     }
 }
 

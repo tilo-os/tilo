@@ -3024,3 +3024,116 @@ fn the_shell_speaks_the_persons_language_and_follows_it_live() {
         part.accessible_labels()
     );
 }
+
+/// A person's row whose person changed something opens in place to their changes on the shell's
+/// own disclosure, and each change opens the workspace's history at it. Join keeps its place on
+/// rows where nobody has a call of their own, so names do not shift when one starts.
+#[test]
+fn a_person_row_opens_to_their_changes_and_join_keeps_its_place() {
+    use tilo_ui_base::motion;
+
+    let _settled = motion::testing::settled();
+    let (mut part, link) = part_with(reading());
+    let me = serde_json::json!({
+        "key": "self", "name": "Pat", "me": true, "availability": "available",
+    });
+    let ada = serde_json::json!({
+        "key": "a1", "name": "Ada", "colour": "c06060", "availability": "available",
+    });
+    // Two rows of one long name, one of them in a call: what Join takes on one row, the other
+    // must keep, so the name has the same room on both and reads the same.
+    let long = "Alexandria Montgomery-Castellanos, Countess of the Far Reaches and Keeper of the Long Name";
+    let sam = serde_json::json!({
+        "key": "s1", "name": long, "colour": "4060c0", "availability": "available",
+    });
+    let bo = serde_json::json!({
+        "key": "b1", "name": long, "colour": "60a060", "availability": "available",
+        "call": "Lounge", "call_channel": "lounge",
+    });
+    super::tests_support::publish_people(&link, &serde_json::json!([ada, sam, bo]), &me);
+    // One change, Ada's, as the workspace's history names it.
+    let entry = "00112233445566778899aabbccddeeff";
+    super::tests_support::publish_history(&link, "Ada", "Edited Welcome", entry, 1_760_000_000_000);
+    super::tests_support::publish_overlays(&link, "people", false);
+    for _ in 0..8 {
+        part.prepare_frame();
+        part.draw();
+    }
+    // Join's place is kept on the row whose person has no call, since Bo here has one: the long
+    // name reads as wide on both rows, so it does not shift when a call starts.
+    let mut widths: Vec<f64> = part
+        .text_bounds_all(long)
+        .into_iter()
+        .map(|(_, _, width, _)| width)
+        .collect();
+    // The row titles are the widest runs: a heading or a fact may repeat the name too.
+    widths.sort_by(f64::total_cmp);
+    let widths = &widths[widths.len().saturating_sub(2)..];
+    assert_eq!(
+        widths.len(),
+        2,
+        "both rows draw the name, failed {:?}",
+        part.take_view_failures()
+    );
+    assert!(
+        widths[0] + 1.0 >= widths[1],
+        "Join's place is kept where nobody has a call: the name reads {widths:?}"
+    );
+    // The change stands closed until the row's chevron asks for it.
+    assert!(
+        !part
+            .accessible_labels()
+            .iter()
+            .any(|label| label.contains("Edited Welcome")),
+        "a row's changes are closed until asked for: {:?}",
+        part.accessible_labels()
+    );
+    let chevron = "Their changes for Ada";
+    assert!(
+        part.control_bounds(chevron).is_some(),
+        "the row whose person changed something offers their changes: {:?}",
+        part.accessible_labels()
+    );
+    let before = link.asked.borrow().len();
+    // The panel takes the press it is given: waving at a row asks the session to wave.
+    click(&mut part, "Wave at Ada");
+    assert!(
+        link.asked.borrow().len() > before,
+        "the panel takes a press on a row's control: {:?}",
+        link.asked.borrow()
+    );
+    let before = link.asked.borrow().len();
+    click(&mut part, chevron);
+    assert!(
+        part.accessible_labels()
+            .iter()
+            .any(|label| label.contains("Edited Welcome")),
+        "the row opens in place to what they changed: {:?}; asked: {:?}",
+        part.accessible_labels(),
+        link.asked.borrow()
+    );
+    // The change opens the workspace's history at it, for that person.
+    click(&mut part, "Edited Welcome");
+    let asked = link
+        .asked
+        .borrow()
+        .iter()
+        .skip(before)
+        .find(|(ask, _)| ask.action == "activity")
+        .map(|(ask, _)| ask.clone());
+    let Some(asked) = asked else {
+        panic!("a press asks for the history: {:?}", link.asked.borrow());
+    };
+    assert_eq!(
+        asked.arguments.get("author"),
+        Some(&serde_json::json!("Ada"))
+    );
+    assert_eq!(
+        asked.arguments.get("entry"),
+        Some(&serde_json::json!(entry))
+    );
+    assert_eq!(
+        asked.arguments.get("view"),
+        Some(&serde_json::json!("explore"))
+    );
+}
