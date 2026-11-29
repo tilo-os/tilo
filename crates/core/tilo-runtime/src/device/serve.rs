@@ -949,8 +949,8 @@ async fn open_peer(state: &Path, home: &Path) -> anyhow::Result<super::peer::Pee
 }
 
 /// Run the peer: the person's workspaces' folders, as their server lists them to `daemon`'s
-/// account and its own workspace service keeps them ([`super::peer::Peer::keep`]). A computer
-/// with no login shows none here, and says why.
+/// account and its own workspace service keeps them ([`super::peer::Peer::keep`]). A device whose
+/// person names no server shows none here, and says that it is logged in and why.
 async fn keep_peer(daemon: Arc<Daemon>, home: PathBuf, state: PathBuf) {
     let peer = match open_peer(&state, &home).await {
         Ok(peer) => Arc::new(peer),
@@ -971,7 +971,7 @@ async fn keep_peer(daemon: Arc<Daemon>, home: PathBuf, state: PathBuf) {
         *NOT_IN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(tilo_api::daemon::enter::NOT_LOGGED_IN.to_owned());
+            Some(tilo_api::daemon::enter::NO_SERVER_NAMED.to_owned());
         return;
     };
     drop(account);

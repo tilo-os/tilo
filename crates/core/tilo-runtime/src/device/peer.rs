@@ -189,7 +189,7 @@ impl Peer {
             };
             let Some(account) = account else {
                 *super::serve::NOT_IN.lock_recover() =
-                    Some(tilo_api::daemon::enter::NOT_LOGGED_IN.to_owned());
+                    Some(tilo_api::daemon::enter::NO_SERVER_NAMED.to_owned());
                 tokio::time::sleep(PEER_LOOK).await;
                 continue;
             };

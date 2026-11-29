@@ -28,6 +28,13 @@ pub const UNREACHED: &str = "Tilo can't be reached from here right now; try agai
 /// What a computer with no login says.
 pub const NOT_LOGGED_IN: &str = "This computer is not logged in to Tilo. Ask the person to run `tilo device add` on one of their devices and give you the ticket it prints; then run tilo login with it, like: tilo login tilo1…";
 
+/// What a logged-in device says of its workspaces' folders while its person's workspace names
+/// no server of theirs: it is one of their devices and keeps the workspaces it hosts, and no
+/// server lists any for it to keep a folder of.
+pub const NO_SERVER_NAMED: &str = "This computer is logged in to Tilo as one of the person's \
+     devices. Their workspace names no server of theirs, so no server lists workspaces whose \
+     folders it keeps here; the workspaces this computer hosts answer `tilo -w <workspace> ls`.";
+
 /// What a device of the person's says while it reaches none of their servers, which a browser's
 /// sign-in and the steps of a computer's login are answered through: it is logged in, and waits.
 pub const NO_SERVER_YET: &str = "This computer is one of the person's devices, but it reaches none \
