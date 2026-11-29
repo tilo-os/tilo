@@ -1063,7 +1063,15 @@ impl Core {
             return run.args.iter().find_map(|arg| self.submit_label_of(arg));
         }
         let declared = self.registry.borrow().action_package(&run.action).is_some();
-        declared.then(|| self.action_label(&run.action))
+        // The person reads the field's action in the window's language, as the bar's button for
+        // the same action does, never in the words its package declares it in.
+        declared.then(|| {
+            self.word_args(
+                &tilolang::messages::key_of(&run.action),
+                &[],
+                &self.action_label(&run.action),
+            )
+        })
     }
 
     /// `ui_choose`: the press of the case option `a(0)` takes the case `a(1)` into the field the
