@@ -116,7 +116,7 @@ setup = "property-cases"
 command = [
     "bash", "tools/build-sibling-binaries.sh",
     "tilolang-process:tilolang-process=tilolang-process/app-launch", "launcher:tilo-launcher=launcher/dev-overrides",
-    "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents",
+    "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents", "tilo-cli:tilo",
 ]
 
 [[profile.default.scripts]]
