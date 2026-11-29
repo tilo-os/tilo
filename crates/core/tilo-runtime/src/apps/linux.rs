@@ -306,7 +306,7 @@ pub(super) fn window(
         .as_deref()
         .ok_or_else(|| refuse("it names no Tilo runtime".to_owned()))?;
     let (module, surface) = window_files(&original.installed).map_err(refuse)?;
-    let display = std::os::unix::net::UnixStream::connect(wayland_socket()?)
+    let display = tilo_socket::connect(&wayland_socket()?)
         .map_err(|error| refuse(format!("the Wayland display: {error}")))?;
     let (ours, theirs) = runtime_portal::process_link::pair()
         .map_err(|error| refuse(format!("its link: {error}")))?;
