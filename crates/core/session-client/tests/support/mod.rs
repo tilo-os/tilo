@@ -324,11 +324,10 @@ impl DaemonHost {
         format!("https://{}", self.daemon.web())
     }
 
-    /// The release of `app` the server has installed, as a workspace's `install-app` records
-    /// one: what a flow installs into a workspace the server keeps, as a person's own install
-    /// does.
-    pub fn app_release(&self, app: &str) -> Option<serde_json::Value> {
-        self.daemon.app_release(app)
+    /// The `.tapp` of `app` the server has installed: what a flow hands a workspace and installs
+    /// there, as a person's own install does.
+    pub fn app_tapp(&self, app: &str) -> Option<std::path::PathBuf> {
+        self.daemon.app_tapp(app)
     }
 
     /// The end of the server's log, `lines` of it, for a failure that says why.

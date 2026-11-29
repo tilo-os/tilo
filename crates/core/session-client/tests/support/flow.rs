@@ -770,27 +770,32 @@ pub async fn make_agent(device: &Device, workspace: &str, name: &str, id: &str) 
 
 /// Start `app` in `workspace` (its UUID) on the workspace's host, with no window, as `device`
 /// asks it: the instance its records and its agents' turns run in there. The workspace runs the
-/// app first: `release`, as the server's own install names it, is installed through the
-/// workspace's install, as a person opening the app here installs it, so the record its instance
-/// serves has its root before it starts. `None` starts an app the workspace already runs.
-pub async fn start_app(device: &Device, workspace: &str, app: &str, release: Option<Value>) {
+/// app first: its package `tapp`, as the server has it installed, is handed over and installed
+/// through the workspace's own install, as a person's install hands one over, so what the
+/// workspace runs has its file and the root of its record before the instance starts. `None`
+/// starts an app the workspace already runs.
+pub async fn start_app(
+    device: &Device,
+    workspace: &str,
+    app: &str,
+    tapp: Option<&std::path::Path>,
+) {
     use tilo_actions::remote::{APPLICATION_RESOURCE_PREFIX, APPLICATION_START_ACTION};
     let id = WorkspaceId::parse(workspace).expect("a workspace's id");
-    if let Some(release) = release {
-        let mut arguments = release.as_object().cloned().unwrap_or_default();
-        // The install leaves alone a version the workspace already runs.
-        arguments.insert("if_absent".to_owned(), Value::Bool(true));
-        ask_target(
-            device,
-            id,
-            RemoteActionTarget::workspace_governance(
-                workspace,
-                tilo_action_policy::roles::governance::INSTALL_APP,
-            ),
-            Value::Object(arguments),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("the workspace installs {app}: {error:?}"));
+    if let Some(tapp) = tapp {
+        let package =
+            std::fs::read(tapp).unwrap_or_else(|error| panic!("{} reads: {error}", tapp.display()));
+        let runtime = tokio::runtime::Handle::current();
+        let mut ask = |verb: &str, arguments: Value| {
+            let target = RemoteActionTarget::workspace_governance(workspace, verb);
+            tokio::task::block_in_place(|| {
+                runtime
+                    .block_on(ask_target(device, id, target, arguments))
+                    .map_err(|error| format!("{error:?}"))
+            })
+        };
+        tilo_runtime::device::install_package(&package, &mut ask)
+            .unwrap_or_else(|error| panic!("the workspace installs {app}: {error}"));
         let running = apps(device, id, workspace).await;
         assert!(
             running.iter().any(|listed| listed == app),

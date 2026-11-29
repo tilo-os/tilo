@@ -162,14 +162,13 @@ impl ServerDaemon {
         self.home.path().join("runtime/tilo/native.sock")
     }
 
-    /// The release of `app` this server has installed, as a workspace's `install-app` records
-    /// one: the app, its version, package root and publisher, and the surface its payload
-    /// carries. `None` for an app it does not have.
+    /// The `.tapp` of `app` this server has installed: the package a test hands a workspace and
+    /// installs there, as a person's own install does. `None` for an app it does not have.
     #[must_use]
-    pub fn app_release(&self, app: &str) -> Option<serde_json::Value> {
-        let releases = std::fs::read(self.home.path().join("installed/releases.json")).ok()?;
-        let releases: serde_json::Value = serde_json::from_slice(&releases).ok()?;
-        releases.get(app).cloned()
+    pub fn app_tapp(&self, app: &str) -> Option<PathBuf> {
+        let tapps = std::fs::read(self.home.path().join("installed/tapps.json")).ok()?;
+        let tapps: serde_json::Value = serde_json::from_slice(&tapps).ok()?;
+        tapps.get(app)?.as_str().map(PathBuf::from)
     }
 
     /// What the daemon logged, for a failure that says why.

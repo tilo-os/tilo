@@ -521,9 +521,9 @@ async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
     flow::make_agent(&laptop, &f.work, "Scout", "scout").await;
     let chat = f
         .host
-        .app_release("so.tilo.chat")
+        .app_tapp("so.tilo.chat")
         .expect("the server has Chat installed");
-    flow::start_app(&laptop, &f.work, "so.tilo.chat", Some(chat)).await;
+    flow::start_app(&laptop, &f.work, "so.tilo.chat", Some(&chat)).await;
 
     let sent = flow::write_to(&laptop, f.work_id(), f.person, "scout", QUESTION)
         .await

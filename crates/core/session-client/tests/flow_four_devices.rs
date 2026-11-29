@@ -551,9 +551,9 @@ async fn flow_laptop_asleep_mid_turn_the_server_finishes_it() {
     flow::make_agent(&laptop, &f.work, "Scout", "scout").await;
     let chat = f
         .host
-        .app_release("so.tilo.chat")
+        .app_tapp("so.tilo.chat")
         .expect("the server has Chat installed");
-    flow::start_app(&laptop, &f.work, "so.tilo.chat", Some(chat)).await;
+    flow::start_app(&laptop, &f.work, "so.tilo.chat", Some(&chat)).await;
     flow::write_to(
         &laptop,
         f.work_id(),
