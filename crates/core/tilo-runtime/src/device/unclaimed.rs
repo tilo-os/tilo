@@ -574,17 +574,19 @@ pub const SIGN_IN_UNFINISHED: &str = "This computer's Tilo sign-in did not finis
      finished from what it kept. Sign in again with a ticket from one of the person's devices \
      (`tilo login <ticket>`).";
 
-/// Finish a sign-in that stopped between its writes: the certificate the person's root signed
-/// for this computer's device key is kept, and the entry the login wrote beside it, while no
-/// identity here names them. A killed daemon, or an app taken away mid-sign-in, leaves that:
-/// the identity is written here from the certificate, which is the last step the login had left,
-/// so the person's services start rather than waiting for a sign-in that will never be answered
-/// again. A sign-in that stopped before it named where this computer enters is said plainly,
-/// its certificate dropped, since only signing in again finishes it.
+/// Finish a sign-in that stopped between its writes, from the entry the login wrote: the
+/// certificate the person's root signed for this computer's device key is filed from the entry
+/// first, then the identity is written, which is the last step the login had left. A login
+/// writes its entry before its certificate, so a killed daemon or an app taken away mid-sign-in
+/// leaves an entry that says where this computer enters and what it is; the next start finishes
+/// it rather than waiting for a sign-in that will never be answered again.
+///
+/// A certificate with no entry beside it names nowhere to enter, so it cannot be finished here
+/// and is said plainly and dropped: only signing in again does.
 ///
 /// # Errors
-/// The identity cannot be written. A certificate that names nothing here any more is dropped
-/// with the message, so the next start is a computer that never signed in.
+/// The certificate or the identity cannot be written. A certificate that names nothing here any
+/// more is dropped with the message, so the next start is a computer that never signed in.
 pub(crate) fn finish_stopped_sign_in(
     place: &Place,
     key: &SigningKey,
@@ -595,9 +597,10 @@ pub(crate) fn finish_stopped_sign_in(
         return Ok(());
     }
     let keys = place.keys();
-    let Some(stopped) = tilo_device_identity::login::filed_entry(place) else {
-        // A certificate a login filed and no entry beside it: it stopped before it named where
-        // this computer enters, so nothing here can reach the person's workspaces.
+    let Some(stopped) = tilo_device_identity::login::kept_entry(place) else {
+        // A certificate filed with no entry beside it: nothing here says where to enter, so
+        // nothing kept can finish it. Whether a login filed it before an entry was lost, or
+        // another program filed it, a computer that waits on it waits for nothing.
         let Some(cert) = tilo_device_identity::login::served_cert(keys) else {
             return Ok(());
         };
@@ -614,6 +617,14 @@ pub(crate) fn finish_stopped_sign_in(
     if stopped.cert.capabilities.can_admit_devices {
         return Ok(());
     }
+    // The login stopped between its two writes, or between the certificate and the identity:
+    // filing the certificate from the entry is either writing what it never wrote or writing
+    // the same certificate again.
+    tilo_device_identity::login::file_certificate(place, &stopped.cert).map_err(|error| {
+        io::Error::other(format!(
+            "this computer's sign-in could not be finished: {error}"
+        ))
+    })?;
     let dir = crate::device::services::this_accounts_root_dir()?;
     match tilo_identity::provisioning::adopt_login_certificate(
         &dir,

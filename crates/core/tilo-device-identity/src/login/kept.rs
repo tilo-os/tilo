@@ -163,12 +163,12 @@ impl Device {
 
 /// The file a login's entry is kept in, under the login's place: where this computer enters its
 /// person's workspaces, and as which of their devices.
-const ENTRY: &str = "entry.json";
+pub const ENTRY: &str = "entry.json";
 
 /// Write down where this computer enters, as the login that made it one of the person's devices
 /// answered ([`Device`]): a daemon that starts again, in a process of its own or in the app's,
 /// enters through it before it holds a copy of the person's own workspace, which names the same
-/// server once it arrives.
+/// server once it arrives. A login writes it before the certificate it carries ([`file_login`]).
 ///
 /// # Errors
 /// The entry cannot be written.
@@ -180,14 +180,11 @@ pub fn file_entry(place: &Place, device: &Device) -> Result<()> {
 
 /// The entry the last login wrote in `place`, once its certificate for this computer's device
 /// key is the one the entry names: the device as a daemon that starts again enters through it.
-/// `None` on a computer that never logged in, or whose entry is unreadable.
+/// `None` on a computer that never logged in, or whose entry is unreadable, or names another key,
+/// or whose certificate is not yet the one it carries ([`kept_entry`]).
 #[must_use]
 pub fn filed_entry(place: &Place) -> Option<Device> {
-    let bytes = std::fs::read(place.dir.join(ENTRY)).ok()?;
-    let device: Device = serde_json::from_slice(&bytes).ok()?;
-    if device.cert.device_public_key != this_device(&place.keys).ok()? {
-        return None;
-    }
+    let device = kept_entry(place)?;
     let filed = read_device_cert(
         &place
             .keys
@@ -195,6 +192,36 @@ pub fn filed_entry(place: &Place) -> Option<Device> {
     )
     .ok()?;
     (filed == device.cert).then_some(device)
+}
+
+/// The entry the last login wrote in `place`, when it names this computer's device key: where
+/// this computer enters, and as which of the person's devices, as the login answered it. The
+/// certificate the entry carries may not be filed beside it yet: [`file_login`] writes the entry
+/// first, so a login stopped between its two writes leaves this, and a start finishes it.
+/// `None` on a computer that never logged in, or whose entry is unreadable or names another key.
+#[must_use]
+pub fn kept_entry(place: &Place) -> Option<Device> {
+    let bytes = std::fs::read(place.dir.join(ENTRY)).ok()?;
+    let device: Device = serde_json::from_slice(&bytes).ok()?;
+    (device.cert.device_public_key == this_device(&place.keys).ok()?).then_some(device)
+}
+
+/// Write down the login a ticket's answer made of this computer ([`Device`]), as one filing: the
+/// entry that names where it enters, then the certificate the person's root signed for its device
+/// key ([`file_certificate`]).
+///
+/// The entry is written first because it carries the whole answer, the certificate among it: a
+/// login stopped between the two writes leaves an entry a start finishes from ([`kept_entry`]),
+/// where a certificate written first would name a person whose workspaces nothing kept says how
+/// to reach. Neither write is ever half a file, so a start reads the entry or not, and the
+/// certificate or not.
+///
+/// # Errors
+/// The entry cannot be written, or the certificate is for another key than this computer's or
+/// cannot be written.
+pub fn file_login(place: &Place, device: &Device) -> Result<()> {
+    file_entry(place, device)?;
+    file_certificate(place, &device.cert)
 }
 
 /// File `cert`, the certificate a person's root signed for this computer's device key, among the

@@ -366,13 +366,31 @@ fn signed_for(root: &SigningKey, key: &SigningKey, label: &str) -> tilo_user_ide
     cert
 }
 
-/// A sign-in killed between its writes leaves the certificate and the entry a login files, and no
-/// identity naming them. The next start finishes it from what it kept: its person's services
-/// start as the person the certificate names instead of waiting for a sign-in that is over.
+/// What a login answers for this computer, whose key is `key`: the person's root `person` signed
+/// its certificate, and it enters through no server of theirs yet.
+fn logged_in_as(
+    key: &SigningKey,
+    person: &SigningKey,
+    label: &str,
+) -> tilo_device_identity::login::Device {
+    let cert = signed_for(person, key, label);
+    tilo_device_identity::login::Device {
+        site: "tilo.sh".to_owned(),
+        host_origin: "https://tilo.sh".to_owned(),
+        workspace: "phone".to_owned(),
+        workspace_name: None,
+        agent: "tilo".to_owned(),
+        server_cert: cert.clone(),
+        cert,
+        server_address: None,
+    }
+}
+
+/// A login killed as it wrote its entry wrote nothing: the next start has nothing to finish, and
+/// goes on waiting for a sign-in as a computer that never had one.
 #[test]
-fn a_sign_in_that_stopped_between_its_writes_is_finished_at_the_next_start() {
-    let test = "device::unclaimed_tests::\
-                a_sign_in_that_stopped_between_its_writes_is_finished_at_the_next_start";
+fn a_login_stopped_before_its_entry_is_a_computer_that_never_signed_in() {
+    let test = "device::unclaimed_tests::a_login_stopped_before_its_entry_is_a_computer_that_never_signed_in";
     let Some(profile) = super::services::tests::isolated_profile(test) else {
         return;
     };
@@ -380,29 +398,123 @@ fn a_sign_in_that_stopped_between_its_writes_is_finished_at_the_next_start() {
     let _taken = super::services::tests::taking_the_device_key();
     let keys = tilo_identity::provisioning::collaboration_identity_paths();
     let key = tilo_device_identity::persist::taken_device_key(&keys).unwrap();
-    let place = Place::here(keys).unwrap();
-    let person = SigningKey::from_bytes(&[0x33; 32]);
-    let cert = signed_for(&person, &key, "phone");
-    // The login's writes, in its order, stopped before the identity it makes of them.
-    tilo_device_identity::login::file_certificate(&place, &cert).unwrap();
-    let device = tilo_device_identity::login::Device {
-        site: "tilo.sh".to_owned(),
-        host_origin: "https://tilo.sh".to_owned(),
-        workspace: "phone".to_owned(),
-        workspace_name: None,
-        agent: "tilo".to_owned(),
-        cert: cert.clone(),
-        server_cert: cert,
-        server_address: None,
+    let place = Place::here(keys.clone()).unwrap();
+    let device = logged_in_as(&key, &SigningKey::from_bytes(&[0x41; 32]), "phone");
+
+    // The cut is the login's own first write: the path it writes is taken by a directory, so the
+    // login stops there as a process killed as it wrote stops, having published nothing.
+    let entry = place.dir().join(tilo_device_identity::login::ENTRY);
+    std::fs::create_dir(&entry).unwrap();
+    tilo_device_identity::login::file_login(&place, &device)
+        .expect_err("the login stops at its first write");
+    std::fs::remove_dir(&entry).unwrap();
+
+    assert!(
+        tilo_device_identity::login::kept_entry(&place).is_none()
+            && tilo_device_identity::login::served_cert(&keys).is_none(),
+        "a login cut before its first write kept nothing"
+    );
+    super::unclaimed::finish_stopped_sign_in(&place, &key, &profile, own)
+        .expect("nothing was kept, so nothing is left to finish");
+    assert!(
+        !claimed(&place, &key, &profile, own),
+        "the person's services wait for a sign-in rather than start as nobody"
+    );
+}
+
+/// A login killed between writing its entry and writing the certificate the entry carries leaves
+/// the entry alone. The next start files the certificate from the entry and writes the identity,
+/// so the person's services start as their device instead of waiting on a sign-in that is over.
+#[test]
+fn a_login_stopped_between_its_entry_and_certificate_is_finished_at_the_next_start() {
+    let test = "device::unclaimed_tests::\
+                a_login_stopped_between_its_entry_and_certificate_is_finished_at_the_next_start";
+    let Some(profile) = super::services::tests::isolated_profile(test) else {
+        return;
     };
-    tilo_device_identity::login::file_entry(&place, &device).unwrap();
+    let own = crate::device::services::this_account_uid();
+    let _taken = super::services::tests::taking_the_device_key();
+    let keys = tilo_identity::provisioning::collaboration_identity_paths();
+    let key = tilo_device_identity::persist::taken_device_key(&keys).unwrap();
+    let place = Place::here(keys.clone()).unwrap();
+    let person = SigningKey::from_bytes(&[0x42; 32]);
+    let device = logged_in_as(&key, &person, "phone");
+
+    // The cut is the login's own second write: the entry is published, and the certificate's
+    // path is taken by a directory, so the login stops before the certificate is.
+    let certificate = keys.device_cert_for_user(&device.cert.user_public_key);
+    std::fs::create_dir_all(&certificate).unwrap();
+    tilo_device_identity::login::file_login(&place, &device)
+        .expect_err("the login stops at its second write");
+    std::fs::remove_dir(&certificate).unwrap();
+
+    assert_eq!(
+        tilo_device_identity::login::kept_entry(&place).as_ref(),
+        Some(&device),
+        "the entry the login wrote says where this computer enters"
+    );
+    assert!(
+        tilo_device_identity::login::filed_entry(&place).is_none(),
+        "the certificate the entry carries is not filed beside it yet"
+    );
     assert!(
         !claimed(&place, &key, &profile, own),
         "the identity record is what a killed sign-in leaves out"
     );
 
     super::unclaimed::finish_stopped_sign_in(&place, &key, &profile, own)
-        .expect("the sign-in is finished from the certificate it kept");
+        .expect("the sign-in is finished from the entry it kept");
+
+    assert!(
+        claimed(&place, &key, &profile, own),
+        "the person's services start as the person the certificate names"
+    );
+    assert_eq!(
+        tilo_device_identity::login::filed_entry(&place).as_ref(),
+        Some(&device),
+        "the certificate is filed from the entry, and a start can enter through it"
+    );
+}
+
+/// A login killed after it filed its entry and certificate but before it wrote the identity
+/// leaves both; the next start writes the identity, which is the last step the login had left.
+#[test]
+fn a_login_stopped_between_its_certificate_and_identity_is_finished_at_the_next_start() {
+    let test = "device::unclaimed_tests::\
+                a_login_stopped_between_its_certificate_and_identity_is_finished_at_the_next_start";
+    let Some(profile) = super::services::tests::isolated_profile(test) else {
+        return;
+    };
+    let own = crate::device::services::this_account_uid();
+    let _taken = super::services::tests::taking_the_device_key();
+    let keys = tilo_identity::provisioning::collaboration_identity_paths();
+    let key = tilo_device_identity::persist::taken_device_key(&keys).unwrap();
+    let place = Place::here(keys.clone()).unwrap();
+    let person = SigningKey::from_bytes(&[0x43; 32]);
+    let device = logged_in_as(&key, &person, "phone");
+    tilo_device_identity::login::file_login(&place, &device).unwrap();
+
+    // The cut is the identity's own first write: the person's key path is taken by a directory,
+    // so the login stops there, with everything it filed before it.
+    std::fs::create_dir_all(&keys.user_pubkey).unwrap();
+    let cut = tilo_identity::provisioning::adopt_login_certificate(
+        &crate::device::services::this_accounts_root_dir().unwrap(),
+        &keys,
+        &device.cert,
+        tilo_clock::unix_now_ns(),
+    );
+    assert!(
+        cut.is_err(),
+        "the login stops at the identity's first write"
+    );
+    std::fs::remove_dir(&keys.user_pubkey).unwrap();
+    assert!(
+        !claimed(&place, &key, &profile, own),
+        "the identity record is what a killed sign-in leaves out"
+    );
+
+    super::unclaimed::finish_stopped_sign_in(&place, &key, &profile, own)
+        .expect("the sign-in is finished from what it kept");
 
     assert!(
         claimed(&place, &key, &profile, own),
@@ -423,13 +535,12 @@ fn a_sign_in_that_stopped_between_its_writes_is_finished_at_the_next_start() {
         .expect("a sign-in already finished is left as it is");
 }
 
-/// A sign-in killed before it named where this computer enters keeps a certificate nothing here
-/// can reach the person's workspaces with. The start says so and drops it, so the computer is one
-/// that never signed in rather than one that waits forever for a sign-in it cannot finish.
+/// A certificate with no entry beside it names nowhere to enter, so nothing kept can finish it.
+/// The start says so and drops it, so the computer is one that never signed in rather than one
+/// that waits forever for a sign-in it cannot finish.
 #[test]
-fn a_sign_in_that_stopped_before_its_entry_is_said_and_its_certificate_dropped() {
-    let test = "device::unclaimed_tests::\
-                a_sign_in_that_stopped_before_its_entry_is_said_and_its_certificate_dropped";
+fn a_certificate_with_no_entry_beside_it_is_said_and_dropped() {
+    let test = "device::unclaimed_tests::a_certificate_with_no_entry_beside_it_is_said_and_dropped";
     let Some(profile) = super::services::tests::isolated_profile(test) else {
         return;
     };
@@ -442,7 +553,7 @@ fn a_sign_in_that_stopped_before_its_entry_is_said_and_its_certificate_dropped()
     tilo_device_identity::login::file_certificate(&place, &cert).unwrap();
 
     let error = super::unclaimed::finish_stopped_sign_in(&place, &key, &profile, own)
-        .expect_err("a sign-in that named nowhere to enter cannot be finished");
+        .expect_err("a certificate that names nowhere to enter cannot be finished");
     assert!(
         error.to_string().contains("Tilo sign-in did not finish")
             && error.to_string().contains("Sign in again"),
