@@ -385,25 +385,57 @@ async fn taken_in(workspaces: &Arc<ServiceWorkspaces>, device: &Device, own: &st
     // the address its host keeps it at is what the member copy is taken in by. Only the entry's
     // own answer is an admission: a connection that came up without it leaves the workspace to be
     // entered again.
-    let admitted = match entered.join(own).await {
-        Ok(_) => {
+    //
+    // The wait ends two ways, and both are answers. The device that serves the workspace may let
+    // this one in; or the workspace arrives here to keep, because the device that served it handed
+    // it over while this one waited on it. The copy that arrived is this device's to serve, so
+    // waiting on the device that let go of it says nothing about what this one holds: that wait is
+    // over, and it enters nothing.
+    let admitted = tokio::select! {
+        answer = entered.join(own) => match answer {
+            Ok(_) => {
+                refused(own, None);
+                true
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    workspace = %own,
+                    "the person's own workspace did not let this device in"
+                );
+                refused(own, Some(format!("{error:#}")));
+                false
+            }
+        },
+        () = kept_here(workspaces, own) => {
+            tracing::info!(
+                workspace = %own,
+                "the person's own workspace was handed to this device while it waited to join it"
+            );
             refused(own, None);
             true
-        }
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                workspace = %own,
-                "the person's own workspace did not let this device in"
-            );
-            refused(own, Some(format!("{error:#}")));
-            false
         }
     };
     workspaces.hold(&entered).await;
     let held = kept_within(workspaces, own).await;
     entered.close();
     (admitted, held)
+}
+
+/// Answer once this device keeps `own`, which it may already: what ends a wait on a device that
+/// stopped serving the workspace it handed here. Told by the workspaces this device holds, so a
+/// copy taken in between two reads wakes it rather than waiting out a period.
+async fn kept_here(workspaces: &Arc<ServiceWorkspaces>, own: &str) {
+    let mut holds = workspaces.holds_changed();
+    loop {
+        // Subscribed before the read: a copy taken in between the two is not missed.
+        if workspaces.copies().state(own).await.is_some() {
+            return;
+        }
+        if holds.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+    }
 }
 
 /// Wait until this device keeps `own`, at most [`KEPT_WITHIN`]: the copy its entry brings is
@@ -499,4 +531,34 @@ pub(crate) fn server_among(
 #[must_use]
 pub(crate) fn agent_of(label: &str) -> &str {
     tilo_device_identity::login::agent_of(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device waiting to be let into a workspace stops waiting when that workspace is taken in
+    /// here: the device that was to serve it let go of it, and the copy that arrived is this one's
+    /// to serve.
+    #[tokio::test]
+    async fn a_workspace_kept_here_ends_the_wait_to_be_let_in() {
+        use tilo_desktop_model::WorkspaceId;
+        let own = WorkspaceId::new();
+        let (workspaces, _directory) = ServiceWorkspaces::test_hosting(own).await;
+        let name = own.to_string();
+        let waiting = kept_here(&workspaces, &name);
+        let founding = async {
+            workspaces
+                .found(own, "Servers")
+                .await
+                .expect("the workspace is founded here");
+        };
+        let ended = tilo_test_env::within(
+            "the wait to be let in to end once the workspace is kept here",
+            async {
+                tokio::join!(waiting, founding);
+            },
+        );
+        ended.await;
+    }
 }

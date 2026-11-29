@@ -495,6 +495,11 @@ impl ServiceWorkspaces {
         self.copies().members_held()
     }
 
+    /// Told each time the workspaces this profile holds change: one taken in, or let go of.
+    pub(crate) fn holds_changed(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.service.workspaces().holds_changed()
+    }
+
     /// Wait until this device keeps `workspace`, up to `within`: the wait a call that arrives as
     /// this computer enters the workspace is owed ([`Here::keep`](tilo_api::session::Here::keep)),
     /// rather than being told the workspace is not here for the moment before it is.
