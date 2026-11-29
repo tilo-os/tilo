@@ -1224,6 +1224,13 @@ struct SearchRow {
     app: bool,
 }
 
+impl SearchRow {
+    /// Whether the row runs the action `target` names.
+    fn runs(&self, target: &RemoteActionTarget) -> bool {
+        self.run.as_ref().is_some_and(|run| run.target == *target)
+    }
+}
+
 /// An action only the browser can take: the person's root lives there alone (`identity.mjs`), so
 /// keeping it with a passkey, or signing in with one, happens in the page, inside the person's
 /// press, and the host keeps no part of it.
@@ -1465,38 +1472,54 @@ impl Search {
 
     /// The actions the workspace's records offer for `typed`, which a row runs: the same
     /// invocation an agent or a script makes, decided for this person by the same admission.
+    ///
+    /// The workspace's own tree (its members, invitations and vault: setting one's name among
+    /// them) is asked by name beside them and waited for. The catalogue of the workspace's apps
+    /// lists what each provider already keeps, and the tree builds its rows as it is asked.
     fn actions(&mut self, typed: &str) -> Result<(), PageRefusal> {
-        let listed = waited(self.dispatch.query(
-            &self.caller,
-            CatalogueQuery {
-                needle: typed.to_owned(),
-                max_results: 40,
-                ..CatalogueQuery::default()
-            },
-        ))?
-        .map_err(unavailable)?;
-        for row in listed.rows {
-            let Some(action) = row.action else { continue };
-            let Some(fields) = RowField::of(&action.params) else {
-                continue;
-            };
-            let id = self.next_id();
-            self.rows.push(SearchRow {
-                id,
-                label: action.action_label,
-                secondary: row.resource.label,
-                href: None,
-                run: Some(RowRun {
-                    target: RemoteActionTarget {
-                        provider: row.provider,
-                        address: ActionAddress::new(row.resource.id, action.address.action),
-                    },
-                    revision: listed.revision.clone(),
-                    fields,
-                }),
-                browser: None,
-                app: false,
-            });
+        let ask = |provider: Option<&str>| CatalogueQuery {
+            needle: typed.to_owned(),
+            provider: provider.map(str::to_owned),
+            max_results: 40,
+            ..CatalogueQuery::default()
+        };
+        let listed = waited(self.dispatch.query(&self.caller, ask(None)))?.map_err(unavailable)?;
+        let tree = tilo_failure::ignored!(
+            "a tree this person may not read leaves the apps' actions standing",
+            waited(self.dispatch.query(
+                &self.caller,
+                ask(Some(tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER)),
+            ))?
+            .ok()
+        );
+        for page in std::iter::once(listed).chain(tree) {
+            for row in page.rows {
+                let Some(action) = row.action else { continue };
+                let Some(fields) = RowField::of(&action.params) else {
+                    continue;
+                };
+                let target = RemoteActionTarget {
+                    provider: row.provider,
+                    address: ActionAddress::new(row.resource.id, action.address.action),
+                };
+                if self.rows.iter().any(|shown| shown.runs(&target)) {
+                    continue;
+                }
+                let id = self.next_id();
+                self.rows.push(SearchRow {
+                    id,
+                    label: action.action_label,
+                    secondary: row.resource.label,
+                    href: None,
+                    run: Some(RowRun {
+                        target,
+                        revision: page.revision.clone(),
+                        fields,
+                    }),
+                    browser: None,
+                    app: false,
+                });
+            }
         }
         Ok(())
     }
