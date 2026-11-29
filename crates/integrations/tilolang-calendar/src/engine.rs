@@ -16,8 +16,8 @@ use tilo_dav::{
 };
 
 use crate::connector::{
-    AccountRef, CalDavConnector, CalendarKnown, CalendarRef, Entry, Event as Reported, Guest,
-    Occurrence, Removal, Request, Sync, Unmade,
+    AccountRef, CHANGED_MEANWHILE, CalDavConnector, CalendarKnown, CalendarRef, Entry,
+    Event as Reported, Guest, Occurrence, Removal, Request, Sync, Unmade,
 };
 
 /// The limits a listing is read under: the same safety caps every `CalDAV` reader here holds.
@@ -89,11 +89,6 @@ const WOULD_CALL_IT_OFF: &str = "the calendar server writes to the people this e
 /// What every writing to the server of an account connected for reading only is refused with.
 const READ_ONLY: &str = "This calendar account is connected for reading only, so nothing is \
                          written to its calendar server.";
-
-/// Why a write over an entry the server has moved on from is refused: another version stands
-/// there, and the origin keeps the person's own and sends it again over it.
-pub(crate) const CHANGED_MEANWHILE: &str = "The server held another version of this event: the version wrote here stays, and is sent \
-     again over it with the next sync.";
 
 /// An account the connector signs in to: its settings, with the password the session released
 /// for it, or the session's words for why it released none.

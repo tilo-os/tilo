@@ -228,3 +228,9 @@ pub trait CalDavConnector {
     /// What the servers answered since last asked; never waits.
     fn events(&mut self) -> Vec<Event>;
 }
+
+/// Why a write over an entry the server has moved on from is refused: another version stands
+/// there, and the origin keeps the person's own and sends it again over it. It lives here, where
+/// the connector's own types do, so a host without the engine reads it too.
+pub const CHANGED_MEANWHILE: &str = "The server held another version of this event: the version wrote here stays, and is sent \
+     again over it with the next sync.";
