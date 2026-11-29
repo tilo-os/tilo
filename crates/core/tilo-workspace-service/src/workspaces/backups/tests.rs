@@ -519,8 +519,9 @@ async fn a_whole_restore_makes_an_equal_workspace() {
             night(0).saturating_add(20),
         )))
         .await;
-    let Ran::Restored(restored, steps) = setup.tick(night(0).saturating_add(21)).await else {
-        panic!("the run was restored");
+    let ran = setup.tick(night(0).saturating_add(21)).await;
+    let Ran::Restored(restored, steps) = ran else {
+        panic!("the run was not restored: {ran:?}");
     };
     assert!(steps.is_empty());
     assert_ne!(restored, setup.workspace);

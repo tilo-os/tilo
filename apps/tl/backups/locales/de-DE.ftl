@@ -312,6 +312,12 @@ d-tgaw76i6 = Was wegfällt
 d-yxdnm7eh = Name hier
     .w-this-workspace = Dieser Arbeitsbereich
 
+d-vsh7mrlg = Name des Schritts
+    .w-what-it-keeps = Was sie enthält
+    .w-where-it-is-kept = Wo sie liegt
+    .w-how-often = Wie oft
+    .w-how-long = Wie lange
+
 d-iqtqclee = Einrichtung abschließen
 
 d-t5f6lf3u = Jetzt sichern
@@ -329,6 +335,7 @@ d-ihzcbttg = Ausgewählte zurückholen
 d-yeswuxpe = Fenster
 
 d-dpi6vobl = Erster Start
+    .w-backups = Sicherungen
     .w-no-backups-yet = Noch keine Sicherungen
     .w-a-backup-keeps-this-workspace-with = Eine Sicherung bewahrt diesen Arbeitsbereich mit dem Verlauf jeder Änderung an einem Ort deiner Wahl auf: einem Cloud-Speicher, einem Server oder einer Festplatte. Jedes Mal geht nur, was sich geändert hat, versiegelt auf diesem Gerät.
     .w-set-up-a-backup = Sicherung einrichten
@@ -438,18 +445,13 @@ d-egoopayr = Eintragszeile
 d-7lta4opr = Einrichtungsblatt
     .w-where-the-backup-is-kept = Wo die Sicherung liegt
     .w-set-up-a-backup = Sicherung einrichten
+    .w-step-of-4 = { $step_name }, Schritt { $value } von 4
     .w-done = Fertig
     .w-next = Weiter
     .w-cancel = Abbrechen
-    .w-what = Was
-    .w-where = Wo
-    .w-how-often = Wie oft
-    .w-how-long = Wie lange
-    .w-what-it-keeps = Was sie enthält
     .w-every-record-with-its-whole-history = Jeden Eintrag mit seinem ganzen Verlauf, seine Dateien, seine Mitglieder und seine Regeln
     .w-name = Name
     .w-no-keys-of-devices-or-people = Schlüssel von Geräten oder Personen kommen nie in eine Sicherung.
-    .w-where-it-is-kept = Wo sie liegt
     .w-no-storage-connected-yet = Noch kein Speicher verbunden
     .w-connect-nextcloud-a-webdav-server-google = Verbinde Nextcloud, einen WebDAV-Server, Google Drive, Dropbox, OneDrive, iCloud oder einen Server, den du über SFTP oder SMB erreichst.
     .w-connect-an-account = Konto verbinden

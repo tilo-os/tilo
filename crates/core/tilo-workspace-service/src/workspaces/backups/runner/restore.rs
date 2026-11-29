@@ -116,6 +116,10 @@ impl Runner {
             tilo_member_types::MemberId::person(reader.clone()),
         ));
         let mut named = std::collections::BTreeSet::new();
+        // The apps the workspace ran come back first: the new workspace declares an app's types
+        // only once it runs the app, so its records are written after.
+        let mut rows = rows;
+        rows.sort_by_key(|(_, kind, _, _)| kind != tilo_resource_store::apps::KIND);
         for (app, kind, id, row) in rows {
             let resource: collab_types::store::Resource = serde_json::from_str(&row)
                 .map_err(|error| Failure::Failed(format!("the record {id} of {app}: {error}")))?;

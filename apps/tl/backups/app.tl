@@ -319,6 +319,19 @@ fn places() -> List<accounts.AccountView> {
     accounts.accounts.accounts.filter(a -> a.services.files and a.enabled)
 }
 
+/// The account the sheet keeps the backup in: the one chosen, or else the first connected.
+fn chosen_account(b: Backups) -> Text {
+    if b.draft_account != "" {
+        b.draft_account
+    } else if let first = places().first() { first.id } else { "" }
+}
+
+/// The folder the sheet keeps the backup in: the one typed, or else one named after the
+/// workspace.
+fn chosen_folder(b: Backups) -> Text {
+    if b.draft_folder.trim() != "" { b.draft_folder.trim() } else { "Tilo backups/{here_name()}" }
+}
+
 fn place_name(id: Text) -> Text {
     if let a = accounts.accounts.accounts.find(a -> a.id == id) {
         if a.name != "" { a.name } else { a.address }
@@ -360,9 +373,9 @@ action new_plan(b: Backups) (icon: .plus, label: "New backup") {
     b.setting_up = true
     b.step = "what"
     b.changing = ""
-    b.draft_name = here_name()
-    b.draft_account = if let first = places().first() { first.id } else { "" }
-    b.draft_folder = "Tilo backups/{here_name()}"
+    b.draft_name = ""
+    b.draft_account = ""
+    b.draft_folder = ""
     b.draft_every = "daily"
     b.draft_at = "02:00"
     b.draft_weekday = 0
@@ -429,15 +442,15 @@ fn bound(n: Int) -> Int {
 
 /// Makes the plan the sheet describes, or moves the plan it changes to the place chosen.
 action finish_setup(b: Backups) uses time (icon: .check, label: "Set up the backup") {
-    require b.draft_account != "" "Choose where the backup is kept"
+    require chosen_account(b) != "" "Choose where the backup is kept"
     require b.changing != "" or here_id() != "" "This window is in no workspace"
     if b.changing != "" {
         plans.set_place(
             plans.plans,
             plan: b.changing,
-            account: b.draft_account,
-            account_name: place_name(b.draft_account),
-            folder: b.draft_folder.trim(),
+            account: chosen_account(b),
+            account_name: place_name(chosen_account(b)),
+            folder: chosen_folder(b),
         )
         b.plan = b.changing
     } else {
@@ -448,9 +461,9 @@ action finish_setup(b: Backups) uses time (icon: .check, label: "Set up the back
             id: id,
             name: if b.draft_name.trim() == "" { here_name() } else { b.draft_name.trim() },
             sources: [here_id()],
-            account: b.draft_account,
-            account_name: place_name(b.draft_account),
-            folder: b.draft_folder.trim(),
+            account: chosen_account(b),
+            account_name: place_name(chosen_account(b)),
+            folder: chosen_folder(b),
             every: b.draft_every,
             at_minute: if b.draft_every == "hourly" { minute % 60 } else { minute },
             weekday: b.draft_weekday,
@@ -656,14 +669,11 @@ view window(b: Backups) {
     } else if let p = shown(b) {
         shell(b, p)
     }
-    if b.setting_up {
-        setup_sheet(b)
-    }
 }
 
 /// Before any backup: what one is, and the way to make it.
 view first_run(b: Backups) {
-    std.page(b) {
+    ui.NavShell(content_kind: .page, title: "Backups") {
         content: {
             ui.EmptyState(
                 "No backups yet",
@@ -674,6 +684,10 @@ view first_run(b: Backups) {
                 on act: new_plan(b)
             }
         }
+    }
+    // A sheet stands beside the shell: the window draws it over the whole of it.
+    if b.setting_up {
+        setup_sheet(b)
     }
 }
 
@@ -724,6 +738,9 @@ view shell(b: Backups, p: plans.Plan) {
                 plan_page(b, p)
             }
         }
+    }
+    if b.setting_up {
+        setup_sheet(b)
     }
     if b.run != "" {
         if let r = p.runs.find(r -> r.id() == b.run) {
@@ -1060,7 +1077,7 @@ view setup_sheet(b: Backups) {
         icon: .archive,
         open: true,
         primary: if b.changing != "" or b.step == "long" { "Done" } else { "Next" },
-        secondary: .some("Cancel"),
+        secondary: "Cancel",
     ) {
         on act_primary: if b.changing != "" or b.step == "long" {
             finish_setup(b)
@@ -1069,19 +1086,20 @@ view setup_sheet(b: Backups) {
         on dismiss: close_setup(b)
         body: {
             if b.changing == "" {
-                ui.Stepper(
-                    steps: ["What", "Where", "How often", "How long"],
-                    current: .some(step_index(b.step)),
+                ui.Text(
+                    "{step_name(b.step)}, step {step_index(b.step) + 1} of 4",
+                    role: .label,
+                    secondary: true,
                 )
             }
             if b.step == "what" {
-                ui.Section(title: "What it keeps") {
+                stack(gap: .related) {
                     ui.ListRow(
                         title: here_name(),
                         secondary: "Every record with its whole history, its files, its members and its rules",
                         icon: .circle_check,
                     )
-                    row(gap: .related, align: .center) {
+                    stack(gap: .tight) {
                         ui.Text("Name", role: .label)
                         ui.TextInput(bind: b.draft_name, placeholder: here_name())
                     }
@@ -1092,23 +1110,22 @@ view setup_sheet(b: Backups) {
                     )
                 }
             } else if b.step == "where" {
-                ui.Section(title: "Where it is kept") {
+                stack(gap: .related) {
                     if places().is_empty() {
-                        ui.EmptyState(
-                            "No storage connected yet",
-                            message: "Connect Nextcloud, a WebDAV server, Google Drive, Dropbox, OneDrive, iCloud or a server you reach over SFTP or SMB.",
+                        ui.ListRow(
+                            title: "No storage connected yet",
+                            secondary: "Connect Nextcloud, a WebDAV server, Google Drive, Dropbox, OneDrive, iCloud or a server you reach over SFTP or SMB.",
                             icon: .hard_drive,
-                            inline: true,
-                            action: "Connect an account",
-                        ) {
-                            on act: connect_place(b)
+                        )
+                        ui.Button("Connect an account", icon: .link, role: .primary) {
+                            on press: connect_place(b)
                         }
                     } else {
                         for a in places() {
                             ui.ListRow(
                                 title: if a.name != "" { a.name } else { a.address },
                                 secondary: a.provider,
-                                icon: if b.draft_account == a.id {
+                                icon: if chosen_account(b) == a.id {
                                     .circle_check
                                 } else { .circle },
                             ) {
@@ -1118,9 +1135,12 @@ view setup_sheet(b: Backups) {
                         ui.Button("Connect another account", icon: .link, role: .plain) {
                             on press: connect_place(b)
                         }
-                        row(gap: .related, align: .center) {
+                        stack(gap: .tight) {
                             ui.Text("Folder", role: .label)
-                            ui.TextInput(bind: b.draft_folder, placeholder: "Tilo backups")
+                            ui.TextInput(
+                                bind: b.draft_folder,
+                                placeholder: "Tilo backups/{here_name()}",
+                            )
                         }
                         ui.Text(
                             "Everything is sealed on this device first: the place holds only pieces it cannot read.",
@@ -1130,7 +1150,7 @@ view setup_sheet(b: Backups) {
                     }
                 }
             } else if b.step == "often" {
-                ui.Section(title: "How often") {
+                stack(gap: .related) {
                     row(gap: .tight, wrap: true) {
                         ui.Chip("When you back up", selected: b.draft_every == "") {
                             on press: choose_every(b, "")
@@ -1146,7 +1166,7 @@ view setup_sheet(b: Backups) {
                         }
                     }
                     if b.draft_every != "" {
-                        row(gap: .related, align: .center) {
+                        stack(gap: .tight) {
                             ui.Text("Time", role: .label)
                             ui.TextInput(bind: b.draft_at, placeholder: "02:00")
                         }
@@ -1162,7 +1182,7 @@ view setup_sheet(b: Backups) {
                     }
                 }
             } else {
-                ui.Section(title: "How long") {
+                stack(gap: .related) {
                     draft_row(b, "hourly", "Hourly runs to keep", b.draft_hourly)
                     draft_row(b, "daily", "Daily runs to keep", b.draft_daily)
                     draft_row(b, "weekly", "Weekly runs to keep", b.draft_weekly)
@@ -1182,8 +1202,9 @@ view setup_sheet(b: Backups) {
 }
 
 view draft_row(b: Backups, class: Text, label: Text, kept: Int) {
+    // The count and its buttons lead: a sheet is as wide as what it holds, so a label that
+    // fills the row would push them out of it.
     row(gap: .related, align: .center) {
-        ui.Text(label, role: .body, fill: 1.0)
         ui.Button("One fewer: {label}", icon: .minus, icon_only: true) {
             on press: draft_keep(b, class, -1)
         }
@@ -1191,11 +1212,20 @@ view draft_row(b: Backups, class: Text, label: Text, kept: Int) {
         ui.Button("One more: {label}", icon: .plus, icon_only: true) {
             on press: draft_keep(b, class, 1)
         }
+        ui.Text(label, role: .body)
     }
 }
 
 fn next_step(step: Text) -> Text {
     if step == "what" { "where" } else if step == "where" { "often" } else { "long" }
+}
+
+fn step_name(step: Text) -> Text {
+    if step == "what" {
+        "What it keeps"
+    } else if step == "where" {
+        "Where it is kept"
+    } else if step == "often" { "How often" } else { "How long" }
 }
 
 fn step_index(step: Text) -> Int {

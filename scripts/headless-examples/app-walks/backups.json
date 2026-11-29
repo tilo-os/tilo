@@ -48,21 +48,21 @@
             ]
           },
           {
-            "wait_for": "What it keeps"
+            "wait_for": "No keys of devices or people are ever in a backup."
           }
         ]
       }
     },
     {
       "id": "place",
-      "said": "The sheet's next step asks where it is kept, from the connected accounts",
+      "said": "The sheet's next step asks where it is kept, and with no storage connected offers to connect an account",
       "ops": {
         "tl": [
           {
             "press": "Next"
           },
           {
-            "wait_for": "Where it is kept"
+            "wait_for": "No storage connected yet"
           }
         ]
       }
@@ -99,7 +99,7 @@
             ]
           },
           {
-            "wait_for": "What it keeps"
+            "wait_for": "No keys of devices or people are ever in a backup."
           }
         ]
       }
