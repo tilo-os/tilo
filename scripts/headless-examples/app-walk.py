@@ -2506,17 +2506,31 @@ class Walk:
         field takes the keyboard from a click where its action does not. A
         control a window holds but does not show — a menu's items while its menu
         is closed — stands nowhere, and is not one to click. One past the
-        window's edge is wheeled into it first, as a person reaches it."""
+        window's edge is wheeled into it first, as a person reaches it. A field the
+        press before it opens is waited for as a person waits for it to show, up to
+        `CLICK_ANY_WITHIN` seconds."""
         offered = [s for s in map(lambda o: alternative(o, self.variant), value) if s]
-        listed = targets_of(self.session, offered)
-        for selector in offered:
-            target = named_in(listed, selector)
-            if target is not None and drawn(target):
-                target = into_view(self.session, selector, self.window_of(), target)
-                x, y, w, h = target["rect"]
-                self.session.click_at(x + w / 2, y + h / 2)
-                return {"clicked": selector, "rect": target["rect"]}
-        return {"clicked": None, "offered_none": offered}
+
+        def first_drawn():
+            listed = targets_of(self.session, offered)
+            for selector in offered:
+                target = named_in(listed, selector)
+                if target is not None and drawn(target):
+                    return selector, target
+            return None
+
+        try:
+            selector, target = until_shown(
+                f"any of {offered}", first_drawn, self.CLICK_ANY_WITHIN, 0.05)
+        except Failed:
+            return {"clicked": None, "offered_none": offered}
+        target = into_view(self.session, selector, self.window_of(), target)
+        x, y, w, h = target["rect"]
+        self.session.click_at(x + w / 2, y + h / 2)
+        return {"clicked": selector, "rect": target["rect"]}
+
+    #: How long `click_any` waits for one of its controls to show.
+    CLICK_ANY_WITHIN = 5.0
 
     def op_select_row(self, value) -> dict:
         """Press the row `name` in the app window's own sidebar, where a person
@@ -2860,9 +2874,12 @@ class Walk:
         so they do not count as a found note."""
         query = pick(value, self.variant)
         self.session.invoke(SHELL, SHELL_RESOURCE, "search", {"query": query})
+        last: dict = {}
 
         def found():
             answer = self.session.search_rows()
+            last.clear()
+            last.update(answer)
             if answer.get("query") != query or answer.get("searching"):
                 return None
             hits = [row.get("title") or "" for row in answer.get("rows") or []
@@ -2871,7 +2888,14 @@ class Walk:
                         ("Search the web for", "Send to Assistant"))]
             return hits or None
 
-        hits = until_shown(f"the search for {query!r} to find it", found, 45)
+        try:
+            hits = until_shown(f"the search for {query!r} to find it", found, 45)
+        except Failed as error:
+            # What the search showed instead is what says why: no row, another app's, or still
+            # filling in.
+            shown = [row.get("title") for row in last.get("rows") or []]
+            raise Failed(f"{error}; it showed {shown} for {last.get('query')!r}"
+                         f"{' (still searching)' if last.get('searching') else ''}") from error
         return {"query": query, "rows": hits}
 
     def op_actions(self, value) -> dict:
