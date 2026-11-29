@@ -480,7 +480,7 @@ fn permits(
         WorkspaceOp::Change(change) => policy.check(who, &authority, change, cx, false),
         WorkspaceOp::AppGrant(command) => {
             let change = app_grant_change(policy, command, who)?;
-            policy.check(who, &authority, &change, cx, false)
+            check_app_grant(policy, &change, who, &authority, cx)
         }
         WorkspaceOp::Host(_) | WorkspaceOp::Place(..) | WorkspaceOp::Role(..) => {
             Err(tilo_action_policy::Refusal::NotAMember(who.to_owned()))
@@ -522,6 +522,27 @@ fn app_grant_change(
         Grantee::person(person.to_owned()),
     )
     .map_err(tilo_action_policy::Refusal::NotPermitted)
+}
+
+/// Decide `change`, an app grant, against `policy` as `who`'s device, whose `authority` decides
+/// it: the giver's replacement is the take-back and the new grant, as `apply` makes it, so a
+/// grant given again with other kinds is no duplicate.
+fn check_app_grant(
+    policy: &tilo_action_policy::WorkspacePolicy,
+    change: &Change,
+    who: &str,
+    authority: &tilo_action_policy::Authority<'_>,
+    cx: &Context<'_>,
+) -> Result<(), tilo_action_policy::Refusal> {
+    if let Change::Grant(grant) = change
+        && let Some(held) = policy.grants.iter().find(|held| held.id == grant.id)
+        && held.granted_by == grant.granted_by
+    {
+        let mut after = policy.clone();
+        after.apply(who, authority, Change::Revoke(grant.id.clone()), cx, false)?;
+        return after.check(who, authority, change, cx, false);
+    }
+    policy.check(who, authority, change, cx, false)
 }
 
 /// Why a key that is no device of the person's own may not do `op` in the workspace `policy`
@@ -569,7 +590,7 @@ fn a_key_may_not(
         WorkspaceOp::Change(change) => policy.check(person, &capped, change, &cx, false).err(),
         // An app grant is the change it makes, held to what a key of the person's may.
         WorkspaceOp::AppGrant(command) => match app_grant_change(policy, command, person) {
-            Ok(change) => policy.check(person, &capped, &change, &cx, false).err(),
+            Ok(change) => check_app_grant(policy, &change, person, &capped, &cx).err(),
             Err(refusal) => Some(refusal),
         },
     }

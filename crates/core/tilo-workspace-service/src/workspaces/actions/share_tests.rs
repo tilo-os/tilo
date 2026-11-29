@@ -354,6 +354,10 @@ async fn only_the_device_a_window_runs_on_shares_it() {
 /// gives it: an owner's grant admits the app's next call there, a member holding none of the
 /// workspace's grants is refused in words, and taking the grant back stops the app.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flow: a refused grant, a grant given and widened, and its take-back"
+)]
 async fn an_owner_lets_an_app_reach_part_of_the_workspace_and_takes_it_back() {
     let dir = tempfile::tempdir().unwrap();
     let (key, owner) = hosting_device();
@@ -376,11 +380,11 @@ async fn an_owner_lets_an_app_reach_part_of_the_workspace_and_takes_it_back() {
         .app("so.tilo.notes")
         .kind("notes.notebook")
         .resource("p1");
-    let call = |allowed: bool| {
+    let call = |kinds: &str, allowed: bool| {
         json!({
             "app": app,
             "node": part.to_string(),
-            "kinds": "read",
+            "kinds": kinds,
             "allowed": allowed,
         })
     };
@@ -416,10 +420,25 @@ async fn an_owner_lets_an_app_reach_part_of_the_workspace_and_takes_it_back() {
     );
 
     let given = asked
-        .call(&owner, WORKSPACE_APP_GRANT, call(true))
+        .call(&owner, WORKSPACE_APP_GRANT, call("read", true))
         .await
         .unwrap();
     assert_eq!(given["app"], json!(app));
+    // The owner changes their mind: the same grant given again, wider, replaces it.
+    let first = asked.policy().await;
+    assert_eq!(
+        first
+            .grants
+            .iter()
+            .find(|held| held.id == tilo_action_policy::roles::app_grant_id(app, &part))
+            .map(|held| held.granted_by.clone()),
+        Some(Grantee::person(hex::encode(owner.user_public_key))),
+        "the giver is the owner"
+    );
+    asked
+        .call(&owner, WORKSPACE_APP_GRANT, call("all", true))
+        .await
+        .unwrap();
     let grant = tilo_action_policy::roles::app_grant_id(app, &part);
     let policy = asked.policy().await;
     let held = policy
@@ -428,8 +447,7 @@ async fn an_owner_lets_an_app_reach_part_of_the_workspace_and_takes_it_back() {
         .find(|held| held.id == grant)
         .expect("the owner's grant is the workspace's");
     assert_eq!(held.grantee, Grantee::app(app));
-    assert!(held.kinds.contains(ActionKind::Read));
-    assert!(!held.kinds.contains(ActionKind::Undoable));
+    assert_eq!(held.kinds, tilo_action_types::KindSet::ALL);
     let context = tilo_action_policy::Context::at_secs(tilo_clock::unix_now());
     assert_eq!(
         policy
@@ -442,7 +460,7 @@ async fn an_owner_lets_an_app_reach_part_of_the_workspace_and_takes_it_back() {
 
     // Taking it back removes that grant, and the app's next call is not admitted.
     let taken = asked
-        .call(&owner, WORKSPACE_APP_GRANT, call(false))
+        .call(&owner, WORKSPACE_APP_GRANT, call("all", false))
         .await
         .unwrap();
     assert_eq!(taken["allowed"], json!(false));
