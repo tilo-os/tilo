@@ -2137,7 +2137,6 @@ tilo_test_env::scenario! {
         settle_with_no_view(&mut host);
         let open_pane = published_as(&host, "Show a settings page");
         inbox.borrow_mut().push_back(CollabEvent::Invocation {
-            role: None,
             id: 1,
             invocation: tilo_actions::InvocationId::new(),
             resource: open_pane.resource.clone(),
@@ -2201,7 +2200,6 @@ tilo_test_env::scenario! {
             .map(|action| action.address.clone())
             .expect("the root reads");
         inbox.borrow_mut().push_back(CollabEvent::Invocation {
-            role: None,
             id: 2,
             invocation: tilo_actions::InvocationId::new(),
             resource: read.resource,
