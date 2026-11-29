@@ -207,6 +207,10 @@ pub enum ToProcess {
         #[serde(with = "crate::packet::optional_fd")]
         surface: Option<Descriptor>,
     },
+    /// The workspace's members moved: someone joined, left or was renamed, an agent's grant was
+    /// made or one was installed. The processes running windows of `workspace` read them again
+    /// through the store, from which their views name people.
+    Members { workspace: String },
 }
 
 /// The app a spare window process is bound to, and its first window.
@@ -233,6 +237,7 @@ impl Packet for ToProcess {
             | Self::Locale(_)
             | Self::Access(_)
             | Self::Content(_)
+            | Self::Members { .. }
             | Self::MediaCommand { .. }
             | Self::CancelJob { .. }
             | Self::JobsUnder(_)

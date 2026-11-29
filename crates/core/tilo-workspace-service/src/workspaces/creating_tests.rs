@@ -103,3 +103,26 @@ async fn a_placement_that_fails_reaches_the_person_as_a_notice() {
         "the workspace stays listed on the device that made it"
     );
 }
+
+/// The device that founds the person's workspace names them in it: their member row reads the
+/// name they gave, which is what every surface of a workspace showing them reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn founding_the_persons_workspace_names_them_in_it() {
+    let state = tempfile::tempdir().unwrap();
+    let host = desk(state.path()).await;
+    let workspaces = host.workspaces();
+    let person = workspaces.device_cert().user_public_key;
+    let workspace = tilo_action_policy::roles::person_workspace_id(&person);
+    let rows = workspaces
+        .members(&workspace)
+        .await
+        .expect("the workspace answers its members");
+    let named = rows
+        .iter()
+        .find(|row| row["actor"]["member"]["person"] == hex::encode(person))
+        .unwrap_or_else(|| panic!("the person has a row in their workspace: {rows:?}"));
+    assert_eq!(
+        named["name"], "Ada",
+        "the person's row reads the name they go by: {rows:?}"
+    );
+}

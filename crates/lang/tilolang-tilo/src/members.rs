@@ -391,6 +391,13 @@ impl Host {
                 return false;
             }
             Ok(Some(rows)) => rows,
+            // A store that has not answered yet has not failed: its answer is on its way, and the
+            // next frame asks again until it comes, rather than naming nobody from now on.
+            Err(tilolang_runtime::store::StoreError::Pending(why)) => {
+                tracing::debug!(%why, "the workspace's members are still on their way");
+                self.inner.members_stale.set(true);
+                return false;
+            }
             Err(error) => {
                 tracing::warn!(%error, "the workspace's members did not read");
                 return false;
@@ -537,11 +544,11 @@ impl Host {
     /// The members the workspace's members' resource names now, each with what the workspace
     /// says of them, as this host's store reads it: the one member list every surface showing
     /// people reads, here and on a replica that synced it.
-    fn member_rows_read(&self, me: &MemberId) -> Result<Option<Vec<collab_types::Member>>, String> {
-        let reading = self
-            .store()
-            .workspace_members()
-            .map_err(|error| error.to_string())?;
+    fn member_rows_read(
+        &self,
+        me: &MemberId,
+    ) -> Result<Option<Vec<collab_types::Member>>, tilolang_runtime::store::StoreError> {
+        let reading = self.store().workspace_members()?;
         Ok(reading.map(|reading| rows_of(&reading, me)))
     }
 

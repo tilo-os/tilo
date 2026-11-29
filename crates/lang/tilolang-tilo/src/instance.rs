@@ -3633,6 +3633,17 @@ impl Instance {
         changed
     }
 
+    /// The workspace's members moved, as its device said: the host reads the members' resource
+    /// again now, and the views that name people run with what it answers, as they would had the
+    /// store told it of a moved record.
+    pub fn members_moved(&mut self) {
+        if let Some(host) = self.host() {
+            host.refresh_members();
+        }
+        self.member_names_moved = true;
+        self.person_changed = true;
+    }
+
     /// What the workspace's members' resource calls each member, when it named a different list
     /// since the last time: the window that presents this app has no connection of its own, so
     /// what a presence mark of its own draws reads its names here (the host's members read).

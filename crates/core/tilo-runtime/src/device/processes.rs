@@ -806,6 +806,42 @@ impl Processes {
         })
     }
 
+    /// The members of `workspace` moved — its governance named or admitted someone, a person
+    /// renamed themselves, or an agent's grant was made or one was installed: say it on every
+    /// process running a window of it, so the views that name people read the workspace's
+    /// members again. The reading itself is the store's, which each process asks for.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn members_changed(&self, workspace: &str) {
+        // Only the processes running instances read the members: a spare waiting on its window
+        // names nobody yet, and a task's or a page's host is no window's. The sockets are taken
+        // before anything is sent: a send blocks while a link is full, and that process may be
+        // waiting on this daemon to answer before it reads again.
+        let sockets: Vec<(String, Arc<Descriptor>)> = {
+            let hosts = self.running();
+            hosts
+                .iter()
+                .filter(|(key, host)| {
+                    key.alone.is_none() && key.workspace == workspace && !host.instances.is_empty()
+                })
+                .map(|(key, host)| (key.app.clone(), Arc::clone(&host.socket)))
+                .collect()
+        };
+        for (app, socket) in sockets {
+            if let Err(error) = (ToProcess::Members {
+                workspace: workspace.to_owned(),
+            })
+            .send(&socket)
+            {
+                tracing::warn!(
+                    %error,
+                    workspace,
+                    app,
+                    "a tilolang process was not told the workspace's members changed"
+                );
+            }
+        }
+    }
+
     /// The content of `workspace` moved — its owners set another limit, or a host refused content
     /// or kept it once a limit was raised, or a process of it started before it was read: say it
     /// on every process running a window of it, so the views that read `workspace.content` show

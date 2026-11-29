@@ -709,6 +709,21 @@ impl TilolangProcess {
         changed
     }
 
+    /// The workspace `workspace`'s members moved: the windows already running there read them
+    /// again through the store, and the views that name people run. Whether any instance runs
+    /// there.
+    pub fn members_moved(&mut self, workspace: &str) -> bool {
+        let mut any = false;
+        for running in &mut self.running {
+            if running.hosted.spec().workspace != workspace {
+                continue;
+            }
+            running.hosted.members_moved();
+            any = true;
+        }
+        any
+    }
+
     /// The instances running.
     pub fn instances(&self) -> impl Iterator<Item = &Hosted> {
         self.running.iter().map(|running| &running.hosted)

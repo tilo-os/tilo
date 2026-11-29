@@ -159,8 +159,41 @@ pub async fn found(workspaces: &Workspaces, name: &str) -> Result<String, String
     may_found(workspaces, &person).await?;
     let name = founded_name(workspaces, &person, name);
     workspaces.create_for(&name, Some(&id), person).await?;
+    // The workspace is named after the person; so is the person in it.
+    if let Err(error) = workspaces.name_person_here(&id, &name).await {
+        tracing::warn!(%error, "the person was not named in their own workspace");
+    }
     workspaces.list_known_for(&person).await;
     Ok(id)
+}
+
+impl Workspaces {
+    /// Name this device's own person `name` in `workspace` and in every workspace this service
+    /// holds, as a change the device this host signs as signs: what names the person in the
+    /// workspace founded after them, whose member row otherwise reads no name while their desktop
+    /// calls them by it. Naming them what they are already called writes nothing.
+    ///
+    /// # Errors
+    /// The change could not be signed or taken in.
+    pub async fn name_person_here(&self, workspace: &str, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Ok(());
+        }
+        let ask = super::collaboration::SignedAsk::here(self.device_cert(), rand::random());
+        match self.name_self(workspace, ask, name).await {
+            Ok(super::collaboration::Signing::Done(
+                tilo_server_protocol::workspaces::WorkspacesReply::Named,
+            )) => Ok(()),
+            Ok(super::collaboration::Signing::Done(other)) => {
+                Err(format!("the workspace answered no name: {other:?}"))
+            }
+            Ok(super::collaboration::Signing::Sign(_)) => {
+                Err("the name is not this host's device's to sign".to_owned())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
 }
 
 /// [`found`] under the name a test fixture's person goes by: what a test that needs only the

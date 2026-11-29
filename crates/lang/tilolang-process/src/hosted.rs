@@ -2934,6 +2934,12 @@ impl Hosted {
         true
     }
 
+    /// The workspace's members moved: someone joined or left, was renamed, or an agent's grant
+    /// was made. Its views read the members again through the store and name people again.
+    pub fn members_moved(&mut self) {
+        self.instance.members_moved();
+    }
+
     /// The person chose `language` (`de-DE`) in Settings: the window reads its words in it where
     /// its package ships it, at once and where it stands — its views, the labels it publishes and
     /// its history's sentences. Whether its words read in another language now.

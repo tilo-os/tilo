@@ -284,6 +284,13 @@ fn take(host: &mut TilolangProcess, open: &Descriptor, message: ToProcess) {
                 );
             }
         }
+        ToProcess::Members { workspace } => {
+            // The workspace's membership moved: the windows of it read the members again, and
+            // the views that name people run with what the store answers.
+            if host.members_moved(&workspace) {
+                tracing::info!(workspace, "the workspace's members changed");
+            }
+        }
         ToProcess::Build { build, module } => {
             // A development session took a later build of the app: its windows show it.
             if let Err(error) = host.take_build(&build, &module) {

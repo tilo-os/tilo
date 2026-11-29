@@ -305,6 +305,17 @@ impl ServiceWorkspaces {
             .await
             .map(drop)
             .map_err(|error| error.to_string())?;
+        // The person's own workspace is named after them, and so are they in it: their member row
+        // is what every surface showing people reads, the app windows on this workspace included.
+        if id == tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key)
+            && let Err(error) = self.service.workspaces().name_person_here(&id, name).await
+        {
+            tracing::warn!(
+                %error,
+                workspace = %id,
+                "the person was not named in their own workspace"
+            );
+        }
         Ok(made)
     }
 

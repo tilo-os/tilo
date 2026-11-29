@@ -5125,6 +5125,9 @@ fn follow_content_changes(
                 return;
             };
             host.content_changed(&workspace).await;
+            // A governance decision may have moved who is in the workspace: the windows running
+            // in its processes name people again from the members the store answers.
+            host.members_changed(&workspace);
         }
     });
 }

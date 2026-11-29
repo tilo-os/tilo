@@ -137,6 +137,81 @@ fn a_publisher_the_workspace_refuses_opens_no_view_there() {
     });
 }
 
+/// The person at a Chat view the daemon started reads the workspace's people by the names it
+/// keeps: their own `/me` row says the name they go by, never "Unknown member".
+#[test]
+fn a_view_of_chat_names_the_person_at_it_as_the_workspace_does() {
+    host::run_with(&["chat"], |host| async move {
+        let workspace = host.workspace().to_owned();
+        // The name the workspace keeps for the person whose device founded it: the name they go
+        // by, which their own desktop calls them.
+        let name = tilo_identity::provisioning::login_account_display_name();
+        let (daemon, caller, viewing) = (host.daemon(), host.caller(), workspace.clone());
+        let (mut window, title, body) = tokio::task::spawn_blocking(move || {
+            let link = daemon
+                .open_view(&caller, "so.tilo.chat", &viewing, None, None)
+                .expect("the view opens");
+            let mut window = WindowLink::over(link);
+            let (_, _css, body) = window.open(None)?;
+            // The person starts a channel, as Chat's own button does: the sidebar holding their
+            // `/me` row stands beside the conversation.
+            let new_channel = host::button_labelled(&body, "New channel")
+                .unwrap_or_else(|| panic!("the chat offers a new channel: {body}"));
+            window.act(&WindowAsk::Act {
+                id: new_channel,
+                target: None,
+                action: PageAction::Activate,
+                signed: None,
+                invoker: None,
+            })?;
+            let (title, _css, body) = window.open(None)?;
+            Ok::<_, std::io::Error>((window, title, body))
+        })
+        .await
+        .unwrap()
+        .expect("its window answers the page");
+        assert!(
+            body.contains(&name) && !body.contains("Unknown member"),
+            "{title} names the person at its window by the workspace's name for them: {body}"
+        );
+
+        // The person renames themself, after their window opened: the workspace's members moved,
+        // and the window still open names them by the new one, without another open.
+        let laptop = host.member("Ada's laptop", &workspace).await;
+        let renamed = laptop
+            .call(
+                tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER,
+                tilo_actions::remote::workspace_governance_address(&workspace, "member.name"),
+                &serde_json::json!({"name": "Adelaide"}),
+            )
+            .await;
+        assert!(
+            matches!(
+                renamed,
+                Ok(tilo_actions::InvocationUpdate::Succeeded { .. })
+            ),
+            "the person is renamed in the workspace: {renamed:?}"
+        );
+        let body = tokio::task::spawn_blocking(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            loop {
+                let (_, _, body) = window.open(None)?;
+                if body.contains("Adelaide") || std::time::Instant::now() > deadline {
+                    return Ok::<_, std::io::Error>(body);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        })
+        .await
+        .unwrap()
+        .expect("its window answers the page");
+        assert!(
+            body.contains("Adelaide"),
+            "the window open on the chat names the person by their new name: {body}"
+        );
+    });
+}
+
 /// A caller admitted to another workspace opens no view of this one.
 #[test]
 fn a_caller_of_another_workspace_opens_no_view() {
