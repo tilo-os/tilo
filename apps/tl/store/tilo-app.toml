@@ -1,0 +1,5 @@
+# The device's list of installed apps is the person's own: which apps someone has says
+# things about them, so an app reads it only by declaring it here, as its grant.
+# The Store lists the apps this workspace names but runs no version of yet.
+[resources]
+kinds = ["so.tilo.device.apps"]

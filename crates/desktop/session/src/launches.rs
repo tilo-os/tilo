@@ -651,6 +651,23 @@ impl Launches {
             .is_some_and(|lists| lists.latest().files_open(app))
     }
 
+    /// Whether the signed manifest of the app `app` declares the resource kind `kind`
+    /// (`[resources] kinds`): what a package reads of the person's own state beyond its records,
+    /// as the device's list of installed apps. An app this device did not install declares none.
+    #[must_use]
+    pub fn declares_kind(&self, app: &str, kind: &str) -> bool {
+        self.applications
+            .lock_recover()
+            .as_ref()
+            .is_some_and(|lists| {
+                lists
+                    .latest()
+                    .resource_kinds
+                    .get(app)
+                    .is_some_and(|kinds| kinds.iter().any(|declared| declared == kind))
+            })
+    }
+
     /// Record that `pid` runs `app` in `workspace` , as this session started it: the app's
     /// connection is admitted from here. A pid whose process cannot be read is recorded by nothing
     /// and starts an app that reaches no service.

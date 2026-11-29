@@ -75,7 +75,8 @@ pub struct Link {
     watches: Mutex<Vec<Watch>>,
     next_watch: AtomicU64,
     /// The readings that are the person's own, by resource id, as the services published them:
-    /// only the session's own programs read those.
+    /// the session's own programs read those, and a package whose signed manifest declares the
+    /// resource's kind.
     personal: Mutex<Personal>,
     /// The apps this session started, as the broker's connections are admitted by them: an app
     /// the session runs itself, without a package's sandbox, is its own code. Set once the broker
@@ -116,24 +117,25 @@ impl WorkspaceActions for runtime_collab::ShellDispatch {
 #[derive(Default)]
 struct Personal {
     catalogue: Option<u64>,
-    readings: std::collections::BTreeSet<String>,
+    /// Each personal reading's kind, by resource id: what a package declares to read it.
+    readings: std::collections::BTreeMap<String, String>,
 }
 
 impl Personal {
     /// Read the personal readings out of `resources`, every resource under them included.
     fn read(catalogue: u64, resources: &[tilo_actions::ResourceSpec]) -> Self {
         fn collect(
-            into: &mut std::collections::BTreeSet<String>,
+            into: &mut std::collections::BTreeMap<String, String>,
             resource: &tilo_actions::ResourceSpec,
         ) {
             if resource.personal {
-                into.insert(resource.id.as_str().to_owned());
+                into.insert(resource.id.as_str().to_owned(), resource.kind.clone());
             }
             for child in &resource.children {
                 collect(into, child);
             }
         }
-        let mut readings = std::collections::BTreeSet::new();
+        let mut readings = std::collections::BTreeMap::new();
         for resource in resources {
             collect(&mut readings, resource);
         }
@@ -170,19 +172,22 @@ impl Link {
         *self.dispatch.lock_recover() = Some(dispatch);
     }
 
-    /// Refuse `resource`'s reading to `caller` when it is the person's own and the caller is not
-    /// a program this session runs itself: a package's app reads what it declares, not the
-    /// person's clipboard or their notifications.
+    /// Refuse `resource`'s reading to `caller` when it is the person's own, the caller is not a
+    /// program this session runs itself, and its signed manifest does not declare the reading's
+    /// kind: a package's app reads what it declares (the device's list of installed apps, for
+    /// one that offers them), never the person's clipboard or their notifications unasked.
     fn reading_granted(&self, caller: &Caller, resource: &str) -> Result<(), String> {
-        let personal = self.personal.lock_recover().readings.contains(resource);
-        let own_program = self
-            .launches
-            .get()
-            .is_none_or(|launches| launches.own_program(&caller.app_id));
-        if personal && !own_program {
-            return Err("caller is not granted this reading".to_owned());
+        let Some(kind) = self.personal.lock_recover().readings.get(resource).cloned() else {
+            return Ok(());
+        };
+        let granted = self.launches.get().is_none_or(|launches| {
+            launches.own_program(&caller.app_id) || launches.declares_kind(&caller.app_id, &kind)
+        });
+        if granted {
+            Ok(())
+        } else {
+            Err(format!("caller does not declare reading {kind}"))
         }
-        Ok(())
     }
 
     fn ask(&self, ask: Ask) {
@@ -706,6 +711,99 @@ mod tests {
             heard.try_recv().is_err(),
             "a reading of another service says nothing of the battery"
         );
+    }
+
+    /// The person's own reading (which apps they have) reaches a package whose signed manifest
+    /// declares its kind, and no other: an app that does not declare it is refused, and follows
+    /// it as a reading no service publishes.
+    #[test]
+    fn a_personal_reading_reaches_only_the_packages_that_declare_its_kind() {
+        const DECLARES: &str = "so.tilo.test.declares";
+        const UNDECLARED: &str = "so.tilo.test.undeclared";
+        let link = Link::new(std::sync::Arc::new(|| {}));
+        let launches = std::sync::Arc::new(Launches::default());
+        launches.watching(crate::lists::Lists::fixed(crate::lists::AppLists {
+            resource_kinds: [
+                (
+                    DECLARES.to_owned(),
+                    vec![crate::controls::APPS_KIND.to_owned()],
+                ),
+                (
+                    UNDECLARED.to_owned(),
+                    vec!["so.tilo.test.undeclared.note".to_owned()],
+                ),
+            ]
+            .into(),
+            ..crate::lists::AppLists::default()
+        }));
+        link.admitting(launches);
+        let mut services = Services::default();
+        services.add(Box::new(Listed));
+        link.read_personal(&services);
+        let caller = |app: &str| Caller {
+            app_id: app.to_owned(),
+            workspace: String::new(),
+            opened_for: None,
+        };
+        assert_eq!(link.reading_granted(&caller(DECLARES), "test:apps"), Ok(()));
+        assert!(
+            link.reading_granted(&caller(UNDECLARED), "test:apps")
+                .is_err(),
+            "an app that does not declare the list is refused it"
+        );
+        assert!(
+            link.reading_granted(&caller("so.tilo.test.not-installed"), "test:apps")
+                .is_err(),
+            "an app this device did not install declares nothing"
+        );
+
+        let (declared_sink, mut declared) = mpsc::unbounded_channel();
+        let (undeclared_sink, mut undeclared) = mpsc::unbounded_channel();
+        let _declared = link.watch(&caller(DECLARES), "test:apps", declared_sink);
+        let _undeclared = link.watch(&caller(UNDECLARED), "test:apps", undeclared_sink);
+        link.publish(&services);
+        assert!(
+            matches!(
+                declared.try_recv(),
+                Ok(Event::Reading {
+                    reading: Some(_),
+                    ..
+                })
+            ),
+            "the app that declares the list reads it"
+        );
+        assert!(
+            matches!(
+                undeclared.try_recv(),
+                Ok(Event::Reading { reading: None, .. })
+            ),
+            "the app that does not declare it hears nothing of it"
+        );
+    }
+
+    /// A service publishing the person's own list of apps, under the kind a package declares.
+    struct Listed;
+
+    impl tilo_service::Service for Listed {
+        fn resources(&self) -> Vec<ResourceSpec> {
+            vec![
+                ResourceSpec::new("test:apps", crate::controls::APPS_KIND, "Apps")
+                    .with_personal_reading(),
+            ]
+        }
+
+        fn read(&self, resource: &str) -> Option<serde_json::Value> {
+            (resource == "test:apps").then(|| serde_json::json!({ "installed": ["Notes"] }))
+        }
+
+        fn invoke(
+            &mut self,
+            _resource: &str,
+            _action: &str,
+            _: &Map<String, serde_json::Value>,
+        ) -> Result<Started, ApiError> {
+            Ok(Started::Done(tilo_actions::ActionOutput::default()))
+        }
     }
 
     use tilo_actions::ResourceSpec;

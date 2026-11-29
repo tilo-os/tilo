@@ -7,3 +7,10 @@ root = "Settings"
 required = ["Appearance", "Accessibility"]
 action = "Accessibility"
 after_action = ["Screen reader"]
+
+# The device's list of installed apps is the person's own: which apps someone has says
+# things about them, so an app reads it only by declaring it here, as its grant.
+# Settings names the apps installed here: their notifications, their paste
+# shortcuts and their default openers.
+[resources]
+kinds = ["so.tilo.device.apps"]

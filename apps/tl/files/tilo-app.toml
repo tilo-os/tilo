@@ -7,3 +7,9 @@ root = "Home"
 required = ["Places", "Home"]
 action = "View options"
 after_action = ["Refresh"]
+
+# The device's list of installed apps is the person's own: which apps someone has says
+# things about them, so an app reads it only by declaring it here, as its grant.
+# Files lists the apps installed here in its Applications place.
+[resources]
+kinds = ["so.tilo.device.apps"]

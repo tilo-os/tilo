@@ -143,9 +143,16 @@ pub struct NightLight;
 #[row(kind = "session", label = "Magnifier")]
 pub struct Magnifier;
 
+/// The device's list of installed apps. Its kind is what an app's signed manifest declares
+/// (`[resources] kinds`) to read the list: which apps a person has says things about them, so it
+/// is the person's own reading, and a package reads it only by declaring it.
 #[derive(tilo_resource::Row)]
-#[row(kind = "session", label = "Apps")]
+#[row(kind = "so.tilo.device.apps", label = "Apps")]
 pub struct AppsRoot;
+
+/// [`AppsRoot`]'s kind, as a test names it.
+#[cfg(test)]
+pub(crate) const APPS_KIND: &str = <AppsRoot as tilo_resource::words::RowType>::KIND;
 
 /// What this device's input devices answer.
 #[derive(Clone, Debug, PartialEq, tilo_resource::Effect)]
@@ -457,18 +464,12 @@ impl SessionControls {
 
 impl Service for SessionControls {
     fn resources(&self) -> Vec<ResourceSpec> {
-        // What the controls change is this device's own state, not anyone's content: only a caller
-        // whose declared kinds reach the session's reads it. Which apps are here is no one's
-        // private state: an app reads it as the launcher lists it, to name or offer other apps.
+        // What the controls change is this device's own state, not anyone's content: the session's
+        // own programs read it, and a package whose manifest declares the resource's kind (the
+        // device's list of installed apps, [`AppsRoot`]).
         resources()
             .into_iter()
-            .map(|resource| {
-                if resource.id.as_str() == APPS_RESOURCE {
-                    resource
-                } else {
-                    resource.with_personal_reading()
-                }
-            })
+            .map(ResourceSpec::with_personal_reading)
             .collect()
     }
 
@@ -702,15 +703,6 @@ mod tests {
                 Some(json!({ "on": true, "zoom": 3 }))
             );
             assert!(controls.read(APPS_RESOURCE).is_some());
-            // An app reads which apps are here; the rest is the session's own programs' alone.
-            for resource in controls.resources() {
-                assert_eq!(
-                    resource.personal,
-                    resource.id.as_str() != APPS_RESOURCE,
-                    "{}",
-                    resource.id.as_str()
-                );
-            }
             assert_eq!(controls.read("session:nothing"), None);
             assert!(controls.poll(), "a reader is told what it was not told");
             assert!(!controls.poll(), "an unchanged reading is no revision");
@@ -736,34 +728,24 @@ mod tests {
             );
         }
 
-        phase the_applications_a_device_lists_are_no_personal_reading;
+        phase the_applications_a_device_lists_are_read_only_by_declaring_them;
         {
             let controls = SessionControls::new(
                 Rc::new(RefCell::new(Vec::new())),
                 Rc::new(RefCell::new(ControlsReading::default())),
             );
-            let resources = controls.resources();
-            let personal = |id: &str| {
-                resources
-                    .iter()
-                    .find(|resource| resource.id.as_str() == id)
-                    .map(|resource| resource.personal)
-            };
-            // The applications this device lists are a device fact: the launcher, Settings'
-            // Default apps page and every app that names what it opens read them.
-            assert_eq!(
-                personal(APPS_RESOURCE),
-                Some(false),
-                "the applications this device lists are no personal reading"
-            );
-            // What is this device's own state stays the session's programs' to read.
-            for id in [
-                SESSION_RESOURCE,
-                INPUT_RESOURCE,
-                NIGHT_LIGHT_RESOURCE,
-                MAGNIFIER_RESOURCE,
-            ] {
-                assert_eq!(personal(id), Some(true), "{id} stays the person's own");
+            // Which apps someone has says things about them (a health app, a bank): the list is
+            // the person's own reading, as the rest of this device's state is. A package reads
+            // it by declaring its kind, which no other control shares, so declaring the list
+            // reaches nothing else.
+            for resource in controls.resources() {
+                assert!(resource.personal, "{} stays the person's own", resource.id.as_str());
+                assert_eq!(
+                    resource.kind == APPS_KIND,
+                    resource.id.as_str() == APPS_RESOURCE,
+                    "{}",
+                    resource.id.as_str()
+                );
             }
         }
 
