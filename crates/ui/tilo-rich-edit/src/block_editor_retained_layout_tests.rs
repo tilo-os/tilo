@@ -1086,6 +1086,35 @@ tilo_test_env::scenario! {
             "after a move the kept rows publish what a full rebuild publishes"
         );
     }
+
+    phase a_row_named_by_its_view_keeps_that_name_when_its_line_finds_one;
+    // A window may read the tree before its first draw, and drawing a lone empty paragraph gives
+    // its line the editor's hint as the line's placeholder. The row names that line with words of
+    // its own, so the name the line found for itself when it was drawn changes nothing the row is
+    // kept by.
+    {
+        let mut fixture = RetainedEditor::with_blocks(1000.0, 1.0, vec![Block::paragraph("")]);
+        let mut tree = tilo_ui_model::a11y_tree::SemanticTree::new();
+        fixture.editor.blocks[0].line.inner_mut().set_placeholder("");
+        tree.refresh(&*fixture.editor, &fixture.nodes, None, &[]);
+        fixture.frame();
+        assert!(
+            !fixture.editor.blocks[0].line.inner().placeholder().is_empty(),
+            "the empty note is drawn with its hint where the text goes"
+        );
+        let built = fixture.editor.access_row_builds_for_test();
+        tree.refresh(&*fixture.editor, &fixture.nodes, None, &[]);
+        assert_eq!(
+            fixture.editor.access_row_builds_for_test(),
+            built,
+            "the drawn hint rebuilds no row"
+        );
+        assert_eq!(
+            tree.iter().cloned().collect::<Vec<_>>(),
+            published_afresh(&fixture),
+            "the kept rows publish what a full rebuild publishes"
+        );
+    }
 }
 
 tilo_test_env::scenario! {

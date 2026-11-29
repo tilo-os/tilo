@@ -713,8 +713,12 @@ impl AccessNode {
         self
     }
 
+    /// Name the node with words a view gives it, replacing a name its widget found for itself
+    /// ([`Self::with_found_name`]): the name is no longer a fallback ([`Self::name_found`]) for
+    /// a parent's words to say over.
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
+        self.name_found = false;
         self
     }
 
@@ -737,9 +741,11 @@ impl AccessNode {
         self.title.as_deref().or(self.name.as_deref())
     }
 
-    /// Handy when an empty label should collapse to `None`.
+    /// [`Self::with_name`] for a name that may be empty, when an empty label should collapse to
+    /// `None`.
     pub fn with_optional_name(mut self, name: Option<String>) -> Self {
         self.name = name;
+        self.name_found = false;
         self
     }
 
@@ -1209,6 +1215,16 @@ mod tests {
             assert_eq!(anon.name, None);
             let masked = AccessNode::new(Role::TextInput).with_optional_value(None);
             assert_eq!(masked.value, None);
+
+            // A name a view gives a node replaces one its widget found for itself: the node no
+            // longer says its name is a fallback, so a parent's words do not replace it.
+            let found = AccessNode::new(Role::TextInput).with_found_name("Search");
+            assert!(found.name_found);
+            let named = found.clone().with_name("Search the workspace");
+            assert_eq!(named.name.as_deref(), Some("Search the workspace"));
+            assert!(!named.name_found);
+            let unnamed = found.with_optional_name(Some("Search".into()));
+            assert!(!unnamed.name_found);
 
             let h2 = Role::Heading { level: 2 };
             assert_eq!(h2, Role::Heading { level: 2 });
