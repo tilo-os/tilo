@@ -239,16 +239,19 @@ fn app_lines(device: &Device) -> String {
     let kept: Vec<&str> = log
         .lines()
         .filter(|line| {
-            [
-                "so.tilo.mail",
-                "tilolang",
-                "instance",
-                "hosted",
-                "launch",
-                "handed",
-            ]
-            .iter()
-            .any(|word| line.contains(word))
+            !line.contains("so.tilo.tube")
+                && [
+                    "so.tilo.mail",
+                    "tilolang",
+                    "instance",
+                    "hosted",
+                    "launch",
+                    "handed",
+                    "spare window",
+                    "window",
+                ]
+                .iter()
+                .any(|word| line.contains(word))
         })
         .collect();
     let from = kept.len().saturating_sub(120);
