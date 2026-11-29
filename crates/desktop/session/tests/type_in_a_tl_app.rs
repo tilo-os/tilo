@@ -84,11 +84,41 @@ fn press(device: &Device, name: &str) {
     );
 }
 
+/// Wait until `device` draws a control whose name is `name` or starts with it at a place that
+/// has not moved between two readings. A window still arriving, or a page still gliding under a
+/// wheel, moves a control from one pass to the next, and a press aimed where it stood a moment
+/// ago lands where it no longer stands: the person waits for what they aim at to be there, and so
+/// does this.
+#[track_caller]
+fn wait_still(device: &Device, name: &str) -> Value {
+    let deadline = tilo_test_env::hang_deadline();
+    let mut last: Option<Value> = None;
+    loop {
+        let target = named(device, name).into_iter().find(drawn);
+        if let Some(target) = target {
+            let rect = target.get("rect").cloned();
+            if last.is_some() && last == rect {
+                return target;
+            }
+            last = rect;
+        } else {
+            last = None;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} never held {name:?} still\n{}",
+            device.label,
+            device.diagnostic()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+}
+
 /// Click the first drawn control whose name is `name` or starts with it, where the session
 /// draws it, as the person at `device` does with the pointer.
 #[track_caller]
 fn click(device: &Device, name: &str) -> Value {
-    let target = wait_drawn(device, name);
+    let target = wait_still(device, name);
     let rect = target["rect"]
         .as_array()
         .unwrap_or_else(|| panic!("{}'s control has a place: {target}", device.label));
@@ -110,6 +140,20 @@ fn click(device: &Device, name: &str) -> Value {
         device.diagnostic()
     );
     target
+}
+
+/// Wheel the page under the pointer down by `pixels`, as a person scrolls a page that runs past
+/// the window's height: a wheel turned up is a positive `dy`, so reaching what stands below the
+/// fold is a negative one.
+#[track_caller]
+fn wheel_down(device: &Device, pixels: f64) {
+    let answer = device.ask(&json!({"op": "scroll", "dx": 0.0, "dy": -pixels}));
+    assert!(
+        answer.get("err").is_none(),
+        "{} wheels the page down: {answer}\n{}",
+        device.label,
+        device.diagnostic()
+    );
 }
 
 /// What the app's window shows, as the app reads its own records to draw it: the app's
@@ -222,7 +266,11 @@ fn a_person_types_an_app_id_and_adds_a_trigger() {
         "the field holds the typed app id: {shown}"
     );
 
-    // Add trigger takes the form into the draft: the trigger stands in it with the app.
+    // Add trigger takes the form into the draft: the trigger stands in it with the app. The
+    // page is taller than the window once the line about the trigger's first failure stands
+    // above the form, so Add trigger stands below the fold: the person wheels the page down to
+    // it, as they do to reach anything a window holds past its height.
+    wheel_down(&device, 160.0);
     click(&device, "Add trigger");
     wait_drawn(&device, "An app opens");
     let shown = outline(&device);
