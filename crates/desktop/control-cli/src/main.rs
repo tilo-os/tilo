@@ -47,8 +47,12 @@ fn resolve_socket(
     env: Option<OsString>,
     runtime_dir: Option<OsString>,
     semantic: bool,
+    checkout_session: Option<PathBuf>,
 ) -> Result<(PathBuf, SocketKind), ParseError> {
-    if let Some(path) = flag.or_else(|| env.filter(|env| !env.is_empty()).map(PathBuf::from)) {
+    if let Some(path) = flag
+        .or_else(|| env.filter(|env| !env.is_empty()).map(PathBuf::from))
+        .or(checkout_session)
+    {
         return Ok((path, SocketKind::Named));
     }
     let default = if semantic {
@@ -62,6 +66,25 @@ fn resolve_socket(
              (XDG_RUNTIME_DIR is unset or relative, so there is no default; a login \
              or ssh session as the desktop's own account sets it)"
         ))
+    })
+}
+
+/// Where `cargo headless` keeps a session it started from a checkout: its state directory under
+/// the checkout's target directory, and in it the file the session writes once it answers.
+const CHECKOUT_SESSION: &str = "target/headless/ready.json";
+
+/// The control socket of the headless session started from the checkout `dir` is in (`cargo
+/// headless`, which writes it to [`CHECKOUT_SESSION`]), when one is running: so `tilo-control
+/// snapshot` run anywhere in a worktree reaches that worktree's session, and an agent beside
+/// another agent reaches its own, with nothing to set.
+fn checkout_session(dir: &std::path::Path) -> Option<PathBuf> {
+    dir.ancestors().find_map(|dir| {
+        let ready = std::fs::read_to_string(dir.join(CHECKOUT_SESSION)).ok()?;
+        let ready: serde_json::Value = serde_json::from_str(&ready).ok()?;
+        let control = PathBuf::from(ready.get("control")?.as_str()?);
+        // A session that stopped leaves its file; its socket went with its runtime directory.
+        std::os::unix::fs::FileTypeExt::is_socket(&std::fs::metadata(&control).ok()?.file_type())
+            .then_some(control)
     })
 }
 
@@ -119,6 +142,8 @@ fn error_hint(code: &str) -> Option<&'static str> {
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
     ListTargets,
+    /// The targets a person reads a name on, as `list-targets` lists them: `snapshot` alone.
+    Labelled,
     Click {
         name: String,
     },
@@ -306,12 +331,19 @@ fn parse_args(argv: &[String]) -> Result<Invocation, ParseError> {
                 logo,
             }
         }
-        "snapshot" => {
-            let path = iter
-                .next()
-                .ok_or_else(|| ParseError::Usage("snapshot PATH requires a path".to_string()))?;
+        // `screenshot PATH` writes a PNG; `snapshot` alone prints what the screen offers as
+        // text (the targets, as `list-targets`), and `snapshot PATH`, its older spelling, is the
+        // PNG still.
+        "screenshot" => {
+            let path = iter.next().ok_or_else(|| {
+                ParseError::Usage("screenshot PATH requires a path for the PNG".to_string())
+            })?;
             Command::Snapshot { path: path.clone() }
         }
+        "snapshot" => match iter.next() {
+            Some(path) => Command::Snapshot { path: path.clone() },
+            None => Command::Labelled,
+        },
         "unlock" => Command::Unlock,
         "watch" => parse_watch(iter.next())?,
         "state-dump" | "windows" => parse_state_read(op, &mut iter)?,
@@ -590,7 +622,7 @@ fn pointer_to_wire(cmd: &Command) -> serde_json::Value {
 fn command_to_wire(cmd: &Command) -> Result<String, ParseError> {
     use serde_json::json;
     let value = match cmd {
-        Command::ListTargets => json!({ "op": "list_targets" }),
+        Command::ListTargets | Command::Labelled => json!({ "op": "list_targets" }),
         Command::Click { name } => json!({ "op": "click_named", "name": name }),
         Command::ClickAt { x, y } => json!({ "op": "click_at", "x": x, "y": y }),
         Command::Drag { .. } | Command::Wheel { .. } => pointer_to_wire(cmd),
@@ -671,6 +703,62 @@ fn print_list_targets(response: &serde_json::Value) {
     }
 }
 
+/// Whether a target's name is one a person reads, rather than the path of a part that carries
+/// no label, which the session names it by instead (`fcxy4mu5.18~zzd3yipu.2405~...`): one word of
+/// lowercase letters and digits, then parts joined by `.` and `~`.
+fn is_label(name: &str) -> bool {
+    let Some((head, rest)) = name.split_once('.') else {
+        return true;
+    };
+    let path = head.len() == 8
+        && head
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && rest.starts_with(|c: char| c.is_ascii_digit())
+        && !name.contains(char::is_whitespace);
+    !path
+}
+
+/// What `snapshot` prints: each labelled target as `NAME  (X, Y, W, H)`, indented by how deep it
+/// stands in a tree it is a row of, then how many targets carry no label.
+fn print_labelled(response: &serde_json::Value) {
+    let targets = response
+        .get("targets")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut unlabelled: usize = 0;
+    for entry in &targets {
+        let name = entry.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        if !is_label(name) {
+            unlabelled = unlabelled.saturating_add(1);
+            continue;
+        }
+        let rect: Vec<String> = entry
+            .get("rect")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_f64)
+            .map(|f| format!("{f:.0}"))
+            .collect();
+        let depth = entry
+            .get("level")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let indent = "  ".repeat(usize::try_from(depth).unwrap_or(0));
+        let selected = if entry.get("selected") == Some(&serde_json::Value::Bool(true)) {
+            "  [selected]"
+        } else {
+            ""
+        };
+        println!("{indent}{name}  ({}){selected}", rect.join(", "));
+    }
+    if unlabelled > 0 {
+        println!("({unlabelled} targets without a label: list-targets shows them)");
+    }
+}
+
 fn print_response(cmd: &Command, response: &serde_json::Value) -> u8 {
     if let Some(err) = response.get("err") {
         let code = err
@@ -686,6 +774,7 @@ fn print_response(cmd: &Command, response: &serde_json::Value) -> u8 {
     }
     match cmd {
         Command::ListTargets => print_list_targets(response),
+        Command::Labelled => print_labelled(response),
         Command::StateDump { pretty, .. } => {
             // `Response::State` serialises as `{"state": {...}}`; print the
             // inner object so consumers can pipe to `jq .workspace_tree`
@@ -801,7 +890,8 @@ fn print_usage() {
          send its frames to the desktop's control socket. The desktop serves\n\
          $XDG_RUNTIME_DIR/tilo-session/admin-control.sock to the device admin (the account\n\
          that set the device up, over its own login or ssh) once first login is complete.\n\
-         A set $TILO_TEST_CONTROL, or --socket, sends every subcommand there instead.\n\
+         A set $TILO_TEST_CONTROL, or --socket, sends every subcommand there instead, and\n\
+         so does a session `cargo headless` started from the checkout this runs in.\n\
          \n\
          \x20 windows [--json]              open windows: workspace/strip, group, tab, app\n\
          \x20                               (`*` marks the one in front)\n\
@@ -832,9 +922,10 @@ fn print_usage() {
          \x20 type TEXT                     type each character in TEXT\n\
          \x20 modifiers FLAGS               comma-separated subset of ctrl,shift,alt,logo\n\
          \x20                               (empty string clears all)\n\
-         \x20 snapshot PATH                 write a PNG of the screen to PATH; answers once\n\
+         \x20 snapshot                      what the screen offers, as text: its targets\n\
+         \x20 screenshot PATH               write a PNG of the screen to PATH; answers once\n\
          \x20                               the file is complete, and is refused while the\n\
-         \x20                               session is locked\n\
+         \x20                               session is locked (`snapshot PATH` too)\n\
          \x20 unlock                        unlock the session, as an accepted password does\n\
          \x20 watch on|off                  headless: rasterize every frame for a viewer, or stop"
     );
@@ -898,6 +989,9 @@ fn main() -> ExitCode {
         std::env::var_os(TEST_CONTROL_ENV),
         std::env::var_os("XDG_RUNTIME_DIR"),
         invocation.command.is_semantic(),
+        std::env::current_dir()
+            .ok()
+            .and_then(|dir| checkout_session(&dir)),
     ) {
         Ok(resolved) => resolved,
         Err(ParseError::Usage(msg)) => {
@@ -1087,6 +1181,8 @@ mod tests {
             &["click-at", "1", "2"][..],
             &["type", "x"],
             &["snapshot", "shot.png"],
+            &["screenshot", "shot.png"],
+            &["snapshot"],
             &["list-targets"],
         ] {
             assert!(!parse(input).unwrap().command.is_semantic(), "{input:?}");
@@ -1115,24 +1211,24 @@ mod tests {
         let runtime = Some(OsString::from("/run/user/1000"));
         for semantic in [true, false] {
             assert_eq!(
-                resolve_socket(flag.clone(), env.clone(), runtime.clone(), semantic).unwrap(),
+                resolve_socket(flag.clone(), env.clone(), runtime.clone(), semantic, None).unwrap(),
                 (PathBuf::from("/flag.sock"), SocketKind::Named)
             );
             assert_eq!(
-                resolve_socket(None, env.clone(), runtime.clone(), semantic).unwrap(),
+                resolve_socket(None, env.clone(), runtime.clone(), semantic, None).unwrap(),
                 (PathBuf::from("/env.sock"), SocketKind::Named)
             );
         }
         // The action model needs no environment: it goes to the admin socket.
         assert_eq!(
-            resolve_socket(None, None, runtime.clone(), true).unwrap(),
+            resolve_socket(None, None, runtime.clone(), true, None).unwrap(),
             (
                 PathBuf::from("/run/user/1000/tilo-session/admin-control.sock"),
                 SocketKind::Admin
             )
         );
         assert_eq!(
-            resolve_socket(None, None, runtime, false).unwrap(),
+            resolve_socket(None, None, runtime, false, None).unwrap(),
             (
                 PathBuf::from("/run/user/1000/tilo-session/test-control.sock"),
                 SocketKind::TestControl
@@ -1146,12 +1242,82 @@ mod tests {
             Some(OsString::from("relative")),
         ] {
             // An empty TILO_TEST_CONTROL counts as unset, not as a path.
-            let err = resolve_socket(None, Some(OsString::new()), runtime, true).unwrap_err();
+            let err = resolve_socket(None, Some(OsString::new()), runtime, true, None).unwrap_err();
             let ParseError::Usage(message) = err else {
                 panic!("expected a usage error, got {err:?}");
             };
             assert!(message.contains("--socket"), "{message}");
             assert!(message.contains("TILO_TEST_CONTROL"), "{message}");
         }
+    }
+
+    #[test]
+    fn screenshot_writes_a_png_and_snapshot_alone_prints_the_targets() {
+        let png = Command::Snapshot {
+            path: "shot.png".into(),
+        };
+        assert_eq!(parse(&["screenshot", "shot.png"]).unwrap().command, png);
+        assert_eq!(parse(&["snapshot", "shot.png"]).unwrap().command, png);
+        assert_eq!(parse(&["snapshot"]).unwrap().command, Command::Labelled);
+        assert!(matches!(
+            parse(&["screenshot"]).unwrap_err(),
+            ParseError::Usage(_)
+        ));
+    }
+
+    #[test]
+    fn a_label_is_told_from_the_path_of_an_unlabelled_part() {
+        for label in [
+            "Tilo",
+            "New note",
+            "3:34 AM",
+            "tab:Device",
+            "1 of 2",
+            "v1.2 notes",
+        ] {
+            assert!(is_label(label), "{label}");
+        }
+        for path in ["fcxy4mu5.18~zzd3yipu.2405~qrahog47", "fcxy4mu5.18"] {
+            assert!(!is_label(path), "{path}");
+        }
+    }
+
+    /// A session `cargo headless` started from a checkout is found from anywhere in it, and one
+    /// that stopped (its socket gone) is not; a named socket still comes first.
+    #[test]
+    fn the_checkout_session_is_found_from_inside_the_checkout() {
+        let checkout = std::env::temp_dir().join(format!("tilo-control-{}", std::process::id()));
+        let state = checkout.join("target/headless");
+        let deep = checkout.join("apps/tl/notes");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&deep).unwrap();
+        let socket = state.join("c.sock");
+        let ready = format!("{{\"control\": {:?}}}", socket.display().to_string());
+        std::fs::write(checkout.join(CHECKOUT_SESSION), ready).unwrap();
+        assert_eq!(
+            checkout_session(&deep),
+            None,
+            "no socket: the session stopped"
+        );
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert_eq!(checkout_session(&deep), Some(socket.clone()));
+        assert_eq!(
+            resolve_socket(None, None, None, true, checkout_session(&deep)).unwrap(),
+            (socket, SocketKind::Named)
+        );
+        assert_eq!(
+            resolve_socket(
+                None,
+                Some(OsString::from("/env.sock")),
+                None,
+                true,
+                checkout_session(&deep)
+            )
+            .unwrap()
+            .0,
+            PathBuf::from("/env.sock")
+        );
+        drop(listener);
+        std::fs::remove_dir_all(&checkout).unwrap();
     }
 }
