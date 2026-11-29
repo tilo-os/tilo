@@ -469,7 +469,7 @@ fn a_starred_cards_new_address_is_published_as_the_record_stands() {
         .into_iter()
         .find(|node| word(node, "placeholder").as_deref() == Some("Phone number"))
         .expect("the card shows its number");
-    let key = field.key.clone();
+    let key = field.key;
     page.edit(&key, &Value::text("+44 20 7946 1111")).unwrap();
     ada.commit();
     assert!(flag(&ada, &made, "favorite"), "the card is still starred");
