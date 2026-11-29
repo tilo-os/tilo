@@ -735,7 +735,7 @@ tilo-dialogs = { version = "0.1.0", path = "crates/platform/tilo-dialogs" }
 tilo-notify = { version = "0.1.0", path = "crates/platform/tilo-notify" }
 tilo-location = { version = "0.1.0", path = "crates/platform/tilo-location" }
 tilo-secrets = { version = "0.1.0", path = "crates/platform/tilo-secrets" }
-tilo-net = { path = "crates/platform/tilo-net" }
+tilo-net = { version = "0.1.0", path = "crates/platform/tilo-net" }
 tilo-sandbox = { version = "0.1.0", path = "crates/platform/tilo-sandbox" }
 tilo-shm = { version = "0.1.0", path = "crates/platform/tilo-shm" }
 tokio-util = { version = "0.7.18", features = ["compat"] }

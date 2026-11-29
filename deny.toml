@@ -184,9 +184,9 @@ deny = [
     # upstream libraries that own their whole construction (Noise, MLS, SSH,
     # iroh, ...) and tilo-crypto's PBKDF2, which Apple's iCloud SRP-6a sign-in
     # fixes. A new upstream user is added here after review.
-    { crate = "aead", wrappers = ["aes-gcm", "chacha20poly1305", "davey", "ssh-cipher"] },
-    { crate = "aes", wrappers = ["aes-gcm", "davey", "librespot-audio", "librespot-core", "librespot-discovery", "pkcs5", "russh", "ssh-cipher", "tilo-seal", "wacore", "wacore-libsignal"] },
-    { crate = "aes-gcm", wrappers = ["hpke-rs-rust-crypto", "noq-proto", "openmls_rust_crypto", "pkcs5", "snow", "ssh-cipher", "tilo-seal"] },
+    { crate = "aead", wrappers = ["aes-gcm", "ccm", "chacha20poly1305", "davey", "ssh-cipher"] },
+    { crate = "aes", wrappers = ["aes-gcm", "davey", "librespot-audio", "librespot-core", "librespot-discovery", "pkcs5", "russh", "smb2", "ssh-cipher", "tilo-seal", "wacore", "wacore-libsignal"] },
+    { crate = "aes-gcm", wrappers = ["hpke-rs-rust-crypto", "noq-proto", "openmls_rust_crypto", "pkcs5", "smb2", "snow", "ssh-cipher", "tilo-seal"] },
     { crate = "aes-gcm-siv" },
     { crate = "aes-siv" },
     { crate = "argon2", wrappers = ["ssh-key", "tilo-seal"] },
@@ -206,7 +206,7 @@ deny = [
     { crate = "libcrux-hpke" },
     { crate = "libcrux-kem" },
     { crate = "orion" },
-    { crate = "pbkdf2", wrappers = ["bcrypt-pbkdf", "librespot-core", "pkcs5", "russh", "scrypt", "tilo-crypto", "tilo-seal"] },
+    { crate = "pbkdf2", wrappers = ["bcrypt-pbkdf", "librespot-core", "pkcs5", "russh", "scrypt", "smb2", "tilo-crypto", "tilo-seal"] },
     { crate = "poly1305", wrappers = ["chacha20poly1305", "ssh-cipher"] },
     { crate = "salsa20", wrappers = ["russh", "scrypt"] },
     { crate = "scrypt", wrappers = ["davey", "pkcs5", "russh"] },

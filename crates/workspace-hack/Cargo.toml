@@ -177,7 +177,7 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 resvg = { version = "0.47" }
 ring = { version = "0.17" }
 rusqlite = { version = "0.41", default-features = false, features = ["bundled", "hooks"] }
-russh = { version = "0.65", features = ["ring"] }
+russh = { version = "0.65", default-features = false, features = ["flate2", "ring"] }
 rustix-d585fab2519d2d1 = { package = "rustix", version = "0.38", features = ["fs", "mm"] }
 rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", features = ["event", "fs", "mm", "mount", "net", "param", "pipe", "process", "stdio", "system", "termios", "thread", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
@@ -206,8 +206,6 @@ smoothutf8 = { version = "0.2", default-features = false, features = ["simdutf8"
 socket2 = { version = "0.6", default-features = false, features = ["all"] }
 spin = { version = "0.9", features = ["std"] }
 spki = { version = "0.8", default-features = false, features = ["pem", "std"] }
-ssh-encoding = { version = "0.3", default-features = false, features = ["bigint", "bytes", "ctutils", "digest", "pem"] }
-ssh-key = { version = "0.7.0-rc.11", features = ["ed25519", "encryption", "p256", "p384", "p521", "ppk", "rsa", "sha1"] }
 stable_deref_trait = { version = "1" }
 strict-num = { version = "0.1" }
 subtle = { version = "2", features = ["const-generics"] }
@@ -417,7 +415,7 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 resvg = { version = "0.47" }
 ring = { version = "0.17" }
 rusqlite = { version = "0.41", default-features = false, features = ["bundled", "hooks"] }
-russh = { version = "0.65", features = ["ring"] }
+russh = { version = "0.65", default-features = false, features = ["flate2", "ring"] }
 rustix-d585fab2519d2d1 = { package = "rustix", version = "0.38", features = ["fs", "mm"] }
 rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", features = ["event", "fs", "mm", "mount", "net", "param", "pipe", "process", "stdio", "system", "termios", "thread", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
@@ -446,8 +444,6 @@ smoothutf8 = { version = "0.2", default-features = false, features = ["simdutf8"
 socket2 = { version = "0.6", default-features = false, features = ["all"] }
 spin = { version = "0.9", features = ["std"] }
 spki = { version = "0.8", default-features = false, features = ["pem", "std"] }
-ssh-encoding = { version = "0.3", default-features = false, features = ["bigint", "bytes", "ctutils", "digest", "pem"] }
-ssh-key = { version = "0.7.0-rc.11", features = ["ed25519", "encryption", "p256", "p384", "p521", "ppk", "rsa", "sha1"] }
 stable_deref_trait = { version = "1" }
 strict-num = { version = "0.1" }
 subtle = { version = "2", features = ["const-generics"] }

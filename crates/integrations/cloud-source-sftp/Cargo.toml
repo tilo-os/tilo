@@ -21,8 +21,10 @@ url = { workspace = true, features = ["serde"] }
 uuid.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "io-util", "net", "sync", "time"] }
 # A maintained, pure-Rust SSH client and its SFTP subsystem. No C library, no
-# key-file path: a password or a private key the person pasted.
-russh = "0.65.1"
+# key-file path: a password or a private key the person pasted. Its default
+# features would add aws-lc-rs beside the tree's ring, so they are off and the
+# crypto backend is named here.
+russh = { version = "0.65.1", default-features = false, features = ["ring", "flate2"] }
 russh-sftp = "=2.1.1"
 # Pinned: 2.2 and later ask for a newer wasm-bindgen-futures than the browser
 # runtime pins. This crate is native-only and takes the subsystem over a
@@ -44,7 +46,7 @@ tilo-cloud-source-sftp = { path = ".", features = ["fake-server"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rand.workspace = true
-russh = "0.65.1"
+russh = { version = "0.65.1", default-features = false, features = ["ring", "flate2"] }
 zeroize.workspace = true
 
 [lints]

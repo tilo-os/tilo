@@ -18,20 +18,22 @@ layer=$1
 shift
 root=$(cd "$(dirname "$0")/../.." && pwd)
 
-# Run every test of the suite whose name starts with FILTER, and fail unless
-# all of them ran and passed: a filter that matches nothing still exits 0.
+# Run every test of the suite whose name starts with FILTER, from DIR, and
+# fail unless all of them ran and passed: a filter that matches nothing still
+# exits 0.
 run_layer() {
-  local suite filter expected log actual
-  suite=$(realpath "$1")
-  filter=$2
-  shift 2
+  local dir suite filter expected log actual
+  dir=$1
+  suite=$(realpath "$2")
+  filter=$3
+  shift 3
   expected=$("$suite" "$filter" --list | grep -c ': test$' || true)
   if [ "$expected" -eq 0 ]; then
     echo "cloud-conformance: $suite lists no $filter tests" >&2
     exit 1
   fi
   log=$(mktemp)
-  (cd "$root" && "$suite" "$filter" --nocapture "$@") 2>&1 | tee "$log"
+  (cd "$dir" && "$suite" "$filter" --nocapture "$@") 2>&1 | tee "$log"
   actual=$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed.*/\1/p' "$log" | tail -n 1)
   rm -f "$log"
   if [ "${actual:-}" != "$expected" ]; then
@@ -65,8 +67,8 @@ case "$layer" in
     export TILO_REQUIRE_CLOUD_SERVERS=1
     for suite in "$@"; do
       case "$(basename "$suite")" in
-        *smb*) run_layer "$suite" real_samba ;;
-        *) run_layer "$suite" container_ ;;
+        *smb*) run_layer "$root" "$suite" real_samba ;;
+        *) run_layer "$root" "$suite" container_ ;;
       esac
     done
     ;;
@@ -81,7 +83,7 @@ case "$layer" in
       exit 1
     fi
     # Each test works in a folder of its own on the shared accounts.
-    run_layer "$1" live_ --test-threads=1
+    run_layer "$root/crates/integrations/cloud-source-dav" "$1" live_ --test-threads=1
     ;;
   *)
     usage
