@@ -2019,6 +2019,13 @@ impl Workspaces {
                 .await
                 .map_err(|e| format!("settle: {e}"))?;
             tracing::info!("settled");
+            // The rows this host writes as itself (its verdicts on the writes the recall below
+            // refuses, the checkpoints it checks, the leases it claims) are judged by the
+            // certificate the workspace holds for it: one its person's root issued since is put
+            // in its place first.
+            if let Err(error) = self.renew_own_certificate(&mut workspace).await {
+                tracing::warn!(workspace = %workspace.workspace(), %error, "this host's renewed certificate was not taken into the workspace");
+            }
             // Where members reach the host is advice: a workspace whose
             // governance does not take this host's new address keeps the one
             // it names, and is served all the same.

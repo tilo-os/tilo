@@ -203,6 +203,53 @@ impl Workspaces {
             .any(|hint| host_device(hint) == device)
     }
 
+    /// Put this host's certificate in place of the earlier one of its device that `hosted`
+    /// holds, the way any member device renews its own: its own row, signed by its key, as
+    /// [`Self::enter`] signs it. Its person's root certified the device again since the
+    /// workspace listed it (a renewal, or the root lifting the cap a ticket login gave it), and
+    /// every row this host writes as itself (its verdicts on refused writes, the checkpoints it
+    /// checked, the leases it claims) is checked against the certificate the workspace holds for
+    /// it, exactly. A workspace that holds this certificate already, a newer one, or none of the
+    /// device changes nothing. Answers whether the workspace took the certificate.
+    ///
+    /// # Errors
+    /// The row could not be signed, or the workspace refused it.
+    pub(super) async fn renew_own_certificate(
+        &self,
+        hosted: &mut HostedWorkspace,
+    ) -> Result<bool, String> {
+        use tilo_peer_state::join_log::GovernanceMessages as _;
+        let host = &self.inner.host;
+        let now = tilo_clock::unix_now_ns();
+        let renews = hosted
+            .peer()
+            .governance()
+            .renewal_of(&host.cert, super::system_time(now))
+            .is_ok_and(|replaced| replaced.is_some());
+        if !renews {
+            return Ok(false);
+        }
+        let workspace = hosted.workspace().to_owned();
+        let _turn =
+            tilo_peer_state::own_admission::signing_turn(&workspace, host.cert.device_public_key)
+                .await;
+        let own = self.own_admissions(hosted.workspace_id(), &host.cert.device_public_key);
+        let governance = hosted.peer().governance_messages()?;
+        let row = tilo_peer_state::own_admission::sign_further_device_row(
+            &workspace,
+            (&governance, &own),
+            &host.cert,
+            &host.key,
+            super::system_time(now),
+        )
+        .await?;
+        if row.is_empty() {
+            return Ok(false);
+        }
+        self.take_own_row(hosted, &host.cert, &row, now).await?;
+        Ok(true)
+    }
+
     /// Name this host's own signed address among the workspace's hosts, so
     /// every member reads where the workspace is served from the replica it
     /// already holds. Naming it as it is named changes nothing. A host

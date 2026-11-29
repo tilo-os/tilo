@@ -2641,3 +2641,52 @@ fn readers_report_reads_a_state_directory_without_writing_it() {
         "a workspace that wrote no record holds none where its readers are not: {report:?}"
     );
 }
+
+/// A host whose person's root certified its device again while it was stopped (here lifting the
+/// cap a ticket login on another operating system gave it) serves its workspaces with the new
+/// certificate, and the workspaces hold that one from its start on: every row it writes as
+/// itself, a lease it claims among them, is checked against it exactly and kept.
+#[tokio::test]
+async fn a_host_certified_again_writes_its_own_rows_under_its_new_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let (key, capped) = device_cert(
+        &root,
+        "home",
+        DeviceCapabilities {
+            foreign: true,
+            ..DeviceCapabilities::member()
+        },
+    );
+    let server = test_host(dir.path(), &key, &capped).await;
+    let workspaces = server.workspaces().clone();
+    let created = workspaces.create("Plans").await.unwrap();
+    drop(workspaces);
+    server.shutdown().await;
+
+    let uncapped = tilo_peer_state::fixture::labelled_with(
+        &root,
+        &key,
+        "home",
+        DeviceCapabilities::member(),
+        capped.issued_at_ns + 1,
+        None,
+    );
+    let server = test_host(dir.path(), &key, &uncapped).await;
+    let workspaces = server.workspaces().clone();
+    let held = {
+        let state = workspaces.workspace(&created.workspace).await.unwrap();
+        let state = state.lock().await;
+        state.peer().certificates()
+    };
+    assert!(
+        held.contains(&uncapped) && !held.contains(&capped),
+        "the workspace holds the host's new certificate in place of the old one"
+    );
+    workspaces
+        .write_lease(&created.workspace, "connection:so.tilo.mail", 60_000)
+        .await
+        .expect("the host's own row is written under the certificate the workspace holds");
+    drop(workspaces);
+    server.shutdown().await;
+}
