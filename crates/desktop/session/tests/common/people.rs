@@ -509,13 +509,19 @@ impl Site {
     }
 
     /// Whether the workspace runs `app`, as the site keeps its governance now: some version of it
-    /// was installed there.
+    /// was installed there. A default app the workspace names pending, which no source offered
+    /// when it was founded, runs no version yet.
     pub fn runs(&self, app: &str) -> bool {
         self.runtime.block_on(async {
             self.workspaces
                 .state(&self.workspace)
                 .await
-                .is_some_and(|state| state.governance().app_version(app).is_some())
+                .is_some_and(|state| {
+                    state
+                        .governance()
+                        .app_version(app)
+                        .is_some_and(|installed| installed.release.pending.is_none())
+                })
         })
     }
 
