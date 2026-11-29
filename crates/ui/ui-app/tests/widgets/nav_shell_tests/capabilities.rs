@@ -424,8 +424,9 @@ tilo_test_env::scenario! {
         );
 
         // A phone's row holds the switcher too, in the form it takes when its choices do not
-        // fit: a picker that names what is chosen, standing alone with the buttons in the row's
-        // menu. What it picks still switches the window.
+        // fit: a picker that names what is chosen, standing beside the primary action the row
+        // never gives up, with the other buttons in the row's menu. What it picks still switches
+        // the window.
         let mut h = harness(titled_content(actions()), 420, 700, Theme::dark());
         settle(&mut h, 420, 700);
         let folded = h
@@ -442,8 +443,12 @@ tilo_test_env::scenario! {
         );
         assert_eq!(
             h.root::<NavShell>().test_shown_actions(Column::Content),
-            1,
-            "the row stands the switcher alone and names its buttons in the menu"
+            2,
+            "the row stands the switcher and the primary action, and names the rest in the menu"
+        );
+        assert!(
+            part_rect(&h, Part::Action(Column::Content, 0)).width() > 0.0,
+            "the primary action keeps its place at its icon"
         );
         assert!(
             part_rect(&h, Part::More(Column::Content)).width() > 0.0,

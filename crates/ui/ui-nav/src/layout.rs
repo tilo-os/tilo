@@ -125,7 +125,8 @@ impl NavGeometry {
     }
 
     /// The parts this geometry shows, in build order (back to front). Behind
-    /// an open drawer the other columns stay: laid out and painted, inert.
+    /// an open drawer the other columns stay: laid out and painted, and a
+    /// reader still reaches them, since a drawer is not modal.
     pub(super) fn visible_parts(&self, inputs: &Inputs) -> Vec<Part> {
         let mut parts = Vec::new();
         let shows = |r: Rect| r.width() > 0.0 && r.height() > 0.0;

@@ -2198,14 +2198,6 @@ impl NavShell {
             Part::Filter => g.filter_column(&self.inputs.borrow()),
             _ => None,
         };
-        if let Some(open) = g.open_drawer()
-            && let Some(column) = column
-            && column != open
-        {
-            // A drawer stands over the window and takes the input: what it covers is not
-            // operable while it is open, and a reader reaches it only after it closes.
-            return true;
-        }
         if !g.stack.is_empty()
             && let Some(column) = column
         {

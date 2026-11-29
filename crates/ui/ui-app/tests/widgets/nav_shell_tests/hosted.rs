@@ -543,7 +543,7 @@ fn a_narrow_window_floating_as_a_card_shows_its_content_alone() {
     assert_eq!(geometry(&h).sidebar, SidebarPlacement::Screen);
     assert_eq!(h.root::<NavShell>().front_pane(), NavPane::Content);
     assert!(
-        link.parts().sidebar.is_some(),
-        "in the strip its list is a press away"
+        bar_back(&h),
+        "in the strip Back leads to its list, the screen it came from"
     );
 }

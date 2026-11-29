@@ -651,11 +651,11 @@ tilo_test_env::scenario! {
     }
 }
 
-/// A content-primary app's drawer floats over the document without a scrim:
-/// the document stays visible and exposed, and a press on it puts the
-/// drawer away without reaching it.
+/// A content-primary app's drawer stands on the window's leading edge over a
+/// dim: the document stays visible and exposed under it, and a press there
+/// puts the drawer away without reaching it.
 #[test]
-fn an_open_drawer_floats_over_the_content_without_a_scrim() {
+fn an_open_drawer_stands_on_the_edge_over_a_dim_and_leaves_the_content_exposed() {
     let (content, content_events) = TestLeaf::fill("content").boxed();
     let shell = NavShell::new()
         .content_kind(ContentKind::Document)
@@ -668,10 +668,13 @@ fn an_open_drawer_floats_over_the_content_without_a_scrim() {
     h.root_mut::<NavShell>().open_sidebar();
     settle(&mut h, 480, 600);
     let g = geometry(&h);
-    let gap = f64::from(Theme::dark().tokens.spacing.s2);
     assert!(
-        (g.sidebar_column.x0 - gap).abs() < 0.5,
-        "the drawer floats s2 in"
+        g.sidebar_column.x0.abs() < 0.5,
+        "the drawer stands on the window's leading edge"
+    );
+    assert!(
+        g.drawer_reveal > 0.99,
+        "the window behind it is dimmed as the drawer slides in"
     );
     assert_eq!(g.test_open_drawer(), Some(Column::Sidebar));
     let ids: Vec<_> = h
