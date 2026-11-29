@@ -406,6 +406,46 @@ struct Published {
 /// The apps the platform publishes to programs, one row each: where an app keeps the surface
 /// it publishes, which a program naming it compiles against and the host reads its readings
 /// by. `tilolang check` reads these files; a task's host loads the same packages.
+// What a workspace's host keeps for a person, as the packages code compiles against
+// (`use tilo.vault as vault`, `tilo.accounts`, `tilo.models`): the surfaces
+// `tilo-workspace-records` offers, committed beside it and held to that crate's declaration by
+// its tests, so a build reads what the host answers and the two cannot drift.
+const HOST_KEPT: &[Published] = &[
+    Published {
+        app: "tilo.vault",
+        title: "Vault",
+        kinds: &[],
+        roots: &[],
+        files: &[include_str!(
+            "../../../core/workspace-records/vault-package.json"
+        )],
+        described: false,
+        listed: &[],
+    },
+    Published {
+        app: "tilo.accounts",
+        title: "Connected accounts",
+        kinds: &[],
+        roots: &[],
+        files: &[include_str!(
+            "../../../core/workspace-records/accounts-package.json"
+        )],
+        described: false,
+        listed: &[],
+    },
+    Published {
+        app: "tilo.models",
+        title: "Model providers",
+        kinds: &[],
+        roots: &[],
+        files: &[include_str!(
+            "../../../core/workspace-records/models-package.json"
+        )],
+        described: false,
+        listed: &[],
+    },
+];
+
 const PUBLISHED: &[Published] = &[
     Published {
         app: DEVICE_APP,
@@ -826,6 +866,7 @@ fn packages() -> &'static [Result<PackageMeta, String>] {
     PACKAGES.get_or_init(|| {
         let mut packages: Vec<Result<PackageMeta, String>> =
             PUBLISHED.iter().map(package).collect();
+        packages.extend(HOST_KEPT.iter().map(package));
         // What the workspace's action registry offers, read and called by code: the one package
         // that is a module of the language as much as an app (`use tilo.actions as actions`).
         packages.push(Ok(tilolang::actions_meta()));

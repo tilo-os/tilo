@@ -131,6 +131,22 @@ impl WorkspaceAnswers for Provided {
         crate::hosted_use::takes(target)
     }
 
+    /// What the host keeps for the person is named as a package too: an app compiles `use
+    /// tilo.vault` (or the accounts, or the model providers) against the surface the workspace's
+    /// host answers, and a workspace grants it as any other package.
+    fn package(&self) -> Option<tilo_actions::remote::ProvidedPackage> {
+        match self.provider {
+            tilo_workspace_records::vault::PROVIDER => {
+                Some(tilo_workspace_records::vault::package())
+            }
+            tilo_workspace_records::accounts::PROVIDER => {
+                Some(tilo_workspace_records::accounts::package())
+            }
+            model_providers::PROVIDER => Some(tilo_workspace_records::models::package()),
+            _ => None,
+        }
+    }
+
     fn tree_rows<'a>(
         &'a self,
         call: WorkspaceCall<'a>,

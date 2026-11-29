@@ -69,6 +69,8 @@ wire-frame = { package = "tilo-wire-frame", version = "0.1.0", path = "../../pla
 tilo-workspace-emoji = { version = "0.1.0", path = "../../core/tilo-workspace-emoji" }
 
 [dev-dependencies]
+# The vault's package as a device publishes it, which an app compiles `use tilo.vault` against.
+tilo-workspace-records = { path = "../../core/workspace-records" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 # A rich-text editor's gesture, as a window reports it: the value it was shown and the value it
 # made, which Writer's change tests hand the document.

@@ -224,6 +224,14 @@ pub trait WorkspaceAnswers: Send + Sync {
         call: WorkspaceCall<'a>,
         request: &'a InvokeRequest,
     ) -> Answering<'a, Result<Answered, ActionCallError>>;
+
+    /// The package the provider publishes for code to compile against and a workspace to grant
+    /// (`use tilo.vault as vault`), where it publishes one: the resources it offers, each with
+    /// the surface it declares. A host-kept provider names it beside its resources, so an app's
+    /// `use` reaches what the host answers.
+    fn package(&self) -> Option<tilo_actions::remote::ProvidedPackage> {
+        None
+    }
 }
 
 /// How many invocations from other devices a registered provider took are remembered for routing
@@ -680,12 +688,25 @@ impl Providers {
     /// calls it by.
     #[must_use]
     pub fn packages(&self) -> Vec<ProvidedPackage> {
-        self.0
-            .provided
-            .read_recover()
+        let registered = self.0.provided.read_recover();
+        let mut packages: Vec<ProvidedPackage> = registered
             .values()
             .filter_map(|registered| ProvidedPackage::of(&registered.published))
-            .collect()
+            .collect();
+        // What a workspace's host keeps and answers for a person is named as a package too: an
+        // app compiles `use tilo.vault` against it, and a workspace grants it, as it does any
+        // other provider's.
+        for package in registered
+            .values()
+            .filter_map(|registered| registered.in_workspace.as_ref())
+            .filter_map(|answers| answers.package())
+        {
+            if !packages.iter().any(|held| held.app == package.app) {
+                packages.push(package);
+            }
+        }
+        drop(registered);
+        packages
     }
 
     /// Answer the calls that name `provider` with `answers` while it serves them, decided by the
@@ -1880,6 +1901,68 @@ mod tests {
                 &device
             ),
             "no session is signed in, so the device's own answer is back"
+        );
+    }
+
+    /// A provider answering in a workspace that publishes a package for code to compile against.
+    struct Named;
+
+    impl WorkspaceAnswers for Named {
+        fn offer<'a>(
+            &'a self,
+            _call: WorkspaceCall<'a>,
+            _query: &'a CatalogueQuery,
+        ) -> Answering<'a, Vec<(CatalogueProvider, Vec<tilo_actions::remote::CatalogueRow>)>>
+        {
+            Box::pin(std::future::ready(Vec::new()))
+        }
+
+        fn answer<'a>(
+            &'a self,
+            _call: WorkspaceCall<'a>,
+            _request: &'a InvokeRequest,
+        ) -> Answering<'a, Result<Answered, ActionCallError>> {
+            Box::pin(std::future::ready(Ok(Answered::Value(
+                serde_json::Value::Null,
+            ))))
+        }
+
+        fn package(&self) -> Option<ProvidedPackage> {
+            Some(tilo_workspace_records::vault::package())
+        }
+    }
+
+    /// What a workspace's host answers for a person is a package code compiles against, beside
+    /// the resources the device's providers publish: an app's `use tilo.vault` resolves through
+    /// the package list the device hands it.
+    #[test]
+    fn a_provider_answering_in_workspaces_publishes_its_package() {
+        let providers = Providers::default();
+        assert!(
+            !providers
+                .packages()
+                .iter()
+                .any(|package| package.app == tilo_workspace_records::vault::PROVIDER),
+            "nothing publishes the vault until a provider answering in workspaces does"
+        );
+        providers.answer_in_workspaces(
+            tilo_workspace_records::vault::PROVIDER,
+            tilo_workspace_records::vault::PROVIDER,
+            Arc::new(Named),
+        );
+        let packages = providers.packages();
+        let vault = packages
+            .iter()
+            .find(|package| package.app == tilo_workspace_records::vault::PROVIDER)
+            .unwrap_or_else(|| panic!("the vault is a package: {packages:?}"));
+        assert_eq!(vault.title, "Vault");
+        assert!(
+            vault
+                .resources
+                .iter()
+                .flat_map(|resource| resource.surface.verbs.iter())
+                .any(|verb| verb.id == "list"),
+            "the package carries the vault's own verbs: {vault:?}"
         );
     }
 }

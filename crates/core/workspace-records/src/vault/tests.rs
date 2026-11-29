@@ -36,6 +36,25 @@ fn the_vault_surface_file_is_what_this_crate_publishes() {
     );
 }
 
+/// The file an app compiles `use tilo.vault` against is the package this crate offers.
+/// `UPDATE_SNAPSHOTS=1` writes it.
+#[test]
+fn the_vault_package_file_is_what_this_crate_offers() {
+    let text =
+        tilo_surface_compile::canonical(&serde_json::json!({ "resources": [package_surface()] }));
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vault-package.json");
+    if std::env::var_os("UPDATE_SNAPSHOTS").is_some_and(|value| value == "1") {
+        std::fs::write(&path, &text).expect("the package file is written");
+        return;
+    }
+    assert_eq!(
+        std::fs::read_to_string(&path).ok().as_deref(),
+        Some(text.as_str()),
+        "crates/core/workspace-records/vault-package.json is not what this crate offers; \
+         regenerate it with UPDATE_SNAPSHOTS=1"
+    );
+}
+
 /// What the action registry knows of the vault without this crate names it as it is declared
 /// here: the provider it answers under, the actions it says write in the vault's record, the
 /// ones it says answer a secret, and the release it asks for a sign-in.

@@ -24028,6 +24028,7 @@ dependencies = [
  "tilo-ui-window-widgets",
  "tilo-wire-frame",
  "tilo-workspace-emoji",
+ "tilo-workspace-records",
  "tilo-workspace-search",
  "tilolang",
  "tilolang-engine",

@@ -8,6 +8,8 @@ app so.tilo.passwords "Passwords" (
 
 use tilo.actions as actions
 use tilo.invocations as invocations
+/// The workspace's vault, whose actions this app calls by their address: its own.
+use tilo.vault as vault
 
 op "vault-preview-csv"
 op "vault-read-csv"

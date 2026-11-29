@@ -8,6 +8,8 @@ app so.tilo.settings "Settings" (
 
 use so.tilo.settings.sections as settings
 use so.tilo.file-explorer as files
+/// Reports are filed in Chat's feedback channel, by Chat's own action.
+use so.tilo.chat as chat
 use so.tilo.device as device
 use tilo.actions as actions
 use tilo.invocations as invocations

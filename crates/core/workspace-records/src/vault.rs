@@ -555,6 +555,30 @@ pub fn surface() -> tilo_actions::surface::Surface {
     tilo_resource::surface::reading_surface::<KeptItems, VaultAction>(RESOURCE, "Vault")
 }
 
+/// The vault's actions as the package `tilo.vault` offers them to code that holds no resource of
+/// its own (`use tilo.vault as vault`): every verb stands alone, and the reading a verb answers
+/// (`list` answers [`KeptItems`]) stays a type. A build reads this package from the declaration
+/// itself, and a device whose host keeps the vault publishes it beside its resources.
+#[must_use]
+pub fn package_surface() -> tilo_actions::surface::Surface {
+    tilo_resource::surface::offered_surface::<KeptItems, VaultAction>(RESOURCE, "Vault")
+}
+
+/// The vault's actions as the package `tilo.vault`: its resource with the surface it offers.
+/// A device whose host keeps the vault publishes this beside its resources, so an app's `use`
+/// resolves to the actions the host answers.
+#[must_use]
+pub fn package() -> tilo_actions::remote::ProvidedPackage {
+    tilo_actions::remote::ProvidedPackage {
+        app: PROVIDER.to_owned(),
+        title: "Vault".to_owned(),
+        resources: vec![tilo_actions::remote::ProvidedResource {
+            address: RESOURCE.to_owned(),
+            surface: package_surface(),
+        }],
+    }
+}
+
 /// The page login actions, which only a window of an app's own is answered.
 pub const PAGE_LOGIN_ACTIONS: [&str; 8] = [
     PAGE_LOGINS,

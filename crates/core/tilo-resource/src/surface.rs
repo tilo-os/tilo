@@ -303,6 +303,34 @@ pub fn reading_surface<R: crate::JsonSchema, E: crate::Effect>(kind: &str, label
     }
 }
 
+/// The actions of `E` as a package offers them to code that holds no resource of its own: every
+/// verb stands alone (`vault.list()`), and the record its reading is stays a type, so a verb
+/// answering it (`list` answers `KeptItems`) says what it answers. What a device whose host keeps
+/// the resource publishes for an app to compile `use` against; the reading's fields are not the
+/// package's, since the app reads them through the verbs.
+#[must_use]
+pub fn offered_surface<R: crate::JsonSchema, E: crate::Effect>(kind: &str, label: &str) -> Surface {
+    let mut types = TypeSet::new();
+    R::field_type(&mut types);
+    let verbs: Vec<VerbSurface> = E::declarations()
+        .iter()
+        .map(|decl| effect_verb(decl, &mut types))
+        .collect();
+    Surface {
+        kind: kind.to_owned(),
+        label: label.to_owned(),
+        version: 1,
+        person: false,
+        readers: None,
+        verbs,
+        fields: Vec::new(),
+        types: types.into_types(),
+        shows: Vec::new(),
+        live: None,
+        setters: false,
+    }
+}
+
 /// The surface of the row type `R`, whose rows a reading carries with their
 /// addresses ([`crate::Handle`]): its kind, its name, and the effects `E` it
 /// offers on each row, called on the row's address. Its fields are the

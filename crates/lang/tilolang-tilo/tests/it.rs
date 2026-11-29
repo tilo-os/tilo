@@ -180,6 +180,7 @@ mod triggers;
 mod tube;
 mod unions;
 mod upgrade;
+mod vault_package;
 mod vision;
 mod weather;
 mod window_find;

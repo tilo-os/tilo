@@ -608,6 +608,41 @@ pub fn surface() -> tilo_actions::surface::Surface {
         "Connected accounts",
     )
 }
+/// The resources the accounts' actions are published at, as a device's catalogue lists them: the
+/// accounts themselves, with their actions. What a provider answering in a workspace publishes
+/// beside its rows, so a call by address (`tilo.accounts/accounts#sign-ins`) finds what answers it.
+#[must_use]
+pub fn resources() -> Vec<tilo_actions::ResourceSpec> {
+    let mut spec = tilo_actions::ResourceSpec::new(RESOURCE, PROVIDER, "Connected accounts");
+    spec.app_id = Some(PROVIDER.to_owned());
+    vec![tilo_resource::effect::offer::<AccountsAction>(spec)]
+}
+
+/// The accounts' actions as the package `tilo.accounts` offers them to code that holds no
+/// resource of its own (`use tilo.accounts as accounts`): every verb stands alone, and the
+/// reading stays a type. A build reads this package from the declaration itself, and a device
+/// whose host keeps the accounts publishes it beside its resources.
+#[must_use]
+pub fn package_surface() -> tilo_actions::surface::Surface {
+    tilo_resource::surface::offered_surface::<Accounts, AccountsAction>(
+        RESOURCE,
+        "Connected accounts",
+    )
+}
+
+/// The accounts' actions as the package `tilo.accounts`: its resource with the surface it
+/// offers. A device whose host keeps the accounts publishes this beside its resources.
+#[must_use]
+pub fn package() -> tilo_actions::remote::ProvidedPackage {
+    tilo_actions::remote::ProvidedPackage {
+        app: PROVIDER.to_owned(),
+        title: "Connected accounts".to_owned(),
+        resources: vec![tilo_actions::remote::ProvidedResource {
+            address: RESOURCE.to_owned(),
+            surface: package_surface(),
+        }],
+    }
+}
 
 /// The id of the grant a device hands an app's own connection for the workspace's accounts:
 /// what the app's signed manifest declares by naming [`SIGN_INS`]'s capability, and what lets it
@@ -1472,6 +1507,26 @@ mod tests {
             Some(text.as_str()),
             "crates/core/workspace-records/accounts-surface.json is not what this crate \
              publishes; regenerate it with UPDATE_SNAPSHOTS=1"
+        );
+    }
+
+    /// The file an app compiles `use tilo.accounts` against is the package this crate offers.
+    /// `UPDATE_SNAPSHOTS=1` writes it.
+    #[test]
+    fn the_accounts_package_file_is_what_this_crate_offers() {
+        let text = tilo_surface_compile::canonical(
+            &serde_json::json!({ "resources": [package_surface()] }),
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("accounts-package.json");
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some_and(|value| value == "1") {
+            std::fs::write(&path, &text).expect("the package file is written");
+            return;
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).ok().as_deref(),
+            Some(text.as_str()),
+            "crates/core/workspace-records/accounts-package.json is not what this crate offers; \
+             regenerate it with UPDATE_SNAPSHOTS=1"
         );
     }
 

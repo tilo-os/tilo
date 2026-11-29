@@ -431,6 +431,41 @@ pub fn surface() -> tilo_actions::surface::Surface {
         "Model providers",
     )
 }
+/// The resources the providers' actions are published at, as a device's catalogue lists them: the
+/// providers themselves, with their actions. What a provider answering in a workspace publishes
+/// beside its rows, so a call by address (`tilo.models/models#set-key`) finds what answers it.
+#[must_use]
+pub fn resources() -> Vec<tilo_actions::ResourceSpec> {
+    let mut spec = tilo_actions::ResourceSpec::new(RESOURCE, PROVIDER, "Model providers");
+    spec.app_id = Some(PROVIDER.to_owned());
+    vec![tilo_resource::effect::offer::<ModelsAction>(spec)]
+}
+
+/// The providers' actions as the package `tilo.models` offers them to code that holds no
+/// resource of its own (`use tilo.models as models`): every verb stands alone, and the reading
+/// stays a type. A build reads this package from the declaration itself, and a device whose host
+/// keeps the providers publishes it beside its resources.
+#[must_use]
+pub fn package_surface() -> tilo_actions::surface::Surface {
+    tilo_resource::surface::offered_surface::<ModelProviders, ModelsAction>(
+        RESOURCE,
+        "Model providers",
+    )
+}
+
+/// The providers' actions as the package `tilo.models`: its resource with the surface it offers.
+/// A device whose host keeps the providers publishes this beside its resources.
+#[must_use]
+pub fn package() -> tilo_actions::remote::ProvidedPackage {
+    tilo_actions::remote::ProvidedPackage {
+        app: PROVIDER.to_owned(),
+        title: "Model providers".to_owned(),
+        resources: vec![tilo_actions::remote::ProvidedResource {
+            address: RESOURCE.to_owned(),
+            surface: package_surface(),
+        }],
+    }
+}
 
 /// How a provider is spoken to over HTTP.
 #[derive(
@@ -1023,6 +1058,26 @@ mod tests {
             Some(text.as_str()),
             "crates/core/workspace-records/models-surface.json is not what this crate \
              publishes; regenerate it with UPDATE_SNAPSHOTS=1"
+        );
+    }
+
+    /// The file an app compiles `use tilo.models` against is the package this crate offers.
+    /// `UPDATE_SNAPSHOTS=1` writes it.
+    #[test]
+    fn the_models_package_file_is_what_this_crate_offers() {
+        let text = tilo_surface_compile::canonical(
+            &serde_json::json!({ "resources": [package_surface()] }),
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("models-package.json");
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some_and(|value| value == "1") {
+            std::fs::write(&path, &text).expect("the package file is written");
+            return;
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).ok().as_deref(),
+            Some(text.as_str()),
+            "crates/core/workspace-records/models-package.json is not what this crate offers; \
+             regenerate it with UPDATE_SNAPSHOTS=1"
         );
     }
 
