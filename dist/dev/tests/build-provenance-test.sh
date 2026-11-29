@@ -48,6 +48,16 @@ before=$("$helper" digest)
 [[ $("$helper" digest) == "$before" ]] || fail "recording a build changed the tree's digest"
 pass "the record is outside the tree's sources"
 
+# A file git does not track is no source: a log or a `--ready` file the run writes into the
+# checkout while the session starts never refuses its build.
+printf 'starting\n' > "$tree/start.log"
+printf '{}\n' > "$tree/s.json"
+"$helper" verify "$build" || fail "an untracked file in the checkout refuses the build"
+printf 'more\n' >> "$tree/start.log"
+"$helper" verify "$build" || fail "an untracked file growing in the checkout refuses the build"
+rm -f "$tree/start.log" "$tree/s.json"
+pass "untracked files in the checkout are no source"
+
 # Another tree's build: a file of the tree changed after the record was written.
 printf 'fn main() { println!("changed"); }\n' > "$tree/main.rs"
 if "$helper" verify "$build" 2>"$work/why"; then

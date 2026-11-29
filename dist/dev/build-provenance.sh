@@ -18,9 +18,11 @@
 # session at another tree's commit was read as two fixes failing.
 #
 # So the script that makes a build or an install records the tree it came from beside what it
-# made: the source digest (a hash of every file git tracks or leaves untracked-and-not-ignored,
-# which is what the build sees, so a dirty tree is never mistaken for its commit) and the
-# tree's commit, when it is in one. The script that runs the build checks it before anything
+# made: the source digest (a hash of every file git tracks, as it stands in the working tree, so
+# a dirty tree is never mistaken for its commit) and the tree's commit, when it is in one. A file
+# git does not track is no source: a log or a `--ready` file left in the checkout, or a scratch
+# file beside the sources, never refuses a build, and a new source file joins the build's tree
+# the moment it is added, as the module that names it is a tracked edit anyway. The script that runs the build checks it before anything
 # starts.
 #
 #   dist/dev/build-provenance.sh digest                  this tree's source digest
@@ -75,16 +77,16 @@ sums_of() {
     ((hashers > 16)) && hashers=16
     (
         cd "$root"
-        # Every file a build reads: what git tracks, and what it leaves untracked and not
-        # ignored, less a tracked file deleted in the working tree, which is a change and not a
-        # file to hash. A tree outside git has no ignore rules, so it hashes its files as
-        # `cargo-freshness.sh` does: everything but the build output, the caches and git's own
-        # directory. Both name files from the tree's root as `./PATH`.
+        # Every file git tracks, less a tracked file deleted in the working tree, which is a
+        # change and not a file to hash. An untracked file is no source (above). A tree outside
+        # git has no index, so it hashes its files as `cargo-freshness.sh` does: everything but
+        # the build output, the caches and git's own directory. Both name files from the tree's
+        # root as `./PATH`.
         if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
             # The directories that are no input are left out of the listing itself, not only
             # out of the digest: git then never reads them, and a check whose reads are traced
             # (the session build t runs) is not rebuilt when a walk or a doc is added there.
-            git ls-files -z --cached --others --exclude-standard -- :/ \
+            git ls-files -z --cached -- :/ \
                 ':!:docs' ':!:.claude' ':!:dist/dev' ':!:scripts/headless-examples' \
                 ':!:target' ':!:os/output' \
                 | grep -zvxF -f <(git ls-files -z --deleted -- :/ | tr '\0' '\n') \
