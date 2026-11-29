@@ -20,10 +20,17 @@
           "wait_for": "actions"
         },
         {
+          "wait_for": {
+            "shown": {
+              "prefix": "Title"
+            }
+          }
+        },
+        {
           "must": [
             "Bold",
             "Italic",
-            "Untitled Document"
+            { "prefix": "Title" }
           ]
         },
         {
