@@ -6098,6 +6098,11 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "server-installer-medium-x86_64"
+on = ["idle"]
+# Built on main's newest head whenever its inputs changed (`idle`), with the medium, the Imager
+# and the owner's disk of both server images, so a branch of a recent main finds them in the
+# cache: built by a run that changed only the install proof, the medium and Imager took 85 of
+# its 228 minutes.
 # Pinned: it runs in the OS assembler image, which carries the install's tools, and the disk step
 # installs from container storage, so it pulls no image. It reads no Git: the server image
 # itself comes from seal-host's archive, the image with its UKI sealed, and its update origin
@@ -6123,6 +6128,7 @@ default = false
 # the binary smaller and a test machine's build an hour longer.
 [[check]]
 name = "server-installer-imager-x86_64"
+on = ["idle"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "rm -rf /target/server-installer-imager && mkdir -p /target/server-installer-imager\nbash os/dev/build-internal-cycle-imager.sh /target/publish/server-installer-bundle/x86_64 imager-v0.0.0 /target/server-installer-imager/imager"
 needs = ["server-installer-medium-x86_64"]
@@ -6137,6 +6143,7 @@ default = false
 # image preloaded as the target instead of seal-host's.
 [[check]]
 name = "server-installer-medium-dev-x86_64"
+on = ["idle"]
 # Pinned, as server-installer-medium-x86_64.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/server-installer-medium.sh /target/publish/host-dev-sealed /target/publish/server-installer-medium-dev/x86_64 /target/publish/server-installer-bundle-dev/x86_64"
@@ -6151,6 +6158,7 @@ default = false
 
 [[check]]
 name = "server-installer-imager-dev-x86_64"
+on = ["idle"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "rm -rf /target/server-installer-imager-dev && mkdir -p /target/server-installer-imager-dev\nbash os/dev/build-internal-cycle-imager.sh /target/publish/server-installer-bundle-dev/x86_64 imager-v0.0.0 /target/server-installer-imager-dev/imager"
 needs = ["server-installer-medium-dev-x86_64"]
@@ -6589,6 +6597,7 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-dev-disk-lean-{arch}"
+on = ["idle"]
 # Pinned: the OS assembler image it runs in carries the install's tools, and the disk step
 # installs from container storage, so it pulls no image.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
@@ -9528,7 +9537,11 @@ default = false
 [[check]]
 name = "sign-dev-host"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# Pinned: the signature is over the sealed image it reads, with the key its environment names, and
+# any signature KMS makes over those bytes is as good as another. Each signing differs (ECDSA), so
+# unpinned it signed again in every run, and the development medium, which carries the signature,
+# its Imager and the server plan base were never the same twice and never came from the cache.
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash tools/ci/publish/oci-sign.sh registry.tilo.so/tilo/tilo-vm /target/publish/host-dev-sealed"
 # It signs bytes its needs left; the node adds nothing of its own architecture.
 requires = ["arch=any"]
