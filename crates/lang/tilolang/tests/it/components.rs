@@ -265,6 +265,77 @@ view v(nb: Notebook) {
         assert!(message.contains("TreeViewRow"), "{message}");
     }
 
+    phase a_template_that_makes_accepted_children_fills_a_typed_part;
+    {
+        // A menu's rows come from one template: the part takes what the call expands to, not the
+        // call itself.
+        let c = compile_body(&with_note(
+            r#"template view folder_commands(n: Note) {
+    ui.MenuItem("Work", icon: .folder, checked: n.pinned) {
+        on choose: open_note(n)
+    }
+    ui.MenuSeparator()
+    ui.MenuItem("Home", icon: .folder) {
+        on choose: open_note(n)
+    }
+}
+
+view v(n: Note) {
+    ui.MenuButton("More", icon: .ellipsis) {
+        folder_commands(n)
+    }
+}"#,
+        ));
+        validate(&c.wasm);
+    }
+
+    phase a_template_with_a_refused_child_is_refused_at_the_child;
+    {
+        // A template that expands to a component the part does not take is refused where that
+        // component is written, inside the template, with the template's name for context.
+        let body = with_note(
+            r#"template view folder_commands(n: Note) {
+    ui.MenuItem("Work", icon: .folder) {
+        on choose: open_note(n)
+    }
+    ui.Text(n.title)
+}
+
+view v(n: Note) {
+    ui.MenuButton("More", icon: .ellipsis) {
+        folder_commands(n)
+    }
+}"#,
+        );
+        let src = format!("app t.x \"X\"\n{body}\n");
+        let diags = crate::common::compile_with(&src, &[])
+            .err()
+            .unwrap_or_else(|| panic!("a `ui.Text` in a menu is refused"));
+        let text = diags
+            .iter()
+            .find(|d| d.code == "E063")
+            .unwrap_or_else(|| panic!("E063 among {diags:#?}"));
+        assert!(
+            text.message.contains("`ui.MenuItem`, `ui.MenuSeparator` only"),
+            "{}",
+            text.message
+        );
+        assert!(
+            text.message.contains("`folder_commands` expands to this"),
+            "the call the child came from is named: {}",
+            text.message
+        );
+        // One line for the `app` header, and `lines()` counting from 0.
+        let child = 2 + body
+            .lines()
+            .position(|line| line.trim() == "ui.Text(n.title)")
+            .expect("the child's line");
+        assert_eq!(
+            text.line, child,
+            "the error points at the child inside the template: {text:#?}"
+        );
+    }
+
     phase a_binding_binds_a_field_of_its_type;
     {
         let c = compile_body(&with_note(

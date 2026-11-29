@@ -721,6 +721,12 @@ whose window shows them. A package compiles with the packages its own views read
 whose package was built without one of its `use`s cannot expand; the error names the package
 read and the one that read it, since no `use` of the caller's fixes it.
 
+A template fills a typed part of a component — a menu button's commands, a row's trailing view —
+when everything it expands to is what the part holds: the part takes the template's children, not
+the call. One template is then the one list of commands two menus show, and they cannot drift
+apart. An expansion that yields something else is refused where that child stands, in the
+template's own source, naming the call it came from.
+
 A package this runtime does not run — the platform's device, a native app — publishes views
 too: each is a template, declared beside the resources it publishes and expanded where an app
 calls it, so the view draws the package's resources, words and actions with no module of the

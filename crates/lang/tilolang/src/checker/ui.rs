@@ -642,7 +642,21 @@ impl Checker<'_> {
                 );
                 return self.dead_node();
             }
-            return self.expand(&t, c, args, parent);
+            // A template's body is written under the call, so a typed part sees its children: the
+            // check names the call they were lowered from.
+            let direct = self
+                .st
+                .part_checks
+                .last()
+                .is_some_and(|check| Some(check.node) == parent && check.origin.is_none());
+            if direct && let Some(check) = self.st.part_checks.last_mut() {
+                check.origin = Some(t.decl.name.name.clone());
+            }
+            let node = self.expand(&t, c, args, parent);
+            if direct && let Some(check) = self.st.part_checks.last_mut() {
+                check.origin = None;
+            }
+            return node;
         }
         // `presence(r, x, y, wide, tall)` in a view: where the person looking works in the
         // document of `r`, in its own units, which the platform says to the workspace and draws
@@ -791,6 +805,7 @@ impl Checker<'_> {
             )));
         }
         if let Some(p) = parent {
+            self.part_child(p, node, span);
             self.emit(Stmt::Eval(Ex::host(
                 Imp::UiChild,
                 vec![Ex::local(p, Ty::View), Ex::local(node, Ty::View)],
@@ -800,12 +815,42 @@ impl Checker<'_> {
         node
     }
 
+    /// Record `node`, written under `parent`, as a child of the typed part lowered there, when one
+    /// is: the check runs once its children are lowered, templates expanded.
+    pub(super) fn part_child(&mut self, parent: LocalId, node: LocalId, span: Span) {
+        if let Some(check) = self.st.part_checks.last_mut()
+            && check.node == parent
+        {
+            let child = check
+                .kinds
+                .get(&node)
+                .cloned()
+                .unwrap_or(super::PartChild::Unknown);
+            let origin = check.origin.clone();
+            check.children.push(super::PartChildAt {
+                child,
+                span,
+                origin,
+            });
+        }
+    }
+
     pub(super) fn dead_node(&mut self) -> LocalId {
         self.fresh(Ty::Error)
     }
 
     pub(super) fn new_node(&mut self, kind: &str, key: Ex) -> LocalId {
         let n = self.fresh(Ty::View);
+        // What a typed part's child is, for the check once its children are lowered: the toolkit
+        // component it builds, or a node of its own the part cannot take.
+        if let Some(check) = self.st.part_checks.last_mut() {
+            let child = kind
+                .strip_prefix(crate::toolkit::KIND_PREFIX)
+                .map_or(super::PartChild::Unknown, |name| {
+                    super::PartChild::Component(name.to_owned())
+                });
+            check.kinds.insert(n, child);
+        }
         self.emit(Stmt::Set(
             n,
             Ex::host(Imp::UiNode, vec![Ex::str(kind), key], Ty::View),
@@ -1628,6 +1673,7 @@ impl Checker<'_> {
                     vec![Ex::local(wrapper, Ty::View), inner],
                     Ty::Unit,
                 )));
+                self.part_view(wrapper, v);
                 return wrapper;
             }
         }
@@ -1636,7 +1682,17 @@ impl Checker<'_> {
             let prop = format!("arg.{}", p.name);
             self.arg_prop(Ex::local(n, Ty::View), &prop, val);
         }
+        self.part_view(n, v);
         n
+    }
+
+    /// A typed part takes the view `v` by the component its root makes, which `view_makes` names.
+    fn part_view(&mut self, node: LocalId, v: &Callable) {
+        if let Some(check) = self.st.part_checks.last_mut() {
+            check
+                .kinds
+                .insert(node, super::PartChild::View(v.name.clone()));
+        }
     }
 
     /// An argument of a view call, as a property of its node: any value a parameter takes.

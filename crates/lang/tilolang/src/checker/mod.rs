@@ -142,6 +142,9 @@ struct FnState {
     /// Who `invoker` is outside an action: the person looking, who would invoke it.
     invoker: Invoker,
     ui: UiPlace,
+    /// The typed parts whose children are being lowered, innermost last: a part takes the nodes
+    /// written directly under it, templates expanded, and every branch of an `if` or a `for`.
+    part_checks: Vec<PartCheck>,
     /// The arms of the branches the view being lowered stands in, innermost last: a key in one arm
     /// of an `if` or a `match` is not drawn beside a key in another.
     arms: Vec<(u32, usize)>,
@@ -283,6 +286,46 @@ pub(crate) struct UiPlace {
     parts: bool,
     /// Whether it is in a composer: text typed here is one person's until it is sent.
     composer: bool,
+}
+
+/// What one node lowered under a typed part is: a toolkit component by its name, a view called by
+/// name, or a node whose component the checker does not know where it stands (a view held in a
+/// value).
+#[derive(Clone, Debug)]
+pub(crate) enum PartChild {
+    Component(String),
+    View(String),
+    Unknown,
+}
+
+/// One node written under a typed part, with where it stands and, when a template call expanded to
+/// it, the template's name.
+#[derive(Clone, Debug)]
+pub(crate) struct PartChildAt {
+    pub child: PartChild,
+    pub span: Span,
+    pub origin: Option<String>,
+}
+
+/// A typed part whose children are being lowered: the node they stand under, what was written
+/// directly under it, and the kinds of the nodes made meanwhile.
+#[derive(Default)]
+pub(crate) struct PartCheck {
+    pub node: LocalId,
+    pub children: Vec<PartChildAt>,
+    pub kinds: HashMap<LocalId, PartChild>,
+    /// The template call whose body is lowering now, when it is a direct child of the part.
+    pub origin: Option<String>,
+}
+
+impl PartCheck {
+    /// The check of the children lowered under `node`.
+    pub fn new(node: LocalId) -> Self {
+        Self {
+            node,
+            ..Self::default()
+        }
+    }
 }
 
 /// A `state` declaration in scope, for `bind:` and `set(...)`.

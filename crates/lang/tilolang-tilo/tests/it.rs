@@ -101,6 +101,7 @@ mod make_from;
 mod marks;
 mod may_read;
 mod menu_routes;
+mod menu_template;
 mod messages;
 mod migrations;
 mod monitor;

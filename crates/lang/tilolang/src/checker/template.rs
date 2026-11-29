@@ -1202,6 +1202,7 @@ impl Checker<'_> {
                 let item = self.expr_as(&a.value, &ty);
                 let key = self.node_key(c);
                 let row = self.view_node(v, vec![item], key, span);
+                self.part_child(parent, row, span);
                 self.emit(Stmt::Eval(Ex::host(
                     Imp::UiChild,
                     vec![Ex::local(parent, Ty::View), Ex::local(row, Ty::View)],

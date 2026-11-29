@@ -1193,7 +1193,10 @@ impl Checker<'_> {
         }
         let outer = self.st.ui.in_card;
         self.st.ui.in_card |= d.name == "Card";
+        self.check_part(n);
         self.child_block("part", &content, n);
+        let check = self.uncheck_part();
+        self.part_accepts_children(d, part, check);
         self.st.ui.in_card = outer;
     }
 
@@ -1640,6 +1643,7 @@ impl Checker<'_> {
             Imp::UiPropH,
             vec![s_ex.clone(), Ex::str("name"), Ex::str(&part.name)],
         ));
+        self.check_part(s);
         if part.when_open {
             // The document a row opens into is the row's only while it stands open: a list of rows costs
             // the rows, not a page each.
@@ -1654,11 +1658,26 @@ impl Checker<'_> {
         } else {
             self.child_block_of("part", body, s, true);
         }
+        let check = self.uncheck_part();
+        self.part_accepts_children(d, part, check);
         self.emit(host(Imp::UiChild, vec![Ex::local(n, Ty::View), s_ex]));
         part.when_open
     }
 
-    /// Checks that `body` fits the part: only the component it accepts, and one at most.
+    /// Record what `node`'s children lower to: a typed part takes the components written directly
+    /// under it, templates expanded, so its check runs once they are lowered.
+    fn check_part(&mut self, node: LocalId) {
+        self.st.part_checks.push(super::PartCheck::new(node));
+    }
+
+    /// The part `node`'s children were lowered for.
+    fn uncheck_part(&mut self) -> super::PartCheck {
+        self.st.part_checks.pop().unwrap_or_default()
+    }
+
+    /// Checks that `body` fits the part: only the component it accepts, and one at most. A template
+    /// call is no component of its own: [`Self::part_accepts_children`] checks the children it
+    /// expands to once they are lowered.
     fn part_accepts(
         &mut self,
         d: &Description,
@@ -1698,37 +1717,33 @@ impl Checker<'_> {
                     if !part.accepts.reads_components() {
                         continue;
                     }
-                    let own_view = match &c.call.kind {
+                    let (own_view, from_caller, template) = match &c.call.kind {
                         ExprKind::Call { callee, .. } => match &callee.kind {
-                            ExprKind::Ident(v) => self
-                                .env
-                                .view_makes
-                                .get(v)
-                                .is_some_and(|made| part.accepts.takes(made)),
-                            _ => false,
+                            ExprKind::Ident(v) => {
+                                let own_view = self
+                                    .env
+                                    .view_makes
+                                    .get(v)
+                                    .is_some_and(|made| part.accepts.takes(made));
+                                let from_caller = self.macro_part(d, part, v, calls);
+                                let template = self.lookup(v).is_none()
+                                    && prims::prim(v).is_none()
+                                    && self.template_named(v).is_some();
+                                (own_view, from_caller, template)
+                            }
+                            ExprKind::Field { base, name } => {
+                                let template = self.template_at(base, &name.name).is_some();
+                                (false, false, template)
+                            }
+                            _ => (false, false, false),
                         },
-                        _ => false,
+                        _ => (false, false, false),
                     };
-                    let from_caller = match &c.call.kind {
-                        ExprKind::Call { callee, .. } => match &callee.kind {
-                            ExprKind::Ident(v) => self.macro_part(d, part, v, calls),
-                            _ => false,
-                        },
-                        _ => false,
-                    };
-                    let from_template = match &c.call.kind {
-                        ExprKind::Call { callee, .. } => match &callee.kind {
-                            ExprKind::Field { base, name } => self
-                                .template_at(base, &name.name)
-                                .and_then(|t| crate::resolve::view_root_component(&t.decl.body))
-                                .is_some_and(|made| part.accepts.takes(&made)),
-                            _ => false,
-                        },
-                        _ => false,
-                    };
+                    if template {
+                        continue;
+                    }
                     let fits = own_view
                         || from_caller
-                        || from_template
                         || component_of(c).is_some_and(|(base, name)| {
                             part.accepts.takes(name) && self.names_toolkit(base)
                         });
@@ -1805,6 +1820,70 @@ impl Checker<'_> {
         self.part_calls(d, part, &block.body, calls);
         self.leave(saved);
         true
+    }
+
+    /// Checks that what `body` lowered to fits the part: a component it accepts, and one at most.
+    /// The error stands where the component is written, inside the template when one expanded to it.
+    fn part_accepts_children(
+        &mut self,
+        d: &Description,
+        part: &tilo_ui_graph::component::Part,
+        check: super::PartCheck,
+    ) {
+        // What a template call expanded to: the calls written in the part itself were told before
+        // they were lowered. A part of views takes any number of them, which the window stacks; a
+        // part of components takes one, unless it says many.
+        let expanded: Vec<super::PartChildAt> = check
+            .children
+            .into_iter()
+            .filter(|child| child.origin.is_some())
+            .collect();
+        if !part.accepts.reads_components() {
+            return;
+        }
+        if !part.many
+            && expanded.len() > 1
+            && let Some(second) = expanded.get(1)
+        {
+            let mut message = format!(
+                "{}'s `{}` holds one view{}",
+                shown(d),
+                part.name,
+                doc_of(&part.doc)
+            );
+            if let Some(origin) = &second.origin {
+                message.push_str(&format!(
+                    "; `{origin}` expands to {} children",
+                    expanded.len()
+                ));
+            }
+            self.err("E063", second.span, message);
+        }
+        for child in &expanded {
+            let fits = match &child.child {
+                super::PartChild::Component(name) => part.accepts.takes(name),
+                super::PartChild::View(name) => self
+                    .env
+                    .view_makes
+                    .get(name)
+                    .is_some_and(|made| part.accepts.takes(made)),
+                super::PartChild::Unknown => false,
+            };
+            if fits {
+                continue;
+            }
+            let mut message = format!(
+                "{}'s `{}` holds {} only{}",
+                shown(d),
+                part.name,
+                part.accepts.show(),
+                doc_of(&part.doc)
+            );
+            if let Some(origin) = &child.origin {
+                message.push_str(&format!("; `{origin}` expands to this"));
+            }
+            self.err("E063", child.span, message);
+        }
     }
 }
 
