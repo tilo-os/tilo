@@ -16,7 +16,7 @@
 //! leave it.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use collab_types::MemberId;
@@ -126,6 +126,9 @@ type AppWord = (String, Option<Persona>, PresenceKey, Payload);
 /// app's persona said it, and the frame.
 type Sink = Arc<dyn Fn(MemberId, Option<Persona>, Presence) + Send + Sync>;
 
+/// The agent sessions the daemon itself says in one workspace, by session: each its agent and face.
+type Runs = BTreeMap<String, (String, ShellPresence)>;
+
 /// What the person's shell says in one workspace, and the runs the device executes there.
 type ShellSaid = (Option<Own>, Vec<(String, String, ShellPresence)>);
 
@@ -173,6 +176,9 @@ impl Drop for Watch {
 pub(crate) struct Speaking {
     apps: Arc<Mutex<BTreeMap<String, Vec<AppWord>>>>,
     shell: Mutex<BTreeMap<String, ShellSaid>>,
+    /// The agent sessions this daemon runs in each workspace with no shell speaking for them, by
+    /// session: each its agent and its face ([`Self::say_run`]).
+    runs: Mutex<BTreeMap<String, Runs>>,
     speakers: Arc<Mutex<BTreeMap<String, Weak<Speaker>>>>,
     /// The apps' connections hearing each workspace's words.
     watchers: Watchers,
@@ -184,6 +190,7 @@ impl Speaking {
         Self {
             apps: Arc::default(),
             shell: Mutex::default(),
+            runs: Mutex::default(),
             speakers: Arc::default(),
             watchers: Arc::default(),
             next_watch: AtomicU64::new(1),
@@ -297,10 +304,10 @@ impl Speaking {
     pub(crate) fn speak_in(&self, workspace: WorkspaceId, speaker: &Arc<Speaker>) {
         let workspace = workspace.to_string();
         let shell = self.shell.lock_recover().get(&workspace).cloned();
-        if let Some((word, agents)) = shell {
+        if let Some((word, _)) = shell {
             speaker.set_shell(word);
-            speaker.set_agents(agents);
         }
+        speaker.set_agents(self.agents_in(&workspace));
         let apps = self.apps.lock_recover().get(&workspace).cloned();
         for (app, persona, key, word) in apps.unwrap_or_default() {
             speaker.set_app_word(&app, persona.as_ref(), key, Some(word));
@@ -323,7 +330,7 @@ impl Speaking {
     ) {
         self.shell
             .lock_recover()
-            .insert(workspace.to_owned(), (word.clone(), agents.clone()));
+            .insert(workspace.to_owned(), (word.clone(), agents));
         let speaker = self
             .speakers
             .lock_recover()
@@ -331,8 +338,51 @@ impl Speaking {
             .and_then(Weak::upgrade);
         if let Some(speaker) = speaker {
             speaker.set_shell(word);
-            speaker.set_agents(agents);
+            speaker.set_agents(self.agents_in(workspace));
         }
+    }
+
+    /// The agent session `session` this daemon runs in `workspace` says `said`, its agent and its
+    /// face, or leaves (`None`): said beside the agents the person's shell speaks for, as theirs.
+    pub(crate) fn say_run(
+        &self,
+        workspace: &str,
+        session: &str,
+        said: Option<(String, ShellPresence)>,
+    ) {
+        let mut runs = self.runs.lock_recover();
+        let held = runs.entry(workspace.to_owned()).or_default();
+        match said {
+            Some(said) => held.insert(session.to_owned(), said),
+            None => held.remove(session),
+        };
+        drop(runs);
+        let speaker = self
+            .speakers
+            .lock_recover()
+            .get(workspace)
+            .and_then(Weak::upgrade);
+        if let Some(speaker) = speaker {
+            speaker.set_agents(self.agents_in(workspace));
+        }
+    }
+
+    /// Every agent said in `workspace`: those the person's shell speaks for, and the sessions
+    /// this daemon runs itself.
+    fn agents_in(&self, workspace: &str) -> Vec<(String, String, ShellPresence)> {
+        let mut agents = self
+            .shell
+            .lock_recover()
+            .get(workspace)
+            .map(|(_, agents)| agents.clone())
+            .unwrap_or_default();
+        if let Some(runs) = self.runs.lock_recover().get(workspace) {
+            agents
+                .extend(runs.iter().map(|(session, (agent, face))| {
+                    (session.clone(), agent.clone(), face.clone())
+                }));
+        }
+        agents
     }
 
     /// The person's shell ended: forget the word it said in every workspace, and answer the
@@ -343,7 +393,7 @@ impl Speaking {
         for workspace in said.keys() {
             if let Some(speaker) = speakers.get(workspace).and_then(Weak::upgrade) {
                 speaker.set_shell(None);
-                speaker.set_agents(Vec::new());
+                speaker.set_agents(self.agents_in(workspace));
             }
         }
         said.into_keys().collect()
@@ -574,6 +624,77 @@ fn descriptor(action: &str, label: &str, detail: &str) -> ActionDescriptor {
         input: tilo_actions::InputSpec::None,
         params: Vec::new(),
         view: None,
+    }
+}
+
+/// An agent session this daemon runs that no shell speaks for, as its workspace's live session
+/// hears it: present from its start, in its agent's colour, saying the step it takes as it takes
+/// it, and gone once the session ends ([`Self::left`]).
+pub(crate) struct RunVoice {
+    live: Weak<super::live_relay::Live>,
+    workspace: String,
+    session: String,
+    agent: String,
+    name: String,
+    colour: [u8; 3],
+    /// The session ended: nothing it is still answering says it here again.
+    ended: AtomicBool,
+}
+
+impl RunVoice {
+    /// The session `session` of the agent `agent` acting for `person` (hex) in `workspace`,
+    /// called `name`, present and waiting from now on.
+    pub(crate) fn start(
+        live: &Arc<super::live_relay::Live>,
+        (workspace, session): (&str, &str),
+        (agent, person): (&str, &str),
+        name: &str,
+    ) -> Arc<Self> {
+        let (r, g, b) = ui::presence::member_color(&MemberId::agent(agent, person));
+        let voice = Arc::new(Self {
+            live: Arc::downgrade(live),
+            workspace: workspace.to_owned(),
+            session: session.to_owned(),
+            agent: agent.to_owned(),
+            name: name.to_owned(),
+            colour: [r, g, b],
+            ended: AtomicBool::new(false),
+        });
+        voice.say(ui::step::lines::waiting());
+        voice
+    }
+
+    /// The session says `doing`, what it does now.
+    pub(crate) fn say(&self, doing: String) {
+        let Some(live) = self
+            .live
+            .upgrade()
+            .filter(|_| !self.ended.load(Ordering::Acquire))
+        else {
+            return;
+        };
+        let face = tilo_session_client::presence::view(
+            0,
+            ui::time::unix_now_ms(),
+            &self.name,
+            self.colour,
+            Some(doing),
+            None,
+            None,
+        );
+        live.speaking.say_run(
+            &self.workspace,
+            &self.session,
+            Some((self.agent.clone(), face)),
+        );
+    }
+
+    /// The session ended: it leaves who is here.
+    pub(crate) fn left(&self) {
+        self.ended.store(true, Ordering::Release);
+        if let Some(live) = self.live.upgrade() {
+            live.speaking.say_run(&self.workspace, &self.session, None);
+        }
     }
 }
 

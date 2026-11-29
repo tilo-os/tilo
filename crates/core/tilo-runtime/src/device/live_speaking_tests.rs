@@ -822,3 +822,58 @@ fn a_shell_that_ends_leaves_the_person_out_of_the_call() {
         std::thread::park_timeout(std::time::Duration::from_millis(20));
     }
 }
+
+const RUN_SAID_TEST: &str =
+    "device::live_speaking::tests::an_agent_session_no_shell_keeps_is_said_with_its_step";
+
+/// An agent's session this daemon runs with no person's shell to speak for it, as a computer with
+/// no desktop runs `tilo mcp`, is present in its workspace's live session by its name from the
+/// moment it starts, says the step it takes ("Looking at the apps" for a look at its apps), and
+/// leaves once it ends.
+#[test]
+fn an_agent_session_no_shell_keeps_is_said_with_its_step() {
+    let Some(root) = isolated_root(RUN_SAID_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the person's workspace");
+    let id = WorkspaceId::parse(&workspace).expect("a workspace id");
+    let live = Arc::clone(daemon.live().expect("the daemon runs its live session"));
+    let deadline = std::time::Instant::now() + tilo_test_env::hang_bound();
+    let session = loop {
+        if let Some(session) = live.call_session(id) {
+            break session;
+        }
+        assert!(std::time::Instant::now() < deadline, "no live session");
+        std::thread::park_timeout(std::time::Duration::from_millis(50));
+    };
+    let said = || -> Vec<(String, Option<String>)> {
+        let agents = session.speaker().agents();
+        agents
+            .into_iter()
+            .map(|(_, _, face)| (face.label, face.activity))
+            .collect()
+    };
+    let mcp = daemon
+        .agent_session_in(("reviewer", "Reviewer"), &workspace, (None, None))
+        .expect("the agent's session starts");
+    assert_eq!(
+        said(),
+        [("Reviewer".to_owned(), Some(ui::step::lines::waiting()))]
+    );
+    tilo_rt::app()
+        .block_on(mcp.handle(
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "tilo_ls", "arguments": {}}}),
+        ))
+        .expect("the runtime runs the session");
+    assert_eq!(
+        said(),
+        [(
+            "Reviewer".to_owned(),
+            Some("Looking at the apps".to_owned())
+        )]
+    );
+    drop(mcp);
+    assert_eq!(said(), [], "the session left with its end");
+}

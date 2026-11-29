@@ -221,6 +221,7 @@ async fn runtime_invocation_ownership_survives_device_normalization() {
         invocations: Arc::default(),
         kept: Arc::default(),
         handed: None,
+        voice: None,
         asked: None,
     };
     let other = owner.clone().in_new_execution();

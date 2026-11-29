@@ -303,6 +303,13 @@ impl Speaker {
         self.state.lock_recover().own()
     }
 
+    /// The agent sessions this device speaks for in the workspace now: each its session, its
+    /// agent and its face ([`Self::set_agents`]).
+    #[must_use]
+    pub fn agents(&self) -> Vec<(String, String, ShellPresence)> {
+        self.state.lock_recover().agents.clone()
+    }
+
     /// The people this device carries into its call from another service, each a member of it
     /// of their own.
     pub fn set_bridged(&self, bridged: Vec<BridgedMember>) {

@@ -2634,13 +2634,26 @@ impl Daemon {
         let admission = host
             .admission()
             .ok_or_else(|| io::Error::other("this dispatch admitted no run to delegate"))?;
-        let (host, caller, cert, agent) =
+        let (mut host, caller, cert, agent) =
             host.agent_session_of(admission, &policy_time, |person| {
                 (
                     tilo_actions::remote::device_agent_id(person, identity),
                     label.to_owned(),
                 )
             })?;
+        // A session no shell keeps is said by this daemon itself, as a shell says the ones it
+        // keeps: present from now on, what it does as it does it, and gone with it.
+        if session.is_none()
+            && let (Some(live), Some(id)) = (self.live.get(), agent.acting().agent_id())
+        {
+            let session = agent_session_id(&caller)?;
+            host.voice = Some(super::live_speaking::RunVoice::start(
+                live,
+                (workspace, &session),
+                (id, &hex::encode(cert.user_public_key)),
+                label,
+            ));
+        }
         let caller = match seat {
             Some(seat) => caller.handed_by_seat(seat, identity),
             None => caller,
@@ -5593,6 +5606,7 @@ impl PersonDispatch {
             invocations: Arc::clone(&self.invocations),
             kept: Arc::clone(&self.kept),
             handed: None,
+            voice: None,
             asked: Some(Arc::clone(&self.asked)),
         })
     }
@@ -5740,6 +5754,7 @@ impl Daemon {
             invocations: Arc::clone(&self.invocations),
             kept: Arc::default(),
             handed: None,
+            voice: None,
             asked: Some(Arc::clone(&self.asked)),
         })
     }
@@ -6714,6 +6729,9 @@ pub struct RuntimeActionProvider {
     /// Where a descriptor an answer to the connection this run serves carries waits to be written
     /// with it ([`crate::seats::Handing`]): `None` for a run no native connection serves.
     handed: Option<crate::seats::Hand>,
+    /// What the agent session this run is says in its workspace's live session, where no shell
+    /// speaks for it: `None` for every other run.
+    voice: Option<Arc<super::live_speaking::RunVoice>>,
 }
 
 /// A person's stop of their agent on this device, or letting a stopped one go on: what this
@@ -7671,6 +7689,7 @@ impl RuntimeActionProvider {
             kept: Arc::clone(&self.kept),
             asked: self.asked.clone(),
             handed: self.handed.clone(),
+            voice: None,
         }
     }
 
@@ -7729,6 +7748,7 @@ impl RuntimeActionProvider {
             kept: Arc::default(),
             asked: None,
             handed: None,
+            voice: None,
         };
         Ok((run, caller))
     }
@@ -8443,6 +8463,9 @@ impl ActionProvider for RuntimeActionProvider {
 
     fn retire_execution(&self, caller: &Caller) {
         // The connection ended, so its session leaves who is here.
+        if let Some(voice) = &self.voice {
+            voice.left();
+        }
         if let Some(execution) = caller.execution_id() {
             self.workspaces
                 .copies()
@@ -8539,6 +8562,12 @@ impl ActionProvider for RuntimeActionProvider {
         caller: &Caller,
         query: CatalogueQuery,
     ) -> Pending<Result<CataloguePage, ActionCallError>> {
+        if let Some(voice) = &self.voice {
+            // A look at one app names it; any other is a look at the apps.
+            let app = query.provider.as_deref();
+            let app = app.filter(|app| tilo_actions::remote::names_app(app));
+            voice.say(ui::step::lines::looking(app));
+        }
         if !self.seat_kept_from(caller) {
             return self.listing(caller, query);
         }
@@ -8566,6 +8595,14 @@ impl ActionProvider for RuntimeActionProvider {
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
         if let Err(refused) = tilo_actions::appearance::refuse_here(&request) {
             return Pending::ready(Err(refused));
+        }
+        if let Some(voice) = &self.voice {
+            let target = &request.target;
+            voice.say(ui::step::lines::doing(
+                &target.provider,
+                &target.address.action,
+                None,
+            ));
         }
         // A session the person stopped is ended for good: what its connection asks next reaches
         // nothing.
@@ -9800,6 +9837,7 @@ pub(super) fn action_provider(
         invocations: Arc::clone(invocations),
         kept: Arc::default(),
         handed: None,
+        voice: None,
         asked: None,
     })
 }
