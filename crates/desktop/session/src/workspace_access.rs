@@ -104,8 +104,10 @@ pub enum AccessEffect {
     },
     /// Let an app drive one of the person's devices, for reads or for every kind of action, or
     /// take that back: the ordinary grant on the device's node the device decides calls from the
-    /// person's other devices through the app by.
-    #[effect(kind = "outside")]
+    /// person's other devices through the app by. It needs its person attending: an app that asks
+    /// for it (Remote, the first time it is to use a device) raises the system's own question,
+    /// and the person's yes is what writes the grant.
+    #[effect(kind = "outside", attended)]
     #[effect(label = "session-access-set-drive")]
     SetDrive {
         /// The workspace whose grant it is, by its id.
@@ -2989,6 +2991,16 @@ mod tests {
         assert_eq!(
             served.read(RESOURCE).expect("the reading")["drives"],
             serde_json::json!([])
+        );
+        let published = served.resources();
+        let set_drive = published[0]
+            .actions
+            .iter()
+            .find(|spec| spec.id == SET_DRIVE)
+            .expect("set-drive is published");
+        assert!(
+            set_drive.contract.is_attended(),
+            "an app asking for it raises the person's own question"
         );
         assert!(matches!(
             served.invoke(RESOURCE, SET_DRIVE, &{

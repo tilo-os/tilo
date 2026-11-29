@@ -8,6 +8,7 @@ app so.tilo.remote "Remote Desktop" (
 )
 
 use so.tilo.device as device
+use tilo.workspace as workspace
 
 op "keep-secret"
 op "ssh"
@@ -1480,4 +1481,48 @@ view connection_page(c: Connection) {
 /// window at a time, never the whole desktop.
 view device_page(c: Connection) {
     device.device_view(device.devices, key: c.host, place: "page")
+    drive_section(c)
+}
+
+/// The grant letting Remote use the device `c` names, in the workspace in front, when it has one.
+fn drive_of(c: Connection) -> Option<workspace.DriveAccess> {
+    let here = if let g = workspace.access.governance { g.workspace } else { "" }
+    workspace.access.drives.find(
+        d -> d.workspace == here and d.app == "so.tilo.remote" and d.device == c.host,
+    )
+}
+
+/// Whether Remote may use the device's apps from here, and the one way to let it: Remote asks,
+/// the system puts the question to the person, and their yes is a grant they see and take back in
+/// Settings ▸ Access.
+view drive_section(c: Connection) {
+    ui.Section("From here") {
+        if let granted = drive_of(c) {
+            ui.Property(
+                "Remote may",
+                if granted.kinds == "read" { "Read its apps" } else { "Use its apps" },
+            )
+        } else if let g = workspace.access.governance {
+            ui.Text(
+                "Remote uses this device's apps only once you allow it. Your answer is kept in Settings ▸ Access, where you can take it back.",
+                role: .caption,
+                secondary: true,
+            )
+            ui.Button("Use this device from here", icon: .plug, role: .primary) {
+                on press: workspace.access.set_drive(
+                    workspace: g.workspace,
+                    app: "so.tilo.remote",
+                    device: c.host,
+                    kinds: "all",
+                    allowed: true,
+                )
+            }
+        } else {
+            ui.Text(
+                "Open a workspace to use this device's apps from here.",
+                role: .caption,
+                secondary: true,
+            )
+        }
+    }
 }

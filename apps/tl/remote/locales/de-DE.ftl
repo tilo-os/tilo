@@ -582,6 +582,15 @@ d-szvgr43g = Ansicht eines Tilo-Geräts
     .w-runs = Läuft
     .w-stopped = Gestoppt
 
+d-dnnoueyr = Ob Remote die Apps des Geräts von hier aus nutzen darf
+    .w-from-here = Von hier aus
+    .w-remote-may = Remote darf
+    .w-read-its-apps = Seine Apps lesen
+    .w-use-its-apps = Seine Apps nutzen
+    .w-remote-uses-this-device-s-apps = Remote nutzt die Apps dieses Geräts erst, wenn du es erlaubst. Deine Antwort steht unter Einstellungen ▸ Zugriff, wo du sie zurücknehmen kannst.
+    .w-use-this-device-from-here = Dieses Gerät von hier aus nutzen
+    .w-open-a-workspace-to-use-this = Öffne einen Arbeitsbereich, um die Apps dieses Geräts von hier aus zu nutzen.
+
 d-64wgm7nd = Ein weiteres Tilo-Gerät der Person: seine Ansicht wird über das System erreicht, nie gestreamt.
     .doc = Ein Profil hier hält das Gerät unter den Maschinen, die eine Person erreicht; Remote führt seinen Bildschirm nicht aus.
 
