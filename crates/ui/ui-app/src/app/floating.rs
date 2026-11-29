@@ -160,6 +160,10 @@ pub(super) struct FloatingRuntime {
     /// so a pass whose tree changed nothing tells it nothing.
     #[cfg(feature = "native")]
     pub accessibility_told: Option<u64>,
+    /// The name the shell was last told with that tree: a window that takes a title after the
+    /// frame it was sent with tells it again, though the tree itself is unchanged.
+    #[cfg(feature = "native")]
+    pub accessibility_name_told: Option<String>,
     /// The assistive actions the session sent before the input that came before
     /// them was handed to this window, oldest first: each runs once it has been
     /// ([`HeldAction::after`]).
@@ -291,6 +295,8 @@ impl FloatingRuntime {
             held_presses: std::collections::VecDeque::new(),
             #[cfg(feature = "native")]
             accessibility_told: None,
+            #[cfg(feature = "native")]
+            accessibility_name_told: None,
             #[cfg(feature = "native")]
             held_actions: std::collections::VecDeque::new(),
         }
@@ -1549,6 +1555,7 @@ impl App {
         self.floating.window_targets_sent = Told::Nothing;
         self.floating.window_targets_told = None;
         self.floating.accessibility_told = None;
+        self.floating.accessibility_name_told = None;
         self.floating.window_resource_sent = Told::Nothing;
         self.floating.draws_dark_sent = Told::Nothing;
         // What a wheel left for the strip went with the shell that would

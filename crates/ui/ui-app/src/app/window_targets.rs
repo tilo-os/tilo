@@ -301,16 +301,19 @@ impl App {
             self.refresh_semantic_tree();
         }
         let revision = self.accessibility.semantic_tree_revision;
-        if self.floating.accessibility_told == Some(revision) {
-            return Ok(());
-        }
-        self.floating.accessibility_told = Some(revision);
         let name = self
             .window
             .shown_title
             .clone()
             .or_else(|| self.window.title.clone())
             .unwrap_or_default();
+        if self.floating.accessibility_told == Some(revision)
+            && self.floating.accessibility_name_told.as_deref() == Some(name.as_str())
+        {
+            return Ok(());
+        }
+        self.floating.accessibility_told = Some(revision);
+        self.floating.accessibility_name_told = Some(name.clone());
         let scale = self.accessibility.export_scale;
         let mut tree = self.build_a11y_tree_update(scale);
         if !name.is_empty() {

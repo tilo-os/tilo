@@ -252,16 +252,17 @@ fn a_window_sends_its_tree_and_acts_on_what_a_client_of_the_export_asks() {
     app.window.shown_title = Some("Tasks".to_owned());
 
     app.pump_floating_surface_service();
-    let tree = sent(&mut shell)
+    let (name, tree) = sent(&mut shell)
         .into_iter()
-        .find_map(|message| match message {
+        .filter_map(|message| match message {
             FloatingSurfaceClientMessage::AccessibilityTree { tree, name, .. } => {
-                assert_eq!(name, "Tasks", "the tree is named as the window is");
-                Some(tree)
+                Some((name, tree))
             }
             _ => None,
         })
+        .next_back()
         .expect("the window sends its tree");
+    assert_eq!(name, "Tasks", "the tree is named as the window is");
     assert!(
         tree.nodes
             .iter()
@@ -505,10 +506,17 @@ fn a_drawn_frame_tells_the_shell_the_controls_it_drew() {
 }
 
 /// A tree with a change no frame has drawn is not told: the shell keeps the controls of the
-/// frame the person sees until a frame draws this tree.
+/// frame the person sees until a frame draws this tree. The frame that drew the window told them
+/// as it completed, so a pass in between has nothing new to say.
 #[test]
 fn a_change_no_frame_drew_is_not_told() {
-    let (mut app, _shell, _) = window();
+    let (mut app, mut shell, _) = window();
+    assert!(
+        sent(&mut shell)
+            .iter()
+            .any(|message| matches!(message, FloatingSurfaceClientMessage::WindowTargets { .. })),
+        "the frame that drew the window told its controls"
+    );
     app.needs_sync = true;
     assert!(
         app.window_targets_to_tell().is_none(),
@@ -516,20 +524,25 @@ fn a_change_no_frame_drew_is_not_told() {
     );
     app.needs_sync = false;
     assert!(
-        app.window_targets_to_tell().is_some(),
-        "the frame's controls are told once it is drawn"
+        app.window_targets_to_tell().is_none(),
+        "the frame that drew it already told it, so the pass tells nothing again"
     );
 }
 
 /// A rebuild a pass has asked for has built nothing yet: the tree still stands as the last frame
-/// drew and placed it, so that frame's controls are what the shell is told.
+/// drew and placed it, so that frame's controls are what the shell was told, once.
 #[test]
-fn a_rebuild_asked_for_still_tells_the_frame_that_was_drawn() {
-    let (mut app, _shell, _) = window();
+fn a_rebuild_asked_for_keeps_what_the_drawn_frame_told() {
+    let (mut app, mut shell, _) = window();
+    let told: Vec<_> = sent(&mut shell)
+        .into_iter()
+        .filter(|message| matches!(message, FloatingSurfaceClientMessage::WindowTargets { .. }))
+        .collect();
+    assert_eq!(told.len(), 1, "the drawn frame told its controls once");
     app.layout.request_rebuild();
     assert!(
-        app.window_targets_to_tell().is_some(),
-        "a rebuild asked for changes no pixel, so the drawn frame is still what the window shows"
+        app.window_targets_to_tell().is_none(),
+        "a rebuild asked for changes no pixel: the drawn frame's controls stand, and the pass has nothing new to tell"
     );
 }
 
