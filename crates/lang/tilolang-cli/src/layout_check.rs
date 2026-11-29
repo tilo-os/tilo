@@ -128,6 +128,11 @@ pub struct Options {
     /// The layer of the package to lay out, when it has more than one root (`Shell`, the `shell`
     /// record): a shot of the shell is `--root Shell`.
     pub root: Option<String>,
+    /// Lay out one scenario of each app alone, by its name (`an afternoon of work`), so an
+    /// iteration reads one window instead of every app's every scene. The view states, presses,
+    /// keys and pointer rest reach only the windows it stages, and a name no scenario has is
+    /// refused.
+    pub scenario: Option<String>,
     /// View states every window is staged at, as the app's own code names them (`place=Task.today`, a
     /// filter of the type the state queries; `side=Side.right`, a case of its enum): the place a
     /// window stands on before anyone picks, for a shot of a state that is not the declaration's
@@ -165,6 +170,7 @@ impl Default for Options {
             shot_height: None,
             themes: Vec::new(),
             root: None,
+            scenario: None,
             states: Vec::new(),
             presses: Vec::new(),
             keys: Vec::new(),
@@ -278,7 +284,17 @@ pub fn check(options: &Options) -> Result<Report, String> {
     // machine is held for the whole check, the views it opens under the same lock.
     let _machine = machine_lock()?;
     let (apps, allow) = open(options)?;
-    let scenes = scenes_of(&apps);
+    if let Some(only) = options.scenario.as_deref()
+        && !apps.iter().any(|app| {
+            app.meta
+                .scenarios
+                .iter()
+                .any(|scenario| scenario.name == only)
+        })
+    {
+        return Err(format!("no scenario is named `{only}`"));
+    }
+    let scenes = scenes_of(&apps, options.scenario.as_deref());
     let mut planned = Vec::with_capacity(scenes.len().saturating_mul(3));
     for scene in &scenes {
         planned.extend(scene.units());
@@ -300,14 +316,26 @@ pub fn check(options: &Options) -> Result<Report, String> {
         .into_iter()
         .flat_map(BTreeMap::into_values)
         .collect();
-    let unreached = unreached_views(&apps, &shown);
+    // A run narrowed to one scenario shows few views by design: the views no layout showed are
+    // not a verdict there.
+    let unreached = if options.scenario.is_some() {
+        Vec::new()
+    } else {
+        unreached_views(&apps, &shown)
+    };
     let mut seen = BTreeSet::new();
     for finding in &mut findings {
         finding.id = finding.id();
         finding.allowed = allow.contains(&finding.id);
         seen.insert(finding.id.clone());
     }
-    let stale = allow.difference(&seen).cloned().collect();
+    // A run narrowed to one scenario judges that scene's findings, not the allow-list: the lines
+    // the other scenes would show are not stale there.
+    let stale = if options.scenario.is_some() {
+        Vec::new()
+    } else {
+        allow.difference(&seen).cloned().collect()
+    };
     Ok(Report {
         findings,
         stale,
@@ -342,18 +370,22 @@ fn open(options: &Options) -> Result<(Vec<App>, BTreeSet<String>), String> {
     Ok((apps, allow))
 }
 
-/// Every scenario of every app, on every layer it has: the units of work, each a window and a frame
-/// pipeline of its own, so they run at the same time.
-fn scenes_of(apps: &[App]) -> Vec<Scene> {
+/// Every scenario of every app, on every layer it has, or only those named `only`: the units of
+/// work, each a window and a frame pipeline of its own, so they run at the same time.
+fn scenes_of(apps: &[App], only: Option<&str>) -> Vec<Scene> {
     apps.iter()
         .enumerate()
         .flat_map(|(app, held)| {
             held.roots.iter().flat_map(move |root| {
-                held.meta.scenarios.iter().map(move |scenario| Scene {
-                    app,
-                    root: root.clone(),
-                    scenario: scenario.name.clone(),
-                })
+                held.meta
+                    .scenarios
+                    .iter()
+                    .filter(move |scenario| only.is_none_or(|name| scenario.name == name))
+                    .map(move |scenario| Scene {
+                        app,
+                        root: root.clone(),
+                        scenario: scenario.name.clone(),
+                    })
             })
         })
         .collect()

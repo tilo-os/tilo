@@ -36,6 +36,8 @@
 #           pointing there shows, a chart's readout (default: nowhere)
 #   state   a view state's value before anyone picks, as the app writes it
 #           (`picked=studio`), so a screen behind a pick is the one shot (default: the view's own)
+#   scenario  lays out one scenario of each app alone, by its name (`an afternoon of work`): the
+#           window an iteration reads, instead of every app's every scene (default: all)
 #
 #   t test layout-check --input app=apps/tl/tasks --input size=390x844 --input shots=true \
 #       --input press="Mark Buy oat milk and eggs done" --input dump=true
@@ -81,6 +83,7 @@ shots=${T_INPUT_SHOTS:-false}
 shot_height=${T_INPUT_SHOT_HEIGHT:-}
 hover=${T_INPUT_HOVER:-}
 state=${T_INPUT_STATE:-}
+scenario=${T_INPUT_SCENARIO:-}
 case $dump in true|false) ;; *) echo "dump must be true or false, not $dump" >&2; exit 2 ;; esac
 case $shots in true|false) ;; *) echo "shots must be true or false, not $shots" >&2; exit 2 ;; esac
 
@@ -108,6 +111,8 @@ pointing=()
 [[ -z $hover ]] || pointing=(--hover "$hover")
 states=()
 [[ -z $state ]] || states=(--state "$state")
+scenes=()
+[[ -z $scenario ]] || scenes=(--scenario "$scenario")
 # A narrowing input reads its own layouts: `dump` prints every frame laid out, where the whole
 # tree's run prints the frames its findings came from. Each reported size keeps its own frames and,
 # when the run asks for them, its own shots.
@@ -134,6 +139,7 @@ status=0
 "$target/debug/tilo-layout-check" "${apps[@]}" \
     --allow tools/layout-check/tests/layout_check/allowed \
     "${verdict[@]}" "${frames[@]}" "${presses[@]}" "${pointing[@]}" "${tall[@]}" \
+    "${states[@]}" "${scenes[@]}" \
     >"$out/report.txt" 2>"$out/dump.txt" || status=$?
 cat -- "$out/report.txt"
 if [[ ! -s $out/report.txt ]]; then

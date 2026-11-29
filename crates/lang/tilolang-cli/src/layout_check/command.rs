@@ -10,7 +10,7 @@ use super::{Dump, Options, check, render};
 
 /// What the layout check takes and does, as `--help` prints it.
 pub const USAGE: &str = "\
-  tilo-layout-check [DIR]... [--search DIR]... [--allow FILE] [--strict] [--json] [--root NAME] [--state NAME=VALUE]... [--key KEY]... [--hover X,Y]... [--press LABEL]... [--dump|--dump-findings WxH [--shots DIR] {--theme NAME}... [--bar-at-rest] [--shot-height H]]... [--locale TAG]
+  tilo-layout-check [DIR]... [--search DIR]... [--allow FILE] [--strict] [--json] [--root NAME] [--scenario NAME] [--state NAME=VALUE]... [--key KEY]... [--hover X,Y]... [--press LABEL]... [--dump|--dump-findings WxH [--shots DIR] {--theme NAME}... [--bar-at-rest] [--shot-height H]]... [--locale TAG]
       lay out every view of each app headlessly, staged from each of its scenarios, at window
       sizes from 320x568 to 3440x1440, display scales 1 and 2 and text scales 1 and 1.5, and
       report overflow, clipped text, overlapping siblings, hit targets below the minimum and
@@ -33,6 +33,10 @@ pub const USAGE: &str = "\
       itself still reads the window at its size. --root lays out the
       layer a package with more than one root names (the shell's `Shell`, the one with the bar
       and the dock), instead of the package's first root.
+      --scenario lays out one scenario of each app alone, the view states, presses, keys and
+      pointer rest reaching only the windows it stages (a scenario's name as its app writes it,
+      such as the overview); a name no
+      scenario has is refused.
       --state stages a view state at a value the app's own code names (`place=Task.today`, a
       filter; `side=Side.right`, a case of its enum) before any window opens: the place a
       window stands on when nobody has picked one, as a scenario that laid it out would.
@@ -113,6 +117,7 @@ fn parse(args: &[String]) -> Result<(Options, bool, bool), String> {
             }
             "--theme" => options.themes.push(value(&mut iter, arg)?),
             "--root" => options.root = Some(value(&mut iter, arg)?),
+            "--scenario" => options.scenario = Some(value(&mut iter, arg)?),
             "--state" => options.states.push(value(&mut iter, arg)?),
             "--key" => options.keys.push(value(&mut iter, arg)?),
             "--hover" => options.hovers.push(value(&mut iter, arg)?),
@@ -158,4 +163,25 @@ fn value(args: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<String, 
     args.next()
         .cloned()
         .ok_or_else(|| format!("{flag} needs a value"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    #[test]
+    fn a_scenario_narrows_the_run_to_the_windows_it_stages() {
+        let (options, json, strict) = parse(&[
+            "apps/tl/shell".to_owned(),
+            "--scenario".to_owned(),
+            "an afternoon of work".to_owned(),
+        ])
+        .expect("a scenario parses");
+        assert!(!json && !strict);
+        assert_eq!(options.scenario.as_deref(), Some("an afternoon of work"));
+        assert!(
+            parse(&["--scenario".to_owned()]).is_err(),
+            "a name is needed"
+        );
+    }
 }
