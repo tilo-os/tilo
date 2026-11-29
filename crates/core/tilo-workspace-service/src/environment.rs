@@ -159,7 +159,13 @@ pub async fn keep_setting(
                     .map_err(|error| error.to_string())?;
                 tilo_automerge::json::write(document, &settings, name, value)
                     .map_err(|error| error.to_string())?;
-                document.commit_edit(ENVIRONMENT_RECORD, SETTINGS, &person);
+                // The change names the record's *kind*, never its id: a change that claims a
+                // kind the record is not of is refused by every store that checks its claims.
+                document.commit_edit(
+                    <VmEnvironment as tilo_resource::Resource>::KIND,
+                    SETTINGS,
+                    &person,
+                );
                 Ok(())
             },
         )
