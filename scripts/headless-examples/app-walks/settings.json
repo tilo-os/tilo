@@ -82,9 +82,36 @@
         },
         {
           "must": [
-            "Appearance",
+            "Appearance"
+          ]
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "accessibility"
+            }
+          }
+        },
+        {
+          "wait_for": {
+            "shown": "Accessibility"
+          }
+        },
+        {
+          "must": [
             "Accessibility"
           ]
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "appearance"
+            }
+          }
         }
       ],
       "dark": true,
@@ -114,7 +141,13 @@
       "said": "Open Accessibility and see the screen reader's own switch",
       "ops": [
         {
-          "press": "Accessibility"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "accessibility"
+            }
+          }
         },
         {
           "wait_for": "Screen reader"
@@ -134,7 +167,13 @@
       "said": "Open Notifications and see do not disturb and the banner switches",
       "ops": [
         {
-          "press": "Notifications"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "notifications"
+            }
+          }
         },
         {
           "wait_for": "Do not disturb"
@@ -153,7 +192,13 @@
       "said": "Open Region and formats and see the currency and date choices",
       "ops": [
         {
-          "press": "Region and formats"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "region"
+            }
+          }
         },
         {
           "wait_for": "Currency"
@@ -173,7 +218,13 @@
       "said": "Open Keyboard shortcuts and see the desktop's own chords",
       "ops": [
         {
-          "press": "Keyboard shortcuts"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "shortcuts"
+            }
+          }
         },
         {
           "wait_for": "The desktop's shortcuts"
@@ -192,7 +243,13 @@
       "said": "Open Date and time and see the clock and its zone",
       "ops": [
         {
-          "press": "Date and time"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "time"
+            }
+          }
         },
         {
           "wait_for": "Time zone"
@@ -211,7 +268,13 @@
       "said": "Open Default apps and see what opens each kind",
       "ops": [
         {
-          "press": "Default apps"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "default_apps"
+            }
+          }
         },
         {
           "wait_for": "Handlers"
@@ -230,7 +293,13 @@
       "said": "Open Permissions and see what this device's camera, microphone and screen are doing, and what the workspaces gave their apps",
       "ops": [
         {
-          "press": "Permissions"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "permissions"
+            }
+          }
         },
         {
           "wait_for": "Workspace access"
@@ -251,7 +320,13 @@
       "dark": true,
       "ops": [
         {
-          "press": "Devices and access"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "devices"
+            }
+          }
         },
         {
           "wait_for": "Everything that can act as you"
@@ -282,7 +357,13 @@
       "said": "Open About and see the system it runs and the hardware it found",
       "ops": [
         {
-          "press": "About"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "about"
+            }
+          }
         },
         {
           "wait_for": "Tilo"
@@ -304,7 +385,13 @@
       "said": "Open Agent models and see the workspace's providers, and how to add one",
       "ops": [
         {
-          "press": "Agent models"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "agent_models"
+            }
+          }
         },
         {
           "wait_for": "Providers"
@@ -326,14 +413,24 @@
       "said": "Open Billing and see that this computer pays no host for it",
       "ops": [
         {
-          "press": "Billing"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "billing"
+            }
+          }
         },
         {
-          "wait_for": "nothing to pay for"
+          "wait_for": {
+            "prefix": "Your workspaces run here itself"
+          }
         },
         {
           "must": [
-            "nothing to pay for"
+            {
+              "prefix": "Your workspaces run here itself"
+            }
           ]
         }
       ],
@@ -344,7 +441,13 @@
       "said": "Open Accounts and see the workspace's connected accounts, and how to connect one",
       "ops": [
         {
-          "press": "Accounts"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "accounts"
+            }
+          }
         },
         {
           "wait_for": "Connected accounts"
@@ -364,7 +467,13 @@
       "said": "Start a theme of your own and see its contrast findings while it is edited",
       "ops": [
         {
-          "press": "Themes"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "themes"
+            }
+          }
         },
         {
           "wait_for": "Your themes"
