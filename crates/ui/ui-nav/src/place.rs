@@ -233,14 +233,19 @@ fn place_header(
         }
         width
     };
-    // The actions the row never gives up: the column's primary one, every control it hosts, and
-    // those before them, since a row stands its controls from the start.
+    // The buttons before the app's primary action stand, since a row stands its controls from
+    // the start, and the primary itself never leaves the row.
+    let primary_keep = if inputs.actions_listed {
+        0
+    } else {
+        fit.primary.map_or(0, |primary| primary + 1)
+    };
+    // The actions the row never gives up: those, every control it hosts, and those before them.
     let never = if inputs.actions_listed {
         0
     } else {
-        let primary = fit.primary.map_or(0, |primary| primary + 1);
         let control = fit.controls.last().map_or(0, |control| control + 1);
-        primary.max(control).min(items.len())
+        primary_keep.max(control).min(items.len())
     };
     // A column too narrow to hold even those keeps none of them in its row: what it cannot stand
     // waits in the row's menu, rather than spilling past the column's own edge.
@@ -249,43 +254,59 @@ fn place_header(
     } else {
         0
     };
-    // A column too narrow for any of its buttons beside the control it hosts stands the control
-    // alone, in the narrow form it fits itself to (a strip of choices folds into a picker), and
-    // every button waits in the row's menu, which runs them. A control that cannot narrow — a
-    // view switch, whose choices are its own — keeps its whole width, and the buttons give way
-    // instead: the control is never one the row drops, since the menu would carry no way to
-    // choose it.
-    let mut alone: Option<(usize, f64)> = None;
-    if must == 0
-        && !inputs.actions_listed
-        && let Some(control) = fit.controls.last().copied()
-        && let Some((part, natural, _)) = items.get(control)
-    {
-        let narrow = ctx
-            .widget(*part)
-            .and_then(|widget| {
-                tilo_ui_base::widget::capability::capability::<
-                    dyn tilo_ui_base::widget::capability::Narrows,
-                >(widget)
-            })
-            .and_then(|narrows| narrows.narrow_width());
-        let wanted = narrow.unwrap_or(*natural).min(avail);
-        if wanted > 0.0 {
-            // The row's own overflow button keeps its place beside it.
-            let width = if wanted + gap + more_w <= avail {
-                wanted
-            } else {
-                (avail - gap - more_w).max(1.0)
+    // A column too narrow for the row its buttons make stands what a menu could not carry: the
+    // app's primary action, narrowed to its icon before it ever leaves the row, and every
+    // control the row hosts, each in the narrow form it fits itself to (a strip of choices
+    // folds into a picker). A menu could run neither a control nor an icon the row dropped: a
+    // person would have to open it to find what the window is for, or which view they are in.
+    // What is left of the row's buttons waits in that menu, which runs them.
+    let mut forced: Vec<(usize, f64)> = Vec::new();
+    if must == 0 && !inputs.actions_listed {
+        for index in 0..primary_keep.min(items.len()) {
+            let width = compact.get(index).copied().unwrap_or(0.0);
+            if width > 0.0 {
+                forced.push((index, width));
+            }
+        }
+        for control in &fit.controls {
+            let Some((part, natural, _)) = items.get(*control) else {
+                continue;
             };
-            if let Some(slot) = full.get_mut(control) {
-                *slot = width;
+            let narrow = ctx
+                .widget(*part)
+                .and_then(|widget| {
+                    tilo_ui_base::widget::capability::capability::<
+                        dyn tilo_ui_base::widget::capability::Narrows,
+                    >(widget)
+                })
+                .and_then(|narrows| narrows.narrow_width());
+            let wanted = narrow.unwrap_or(*natural);
+            if let Some(slot) = forced.iter_mut().find(|(index, _)| *index == *control) {
+                slot.1 = slot.1.max(wanted);
+            } else if wanted > 0.0 {
+                forced.push((*control, wanted));
             }
-            if let Some(slot) = compact.get_mut(control) {
-                *slot = width;
+        }
+        forced.sort_by_key(|(index, _)| *index);
+        // What stands shares the room the row has beside its overflow button.
+        let spaces = forced.len().saturating_sub(1) + usize::from(!forced.is_empty());
+        let room = (avail - more_w - gap * f64_of_usize(spaces)).max(1.0);
+        let wanted: f64 = forced.iter().map(|(_, width)| *width).sum();
+        if wanted > room {
+            for (_, width) in &mut forced {
+                *width = (*width * room / wanted).max(1.0);
             }
-            alone = Some((control, width));
+        }
+        for (index, width) in &forced {
+            if let Some(slot) = full.get_mut(*index) {
+                *slot = *width;
+            }
+            if let Some(slot) = compact.get_mut(*index) {
+                *slot = *width;
+            }
         }
     }
+    let forced = (!forced.is_empty()).then_some(forced);
     let kept = if inputs.actions_listed {
         0
     } else {
@@ -315,9 +336,14 @@ fn place_header(
             .map_or(0.0, super::header_parts::HeaderTitle::least_width)
     });
     if let Some((index, tw, th)) = measured_title {
-        let floor = alone.map_or_else(
+        let floor = forced.as_ref().map_or_else(
             || trailing(&compact, must),
-            |(_, width)| width + gap + more_w,
+            |forced| {
+                forced.iter().map(|(_, width)| *width).sum::<f64>()
+                    + gap * f64_of_usize(forced.len().saturating_sub(1))
+                    + gap
+                    + more_w
+            },
         );
         let spare = if floor > 0.0 {
             (avail - floor - gap).max(0.0)
@@ -345,9 +371,10 @@ fn place_header(
     // The form the row stands in: every action's words where they fit, else the secondary ones as
     // icons with the primary saying its words, else the primary alone, else all as icons.
     let words = fit.words.filter(|words| *words < kept);
-    let (use_compact, words_labelled, shown) = if alone.is_some() {
-        // The control stands alone: it is the only action the row keeps.
-        (false, false, 0)
+    let (use_compact, words_labelled, shown) = if forced.is_some() {
+        // The primary and the controls stand, the primary at its icon: every other button waits
+        // in the menu.
+        (true, false, primary_keep)
     } else if !title_starved && trailing(&full, kept) <= band {
         (false, false, kept)
     } else if !title_starved
@@ -366,7 +393,7 @@ fn place_header(
         // The toolkit's one overflow rule: how many of the row's controls fit beside the API's own
         // button. What does not fit is named in the menu, never dropped from the row.
         let fits = tilo_ui::widget::plan_overflow(band, compact.iter().copied(), gap, gap + more_w);
-        (true, false, fits.min(kept).max(must))
+        (true, false, fits.min(kept).max(must).max(primary_keep))
     };
     // What the row never gives up stands, whatever form it settled on: the primary and the
     // control it hosts keep their place in the row.
@@ -384,12 +411,22 @@ fn place_header(
     fit.compact = use_compact;
     fit.words_labelled = words_labelled;
     fit.shown = Some(shown);
-    fit.control_only = alone.map(|(control, _)| control);
+    fit.control_only = None;
     let primary = fit.primary;
-    let mut standing: Vec<usize> = match alone {
-        Some((control, _)) => vec![control],
-        None => (0..shown).collect(),
-    };
+    let mut standing: Vec<usize> = (0..shown).collect();
+    if let Some(forced) = &forced {
+        for (index, _) in forced {
+            if !standing.contains(index) {
+                standing.push(*index);
+            }
+        }
+    }
+    // A control the row hosts always keeps its place: the menu could run none.
+    for control in &fit.controls {
+        if !standing.contains(control) {
+            standing.push(*control);
+        }
+    }
     // A strip the app hosts in the row (a toolbar) stands wherever the row keeps its buttons: the
     // strip folds its own commands by priority into its own menu, and the row's buttons give way
     // around it, since a menu row could never run a strip.
@@ -531,11 +568,9 @@ fn place_header(
                     widths.get(index).copied().unwrap_or(0.0)
                         > compact.get(index).copied().unwrap_or(0.0) + 0.5
                 }),
-                primary_shown: alone.is_some()
-                    || must == 0
-                    || words
-                        .or(primary)
-                        .is_none_or(|names| standing.contains(&names)),
+                primary_shown: words
+                    .or(primary)
+                    .is_none_or(|names| standing.contains(&names)),
             }),
         );
     }
