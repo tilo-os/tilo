@@ -238,21 +238,30 @@ fn move_report(figures: &Figures) -> String {
         rate,
         live,
     } = *figures;
+    // A move cut off at the bound kept fewer pieces than it was moving: its time is the bound it
+    // was given, not the move, so it has no rate and no ratio to the copy.
+    let move_took = if arrived == pieces {
+        format!(
+            "kept {arrived} of {pieces} pieces in {took:.2?} ({rate:.0} pieces/s, {:.1} MB/s, \
+             {:.1}x the copy)",
+            (f64::from(u32::try_from(total).unwrap_or(u32::MAX))
+                * f64::from(u32::try_from(arrived).unwrap_or(u32::MAX))
+                / f64::from(u32::try_from(pieces).unwrap_or(u32::MAX)))
+                / 1_000_000.0
+                / took.as_secs_f64(),
+            took.as_secs_f64() / copy_took.as_secs_f64(),
+        )
+    } else {
+        format!("kept {arrived} of {pieces} pieces in {took:.2?}, not finished")
+    };
     format!(
         "{} files, {pieces} pieces, {} MB: the plain copy took {copy_took:.2?} at its fastest \
          ({} copies, the slowest {copy_slowest:.2?}); the move named them in {naming_took:.2?} \
-         and the server kept {arrived} of {pieces} pieces in {took:.2?} ({rate:.0} pieces/s, \
-         {:.1} MB/s, {:.1}x the copy), using {cpu:.2?} of CPU; a record written meanwhile took \
+         and the server {move_took}, using {cpu:.2?} of CPU; a record written meanwhile took \
          {live:.2?}",
         files,
         total / 1_000_000,
         COPIES * 2,
-        (f64::from(u32::try_from(total).unwrap_or(u32::MAX))
-            * f64::from(u32::try_from(arrived).unwrap_or(u32::MAX))
-            / f64::from(u32::try_from(pieces).unwrap_or(u32::MAX)))
-            / 1_000_000.0
-            / took.as_secs_f64(),
-        took.as_secs_f64() / copy_took.as_secs_f64(),
     )
 }
 
