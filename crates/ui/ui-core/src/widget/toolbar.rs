@@ -21,7 +21,8 @@ mod damage;
 #[path = "toolbar_touch_tests.rs"]
 mod touch_tests;
 pub use component::{
-    ToolbarButtonProps, ToolbarPart, ToolbarProps, ToolbarSeparatorProps, ToolbarSpacerProps,
+    ToolbarButtonProps, ToolbarItemProps, ToolbarPart, ToolbarProps, ToolbarSeparatorProps,
+    ToolbarSpacerProps,
 };
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
@@ -63,6 +64,12 @@ pub struct ToolbarCommand {
     /// Goes with the command before it: the two (zoom out, zoom in) give way
     /// to the More menu together, never one without the other.
     pub joined: bool,
+    /// The key that presses it, shown beside its label as the keyboard in use spells it, and
+    /// beside its row in the More menu.
+    pub shortcut: Option<tilo_ui_base::platform::Shortcut>,
+    /// A command with a glyph shows its label beside the glyph too, as a button does, rather
+    /// than the glyph alone.
+    pub labelled: bool,
     pub on_click: Box<dyn FnMut()>,
     action: Option<tilo_ui_base::widget::ActionEmitter<()>>,
 }
@@ -82,8 +89,25 @@ impl ToolbarCommand {
             priority: 0,
             menu: None,
             joined: false,
+            shortcut: None,
+            labelled: false,
             on_click,
             action: None,
+        }
+    }
+
+    /// Whether it stands as a whole button face (its label, a key beside it) rather than a
+    /// glyph square or a bare label.
+    fn shows_face(&self) -> bool {
+        self.shortcut.is_some() || (self.labelled && self.icon.is_some())
+    }
+
+    /// The text its face shows: the label, unless a glyph stands alone in its place.
+    fn shown_label(&self) -> &str {
+        if self.icon.is_some() && !self.labelled {
+            ""
+        } else {
+            &self.label
         }
     }
 
@@ -271,6 +295,55 @@ impl Toolbar {
         self.items.push(ToolbarItem::Element(element));
         self.layout_dirty = true;
         self
+    }
+
+    /// The key that presses the last pushed command, shown beside its label.
+    #[must_use]
+    pub fn with_shortcut(mut self, shortcut: tilo_ui_base::platform::Shortcut) -> Self {
+        if let Some(command) = self.last_command() {
+            command.shortcut = Some(shortcut);
+        }
+        self.layout_dirty = true;
+        self
+    }
+
+    /// The last pushed command shows its label beside its glyph.
+    #[must_use]
+    pub fn labelled(mut self) -> Self {
+        if let Some(command) = self.last_command() {
+            command.labelled = true;
+        }
+        self.layout_dirty = true;
+        self
+    }
+
+    /// The key that presses the command at `index`, which its face shows.
+    pub fn set_shortcut(
+        &mut self,
+        index: usize,
+        shortcut: Option<tilo_ui_base::platform::Shortcut>,
+    ) {
+        if let Some(command) = self.command_mut(index)
+            && command.shortcut != shortcut
+        {
+            command.shortcut = shortcut;
+            self.layout_dirty = true;
+            self.measured_scale = None;
+            self.menu_indices.clear();
+            self.reconcile_menu();
+        }
+    }
+
+    /// Put `element` in the place of the control hosted at `index`, as its view now draws it.
+    pub fn set_element(&mut self, index: usize, element: Box<dyn Widget>) {
+        if let Some(slot @ ToolbarItem::Element(_)) = self.items.get_mut(index) {
+            *slot = ToolbarItem::Element(element);
+            if let Some(detached) = self.detached.get_mut(index) {
+                *detached = None;
+            }
+            self.layout_dirty = true;
+            self.measured_scale = None;
+        }
     }
 
     /// Bind the last pushed command to the same admitted action in the row
@@ -581,6 +654,7 @@ impl Toolbar {
 
     fn update_measurements(&mut self, text: &mut TextRenderer) -> bool {
         let style = self.font.clone();
+        let theme = self.theme.clone();
         let button = |label: &str, text: &mut TextRenderer| {
             let (width, height) = text.measure_style(label, None, &style);
             Size {
@@ -593,12 +667,22 @@ impl Toolbar {
             height: self.minimum,
         };
         let chip = square;
+        // A command that stands as a whole face (its glyph and label, the key that presses it)
+        // is as wide as the shared button's face of those, and as tall as the row's commands.
+        let face = |command: &ToolbarCommand, text: &mut TextRenderer| {
+            let width = command_face(Rect::ZERO, command).intrinsic_width(text, &theme);
+            Size {
+                width: f32_of_f64(width).ceil().max(self.minimum),
+                height: button(&command.label, text).height,
+            }
+        };
         let previous = std::mem::take(&mut self.extents);
         let extents: Vec<_> = self
             .items
             .iter()
             .enumerate()
             .map(|(index, item)| match item {
+                ToolbarItem::Button(command) if command.shows_face() => face(command, text),
                 ToolbarItem::Button(command)
                     if command.icon.is_some()
                         || command.swatch.is_some()
@@ -924,6 +1008,9 @@ impl Toolbar {
                             }
                             if let Some(active) = command.active {
                                 row = row.with_checked(active);
+                            }
+                            if let Some(shortcut) = &command.shortcut {
+                                row = row.with_shortcut(shortcut.clone());
                             }
                             if let Some(address) = command.published_address() {
                                 row = row.for_action(address);
@@ -1371,6 +1458,15 @@ impl Widget for Toolbar {
             for &child in &children {
                 if let Ok(mut child_style) = tree.style(child).cloned() {
                     child_style.position = taffy::Position::Absolute;
+                    // A control stands in the row at its own length: one that fills what holds
+                    // it (a column, a clock) would take the whole toolbar along the row.
+                    let along = match self.orientation {
+                        Orientation::Horizontal => &mut child_style.size.width,
+                        Orientation::Vertical => &mut child_style.size.height,
+                    };
+                    if along.into_option().is_none() {
+                        *along = Dimension::auto();
+                    }
                     let _ = tree.set_style(child, child_style);
                 }
             }
@@ -1459,7 +1555,37 @@ impl Widget for Toolbar {
             Orientation::Horizontal => (self.intrinsic.width, self.intrinsic.height),
             Orientation::Vertical => (self.intrinsic.height, self.intrinsic.width),
         };
-        let basis = Dimension::length(main.ceil());
+        // Its length along its own axis is its basis where the parent lays it along that axis
+        // (a toolbar in a row); a parent that stacks it across that axis (a toolbar under a page)
+        // stretches it to its own width, and a basis there would set the toolbar's height.
+        let along = tree
+            .parent(node)
+            .and_then(|parent| tree.style(parent).ok())
+            .is_none_or(|parent| {
+                let parent_row = parent.display == taffy::Display::Flex
+                    && matches!(
+                        parent.flex_direction,
+                        taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
+                    );
+                parent_row == (self.orientation == Orientation::Horizontal)
+            });
+        let basis = if along {
+            Dimension::length(main.ceil())
+        } else {
+            Dimension::auto()
+        };
+        // Across such a parent it spans the parent's width, as a bar under a page does, and its
+        // commands give way into the More menu where that is too narrow.
+        let spans = !along && style.position != taffy::Position::Absolute;
+        let span = match self.orientation {
+            Orientation::Horizontal => &mut style.size.width,
+            Orientation::Vertical => &mut style.size.height,
+        };
+        let mut spanned = false;
+        if spans && *span != Dimension::percent(1.0) {
+            *span = Dimension::percent(1.0);
+            spanned = true;
+        }
         let cross = Dimension::length(cross.ceil());
         let (want_basis, want_min) = (basis, cross);
         let current_min = match self.orientation {
@@ -1468,7 +1594,7 @@ impl Widget for Toolbar {
         };
         // A manually placed row keeps the placement's minimum (see above).
         let placed = style.position == taffy::Position::Absolute;
-        if style.flex_basis == want_basis && (placed || current_min == want_min) {
+        if !spanned && style.flex_basis == want_basis && (placed || current_min == want_min) {
             return changed;
         }
         style.flex_basis = want_basis;
@@ -1528,6 +1654,26 @@ impl Widget for Toolbar {
                 continue;
             };
             match self.items.get(index) {
+                Some(ToolbarItem::Button(command)) if command.shows_face() => {
+                    let open = self.item_menu.as_ref().is_some_and(|(i, _)| *i == index);
+                    let target = Target::Item(index);
+                    let face = command_face(rect, command)
+                        .toggled(command.active.unwrap_or(false) || open)
+                        .disabled(!command.is_enabled())
+                        .hovered(command.is_enabled() && self.hovered == Some(target))
+                        .pressed(command.is_enabled() && self.pressed == Some(target))
+                        .focused(
+                            self.focused && self.focus == Some(target) && !self.menu.is_open(),
+                        );
+                    let face = match command.accessible_name.as_deref() {
+                        Some(name) => face.accessible_name(name),
+                        None => face,
+                    };
+                    tilo_ui_controls::widget::Button::paint(scene, transform, text, theme, &face);
+                    if command.dot {
+                        paint_dot(scene, transform, rect, theme);
+                    }
+                }
                 Some(ToolbarItem::Button(command)) => {
                     let (label, icon, swatch, glyph, active, enabled, dot, name) = (
                         command.label.clone(),
@@ -2156,6 +2302,22 @@ impl Toolbar {
         .pressed(enabled && self.pressed == Some(target))
         .focused(self.focused && self.focus == Some(target) && !self.menu.is_open());
         tilo_ui_controls::widget::Button::paint(ctx.scene, ctx.transform, ctx.text, theme, &face);
+    }
+}
+
+/// The shared button face a command that shows a whole face stands as in `rect`: its glyph, its
+/// label unless the glyph stands alone, and the key that presses it.
+fn command_face(rect: Rect, command: &ToolbarCommand) -> tilo_ui_controls::widget::ButtonFace<'_> {
+    let face = tilo_ui_controls::widget::ButtonFace::new(rect, command.shown_label())
+        .role(tilo_ui_controls::widget::ButtonRole::Plain);
+    let face = match command.icon {
+        Some(icon) if command.labelled => face.icon(icon),
+        Some(icon) => face.icon(icon).accessible_name(&command.label),
+        None => face,
+    };
+    match &command.shortcut {
+        Some(shortcut) => face.shortcut_hint(shortcut.clone()),
+        None => face,
     }
 }
 

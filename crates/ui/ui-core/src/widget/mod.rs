@@ -227,8 +227,8 @@ pub use {
 };
 pub mod toolbar;
 pub use {
-    toolbar::Toolbar, toolbar::ToolbarButtonProps, toolbar::ToolbarPart, toolbar::ToolbarProps,
-    toolbar::ToolbarSeparatorProps, toolbar::ToolbarSpacerProps,
+    toolbar::Toolbar, toolbar::ToolbarButtonProps, toolbar::ToolbarItemProps, toolbar::ToolbarPart,
+    toolbar::ToolbarProps, toolbar::ToolbarSeparatorProps, toolbar::ToolbarSpacerProps,
 };
 pub mod undo_button;
 pub use undo_button::UndoButton;

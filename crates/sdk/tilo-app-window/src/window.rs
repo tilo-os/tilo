@@ -3230,7 +3230,7 @@ impl AppWindow {
             return Some(Press::Lead(field));
         }
         if let Some(found) = shortcut_action_where(built, focused.as_deref(), pressed) {
-            return Some(Press::Run(found.0, found.1));
+            return Some(Press::Run(found.0, found.1, found.2));
         }
         self.listed_action(pressed).map(Press::RunAction)
     }
@@ -4968,9 +4968,9 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
                 self.take_events();
             }
             // The control that declares the action runs it.
-            Press::Run(node_key, event) => {
+            Press::Run(node_key, event, value) => {
                 self.note_key_control(Some(&node_key));
-                self.act(UiEvent::Fire(node_key, event, None, None));
+                self.act(UiEvent::Fire(node_key, event, value, None));
                 self.take_events();
             }
             // A key the window answers for an action no control of its tree declares: the action

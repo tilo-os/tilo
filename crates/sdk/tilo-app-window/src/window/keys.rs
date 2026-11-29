@@ -58,7 +58,9 @@ pub(super) fn field_after_enter(tree: &UiNode, key: &str) -> Option<String> {
 pub(super) enum Press {
     Lead(String),
     Commit,
-    Run(String, String),
+    /// Fire this event of this control, with the value it carries (the key pressed, for a
+    /// control that hears which of its keys it was).
+    Run(String, String, Option<Value>),
     /// Run the action at this address, as the palette runs it: by its address, with the resource the
     /// window shows as its target and no other argument.
     RunAction(tilo_actions::ActionAddress),
@@ -77,7 +79,7 @@ pub(super) fn shortcut_action_where(
     node: &UiNode,
     focused: Option<&str>,
     pressed: &tilo_ui_base::platform::Shortcut,
-) -> Option<(String, String)> {
+) -> Option<Answer> {
     if let Some(path) = focused.and_then(|key| path_to(node, key)) {
         // Out from the control the keyboard is in: what it declares itself, then what else is
         // beside the way on at each level (the item's own controls, the header of the page it is
@@ -105,10 +107,10 @@ pub(super) fn shortcut_action_where(
     declared_within(node, pressed)
 }
 
-fn declared_action(
-    node: &UiNode,
-    pressed: &tilo_ui_base::platform::Shortcut,
-) -> Option<(String, String)> {
+/// The control that answers a key, the event it fires, and the value that event carries.
+pub(super) type Answer = (String, String, Option<Value>);
+
+fn declared_action(node: &UiNode, pressed: &tilo_ui_base::platform::Shortcut) -> Option<Answer> {
     // A control that cannot be pressed now does not answer its key either: a click on it does
     // nothing.
     let disabled = node.props.contains_key("enabled") && !crate::reconcile::flag(node, "enabled");
@@ -120,15 +122,47 @@ fn declared_action(
     // it travel in the value, and the press fires that event either way, while the control
     // stands or its menu is closed.
     if let Some(event) = offered_event(node, pressed) {
-        return Some((node.key.clone(), event));
+        return Some((node.key.clone(), event, None));
     }
     if !declares(node, pressed) {
         return None;
     }
+    // A control that hears which of its keys was pressed (a digit of the number a person types)
+    // takes the key as the app declared it. A row hears its own keys where it is selected, not
+    // for the window.
+    if node.events.contains_key("shortcut")
+        && !crate::shell::row_like(&node.kind)
+        && let Some(key) = declared_key(node, pressed)
+    {
+        return Some((
+            node.key.clone(),
+            "shortcut".to_owned(),
+            Some(Value::Text(key)),
+        ));
+    }
     ["press", "choose"]
         .into_iter()
         .find(|event| node.events.contains_key(*event))
-        .map(|event| (node.key.clone(), event.to_owned()))
+        .map(|event| (node.key.clone(), event.to_owned(), None))
+}
+
+/// The key `node` declares that `pressed` is, as the app spelled it.
+fn declared_key(node: &UiNode, pressed: &tilo_ui_base::platform::Shortcut) -> Option<String> {
+    let same = |key: &Value| match key {
+        Value::Text(key)
+            if tilo_ui_base::platform::Shortcut::from(key.as_str()).same_press(pressed) =>
+        {
+            Some(key.clone())
+        }
+        _ => None,
+    };
+    node.props
+        .get("key")
+        .and_then(same)
+        .or_else(|| match node.props.get("keys") {
+            Some(Value::List(keys)) => keys.iter().find_map(same),
+            _ => None,
+        })
 }
 
 /// The event of a command `node` offers whose key is `pressed`: a control given the actions it
@@ -161,10 +195,7 @@ fn offered_within(value: &Value, pressed: &tilo_ui_base::platform::Shortcut) -> 
     }
 }
 
-fn declared_within(
-    node: &UiNode,
-    pressed: &tilo_ui_base::platform::Shortcut,
-) -> Option<(String, String)> {
+fn declared_within(node: &UiNode, pressed: &tilo_ui_base::platform::Shortcut) -> Option<Answer> {
     declared_action(node, pressed).or_else(|| {
         node.children
             .iter()
@@ -249,6 +280,7 @@ pub(super) fn shortcut_declared(
     key: &str,
 ) -> Option<tilo_ui_base::platform::Shortcut> {
     let control = node.kind == crate::adapter::kind("Button")
+        || node.kind == crate::adapter::kind("ToolbarButton")
         || node.kind == crate::adapter::kind("MenuItem");
     if control
         && node.key == key
@@ -286,6 +318,46 @@ mod tests {
         assert!(
             declared_action(&button, &pressed).is_some(),
             "an enabled control answers it"
+        );
+    }
+    /// A command that hears which of its keys was pressed (a digit of a slide's number) is told
+    /// the key as the app declared it; one that does not is pressed by any of them.
+    #[test]
+    fn a_command_that_hears_its_keys_is_told_which_one() {
+        let mut go = UiNode::empty("ui.ToolbarButton", "go");
+        go.props.insert("key".to_owned(), Value::text("Enter"));
+        go.props.insert(
+            "keys".to_owned(),
+            Value::List(vec![Value::text("1"), Value::text("2")]),
+        );
+        go.events.insert(
+            "press".to_owned(),
+            tilo_render_protocol::patch::Event::default(),
+        );
+        go.events.insert(
+            "shortcut".to_owned(),
+            tilo_render_protocol::patch::Event::default(),
+        );
+        let told = |go: &UiNode, key: &str| {
+            declared_action(go, &tilo_ui_base::platform::Shortcut::from(key))
+                .map(|(_, event, value)| (event, value))
+        };
+        assert_eq!(
+            told(&go, "2"),
+            Some(("shortcut".to_owned(), Some(Value::text("2")))),
+            "a digit is heard as itself"
+        );
+        assert_eq!(
+            told(&go, "Enter"),
+            Some(("shortcut".to_owned(), Some(Value::text("Enter")))),
+            "its own key is heard as well"
+        );
+        assert_eq!(told(&go, "3"), None, "a key it does not declare is not its");
+        go.events.remove("shortcut");
+        assert_eq!(
+            told(&go, "1"),
+            Some(("press".to_owned(), None)),
+            "without the event, any of its keys presses it"
         );
     }
 }

@@ -10,12 +10,13 @@ use tilo_ui_controls::widget::MenuItemProps;
 use super::{Orientation, Toolbar, ToolbarItem};
 
 /// A strip of commands: plain buttons in a row, groups split by hairlines, toggles that stand
-/// lifted while on. However narrow the window, every command stays reachable: those that do not
-/// fit go to a More menu at the end, the least important first.
+/// lifted while on, and any control of the view's own (a clock, a field) standing among them.
+/// However narrow the window, every command stays reachable: those that do not fit go to a More
+/// menu at the end, the least important first.
 #[derive(Component, Default)]
 #[component(name = "Toolbar", role = "Toolbar")]
 pub struct ToolbarProps {
-    /// Its commands, separators and spacers, in order.
+    /// Its commands, separators, spacers and controls, in order.
     #[component(part(default))]
     pub items: Vec<ToolbarPart>,
     /// Stand the commands in a column rather than a row.
@@ -28,13 +29,26 @@ pub struct ToolbarProps {
 pub struct ToolbarButtonProps {
     /// The command's stable key.
     #[component(key)]
-    pub key: String,
+    pub id: String,
     /// What it does, in a word or two. A command with a glyph shows only the glyph, the label
-    /// naming it to assistive technology, in its tooltip and in the More menu.
+    /// naming it to assistive technology, in its tooltip and in the More menu, unless it is
+    /// `labelled`.
     #[component(required, positional)]
     pub label: String,
     /// A glyph instead of the label.
     pub icon: Option<Icon>,
+    /// A command with a glyph shows its label beside the glyph too, where the glyph alone does
+    /// not say what it does (Previous, Next, Notes).
+    pub labelled: bool,
+    /// The plain key that presses it while its window has the keyboard, as the app declared it
+    /// (`key: "Right"`): shown beside its label as the keyboard in use spells it, and beside its
+    /// row in the More menu.
+    #[component(data)]
+    pub key: Option<String>,
+    /// More plain keys that press it while its window has the keyboard (`keys: ["Space"]`), each
+    /// answering as `key` does. None of them is shown.
+    #[component(data)]
+    pub keys: Vec<String>,
     /// A command that is on or off (bold, a panel shown), and whether it is on: on, it stands
     /// lifted, and it is a checked row in the More menu.
     pub toggled: Option<bool>,
@@ -58,14 +72,22 @@ pub struct ToolbarButtonProps {
     /// It was pressed (a click, Enter or Space, the More menu, an assistive technology).
     #[component(event(press))]
     pub press: Event,
+    /// One of its keys was pressed, carrying the key as the app declared it, for a command that
+    /// does something different for each (a digit of the slide to go to). A command that hears
+    /// this is not pressed by its keys.
+    #[component(event(value = String))]
+    pub shortcut: Event,
 }
 
 impl Default for ToolbarButtonProps {
     fn default() -> Self {
         Self {
-            key: String::new(),
+            id: String::new(),
             label: String::new(),
             icon: None,
+            labelled: false,
+            key: None,
+            keys: Vec::new(),
             toggled: None,
             enabled: true,
             description: None,
@@ -74,8 +96,23 @@ impl Default for ToolbarButtonProps {
             joined: false,
             menu: Vec::new(),
             press: Event::None,
+            shortcut: Event::None,
         }
     }
+}
+
+/// A control of the view's own standing among a toolbar's commands: a clock, a field, a meter.
+/// It keeps its own size and stays in the row however narrow the window; it never goes to the
+/// More menu.
+#[derive(Component, Default)]
+#[component(name = "ToolbarItem", role = "Group")]
+pub struct ToolbarItemProps {
+    /// The control's stable key.
+    #[component(key)]
+    pub id: String,
+    /// What it shows.
+    #[component(part(default))]
+    pub body: Option<tilo_ui_base::widget::Element>,
 }
 
 /// A hairline between groups of a toolbar's commands. It never stands at the start or the end
@@ -90,15 +127,21 @@ pub struct ToolbarSeparatorProps {}
 #[component(name = "ToolbarSpacer", role = "Generic")]
 pub struct ToolbarSpacerProps {}
 
-/// One part of a toolbar: a command, a separator or a spacer.
+/// One part of a toolbar: a command, a separator, a spacer or a control of the view's own.
 pub enum ToolbarPart {
     Button(ToolbarButtonProps),
     Separator,
     Spacer,
+    Item(ToolbarItemProps),
 }
 
 /// The parts a toolbar holds.
-const TOOLBAR_PARTS: [&str; 3] = ["ToolbarButton", "ToolbarSeparator", "ToolbarSpacer"];
+const TOOLBAR_PARTS: [&str; 4] = [
+    "ToolbarButton",
+    "ToolbarSeparator",
+    "ToolbarSpacer",
+    "ToolbarItem",
+];
 
 /// A toolbar's parts, in order: commands, separators and spacers.
 impl PartItem for ToolbarPart {
@@ -124,10 +167,13 @@ impl PartItem for ToolbarPart {
                 ),
                 "ToolbarSeparator" => ToolbarPart::Separator,
                 "ToolbarSpacer" => ToolbarPart::Spacer,
+                "ToolbarItem" => ToolbarPart::Item(
+                    ToolbarItemProps::from_source(child).map_err(|e| e.to_string())?,
+                ),
                 other => {
                     return Err(format!(
                         "holds `{other}`; a toolbar holds `ui.ToolbarButton`, \
-                         `ui.ToolbarSeparator` and `ui.ToolbarSpacer`"
+                         `ui.ToolbarSeparator`, `ui.ToolbarSpacer` and `ui.ToolbarItem`"
                     ));
                 }
             });
@@ -140,9 +186,12 @@ impl PartItem for ToolbarPart {
 /// `bar` with the command of `props` at its end.
 fn push_command(bar: Toolbar, props: ToolbarButtonProps) -> Toolbar {
     let ToolbarButtonProps {
-        key: _,
+        id: _,
         label,
         icon,
+        labelled,
+        key,
+        keys: _,
         toggled,
         enabled,
         description,
@@ -151,6 +200,7 @@ fn push_command(bar: Toolbar, props: ToolbarButtonProps) -> Toolbar {
         joined,
         menu,
         press,
+        shortcut: _,
     } = props;
     let bar = if menu.is_empty() {
         let enabled = enabled && !press.is_none();
@@ -185,8 +235,23 @@ fn push_command(bar: Toolbar, props: ToolbarButtonProps) -> Toolbar {
         command.dot = dot;
         command.joined = joined;
         command.priority = i32::try_from(priority).unwrap_or(0);
+        command.labelled = labelled;
+        command.shortcut = shortcut_of(key.as_deref());
     }
     bar
+}
+
+/// The shortcut a command's declared key names; a key computed to nothing is none.
+fn shortcut_of(key: Option<&str>) -> Option<tilo_ui_base::platform::Shortcut> {
+    key.filter(|key| !key.trim().is_empty())
+        .map(tilo_ui_base::platform::Shortcut::from)
+}
+
+/// The control of `props` a toolbar hosts: its view, or nothing drawn where it has none.
+fn hosted(props: ToolbarItemProps) -> Box<dyn tilo_ui_base::widget::Widget> {
+    props
+        .body
+        .unwrap_or_else(|| Box::new(tilo_ui_base::widget::Spacer::new()))
 }
 
 impl Described for Toolbar {
@@ -205,6 +270,7 @@ impl Described for Toolbar {
                 ToolbarPart::Button(command) => push_command(bar, command),
                 ToolbarPart::Separator => bar.push_separator(),
                 ToolbarPart::Spacer => bar.push_spacer(),
+                ToolbarPart::Item(item) => bar.push_element(hosted(item)),
             })
     }
 
@@ -231,18 +297,27 @@ impl Described for Toolbar {
                             && has_menu == had_menu
                             && i64::from(command.priority) == props.priority
                             && props.joined == command.joined
+                            && props.labelled == command.labelled
                     }
                     (ToolbarPart::Separator, ToolbarItem::Separator)
-                    | (ToolbarPart::Spacer, ToolbarItem::Spacer) => true,
+                    | (ToolbarPart::Spacer, ToolbarItem::Spacer)
+                    | (ToolbarPart::Item(_), ToolbarItem::Element(_)) => true,
                     _ => false,
                 });
         if !same_shape {
             return false;
         }
         for (index, part) in props.items.into_iter().enumerate() {
-            let ToolbarPart::Button(command) = part else {
-                continue;
+            let command = match part {
+                ToolbarPart::Button(command) => command,
+                // The control the view hosts takes its view as it now draws it.
+                ToolbarPart::Item(item) => {
+                    self.set_element(index, hosted(item));
+                    continue;
+                }
+                ToolbarPart::Separator | ToolbarPart::Spacer => continue,
             };
+            self.set_shortcut(index, shortcut_of(command.key.as_deref()));
             let has_menu = !command.menu.is_empty();
             let enabled = command.enabled && (has_menu || !command.press.is_none());
             self.set_label(index, &command.label);
@@ -275,7 +350,7 @@ mod tests {
     fn bold(on: bool) -> ToolbarProps {
         ToolbarProps {
             items: vec![ToolbarPart::Button(ToolbarButtonProps {
-                key: "bold".into(),
+                id: "bold".into(),
                 label: "Bold".into(),
                 toggled: Some(on),
                 press: Event::View(tilo_ui_base::component::Intent::new(
@@ -331,5 +406,95 @@ mod tests {
             Some("It goes to nobody yet")
         );
         assert!(command.state.disabled, "the command cannot be pressed");
+    }
+    /// The width the toolbar of `items` gives its command at `index`, laid out in a wide row.
+    fn width_of(items: Vec<ToolbarPart>, index: usize) -> f64 {
+        let mut toolbar = Toolbar::from_props(
+            "bar",
+            ToolbarProps {
+                items,
+                vertical: false,
+            },
+        );
+        let theme = tilo_ui_base::theme::Theme::dark();
+        let mut text = tilo_ui_base::text_render::TextRenderer::new();
+        toolbar.lay_out_in(
+            vello::kurbo::Rect::new(0.0, 0.0, 1200.0, 80.0),
+            &mut text,
+            &theme,
+        );
+        toolbar
+            .item_rect(index)
+            .expect("the command is shown")
+            .width()
+    }
+
+    fn next(icon: Option<Icon>, labelled: bool, key: Option<&str>) -> ToolbarPart {
+        ToolbarPart::Button(ToolbarButtonProps {
+            label: "Next".into(),
+            icon,
+            labelled,
+            key: key.map(str::to_owned),
+            ..ToolbarButtonProps::default()
+        })
+    }
+
+    /// A command shows the key that presses it beside its label, and a labelled one its label
+    /// beside its glyph, so each takes the room that needs; the others keep their size.
+    #[test]
+    fn a_command_shows_its_label_and_the_key_that_presses_it() {
+        let glyph = width_of(vec![next(Some(Icon::ChevronRight), false, None)], 0);
+        let labelled = width_of(vec![next(Some(Icon::ChevronRight), true, None)], 0);
+        let keyed = width_of(vec![next(Some(Icon::ChevronRight), true, Some("Right"))], 0);
+        let plain = width_of(vec![next(None, false, None)], 0);
+        assert!(
+            labelled > glyph,
+            "the label stands beside the glyph: {labelled} > {glyph}"
+        );
+        assert!(
+            keyed > labelled,
+            "the key stands beside the label: {keyed} > {labelled}"
+        );
+        assert!(
+            labelled > plain,
+            "the glyph leads the label: {labelled} > {plain}"
+        );
+    }
+
+    /// A control of the view's own stands among the commands at its own size, and a new view of
+    /// it is taken in place.
+    #[test]
+    fn a_toolbar_hosts_a_control_of_the_view_among_its_commands() {
+        let clock = |text: &str| {
+            ToolbarPart::Item(ToolbarItemProps {
+                id: "clock".into(),
+                body: Some(Box::new(tilo_ui_controls::widget::Text::new(text))),
+            })
+        };
+        let items = |text: &str| {
+            vec![
+                next(None, false, None),
+                clock(text),
+                next(None, false, None),
+            ]
+        };
+        assert!(
+            width_of(items("0:35"), 1) > 0.0,
+            "the clock stands in the row"
+        );
+        let mut toolbar = Toolbar::from_props(
+            "bar",
+            ToolbarProps {
+                items: items("0:35"),
+                vertical: false,
+            },
+        );
+        assert!(
+            toolbar.set_props(ToolbarProps {
+                items: items("12:40"),
+                vertical: false,
+            }),
+            "the toolbar takes the clock's new view in place"
+        );
     }
 }

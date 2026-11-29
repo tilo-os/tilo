@@ -4207,7 +4207,7 @@
     },
     {
       "name": "Toolbar",
-      "doc": "A strip of commands: plain buttons in a row, groups split by hairlines, toggles that stand lifted while on. However narrow the window, every command stays reachable: those that do not fit go to a More menu at the end, the least important first.",
+      "doc": "A strip of commands: plain buttons in a row, groups split by hairlines, toggles that stand lifted while on, and any control of the view's own (a clock, a field) standing among them. However narrow the window, every command stays reachable: those that do not fit go to a More menu at the end, the least important first.",
       "props": [
         {
           "name": "vertical",
@@ -4218,12 +4218,13 @@
       "parts": [
         {
           "name": "items",
-          "doc": "Its commands, separators and spacers, in order.",
+          "doc": "Its commands, separators, spacers and controls, in order.",
           "accepts": {
             "one_of": [
               "ToolbarButton",
               "ToolbarSeparator",
-              "ToolbarSpacer"
+              "ToolbarSpacer",
+              "ToolbarItem"
             ]
           },
           "many": true,
@@ -12241,7 +12242,7 @@
       "props": [
         {
           "name": "label",
-          "doc": "What it does, in a word or two. A command with a glyph shows only the glyph, the label naming it to assistive technology, in its tooltip and in the More menu.",
+          "doc": "What it does, in a word or two. A command with a glyph shows only the glyph, the label naming it to assistive technology, in its tooltip and in the More menu, unless it is `labelled`.",
           "type": "text",
           "required": true,
           "positional": true
@@ -12252,6 +12253,27 @@
           "type": {
             "option": "icon"
           }
+        },
+        {
+          "name": "labelled",
+          "doc": "A command with a glyph shows its label beside the glyph too, where the glyph alone does not say what it does (Previous, Next, Notes).",
+          "type": "bool"
+        },
+        {
+          "name": "key",
+          "doc": "The plain key that presses it while its window has the keyboard, as the app declared it (`key: \"Right\"`): shown beside its label as the keyboard in use spells it, and beside its row in the More menu.",
+          "type": {
+            "option": "text"
+          },
+          "data": true
+        },
+        {
+          "name": "keys",
+          "doc": "More plain keys that press it while its window has the keyboard (`keys: [\"Space\"]`), each answering as `key` does. None of them is shown.",
+          "type": {
+            "list": "text"
+          },
+          "data": true
         },
         {
           "name": "toggled",
@@ -12306,11 +12328,31 @@
           "name": "press",
           "doc": "It was pressed (a click, Enter or Space, the More menu, an assistive technology).",
           "press": true
+        },
+        {
+          "name": "shortcut",
+          "doc": "One of its keys was pressed, carrying the key as the app declared it, for a command that does something different for each (a digit of the slide to go to). A command that hears this is not pressed by its keys.",
+          "value": "text"
         }
       ],
       "semantics": {
         "role": "Button",
         "label": "label"
+      }
+    },
+    {
+      "name": "ToolbarItem",
+      "doc": "A control of the view's own standing among a toolbar's commands: a clock, a field, a meter. It keeps its own size and stays in the row however narrow the window; it never goes to the More menu.",
+      "parts": [
+        {
+          "name": "body",
+          "doc": "What it shows.",
+          "accepts": "view",
+          "default": true
+        }
+      ],
+      "semantics": {
+        "role": "Group"
       }
     },
     {

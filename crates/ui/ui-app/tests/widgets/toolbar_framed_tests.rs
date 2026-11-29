@@ -91,3 +91,50 @@ fn held_activation_keys_do_not_repeat_admitted_toolbar_commands() {
         assert_eq!(calls.get(), 1, "{width}: repetition must not invoke again");
     }
 }
+
+/// A toolbar holding a control of its own (a clock) under a page keeps the height of its row,
+/// and the control stands at its own width among the commands rather than across the toolbar.
+#[test]
+fn a_toolbar_with_a_control_under_a_page_keeps_its_row() {
+    fn find<'a>(widget: &'a dyn Widget, name: &str) -> Option<&'a dyn Widget> {
+        if widget.name() == name {
+            return Some(widget);
+        }
+        widget
+            .children()
+            .into_iter()
+            .find_map(|child| find(child, name))
+    }
+    let clock = Column::new()
+        .with_no_padding()
+        .with_intrinsic_height()
+        .push(Box::new(Text::new("12:40")));
+    let toolbar = Toolbar::new(Orientation::Horizontal)
+        .push_button("Previous", || {})
+        .push_element(Box::new(clock))
+        .push_button("Next", || {});
+    let page = Column::new()
+        .with_no_padding()
+        .push(Box::new(Text::new("The page")))
+        .push(Box::new(toolbar));
+    let mut host = Driver::new(tilo_ui_app::State::new(), Box::new(page), (900, 600));
+    host.poll_frame().expect("the frame draws");
+    let shown = find(host.root_widget(), "Toolbar")
+        .and_then(|bar| bar.as_any())
+        .and_then(|any| any.downcast_ref::<Toolbar>())
+        .expect("the toolbar");
+    let bar = shown.get_rect();
+    assert!(
+        bar.height() < 80.0,
+        "the toolbar is as tall as its row: {bar:?}"
+    );
+    let clock = shown.item_rect(1).expect("the clock stands in the row");
+    assert!(
+        clock.width() < bar.width() / 2.0,
+        "the clock stands at its own width: {clock:?} in {bar:?}"
+    );
+    assert!(
+        shown.item_rect(2).is_some_and(|next| next.x0 >= clock.x1),
+        "the command after it stays in the row"
+    );
+}
