@@ -116,10 +116,18 @@ pub mod testing {
 
 #[cfg(feature = "model")]
 pub mod action_palette;
+// The app, its launch and its frames are the model layer's: what a host of an app is made of.
+// A dependent that takes only the toolkit's content (`content`, without `model`) reads the
+// controls, the widgets and the time, and never builds an app it does not host.
+#[cfg(feature = "model")]
 pub mod app;
+#[cfg(feature = "model")]
 mod app_core;
+#[cfg(feature = "model")]
 pub mod headless;
+#[cfg(feature = "model")]
 pub mod launch;
+#[cfg(feature = "model")]
 pub mod profiling;
 
 #[cfg(test)]
@@ -132,7 +140,9 @@ pub(crate) mod application_test_support;
 
 #[cfg(feature = "model")]
 pub use action_palette::ActionPalette;
+#[cfg(feature = "model")]
 pub use app::App;
+#[cfg(feature = "model")]
 pub use {
     profiling::FRAME_BUDGET_US, profiling::FrameProfiler, profiling::FrameTiming, profiling::Pass,
     profiling::PerfReport, profiling::PerfScenario, profiling::PerfStep, profiling::StatSummary,
