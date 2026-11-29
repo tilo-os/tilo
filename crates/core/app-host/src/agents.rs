@@ -1284,10 +1284,11 @@ impl ServerAgents {
             task,
         };
         let ask = triggered::answer_at(&turn.agent.id.0, &place);
-        let Some(claim) = self.claim(workspace, &turn).await else {
-            return Ok(tilo_workspace_service::work::Started::Elsewhere(
-                "another device takes this turn, or took it".to_owned(),
-            ));
+        let claim = match self.claim(workspace, &turn).await {
+            Ok(claim) => claim,
+            // Why this device did not take the turn, in the person's words: the shortcut's last
+            // run says it, so work the exclusion stops never stops silently.
+            Err(why) => return Ok(tilo_workspace_service::work::Started::Elsewhere(why)),
         };
         let going = loop {
             match self
@@ -1333,31 +1334,33 @@ impl ServerAgents {
         Ok(tilo_workspace_service::work::Started::Taken(used))
     }
 
-    /// This device's claim on `turn` of `workspace`: none where another device takes it, or
-    /// this one may not ([`tilo_workspace_service::work::takes_turn`]). A triggered turn starts on the device
-    /// whose trigger fired.
+    /// This device's claim on `turn` of `workspace`, or why it took none: another device has it,
+    /// did it, or comes first, or this one may not take it
+    /// ([`tilo_workspace_service::work::takes_turn`]). A triggered turn starts on the device whose
+    /// trigger fired, and a device the person excluded says so, so the nested shortcut's last run
+    /// tells them the work waits.
     async fn claim(
         &self,
         workspace: &str,
         turn: &Turn,
-    ) -> Option<Arc<tilo_workspace_service::work::Claim>> {
+    ) -> Result<Arc<tilo_workspace_service::work::Claim>, String> {
         use tilo_workspace_service::work::NotTaken;
         let agent = &turn.agent.id.0;
         let Ask::Triggered(place) = &turn.ask;
         let ask = triggered::started_here(&self.workspaces, agent, place);
         match tilo_workspace_service::work::takes_turn(&self.workspaces, workspace, &ask).await {
-            Ok(claim) => Some(Arc::new(claim)),
+            Ok(claim) => Ok(Arc::new(claim)),
             Err(NotTaken::Unwritten(error)) => {
                 tracing::warn!(%workspace, %agent, %error, "this device could not claim an agent's turn");
-                None
+                Err(format!("this device could not claim the turn: {error}"))
             }
-            // Another device has it, did it, or comes first; or this one may not take it.
-            Err(
-                NotTaken::TakenBy(_)
-                | NotTaken::Done(_)
-                | NotTaken::Waiting { .. }
-                | NotTaken::Ineligible(_),
-            ) => None,
+            // The person runs none of their work here: the turn waits for a device they allow,
+            // and the shortcut's last run says so rather than stopping silently.
+            Err(NotTaken::Ineligible(why)) => Err(format!("Waiting: {why}")),
+            // Another device has it, did it, or comes first.
+            Err(NotTaken::TakenBy(_) | NotTaken::Done(_) | NotTaken::Waiting { .. }) => {
+                Err("another device takes this turn, or took it".to_owned())
+            }
         }
     }
 

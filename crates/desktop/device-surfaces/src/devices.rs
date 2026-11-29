@@ -70,6 +70,20 @@ pub enum DevicesAction {
         #[param("The name it should read by")]
         name: String,
     },
+    /// Run the person's work on one of their devices, or stop running it there
+    ///
+    /// Their shortcuts, their agents' turns and the work their other devices offload then wait for
+    /// another device they allow.
+    #[effect(kind = "outside")]
+    #[effect(own_device)]
+    RunWork {
+        /// The device's key, in hex, as their record of their devices names it
+        #[param("The device's key, in hex, as their record names it")]
+        device: String,
+        /// Whether their work runs there
+        #[param("Whether your work runs on the device")]
+        runs: bool,
+    },
     /// Use another of the person's devices' connection here
     ///
     /// It asks its person, then shares its connection for a while over a hotspot this device
@@ -376,6 +390,22 @@ pub struct AccessKey {
     /// person's, and for a computer.
     #[serde(default)]
     pub workspace: String,
+    /// The person runs their work here: their shortcuts, their agents' turns and the work their
+    /// other devices offload. False when their record of their devices excluded this one.
+    #[serde(default = "yes")]
+    pub runs_work: bool,
+    /// It offers the person's workspaces its compute: their shortcuts, their agents' turns and the
+    /// work their other devices offload.
+    #[serde(default)]
+    pub offers_compute: bool,
+    /// The workspaces it keeps, as it last said so.
+    #[serde(default)]
+    pub keeps: Vec<String>,
+}
+
+/// The default of a flag that reads as on until the record says otherwise.
+const fn yes() -> bool {
+    true
 }
 
 /// What a key that may act as the person is.

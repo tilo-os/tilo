@@ -2257,6 +2257,10 @@ impl Session {
                             .owner_devices
                             .as_ref()
                             .map(|devices| (devices.record().0, devices.cert().user_public_key)),
+                        servers: shared
+                            .owner_devices
+                            .as_ref()
+                            .map(crate::owner_session::OwnerDevices::servers),
                         handle: shared.handle.clone(),
                         readings: Rc::clone(&shared.readings),
                         chosen: Rc::clone(&shared.devices.chosen),

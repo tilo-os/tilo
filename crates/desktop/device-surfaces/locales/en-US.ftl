@@ -46,6 +46,7 @@ so-tilo-session-devices-log-in = Log in with a ticket
 so-tilo-session-devices-press = Press one of the person's devices
 so-tilo-session-devices-rename = Name one of the person's keys
 so-tilo-session-devices-revoke = Take another of the person's devices back
+so-tilo-session-devices-run-work = Run your work on a device or stop it there
 so-tilo-session-devices-stop-connection = Stop using another device's connection here, or stop sharing this one's
 so-tilo-session-devices-stop-remote = Stop using another device's camera, microphone, scanner or game controller
 so-tilo-session-devices-use-connection = Use another of the person's devices' connection here

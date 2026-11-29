@@ -46,6 +46,7 @@ so-tilo-session-devices-log-in = Mit einem Ticket anmelden
 so-tilo-session-devices-press = Eines der Geräte drücken
 so-tilo-session-devices-rename = Einen Schlüssel der Person benennen
 so-tilo-session-devices-revoke = Ein weiteres Gerät der Person zurücknehmen
+so-tilo-session-devices-run-work = Deine Arbeit auf einem Gerät ausführen oder dort stoppen
 so-tilo-session-devices-stop-connection = Die Verbindung eines anderen Geräts hier nicht mehr nutzen oder die eigene nicht mehr teilen
 so-tilo-session-devices-stop-remote = Die Verwendung von Kamera, Mikrofon, Scanner oder Gamecontroller eines anderen Geräts beenden
 so-tilo-session-devices-use-connection = Die Verbindung eines anderen Geräts der Person hier nutzen

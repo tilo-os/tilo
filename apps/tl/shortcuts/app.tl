@@ -3313,7 +3313,12 @@ fn run_words(call: invocations.Invocation) -> Text {
         "Stopped"
     } else if call.status == .undone {
         "Taken back"
-    } else if let out = call.output { written(out) } else { "Finished" }
+    } else if let out = call.output {
+        // A turn another device took, or one no device the person allows runs, says why it
+        // ended as it did rather than stopping silently.
+        let why = at_text(out, "why")
+        if why != "" { why } else { written(out) }
+    } else { "Finished" }
 }
 
 /// The newest run of a saved shortcut this app started.

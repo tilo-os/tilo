@@ -33,6 +33,7 @@ use tilo_workspace_service::workspaces::person_workspace::devices::{
     DEVICES, Devices, KeyKind, OwnerSession,
 };
 use tilo_workspace_service::workspaces::person_workspace::wake;
+use tilo_workspace_service::workspaces::servers::{SERVERS, Servers};
 
 use crate::Session;
 use crate::followed_resource::FollowedResource;
@@ -296,6 +297,9 @@ type Others = Option<(u64, Vec<(DeviceId, OwnerSession, Vec<wake::WakeRoute>)>)>
 
 pub(crate) struct OwnerDevices {
     record: FollowedResource<Devices>,
+    /// The person's servers, as their own workspace keeps each one's offer: what a device view
+    /// says it runs of the person's work.
+    servers: FollowedResource<Servers>,
     cert: DeviceCert,
     /// The other devices' sessions as the record last read, by device, and the reading they are of.
     others: RefCell<Others>,
@@ -315,8 +319,14 @@ impl OwnerDevices {
         let person = cert.user_public_key;
         let own = tilo_server_protocol::servers::person_workspace_id(&person);
         let member = tilo_member_types::PersonId::from_root(person);
-        let record =
-            FollowedResource::follow(daemon, (&own, DEVICES.0, DEVICES.1), member.as_str(), wake);
+        let record = FollowedResource::follow(
+            daemon,
+            (&own, DEVICES.0, DEVICES.1),
+            member.as_str(),
+            wake.clone(),
+        );
+        let servers =
+            FollowedResource::follow(daemon, (&own, SERVERS.0, SERVERS.1), member.as_str(), wake);
         let about = crate::platform::fabric::about(&cert.device_label);
         let about = postcard::to_allocvec(&about)
             .and_then(|about| Ok((about, postcard::to_allocvec(&cert)?)))
@@ -325,12 +335,18 @@ impl OwnerDevices {
             .ok();
         Self {
             record,
+            servers,
             cert,
             others: RefCell::default(),
             quiet: RefCell::default(),
             missed: std::sync::Arc::default(),
             about,
         }
+    }
+
+    /// The person's servers as their own workspace keeps them, each with what it offers.
+    pub(crate) fn servers(&self) -> FollowedResource<Servers> {
+        self.servers.clone()
     }
 
     /// The record followed, which the activity reads its history from too, and this device's key

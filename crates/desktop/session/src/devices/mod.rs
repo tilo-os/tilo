@@ -45,6 +45,7 @@ use tilo_workspace_service::workspaces::person_workspace::devices::Device as Dev
 use tilo_workspace_service::workspaces::person_workspace::devices::Devices as DevicesRecord;
 use tilo_workspace_service::workspaces::person_workspace::devices::KeyKind as RecordKey;
 use tilo_workspace_service::workspaces::person_workspace::wake;
+use tilo_workspace_service::workspaces::servers::Servers;
 
 use crate::i18n::t;
 
@@ -214,11 +215,13 @@ fn read(
 /// says who may act as them, and its own signatures are what a reader trusts.
 fn access(
     record: Option<&(FollowedResource<DevicesRecord>, [u8; 32])>,
+    servers: Option<&FollowedResource<Servers>>,
     devices: &[PersonalDevice],
 ) -> Vec<AccessKey> {
     let Some((kept, person)) = record.map(|(record, person)| (record.get(), *person)) else {
         return Vec::new();
     };
+    let offers = servers.map(FollowedResource::get);
     kept.listed(&person)
         .into_iter()
         .map(|listed| {
@@ -226,6 +229,24 @@ fn access(
             let cert = &listed.cert;
             let seen = listed.device.seen_ms();
             let active = listed.device.session.active_ms;
+            let kept_here = reaching
+                .map(|device| {
+                    device
+                        .storage
+                        .iter()
+                        .filter(|hold| hold.kept_here)
+                        .map(|hold| hold.workspace.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let compute = offers
+                .as_ref()
+                .and_then(|servers| {
+                    servers
+                        .servers
+                        .get(&tilo_resource::Id::from_raw(listed.key.clone()))
+                })
+                .is_some_and(|server| server.compute && !server.retired);
             AccessKey {
                 id: listed.key.clone(),
                 label: listed.device.called(cert),
@@ -240,6 +261,9 @@ fn access(
                 revoked: listed.device.revoked(cert),
                 online: reaching.is_some_and(|device| device.online),
                 nearby: reaching.is_some_and(|device| device.nearby),
+                runs_work: !listed.device.excluded_from_work,
+                offers_compute: compute,
+                keeps: kept_here,
                 fingerprint: cert
                     .device_public_key
                     .iter()
@@ -294,6 +318,8 @@ pub(crate) struct Served {
     /// The record of the person's devices, which says which of them wake to a magic packet, and
     /// the person it is of: the key their certificate of this device names.
     record: Option<(FollowedResource<DevicesRecord>, [u8; 32])>,
+    /// The person's servers, as their own workspace keeps each one's offer.
+    servers: Option<FollowedResource<Servers>>,
     fabric: SharedLink,
     /// The person's layout, whose workspaces the reading lists.
     handle: DesktopHandle,
@@ -361,6 +387,9 @@ pub(crate) struct Parts {
     /// names them: read once here, since asking the daemon on every pass would hold the session's
     /// loop on the daemon's answer.
     pub(crate) record: Option<(FollowedResource<DevicesRecord>, [u8; 32])>,
+    /// The person's servers, as their own workspace keeps each one's offer: what a device view
+    /// says it runs of the person's work.
+    pub(crate) servers: Option<FollowedResource<Servers>>,
     pub(crate) handle: DesktopHandle,
     pub(crate) readings: crate::status::Shared,
     pub(crate) chosen: Rc<RefCell<Option<u64>>>,
@@ -380,6 +409,7 @@ impl Served {
         let Parts {
             fabric,
             record,
+            servers,
             handle,
             readings,
             chosen,
@@ -393,6 +423,7 @@ impl Served {
         Self {
             fabric,
             record,
+            servers,
             handle,
             readings,
             chosen,
@@ -418,7 +449,11 @@ impl Served {
         // A device the fabric knows this session as is one a person's certificate names it: their
         // device, logged in.
         reading.signed_in = self.fabric.local_device_fabric_identity().is_some();
-        reading.access = access(self.record.as_ref(), &reading.devices);
+        reading.access = access(
+            self.record.as_ref(),
+            self.servers.as_ref(),
+            &reading.devices,
+        );
         (reading.workspaces, reading.workspace) = self.handle.read(|tree| {
             let listed = tree
                 .workspaces
@@ -550,6 +585,16 @@ impl Service for Served {
                     Arc::clone(&self.refused),
                 )));
             }
+            // Whether the person's work runs on one of their devices is written to the same
+            // record, so their other devices wait for another one they allow as the change reaches
+            // them.
+            DevicesAction::RunWork { device, runs } => {
+                return Ok(Started::Later(run_work(
+                    device,
+                    runs,
+                    Arc::clone(&self.refused),
+                )));
+            }
             // Writing a backup of this computer's identity is the person's, in the layer setup
             // shows: the loop raises it, and the answer says why it could not when it could not.
             DevicesAction::BackUpIdentity => match self.tools.identity_backup() {
@@ -633,6 +678,17 @@ fn rename(
     crate::landing::off_loop(async move { answered(rename_with(&device, &name).await, &refused) })
 }
 
+/// Run the person's work on `device` (its key, in hex) again, or stop running it there: this
+/// computer's daemon writes the record of the person's devices, and every device of theirs waits
+/// for another they allow as the change reaches it.
+fn run_work(
+    device: String,
+    runs: bool,
+    refused: Arc<Mutex<String>>,
+) -> tilo_actions::remote::Pending<Result<tilo_actions::ActionOutput, ApiError>> {
+    crate::landing::off_loop(async move { answered(run_work_with(&device, runs).await, &refused) })
+}
+
 /// What the daemon answered `outcome`, kept in `refused` (cleared when it went through), which
 /// the reading shows under the ticket the person typed.
 fn answered(
@@ -710,6 +766,27 @@ async fn rename_with(device: &str, name: &str) -> Result<(), String> {
             tilo_device_identity::login::RENAME,
             &serde_json::json!({"device": device.trim(), "name": name.trim()}),
             "Name a device",
+        )
+        .await
+        .map_err(said)?;
+    Ok(())
+}
+
+/// [`run_work`] through this computer's daemon: the record of the person's devices is one of their
+/// own workspace's, so its `set-device-work` action is asked there.
+async fn run_work_with(device: &str, runs: bool) -> Result<(), String> {
+    let said = |error: anyhow::Error| format!("{error:#}");
+    let calls = tilo_api::calls::Calls::open(tilo_api::calls::Reach::default())
+        .await
+        .map_err(said)?;
+    let workspace = calls.founded_workspace().await.map_err(said)?;
+    calls
+        .act(
+            Some(&workspace),
+            "so.tilo.devices/devices",
+            "set-device-work",
+            &serde_json::json!({"device": device.trim(), "runs": runs}),
+            "Run work on a device",
         )
         .await
         .map_err(said)?;
