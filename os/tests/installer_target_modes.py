@@ -43,6 +43,7 @@ class InstallerTargetModeTests(unittest.TestCase):
                 body = body.replace('/usr/libexec/tilo-verified-boot-install-preflight', 'fixture_preflight')
                 script = '''set -euo pipefail
 OFFLINE_TARGET=1
+OFFLINE_DEV_KEY=0
 die() { echo "$*" >&2; exit 1; }
 phase() { :; }
 fixture_preflight() { return 0; }
