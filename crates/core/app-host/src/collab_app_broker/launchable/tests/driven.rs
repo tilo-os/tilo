@@ -108,16 +108,19 @@ fn drive(app: &str, kinds: KindSet) -> (Grantee, String, KindSet) {
     )
 }
 
-/// The person on the laptop, through `app`.
+/// The person on the laptop, through `app`, as the laptop's link brings the call.
 fn person_through(workspace: &str, app: &str) -> Caller {
     Caller::authenticated(PERSON, LAPTOP)
+        .from_another_device()
         .in_workspace(workspace.to_owned())
         .through_app(app.to_owned())
 }
 
-/// The person's agent `planner` on the laptop, through `app`.
+/// The person's agent `planner` on the laptop, through `app`, as the laptop's link brings the
+/// call.
 fn agent_through(workspace: &str, app: &str) -> Caller {
     Caller::delegated_agent("planner", PERSON, LAPTOP)
+        .from_another_device()
         .in_workspace(workspace.to_owned())
         .through_app(app.to_owned())
 }
@@ -175,7 +178,9 @@ tilo_test_env::scenario! {
         call(
             &state,
             &workspace,
-            &Caller::authenticated(PERSON, LAPTOP).in_workspace(workspace.clone()),
+            &Caller::authenticated(PERSON, LAPTOP)
+                .from_another_device()
+                .in_workspace(workspace.clone()),
             "new-window",
         )
         .expect("the person's own call");
@@ -255,6 +260,34 @@ tilo_test_env::scenario! {
             })
         );
         assert!(files.try_recv().is_err());
+    }
+
+    phase an_agent_the_person_runs_here_is_no_other_device;
+    // An agent the person runs on this device signs with a key of its own, which is no device of
+    // theirs: its step through an app reaches another app's action by what the workspace grants
+    // the agent and the app, never asking for a grant to drive this device. The same agent's
+    // call from the laptop's link still needs one.
+    {
+        let planner = || Grantee::agent("planner", hex::encode(PERSON).as_str());
+        let (state, workspace, mut files) = device(&[
+            (planner(), String::new(), KindSet::ALL),
+            (Grantee::app(REMOTE), String::new(), KindSet::ALL),
+        ]);
+        let here = Caller::delegated_agent("planner", PERSON, [44; 32])
+            .session_handed()
+            .in_workspace(workspace.clone())
+            .through_app(REMOTE.to_owned());
+        call(&state, &workspace, &here, "new-window").expect("the agent's step on this device");
+        let acting = recorded(&mut files);
+        assert!(acting.is_agent());
+        assert_eq!(acting.app().map(tilo_member_types::AppId::as_str), Some(REMOTE));
+        assert_eq!(
+            call(&state, &workspace, &agent_through(&workspace, REMOTE), "new-window"),
+            Err(ActionCallError::Refused {
+                reason: own_device::missing_drive_grant(REMOTE, &HERE),
+            })
+        );
+        assert!(files.try_recv().is_err(), "nothing from the laptop reached the app");
     }
 
     phase the_grant_settings_writes_lets_the_call_through_and_revoking_it_refuses;

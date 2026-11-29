@@ -61,11 +61,17 @@ impl AppBrokerState {
     }
 
     /// This device's key, when `caller` drives it from another device: a call another of its
-    /// person's devices sent here through an app, which names the app it was signed through
-    /// ([`tilo_server_protocol::invocation::signed_app`]). Such a caller stays whoever acts
-    /// through that app, and the app reaches here its own node and what this device's workspace
-    /// grants it on this device's node ([`tilo_broker_core::actor::BrokerActor::driving`]).
+    /// person's devices sent here over its link, through an app, which names the app it was
+    /// signed through ([`tilo_server_protocol::invocation::signed_app`]). Such a caller stays
+    /// whoever acts through that app, and the app reaches here its own node and what this
+    /// device's workspace grants it on this device's node
+    /// ([`tilo_broker_core::actor::BrokerActor::driving`]). A caller on this device is never
+    /// one, whatever key it signs with: an agent the person runs here signs with a key of its
+    /// own, and an app carrying out its step calls through that app.
     pub(in super::super) fn driven_device(&self, caller: &Caller) -> Option<[u8; 32]> {
+        if !caller.is_from_another_device() {
+            return None;
+        }
         caller.acting().app()?;
         let here = self
             .certificate_authority

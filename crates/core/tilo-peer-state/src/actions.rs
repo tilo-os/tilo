@@ -1162,9 +1162,11 @@ impl ActionService {
             }
             Ok(caller)
         };
-        // The device whose link brought another key's signed request: the window a host placed reads
-        // whether its host's word stands for the person by it.
+        // Every call here came over another device's link. The device whose link brought another
+        // key's signed request: the window a host placed reads whether its host's word stands for
+        // the person by it.
         let forwarded = |caller: Caller| {
+            let caller = caller.from_another_device();
             if acting == source {
                 caller
             } else {

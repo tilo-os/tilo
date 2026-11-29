@@ -41,6 +41,8 @@ pub fn device_agent_id(person: &[u8; 32], name: &str) -> String {
 enum Came {
     /// Over a link.
     OverALink,
+    /// From another device, over that device's link to this one.
+    FromAnotherDevice,
     /// On the person's plain connection to their own device's daemon.
     OwnConnection,
     /// From the device's own code, in process.
@@ -361,6 +363,22 @@ impl Caller {
     pub const fn in_process(mut self) -> Self {
         self.came = Came::InProcess;
         self
+    }
+
+    /// The same caller, whose call another device sent here over its link to this one: only the
+    /// transport that verified that device's link sets this. A key that is no device of this
+    /// one's (an agent's own key, which this device made for a run here) is still a caller on
+    /// this device unless its call came that way.
+    #[must_use]
+    pub const fn from_another_device(mut self) -> Self {
+        self.came = Came::FromAnotherDevice;
+        self
+    }
+
+    /// Whether another device sent this call here over its link ([`Self::from_another_device`]).
+    #[must_use]
+    pub const fn is_from_another_device(&self) -> bool {
+        matches!(self.came, Came::FromAnotherDevice)
     }
 
     /// Whether the device's own code asked this in process ([`Self::in_process`]).
