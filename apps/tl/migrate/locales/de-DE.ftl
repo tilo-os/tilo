@@ -58,7 +58,7 @@ d-p7c5y2uc = Lauf
        *[other] Läufe
     }
 
-d-wphp5gxk = Kennung
+d-wphp5gxk = Lauf
     .doc = Die Kennung des Laufs: der Aufruf von `start` der Engine, der ihn begonnen hat.
 
 d-e73pil4f = Titel

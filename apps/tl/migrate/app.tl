@@ -59,8 +59,9 @@ type Count {
 /// One run of a migration and the keys of what it brought in, so undoing it forgets exactly
 /// those.
 type Run {
-    /// The id of the run: the invocation of the engine's `start` that made it.
-    id: Text
+    /// Which run it is: the invocation of the engine's `start` that made it. (`.id` is the
+    /// record's own id, which no field of it holds.)
+    run: Text
     title: Text
     keys: Set<Text>
 }
@@ -330,10 +331,10 @@ action landed(g: Migration, run: Text, keys: List<Text>, kind: Text, count: Int,
     for k in keys {
         g.landed.add(k)
     }
-    let r = if let x = g.runs.filter(x -> x.id == run).first() {
+    let r = if let x = g.runs.filter(x -> x.run == run).first() {
         x
     } else {
-        g.runs.insert(Run(id: run, title: if run == g.run { g.run_title } else { "" }))
+        g.runs.insert(Run(run: run, title: if run == g.run { g.run_title } else { "" }))
     }
     for k in keys {
         r.keys.add(k)
@@ -373,7 +374,7 @@ action ended(g: Migration, state: RunState, failure: Text) uses notify {
 /// The device took out of the workspace what the run `run` brought in: its keys are no longer
 /// landed and the run is gone. Undoing the current run puts the migration back to reviewed.
 action forgot_run(g: Migration, run: Text) {
-    if let r = g.runs.filter(x -> x.id == run).first() {
+    if let r = g.runs.filter(x -> x.run == run).first() {
         for k in r.keys {
             g.landed.remove(k)
         }
@@ -453,7 +454,7 @@ action stop(g: Migration) (icon: .square, did: "stopped bringing in") {
 
 /// Take what the run `r` brought in back out of the workspace.
 action undo(g: Migration, r: Run) (icon: .undo_2, did: "took a run back") {
-    engine.undo(run: r.id)
+    engine.undo(run: r.run)
 }
 
 /// What the last run brought in, as a person reads it: "120 contacts, 3 accounts".
@@ -954,9 +955,9 @@ scenario "a migration halfway" -> Migration {
     tb.brought.insert(Count(kind: "contacts", count: 120))
     tb.brought.insert(Count(kind: "events", count: 312))
     tb.brought.insert(Count(kind: "messages", count: 1840))
-    let earlier = tb.runs.insert(Run(id: "run-1", title: "Contacts"))
+    let earlier = tb.runs.insert(Run(run: "run-1", title: "Contacts"))
     earlier.keys.add("addressbook:personal")
-    let now = tb.runs.insert(Run(id: "run-2", title: "Mail, contacts and calendars"))
+    let now = tb.runs.insert(Run(run: "run-2", title: "Mail, contacts and calendars"))
     now.keys.add("calendar:home")
     tb
 }
