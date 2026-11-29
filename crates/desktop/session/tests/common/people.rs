@@ -812,16 +812,24 @@ pub fn shared_invitation(device: &Device, role: &str, person: [u8; 32]) -> Invit
 }
 
 /// The answer `device`'s shell gives when asked to hand out an invitation into the workspace it
-/// shows, as the app sharing what is on screen asks it.
+/// shows, as the app sharing what is on screen asks it: the action is looked up in the person's
+/// listing and asked at the provider that lists it, as an agent looking an action up does.
 pub fn shell_answer(device: &Device, args: &serde_json::Value) -> serde_json::Value {
-    device.act_wait(
-        &at(
-            tilo_actions::remote::session_actions::PROVIDER,
+    let target = tilo_test_env::wait_for(
+        format!(
+            "{} lists {}'s {}",
+            device.label,
             tilo_actions::remote::session_actions::INVITE_RESOURCE,
             tilo_actions::remote::session_actions::ISSUE_INVITATION,
         ),
-        args,
-    )
+        || {
+            device.offered(
+                tilo_actions::remote::session_actions::INVITE_RESOURCE,
+                tilo_actions::remote::session_actions::ISSUE_INVITATION,
+            )
+        },
+    );
+    device.act_wait(&target, args)
 }
 
 /// One person with two devices of their own in one workspace their site hosts, both editors: the
@@ -3034,7 +3042,11 @@ impl Device {
         mut approving: bool,
         follow: bool,
     ) -> Value {
-        let request = super::invocation(target, args, None, follow.then_some(10_000));
+        // A step is answered by a session on a machine shared with every other check: how long
+        // its person waits is the suite's hang bound, never a shorter deadline that calls the
+        // step unanswered while it is still running.
+        let patience = u32::try_from(tilo_test_env::hang_bound().as_millis()).unwrap_or(u32::MAX);
+        let request = super::invocation(target, args, None, follow.then_some(patience));
         let invocation = request.invocation;
         let RemoteActionMessage::Receipt(receipt) =
             self.frame(RemoteActionMessage::Invoke(request))
