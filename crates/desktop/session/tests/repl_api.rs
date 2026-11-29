@@ -330,7 +330,7 @@ fn a_record_the_sessions_services_publish_is_found_through_the_server() {
     let (mut tasks, mut inside) = (String::new(), Err(String::new()));
     crate::common::reached(&mut session, |session| {
         inside = repl.all_rows(session, "session").and_then(|top| {
-            tasks = path_of(&top, "tasks.Tasks");
+            tasks = named(&top, "tasks.Tasks")?;
             repl.listing(session, &tasks, None)
         });
         inside
@@ -359,7 +359,7 @@ fn a_record_the_sessions_services_publish_is_found_through_the_server() {
         let mut record = Err(String::new());
         crate::common::reached(&mut session, |session| {
             record = repl.all_rows(session, "session").and_then(|top| {
-                let root = path_of(&top, under);
+                let root = named(&top, under)?;
                 repl.listing(session, &format!("{root}/{form}"), None)
             });
             record
@@ -383,13 +383,14 @@ fn a_record_the_sessions_services_publish_is_found_through_the_server() {
     );
 }
 
-/// The path of the row of `rows` whose type is `form`: what a program reads the record by.
-fn path_of(rows: &[Value], form: &str) -> String {
+/// The path of the row of `rows` whose type is `form`, or that none is: a seeded record is not
+/// listed while it moves into the workspace.
+fn named(rows: &[Value], form: &str) -> Result<String, String> {
     rows.iter()
         .find(|row| row["kind"] == form)
         .and_then(|row| row["path"].as_str())
-        .unwrap_or_else(|| panic!("the listing names {form}: {rows:?}"))
-        .to_owned()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("the listing names no {form}"))
 }
 
 /// The resources `session` publishes, at any depth, as its action model holds them.
