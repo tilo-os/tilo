@@ -4941,6 +4941,71 @@ fn a_right_click_on_a_layout_opens_the_menu_its_view_placed() {
     );
 }
 
+/// A layout's menu rows are built again when the app publishes their action after the first
+/// frame: the menu a layout keeps closed holds the rows the view made then, and choosing one runs
+/// the action through the API once it is offered.
+#[test]
+fn a_context_menus_rows_bind_the_actions_offered_after_the_first_frame() {
+    use wire::Event;
+    let mut choose = UiNode::empty("ui.MenuItem", "new");
+    choose
+        .props
+        .insert("label".to_owned(), Value::text("New workspace"));
+    choose.events.insert(
+        "choose".to_owned(),
+        Event {
+            invokes: Some(crate::Invocation {
+                resource: "tl:test.tasks:root-Workspace".to_owned(),
+                action: "new".to_owned(),
+            }),
+            ..Event::default()
+        },
+    );
+    let mut menu = UiNode::empty("ui.ContextMenu", "menu");
+    menu.children.push(choose);
+    let mut held = UiNode::empty("stack", "held");
+    held.props.insert("fill".to_owned(), Value::Float(1.0));
+    let mut layout = UiNode::empty("layers", "layers");
+    layout.props.insert("fill".to_owned(), Value::Float(1.0));
+    layout.children = vec![menu, held];
+    let (mut app, mut window) = window();
+    send(&mut app, &page_of(vec![layout]));
+    window.receive();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (1280, 800));
+    harness.relayout();
+    // The actions arrive: the menu's row is built again even though the menu still stands closed.
+    send(
+        &mut app,
+        &[ToUi::Actions(catalogue_actions(
+            "tl:test.tasks:root-Workspace",
+            &[("new", "New workspace")],
+        ))],
+    );
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    harness.right_click_at(640.0, 400.0);
+    harness.relayout();
+    let row = node_named(&harness, "New workspace");
+    let bounds = harness
+        .a11y_node(row)
+        .and_then(|node| node.bounds())
+        .expect("the row stands at the pointer");
+    harness.click_at(
+        f64::midpoint(bounds.x0, bounds.x1),
+        f64::midpoint(bounds.y0, bounds.y1),
+    );
+    drawn_window(&mut harness).flush();
+    assert!(
+        sent(&mut app).iter().any(|message| matches!(
+            message,
+            ToApp::Invoke { address, .. } if address.resource == "tl:test.tasks:root-Workspace"
+                && address.action == "new"
+        )),
+        "choosing the row runs the action through the API: {:?}",
+        sent(&mut app)
+    );
+}
+
 /// A component that holds its own content (a card, a section) is no layout: a menu standing in its
 /// view is not the card's, and the window says where a menu may stand instead of calling the
 /// component undescribed.

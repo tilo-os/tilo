@@ -2409,7 +2409,14 @@ impl Reconciler {
             // The view gives the layout a menu now, or took it away: another element around it.
             return Some(self.build(new_node));
         };
-        if before != after {
+        // A row whose conversion reads the actions offered now is built again, as its menu's
+        // parts are closed around it until it is read: `before != after` alone would keep the
+        // rows the view made before the catalogue arrived.
+        let rebound = self
+            .rebound
+            .as_ref()
+            .is_some_and(|changed| changed.holds_below(after));
+        if before != after || rebound {
             match self.menu_parts(after) {
                 Ok(parts) => area.set_menu(parts),
                 Err(error) => {
