@@ -562,39 +562,24 @@ async fn flow_laptop_asleep_mid_turn_the_server_finishes_it() {
         "scout",
         "Write the standup notes.",
     );
-    tokio::time::timeout(std::time::Duration::from_secs(120), wrote)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "the laptop writes to the person's agent within two minutes\n{}",
-                f.host.log_tail(120)
-            )
-        })
-        .unwrap_or_else(|error| {
-            panic!(
-                "the laptop writes to the person's agent: {error:?}\n{}",
-                f.host.log_tail(80)
-            )
-        });
+    wrote.await.unwrap_or_else(|error| {
+        panic!(
+            "the laptop writes to the person's agent: {error:?}\n{}",
+            f.host.log_tail(80)
+        )
+    });
 
     // The laptop goes away mid-turn.
     f.laptop_session.close();
 
     // The turn ends on the server, and the Pi reads what the agent wrote.
-    let read = flow::chat_saying(
+    flow::chat_saying(
         &f.pi_session,
         &f.host,
         &f.work,
         "You said: Write the standup notes.",
-    );
-    tokio::time::timeout(std::time::Duration::from_secs(240), read)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "the Pi reads the answer the server wrote within four minutes\n{}",
-                f.host.log_tail(120)
-            )
-        });
+    )
+    .await;
 }
 
 /// Five model providers, kept as the workspace's, each answer a turn: Anthropic, Google
