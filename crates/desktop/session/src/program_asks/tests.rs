@@ -13,6 +13,7 @@
 )]
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -70,6 +71,13 @@ struct Device {
     raised_in: Mutex<Vec<String>>,
     states: Mutex<HashMap<InvocationId, InvocationUpdate>>,
     changes: Mutex<Vec<Completer<()>>>,
+    /// What the device waits for, once the session's provider asked for the person's yes, before
+    /// it keeps the next call as its asked record, when a test says when.
+    keeps: Mutex<Option<Pending<()>>>,
+    /// Whether the session's provider was asked about a call the device then waits to keep.
+    waits_to_keep: AtomicBool,
+    /// How many calls the device took up to the end: kept, or refused.
+    taken_up: AtomicUsize,
 }
 
 impl Device {
@@ -91,6 +99,9 @@ impl Device {
             raised_in: Mutex::default(),
             states: Mutex::default(),
             changes: Mutex::default(),
+            keeps: Mutex::default(),
+            waits_to_keep: AtomicBool::default(),
+            taken_up: AtomicUsize::default(),
         });
         let dispatch: Weak<dyn AskedDispatch> = Arc::downgrade(&device) as Weak<dyn AskedDispatch>;
         *device.records.lock().unwrap() = Some(device.store.for_dispatch("device", dispatch));
@@ -188,26 +199,43 @@ impl ActionProvider for Device {
         let records = self.records.lock().unwrap().clone().expect("records");
         let (done, answer) = pending();
         let device = self.states_handle();
+        let keeps = self.keeps.lock().unwrap().take();
+        let me = self.me.clone();
         self.asks.invoke(&ada(), request.clone()).then(move |sent| {
-            let receipt = match sent {
-                Some(Err(ActionCallError::ConfirmationRequired(facts))) => {
-                    match records.write_asked(&workspace, &ada(), &request, &facts) {
-                        Ok(_) => {
-                            device(invocation, InvocationUpdate::Accepted { invocation });
-                            Ok(InvocationReceipt {
-                                invocation,
-                                status: ReceiptStatus::Accepted,
-                            })
+            let waiting = me.clone();
+            let keep = move || {
+                let receipt = match sent {
+                    Some(Err(ActionCallError::ConfirmationRequired(facts))) => {
+                        match records.write_asked(&workspace, &ada(), &request, &facts) {
+                            Ok(_) => {
+                                device(invocation, InvocationUpdate::Accepted { invocation });
+                                Ok(InvocationReceipt {
+                                    invocation,
+                                    status: ReceiptStatus::Accepted,
+                                })
+                            }
+                            Err(reason) => Err(ActionCallError::Refused { reason }),
                         }
-                        Err(reason) => Err(ActionCallError::Refused { reason }),
                     }
+                    Some(other) => other,
+                    None => Err(ActionCallError::Refused {
+                        reason: "the provider went away".to_owned(),
+                    }),
+                };
+                if let Some(me) = me.upgrade() {
+                    me.taken_up.fetch_add(1, Ordering::SeqCst);
                 }
-                Some(other) => other,
-                None => Err(ActionCallError::Refused {
-                    reason: "the provider went away".to_owned(),
-                }),
+                done.complete(receipt);
             };
-            done.complete(receipt);
+            match keeps {
+                Some(keeps) => {
+                    if let Some(me) = waiting.upgrade() {
+                        me.waits_to_keep.store(true, Ordering::SeqCst);
+                    }
+                    keeps.then(move |_| keep());
+                }
+                None => keep(),
+            }
         });
         answer
     }
@@ -220,14 +248,35 @@ impl ActionProvider for Device {
             .map(|update| InvocationState::new(*id, update.clone()))
     }
 
-    fn next_change(&self, _: &Caller, _: &InvocationId) -> Option<Pending<()>> {
+    /// The next change of the call, or at once where it ended since its caller last looked: an
+    /// end told between the caller's look and this wait is not waited past.
+    fn next_change(&self, _: &Caller, id: &InvocationId) -> Option<Pending<()>> {
         let (done, change) = pending();
-        self.changes.lock().unwrap().push(done);
+        let states = self.states.lock().unwrap();
+        let ended = states.get(id).is_some_and(|update| {
+            matches!(
+                update,
+                InvocationUpdate::Succeeded { .. }
+                    | InvocationUpdate::Failed { .. }
+                    | InvocationUpdate::Cancelled { .. }
+            )
+        });
+        if ended {
+            drop(states);
+            done.complete(());
+        } else {
+            self.changes.lock().unwrap().push(done);
+            drop(states);
+        }
         Some(change)
     }
 
-    /// The session takes its question back: its record is withdrawn, and the call ends.
+    /// The session takes its question back: its record is withdrawn, and the call ends. A call
+    /// the device has not kept yet is none it knows, as the device's dispatch answers.
     fn cancel(&self, _: &Caller, id: &InvocationId) -> Pending<Result<(), ActionCallError>> {
+        if !self.states.lock().unwrap().contains_key(id) {
+            return Pending::ready(Err(ActionCallError::UnknownInvocation));
+        }
         if let Some(at) = self.store.record(&id.0.to_string()) {
             self.store
                 .withdraw(&at, "Whoever asked took the question back");
@@ -531,6 +580,70 @@ async fn the_asker_going_away_withdraws_its_record() {
     .expect("the record stops waiting once its asker is gone");
     let refused = device.resolve(&asked, approve(&[SECRET])).await;
     assert!(refused.is_err(), "a withdrawn question takes no answer");
+}
+
+/// A question answered where it was asked while it is still being put (the system's sheet, before
+/// the dispatch kept its call) leaves nothing waiting: the record its call is kept as ends with
+/// it, and the program has the answer it was given.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_answered_while_it_is_put_leaves_nothing_waiting() {
+    let (sender, receiver) = tilo_service::asks::channel();
+    let asks = ProgramAsks::over(&receiver, tokio::runtime::Handle::current(), || {});
+    asks.in_front(Some(WORKSPACE.to_owned()));
+    let device = Device::start(&asks);
+    let (keep, kept) = pending();
+    *device.keeps.lock().unwrap() = Some(kept);
+
+    let question = network_question(WORKSPACE, "so.tilo.browser");
+    let handle = question.handle.clone();
+    let answer = sender.ask(question);
+    // The session put it, and asked for the person's yes: the device has yet to keep its call.
+    tokio::time::timeout(WAIT, async {
+        while !device.waits_to_keep.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the question is put");
+    let allowed = tilo_service::Answer {
+        choice: Some(0),
+        ..tilo_service::Answer::default()
+    };
+    assert!(
+        receiver.answer(&handle, allowed),
+        "the question takes its answer"
+    );
+    assert!(
+        !asks.inner.raised.lock().unwrap().contains_key(&handle),
+        "the answered question is taken back"
+    );
+    keep.complete(());
+
+    assert_eq!(
+        tokio::time::timeout(WAIT, answer)
+            .await
+            .expect("the program is answered")
+            .and_then(|answer| answer.choice),
+        Some(0),
+        "the program has the answer it was given"
+    );
+    // The call kept after the answer ends, and with it its record.
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let ended = device
+                .states
+                .lock()
+                .unwrap()
+                .values()
+                .all(|update| matches!(update, InvocationUpdate::Cancelled { .. }));
+            if device.taken_up.load(Ordering::SeqCst) == 1 && ended && device.waiting().is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("nothing is left waiting for the person");
 }
 
 /// Verifying a receiver of another person shows the file's name and the receiver's endpoint

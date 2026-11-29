@@ -3535,6 +3535,17 @@ impl AppBrokerState {
         if let Some(cancelled) = self.cancel_sent_on(caller, id) {
             return cancelled;
         }
+        // A call kept as the person's asked record waits for their answer, not as a job: its
+        // caller taking it back withdraws the record, as what asked going away does.
+        if self
+            .services
+            .shell
+            .as_ref()
+            .and_then(|shell| shell.workspaces.asked_store())
+            .is_some_and(|store| store.withdraw_call(caller, *id, TAKEN_BACK))
+        {
+            return Pending::ready(Ok(()));
+        }
         self.cancel_here(caller, id)
     }
 
@@ -3570,6 +3581,9 @@ impl AppBrokerState {
         )
     }
 }
+
+/// What every card of an asked call reads once its caller took the call back.
+const TAKEN_BACK: &str = "Whoever asked took the question back";
 
 /// The answer to a request `staged` in the journal: given once its write
 /// resolves, and never sooner.

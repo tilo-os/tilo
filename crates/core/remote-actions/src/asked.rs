@@ -754,6 +754,28 @@ impl AskedStore {
         }
     }
 
+    /// Withdraw the record of `invocation` while it is asked, as `caller`, who made that call,
+    /// takes it back ([`Self::withdraw`]): `false` when no record of that call waits here, or it
+    /// is another caller's, which only its own caller and its person's answer end.
+    pub fn withdraw_call(&self, caller: &Caller, invocation: InvocationId, message: &str) -> bool {
+        let at = self
+            .kept
+            .lock_recover()
+            .records
+            .iter()
+            .find(|record| {
+                record.invocation == invocation
+                    && record.status == Status::Asked
+                    && record.caller == *caller
+            })
+            .map(|record| record.at.clone());
+        let Some(at) = at else {
+            return false;
+        };
+        self.withdraw(&at, message);
+        true
+    }
+
     /// Every record the dispatch `name` keeps that is asked still, with the target its call
     /// goes to and what the dispatch kept beside it ([`AskedDispatch::context`]): what a
     /// dispatch reads once it started again, to withdraw what asked of something that ended

@@ -355,6 +355,22 @@ impl ProgramAsks {
                     return;
                 }
             }
+            // Taken back while it was being put (answered where it was asked, or its program
+            // stopped asking): the withdrawal found no call to end yet, so the one just kept ends
+            // here, and no question is left waiting for an answer nothing hands on.
+            let stands = asks
+                .inner
+                .raised
+                .lock_recover()
+                .get(&handle)
+                .is_some_and(|was| was.invocation == invocation);
+            if !stands {
+                let _ = tilo_failure::ignored!(
+                    "a question answered while it was being put may have ended already",
+                    dispatch.actions.cancel(&dispatch.caller, &invocation).await
+                );
+                return;
+            }
             asks.follow_call(
                 &dispatch,
                 &handle,

@@ -316,15 +316,31 @@ impl AskReceiver {
     /// Answer question `handle`; `false` when it is no longer pending, or its program stopped
     /// waiting for it.
     pub fn answer(&self, handle: &str, answer: Answer) -> bool {
-        self.received
-            .lock_recover()
-            .take(handle)
-            .is_some_and(|pending| pending.reply.send(answer).is_ok())
+        let taken = self.received.lock_recover().take(handle);
+        let Some(pending) = taken else {
+            return false;
+        };
+        let reached = pending.reply.send(answer).is_ok();
+        self.gone();
+        reached
     }
 
     /// Decline question `handle`; `false` when it is no longer pending.
     pub fn decline(&self, handle: &str) -> bool {
-        self.received.lock_recover().take(handle).is_some()
+        let taken = self.received.lock_recover().take(handle).is_some();
+        if taken {
+            self.gone();
+        }
+        taken
+    }
+
+    /// A question went: whoever follows them ([`Self::on_change`]) looks again, so what it put
+    /// to the person about that question is taken back wherever it was answered.
+    fn gone(&self) {
+        let wake = self.waking.lock_recover().clone();
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 }
 

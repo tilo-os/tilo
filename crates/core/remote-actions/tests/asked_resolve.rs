@@ -359,6 +359,42 @@ fn a_decline_ends_the_call_for_its_caller() {
     );
 }
 
+/// A call kept as its asked record ends as its own caller takes it back (the program that asked
+/// stopped asking, or was answered elsewhere): the record waits for nobody any more and takes no
+/// answer. Anyone else taking it back leaves it waiting for its person.
+#[test]
+fn its_own_caller_takes_back_a_call_that_waits_and_nobody_else_does() {
+    let host = host();
+    let call = set_alarm();
+    let at = host
+        .records
+        .write_asked(WORKSPACE, &scout(), &call, &facts())
+        .unwrap();
+    assert!(
+        !host
+            .store
+            .withdraw_call(&ada(), call.invocation, "taken back"),
+        "Ada did not make the call: hers is an answer, not a taking back"
+    );
+    assert_eq!(host.records.asked_of(&ADA).len(), 1, "it still asks Ada");
+
+    assert!(
+        host.store
+            .withdraw_call(&scout(), call.invocation, "taken back")
+    );
+    assert!(host.records.asked_of(&ADA).is_empty(), "it asks nobody now");
+    assert!(
+        resolve(&host, &at, &ada(), Offer::Approve, None).is_err(),
+        "a call taken back takes no approve"
+    );
+    assert!(
+        !host
+            .store
+            .withdraw_call(&scout(), call.invocation, "taken back"),
+        "a call taken back once is not waiting to be taken back again"
+    );
+}
+
 /// Only Ada answers what asks Ada: not Bo, not her own agent acting for her, not an app's code
 /// running as her (the confirmation is the system's), and not the device her agent's connection
 /// came in on.
