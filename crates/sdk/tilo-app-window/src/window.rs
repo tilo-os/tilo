@@ -2558,6 +2558,18 @@ impl AppWindow {
         }
     }
 
+    /// The action the press `event` hands to the app, when it does: the window runs nothing of it,
+    /// and the app runs it as the person's own step and asks them where it must.
+    fn hands_the_press_to_the_app(&self, event: &UiEvent) -> Option<tilo_actions::ActionAddress> {
+        let UiEvent::Fire(key, name, _, _) = event else {
+            return None;
+        };
+        self.reconciler
+            .borrow()
+            .adapter()
+            .handed_to_the_app(key, name)
+    }
+
     fn event(&mut self, event: UiEvent) {
         // A scroll bound to a host's offset is not the app's event: the host presents the offset
         // the person asked for.
@@ -2579,6 +2591,13 @@ impl AppWindow {
             }
             (event, _) => event,
         };
+        // A press of an action the window hands to its app is that action's invocation, not a view
+        // event: the window presses it as a control of its own, and the app runs it as the
+        // person's own step, asking them where it must.
+        if let Some(address) = self.hands_the_press_to_the_app(&event) {
+            self.invoke_action(address, None);
+            return;
+        }
         if crate::form::in_form(&event) {
             if let Some(edit) = self.form.as_ref().and_then(|form| form.edit(&event)) {
                 self.out.push(edit);

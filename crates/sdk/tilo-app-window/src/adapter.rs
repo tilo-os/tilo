@@ -113,6 +113,10 @@ pub struct Adapter {
     /// The actions the app publishes at the window, as the window offers them, and the bindings the
     /// controls reading them were made with.
     published: Rc<RefCell<Published>>,
+    /// The presses of an action the window hands to its app, by the node key and event: the app
+    /// runs each as the person's own step, so the window tells it the press as that action's
+    /// invocation rather than as a view event.
+    app_invoked: Rc<RefCell<HashMap<(String, String), tilo_actions::ActionAddress>>>,
 }
 
 #[derive(Default)]
@@ -126,6 +130,10 @@ pub struct Published {
     /// action on it; `None` where the published actions offer none that binds. Kept until the
     /// window offers other actions.
     bindings: HashMap<String, HashMap<String, Option<tilo_actions::ActionBinding<()>>>>,
+    /// The address of the press of an action handed to the app, by the resource a control names
+    /// and the action on it; `None` where the window runs the action itself. Kept as `bindings`
+    /// is.
+    handed: HashMap<String, HashMap<String, Option<tilo_actions::ActionAddress>>>,
 }
 
 impl Published {
@@ -137,6 +145,7 @@ impl Published {
             resources,
             addresses,
             bindings: HashMap::new(),
+            handed: HashMap::new(),
         }
     }
 
@@ -182,13 +191,14 @@ impl Published {
     /// Whether a press of the action `action` on `resource` is the window's own step: a document
     /// action that runs at once and asks nobody. An effect, a document job the workspace decides,
     /// and an action whose press waits for the person's yes are the app's own step, wherever its
-    /// instance runs: the window tells the app the press instead of running it.
+    /// instance runs: the window tells the app the press instead of running it. The kind is the
+    /// one the app published, not the window's encoding of the operation it runs.
     fn runs_in_the_window(&self, resource: &str, action: &str) -> bool {
         self.offered(resource, action)
             .and_then(|(path, _)| self.at(path))
             .and_then(|held| held.actions.iter().find(|spec| spec.id == action))
             .is_some_and(|spec| {
-                spec.kind == tilo_actions::OperationKind::Document
+                spec.contract.kind == tilo_actions::ActionKind::Undoable
                     && spec.contract.execution == tilo_actions::ExecutionMode::Immediate
                     // A press asks where the contract says it must, and where the action asks
                     // for a yes whatever the policy: either way the person's device is the one
@@ -201,9 +211,39 @@ impl Published {
             })
     }
 
+    /// The address of a press of the action (`resource`, `action`) the window hands to its app:
+    /// the window does not run it, and the control gives it no argument of its own (a unit
+    /// action). The window tells the app the control pressed ([`crate::window::AppWindow`]), and
+    /// the app runs it as the person's own step, asking them where it must.
+    fn run_in_the_app(
+        &mut self,
+        resource: &str,
+        action: &str,
+    ) -> Option<tilo_actions::ActionAddress> {
+        if let Some(held) = self.handed.get(resource).and_then(|on| on.get(action)) {
+            return held.clone();
+        }
+        let address = if self.runs_in_the_window(resource, action) {
+            None
+        } else {
+            self.offered(resource, action)
+                .and_then(|(path, _)| self.at(path))
+                .and_then(|held| tilo_actions::ActionBinding::unit_for(held, action).ok())
+                .and_then(|_| {
+                    self.offered(resource, action)
+                        .map(|(_, address)| address.clone())
+                })
+        };
+        self.handed
+            .entry(resource.to_owned())
+            .or_default()
+            .insert(action.to_owned(), address.clone());
+        address
+    }
+
     /// The binding of the action (`resource`, `action`) a control's event runs, built once and
     /// kept. `None` for an action the window does not run itself ([`Self::runs_in_the_window`]):
-    /// the control's press is the app's, and the window tells it.
+    /// the control's press is the app's, and the window tells it ([`Self::run_in_the_app`]).
     pub(crate) fn binding(
         &mut self,
         resource: &str,
@@ -264,8 +304,9 @@ impl Published {
 
     /// What converting `node`'s events reads of the offered actions, one entry for each event that
     /// runs an action: whether a unit binding runs it (the control is bound to the action API), the
-    /// address the window publishes it at, and whether it can run. Equal for an inventory that did
-    /// not change, so a control is built again only when this did.
+    /// address the window publishes it at, whether it can run, and whether its press is handed to
+    /// the app. Equal for an inventory that did not change, so a control is built again only when
+    /// this did.
     #[allow(
         clippy::type_complexity,
         reason = "one entry per event, read against another pass's"
@@ -277,6 +318,7 @@ impl Published {
         bool,
         Option<tilo_actions::ActionAddress>,
         Option<tilo_actions::Availability>,
+        bool,
     )> {
         let mut out = Vec::new();
         for event in node.events.values() {
@@ -294,7 +336,10 @@ impl Published {
                 })
                 .map(|action| action.contract.availability.clone());
             let bound = self.binding(&invoked.resource, &invoked.action).is_some();
-            out.push((bound, named, availability));
+            let handed = self
+                .run_in_the_app(&invoked.resource, &invoked.action)
+                .is_some();
+            out.push((bound, named, availability, handed));
         }
         out
     }
@@ -398,6 +443,38 @@ impl Adapter {
         self.published.borrow().named(resource, action)
     }
 
+    /// Note that the event `name` of the node `key` hands its press to the app (`address`), or
+    /// that it no longer does (`None`), as the control is built again.
+    fn note_app_invoked(
+        &self,
+        key: &str,
+        name: &str,
+        address: Option<tilo_actions::ActionAddress>,
+    ) {
+        let at = (key.to_owned(), name.to_owned());
+        let mut held = self.app_invoked.borrow_mut();
+        match address {
+            Some(address) => {
+                held.insert(at, address);
+            }
+            None => {
+                held.remove(&at);
+            }
+        }
+    }
+
+    /// The action the press of the event `name` on the node `key` hands to the app, when it does.
+    pub(crate) fn handed_to_the_app(
+        &self,
+        key: &str,
+        name: &str,
+    ) -> Option<tilo_actions::ActionAddress> {
+        self.app_invoked
+            .borrow()
+            .get(&(key.to_owned(), name.to_owned()))
+            .cloned()
+    }
+
     /// What the control `node` does, as the identity anyone looks it up by
     /// ([`Published::identity_of`]).
     pub(crate) fn identity_of(&self, node: &UiNode) -> Option<String> {
@@ -423,6 +500,7 @@ impl Adapter {
         bool,
         Option<tilo_actions::ActionAddress>,
         Option<tilo_actions::Availability>,
+        bool,
     )> {
         self.published.borrow_mut().conversion_of(node)
     }
@@ -949,6 +1027,21 @@ impl NodeSource<'_> {
             .named(&invoked.resource, &invoked.action)
     }
 
+    /// The address of the action the event `name` of the node hands to the app
+    /// ([`Published::run_in_the_app`]): the control gives it no argument of its own, and the
+    /// window does not run it, so it tells the app the press as that action's invocation.
+    fn app_invokes(&self, name: &str) -> Option<tilo_actions::ActionAddress> {
+        if !self.presses(name) {
+            return None;
+        }
+        let invoked = self.node.events.get(name)?.invokes.as_ref()?;
+        self.reconciler
+            .adapter()
+            .published
+            .borrow_mut()
+            .run_in_the_app(&invoked.resource, &invoked.action)
+    }
+
     /// Whether the event `name` is a press of its control: the event the description declares for
     /// it, or one of the actions the control offers by a prop (`add`, `actions`), whose event runs
     /// the action it offers.
@@ -1001,11 +1094,16 @@ impl Source for NodeSource<'_> {
         if given || opens {
             // An event that runs an action the app publishes runs it the one way every action runs:
             // the control is bound to it, and the window that owns the tree hands the invocation to
-            // the app. A call that gives the action arguments the view decided is no unit binding:
-            // the press stays the view's own, and the control names the action it stands for, so a
-            // person, an agent or a reader finds it where that action is. A view event, and an
-            // action the app has not published, stays the view's own.
+            // the app. A press of an action the window does not run itself is told to the app as
+            // that action's invocation, for the app to run and ask the person where it must. A
+            // call that gives the action arguments the view decided is no unit binding: the press
+            // stays the view's own, and the control names the action it stands for, so a person, an
+            // agent or a reader finds it where that action is. A view event, and an action the app
+            // has not published, stays the view's own.
             if let Some(binding) = self.published(name) {
+                self.reconciler
+                    .adapter()
+                    .note_app_invoked(&self.node.key, name, None);
                 return Event::Action(ui::Bind::bound(binding));
             }
             // The one call the event makes, as the interpreter read it: a page writes it on the
@@ -1016,6 +1114,10 @@ impl Source for NodeSource<'_> {
                 .get(name)
                 .and_then(|event| event.invokes.as_ref())
                 .and_then(|invoked| invoked.press.clone());
+            let handed = self.app_invokes(name);
+            self.reconciler
+                .adapter()
+                .note_app_invoked(&self.node.key, name, handed);
             let intent =
                 Intent::new(&self.reconciler.adapter().fired, &self.node.key, name).pressing(press);
             Event::View(match self.named(name) {
@@ -1239,7 +1341,7 @@ pub fn views_of<'a>(node: &'a UiNode, description: &'a Description) -> Vec<(&'a 
 mod tests {
     use super::*;
 
-    /// A document action that writes nothing: the window runs it itself.
+    /// A document action that writes nothing.
     #[derive(Debug, serde::Serialize, serde::Deserialize)]
     struct Archive;
 
@@ -1259,10 +1361,18 @@ mod tests {
             "test.send",
             &serde_json::json!({}),
         )
-        .unwrap();
+        .unwrap()
+        .with_contract(tilo_actions::ActionContract {
+            kind: tilo_actions::ActionKind::Outside,
+            ..tilo_actions::ActionContract::default()
+        });
         let archive =
             tilo_actions::ActionSpec::immediate("archive", "Archive", "test.archive", &Archive)
-                .unwrap();
+                .unwrap()
+                .with_contract(tilo_actions::ActionContract {
+                    kind: tilo_actions::ActionKind::Undoable,
+                    ..tilo_actions::ActionContract::default()
+                });
         let confirm =
             tilo_actions::ActionSpec::immediate("confirm", "Confirm", "test.archive", &Archive)
                 .unwrap()
@@ -1277,29 +1387,33 @@ mod tests {
         Published::new(vec![resource])
     }
 
-    /// A control's event runs the action the app publishes one way or the other: an action the
-    /// window does not run itself — an effect, a document job the workspace decides, an action
-    /// whose press waits for the person's yes — is bound to no local API, so the press goes to
-    /// the app, which runs it and asks them where it must. The window binds only what it runs:
-    /// a document action that runs at once and asks nobody.
+    /// A control's event runs the action the app publishes one way or the other. A document
+    /// action that runs at once and asks nobody is the window's, and binds. An effect, a document
+    /// job the workspace decides, and a press waiting for the person's yes are the app's: the
+    /// control names the action, and the window tells the app the press for it to run and ask
+    /// them where it must.
     #[test]
-    fn the_window_binds_only_the_actions_it_runs_itself() {
+    fn a_press_of_what_the_window_does_not_run_is_the_apps() {
         let mut published = offered("tasks:1");
         assert!(
             published.binding("tasks:1", "archive").is_some(),
             "an immediate document action is the window's"
         );
+        for action in ["send", "confirm"] {
+            assert!(
+                published.binding("tasks:1", action).is_none(),
+                "{action:?} is the app's"
+            );
+            let handed = published.run_in_the_app("tasks:1", action);
+            let named = published.named("tasks:1", action);
+            assert_eq!(
+                handed, named,
+                "the window tells the app the press of {action:?}"
+            );
+        }
         assert!(
-            published.binding("tasks:1", "send").is_none(),
-            "an effect is the app's"
-        );
-        assert!(
-            published.binding("tasks:1", "confirm").is_none(),
-            "a press waiting for the person's yes is the app's"
-        );
-        assert!(
-            published.named("tasks:1", "send").is_some(),
-            "the control still names where the effect stands"
+            published.run_in_the_app("tasks:1", "archive").is_none(),
+            "what the window runs is not told to the app"
         );
     }
 }
