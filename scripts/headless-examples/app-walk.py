@@ -692,6 +692,15 @@ DAEMON_LOG = "warn,tilo_runtime=info,tilo::app_output=info"
 OFFLINE = {"TILO_RELAY": "none"}
 
 
+def official_registry_owner() -> str:
+    """The key the official store's catalogue is signed with, as `os/publication.env` names it."""
+    for line in (REPO / "os/publication.env").read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key == "TILO_OFFICIAL_REGISTRY_OWNER_PUBKEY" and len(value) == 64:
+            return value
+    raise Failed("os/publication.env names no TILO_OFFICIAL_REGISTRY_OWNER_PUBKEY")
+
+
 class MachineDaemon:
     """This computer's device daemon, started the way Tilo OS's system unit starts it, and the
     login that starts the session as the person.
@@ -772,6 +781,21 @@ class MachineDaemon:
             shutil.rmtree(self.PROFILE)
         self.PROFILE.mkdir(parents=True, exist_ok=True)
         self.PROFILE.chmod(0o700)
+        # This machine's own app catalogue, as the daemon reads it for the workspaces founded
+        # here (its profile's `registries.toml`, `tilo-runtime`'s `FOUNDING_REGISTRIES`): the
+        # apps it runs are the builds in its own store, and the official store is named and
+        # disabled, as a development session's own daemon names it. A workspace founded here
+        # then records a store that offers nothing, so no session or daemon of this offline
+        # machine asks the store anything. It is written after the profile is cleared above,
+        # which takes everything in it, and before the daemon reads it.
+        catalogue = self.PROFILE / "registries.toml"
+        catalogue.write_text(
+            "[[registry]]\n"
+            'name = "Tilo main"\n'
+            'base_url = "https://apps.tilo.so"\n'
+            f'owner_pubkey_hex = "{official_registry_owner()}"\n'
+            "enabled = false\n")
+        catalogue.chmod(0o644)
         logs = self.out / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         system, publishers, user = self._own_store()
