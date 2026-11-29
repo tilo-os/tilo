@@ -582,11 +582,11 @@ fi
 # No compiler there (a build that failed, or no package's words staged) leaves
 # the packages to `t test policy/catalogue-coverage`, which reads them with the
 # tree's own on every new head of main.
-catalogue_staged=(--staged)
+catalogue_tilolang=()
 if [ -n "${tl_fmt:-}" ]; then
-  catalogue_staged+=(--tilolang "$tl_fmt")
+  catalogue_tilolang+=(--tilolang "$tl_fmt")
 fi
-python3 "$root/tools/policy/check_catalogue_coverage.py" "${catalogue_staged[@]}" || fail=1
+python3 "$root/tools/policy/check_catalogue_coverage.py" --staged ${catalogue_tilolang[@]+"${catalogue_tilolang[@]}"} || fail=1
 
 # Require a reason for added #[ignore] attributes.
 if grep -qE '^\+\s*#\[ignore\]\s*$' <<< "$own_diff"; then
