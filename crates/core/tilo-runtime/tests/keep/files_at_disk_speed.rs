@@ -10,7 +10,9 @@
 //! What the move takes is measured against a copy of the same files, read from one directory,
 //! streamed over a loopback socket and written into another, timed in the same run on the same
 //! machine: a fixed number would pass on a fast machine and fail on a slow one for no reason
-//! the code gave.
+//! the code gave. The copy runs several times, before the move and after it, and the move is
+//! held to the fastest: on a machine others share, that is what the machine can do, and the
+//! slower copies are what its neighbours took from it at the time.
 //!
 //! Only the `files-at-disk-speed` check runs it, until the content path meets the bound: it runs
 //! 10k files by default, and the full size (100k pieces, 3 GB) with `TILO_FILES_SPEED=full`.
@@ -33,6 +35,9 @@ const WITHIN_COPY: u32 = 2;
 /// The least time the move is given: a copy of a few hundred megabytes takes a fraction of a
 /// second, and setting up the first asks of a sync is not what is measured.
 const AT_LEAST: Duration = Duration::from_secs(3);
+
+/// How many times the plain copy runs before the move, and again after it.
+const COPIES: usize = 3;
 
 /// How long a record written while the files move takes to reach the server: a frame. Content
 /// travels apart from the workspace's records, so a bulk transfer holds no write back.
@@ -91,6 +96,38 @@ fn bytes_of(index: usize, len: usize) -> Vec<u8> {
         .finalize_xof()
         .fill(&mut bytes);
     bytes
+}
+
+/// The fastest and the slowest of [`COPIES`] plain copies of the files under `plain`'s `from`,
+/// each into a directory of its own that is removed after.
+fn plain_copies(plain: &Path, names: &[String]) -> (Duration, Duration) {
+    let from = plain.join("from");
+    let (mut fastest, mut slowest) = (Duration::MAX, Duration::ZERO);
+    for _ in 0..COPIES {
+        let to = plain.join("to");
+        std::fs::create_dir_all(&to).unwrap();
+        let took = plain_copy(&from, &to, names);
+        std::fs::remove_dir_all(&to).unwrap();
+        fastest = fastest.min(took);
+        slowest = slowest.max(took);
+    }
+    (fastest, slowest)
+}
+
+/// The CPU time this process used so far, user and system: what the move costs whatever else
+/// the machine runs meanwhile.
+fn cpu_used() -> Duration {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    // The fields after the command's name, which is in parentheses and may hold spaces: user
+    // and system time are the 12th and 13th of them, in ticks of 1/100 s.
+    let after = stat.rsplit_once(')').map_or("", |(_, after)| after);
+    let ticks: u64 = after
+        .split_whitespace()
+        .skip(11)
+        .take(2)
+        .filter_map(|field| field.parse::<u64>().ok())
+        .sum();
+    Duration::from_millis(ticks.saturating_mul(10))
 }
 
 /// Copy every file under `from` into `to` the plain way: each is read, streamed over a loopback
@@ -178,7 +215,9 @@ struct Figures {
     pieces: usize,
     total: u64,
     copy_took: Duration,
+    copy_slowest: Duration,
     naming_took: Duration,
+    cpu: Duration,
     arrived: usize,
     took: Duration,
     rate: f64,
@@ -191,19 +230,23 @@ fn move_report(figures: &Figures) -> String {
         pieces,
         total,
         copy_took,
+        copy_slowest,
         naming_took,
+        cpu,
         arrived,
         took,
         rate,
         live,
     } = *figures;
     format!(
-        "{} files, {pieces} pieces, {} MB: the plain copy took {copy_took:.2?}; the move named \
-         them in {naming_took:.2?} and the server kept {arrived} of {pieces} pieces in {took:.2?} \
-         ({rate:.0} pieces/s, {:.1} MB/s, {:.1}x the copy); a record written meanwhile took \
+        "{} files, {pieces} pieces, {} MB: the plain copy took {copy_took:.2?} at its fastest \
+         ({} copies, the slowest {copy_slowest:.2?}); the move named them in {naming_took:.2?} \
+         and the server kept {arrived} of {pieces} pieces in {took:.2?} ({rate:.0} pieces/s, \
+         {:.1} MB/s, {:.1}x the copy), using {cpu:.2?} of CPU; a record written meanwhile took \
          {live:.2?}",
         files,
         total / 1_000_000,
+        COPIES * 2,
         (f64::from(u32::try_from(total).unwrap_or(u32::MAX))
             * f64::from(u32::try_from(arrived).unwrap_or(u32::MAX))
             / f64::from(u32::try_from(pieces).unwrap_or(u32::MAX)))
@@ -233,20 +276,37 @@ fn assert_move(
     );
 }
 
+/// The plain copy's files, and the copies of them timed so far: the fastest and the slowest.
+struct Plain {
+    dir: tempfile::TempDir,
+    names: Vec<String>,
+    fastest: Duration,
+    slowest: Duration,
+}
+
+impl Plain {
+    /// Time the copy [`COPIES`] times more.
+    fn copy_again(&mut self) {
+        let (fastest, slowest) = plain_copies(self.dir.path(), &self.names);
+        self.fastest = self.fastest.min(fastest);
+        self.slowest = self.slowest.max(slowest);
+    }
+}
+
 /// Write this run's files twice — into a directory for the plain copy and into the laptop's
 /// content store — time the plain copy, and name every file in the laptop's tree, telling
 /// `written` each version as a folder written into does. Answers what the store names, their
-/// bytes, the copy's time, and when the tree was named and how long that took.
+/// bytes, the plain copy, when the tree was named and how long that took, and the CPU time the
+/// process had used when the move started.
 async fn prepare_files(
     store: &tilo_fs::ContentStore,
     size: &Size,
     tree: &tilo_fs::tree_sync::TreeSync,
     written: &tilo_workspace_service::files::WrittenPushes,
-) -> (Vec<String>, u64, Duration, Instant, Duration) {
+) -> (Vec<String>, u64, Plain, Instant, Duration, Duration) {
     let plain = tempfile::tempdir().unwrap();
-    let (from, to) = (plain.path().join("from"), plain.path().join("to"));
+    let from = plain.path().join("from");
     std::fs::create_dir_all(&from).unwrap();
-    std::fs::create_dir_all(&to).unwrap();
     let mut names = Vec::with_capacity(size.files);
     let mut files = Vec::with_capacity(size.files);
     let mut blobs: Vec<String> = Vec::new();
@@ -275,11 +335,17 @@ async fn prepare_files(
     blobs.sort_unstable();
     blobs.dedup();
 
-    let copy_took = plain_copy(&from, &to, &names);
-    drop(plain);
+    let (fastest, slowest) = plain_copies(plain.path(), &names);
+    let plain = Plain {
+        dir: plain,
+        names,
+        fastest,
+        slowest,
+    };
 
     // The move: the tree names the files, each version goes to the server as the folder that
     // wrote it pushes it, and the server takes in all they are made of.
+    let cpu_at_start = cpu_used();
     let started = Instant::now();
     let named = tree
         .change(None, |namespace| {
@@ -308,7 +374,7 @@ async fn prepare_files(
         written.wrote(file, version);
     }
     let naming_took = started.elapsed();
-    (blobs, total, copy_took, started, naming_took)
+    (blobs, total, plain, started, naming_took, cpu_at_start)
 }
 
 /// Wait until the server keeps the pieces the laptop's tree named, writing a record once a
@@ -448,7 +514,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         let store = Arc::clone(&store);
         Arc::new(move |version| store.local_now(version).map(|bytes| bytes.to_vec()))
     });
-    let (blobs, total, copy_took, started, naming_took) =
+    let (blobs, total, mut plain, started, naming_took, cpu_before) =
         prepare_files(&store, &size, &tree, &written).await;
     let pieces = blobs.len();
 
@@ -457,8 +523,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         .content()
         .get(&workspace)
         .expect("the server keeps the workspace's content");
-    let allowed = copy_took.saturating_mul(WITHIN_COPY).max(AT_LEAST);
-    let waited = waited_for(allowed);
+    let waited = waited_for(plain.fastest.saturating_mul(WITHIN_COPY).max(AT_LEAST));
     let (mut lacking, live) = wait_for_move(
         &kept,
         &tree,
@@ -472,6 +537,10 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     .await;
     lacking.retain(|blob| !kept.has(blob));
     let took = started.elapsed();
+    let cpu = cpu_used().saturating_sub(cpu_before);
+    plain.copy_again();
+    let copy_took = plain.fastest;
+    let allowed = copy_took.saturating_mul(WITHIN_COPY).max(AT_LEAST);
     let arrived = pieces - lacking.len();
     let rate = f64::from(u32::try_from(arrived).unwrap_or(u32::MAX)) / took.as_secs_f64();
     let report = move_report(&Figures {
@@ -479,7 +548,9 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         pieces,
         total,
         copy_took,
+        copy_slowest: plain.slowest,
         naming_took,
+        cpu,
         arrived,
         took,
         rate,
