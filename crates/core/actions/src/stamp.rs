@@ -151,6 +151,24 @@ impl Label {
     }
 }
 
+/// How many changes' stamps [`read_lately`] keeps.
+const STAMPS_KEPT: usize = 256;
+
+/// The longest message whose stamp [`read_lately`] keeps: a call's arguments can make one large,
+/// and keeping those would hold what they carry.
+const STAMP_KEPT_BYTES: usize = 4096;
+
+/// The stamps of the changes read lately ([`Stamp::of`]), by change, oldest first. A write is
+/// read where it is drafted, judged, checked and taken, each reading its changes' stamps, and a
+/// change's stamp is the same however often it is read.
+fn read_lately() -> &'static std::sync::Mutex<StampsRead> {
+    static READ: std::sync::OnceLock<std::sync::Mutex<StampsRead>> = std::sync::OnceLock::new();
+    READ.get_or_init(Default::default)
+}
+
+/// The stamps [`read_lately`] keeps, each by its change's hash.
+type StampsRead = std::collections::VecDeque<(automerge::ChangeHash, Option<Stamp>)>;
+
 /// The verb a change whose entry says it did `what` names: its action's, the content edit
 /// ([`Stamp::TYPE_VERB`]) for an edit or a change that names nothing finer, the one verb every
 /// member of a group shares, and a history step's. Empty where no single declared verb names it.
@@ -539,7 +557,25 @@ impl Stamp {
     /// The stamp `change` carries; `None` for a change that carries none.
     #[must_use]
     pub fn of(change: &automerge::Change) -> Option<Self> {
-        Self::of_message(change.message()?)
+        use tilo_lock::MutexRecover as _;
+        let message = change.message()?;
+        let hash = change.hash();
+        if let Some((_, stamp)) = read_lately()
+            .lock_recover()
+            .iter()
+            .find(|(at, _)| *at == hash)
+        {
+            return stamp.clone();
+        }
+        let stamp = Self::of_message(message);
+        if message.len() <= STAMP_KEPT_BYTES {
+            let mut read = read_lately().lock_recover();
+            if read.len() == STAMPS_KEPT {
+                read.pop_front();
+            }
+            read.push_back((hash, stamp.clone()));
+        }
+        stamp
     }
 
     /// The digest a change names the call it keeps by ([`Self::call`]): the signed call's own

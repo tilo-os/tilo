@@ -3524,10 +3524,11 @@ mod tests {
         let other = blake3::hash(loose.as_bytes());
         assert!(crate::surfaces::keep(&other.to_hex(), loose.as_bytes()));
         let state = workspaces.workspace(&workspace).await.unwrap();
-        state
-            .lock()
-            .await
-            .ensure_surface(NOTES, Some(other.as_bytes()));
+        state.lock().await.ensure_surface(
+            &workspaces.inner.host.surfaces,
+            NOTES,
+            Some(other.as_bytes()),
+        );
         assert!(
             write(&workspaces, &workspace, "plan", changes.clone())
                 .await
@@ -3536,10 +3537,11 @@ mod tests {
         );
         // The member that has the app answers with the surface the workspace's version names.
         assert!(crate::surfaces::keep(&hash.to_hex(), SURFACE.as_bytes()));
-        state
-            .lock()
-            .await
-            .ensure_surface(NOTES, Some(hash.as_bytes()));
+        state.lock().await.ensure_surface(
+            &workspaces.inner.host.surfaces,
+            NOTES,
+            Some(hash.as_bytes()),
+        );
         assert!(
             matches!(
                 write(&workspaces, &workspace, "plan", changes).await,

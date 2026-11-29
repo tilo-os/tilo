@@ -148,6 +148,49 @@ pub fn chain_on(
     scope: Scope<'_>,
     version: u32,
 ) -> Result<Vec<automerge::Change>, automerge::AutomergeError> {
+    use tilo_lock::MutexRecover as _;
+    let key = (
+        founding.hash(),
+        [scope.workspace, scope.kind, scope.id].map(str::to_owned),
+        version,
+    );
+    if let Some((_, chain)) = chains().lock_recover().iter().find(|(at, _)| *at == key) {
+        return Ok(chain.clone());
+    }
+    let chain = derive_chain(founding, scope, version)?;
+    let mut chains = chains().lock_recover();
+    if chains.len() == CHAINS_KEPT {
+        chains.pop_front();
+    }
+    chains.push_back((key, chain.clone()));
+    drop(chains);
+    Ok(chain)
+}
+
+/// How many chains [`chains`] keeps: the records written lately, each judged a few times over.
+const CHAINS_KEPT: usize = 64;
+
+/// A chain's founding, record and version.
+type ChainKey = (ChangeHash, [String; 3], u32);
+
+/// The chains derived lately ([`chain_on`]), oldest first. A record a write founds is
+/// judged against its chain where it is drafted, checked and taken, and each derivation
+/// replays the founding and every step into a document of its own; a chain is the same
+/// wherever and whenever it is derived, so it is derived once.
+fn chains() -> &'static std::sync::Mutex<Chains> {
+    static CHAINS: std::sync::OnceLock<std::sync::Mutex<Chains>> = std::sync::OnceLock::new();
+    CHAINS.get_or_init(Default::default)
+}
+
+/// The chains [`chains`] keeps, each by its key.
+type Chains = std::collections::VecDeque<(ChainKey, Vec<Change>)>;
+
+/// The chain [`chain_on`] answers, derived step by step.
+fn derive_chain(
+    founding: &automerge::Change,
+    scope: Scope<'_>,
+    version: u32,
+) -> Result<Vec<automerge::Change>, automerge::AutomergeError> {
     let mut doc = AutoCommit::new();
     doc.apply_incoming([founding.clone()])?;
     let mut chain = vec![founding.clone()];

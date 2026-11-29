@@ -556,6 +556,14 @@ impl Resources {
             }
             let bytes = if append {
                 document.save_after(before)
+            } else if before.is_empty() {
+                // A document new to this store: kept uncompressed, as compressing a record's
+                // first few changes costs more than it saves. Its next whole save compresses
+                // it ([`Self::let_go`]).
+                document.save_with_options(automerge::SaveOptions {
+                    deflate: false,
+                    ..automerge::SaveOptions::default()
+                })
             } else {
                 document.save()
             };
@@ -941,10 +949,17 @@ impl HostedWorkspace {
     }
 
     /// Declare the surface `named` when the workspace runs it, so the write is decided by it: a
-    /// member's surface of another version widens nothing.
-    fn ensure_surface(&mut self, app: &str, named: Option<&[u8; 32]>) {
+    /// member's surface of another version widens nothing. `surfaces` are the ones every other
+    /// declaration of this store reads: a store declared from two registries in turn would find
+    /// each one new and declare every type again.
+    fn ensure_surface(
+        &mut self,
+        surfaces: &collab_types::app_surface::Surfaces,
+        app: &str,
+        named: Option<&[u8; 32]>,
+    ) {
         if named.is_some_and(|named| self.peer().running_surface(app) == Some(*named)) {
-            drop(self.store_with_surfaces(collab_types::app_surface::Surfaces::process()));
+            drop(self.store_with_surfaces(surfaces));
         }
     }
 
@@ -956,6 +971,9 @@ impl HostedWorkspace {
     /// A write that is one of an action's writes to several documents is taken with the others,
     /// once every one is here, unless `whole` says the caller keeps all of them now: a store
     /// that stops between two of them, or never gets one, holds none of them.
+    ///
+    /// The caller declared the surfaces the write is judged by first ([`Self::ensure_surface`],
+    /// [`Workspaces::store_of`]).
     ///
     /// # Errors
     /// The write does not open or decode, or the store cannot keep it.
@@ -969,7 +987,6 @@ impl HostedWorkspace {
         named: Option<&str>,
         whole: bool,
     ) -> Result<bool, String> {
-        self.ensure_surface(app, envelope.surface.as_ref());
         // The reader set picks the key: every member's for `*`, else the set the store met the
         // document under, else the set the write names in the clear, when the id names that
         // set's digest.
@@ -1368,7 +1385,7 @@ impl HostedWorkspace {
             }
         };
         let founding = !peer.holds_document(app, &write.doc);
-        let bytes = if founding {
+        if founding {
             // A document nobody holds yet is founded by its writes alone: each builds on the
             // ones before it.
             let mut made = BTreeSet::new();
@@ -1380,17 +1397,14 @@ impl HostedWorkspace {
                 }
                 made.insert(write.change.hash());
             }
-            let mut document = Automerge::new();
-            document
-                .apply_changes(writes.iter().map(|write| write.change.clone()))
-                .map_err(|error| error.to_string())?;
-            document.save()
-        } else {
-            writes
-                .iter()
-                .flat_map(|write| write.change.raw_bytes().iter().copied())
-                .collect()
-        };
+        }
+        // The changes as they are, one after another: a founding's whole document too, which
+        // every holder loads from its changes as from a saved document, without the
+        // compression a save of a few changes spends most of its time setting up.
+        let bytes: Vec<u8> = writes
+            .iter()
+            .flat_map(|write| write.change.raw_bytes().iter().copied())
+            .collect();
         let (envelopes, _) = tilo_peer_state::owner::draft_local_write(
             peer,
             self.workspace(),
@@ -2018,7 +2032,7 @@ impl Workspaces {
         notice: bool,
     ) -> Result<(), String> {
         if let Some(neighbour_wire::NeighbourMsg::AppDocument { envelope, .. }) = messages.first() {
-            hosted.ensure_surface(app, envelope.surface.as_ref());
+            hosted.ensure_surface(&self.inner.host.surfaces, app, envelope.surface.as_ref());
         }
         if whole {
             self.store_of(&mut *hosted)
