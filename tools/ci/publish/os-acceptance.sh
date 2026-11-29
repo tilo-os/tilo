@@ -110,7 +110,8 @@ if ((status != 0)); then
   done < <(find "$out" -type f \
     \( -name '*session-journal.txt' -o -name '*compositor-session.log' \
        -o -name '*greetd-journal.txt' -o -name '*signin-journal.txt' \
-       -o -name '*session-scope.txt' \) -print0 | sort -z)
+       -o -name '*session-scope.txt' -o -name '*greeter-input.txt' \
+       -o -name '*runtime-service-journal.txt' \) -print0 | sort -z)
   # A frozen compositor's record opens with its main thread, the one that froze.
   while IFS= read -r -d '' evidence; do
     printf '\n--- %s (first 80 lines)\n' "${evidence#"$out"/}"
