@@ -105,6 +105,7 @@ pub fn serve_lines_with<H: ActionProvider + Clone + Send + Sync + 'static>(
         output: Mutex::new(output),
         waiting: AtomicUsize::new(0),
         in_flight: Mutex::default(),
+        made: Mutex::new(Made::new()),
     });
     let mut next = first;
     loop {
@@ -138,6 +139,20 @@ pub fn serve_lines_with<H: ActionProvider + Clone + Send + Sync + 'static>(
                 continue;
             }
         }
+        if followed(&frame.message).is_some() {
+            match answer_follow(&connection, frame, uploads, ending) {
+                Answered::Spawned => {}
+                Answered::Ended => break,
+                Answered::Line(answer, counted) => {
+                    let written = write_line(&connection.output, &answer);
+                    drop(counted);
+                    if !written {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
         let (provider, caller) = match tree(&frame) {
             Ok(served) => served,
             Err(refusal) => {
@@ -156,6 +171,10 @@ pub fn serve_lines_with<H: ActionProvider + Clone + Send + Sync + 'static>(
         if let Some(invocation) = invocation {
             connection
                 .in_flight
+                .lock_recover()
+                .insert(invocation, (provider.clone(), caller.clone()));
+            connection
+                .made
                 .lock_recover()
                 .insert(invocation, (provider.clone(), caller.clone()));
         }
@@ -179,7 +198,13 @@ pub fn serve_lines_with<H: ActionProvider + Clone + Send + Sync + 'static>(
             }
         }
     }
-    // The connection ended: what it was still waiting on is cancelled, as its caller's call.
+    cancel_running(&connection);
+}
+
+/// The connection ended: what it was still waiting on is cancelled, as its caller's call.
+fn cancel_running<H: ActionProvider + Clone + Send + Sync + 'static, W: Write + Send + 'static>(
+    connection: &Arc<Connection<H, W>>,
+) {
     let running: Vec<(InvocationId, H, Caller)> = connection
         .in_flight
         .lock_recover()
@@ -269,6 +294,48 @@ struct Connection<H, W> {
     output: Mutex<W>,
     waiting: AtomicUsize,
     in_flight: Mutex<HashMap<InvocationId, (H, Caller)>>,
+    /// Every call this connection made, kept after it ended: a follow is answered as the caller
+    /// that made the call, on the connection that made it, and one this connection did not make
+    /// is no follow here. The oldest goes once [`MADE_KEPT`] are kept, as a call long behind
+    /// is followed from its provider if at all.
+    made: Mutex<Made<H>>,
+}
+
+/// How many calls one connection remembers making ([`Connection::made`]).
+const MADE_KEPT: usize = 1024;
+
+/// A connection's calls, the newest kept by [`MADE_KEPT`].
+struct Made<H> {
+    by_id: HashMap<InvocationId, (H, Caller)>,
+    order: std::collections::VecDeque<InvocationId>,
+}
+
+impl<H> Made<H> {
+    fn new() -> Self {
+        Self {
+            by_id: HashMap::new(),
+            order: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn insert(&mut self, invocation: InvocationId, served: (H, Caller)) {
+        if self.by_id.insert(invocation, served).is_none() {
+            self.order.push_back(invocation);
+        }
+        while self.order.len() > MADE_KEPT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.by_id.remove(&oldest);
+            }
+        }
+    }
+
+    fn get(&self, invocation: &InvocationId) -> Option<&(H, Caller)> {
+        self.by_id.get(invocation)
+    }
+
+    fn contains_key(&self, invocation: &InvocationId) -> bool {
+        self.by_id.contains_key(invocation)
+    }
 }
 
 impl<H, W> Connection<H, W> {
@@ -277,13 +344,57 @@ impl<H, W> Connection<H, W> {
         match message {
             RemoteActionMessage::Observe { invocation, .. }
             | RemoteActionMessage::Cancel { invocation } => {
-                self.in_flight.lock_recover().contains_key(invocation)
+                self.made.lock_recover().contains_key(invocation)
             }
             RemoteActionMessage::ContentPutRequest { .. }
             | RemoteActionMessage::ContentGetRequest { .. } => true,
             _ => false,
         }
     }
+}
+
+/// The invocation `message` follows, where it follows one: a look at how a call stands, or its
+/// stop. Answered by the connection that made the call, as the caller that made it.
+fn followed(message: &RemoteActionMessage) -> Option<InvocationId> {
+    match message {
+        RemoteActionMessage::Observe { invocation, .. }
+        | RemoteActionMessage::Cancel { invocation } => Some(*invocation),
+        _ => None,
+    }
+}
+
+/// The answer to `frame`, a look at how a call stands or its stop: answered on the connection that
+/// made the call, as the caller that made it, and one this connection did not make is answered as
+/// a call it knows nothing of rather than asked of a provider as this connection's caller.
+fn answer_follow<H: ActionProvider + Clone + Send + Sync + 'static, W: Write + Send + 'static>(
+    connection: &Arc<Connection<H, W>>,
+    frame: RemoteActionFrame,
+    uploads: &HostedContentPuts,
+    ending: Option<&dyn Ending>,
+) -> Answered {
+    let Some(invocation) = followed(&frame.message) else {
+        return Answered::Line(
+            line_refusal("parse_error", "a frame sent here asks something"),
+            None,
+        );
+    };
+    let made = connection.made.lock_recover().get(&invocation).cloned();
+    let Some((provider, caller)) = made else {
+        let answer = refuse(&frame.message, ActionCallError::UnknownInvocation).map_or_else(
+            || line_refusal("parse_error", "a frame sent here asks something"),
+            frame_line,
+        );
+        return Answered::Line(answer, None);
+    };
+    let counted = ending.map(Ending::answering);
+    answer_frame(
+        &provider,
+        &caller,
+        uploads,
+        frame.message,
+        (connection, counted),
+        Some(invocation),
+    )
 }
 
 /// The count of a call being answered ([`Ending::answering`]), when what the connection is

@@ -102,10 +102,105 @@ pub use lines::{CallLanes, Ending, Take, serve_lines, serve_lines_with};
 mod tests {
     use super::*;
     use serde_json::{Map, Value};
-    use std::sync::Arc;
+    use std::collections::HashMap;
+    use std::io::Cursor;
+    use std::sync::{Arc, Mutex};
     use tilo_actions::api::ActionAddress;
+    use tilo_actions::remote::{
+        ActionProvider, CataloguePage, CatalogueQuery, HostedContentPuts, InvocationReceipt,
+        InvocationState, Pending,
+    };
     use tilo_actions::remote::{InvokeRequest, RemoteActionTarget};
     use tilo_actions::remote::{ReceiptStatus, TestProvider};
+    use tilo_actions::{InvocationId, InvocationUpdate};
+
+    /// A provider that keeps every invocation it started, whoever asks, and records the caller
+    /// each look at one came from: what shows which caller a follow was answered as.
+    #[derive(Clone, Default)]
+    struct Recording {
+        states: Arc<Mutex<HashMap<InvocationId, InvocationState>>>,
+        looked: Arc<Mutex<Vec<Caller>>>,
+    }
+
+    impl Recording {
+        fn looked(&self) -> Vec<Caller> {
+            self.looked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    impl ActionProvider for Recording {
+        fn query(
+            &self,
+            _: &Caller,
+            _: CatalogueQuery,
+        ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            Pending::ready(Ok(CataloguePage::default()))
+        }
+
+        fn invoke(
+            &self,
+            _: &Caller,
+            request: InvokeRequest,
+        ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+            let invocation = request.invocation;
+            let state = InvocationState::new(invocation, InvocationUpdate::Accepted { invocation });
+            let receipt = state.receipt();
+            self.states
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(invocation, state);
+            Pending::ready(Ok(receipt))
+        }
+
+        fn observe(&self, caller: &Caller, id: &InvocationId) -> Option<InvocationState> {
+            self.looked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(caller.clone());
+            self.states
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(id)
+                .cloned()
+        }
+
+        fn cancel(&self, _: &Caller, _: &InvocationId) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Ok(()))
+        }
+    }
+
+    /// What a connection wrote.
+    #[derive(Clone, Default)]
+    struct Written(Arc<Mutex<Vec<u8>>>);
+
+    impl Written {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(
+                &self
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+            .into_owned()
+        }
+    }
+
+    impl std::io::Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
 
     #[test]
     fn a_line_is_answered_by_the_provider_or_refused() {
@@ -143,5 +238,75 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(refused["err"]["code"], "parse_error");
+    }
+
+    /// A follow is answered on the connection that made the call, as the caller that made it:
+    /// a connection still follows what it asked when it asks again, and another connection's
+    /// look at that call is refused where it stands instead of being asked of a provider as
+    /// that connection's caller.
+    #[test]
+    fn a_follow_is_answered_on_the_connection_that_made_the_call() {
+        let provider = Recording::default();
+        let caller = Caller::local_person("ada");
+        let request = InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: "installer".into(),
+                address: ActionAddress::new("installer", "next"),
+            },
+            Map::new(),
+        );
+        let invocation = request.invocation;
+        let observe = |correlation| RemoteActionMessage::Observe {
+            correlation,
+            invocation,
+            wait_ms: None,
+            seen: None,
+        };
+        let asked = format!(
+            "{}\n{}\n",
+            frame_line(RemoteActionMessage::Invoke(request)),
+            frame_line(observe(1)),
+        );
+        let written = Written::default();
+        serve_lines_with(
+            |_| Ok((provider.clone(), caller.clone())),
+            &HostedContentPuts::default(),
+            None,
+            Cursor::new(asked.into_bytes()),
+            written.clone(),
+            None,
+            None,
+        );
+        assert_eq!(
+            provider.looked(),
+            [caller],
+            "the follow is answered as the caller that made the call"
+        );
+        assert!(
+            !written.text().contains("\"err\""),
+            "the follow is answered: {}",
+            written.text()
+        );
+
+        let elsewhere = Written::default();
+        serve_lines_with(
+            |_| Ok((provider.clone(), Caller::local_person("eve"))),
+            &HostedContentPuts::default(),
+            None,
+            Cursor::new(format!("{}\n", frame_line(observe(2))).into_bytes()),
+            elsewhere.clone(),
+            None,
+            None,
+        );
+        assert_eq!(
+            provider.looked().len(),
+            1,
+            "another connection's follow reaches no provider as its caller"
+        );
+        assert!(
+            elsewhere.text().contains("\"state\":null"),
+            "and is answered that it knows no such call: {}",
+            elsewhere.text()
+        );
     }
 }
