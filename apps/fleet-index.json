@@ -2,6 +2,7 @@
   "apps/discord/fleet.json",
   "apps/tl/activity/fleet.json",
   "apps/tl/api-tester/fleet.json",
+  "apps/tl/assistant/fleet.json",
   "apps/tl/backups/fleet.json",
   "apps/tl/board/fleet.json",
   "apps/tl/browser/fleet.json",
