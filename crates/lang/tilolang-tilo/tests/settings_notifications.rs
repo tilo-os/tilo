@@ -36,6 +36,13 @@ fn the_notifications_pane_sets_which_kinds_one_app_arrives_as() {
                     "priority_contacts": false,
                 },
             },
+            "focus": {
+                "enabled": false,
+                "start_minute": 1320,
+                "end_minute": 420,
+                "weekdays": 0,
+                "allow_priority": false,
+            },
         }),
     );
     invoke(&host, "open_pane", vec![Value::text("notifications")]);

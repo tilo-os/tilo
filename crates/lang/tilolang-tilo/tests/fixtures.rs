@@ -1152,13 +1152,31 @@ pub fn settings_sections(host: &Host) {
     }
 }
 
+/// The roots a view names, as `(published, type)`: the platform's own and the packages the
+/// workspace's host keeps for a person (`accounts`, `models`). The shell publishes no reading of
+/// the host-kept roots, so it does not name them ([`tilolang_tilo::platform::platform_roots`]);
+/// a test that exercises a view reading one sets it here, the way the host answers it.
+fn reading_roots() -> Vec<(String, String)> {
+    let mut roots = tilolang_tilo::platform::platform_roots();
+    let packages =
+        tilolang_tilo::platform::platform_packages().expect("the platform's packages read");
+    for package in packages {
+        for root in package.named_roots {
+            if let Some(published) = root.published {
+                roots.push((published, root.ty));
+            }
+        }
+    }
+    roots
+}
+
 /// The reading of the platform resource published at `published` (`settings/notifications`,
-/// `session:people`), as the session hands it to a view.
+/// `session:people`, `accounts`), as the session hands it to a view.
 pub fn set_reading(host: &Host, published: &str, reading: &serde_json::Value) {
-    let (published, ty) = tilolang_tilo::platform::platform_roots()
+    let (published, ty) = reading_roots()
         .into_iter()
         .find(|(path, _)| path == published)
-        .unwrap_or_else(|| panic!("{published} is a root of the platform"));
+        .unwrap_or_else(|| panic!("{published} is a reading the host publishes"));
     let target = ResourceRef::parse_id(&published, ty).expect("a resource id");
     host.runtime()
         .set_reading(&target, &reading.to_string())
