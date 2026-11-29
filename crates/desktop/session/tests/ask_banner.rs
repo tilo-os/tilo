@@ -451,6 +451,40 @@ fn a_programs_question_stands_as_a_panel_with_its_words_and_its_yes() {
     );
 }
 
+/// An app the launcher starts asks whether it may reach the internet: the corner banner's yes is
+/// pressed by name, and the answer reaches the program through the asked record's own action, so
+/// the call the launch waits on runs.
+#[test]
+fn an_app_networks_question_is_allowed_through_the_banner_and_the_action_goes_through() {
+    let (width, height) = display();
+    let (mut session, asks, raised) = session();
+    crate::common::wait_for(&mut session, "the shell", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        crate::common::on_screen_at(session, "Open an app", width, height).map(|_| ())
+    });
+    let workspace = session
+        .handle()
+        .read(|tree| {
+            tree.active_workspace()
+                .map(|workspace| workspace.id().to_string())
+        })
+        .expect("a workspace is in front");
+    let handle = "app.network:allow:so.tilo.tube";
+    let mut program = asks.in_workspace(&workspace).ask(network_question(handle));
+    until_raised(&mut session, &raised, handle);
+    until_control(&mut session, YES);
+    crate::common::press_at(&mut session, YES, width, height);
+    until_gone(&mut session, YES);
+    let answered = program
+        .until(Some(tilo_clock::now() + Duration::from_secs(30)))
+        .expect("the program is answered");
+    assert!(
+        answered.is_some(),
+        "the banner's yes answers the program's question through the asked action"
+    );
+}
+
 /// A tilolang view's control says what it presses, and a test or an agent presses it by that:
 /// the question's answer is listed by the action it runs (`<record>#resolve`), activating it by
 /// that action answers the call through the same dispatch a person's press takes, and a second
