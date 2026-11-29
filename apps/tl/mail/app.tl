@@ -1973,14 +1973,9 @@ fn account_row(a: Account) -> Option<accounts.AccountView> {
     accounts.accounts.accounts.find(row -> row.id == a.key)
 }
 
-/// The devices that still have an account set up and are here now: the ones that can check it.
+/// The devices that still have an account set up and are online now: the ones that can check it.
 fn live_checks(row: accounts.AccountView) -> List<accounts.AccountDevice> {
-    row.devices.filter(d -> d.attached and device_online(d.device))
-}
-
-/// Whether the device `key` is one that is here now.
-fn device_online(key: Text) -> Bool {
-    device.devices.devices.any(d -> d.id == key and d.online)
+    row.devices.filter(d -> d.attached and d.online)
 }
 
 /// This device's key, as the devices here now name it; empty when they do not.

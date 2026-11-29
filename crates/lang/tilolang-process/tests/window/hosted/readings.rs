@@ -135,6 +135,9 @@ impl Platform {
     pub fn devices(&self, devices: Vec<Device>) {
         self.state().devices = devices;
         self.publish(DEVICES);
+        // A device coming or going moves the accounts' rows with it: each row says whether its
+        // device is online now, as the workspace's accounts reading is re-read for it.
+        self.publish(ACCOUNTS);
     }
 
     /// The workspace has the mail account `id` at `address`, signed in as `name`: what every

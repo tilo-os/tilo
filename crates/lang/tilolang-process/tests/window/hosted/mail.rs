@@ -1882,6 +1882,28 @@ fn a_window_says_which_device_checked_the_account_and_when_none_can() {
             .iter()
             .any(|text| text == "No device can check sam@rivera.example right now")
     });
+    // Bo's laptop comes back: the row names it again, as the account's own reading says of the
+    // device, with no join of this window's list of the devices here.
+    platform.devices(vec![
+        readings::Device {
+            id: DEVICE.to_owned(),
+            label: "Ada's laptop".to_owned(),
+            online: false,
+            local: true,
+        },
+        readings::Device {
+            id: BO.to_owned(),
+            label: "Bo's laptop".to_owned(),
+            online: true,
+            local: false,
+        },
+    ]);
+    session.until("the window to name Bo's laptop again", |session| {
+        session
+            .view_of(&account)
+            .iter()
+            .any(|text| text == "Checked by Bo's laptop 2 min ago")
+    });
 }
 
 /// A sent message waits out the person's hold: it has not left, waits for its moment, says so

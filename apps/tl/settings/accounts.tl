@@ -952,14 +952,9 @@ fn any_checking(a: accounts.AccountView) -> Bool {
 /// The newest check an attached device that is online now made of `a`, when one did.
 fn newest_live_check(a: accounts.AccountView) -> Option<accounts.AccountDevice> {
     a.devices
-        .filter(d -> d.attached and d.checked_ms > 0 and device_online(d.device))
+        .filter(d -> d.attached and d.checked_ms > 0 and d.online)
         .sort_by(d -> d.checked_ms, desc)
         .first()
-}
-
-/// Whether the device `key` is one of the person's that is online now.
-fn device_online(key: Text) -> Bool {
-    device.devices.devices.any(d -> d.id == key and d.online)
 }
 
 /// What the device `key` is called, or the start of its key when the person's devices do not

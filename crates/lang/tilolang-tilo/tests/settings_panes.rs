@@ -122,6 +122,72 @@ fn a_setting_opens_the_pane_it_is_on_and_a_page_its_own() {
     assert_eq!(pane(&host), "displays");
 }
 
+/// An account's row names the device that checked it only while that device is online, as the
+/// account's own reading says of it: a device that comes back is named again, and one that goes
+/// leaves the row saying the account is up to date, with no join of this window's devices.
+#[test]
+fn an_account_row_names_the_device_that_checked_it_only_while_it_is_online() {
+    let (host, _) = settings();
+    crate::fixtures::set_reading(
+        &host,
+        "session:devices",
+        &serde_json::json!({
+            "devices": [
+                {
+                    "id": "ada", "label": "Ada's laptop", "online": true, "nearby": false,
+                    "local": true, "display": false, "wakeable": false, "audio_output": false,
+                    "displays": [], "seen_ms": 0, "storage": [],
+                },
+                {
+                    "id": "bo", "label": "Bo's laptop", "online": true, "nearby": false,
+                    "local": false, "display": false, "wakeable": false, "audio_output": false,
+                    "displays": [], "seen_ms": 0, "storage": [],
+                },
+            ],
+            "access": [], "playing": null, "chosen": null, "sounds": [], "routes": [], "asks": [],
+            "signed_in": true, "workspaces": [], "workspace": "", "picked": false,
+            "waiting": false, "held_back": "", "refused": "", "connection": null, "remote": [],
+        }),
+    );
+    let accounts = |online: bool| {
+        serde_json::json!({
+            "connected": [],
+            "now_ms": 1_700_000_120_000_u64,
+            "accounts": [{
+                "id": "sam", "kind": "mail", "name": "Sam", "address": "sam@rivera.example",
+                "username": "sam", "provider": "other", "status": "connected", "words": "",
+                "devices": [{
+                    "device": "bo", "attached": true, "online": online, "checking": false,
+                    "health": "connected", "attemptedMs": 1_700_000_000_000_u64,
+                    "checkedMs": 1_700_000_000_000_u64, "words": "", "kind": "",
+                }],
+                "enabled": true, "incoming": "", "outgoing": "", "identities": [],
+                "calendars": [], "services": {"mail": true, "calendar": false, "files": false},
+                "filesMode": "", "paused": false, "service": "imap", "scope": "",
+            }],
+        })
+    };
+    crate::fixtures::set_reading(&host, "accounts", &accounts(true));
+    invoke(&host, "open_pane", vec![Value::text("accounts")]);
+    let shown = texts(&open_window(&host));
+    assert!(
+        shown
+            .iter()
+            .any(|text| text == "Checked by Bo's laptop 2 min ago"),
+        "the row names the device that checked it: {shown:?}"
+    );
+    crate::fixtures::set_reading(&host, "accounts", &accounts(false));
+    let shown = texts(&open_window(&host));
+    assert!(
+        !shown.iter().any(|text| text.starts_with("Checked by")),
+        "a device that is away is named by no row: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|text| text == "Up to date"),
+        "the row says the account is up to date: {shown:?}"
+    );
+}
+
 /// The pane `name` opened as its own view: the window's content area is laid out for its size,
 /// which a host without a window has none of, so what the pane draws is read from the pane.
 pub(crate) fn open_view(host: &Host, name: &str) -> ViewInstance {
