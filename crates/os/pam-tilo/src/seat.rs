@@ -24,8 +24,12 @@ use std::time::Duration;
 
 /// Where an account keeps the public key of the person it is, below its home.
 const PERSON: &str = ".config/tilo/identity/user-identity/pubkey.bin";
-/// How long the daemon has to answer.
-const ANSWER: Duration = Duration::from_secs(2);
+/// How long the daemon has to answer. A sign-in's answer is the daemon's own and comes at once,
+/// but the first sign-in on a computer also writes the account's admission and makes the key its
+/// session founds a person with, and a sign-in waits for it: two seconds cut that answer off and
+/// lost the session's link, which the desktop then cannot get back. Ten is far past what the
+/// answer costs and far short of a login's own bounds.
+const ANSWER: Duration = Duration::from_secs(10);
 
 /// Say that `user` signed in, their session's `$XDG_STATE_HOME` being `state_home` when the
 /// stack set it: the link the person's shell is admitted by, when the daemon made one.
@@ -117,8 +121,8 @@ fn act(socket: &Path, path: &str, args: &str) -> Result<Option<String>, String> 
         .set_read_timeout(Some(ANSWER))
         .and_then(|()| stream.set_write_timeout(Some(ANSWER)))
         .and_then(|()| writeln!(stream, "{line}"))
-        .map_err(|error| error.to_string())?;
-    let (answer, _) = answer(&stream).map_err(|error| error.to_string())?;
+        .map_err(|error| asking(socket, path, &error))?;
+    let (answer, _) = answer(&stream).map_err(|error| asking(socket, path, &error))?;
     let answer = String::from_utf8_lossy(&answer);
     if answer.is_empty() || answer.contains(r#""error""#) || answer.contains(r#""isError":true"#) {
         return Err(format!("Tilo's daemon refused: {}", answer.trim()));
@@ -128,6 +132,17 @@ fn act(socket: &Path, path: &str, args: &str) -> Result<Option<String>, String> 
     // inside it, so the token is named behind escaped quotes: this module carries no JSON parser,
     // as PAM loads it into every process that authenticates.
     Ok(token_in(&answer))
+}
+
+/// What went wrong asking the daemon `path` at `socket`, said by the ask and the socket rather
+/// than only by the system's error: a login's log is the only account of it, and `os error 11`
+/// alone named neither.
+fn asking(socket: &Path, path: &str, error: &std::io::Error) -> String {
+    format!(
+        "Tilo's daemon at {} gave no answer to `{path}` within {} s: {error}",
+        socket.display(),
+        ANSWER.as_secs()
+    )
 }
 
 /// The one-use secret an answer names (`"token":"<64 hex digits>"`), behind the quotes the

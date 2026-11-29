@@ -94,6 +94,11 @@ cleanup() {
     # session that never started says so.
     TILO_SSH_BOUND=60 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 200 -u greetd.service' \
       > "$out/greetd-journal.txt" 2>&1 || true
+    # The device's daemon says who signed in, and answers the sign-in the link its
+    # session reads the person's workspaces on: a desktop that paints nothing shows
+    # why there, not in the session's own log.
+    TILO_SSH_BOUND=60 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 200 -u tilo-runtime.service' \
+      > "$out/runtime-service-journal.txt" 2>&1 || true
     TILO_SSH_BOUND=60 "$vm" ssh 'loginctl list-sessions --no-legend; systemctl status "session-*.scope" --no-pager' \
       > "$out/session-scope.txt" 2>&1 || true
   fi
