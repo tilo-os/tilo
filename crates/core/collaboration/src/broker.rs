@@ -2613,9 +2613,10 @@ impl CollaborationManager {
 
         // A thread we can't start is a service we can't reach — map to
         // NotAvailable rather than panicking; an app must open even without collab.
+        let spawned = crate::time::now();
         let handle = match thread::Builder::new()
             .name("ui-collab-shovel".into())
-            .spawn(move || run_shovel(source, identity, outbound_rx, inbound, init_tx))
+            .spawn(move || run_shovel(source, identity, outbound_rx, inbound, init_tx, spawned))
         {
             Ok(handle) => handle,
             Err(e) => return Err(runtime_portal::NotAvailable::ConnectionFailed(e)),
@@ -2812,6 +2813,22 @@ async fn report_join_hold(
 
 /// Publish the shovel's setup outcome: to the owner through the bridge's
 /// connect phase (waking it), and to a waiting constructor, if any.
+/// Say what a route join spent on each stage, from its shovel's spawn to its broker's
+/// acknowledgement: what an app's open spends before its first read is answered.
+fn join_stage(
+    spawned: crate::time::Instant,
+    connected: crate::time::Instant,
+    joined: Option<crate::time::Instant>,
+) {
+    tracing::info!(
+        target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+        connect_us = connected.saturating_duration_since(spawned).as_micros(),
+        hello_us = joined.map(|joined| joined.saturating_duration_since(connected).as_micros()),
+        confirm_us = joined.map(|joined| joined.elapsed().as_micros()),
+        "collab route join"
+    );
+}
+
 fn report_init(state: &BridgeState, init_tx: &mpsc::SyncSender<InitStatus>, status: InitStatus) {
     state.set_connect_phase(match &status {
         InitStatus::Ready => ConnectPhase::Connected,
@@ -2841,6 +2858,7 @@ fn run_shovel(
     outbound_rx: tokio_mpsc::Receiver<QueuedSdkCommand>,
     inbound_tx: InboundBridge,
     init_tx: mpsc::SyncSender<InitStatus>,
+    spawned: crate::time::Instant,
 ) {
     let state = inbound_tx.state.clone();
     #[cfg(all(test, unix))]
@@ -2901,6 +2919,7 @@ fn run_shovel(
         // The transport is ready. The manager's primary Hello and its
         // `PrimaryReady` barrier are the first commands the shovel serves.
         report_init(&state, &init_tx, InitStatus::Ready);
+        let connected = crate::time::now();
 
         Box::pin(drive_shovel(
             client,
@@ -2908,6 +2927,8 @@ fn run_shovel(
             identity,
             outbound_rx,
             inbound_tx,
+            spawned,
+            connected,
         ))
         .await;
     });
@@ -2989,7 +3010,10 @@ async fn drive_shovel(
     identity: LocalSdkJoinIdentity,
     mut outbound_rx: tokio_mpsc::Receiver<QueuedSdkCommand>,
     inbound_tx: InboundBridge,
+    spawned: crate::time::Instant,
+    connected: crate::time::Instant,
 ) {
+    let mut hello_joined: Option<crate::time::Instant> = None;
     struct PrivatePersonSnapshotLifetime;
     impl Drop for PrivatePersonSnapshotLifetime {
         fn drop(&mut self) {}
@@ -3342,6 +3366,7 @@ async fn drive_shovel(
                 inbound_tx.state.set_join_hold(None);
                 primary_result = joined.map(|()| spec);
                 primary = primary_result.is_ok().then_some(key);
+                hello_joined = Some(crate::time::now());
                 // The startup file splits the owner's wait for `PrimaryReady`.
                 tilo_startup_metrics::startup_mark("collab-route-joined");
                 if let Some(route) = primary.as_ref().and_then(|key| routes.get(key)) {
@@ -3447,6 +3472,7 @@ async fn drive_shovel(
                 }
                 let _ = reply.send(primary_result.clone());
                 tilo_startup_metrics::startup_mark("collab-primary-answered");
+                join_stage(spawned, connected, hello_joined);
                 // A manager still connecting settles on this answer.
                 inbound_tx.state.notify_events();
             }

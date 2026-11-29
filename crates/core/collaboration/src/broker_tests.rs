@@ -3948,3 +3948,42 @@ mod bridge {
         drop(second);
     }
 }
+
+/// An app's open waits on its route join: the shovel's connect, the answer to the Hello, and
+/// the confirmation barrier. An answer given at once is the whole of that wait, so what this
+/// holds is that no stage of the join waits on a fixed timer or backoff: the median of joins in
+/// one process stays far under a second, where any such timer would put it.
+#[cfg(unix)]
+#[test]
+fn a_route_join_waits_on_its_answer_and_not_a_timer() {
+    tilo_test_env::in_own_process(
+        module_path!(),
+        "a_route_join_waits_on_its_answer_and_not_a_timer",
+        || {
+            let mut samples = Vec::new();
+            for _ in 0..5 {
+                let (fd, _captures, thread) = stand_up_fake_broker(FakeBroker::default());
+                let began = Instant::now();
+                let manager =
+                    CollaborationManager::from_sdk_fd_for_test(fd, "so.tilo.join", Uuid::new_v4());
+                samples.push(began.elapsed());
+                drop(manager);
+                thread
+                    .join()
+                    .expect("the fake broker ends with its connection");
+            }
+            samples.sort_unstable();
+            let median = samples[samples.len() / 2];
+            assert!(
+                median < Duration::from_millis(200),
+                "a join answered at once waited on a timer: {samples:?}"
+            );
+            assert!(
+                samples
+                    .iter()
+                    .all(|sample| *sample < Duration::from_millis(1000)),
+                "a join held the app's open for a second: {samples:?}"
+            );
+        },
+    );
+}
