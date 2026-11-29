@@ -301,6 +301,12 @@ pub trait AppPages: Send + Sync {
         None
     }
 
+    /// Woken when who is here in a page's workspace may have changed: what a front page's
+    /// stream selects on beside the person's asks, so its people are drawn again at once.
+    fn presence_waker(&self) -> Option<Arc<tokio::sync::Notify>> {
+        None
+    }
+
     /// How often the stream of `page` asks what changed on it: [`LIVE_FOLLOW_EVERY`] while its
     /// view's call tiles settle, [`FOLLOW_EVERY`] otherwise.
     fn follow_every(&self, page: u64) -> std::time::Duration {

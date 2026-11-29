@@ -3807,6 +3807,7 @@ impl Daemon {
                 &workspaces,
                 (&actor, founded, serves_pages),
                 (&policy_origin, &first),
+                Some(&live),
             )?;
         }
         serve_agent_steps(&workspaces, &fanout);
@@ -9760,6 +9761,7 @@ fn serve_key_sessions(
         &tilo_app_host::policy_clock::PolicyOrigin,
         &Arc<super::first_workspace::FirstWorkspace>,
     ),
+    live: Option<&Arc<super::live_relay::Live>>,
 ) -> io::Result<()> {
     let broker = broker
         .app_action_broker()
@@ -9805,6 +9807,15 @@ fn serve_key_sessions(
         sessions,
     );
     key_sessions.pages_served().show_through(Arc::new(views));
+    // Who is here on each page is the workspace's live presence, which this device's live
+    // session says and hears: the page draws it and follows its changes, no poll of its own.
+    if let Some(live) = live {
+        key_sessions
+            .pages_served()
+            .presence_through(Arc::new(super::live_speaking::LivePresence(
+                Arc::downgrade(live),
+            )));
+    }
     key_sessions
         .pages_served()
         .notices_through(Arc::new(AppNotices {

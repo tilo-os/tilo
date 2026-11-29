@@ -128,6 +128,9 @@ pub(crate) async fn serve_pages<R, W, F, Fut>(
     // What wakes this stream when the page's view asks for a call step: the browser carries
     // the call, and hears of a step the moment the view asks for it.
     let calls = pages.calls_waker();
+    // What wakes it when who is here may have changed: a front page's people are drawn again
+    // where they stand, without waiting for the next pass.
+    let presence = pages.presence_waker();
     loop {
         // How soon this page is asked what changed: a view whose call tiles settle is followed
         // closely while they do, one showing nothing live every couple of seconds.
@@ -135,6 +138,12 @@ pub(crate) async fn serve_pages<R, W, F, Fut>(
         let asked_for_a_call = async {
             match &calls {
                 Some(calls) => calls.notified().await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+        let here_moved = async {
+            match &presence {
+                Some(presence) => presence.notified().await,
                 None => std::future::pending::<()>().await,
             }
         };
@@ -156,21 +165,10 @@ pub(crate) async fn serve_pages<R, W, F, Fut>(
             }
             () = tokio::time::sleep(follow_in), if open.is_some() => {
                 followed = true;
-                let Some((workspace_id, page)) = open else { continue };
-                match pages.act(workspace_id, page, None).await {
-                    Some(Ok(patches)) if patches.is_empty() => None,
-                    Some(Ok(patches)) => Some(PageAnswer::Changed(patches)),
-                    // A pass the page did not ask for answers nothing: the
-                    // page's own asks keep their order, and the next pass
-                    // answers what changed. A page that left hears it on its
-                    // own next ask.
-                    answered => {
-                        tracing::debug!(?answered, "a page's pass was not answered");
-                        None
-                    }
-                }
+                followed_now(pages, open).await
             }
             () = asked_for_a_call, if open.is_some() => None,
+            () = here_moved, if open.is_some() => followed_now(pages, open).await,
         };
         if let Some(answer) = answer
             && write(&mut send, &answer).await.is_err()
@@ -217,6 +215,26 @@ pub(crate) async fn serve_pages<R, W, F, Fut>(
     reader.abort();
     if let Some((workspace_id, page)) = open {
         pages.close(workspace_id, page);
+    }
+}
+
+/// What changed on the open page since it was last drawn, unasked: its window's changes and,
+/// on a front page, who is here.
+async fn followed_now(
+    pages: &dyn AppPages,
+    open: Option<(WorkspaceId, u64)>,
+) -> Option<PageAnswer> {
+    let (workspace_id, page) = open?;
+    match pages.act(workspace_id, page, None).await {
+        Some(Ok(patches)) if patches.is_empty() => None,
+        Some(Ok(patches)) => Some(PageAnswer::Changed(patches)),
+        // A pass the page did not ask for answers nothing: the page's own asks keep their
+        // order, and the next pass answers what changed. A page that left hears it on its own
+        // next ask.
+        answered => {
+            tracing::debug!(?answered, "a page's pass was not answered");
+            None
+        }
     }
 }
 

@@ -27,7 +27,7 @@ use tilo_lock::MutexRecover as _;
 
 use crate::live::Track;
 use crate::live_session::{Heard, LiveSession};
-use crate::presence::{Board, BridgedMember, Call, LiveCall, Own};
+use crate::presence::{Board, BridgedMember, Call, LiveCall, Own, Present};
 
 /// How long the schedule waits at most between two looks at what is due: a word set from
 /// elsewhere wakes it at once.
@@ -46,6 +46,9 @@ pub struct Speaker {
     state: Mutex<State>,
     moved: tokio::sync::Notify,
     heard: Mutex<Option<Heard2Apps>>,
+    /// Told when who is here may have changed: a word heard, or a run this device speaks for
+    /// arriving or leaving. What a page drawing the people waits on.
+    here: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 struct State {
@@ -164,6 +167,7 @@ impl Speaker {
             }),
             moved: tokio::sync::Notify::new(),
             heard: Mutex::new(None),
+            here: Mutex::new(None),
         });
         let weak = Arc::downgrade(&speaker);
         session.tap(
@@ -179,6 +183,29 @@ impl Speaker {
     /// Hand every other member's word in an app to `heard` as it changes.
     pub fn on_heard(&self, heard: Heard2Apps) {
         *self.heard.lock_recover() = Some(heard);
+    }
+
+    /// Tell `changed` when who is here may have changed: a member arrived or left, said a new
+    /// name or activity, or a run this device speaks for came or went. A pointer moving over a
+    /// tile is no news of who is here, and wakes nobody.
+    pub fn on_here_changed(&self, changed: Arc<dyn Fn() + Send + Sync>) {
+        *self.here.lock_recover() = Some(changed);
+    }
+
+    /// Everyone here now, as the board heard them: the names they go by, the members they are,
+    /// and what each is doing. This device's own word is not among them: the board keeps the
+    /// people it heard.
+    #[must_use]
+    pub fn present(&self) -> Vec<Present> {
+        self.state.lock_recover().board.here().cloned().collect()
+    }
+
+    /// Tell what listens that who is here may have changed.
+    fn here_may_have_moved(&self) {
+        let changed = self.here.lock_recover().clone();
+        if let Some(changed) = changed {
+            changed();
+        }
     }
 
     /// The person's shell says `own` here now, or nothing (`None`): with no shell running the
@@ -204,6 +231,9 @@ impl Speaker {
         };
         if moved {
             self.moved.notify_one();
+            // The runs this device speaks for are members here: the people drawing them hear
+            // of one coming or going at once.
+            self.here_may_have_moved();
         }
     }
 
@@ -365,13 +395,19 @@ impl Speaker {
     /// Say what is due now.
     fn pump(&self) -> Option<Duration> {
         let now = now_ms();
-        let (frames, next) = {
+        let (frames, next, moved) = {
             let mut state = self.state.lock_recover();
+            let revision = state.board.revision();
             let frames = state.board.due(now);
-            (frames, state.board.next_due(now))
+            let next = state.board.next_due(now);
+            (frames, next, state.board.revision() != revision)
         };
         if let Some(frames) = frames {
             self.publish(&frames);
+        }
+        // A pass forgets a member silent too long: they left who is here.
+        if moved {
+            self.here_may_have_moved();
         }
         next.map(|at| Duration::from_secs_f64(((at - now) / 1_000.0).max(0.0)))
     }
@@ -393,6 +429,17 @@ impl Speaker {
             }
             state.moved_words()
         };
+        // Who is here is drawn from the desk's word: a name, an activity, an arrival or a
+        // leave. An app's word, and a pointer moving over a tile, say nothing of who is here.
+        let left = heard.body.is_empty();
+        if left
+            || crate::presence::decode(&heard.body).is_some_and(|frame| {
+                frame.app == collab_types::presence::DESKTOP_APP
+                    && !matches!(frame.key, PresenceKey::Pointer { .. })
+            })
+        {
+            self.here_may_have_moved();
+        }
         if moved.is_empty() {
             return;
         }

@@ -183,6 +183,9 @@ pub(crate) struct Speaking {
     /// The apps' connections hearing each workspace's words.
     watchers: Watchers,
     next_watch: AtomicU64,
+    /// Woken when who is here in any workspace may have changed: what a page drawing the
+    /// people follows.
+    here_moved: Arc<tokio::sync::Notify>,
 }
 
 impl Speaking {
@@ -194,7 +197,37 @@ impl Speaking {
             speakers: Arc::default(),
             watchers: Arc::default(),
             next_watch: AtomicU64::new(1),
+            here_moved: Arc::default(),
         }
+    }
+
+    /// Woken when who is here may have changed.
+    pub(crate) fn moved(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.here_moved)
+    }
+
+    /// Who is here in `workspace` now, as its speaker's board heard it, as a page's people view
+    /// reads it: the names they go by, the members they are, and what each is doing.
+    pub(crate) fn present(&self, workspace: &str) -> Vec<crate::key_sessions::Present> {
+        let speaker = self
+            .speakers
+            .lock_recover()
+            .get(workspace)
+            .and_then(Weak::upgrade);
+        let Some(speaker) = speaker else {
+            return Vec::new();
+        };
+        speaker
+            .present()
+            .into_iter()
+            .map(|present| crate::key_sessions::Present {
+                label: present.label().to_owned(),
+                member: present.member.clone(),
+                user: present.user.clone(),
+                agent: present.agent(),
+                activity: present.activity().map(|(line, _)| line.to_owned()),
+            })
+            .collect()
     }
 
     /// Watch `workspace`: `sink` hears every word another member says there until the watch is
@@ -316,6 +349,8 @@ impl Speaking {
         speaker.on_heard(Arc::new(move |member, persona, frame| {
             tell_watched(&watchers, &frame.cluster, member, persona, frame, None);
         }));
+        let moved = self.moved();
+        speaker.on_here_changed(Arc::new(move || moved.notify_waiters()));
         self.speakers
             .lock_recover()
             .insert(workspace, Arc::downgrade(speaker));
@@ -695,6 +730,26 @@ impl RunVoice {
         if let Some(live) = self.live.upgrade() {
             live.speaking.say_run(&self.workspace, &self.session, None);
         }
+    }
+}
+
+/// The daemon's live presence, as the workspaces' pages read who is here: a way back to the
+/// live session that says and hears it, kept weak so a page never holds the daemon's session
+/// open.
+pub(crate) struct LivePresence(pub(crate) Weak<Live>);
+
+impl crate::key_sessions::PagePresence for LivePresence {
+    fn present(&self, workspace: &str) -> Vec<crate::key_sessions::Present> {
+        self.0
+            .upgrade()
+            .map(|live| live.speaking.present(workspace))
+            .unwrap_or_default()
+    }
+
+    fn moved(&self) -> Arc<tokio::sync::Notify> {
+        self.0
+            .upgrade()
+            .map_or_else(Arc::default, |live| live.speaking.moved())
     }
 }
 

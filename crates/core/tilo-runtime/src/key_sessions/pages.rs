@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use tilo_actions::remote::native_media::{Request, Snapshot};
 use tilo_actions::remote::{
-    APPLICATION_OPEN_ACTION, Caller, CatalogueQuery, InvocationReceipt, InvokeArgument,
+    APPLICATION_OPEN_ACTION, Caller, CatalogueQuery, Here, InvocationReceipt, InvokeArgument,
     InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget, SIGNED_ARGUMENT, SignFacts,
     WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_INVITE, pending, workspace_governance_operation,
 };
@@ -100,6 +100,30 @@ pub trait PersonNotices: Send + Sync {
     fn answer(&self, caller: &Caller, device: &[u8; 32], id: &str) -> Result<(), String>;
 }
 
+/// Someone the workspace's live presence says is here: the name everyone here calls them, the
+/// member they are when their presence names one, and what they are doing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Present {
+    pub label: String,
+    /// The member this is, as its presence names one: the agent every surface names it by.
+    pub member: Option<String>,
+    /// The person behind the device, by their root key, once its certificate named them.
+    pub user: Option<String>,
+    /// Whether an agent said this, rather than a person.
+    pub agent: bool,
+    /// What they are doing, as their presence says it.
+    pub activity: Option<String>,
+}
+
+/// The workspaces' live presence, as a page's people view reads it.
+pub trait PagePresence: Send + Sync {
+    /// Everyone `workspace`'s live presence says is here now.
+    fn present(&self, workspace: &str) -> Vec<Present>;
+
+    /// Woken when what [`Self::present`] answers may have changed.
+    fn moved(&self) -> Arc<tokio::sync::Notify>;
+}
+
 /// The pages a device serves, each by its number.
 #[derive(Clone, Default)]
 pub struct Pages(Arc<Inner>);
@@ -112,6 +136,8 @@ struct Inner {
     views: OnceLock<Arc<dyn PageViews>>,
     /// The person's notifications, once the daemon keeps them in the record of their devices.
     notices: OnceLock<Arc<dyn PersonNotices>>,
+    /// The workspaces' live presence, once the daemon runs one: who is here on a front page.
+    presence: OnceLock<Arc<dyn PagePresence>>,
     open: Mutex<HashMap<u64, Arc<Mutex<Held>>>>,
     /// How a page's view reaches the browser that shows it when it asks for a call: what the
     /// view's device cannot carry itself, because the microphone, camera and the workspace's
@@ -157,10 +183,10 @@ enum Held {
         app: String,
         /// What the page shows where the view leaves a window to the device: the desktop's.
         wells: Option<Box<DesktopWells>>,
-        /// The front page's side, which the desktop stands beside there: it carries no
-        /// element number, so the view's own elements are numbered from its root and a patch
-        /// reaches them alone. `None` on every other page.
-        side: Option<String>,
+        /// The front page's side, which the desktop stands beside there: it carries no element
+        /// number of the view's own, so a patch reaches the view alone; its people stand at
+        /// [`PEOPLE`] and are drawn again where they are. `None` on every other page.
+        side: Option<Side>,
     },
     /// The workspace's front page while its desktop's window opens: the side, shown at once,
     /// beside the place the desktop takes once it is drawn.
@@ -168,12 +194,29 @@ enum Held {
     Search(Box<Search>),
 }
 
+/// The front page's side, kept in parts so its people are drawn again where they stand: what
+/// stands before them, the people section as drawn, and what follows it.
+#[derive(Default)]
+struct Side {
+    before: String,
+    people: String,
+    after: String,
+}
+
+impl Side {
+    /// The side whole.
+    fn html(&self) -> String {
+        format!("{}{}{}", self.before, self.people, self.after)
+    }
+}
+
 /// A front page whose desktop is still opening ([`Held::Home`]).
 struct Home {
-    side: String,
+    side: Side,
     workspace_id: WorkspaceId,
     workspace: String,
     caller: Caller,
+    dispatch: SessionHost,
     /// The desktop's window, opened on a thread of its own: starting the shell's process takes
     /// longer than a page may keep its person waiting for the rest. `None` once it failed.
     opening: Option<std::sync::mpsc::Receiver<Result<OpenedView, PageRefusal>>>,
@@ -233,6 +276,12 @@ impl Pages {
     /// their devices, which every one of them shows them from. A second call is ignored.
     pub fn notices_through(&self, notices: Arc<dyn PersonNotices>) {
         let _ = self.0.notices.set(notices);
+    }
+
+    /// Draw who is here from `presence` from now on: the workspaces' live presence, which a
+    /// front page's people section reads and follows. A second call is ignored.
+    pub fn presence_through(&self, presence: Arc<dyn PagePresence>) {
+        let _ = self.0.presence.set(presence);
     }
 
     /// Ask the browser that shows the page of `app` in `workspace` for `person` to carry
@@ -367,27 +416,28 @@ impl Inner {
             // The front page is the workspace's desktop with its side beside it: the people,
             // the way into search and the apps a member opens. The side shows at once; the
             // desktop takes its place once its window has drawn ([`Self::desktop_arrived`]).
-            let side = home_side(workspace_id, &dispatch, caller)?;
+            let side = self.home_side(workspace_id, &dispatch, caller)?;
             let (sent, opening) = std::sync::mpsc::channel();
             let (views, at, certificate) = (Arc::clone(views), workspace.clone(), reader.1.clone());
-            let (dispatch, asker) = (dispatch, caller.clone());
+            let (hosted, asker) = (dispatch.clone(), caller.clone());
             std::thread::spawn(move || {
                 let opened = open_view(
                     &*views,
                     (workspace_id, &at),
-                    (&dispatch, &asker, &certificate),
+                    (&hosted, &asker, &certificate),
                     tilo_app_host::shell::SHELL_APP,
                     None,
                 );
                 // A page closed meanwhile takes nothing: its window goes with it here.
                 let _ = sent.send(opened);
             });
-            let body = beside_body(&side, DESKTOP_WAITING);
+            let body = beside_body(&side.html(), DESKTOP_WAITING);
             let page = self.hold(Held::Home(Box::new(Home {
                 side,
                 workspace_id,
                 workspace,
                 caller: caller.clone(),
+                dispatch,
                 opening: Some(opening),
             })));
             return Ok(OpenedPage {
@@ -535,16 +585,38 @@ impl Inner {
                 }
                 Ok(patches)
             }
-            (Held::App { window, wells, .. }, None) => {
+            (
+                Held::App {
+                    window,
+                    wells,
+                    side,
+                    ..
+                },
+                None,
+            ) => {
                 let mut patches = match wells {
                     Some(wells) => wells.follow(window)?,
                     None => Vec::new(),
                 };
+                // Who is here may have moved since the page drew: the people are drawn again
+                // where they stand, above the view's own elements.
+                if let Some(wells) = wells.as_ref()
+                    && let Some(side) = side.as_mut()
+                    && let Some(patch) = people_patch(
+                        side,
+                        self.people(wells.workspace_id, &wells.dispatch, &wells.caller),
+                    )
+                {
+                    patches.push(patch);
+                }
                 patches.extend(window.changed().map_err(unavailable)?);
                 Ok(patches)
             }
             // Nothing on the side acts; the desktop's place takes no act until it drew.
-            (Held::Home(_), _) => Ok(Vec::new()),
+            (Held::Home(home), _) => {
+                let people = self.people(home.workspace_id, &home.dispatch, &home.caller);
+                Ok(people_patch(&mut home.side, people).into_iter().collect())
+            }
             (Held::Search(search), act) => Ok(search.act(act)),
         }
     }
@@ -593,11 +665,23 @@ impl Inner {
         let mut held = held.lock_recover();
         self.desktop_arrived(page, &mut held, DESKTOP_WITHIN);
         let Held::App {
-            window, side, app, ..
+            window,
+            side,
+            app,
+            wells,
+            ..
         } = &mut *held
         else {
             return Ok(None);
         };
+        // The page whole is drawn again: its people are read now, not as the page drew them
+        // when it opened.
+        if let Some(wells) = wells.as_ref()
+            && let Some(side) = side.as_mut()
+        {
+            side.people = self.people(wells.workspace_id, &wells.dispatch, &wells.caller);
+        }
+        let side = side.as_ref().map(Side::html);
         let (title, css, body) = beside(
             side.as_deref(),
             window.appearance(dark).map_err(unavailable)?,
@@ -1016,6 +1100,10 @@ impl AppPages for Pages {
         Some(Arc::clone(&self.0.calls_woken))
     }
 
+    fn presence_waker(&self) -> Option<Arc<tokio::sync::Notify>> {
+        self.0.presence.get().map(|presence| presence.moved())
+    }
+
     fn follow_every(&self, page: u64) -> std::time::Duration {
         self.0.follow_every(page)
     }
@@ -1135,62 +1223,165 @@ fn app_named(dispatch: &SessionHost, caller: &Caller, name: &str) -> Result<Stri
         .ok_or(PageRefusal::NoSuchApp)
 }
 
-/// The side of the workspace's front page, beside its desktop: its way into search, who is
-/// here and what they work in, and the apps a member opens, each a link to its own page.
-fn home_side(
-    workspace_id: WorkspaceId,
-    dispatch: &SessionHost,
-    caller: &Caller,
-) -> Result<String, PageRefusal> {
-    let apps = apps(dispatch, caller)?;
-    let mut here = dispatch.here(caller).unwrap_or_default();
-    here.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut body = format!(
-        "<aside class=\"tilo-view tilo-home\"><h1 class=\"tilo-home-title\">Tilo</h1>\
-         <a class=\"tilo-home-search\" href=\"/w/{workspace_id}/{SEARCH_APP}\" \
-         aria-label=\"Search the workspace\">Search apps, actions and records</a>\
-         <a class=\"tilo-home-desktop\" href=\"/w/{workspace_id}/{DESKTOP}\">Desktop</a>"
-    );
-    // Who is here is said only when the presence says someone is: a page that claims "0
-    // here" of a workspace someone is reading is wrong about the one person it can see.
-    let count = if here.is_empty() {
+/// The number the people section stands at on the front page: above any number a view's own
+/// elements take, so the section is drawn again alone and a view's patch never reaches it.
+const PEOPLE: u32 = u32::MAX;
+
+impl Inner {
+    /// The side of the workspace's front page, beside its desktop: its way into search, who is
+    /// here and what they are doing, and the apps a member opens, each a link to its own page.
+    fn home_side(
+        &self,
+        workspace_id: WorkspaceId,
+        dispatch: &SessionHost,
+        caller: &Caller,
+    ) -> Result<Side, PageRefusal> {
+        let apps = apps(dispatch, caller)?;
+        let mut after = String::from("<ul class=\"tilo-home-apps\">");
+        for (title, name) in &apps {
+            let _ = write!(
+                after,
+                "<li><a class=\"tilo-home-app\" href=\"/w/{workspace_id}/{name}\">{icon}\
+                 <span>{title}</span></a></li>",
+                icon = initial_tile(title),
+                name = escape(name),
+                title = escape(title),
+            );
+        }
+        after.push_str("</ul></aside>");
+        Ok(Side {
+            before: format!(
+                "<aside class=\"tilo-view tilo-home\"><h1 class=\"tilo-home-title\">Tilo</h1>\
+                 <a class=\"tilo-home-search\" href=\"/w/{workspace_id}/{SEARCH_APP}\" \
+                 aria-label=\"Search the workspace\">Search apps, actions and records</a>\
+                 <a class=\"tilo-home-desktop\" href=\"/w/{workspace_id}/{DESKTOP}\">Desktop</a>"
+            ),
+            people: self.people(workspace_id, dispatch, caller),
+            after,
+        })
+    }
+
+    /// Who `workspace`'s live presence says is here now: none until the daemon hands its live
+    /// session over.
+    fn present(&self, workspace: &str) -> Vec<Present> {
+        self.presence
+            .get()
+            .map(|presence| presence.present(workspace))
+            .unwrap_or_default()
+    }
+
+    /// The people section of `workspace_id`'s front page now: the workspace's roster, those
+    /// the live presence says are here marked and saying what they do.
+    fn people(&self, workspace_id: WorkspaceId, dispatch: &SessionHost, caller: &Caller) -> String {
+        people_section(
+            &dispatch.here(caller).unwrap_or_default(),
+            &self.present(&workspace_id.to_string()),
+        )
+    }
+}
+
+/// The people section of a front page: every member of the roster a row, those the live
+/// presence says are here marked and saying what they are doing, and whoever is present but
+/// not on the roster after them.
+fn people_section(roster: &[Here], present: &[Present]) -> String {
+    // A person on two of their devices, heard twice, is one here: each member, person or name
+    // counts once.
+    let mut identities: Vec<&str> = Vec::new();
+    for shown in present {
+        let identity = shown
+            .member
+            .as_deref()
+            .or(shown.user.as_deref())
+            .unwrap_or(shown.label.as_str());
+        if !identities.contains(&identity) {
+            identities.push(identity);
+        }
+    }
+    // A page that claims "0 here" of a workspace someone is reading is wrong about them: it
+    // says who the people there are, and counts them here only as the presence says.
+    let count = if present.is_empty() {
         "People".to_owned()
     } else {
-        format!("{} here", here.len())
+        format!("{} here", identities.len())
     };
-    let _ = write!(
-        body,
-        "<section class=\"tilo-people\" aria-label=\"People\"><h2 class=\"tilo-people-count\">\
-         {count}</h2><ul class=\"tilo-people-list\">"
+    let mut html = format!(
+        "<section class=\"tilo-people\" data-p=\"{PEOPLE}\" aria-label=\"People\">\
+         <h2 class=\"tilo-people-count\">{count}</h2><ul class=\"tilo-people-list\">"
     );
-    for member in &here {
-        let what = member.works_in.as_ref().map_or_else(String::new, |window| {
-            format!(
-                "<span class=\"tilo-person-what\">{}</span>",
-                escape(&field_title(page_app_name(&window.app)))
-            )
-        });
+    let mut rows: Vec<&Here> = roster.iter().collect();
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut drawn: Vec<&Present> = Vec::new();
+    for member in rows {
+        let shown = present.iter().find(|shown| is_here(member, shown));
+        if let Some(shown) = shown {
+            drawn.push(shown);
+        }
         let _ = write!(
-            body,
-            "<li class=\"tilo-person\" data-present><span class=\"tilo-person-name\">{name}\
-             </span><span class=\"tilo-person-kind\">{kind}</span>{what}</li>",
+            html,
+            "<li class=\"tilo-person\"{present}><span class=\"tilo-person-name\">{name}</span>\
+             <span class=\"tilo-person-kind\">{kind}</span>{what}</li>",
+            present = if shown.is_some() { " data-present" } else { "" },
             name = escape(&member.name),
             kind = escape(&member.kind),
+            what = what_of(shown),
         );
     }
-    body.push_str("</ul></section><ul class=\"tilo-home-apps\">");
-    for (title, name) in &apps {
+    // Someone here the roster does not name is drawn all the same: the live session knows
+    // them before the workspace's governance lists them.
+    for shown in present.iter().filter(|shown| !drawn.contains(shown)) {
         let _ = write!(
-            body,
-            "<li><a class=\"tilo-home-app\" href=\"/w/{workspace_id}/{name}\">{icon}\
-             <span>{title}</span></a></li>",
-            icon = initial_tile(title),
-            name = escape(name),
-            title = escape(title),
+            html,
+            "<li class=\"tilo-person\" data-present><span class=\"tilo-person-name\">{name}</span>\
+             <span class=\"tilo-person-kind\">{kind}</span>{what}</li>",
+            name = escape(&shown.label),
+            kind = if shown.agent { "agent" } else { "person" },
+            what = what_of(Some(shown)),
         );
     }
-    body.push_str("</ul></aside>");
-    Ok(body)
+    html.push_str("</ul></section>");
+    html
+}
+
+/// Whether the presence `shown` is the roster's `member`: a person by the root their devices
+/// certify or the name they go by, an agent by the member its presence names — the roster keeps
+/// it as `agent:<person>/<id>` and the presence names the id alone — or by its name. An agent
+/// works for a person and its presence names that person, so it is never the person themself.
+fn is_here(member: &Here, shown: &Present) -> bool {
+    if member.kind == "person" {
+        return !shown.agent
+            && (shown.user.as_deref() == Some(member.who.as_str())
+                || shown.label.eq_ignore_ascii_case(&member.name));
+    }
+    shown.member.as_deref().is_some_and(|named| {
+        member.who == named
+            || member
+                .who
+                .strip_prefix("agent:")
+                .and_then(|agent| agent.rsplit_once('/'))
+                .is_some_and(|(_, id)| id == named)
+    }) || shown.label.eq_ignore_ascii_case(&member.name)
+}
+
+/// What someone here is doing, as their row says it.
+fn what_of(shown: Option<&Present>) -> String {
+    shown
+        .and_then(|shown| shown.activity.as_deref())
+        .map_or_else(String::new, |what| {
+            format!("<span class=\"tilo-person-what\">{}</span>", escape(what))
+        })
+}
+
+/// Draw `side`'s people again when the presence says they differ from what it shows: the
+/// section replaced whole, so its rows are the people as they are now.
+fn people_patch(side: &mut Side, people: String) -> Option<PagePatch> {
+    if side.people == people {
+        return None;
+    }
+    side.people.clone_from(&people);
+    Some(PagePatch::Replace {
+        id: PEOPLE,
+        html: people,
+    })
 }
 
 /// The page a view `shown` (`(title, css, body)`) makes, with the front page's `side` beside it
@@ -2863,6 +3054,131 @@ mod tests {
         assert!(
             results_html(rows, None, None, None, Some(&waiting))
                 .contains("Invitation emailed to ada@example.com.")
+        );
+    }
+
+    /// A member the workspace's roster names.
+    fn member(who: &str, name: &str, kind: &str) -> Here {
+        Here {
+            who: who.to_owned(),
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            works_in: None,
+            devices: Vec::new(),
+        }
+    }
+
+    /// Someone the live presence says is here.
+    fn said(
+        label: &str,
+        member: Option<&str>,
+        user: Option<&str>,
+        agent: bool,
+        activity: &str,
+    ) -> Present {
+        Present {
+            label: label.to_owned(),
+            member: member.map(str::to_owned),
+            user: user.map(str::to_owned),
+            agent,
+            activity: Some(activity.to_owned()),
+        }
+    }
+
+    #[test]
+    fn the_people_show_who_the_live_presence_says_is_here() {
+        let roster = [
+            member("bo-root", "Bo", "person"),
+            // The roster names an agent `agent:<person>/<id>`, and the agent's own name is
+            // what the workspace calls it.
+            member("agent:bo-root/grant-key", "Reviewer", "agent"),
+            member("al-root", "Al", "person"),
+        ];
+        let present = [
+            // The agent's session goes by the name its client gave it, names the agent's id
+            // alone, and works for the person whose root its presence carries.
+            said(
+                "check",
+                Some("grant-key"),
+                Some("bo-root"),
+                true,
+                "Looking at the apps",
+            ),
+            // A run the live session knows before the roster lists it is here too.
+            said("Scout", None, None, true, "Writing"),
+        ];
+        let html = people_section(&roster, &present);
+        assert!(html.contains(&format!("data-p=\"{PEOPLE}\"")), "{html}");
+        assert!(
+            html.contains("<h2 class=\"tilo-people-count\">2 here</h2>"),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<li class=\"tilo-person\" data-present>\
+                 <span class=\"tilo-person-name\">Reviewer</span>\
+                 <span class=\"tilo-person-kind\">agent</span>\
+                 <span class=\"tilo-person-what\">Looking at the apps</span></li>"
+            ),
+            "the agent is here by its own id, saying what it does: {html}"
+        );
+        assert!(
+            !html.contains(">check<"),
+            "the session's name is no second row: {html}"
+        );
+        assert!(
+            html.contains(
+                "<li class=\"tilo-person\"><span class=\"tilo-person-name\">Bo</span>\
+                 <span class=\"tilo-person-kind\">person</span></li>"
+            ),
+            "the agent working for Bo does not make Bo here: {html}"
+        );
+        assert!(
+            html.contains(
+                "<li class=\"tilo-person\"><span class=\"tilo-person-name\">Al</span>\
+                 <span class=\"tilo-person-kind\">person</span></li>"
+            ),
+            "a member away is a row, not marked here: {html}"
+        );
+        assert!(
+            html.contains(
+                "<li class=\"tilo-person\" data-present>\
+                 <span class=\"tilo-person-name\">Scout</span>\
+                 <span class=\"tilo-person-kind\">agent</span>\
+                 <span class=\"tilo-person-what\">Writing</span></li>"
+            ),
+            "someone here the roster does not name is drawn: {html}"
+        );
+    }
+
+    #[test]
+    fn a_presence_change_patches_the_open_pages_people() {
+        let roster = [member("bo-root", "Bo", "person")];
+        let reading = said("Bo", None, Some("bo-root"), false, "Reading");
+        let mut side = Side {
+            before: "<aside class=\"tilo-view tilo-home\">".to_owned(),
+            people: people_section(&roster, std::slice::from_ref(&reading)),
+            after: "</aside>".to_owned(),
+        };
+        let same = people_section(&roster, std::slice::from_ref(&reading));
+        assert!(
+            people_patch(&mut side, same).is_none(),
+            "a presence that did not move draws nothing again"
+        );
+        let writing = said("Bo", None, Some("bo-root"), false, "Writing");
+        let moved = people_section(&roster, std::slice::from_ref(&writing));
+        let patch = people_patch(&mut side, moved).expect("the activity moved: the page is told");
+        match patch {
+            PagePatch::Replace { id, html } => {
+                assert_eq!(id, PEOPLE, "the section is replaced where it stands");
+                assert!(html.contains("Writing"), "{html}");
+            }
+            other => panic!("the people are replaced, not {other:?}"),
+        }
+        assert!(
+            !side.html().contains("Reading"),
+            "the side keeps the people as drawn: {}",
+            side.html()
         );
     }
 }
