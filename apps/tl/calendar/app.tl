@@ -315,7 +315,10 @@ primary action new_event(
 /// that said when are the line's alone; everything else is the title. A line that names no day
 /// lands on the day the window is looking at, and one that names no time starts on the next
 /// quarter hour, a hour long.
-action quick_add(c: Calendars, line: Text) -> Event uses time (icon: .text_cursor, label: "Quick add") {
+action quick_add(c: Calendars, line: Text) -> Event uses time (
+    icon: .text_cursor,
+    label: "Quick add",
+) {
     let anchor = quick_anchor(c, now)
     let parts = quick_parts(line, now, anchor)
     let title = parts.at(0) ?? ""
@@ -4164,7 +4167,11 @@ scenario "a week of two accounts" {
                             read_only: false,
                         ),
                     ],
-                    services: accounts.AccountServices(mail: false, calendar: true, files: false),
+                    services: accounts.AccountServices(
+                        mail: false,
+                        calendar: true,
+                        files: false,
+                    ),
                     files_mode: "",
                     paused: false,
                     service: "caldav",
@@ -4192,7 +4199,11 @@ scenario "a week of two accounts" {
                             read_only: false,
                         ),
                     ],
-                    services: accounts.AccountServices(mail: false, calendar: true, files: false),
+                    services: accounts.AccountServices(
+                        mail: false,
+                        calendar: true,
+                        files: false,
+                    ),
                     files_mode: "",
                     paused: false,
                     service: "caldav",
