@@ -29,6 +29,7 @@ peer savedPeerCertificate
 peer certifyWithRoot
 peer channelVault
 peer hostRefusal
+peer signAskedChange
 peer entryRequest
 peer reconnectCertificate
 peer inspectInvitation

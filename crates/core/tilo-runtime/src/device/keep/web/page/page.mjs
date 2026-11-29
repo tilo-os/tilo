@@ -314,6 +314,8 @@ async function devices() {
   const {certifiedDeviceKeys} = await siteModule('device-key.mjs');
   const found = (await certifiedDeviceKeys()).map(({certificate, privateKey}) => ({
     cert: parseExact(certificate).cert,
+    certificate,
+    publicKey: Uint8Array.from(parseExact(certificate).cert.device_public_key),
     sign: async digest => new Uint8Array(await crypto.subtle.sign({name: 'Ed25519'}, privateKey, digest)),
   }));
   return found.sort((a, b) => (BigInt(b.cert.issued_at_ns) > BigInt(a.cert.issued_at_ns) ? 1 : -1));
@@ -791,6 +793,7 @@ function start() {
   const act = (element, action, field = null) => {
     const id = numberOf(element);
     if (!Number.isFinite(id)) return;
+    if (action === 'activate') pressed = askedOf(element);
     const asked = {id, target: element.dataset.t ?? null, action};
     const by = signer;
     const app = signsFor;
@@ -802,6 +805,37 @@ function start() {
       });
       ask({act: signed ? {...asked, signed} : asked}, 0, field);
     });
+  };
+
+  // What the person last pressed to run, by its fields' names (none for a row of its own): a
+  // change the page's host asks this browser to sign is signed only for a run that asks exactly
+  // that, as a device signs nothing it did not ask for.
+  let pressed = null;
+  const askedOf = element => Object.fromEntries([...(element.closest('form')?.querySelectorAll('input[name]') ?? [])]
+    .map(input => [input.name, input.value.trim()]));
+  const signedAsks = new Set();
+  // The page's host ran what the person asked, and the workspace answered that its change is this
+  // browser's device's to sign: signed here, with the device's own key, and handed back.
+  const signAsked = () => {
+    const asking = page.querySelector('[data-sign]');
+    if (!asking || !signer) return;
+    const {sign: facts, signRequest: request} = asking.dataset;
+    const asked = JSON.parse(request);
+    if (signedAsks.has(asked.invocation)) return;
+    signedAsks.add(asked.invocation);
+    const answer = value => ask({act: {id: numberOf(asking), target: null, action: {value: JSON.stringify(value)}}});
+    const by = signer;
+    const {signed: _, ...named} = asked.argument?.Json ?? {};
+    const theirs = pressed && Object.keys(named).length === Object.keys(pressed).length
+      && Object.entries(named).every(([name, value]) => String(value) === pressed[name] || value === Number(pressed[name]));
+    if (!theirs) { answer({refused: 'this browser signs only the change you asked for here.'}); return; }
+    siteModule('host.mjs')
+      .then(({loadRuntime}) => loadRuntime('peer'))
+      .then(runtime => runtime.signAskedChange(request, facts, by.certificate, by))
+      .then(signed => answer({signed: JSON.parse(signed)}), error => {
+        console.warn('page: signing a change', error);
+        answer({refused: `this browser did not sign the change: ${error?.message ?? error}`});
+      });
   };
 
   const editing = element => element?.matches?.('input,textarea,[contenteditable]') ?? false;
@@ -914,6 +948,7 @@ function start() {
     focusAsked();
     follow();
     armBrowserRows();
+    signAsked();
     // An element the patch brought in is new: it wears what the call says now, and its canvas
     // gets the next frame.
     paintCallTiles();

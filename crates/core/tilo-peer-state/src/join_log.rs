@@ -425,7 +425,7 @@ pub enum Administered {
     New,
 }
 
-fn system_time(now_ns: u64) -> SystemTime {
+pub(crate) fn system_time(now_ns: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH
         .checked_add(web_time::Duration::from_nanos(now_ns))
         .unwrap_or(SystemTime::UNIX_EPOCH)

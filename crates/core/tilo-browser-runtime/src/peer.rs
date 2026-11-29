@@ -100,6 +100,37 @@ pub fn host_refusal(wire: &str) -> Result<String, JsError> {
     serde_json::to_string(&DeviceRefusal::of(&error)).map_err(js_error)
 }
 
+/// The changes this tab's device signs for `request`, a call a page's host ran for its person
+/// and was answered `facts` for, as JSON: the host asks again with them. Signed only when the
+/// change named is the one `request` asks for
+/// ([`tilo_peer_state::asked_signing::signed_changes`]), with `deviceKey` under the certificate
+/// the browser kept for it (`certificate`, `{cert, ...}` as issued).
+///
+/// # Errors
+///
+/// Throws for a malformed argument or key, and a change the device does not sign.
+#[wasm_bindgen(js_name = signAskedChange)]
+pub async fn sign_asked_change(
+    request: String,
+    facts: String,
+    certificate: String,
+    device_key: JsValue,
+) -> Result<String, JsError> {
+    #[derive(Deserialize)]
+    struct Kept {
+        cert: DeviceCert,
+    }
+    let request = serde_json::from_str(&request).map_err(js_error)?;
+    let facts = serde_json::from_str(&facts).map_err(js_error)?;
+    let Kept { cert } = serde_json::from_str(&certificate).map_err(js_error)?;
+    let signer = PageSigner::from_js(&device_key)?;
+    let now = tilo_clock::unix_now_ns();
+    tilo_peer_state::asked_signing::signed_changes(&request, &facts, (&cert, &signer), now)
+        .await
+        .map(|changes| changes.to_string())
+        .map_err(js_error)
+}
+
 /// The page store without a surface; a desktop surface; its asset.
 fn failure_kind(surface: Option<String>, asset: Option<String>) -> FailureKind {
     match (surface, asset) {

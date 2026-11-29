@@ -130,6 +130,28 @@ pub async fn signed_again(
     Ok(again)
 }
 
+/// The changes `signer` signs for `request` on `facts`, checked as [`signed_again`] checks them,
+/// as [`SIGNED_ARGUMENT`] carries them: what a device that asked through a host of another
+/// device's (a browser tab, whose page a workspace's device serves) hands that host to ask again.
+///
+/// # Errors
+/// As [`signed_again`].
+pub async fn signed_changes(
+    request: &InvokeRequest,
+    facts: &SignFacts,
+    device: (&DeviceCert, &dyn DeviceSigner),
+    now_ns: u64,
+) -> Result<serde_json::Value, String> {
+    let now = crate::join_log::system_time(now_ns);
+    let again = signed_again(request, facts, device, now).await?;
+    Ok(match again.argument {
+        InvokeArgument::Json(mut arguments) => {
+            arguments.remove(SIGNED_ARGUMENT).unwrap_or_default()
+        }
+        _ => serde_json::Value::Null,
+    })
+}
+
 /// Whether `answered` is the change `request`, with `arguments`, asks for: a workspace's
 /// governance action ([`WorkspaceMembershipCommand::asked_by`]), or a page's `/workspaces`
 /// request to its host ([`WorkspaceMembershipCommand::of_page_request`]).

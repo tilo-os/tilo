@@ -31,7 +31,7 @@ use tilo_actions::remote::native_media::{Request, Snapshot};
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, APPLICATION_RESOURCE_PREFIX, Caller, CatalogueQuery,
     InvocationReceipt, InvokeArgument, InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget,
-    pending,
+    SIGNED_ARGUMENT, SignFacts, pending,
 };
 use tilo_actions::{ActionAddress, ActionOutput, InvocationId, InvocationUpdate};
 use tilo_lock::MutexRecover as _;
@@ -293,6 +293,7 @@ impl Inner {
                 notice: None,
                 asking: None,
                 pending: None,
+                signing: None,
             };
             let needle = address.show.as_deref().unwrap_or_default();
             search.find(needle);
@@ -1190,6 +1191,10 @@ const SEARCH_FIRST_ROW: u32 = 10;
 const SEARCH_FORM_RUN: u32 = 3;
 const SEARCH_FORM_CANCEL: u32 = 4;
 
+/// The element number of what the page asks its browser to sign ([`Signing`]), which the
+/// browser answers by.
+const SEARCH_SIGN: u32 = 5;
+
 /// The element number of that action's first field: past every row.
 const SEARCH_FIRST_FIELD: u32 = 1 << 20;
 
@@ -1207,6 +1212,29 @@ struct Search {
     asking: Option<Asking>,
     /// The action the page ran and waits on.
     pending: Option<PendingRun>,
+    /// The action the page ran that waits for the person's browser to sign its change.
+    signing: Option<Signing>,
+}
+
+/// A run the workspace answered as its caller's device's to sign, as every change of its
+/// governance is: that device is the browser showing the page, whose key never reaches this
+/// host, so the page asks it to sign the change ([`sign_html`]) and asks again with what it
+/// signed.
+struct Signing {
+    label: String,
+    /// The run as the person asked it, without anything signed for it.
+    request: InvokeRequest,
+    facts: SignFacts,
+}
+
+/// What the browser answers the page's ask to sign.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SignAnswer {
+    /// The changes its device signed, as [`SIGNED_ARGUMENT`] carries them.
+    Signed(serde_json::Value),
+    /// Why it signed nothing, in its own words.
+    Refused(String),
 }
 
 /// One row of a search page: what it says, the page it opens, or the action it runs.
@@ -1548,6 +1576,7 @@ impl Search {
             }
             PageAction::Activate if id == SEARCH_FORM_CANCEL => self.asking = None,
             PageAction::Activate if id == SEARCH_FORM_RUN => self.run_asked(),
+            PageAction::Value(answer) if id == SEARCH_SIGN => self.signed(&answer),
             PageAction::Value(text) => {
                 self.notice = None;
                 self.find(&text);
@@ -1617,10 +1646,9 @@ impl Search {
     }
 
     fn invoke(&mut self, label: String, run: RowRun, argument: InvokeArgument) {
-        let invocation = InvocationId::new();
         let request = InvokeRequest {
             asks: false,
-            invocation,
+            invocation: InvocationId::new(),
             target: run.target,
             argument,
             context: None,
@@ -1631,8 +1659,43 @@ impl Search {
             appearance: None,
             signed: None,
         };
-        let receipt = waited(self.dispatch.invoke(&self.caller, request))
-            .and_then(|admitted| admitted.map_err(unavailable));
+        self.ask(label, request, None);
+    }
+
+    /// Ask `request` and say what it answered. A change the browser is asked to sign is asked of
+    /// it, unless it signed on these `facts` already: the host did not take what it signed.
+    fn ask(&mut self, label: String, request: InvokeRequest, signed_on: Option<&SignFacts>) {
+        let invocation = request.invocation;
+        self.signing = None;
+        let answered = waited(self.dispatch.invoke(&self.caller, request.clone()));
+        // The host answers it in its receipt or as its refusal, as the way the call took decides.
+        if let Ok(
+            Err(ActionCallError::SignatureRequired(facts))
+            | Ok(InvocationReceipt {
+                status:
+                    ReceiptStatus::Rejected {
+                        error: ActionCallError::SignatureRequired(facts),
+                    },
+                ..
+            }),
+        ) = &answered
+            && signed_on != Some(&**facts)
+        {
+            // Nothing is said meanwhile: the browser signs at once, and the run's answer follows.
+            let mut request = request;
+            if let InvokeArgument::Json(arguments) = &mut request.argument {
+                arguments.remove(SIGNED_ARGUMENT);
+            }
+            let facts = (**facts).clone();
+            self.signing = Some(Signing {
+                label,
+                request,
+                facts,
+            });
+            self.notice = None;
+            return;
+        }
+        let receipt = answered.and_then(|admitted| admitted.map_err(unavailable));
         self.notice = Some(match receipt {
             Ok(InvocationReceipt {
                 status: ReceiptStatus::Accepted,
@@ -1645,6 +1708,40 @@ impl Search {
             Ok(InvocationReceipt { status, .. }) => said_of_status(&label, status),
             Err(refusal) => format!("{label}: {}", refused_words(&refusal)),
         });
+    }
+
+    /// The browser answered the page's ask to sign: the run is asked again with the changes its
+    /// device signed, or the person reads why it signed none.
+    fn signed(&mut self, answer: &str) {
+        let Some(Signing {
+            label,
+            mut request,
+            facts,
+        }) = self.signing.take()
+        else {
+            return;
+        };
+        let changes = match serde_json::from_str(answer) {
+            Ok(SignAnswer::Signed(changes)) => changes,
+            Ok(SignAnswer::Refused(reason)) => {
+                self.notice = Some(format!("{label}: {reason}"));
+                return;
+            }
+            Err(error) => {
+                self.notice = Some(format!(
+                    "{label}: this browser's answer does not read: {error}"
+                ));
+                return;
+            }
+        };
+        let mut arguments = match request.argument {
+            InvokeArgument::Json(arguments) => arguments,
+            _ => serde_json::Map::new(),
+        };
+        arguments.insert(SIGNED_ARGUMENT.to_owned(), changes);
+        request.argument = InvokeArgument::Json(arguments);
+        request.invocation = InvocationId::new();
+        self.ask(label, request, Some(&facts));
     }
 
     /// Whether the action the page waits on has settled: what it answered is then the page's
@@ -1680,6 +1777,9 @@ impl Search {
         let mut html = results_html(&self.rows, self.notice.as_deref(), self.notes.as_deref());
         if let Some(asking) = &self.asking {
             html = asking_html(&asking.label, &asking.run.fields, &asking.values) + &html;
+        }
+        if let Some(signing) = &self.signing {
+            html += &sign_html(signing);
         }
         html
     }
@@ -1845,6 +1945,17 @@ fn results_html(rows: &[SearchRow], notice: Option<&str>, notes: Option<&str>) -
 /// The results element, holding `contents`: the one element a search page patches.
 fn results_div(contents: &str) -> String {
     format!("<div class=\"tilo-search-results\" data-p=\"{SEARCH_RESULTS}\">{contents}</div>")
+}
+
+/// What the page asks its browser to sign, unseen: the change the host named (`data-sign`) for
+/// the run the person asked (`data-sign-request`), which the browser checks against what they
+/// typed before its device signs it.
+fn sign_html(signing: &Signing) -> String {
+    format!(
+        "<div hidden data-p=\"{SEARCH_SIGN}\" data-sign=\"{}\" data-sign-request=\"{}\"></div>",
+        escape(&serde_json::to_string(&signing.facts).unwrap_or_default()),
+        escape(&serde_json::to_string(&signing.request).unwrap_or_default()),
+    )
 }
 
 /// The search page `needle` reached with and the results it answers with: a field where the
