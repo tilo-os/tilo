@@ -82,6 +82,12 @@ pub struct OverflowButton {
     /// What each row of the open menu stands for: a command, or the run of commands a group
     /// row opens (`MenuItem::fold_numbered`).
     picks: Vec<tilo_ui_controls::widget::MenuPick>,
+    /// The rows before the folded commands: the app's own menu, and a separator where both the
+    /// app's menu and the row's overflow have rows.
+    app_rows: usize,
+    /// A row of the app's own menu was chosen and has run: the shell hears it happened so what it
+    /// changed is drawn.
+    app_chosen: bool,
     rect: Rect,
     viewport: Rect,
     /// Some items did not fit: the button stands in the row. Otherwise it is
@@ -113,6 +119,8 @@ impl OverflowButton {
             requested,
             chosen: None,
             picks: Vec::new(),
+            app_rows: 0,
+            app_chosen: false,
             rect: Rect::ZERO,
             viewport: Rect::ZERO,
             shown: false,
@@ -154,24 +162,39 @@ impl OverflowButton {
     /// row's order — anchored at the button, inside `viewport`.
     pub fn open(&mut self, items: Vec<MenuItem>, viewport: Rect) {
         let rows = items.into_iter().enumerate().collect();
-        self.open_picked(rows, viewport);
+        self.open_with(Vec::new(), rows, viewport);
     }
 
     /// Open the menu with `rows`, each for the action numbered with it, as
     /// [`MenuItem::fold_numbered`] folds them: a row of a group opens its run's actions.
     pub fn open_numbered(&mut self, rows: Vec<(usize, MenuItem)>, viewport: Rect) {
-        self.open_picked(rows, viewport);
+        self.open_with(Vec::new(), rows, viewport);
     }
 
-    fn open_picked(&mut self, rows: Vec<(usize, MenuItem)>, viewport: Rect) {
-        let (items, picks) = MenuItem::fold_numbered(rows);
+    /// Open the menu with the app's own `app` rows first, then a separator where the row also
+    /// folds commands, then `rows` numbered as [`MenuItem::fold_numbered`] folds them: one More
+    /// per window, the app's actions before the ones that did not fit.
+    pub fn open_with(&mut self, app: Vec<MenuItem>, rows: Vec<(usize, MenuItem)>, viewport: Rect) {
+        let (folded, picks) = MenuItem::fold_numbered(rows);
         self.picks = picks;
+        self.app_rows = app.len();
+        let mut items = app;
+        if self.app_rows > 0 && !folded.is_empty() {
+            items.push(MenuItem::Separator);
+            self.app_rows += 1;
+        }
+        items.extend(folded);
         self.menu = ContextMenu::new();
         for item in items {
             self.menu.push(item);
         }
         self.viewport = viewport;
         self.menu.open_anchored(self.rect, viewport);
+    }
+
+    /// Whether a row of the app's own menu ran: the shell draws what it changed.
+    pub fn take_app_choice(&mut self) -> bool {
+        std::mem::take(&mut self.app_chosen)
     }
 
     pub fn close(&mut self) {
@@ -204,13 +227,21 @@ impl OverflowButton {
     /// Choose `row`, as a click on it does. For a test (a capture, a drive)
     /// that drives the API without a pointer.
     pub fn choose(&mut self, row: usize) {
+        if row < self.app_rows {
+            // The app's rows run the press or callback they carry, as the menu does on a click.
+            self.menu.click_item(row);
+            self.app_chosen = true;
+            return;
+        }
         self.menu.close();
         self.chosen = self.pick_of(row, usize::MAX);
     }
 
     /// The action index the picked row stands for: the row's own, or the run member at
-    /// `nested` for a row that opened a run.
+    /// `nested` for a row that opened a run. A row of the app's own menu stands for none: its
+    /// action has run.
     fn pick_of(&self, row: usize, nested: usize) -> Option<usize> {
+        let row = row.checked_sub(self.app_rows)?;
         match self.picks.get(row) {
             Some(tilo_ui_controls::widget::MenuPick::One(index)) => Some(*index),
             Some(tilo_ui_controls::widget::MenuPick::Group(indices)) => {
@@ -218,6 +249,22 @@ impl OverflowButton {
             }
             None => Some(row),
         }
+    }
+
+    /// What a row chosen in the menu does: the app's own row runs its command, a folded row
+    /// answers the index it stands for.
+    fn take_row_choice(&mut self) -> Option<usize> {
+        if let Some((row, nested)) = self.menu.take_submenu_selection() {
+            return self.pick_of(row, nested);
+        }
+        let row = self.menu.take_selection()?;
+        if row < self.app_rows {
+            // The menu ran the app's row itself when it was clicked: it stands for no action of
+            // the row's overflow.
+            self.app_chosen = true;
+            return None;
+        }
+        self.pick_of(row, usize::MAX)
     }
 }
 
@@ -277,16 +324,9 @@ impl Widget for OverflowButton {
         if self.menu.is_open() {
             self.menu
                 .handle_event(event, &mut ctx.reborrow(ctx.path, ctx.node_id));
-            self.chosen = self
-                .menu
-                .take_submenu_selection()
-                .and_then(|(row, nested)| self.pick_of(row, nested))
-                .or_else(|| {
-                    let row = self.menu.take_selection()?;
-                    self.pick_of(row, usize::MAX)
-                })
-                .or(self.chosen);
-            if self.chosen.is_some() {
+            let choice = self.take_row_choice();
+            if choice.is_some() || self.app_chosen {
+                self.chosen = choice.or(self.chosen);
                 *ctx.handled = true;
             }
             return;
@@ -359,15 +399,8 @@ impl Widget for OverflowButton {
             .menu
             .perform_semantic_action(target, action, state, path)
         {
-            self.chosen = self
-                .menu
-                .take_submenu_selection()
-                .and_then(|(row, nested)| self.pick_of(row, nested))
-                .or_else(|| {
-                    let row = self.menu.take_selection()?;
-                    self.pick_of(row, usize::MAX)
-                })
-                .or(self.chosen);
+            let choice = self.take_row_choice();
+            self.chosen = choice.or(self.chosen);
             return true;
         }
         Widget::perform_semantic_action(&mut self.button, target, action, state, path)
@@ -511,6 +544,47 @@ mod tests {
                 Some(3),
                 "the row after it keeps its place"
             );
+        }
+
+        // The app's own rows stand before the ones that did not fit, a divider between them: one
+        // More per window. Choosing one of the app's rows runs it and says so, and a menu of the
+        // app's rows alone opens too.
+        phase the_app_s_own_rows_stand_before_the_ones_that_did_not_fit;
+        {
+            use std::cell::Cell;
+            use std::rc::Rc;
+            let mut button = OverflowButton::new("more");
+            let ran = Rc::new(Cell::new(0));
+            let flag = Rc::clone(&ran);
+            button.open_with(
+                vec![
+                    MenuItem::action("Copy link", move || flag.set(flag.get() + 1)),
+                    MenuItem::selection("Settings"),
+                ],
+                vec![(0, MenuItem::selection("Archive"))],
+                Rect::new(0.0, 0.0, 800.0, 600.0),
+            );
+            assert_eq!(
+                button.menu_labels(),
+                ["Copy link", "Settings", "Archive"],
+                "the app's rows first, then the row's own"
+            );
+            button.choose(0);
+            assert_eq!(ran.get(), 1, "an app row runs its own command");
+            assert!(button.take_app_choice(), "the shell hears it happened");
+            assert_eq!(button.take_choice(), None, "and it stands for no action behind");
+            button.open_with(
+                vec![MenuItem::action("Copy link", || {})],
+                Vec::new(),
+                Rect::new(0.0, 0.0, 800.0, 600.0),
+            );
+            assert_eq!(
+                button.menu_labels(),
+                ["Copy link"],
+                "an app's rows alone open with no divider"
+            );
+            button.choose(0);
+            assert!(button.take_app_choice());
         }
 
         phase the_commands_behind_the_button_are_named_to_assistive_technology;
