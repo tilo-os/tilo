@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use taffy::{NodeId, Size, Style, TaffyTree};
+use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use vello::Scene;
 use vello::kurbo::{
     Affine, Arc, BezPath, Ellipse, Line, Point, Rect, RoundedRect, Shape as _, Stroke,
@@ -510,6 +510,10 @@ impl Shape {
 }
 
 /// Shapes drawn with the design system over a box of their own.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a drawing's layout flags are independent, and a bitfield would hide what each says"
+)]
 #[derive(Default)]
 pub struct Drawing {
     /// The shapes of the latest reading: what the drawing comes to rest at.
@@ -519,6 +523,9 @@ pub struct Drawing {
     pub(crate) value: Option<f64>,
     pub(crate) width: f32,
     pub(crate) height: f32,
+    /// Whether it takes the width of the box it stands in: a drawing that names no width fills
+    /// its column, while one that names a width stands at that size.
+    pub(crate) fills_width: bool,
     /// How emphatic its motion is, over the theme's.
     pub(crate) feel: Feel,
     /// The theme its shapes are drawn in, when it names one the toolkit ships: a preview of a
@@ -1012,8 +1019,16 @@ impl Widget for Drawing {
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
         self.layout_dirty = false;
+        let size = if self.fills_width {
+            Size {
+                width: Dimension::percent(1.0),
+                height: Dimension::length(self.height),
+            }
+        } else {
+            Size::from_lengths(self.width, self.height)
+        };
         let style = Style {
-            size: Size::from_lengths(self.width, self.height),
+            size,
             flex_shrink: 0.0,
             ..Default::default()
         };

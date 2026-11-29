@@ -123,9 +123,11 @@ impl Described for Drawing {
     )]
     fn set_props(&mut self, props: DrawingProps) -> bool {
         let height = props.height.unwrap_or(48.0);
+        let fills_width = props.width.is_none();
         let size = (props.width.unwrap_or(height) as f32, height as f32);
-        if size != (self.width, self.height) {
+        if size != (self.width, self.height) || fills_width != self.fills_width {
             (self.width, self.height) = size;
+            self.fills_width = fills_width;
             self.layout_dirty = true;
         }
         self.feel = props.motion;
