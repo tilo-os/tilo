@@ -530,6 +530,12 @@ impl StudioSurface {
         Ok(())
     }
 
+    /// Put the screenshot's receipt away once it has been read long enough, as
+    /// the bar does when a frame draws it. Whether it went.
+    pub fn expire_receipt(&mut self) -> bool {
+        self.widget.expire_receipt()
+    }
+
     /// Mark the last screenshot up, as the action `effect` names: the editor
     /// opens on it, and the stroke it gives is drawn on it as a drag with
     /// that tool is.

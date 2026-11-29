@@ -145,6 +145,15 @@ impl Layer {
         self.widgets.set_placement(placement);
     }
 
+    /// Put the bar's screenshot receipt away once it has been read long enough.
+    /// Whether it went.
+    pub(crate) fn expire_receipt(&mut self) -> bool {
+        self.widgets
+            .host_mut()
+            .widget_mut::<StudioSurface>()
+            .is_some_and(StudioSurface::expire_receipt)
+    }
+
     /// Draw nothing of the studio until [`Self::shown`]: the compositor is
     /// reading a frame of the desktop, and nothing of the studio is in it.
     pub(crate) fn hide(&self) {

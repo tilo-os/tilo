@@ -68,6 +68,10 @@ use crate::nearby_send::Served;
 /// happened share one encode.
 const FRAME_INTERVAL: Duration = Duration::from_millis(1_000 / 30);
 
+/// How long a screenshot's receipt stays on the bar: as long as the widget that draws it keeps it,
+/// so the studio goes when it has been read whether or not a frame draws it.
+const RECEIPT_SHOWN: Duration = Duration::from_millis(5_500);
+
 /// Frames dropped in a row before the person is told again that the encoder cannot keep up.
 const FALLING_BEHIND: u64 = 30;
 
@@ -122,6 +126,9 @@ pub(crate) struct CaptureStudio {
     sent: Option<Sent>,
     /// Why the last capture the person took did not come out, while the bar says so.
     failed: Option<Failed>,
+    /// When a screenshot's receipt went up on the bar: it is read long enough after, and the
+    /// studio goes then, whether or not a frame drew the receipt since.
+    receipt_read_at: Option<Instant>,
     /// How many of the person's captures did not come out: what tells two alike failures apart, so
     /// taking the same capture again says it again.
     failures: u64,
@@ -279,6 +286,7 @@ pub(crate) fn mount(
         nearby: nearby.cloned(),
         sent: None,
         failed: None,
+        receipt_read_at: None,
         failures: 0,
         unread_said: None,
         asking: None,
@@ -384,6 +392,18 @@ impl CaptureStudio {
         // stands for.
         self.take_presses(compositor);
         self.publish_activity();
+        // A receipt read long enough takes the studio with it: what the person kept is said, and
+        // the desktop comes back without a press.
+        if let Some(at) = self.receipt_read_at
+            && at.elapsed() >= RECEIPT_SHOWN
+        {
+            self.receipt_read_at = None;
+            // The bar says when its receipt is done being read; one the person is
+            // choosing where to send is not, and stays.
+            if self.layer.borrow_mut().expire_receipt() {
+                self.presentation().dismissed();
+            }
+        }
     }
 
     /// Take up what became of the recorder's work since the last pass.
@@ -865,6 +885,7 @@ impl CaptureStudio {
             reply: None,
             answer,
         });
+        self.receipt_read_at = Some(Instant::now());
     }
 
     /// Put the marked picture on the clipboard.
@@ -1016,7 +1037,16 @@ impl CaptureStudio {
             .failed_shot
             .as_ref()
             .and_then(|shot| shot.at.checked_add(FAILED_SHOWN));
-        feeding.into_iter().chain(shot).chain(failed).min()
+        // A receipt on the bar is read long enough: the pass that puts the studio away is due then.
+        let receipt = self
+            .receipt_read_at
+            .and_then(|at| at.checked_add(RECEIPT_SHOWN));
+        feeding
+            .into_iter()
+            .chain(shot)
+            .chain(failed)
+            .chain(receipt)
+            .min()
     }
 
     /// Take one frame into the recorder when it is due: read back here, and handed to the worker,

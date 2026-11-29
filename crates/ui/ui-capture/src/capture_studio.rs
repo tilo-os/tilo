@@ -961,7 +961,7 @@ impl CaptureStudio {
         let Some(receipt) = self.screenshot_receipt.as_ref() else {
             return false;
         };
-        if self.screenshot_pin_pending {
+        if self.screenshot_pin_pending || self.send_menu.is_some() {
             return false;
         }
         if tilo_ui::time::now().saturating_duration_since(receipt.shown_at)
