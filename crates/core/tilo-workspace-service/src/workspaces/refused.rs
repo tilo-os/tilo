@@ -268,15 +268,19 @@ impl Workspaces {
     /// Every refusal standing in `workspace`, read back from its records: what
     /// its members read as the content this host stopped keeping.
     pub async fn refusals(&self, workspace: &str) -> Vec<Refusal> {
-        let Ok(routes) = self.workspace_document_routes(workspace).await else {
+        // The refusal records alone, as the store indexes them by their kind, read without the
+        // workspace's lock: never every record of every app the workspace keeps.
+        let Ok(reading) = self.reading_now(workspace).await else {
             return Vec::new();
         };
+        let documents: Vec<String> = {
+            use tilo_lock::MutexRecover as _;
+            let store = reading.store.lock_recover();
+            store.ids_of(KIND).map(str::to_owned).collect()
+        };
         let mut standing = BTreeMap::new();
-        for (app, document) in routes {
-            if !collab_types::is_content_refusal_document(&document) {
-                continue;
-            }
-            let Ok(Some(bytes)) = self.resource_document(workspace, &app, &document).await else {
+        for document in documents {
+            let Ok(Some(bytes)) = self.resource_document(workspace, APP, &document).await else {
                 continue;
             };
             if let Some(refusal) = Refusal::of_document(&bytes)
