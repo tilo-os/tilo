@@ -397,6 +397,7 @@ d-il4udwem = Planseite
     .w-resume = Fortsetzen
     .w-pause = Pausieren
     .w-remove-the-backup = Sicherung entfernen
+    .w-records = Einträge
 
 d-xdwodzq3 = Laufzeile
     .w-sent = { $records_text }, { $files_text }, { $size }; { $size2 } gesendet
@@ -504,7 +505,31 @@ d-7lta4opr = Einrichtungsblatt
     .w-backed-up-while-is-on = Gesichert, solange { $this_device_name } läuft
     .w-another-disk-of-this-device-or = Eine weitere Platte dieses Geräts oder ein anderswo synchronisierter Ordner
     .w-folder-on-the-drive = Ordner auf dem Laufwerk
+    .w-choose-what-to-back-up = Wähle, was gesichert wird
+    .w-everything-in = Alles in { $here_name }
+    .w-only-what-keeps-with-its-whole = Nur, was { $name } enthält, mit seinem ganzen Verlauf
 
 d-7z4uqamk = Entwurfszeile
     .w-one-fewer = Einen weniger: { $label }
     .w-one-more = Einen mehr: { $label }
+
+d-2zrpcv7o = Entwurf: nur diese Apps
+    .doc = Die Apps, deren Einträge die Sicherung enthält, nach ID; leer heißt die aller Apps.
+
+d-3lrdingx = Arbeitendes Gerät
+    .w-another-device = ein anderes Gerät
+
+d-6tjbu3uz = Fortschritt
+    .w-of-items-of-on = { $done_items } von { $total_items } Einträgen, { $size } von { $size2 }, auf { $working_device }
+    .w-starting-on = Beginnt auf { $working_device }
+
+d-6uotuoni = Alles sichern
+    .doc = Die Einträge aller Apps in die Sicherung aufnehmen, die das Blatt einrichtet.
+
+d-fhqx3ijl = Gesicherte Inhalte
+    .w-everything = Alles
+
+d-ug6tw3jk = App wählen
+    .doc = Die Einträge der App `key` in die Sicherung aufnehmen, die das Blatt einrichtet, oder nicht mehr.
+
+d-ug6tw3jk-key = Schlüssel

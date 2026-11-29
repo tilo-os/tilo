@@ -43,6 +43,8 @@ type Backups (untitled: "Backups") {
     /// The sheet's answers. The place is a connected account (`""`), a drive or a folder of this
     /// device ([`plans.Plan`]'s `place`), with the drive's or the device's name.
     draft_name: Text = ""
+    /// The apps whose records the backup keeps, by id; every app's when empty.
+    draft_only: List<Text>
     draft_place: Text = ""
     draft_account: Text = ""
     draft_place_name: Text = ""
@@ -147,6 +149,30 @@ fn newest(p: plans.Plan) -> Option<plans.RunRow> {
 
 fn busy(p: plans.Plan) -> Bool {
     p.working != ""
+}
+
+/// How far the work under way has got, as the device doing it last told: what it went through
+/// of all it goes through, and their size.
+fn progress_words(p: plans.Plan) -> Text {
+    if p.total_items == 0 {
+        "Starting on {working_device(p)}"
+    } else {
+        "{p.done_items} of {p.total_items} items, {std.size(p.done_bytes)} of {std.size(p.total_bytes)}, on {working_device(p)}"
+    }
+}
+
+/// The share of the work done, from 0 to 1; `none` before the device has told how much there is.
+fn progress_share(p: plans.Plan) -> Option<Float> {
+    if p.total_bytes > 0 {
+        .some(p.done_bytes.to_float() / p.total_bytes.to_float())
+    } else if p.total_items > 0 {
+        .some(p.done_items.to_float() / p.total_items.to_float())
+    } else { .none }
+}
+
+/// The device doing the work, by the name the person gave it.
+fn working_device(p: plans.Plan) -> Text {
+    device.devices.devices.find(d -> d.id == p.working_on)?.label ?? "another device"
 }
 
 fn damaged(p: plans.Plan) -> Int {
@@ -404,6 +430,7 @@ action new_plan(b: Backups) (icon: .plus, label: "New backup") {
     b.step = "what"
     b.changing = ""
     b.draft_name = ""
+    b.draft_only = []
     b.draft_place = ""
     b.draft_account = ""
     b.draft_place_name = ""
@@ -524,10 +551,39 @@ action finish_setup(b: Backups) uses time (icon: .check, label: "Set up the back
             weekly: b.draft_weekly,
             monthly: b.draft_monthly,
         )
+        if not b.draft_only.is_empty() {
+            plans.set_sources(plans.plans, plan: id, sources: [here_id()], only: b.draft_only)
+        }
         b.plan = id
     }
     b.setting_up = false
     b.changing = ""
+}
+
+/// Keeps the records of the app `key` too, or no longer, in the backup the sheet sets up.
+action choose_app(b: Backups, key: Text) {
+    b.draft_only = if b.draft_only.contains(key) {
+        b.draft_only.filter(x -> x != key)
+    } else { b.draft_only + [key] }
+}
+
+/// Keeps every app's records in the backup the sheet sets up.
+action keep_everything(b: Backups) {
+    b.draft_only = []
+}
+
+/// The apps whose records a backup can keep: those the workspace runs, by name.
+fn keepable_apps() -> List<device.App> {
+    device.apps.installed.filter(a -> a.key != "so.tilo.backups").sort_by(a -> a.name.lower())
+}
+
+/// What plan `p` keeps of its workspace, in words.
+fn kept_words(p: plans.Plan) -> Text {
+    if p.only.is_empty() {
+        "Everything"
+    } else {
+        p.only.map(id -> device.apps.installed.find(a -> a.key == id)?.name ?? id).join(", ")
+    }
 }
 
 /// Shows plan `p`.
@@ -803,10 +859,14 @@ view shell(b: Backups, p: plans.Plan) {
 /// One plan: how it stands, its runs, and what it keeps, where, how often and how long.
 view plan_page(b: Backups, p: plans.Plan) {
     if busy(p) {
-        ui.Banner(working_words(p), message: p.working_on, kind: .info, action: "Stop") {
+        ui.Banner(working_words(p), message: progress_words(p), kind: .info, action: "Stop") {
             on act: stop(b, p)
         }
-        ui.ProgressBar(label: working_words(p))
+        if let share = progress_share(p) {
+            ui.ProgressBar(share, label: working_words(p))
+        } else {
+            ui.ProgressBar(label: working_words(p))
+        }
     }
     if p.failure != "" {
         ui.Banner(
@@ -892,6 +952,7 @@ view plan_page(b: Backups, p: plans.Plan) {
     ui.Section(title: "What it keeps") {
         ui.PropertyList {
             ui.Property("Workspaces", sources_line(p))
+            ui.Property("Records", kept_words(p))
             ui.Property("Kept in", place_line(p))
             ui.Property(
                 "Sealed",
@@ -1145,14 +1206,28 @@ view setup_sheet(b: Backups) {
             }
             if b.step == "what" {
                 stack(gap: .related) {
-                    ui.ListRow(
-                        title: here_name(),
-                        secondary: "Every record with its whole history, its files, its members and its rules",
-                        icon: .circle_check,
-                    )
                     stack(gap: .tight) {
                         ui.Text("Name", role: .label)
                         ui.TextInput(bind: b.draft_name, placeholder: here_name())
+                    }
+                    ui.Text("Choose what to back up", role: .label)
+                    ui.ListRow(
+                        title: "Everything in {here_name()}",
+                        secondary: "Every record with its whole history, its files, its members and its rules",
+                        icon: if b.draft_only.is_empty() { .circle_check } else { .circle },
+                    ) {
+                        on activate: keep_everything(b)
+                    }
+                    for a in keepable_apps() {
+                        ui.ListRow(
+                            title: a.name,
+                            secondary: "Only what {a.name} keeps, with its whole history",
+                            icon: if b.draft_only.contains(a.key) {
+                                .circle_check
+                            } else { .circle },
+                        ) {
+                            on activate: choose_app(b, a.key)
+                        }
                     }
                     ui.Text(
                         "No keys of devices or people are ever in a backup.",

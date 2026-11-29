@@ -25,6 +25,10 @@ use crate::work::{self, Actor, NotTaken, Turn};
 /// its claim.
 const WATCH_MS: u64 = 250;
 
+/// How often at most the plan is told how far its work has got: every device of an owner reads
+/// it from there, and each telling is a change of the plan's record.
+const TELL_MS: i64 = 2_000;
+
 /// How long after its last verification a plan's newest run is verified again by itself.
 const VERIFY_EVERY_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -609,6 +613,7 @@ impl Runner {
                 })
             }
         });
+        let mut told = (Progress::default(), 0_i64);
         loop {
             tokio::select! {
                 done = &mut task => {
@@ -637,6 +642,20 @@ impl Runner {
                             "sent_bytes": moved.sent_bytes,
                         },
                     }));
+                    let now_ms = tilo_clock::unix_now_ms_i64();
+                    if moved != told.0 && now_ms.saturating_sub(told.1) >= TELL_MS {
+                        told = (moved, now_ms);
+                        let telling = self.apply(workspace, BackupPlans::WORK_MOVED.with((
+                            tilo_resource::Id::from_raw(id.to_owned()),
+                            moved.items_done,
+                            moved.items,
+                            moved.bytes_done,
+                            moved.bytes,
+                        ))).await;
+                        if let Err(error) = telling {
+                            tracing::debug!(?error, "how far a backup got was not told");
+                        }
+                    }
                 }
             }
         }

@@ -103,6 +103,12 @@ pub struct Plan {
     pub working_on: String,
     pub job: String,
     pub began_ms: i64,
+    /// How far the work under way has got, as the device doing it last told: the items done of
+    /// all it goes through, and their bytes.
+    pub done_items: u64,
+    pub total_items: u64,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
     /// The lease the device at work holds while it works: once it is over, the work is.
     pub claim: String,
     /// When the newest kept run was made.
@@ -630,6 +636,35 @@ impl BackupPlans {
         kept.job = job;
         kept.claim = claim;
         kept.began_ms = at_ms;
+        kept.done_items = 0;
+        kept.total_items = 0;
+        kept.done_bytes = 0;
+        kept.total_bytes = 0;
+        Ok(())
+    }
+
+    /// A backup's work got further.
+    ///
+    /// The work under way got this far: `done_items` of `total_items`, `done_bytes` of
+    /// `total_bytes`.
+    #[action(housekeeping)]
+    pub fn work_moved(
+        &mut self,
+        plan: Id,
+        done_items: u64,
+        total_items: u64,
+        done_bytes: u64,
+        total_bytes: u64,
+    ) -> Result<(), Refusal> {
+        let kept = self.plan(&plan)?;
+        if kept.working.is_empty() {
+            // Told after the work ended: nothing goes any more.
+            return Ok(());
+        }
+        kept.done_items = done_items;
+        kept.total_items = total_items;
+        kept.done_bytes = done_bytes;
+        kept.total_bytes = total_bytes;
         Ok(())
     }
 

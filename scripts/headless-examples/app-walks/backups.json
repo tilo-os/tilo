@@ -39,7 +39,7 @@
     },
     {
       "id": "setup",
-      "said": "Setting one up opens one sheet, on what it keeps",
+      "said": "Setting one up opens one sheet, on what it keeps: everything, or the apps chosen",
       "ops": {
         "tl": [
           {
@@ -49,6 +49,13 @@
           },
           {
             "wait_for": "No keys of devices or people are ever in a backup."
+          },
+          {
+            "must": {
+              "see": [
+                "Choose what to back up"
+              ]
+            }
           }
         ]
       }

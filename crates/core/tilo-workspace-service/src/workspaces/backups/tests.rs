@@ -909,6 +909,22 @@ async fn a_stopped_run_leaves_no_partial_run() {
     while setup.account.place.sent().0 < 3 {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
+    // How far the run got stands in the plan, where every device of the owners reads it.
+    let mut told = setup.plan().await;
+    for _ in 0..250 {
+        if told.total_items > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        told = setup.plan().await;
+    }
+    assert!(
+        told.total_items >= 40 && told.done_items < told.total_items,
+        "{} of {} items",
+        told.done_items,
+        told.total_items
+    );
+    assert!(told.total_bytes >= 40 * 80_000 && told.done_bytes < told.total_bytes);
     setup
         .apply(BackupPlans::STOP_WORK.with((Id::from_raw(PLAN.to_owned()), now.saturating_add(1))))
         .await;
