@@ -14,10 +14,12 @@
 //!
 //! An invocation the app made of its own action through this same api is a
 //! press of the person's when their own press reached one of its windows
-//! ([`AppBrokerState::pressed_own_call`]): a request continuing it is decided
+//! ([`AppBrokerState::pressed_app_call`]): a request continuing it is decided
 //! as that person's, like any invocation they asked for. With no press behind
 //! it, it speaks for the app, not for the person: a request continuing it is
-//! decided as the app's own, as if it named no invocation.
+//! decided as the app's own, as if it named no invocation. A call of another
+//! app's action the window's code makes for the person's press is theirs the
+//! same way, and uses that press up.
 //!
 //! Opening an application (another app by its workspace `open`
 //! (`ApplicationLaunch`), a resource in its app (`application:<workspace>:<app>`
@@ -208,29 +210,25 @@ impl AppBrokerState {
 }
 
 impl AppBrokerState {
-    /// Who pressed, when application `app_id`'s `message` is its call of its own
-    /// action, naming no invocation it continues, that a person's own press
-    /// in one of its windows made: the serial `press` the call names, attested
-    /// for the window of `peer_id` and used up here ([`Self::person_pressed`]).
-    /// That is the press of whoever made it, admitted as theirs. An app cannot
-    /// make one by itself: its call of its own action with no attested press
-    /// behind it is its own.
-    pub(super) async fn pressed_own_call(
+    /// Who pressed, when application `app_id`'s `message` is a call, naming no
+    /// invocation it continues, that a person's own press in one of its windows
+    /// made: its own action, or another app's the window's code calls for the
+    /// press (the Assistant's sign-in asking the workspace's model providers).
+    /// The serial `press` the call names is attested for the window of
+    /// `peer_id` and used up here ([`Self::person_pressed`]), so one press
+    /// makes one call, admitted as whoever made it. An app cannot make one by
+    /// itself: its call with no attested press behind it is its own.
+    pub(super) async fn pressed_app_call(
         &self,
         peer_id: u64,
         app_id: &str,
-        person: &Caller,
         message: &RemoteActionMessage,
         press: Option<u32>,
     ) -> Option<super::presses::Pressed> {
         let RemoteActionMessage::Invoke(invoke) = message else {
             return None;
         };
-        if press.is_none()
-            || invoke.on_behalf_of.is_some()
-            || opens_application(invoke, app_id)
-            || !self.app_owns(person, app_id, invoke)
-        {
+        if press.is_none() || invoke.on_behalf_of.is_some() || opens_application(invoke, app_id) {
             return None;
         }
         let call = tilo_actions::remote::press_call(&invoke.target.address, &invoke.argument);

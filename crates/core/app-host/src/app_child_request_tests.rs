@@ -418,6 +418,43 @@ async fn a_call_continuing_the_persons_press_is_theirs_and_an_app_cannot_make_on
         .await;
 }
 
+/// A window's code calls another app's action for the person's press (the Assistant's sign-in
+/// asking the workspace's model providers): the call is theirs, decided and delivered as them,
+/// though the app holds no grant there. The press makes that one call; the app's next call naming
+/// it, and one naming no press, are the app's own and refused.
+#[tokio::test(flavor = "current_thread")]
+async fn a_press_makes_the_one_call_of_another_apps_action_its_window_sends_theirs() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = Environment::new(true);
+            let (rig, _launcher) = pressed_opens_rig(&env).await;
+            let mut notes = publish_notes(&rig, &env);
+            let app = rig.worker.handle.clone();
+
+            rig.state.note_press(WINDOW, 7, None);
+            let pressed = new_note(None);
+            let made = app_asks_pressed(&app, pressed.clone(), Some(7)).await;
+            assert!(admitted(&made), "{made:?}");
+            let note = notes.try_recv().expect("Notes runs the call");
+            assert_eq!(note.invocation, pressed.invocation);
+            assert_eq!(
+                note.actor,
+                tilo_actions::Actor::from(tilo_actions::MemberId::person(person_id_for_root(
+                    env.cert.user_public_key
+                ))),
+                "decided and delivered as the person who pressed"
+            );
+
+            let again = app_asks_pressed(&app, new_note(None), Some(7)).await;
+            assert!(refused(&again), "the press made one call: {again:?}");
+            let unpressed = app_asks(&app, new_note(None)).await;
+            assert!(refused(&unpressed), "{unpressed:?}");
+            assert!(notes.try_recv().is_err(), "nothing more reached Notes");
+            rig.stop().await;
+        })
+        .await;
+}
+
 /// The words `answer` refuses with, when it refuses a call whose press the compositor never
 /// attested.
 fn refused_in_words(answer: &tilo_actions::remote::RemoteActionMessage) -> Option<String> {

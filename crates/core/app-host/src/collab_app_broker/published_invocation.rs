@@ -36,8 +36,8 @@ pub(super) enum InvocationCaller {
         admitted: Box<AdmittedJoinIdentity>,
         // Captured at request ownership, never rebound at admission or effect.
         time: Option<crate::policy_clock::PolicyTime>,
-        /// The app's call of its own action that the person's own press in
-        /// its window made ([`AppBrokerState::pressed_own_call`]): theirs, not
+        /// The app's call that the person's own press in
+        /// its window made ([`AppBrokerState::pressed_app_call`]): theirs, not
         /// the app's, so what its code asks while it runs is decided as them.
         pressed: bool,
     },
@@ -48,7 +48,7 @@ pub(super) enum InvocationCaller {
 
 impl InvocationCaller {
     /// Whether this invocation was the person's own press in an app's window
-    /// ([`AppBrokerState::pressed_own_call`]): what its code asks while it runs
+    /// ([`AppBrokerState::pressed_app_call`]): what its code asks while it runs
     /// is the person's act, and a request continuing it keeps that standing.
     pub(super) fn the_persons_press(&self) -> bool {
         matches!(self, Self::Local { pressed: true, .. })

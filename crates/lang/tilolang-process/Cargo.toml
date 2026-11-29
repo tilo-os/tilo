@@ -238,6 +238,9 @@ tilolang = { path = "../tilolang" }
 tilo-desktop-search = { path = "../../desktop/desktop-search", features = ["indexes"] }
 # The device's search index the palette reads, as the daemon keeps it.
 tilo-workspace-search = { path = "../../core/workspace-search" }
+# The workspace's model providers as a device publishes their package: what the Assistant's
+# window calls them by.
+tilo-workspace-records = { path = "../../core/workspace-records" }
 # The native app's data home a test grants the host, as the session does.
 tempfile.workspace = true
 # The replies the test's broker awaits from the instance's action directory.

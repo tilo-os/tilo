@@ -171,3 +171,62 @@ impl tilo_actions::remote::Admits for ModelSteps {
         Ok(crate::landing::off_loop(view.ask_in(workspace, target, arguments)).map(outcome))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tilo_actions::remote::{Admits as _, RemoteActionTarget};
+
+    use super::*;
+
+    const ASSISTANT: &str = "so.tilo.assistant";
+    const WORKSPACE: &str = "0b5e6f3a-58f4-4c55-9a31-6f1d2c0e7a10";
+
+    /// A call of the providers' first step, as an app's window sends it.
+    fn step() -> InvokeRequest {
+        let action = steps().next().expect("the providers declare a step").id;
+        InvokeRequest {
+            asks: false,
+            invocation: tilo_actions::InvocationId::new(),
+            target: RemoteActionTarget {
+                provider: model_providers::PROVIDER.to_owned(),
+                address: ActionAddress::new(model_providers::RESOURCE, action),
+            },
+            argument: InvokeArgument::Json(Map::new()),
+            context: None,
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        }
+    }
+
+    /// Why the seat would not carry `caller`'s call out, with no daemon behind it.
+    fn refusal(caller: &Caller) -> String {
+        match ModelSteps::session(None).start(caller, &step(), &Admitted::default()) {
+            Ok(_) => panic!("a seat with no daemon carries no step out"),
+            Err(why) => why,
+        }
+    }
+
+    /// The person's press in an app's window is theirs, the app only the means: the seat takes
+    /// the step as theirs. The app calling by itself chooses no model.
+    #[test]
+    fn a_persons_press_in_an_app_chooses_the_model_and_the_app_alone_does_not() {
+        let person = Caller::authenticated([1; 32], [2; 32])
+            .in_workspace(WORKSPACE)
+            .through_app(ASSISTANT);
+        let why = refusal(&person);
+        assert!(
+            why.contains("reaches no device daemon"),
+            "the person's press passes the seat's check: {why}"
+        );
+        let app = Caller::launched(ASSISTANT).in_workspace(WORKSPACE);
+        assert_eq!(
+            refusal(&app),
+            "only you choose the models your workspace runs on",
+            "the app on its own is refused"
+        );
+    }
+}

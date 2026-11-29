@@ -735,55 +735,22 @@ impl JoinedChannel {
             } else {
                 (state.continued_caller(peer_id, &request.message), None)
             };
-            let caller = match decided {
-                Some(Ok(caller)) => {
-                    if let tilo_actions::remote::RemoteActionMessage::Invoke(invoke) =
-                        &request.message
-                        && invoke.on_behalf_of.is_some()
-                    {
-                        state.made_child_call(peer_id, invoke.invocation, &caller);
-                    }
-                    caller
-                }
-                Some(Err(refused)) => return Ok(*refused),
-                None if current.agent_id.is_some() => person.clone(),
-                // A declared step of an invocation the app made of itself (a press in its window)
-                // is the person's who pressed.
-                None if serving.is_some() => person.clone(),
-                None => match state.app_api(&person, &route.app_id, &request.message) {
-                    Ok(caller) => caller,
-                    Err(refusal) => return Ok(*refusal),
-                },
-            };
-            // A call of the app's own kept for its person is followed and cancelled where it waits.
-            if let Some(answer) =
-                state.answer_kept_app_call(&route.app_id, &caller, &request.message)
-            {
-                return answer.await;
-            }
-            if tilo_actions::remote::refuse(
-                &request.message,
-                tilo_actions::remote::ActionCallError::UnknownAction,
-            )
-            .is_none()
-            {
-                return Err(BrokerError::failed(
-                    "only remote-action requests are answered".into(),
-                ));
-            }
             // What an app calls as its person that waits for their yes is kept for them to answer
             // ([`super::app_asks`]); an agent's waits through its own dispatch.
             let keeps = current.agent_id.is_none();
             let app_id = route.app_id.clone();
-            // The app's call of its own action that the person's press in its window made is
-            // theirs: what its code asks while it runs is decided as them, not as the app.
-            let pressed_by = if continued_origin.is_none() && keeps {
-                state
-                    .pressed_own_call(peer_id, &route.app_id, &person, &request.message, press)
-                    .await
-            } else {
-                None
-            };
+            // The call the person's press in the app's window made is theirs: its own action,
+            // whose code's calls while it runs are decided as them, or another app's action the
+            // window's code called for the press. Decided before the app's own api is asked, which
+            // the person's call does not go through.
+            let pressed_by =
+                if continued_origin.is_none() && keeps && !matches!(decided, Some(Err(_))) {
+                    state
+                        .pressed_app_call(peer_id, &route.app_id, &request.message, press)
+                        .await
+                } else {
+                    None
+                };
             // A press a member signed on a page is decided as them, on the device they signed it
             // on, under that device's certificate: never as the page's link, nor as whoever this
             // device is. One whose key no longer admits them is no press of theirs, and the call
@@ -825,6 +792,44 @@ impl JoinedChannel {
                 }
                 None => false,
             };
+            let caller = match decided {
+                Some(Ok(caller)) => {
+                    if let tilo_actions::remote::RemoteActionMessage::Invoke(invoke) =
+                        &request.message
+                        && invoke.on_behalf_of.is_some()
+                    {
+                        state.made_child_call(peer_id, invoke.invocation, &caller);
+                    }
+                    caller
+                }
+                Some(Err(refused)) => return Ok(*refused),
+                None if current.agent_id.is_some() => person.clone(),
+                // A declared step of an invocation the app made of itself (a press in its window)
+                // is the person's who pressed.
+                None if serving.is_some() => person.clone(),
+                // Decided as the person who pressed below, never as the app.
+                None if pressed => person.clone(),
+                None => match state.app_api(&person, &route.app_id, &request.message) {
+                    Ok(caller) => caller,
+                    Err(refusal) => return Ok(*refusal),
+                },
+            };
+            // A call of the app's own kept for its person is followed and cancelled where it waits.
+            if let Some(answer) =
+                state.answer_kept_app_call(&route.app_id, &caller, &request.message)
+            {
+                return answer.await;
+            }
+            if tilo_actions::remote::refuse(
+                &request.message,
+                tilo_actions::remote::ActionCallError::UnknownAction,
+            )
+            .is_none()
+            {
+                return Err(BrokerError::failed(
+                    "only remote-action requests are answered".into(),
+                ));
+            }
             // An application reaching for another app's action it holds no grant for waits for the
             // person using it, or is refused. A step the action of an invocation delivered to it
             // declares is not asked again: the yes that invocation was given covers it. A call the
