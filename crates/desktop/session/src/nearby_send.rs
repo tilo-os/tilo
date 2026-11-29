@@ -15,14 +15,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use crate::captures::link::{Refusal, Sent};
 use serde_json::{Map, Value, json};
 use tilo_actions::remote::{InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionTarget};
 use tilo_actions::{ActionAddress, ApiError, InvocationId, ResourceSpec};
-use tilo_app::capture::ScreenshotSendDevice;
 use tilo_app_host::nearby_send::{
     AirDrops, HELPER_TIMEOUT, Host, NearbySendAction, Reading, TransferState,
 };
-use tilo_capture_studio::{Refusal, Sent};
 use tilo_lock::MutexRecover as _;
 use tilo_permissions::caps::Access;
 use tilo_permissions::caps::CapDecision;
@@ -34,6 +33,7 @@ use tilo_service::{Service, Started, Wake, reading};
 use tilo_session_client::daemon_documents::{DaemonShell, whole};
 use tilo_session_client::workspace_view::WorkspaceView;
 use tilo_session_core::desktop::state::DesktopHandle;
+use tilo_ui_capture::ScreenshotSendDevice;
 
 use crate::platform::fabric::Continuity;
 use crate::record_content::RecordContent;

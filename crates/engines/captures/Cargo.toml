@@ -1,25 +1,21 @@
 [package]
-name = "tilo-capture-studio"
+name = "tilo-captures"
 version = "0.1.0"
 edition = "2024"
 publish.workspace = true
 license.workspace = true
-description = "The capture studio: taking a screenshot, recording the screen into a file and keeping the replay buffer, as an app whose actions anyone can invoke."
+description = "The capture engine: encoding the desktop into a recording or a clip from the replay buffer, and the sound a recording takes."
 
 [lib]
-name = "tilo_capture_studio"
+name = "tilo_captures"
 path = "src/lib.rs"
-
-[[bin]]
-name = "tilo-capture-studio"
-path = "src/main.rs"
 
 [dependencies]
 # The encoder and the muxer are the shared media stack's: a recording is the
 # same encode a share stream uses, written to a file instead of a peer.
-tilo-callstream = { path = "../../engines/tilo-callstream", features = ["recording"] }
-media = { package = "tilo-media", path = "../../engines/tilo-media", features = ["realtime"] }
-ui = { package = "tilo-app", path = "../../sdk/tilo-app" }
+tilo-callstream = { path = "../tilo-callstream", features = ["recording"] }
+media = { package = "tilo-media", path = "../tilo-media", features = ["realtime"] }
+tilo-ui-capture = { path = "../../ui/ui-capture" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.

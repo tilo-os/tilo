@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use tilo_capture_studio::{Frame, Recorder, Settings, State};
+use tilo_captures::{Frame, Recorder, Settings, State};
 
 /// A 64 x 48 frame whose bright band moves with `step`, so the encoder has
 /// something to code between frames.

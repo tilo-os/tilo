@@ -270,7 +270,7 @@ impl crate::Session {
         // (the search palette among it) and the shell draw in from this frame, as every window is
         // told it below.
         if let Some(theme) = self.warmth.follow_settings(&self.shared.person) {
-            crate::sheets::set_theme(&theme);
+            crate::captures::layer::set_theme(&theme);
             if let Some(shell) = self.shell.as_mut() {
                 shell.set_theme(&theme);
             }

@@ -21,7 +21,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use tilo_capture_studio::{Frame, Recorder, Settings, Unfinished, WriteCause};
+use crate::captures::link::WriteCause;
+use tilo_captures::{Frame, Recorder, Settings, Unfinished};
 use tilo_service::Wake;
 
 /// Frames the encoder may hold before the loop keeps one back. One frame is being encoded and one

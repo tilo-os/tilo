@@ -43,7 +43,7 @@ const DISPLAYS: &str = crate::displays::RESOURCE;
 /// The machine's power policy, the power service's: what the power key does.
 pub const SLEEP: &str = tilo_session_power::SLEEP;
 /// The capture studio, whose `screenshot` action the Print key is.
-pub(crate) const CAPTURE_STUDIO: &str = tilo_capture_studio::RESOURCE;
+pub(crate) const CAPTURE_STUDIO: &str = crate::captures::resource::RESOURCE;
 
 /// `XF86XK_RFKill` , which the keysym tables predate: laptops send it for the airplane-mode key;
 /// `XF86WLAN` is the older spelling.

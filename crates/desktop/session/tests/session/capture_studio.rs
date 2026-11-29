@@ -11,7 +11,7 @@ use tilo_portal::{Capture as _, CaptureError, CaptureTarget};
 use tilo_session::capture::ScreenCapture;
 
 /// The capture studio's published resource: its actions are the bar's keys.
-const STUDIO: &str = tilo_capture_studio::RESOURCE;
+const STUDIO: &str = tilo_session::captures::resource::RESOURCE;
 
 /// A session with the capture studio over it, keeping what it captures in `pictures` .
 fn studio_session(pictures: &std::path::Path) -> Session {
@@ -34,7 +34,7 @@ fn ask_studio(session: &mut Session, action: &str, arguments: &serde_json::Value
 fn studio_resource(session: &Session) -> Option<ResourceSpec> {
     fn find(resources: &[ResourceSpec]) -> Option<ResourceSpec> {
         resources.iter().find_map(|resource| {
-            if resource.kind == STUDIO {
+            if resource.id.as_str() == STUDIO {
                 Some(resource.clone())
             } else {
                 find(&resource.children)
@@ -374,7 +374,7 @@ fn the_studio_records_the_display_into_a_file_until_it_is_stopped() {
     let _settled = tilo_ui_base::motion::testing::settled();
     // Machines whose media stack cannot encode skip this, as the recorder's own tests do.
     if media::gst::init().is_err()
-        || tilo_capture_studio::Recorder::new(tilo_capture_studio::Settings::for_size(
+        || tilo_captures::Recorder::new(tilo_captures::Settings::for_size(
             u32::try_from(WIDTH).unwrap(),
             u32::try_from(HEIGHT).unwrap(),
         ))

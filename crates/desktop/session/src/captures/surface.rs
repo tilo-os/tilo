@@ -6,10 +6,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::{Phase, SheetState as _};
-use ui::framework::{EffectAnswer, EffectCx, Effected, ResourceSurface, SurfaceCx};
+use crate::captures::presentation::Phase;
 
-use ui::capture::{
+use tilo_ui_capture::{
     AudioCaptureMode, CaptureDestination, CaptureIntent, CaptureMode, CaptureStudio, MarkupStroke,
     MarkupTool, RecordingCommand, ReplayCommand, ScreenshotCommand, ScreenshotMarkup,
     ScreenshotMarkupCommand, ScreenshotSendTarget, SourceMode,
@@ -22,9 +21,9 @@ use ui::vello::kurbo::{Affine, Point, Rect};
 use ui::winit::event::WindowEvent;
 use ui::{widget::EventCtx, widget::SurfaceLevel, widget::TaffyTreeExt, widget::Widget};
 
-use crate::i18n;
-use crate::link::{Ask, Scene, Studio, Take};
-use crate::resource::{Capture, CaptureEffect};
+use crate::captures::i18n;
+use crate::captures::link::{Ask, Scene, Studio, Take};
+use crate::captures::resource::CaptureEffect;
 use ui::widget::DrawChild;
 
 /// How long what became of a send stays up once it is known, the same as the
@@ -40,7 +39,7 @@ struct Markup {
 }
 
 impl Markup {
-    fn of(image: crate::link::MarkupImage, spawn_from: Option<Rect>) -> Self {
+    fn of(image: crate::captures::link::MarkupImage, spawn_from: Option<Rect>) -> Self {
         let widget = ScreenshotMarkup::new(image.rgba, image.width, image.height)
             .with_spawn_from(spawn_from);
         Self {
@@ -174,12 +173,6 @@ impl StudioSurface {
             }
             Phase::Leaving | Phase::Closed => self.widget.is_open(),
         }
-    }
-
-    /// The state the studio talks to the session over.
-    #[must_use]
-    pub const fn studio(&self) -> &Studio {
-        &self.studio
     }
 
     /// Follow the session and the scene: open or close the bar as the
@@ -465,7 +458,7 @@ impl StudioSurface {
         self.save_markup(export);
     }
 
-    fn save_markup(&mut self, export: ui::capture::MarkupExport) {
+    fn save_markup(&mut self, export: tilo_ui_capture::MarkupExport) {
         if self.saving {
             return;
         }
@@ -491,7 +484,7 @@ impl StudioSurface {
     /// Mark the last screenshot up, as the action `effect` names: the editor
     /// opens on it, and the stroke it gives is drawn on it as a drag with
     /// that tool is.
-    fn annotate(&mut self, effect: CaptureEffect) -> EffectAnswer {
+    fn annotate(&mut self, effect: CaptureEffect) -> Result<(), String> {
         let CaptureEffect::Annotate {
             shape,
             color,
@@ -522,7 +515,7 @@ impl StudioSurface {
         }
         self.keep_markup_when_asked();
         self.dirty = true;
-        Ok(Effected::done())
+        Ok(())
     }
 
     fn ask(&mut self, intent: CaptureIntent) {
@@ -832,6 +825,16 @@ impl Widget for StudioSurface {
         Some("capture-studio")
     }
 
+    /// The studio's surfaces are reached through `dyn Widget`: the session's
+    /// layer hands the bar the actions a key or an agent asked for.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn build_layout(
         &mut self,
         taffy: &mut ui::taffy::TaffyTree<()>,
@@ -1087,12 +1090,13 @@ impl Widget for StudioSurface {
     }
 }
 
-impl ResourceSurface<Capture, CaptureEffect> for StudioSurface {
-    fn present(&mut self, _state: &std::rc::Rc<Capture>) {}
-
-    fn attach(&mut self, _cx: SurfaceCx<Capture>) {}
-
-    fn effect(&mut self, effect: CaptureEffect, _cx: &mut EffectCx<Capture, Self>) -> EffectAnswer {
+impl StudioSurface {
+    /// Carry out `effect` on the bar: what a key, the palette, an agent or a script asked the
+    /// capture studio to do, as the bar's own controls do.
+    ///
+    /// # Errors
+    /// Why it could not be done, in the caller's words.
+    pub fn effect(&mut self, effect: CaptureEffect) -> Result<(), String> {
         match effect {
             CaptureEffect::Open { mode } => {
                 if let Some(mode) = mode {
@@ -1111,7 +1115,7 @@ impl ResourceSurface<Capture, CaptureEffect> for StudioSurface {
                     // No window is in front to take: the person picks one in
                     // the studio, as a shortcut that names no window does.
                     self.choose_a_window();
-                    return Ok(Effected::done());
+                    return Ok(());
                 }
                 self.studio.link().ask(Ask::Screenshot(take));
             }
@@ -1119,7 +1123,7 @@ impl ResourceSurface<Capture, CaptureEffect> for StudioSurface {
                 let take = self.take_for(source.as_deref(), window.as_deref());
                 if nothing_in_front(&take) {
                     self.choose_a_window();
-                    return Ok(Effected::done());
+                    return Ok(());
                 }
                 if take.source == SourceMode::Region && take.regions.is_empty() {
                     return Err("a region recording needs a selection made in the studio".into());
@@ -1143,7 +1147,7 @@ impl ResourceSurface<Capture, CaptureEffect> for StudioSurface {
             effect @ CaptureEffect::Annotate { .. } => return self.annotate(effect),
         }
         self.dirty = true;
-        Ok(Effected::done())
+        Ok(())
     }
 }
 
@@ -1158,7 +1162,7 @@ mod tests {
     fn a_capture_that_did_not_come_out_is_said_on_the_bar() {
         use std::path::PathBuf;
 
-        use crate::link::{Failed, Failure, WriteCause};
+        use crate::captures::link::{Failed, Failure, WriteCause};
         // The person's own folder, named the way they read it: the system's
         // error is never what the bar says.
         let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -1232,7 +1236,7 @@ mod tests {
 
         // A window in front is taken at once, without the bar coming up.
         studio.link().publish(Scene {
-            windows: vec![ui::capture::CaptureTarget {
+            windows: vec![tilo_ui_capture::CaptureTarget {
                 id: "window-1".to_owned(),
                 title: "Notes".to_owned(),
                 app_id: "tilo-notes".to_owned(),
@@ -1254,8 +1258,8 @@ mod tests {
     /// on the floating layer; the bar does not come back over the shell for it.
     #[test]
     fn a_shot_from_the_shell_does_not_bring_the_studio_back() {
-        use crate::link::Kept;
-        use ui::capture::{CapturePreview, ScreenshotKept};
+        use crate::captures::link::Kept;
+        use tilo_ui_capture::{CapturePreview, ScreenshotKept};
 
         let studio = Studio::new();
         let mut surface = StudioSurface::new(Some(studio.clone()));
@@ -1303,7 +1307,7 @@ mod tests {
     /// session still thinks it has up.
     #[test]
     fn a_failure_put_away_takes_the_studio_down_with_it() {
-        use crate::link::{Failed, Failure, WriteCause};
+        use crate::captures::link::{Failed, Failure, WriteCause};
 
         let studio = Studio::new();
         let mut surface = StudioSurface::new(Some(studio.clone()));
@@ -1354,7 +1358,7 @@ mod tests {
             anchors: Vec::new(),
             include_pointer: false,
             audio: AudioCaptureMode::SystemAndMicrophone,
-            pip_layout: ui::capture::PipLayout::Auto,
+            pip_layout: tilo_ui_capture::PipLayout::Auto,
             targets: Vec::new(),
             recording_command: None,
             replay_command: None,
@@ -1370,5 +1374,443 @@ mod tests {
             AudioCaptureMode::None,
             "a take nobody asked sound of is silent"
         );
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use tilo_ui_capture::{CapturePreview, ScreenshotKept, ScreenshotSendDevice};
+    use ui::vello::kurbo::Rect;
+    use ui::widget::Widget;
+
+    use crate::captures::link::{Ask, Finished, Kept, Recording, Scene, Sent, Studio};
+    use crate::captures::surface::StudioSurface;
+
+    /// The screenshot the studio wrote, with the receipt that shows it.
+    fn capture(path: std::path::PathBuf) -> Kept {
+        Kept {
+            kept: ScreenshotKept::SAVED,
+            path,
+            width: 2,
+            height: 1,
+            preview: CapturePreview {
+                columns: 1,
+                rows: 1,
+                pixels: vec![[1, 2, 3, 255]],
+            },
+        }
+    }
+
+    /// Where the studio drew `name` this frame.
+    fn rect_of(frame: &ui::headless::Driver, name: &str) -> Rect {
+        let rects = Widget::test_rects(frame.root::<StudioSurface>());
+        match rects.into_iter().find(|(target, _)| target == name) {
+            Some((_, rect)) => rect,
+            None => panic!("nothing named {name} is on screen"),
+        }
+    }
+
+    /// Whether the studio drew `name` at `at`.
+    fn has(frame: &ui::headless::Driver, at: ui::time::Instant, name: &str) -> bool {
+        tilo_clock::testing::with_monotonic_time(at, || {
+            Widget::test_rects(frame.root::<StudioSurface>())
+                .into_iter()
+                .any(|(target, _)| target == name)
+        })
+    }
+
+    /// Where the studio drew `name` at `at`.
+    fn rect_at(frame: &ui::headless::Driver, at: ui::time::Instant, name: &str) -> Rect {
+        tilo_clock::testing::with_monotonic_time(at, || rect_of(frame, name))
+    }
+
+    /// Press what the studio drew as `name` at `at`, where it drew it then.
+    fn press(frame: &mut ui::headless::Driver, at: ui::time::Instant, name: &str) {
+        tilo_clock::testing::with_monotonic_time(at, || {
+            let center = rect_of(frame, name).center();
+            frame.click_at(center.x, center.y);
+        });
+    }
+
+    /// The studio over `state`, woken for what the session changes of it as its resource's view
+    /// is.
+    fn shown(state: &Studio) -> ui::headless::Driver {
+        ui::headless::Driver::for_root(
+            ui::state::State::new(),
+            StudioSurface::new(Some(state.clone())),
+            (1280, 800),
+            ui::theme::Theme::dark(),
+        )
+    }
+
+    /// A frame at `at`: the studio's animation is laid out where the test puts
+    /// it, so a machine under load cannot move a picture between two frames.
+    fn poll_at(frame: &mut ui::headless::Driver, at: ui::time::Instant, _what: &str) {
+        tilo_clock::testing::with_monotonic_time(at, || frame.relayout());
+    }
+
+    /// A screenshot is offered to the device the person picks from its
+    /// receipt, and the studio says what became of it.
+    ///
+    /// What the device receives is the session's to prove: the studio never
+    /// touches the file.
+    #[test]
+    fn a_capture_can_be_sent_to_a_device() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("Screenshot 1.png");
+        std::fs::write(&path, b"the screenshot").expect("a screenshot");
+        let state = Studio::new();
+        let mut frame = shown(&state);
+        let start = ui::time::now();
+        let step = |frames: u64| start + ui::time::Duration::from_millis(frames * 250);
+        state.presentation().open(false);
+        poll_at(&mut frame, step(1), "the bar comes up");
+        let phone = ScreenshotSendDevice {
+            id: "device-phone".into(),
+            label: "Ada's phone".into(),
+        };
+        state.link().publish(Scene {
+            kept: Some(capture(path.clone())),
+            devices: vec![phone.clone()],
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(2), "the receipt shows");
+        press(&mut frame, step(3), "capture.send-screenshot");
+        poll_at(&mut frame, step(4), "the devices are offered");
+        assert!(
+            rect_at(&frame, step(4), "capture.send-to-device.device-phone").area() > 0.0,
+            "the online device is offered by name"
+        );
+        press(&mut frame, step(5), "capture.send-to-device.device-phone");
+        poll_at(&mut frame, step(6), "the pick is answered");
+        assert_eq!(
+            state.link().take_asks(),
+            [Ask::SendLastTo("device-phone".into())],
+            "the session is asked for the last capture, by the picked device"
+        );
+        assert!(
+            state.presentation().is_open(),
+            "the receipt stays up until the session says what became of the send"
+        );
+        state.link().publish(Scene {
+            kept: Some(capture(path)),
+            devices: vec![phone],
+            sent: Some(Sent::offered("Ada's phone".into())),
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(7), "what became of it is said");
+        assert!(
+            rect_at(&frame, step(7), "capture.send-status").area() > 0.0,
+            "the studio says where the screenshot went"
+        );
+        // Read, and then gone: the studio takes the receipt down once what it
+        // says has been up long enough.
+        poll_at(
+            &mut frame,
+            step(7) + ui::time::Duration::from_secs(10),
+            "what became of it is read",
+        );
+        assert!(
+            !state.presentation().is_open(),
+            "the receipt goes once what it says has been read"
+        );
+    }
+
+    /// A screenshot is saved into the workspace's files from its receipt, and
+    /// the studio says the name it landed under.
+    ///
+    /// What lands in the files is the session's to prove: the studio never
+    /// touches them.
+    #[test]
+    fn a_capture_can_be_saved_into_the_workspace() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("Screenshot 1.png");
+        std::fs::write(&path, b"the screenshot").expect("a screenshot");
+        let state = Studio::new();
+        let mut frame = shown(&state);
+        let start = ui::time::now();
+        let step = |frames: u64| start + ui::time::Duration::from_millis(frames * 250);
+        state.presentation().open(false);
+        poll_at(&mut frame, step(1), "the bar comes up");
+        state.link().publish(Scene {
+            kept: Some(capture(path.clone())),
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(2), "the receipt shows");
+        press(&mut frame, step(3), "capture.send-screenshot");
+        poll_at(&mut frame, step(4), "the picker is offered");
+        assert!(
+            rect_at(&frame, step(4), "capture.send-to-workspace").area() > 0.0,
+            "the workspace's files are offered"
+        );
+        press(&mut frame, step(5), "capture.send-to-workspace");
+        poll_at(&mut frame, step(6), "the pick is answered");
+        assert_eq!(
+            state.link().take_asks(),
+            [Ask::SendLastToWorkspace],
+            "the session is asked to save the last capture"
+        );
+        assert!(
+            state.presentation().is_open(),
+            "the receipt stays up until the session says what became of the save"
+        );
+        state.link().publish(Scene {
+            kept: Some(capture(path)),
+            sent: Some(Sent::saved("Screenshot 1.png".into())),
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(7), "what became of it is said");
+        assert!(
+            rect_at(&frame, step(7), "capture.send-status").area() > 0.0,
+            "the studio names the file it was saved as"
+        );
+    }
+
+    /// A recording that skipped frames says how many while it runs, and its
+    /// receipt says what the file is missing and plays that file, never a
+    /// screenshot taken since.
+    #[test]
+    fn a_recording_that_skipped_frames_says_so_and_plays_its_own_file() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let recording = folder.path().join("Recording 1.mp4");
+        std::fs::write(&recording, b"the recording").expect("a recording");
+        let state = Studio::new();
+        let mut frame = shown(&state);
+        let start = ui::time::now();
+        let step = |frames: u64| start + ui::time::Duration::from_millis(frames * 250);
+        state.presentation().open(false);
+        poll_at(&mut frame, step(1), "the bar comes up");
+        state.link().publish(Scene {
+            recording: Some(Recording {
+                path: recording.clone(),
+                paused: false,
+                skipped: 12,
+            }),
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(2), "the recording shows");
+        assert!(
+            has(&frame, step(2), "capture.recording-skipped"),
+            "the bar says how many frames the recording skipped"
+        );
+        assert!(state.link().take_asks().is_empty(), "nothing is asked yet");
+
+        // The recording is finished: the bar gives way to a receipt that
+        // says what the file is missing and plays it.
+        state.link().publish(Scene {
+            finished: Some(Finished {
+                path: Some(recording.clone()),
+                skipped: 12,
+                failure: None,
+            }),
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(3), "the receipt shows");
+        assert!(
+            !has(&frame, step(3), "capture.stop"),
+            "the bar is down once the recording is finished"
+        );
+        press(&mut frame, step(4), "capture.play-recording");
+        assert_eq!(
+            state.link().take_asks(),
+            [Ask::Open(recording)],
+            "the receipt plays the recording it is about"
+        );
+    }
+
+    /// The bar goes down with the take, and the file comes only after the
+    /// encoder finished it: what became of the recording is still said. A
+    /// studio the shell took down stays down.
+    #[test]
+    fn a_finished_recording_comes_back_up_after_the_bar_put_itself_away() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let recording = folder.path().join("Recording 1.mp4");
+        std::fs::write(&recording, b"the recording").expect("a recording");
+        let state = Studio::new();
+        let mut frame = shown(&state);
+        let start = ui::time::now();
+        let step = |frames: u64| start + ui::time::Duration::from_millis(frames * 250);
+        state.presentation().open(false);
+        poll_at(&mut frame, step(1), "the bar comes up");
+        state.link().publish(Scene {
+            recording: Some(Recording {
+                path: recording.clone(),
+                paused: false,
+                skipped: 3,
+            }),
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(2), "the recording shows");
+        assert!(
+            has(&frame, step(2), "capture.stop"),
+            "the bar shows the recording that runs"
+        );
+
+        // The person stops: the take is down at once, the encoder still has
+        // the file to finish.
+        state.link().publish(Scene::default());
+        poll_at(&mut frame, step(3), "the take is down");
+        poll_at(&mut frame, step(4), "the bar put itself away");
+        assert!(
+            !state.presentation().is_drawn(),
+            "the studio is down while the file is finished"
+        );
+
+        // What the file is missing is still said: the receipt comes back up.
+        state.link().publish(Scene {
+            finished: Some(Finished {
+                path: Some(recording),
+                skipped: 3,
+                failure: None,
+            }),
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(5), "the receipt comes back");
+        poll_at(&mut frame, step(6), "the receipt stays");
+        assert!(
+            state.presentation().is_open(),
+            "the shell shows the studio again"
+        );
+        assert!(
+            has(&frame, step(6), "capture.play-recording"),
+            "the receipt plays the recording it is about"
+        );
+
+        // The shell takes the studio down itself: that stays down.
+        state.presentation().close();
+        poll_at(&mut frame, step(7), "the shell takes the studio down");
+        poll_at(&mut frame, step(8), "the studio stays down");
+        assert!(
+            !has(&frame, step(8), "capture.play-recording"),
+            "a studio the shell took down stays down"
+        );
+    }
+
+    /// A recording the encoder could not finish says why, and keeps what it
+    /// wrote: the receipt comes back up, shows the file, and does not offer
+    /// to play a file that carries no trailer.
+    #[test]
+    fn a_recording_that_could_not_be_finished_says_so_and_shows_its_file() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let recording = folder.path().join("Recording 1.mp4");
+        std::fs::write(&recording, b"half a recording").expect("a recording");
+        let state = Studio::new();
+        let mut frame = shown(&state);
+        let start = ui::time::now();
+        let step = |frames: u64| start + ui::time::Duration::from_millis(frames * 250);
+        state.presentation().open(false);
+        poll_at(&mut frame, step(1), "the bar comes up");
+        state.link().publish(Scene {
+            recording: Some(Recording {
+                path: recording.clone(),
+                paused: false,
+                skipped: 0,
+            }),
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(2), "the recording shows");
+        assert!(
+            has(&frame, step(2), "capture.stop"),
+            "the bar shows the recording that runs"
+        );
+
+        // The person stops, the bar puts itself away, and the encoder fails
+        // to finish the file.
+        state.link().publish(Scene::default());
+        poll_at(&mut frame, step(3), "the take is down");
+        poll_at(&mut frame, step(4), "the bar put itself away");
+        assert!(
+            !state.presentation().is_drawn(),
+            "the studio is down while the file is finished"
+        );
+        state.link().publish(Scene {
+            finished: Some(Finished {
+                path: Some(recording.clone()),
+                skipped: 0,
+                failure: Some("the muxer failed: Internal data stream error".to_owned()),
+            }),
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(5), "the failure comes back");
+        poll_at(&mut frame, step(6), "the failure stays");
+        assert!(
+            state.presentation().is_open(),
+            "the shell shows the studio again, saying what became of the recording"
+        );
+        assert!(
+            !has(&frame, step(6), "capture.play-recording"),
+            "a file that was not finished is not played"
+        );
+        press(&mut frame, step(7), "capture.show-recording");
+        assert_eq!(
+            state.link().take_asks(),
+            [Ask::Reveal(recording)],
+            "the receipt shows what was written in Files"
+        );
+    }
+
+    /// A recording that kept no file says so too, and offers nothing to open.
+    #[test]
+    fn a_recording_that_kept_no_file_says_so_and_offers_nothing() {
+        let state = Studio::new();
+        let mut frame = shown(&state);
+        let start = ui::time::now();
+        let step = |frames: u64| start + ui::time::Duration::from_millis(frames * 250);
+        state.presentation().open(false);
+        poll_at(&mut frame, step(1), "the bar comes up");
+        state.link().publish(Scene {
+            finished: Some(Finished {
+                path: None,
+                skipped: 0,
+                failure: Some("no frame was written to the file".to_owned()),
+            }),
+            ..Scene::default()
+        });
+        poll_at(&mut frame, step(2), "the failure shows");
+        assert!(
+            state.presentation().is_open(),
+            "the studio says what became of the recording"
+        );
+        assert!(
+            !has(&frame, step(2), "capture.show-recording")
+                && !has(&frame, step(2), "capture.play-recording"),
+            "there is no file to open"
+        );
+    }
+
+    /// The markup editor's tools are exported with the place the toolbar
+    /// draws them: the session offers a control by its place, so a tool read
+    /// without one is one a screen reader and an agent cannot press.
+    #[test]
+    fn the_markup_editor_publishes_its_tools_where_it_draws_them() {
+        use crate::captures::link::MarkupImage;
+
+        let state = Studio::new();
+        let mut frame = shown(&state);
+        state.presentation().open(false);
+        state.link().open_markup(MarkupImage {
+            path: std::path::PathBuf::from("/pictures/Screenshot 1.png"),
+            width: 2,
+            height: 1,
+            rgba: std::sync::Arc::from([10u8, 20, 30, 255]),
+        });
+        frame.poll_frame().expect("the editor draws");
+        frame.relayout();
+
+        let labels: Vec<String> = frame
+            .a11y_nodes()
+            .into_iter()
+            .filter_map(|(_, node)| node.label().map(str::to_owned))
+            .collect();
+        for name in ["Save copy", "Pen tools"] {
+            let id = frame
+                .a11y_node_named(name)
+                .unwrap_or_else(|| panic!("{name} is in the editor's tree: {labels:?}"));
+            let bounds = frame.a11y_node(id).and_then(|node| node.bounds());
+            assert!(
+                bounds.is_some_and(|bounds| bounds.width() > 0.0 && bounds.height() > 0.0),
+                "{name} stands where the toolbar draws it: {bounds:?}"
+            );
+        }
     }
 }

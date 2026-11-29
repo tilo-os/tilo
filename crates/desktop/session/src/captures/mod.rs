@@ -1,7 +1,7 @@
 //! The capture studio the session shows: it captures what the bar asks of
 //! it, from the compositor's own frames.
 //!
-//! The studio app draws and asks ([`tilo_capture_studio::Ask`]); the session
+//! The studio's layer draws and asks ([`link::Ask`]); the session
 //! answers each pass, because only it has the compositor. A screenshot is
 //! read back from the frames the compositor renders — the same path a share
 //! stream and the portal's screenshots take, so what is captured is what the
@@ -11,7 +11,7 @@
 //! which writes the file and keeps the last half minute encoded.
 //!
 //! What came of each capture goes back to the studio as its scene
-//! ([`tilo_capture_studio::Scene`]).
+//! ([`link::Scene`]).
 //!
 //! Only the read-back is the session's: the encoder, the muxer and every
 //! file a capture makes run on [`CaptureIo`]'s worker, which the loop hands
@@ -24,6 +24,13 @@
     reason = "frames are bounded by the displays' pixels, far from the integers' limits"
 )]
 
+pub(crate) mod i18n;
+pub(crate) mod layer;
+pub(crate) mod link;
+pub(crate) mod presentation;
+pub mod resource;
+pub(crate) mod surface;
+
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -32,27 +39,27 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use tilo_capture_studio::audio::{Availability, Track as AudioTrack};
-use tilo_capture_studio::{
-    Ask, Failed, Failure, Finished, Frame, Kept, MarkupImage, REPLAY_FPS, Recording, Refusal,
-    Scene, Selection, Sent, Studio, Take, WriteCause,
+use crate::captures::link::{
+    Ask, Failed, Failure, Finished, Kept, MarkupImage, Recording, Refusal, Scene, Selection, Sent,
+    Studio, Take, WriteCause,
 };
+use tilo_captures::audio::{Availability, Track as AudioTrack};
+use tilo_captures::{Frame, REPLAY_FPS};
 use tilo_compositor::capture::Target;
 use tilo_compositor::{Compositor, Screenshot};
 
-use tilo_app::capture::{
+use tilo_portal::CaptureError;
+use tilo_session_core::surfaces::Surfaces;
+use tilo_ui_capture::{
     AudioCaptureMode, CaptureDestination, CapturePreview, CaptureTarget, MarkupExport,
     ScreenshotKept, ScreenshotSendDevice, SourceMode,
 };
-use tilo_portal::CaptureError;
-use tilo_session_core::surfaces::Surfaces;
 use ui::vello::kurbo::Rect;
 
 use crate::Options;
 use crate::capture_io::{CaptureIo, NO_WORKER, Note, Sound, WriteFailed, Written};
 use crate::capture_send::Sends;
 use crate::nearby_send::Served;
-use crate::sheets::Sheet;
 
 /// One frame every this long: the replay buffer's rate, so a recording and a clip of what just
 /// happened share one encode.
@@ -78,6 +85,10 @@ const FAILED_SHOWN: Duration = Duration::from_millis(12_000);
 
 /// A screenshot being read back for the markup editor, and the worker's answer about it.
 type Marking = (PathBuf, crate::capture_io::PictureAnswer);
+
+/// The app the studio is published as: its own package's id, which the live
+/// activities and the fleet name it by.
+pub(crate) const APP_ID: &str = crate::captures::resource::APP_ID;
 
 /// The capture studio as the session runs it, and what it is doing.
 pub(crate) struct CaptureStudio {
@@ -240,61 +251,44 @@ pub(crate) fn mount(
     notes: Receiver<Note>,
     board: &Arc<runtime_collab::LiveActivities>,
     state: Studio,
-) -> Option<CaptureStudio> {
-    let who = (options.device.as_str(), options.person.as_str());
-    match Sheet::mount(
-        tilo_capture_studio::definition(),
+) -> CaptureStudio {
+    let layer = layer::layer(state.clone(), options.scale);
+    compositor.add_surface(layer.clone());
+    surfaces.add(layer);
+    CaptureStudio {
         state,
-        who,
-        (options.presentation)(),
-        options.scale,
-    ) {
-        Ok(sheet) => {
-            let sheet = sheet.always_serving();
-            let state = sheet.state().clone();
-            let sheet = sheet.layer();
-            compositor.add_surface(sheet.clone());
-            surfaces.add(sheet);
-            Some(CaptureStudio {
-                state,
-                directory: options.pictures.clone().unwrap_or_else(screenshots),
-                io,
-                notes,
-                shots: VecDeque::new(),
-                copies: VecDeque::new(),
-                clips: VecDeque::new(),
-                marking: VecDeque::new(),
-                last: None,
-                sends: Sends::new(
-                    nearby.cloned(),
-                    tilo_paths::workspace_root(),
-                    options.wake.handle(),
-                ),
-                nearby: nearby.cloned(),
-                sent: None,
-                failed: None,
-                failures: 0,
-                unread_said: None,
-                asking: None,
-                feeding: None,
-                run: 0,
-                audio: Cell::new(None),
-                recording: None,
-                finished: None,
-                replay: None,
-                replay_saves: 0,
-                board: Arc::clone(board),
-                pressed: 0,
-                activity: None,
-                shown_shot: None,
-                shots_shown: 0,
-                failed_shot: None,
-            })
-        }
-        Err(error) => {
-            tracing::warn!(%error, "capture studio not mounted");
-            None
-        }
+        directory: options.pictures.clone().unwrap_or_else(screenshots),
+        io,
+        notes,
+        shots: VecDeque::new(),
+        copies: VecDeque::new(),
+        clips: VecDeque::new(),
+        marking: VecDeque::new(),
+        last: None,
+        sends: Sends::new(
+            nearby.cloned(),
+            tilo_paths::workspace_root(),
+            options.wake.handle(),
+        ),
+        nearby: nearby.cloned(),
+        sent: None,
+        failed: None,
+        failures: 0,
+        unread_said: None,
+        asking: None,
+        feeding: None,
+        run: 0,
+        audio: Cell::new(None),
+        recording: None,
+        finished: None,
+        replay: None,
+        replay_saves: 0,
+        board: Arc::clone(board),
+        pressed: 0,
+        activity: None,
+        shown_shot: None,
+        shots_shown: 0,
+        failed_shot: None,
     }
 }
 
@@ -304,15 +298,34 @@ fn screenshots() -> PathBuf {
     home.join("Pictures").join("Screenshots")
 }
 
+impl crate::Session {
+    /// Tell the studio which display it covers: the one the person is working on,
+    /// so the bar appears in front of what it captures.
+    ///
+    /// Nothing is placed while the shell knows no display (it spans one): the bar
+    /// follows the point of view.
+    pub(crate) fn place_captures(&self) {
+        let place = self.captures_place();
+        if let Some(studio) = &self.capture_studio {
+            studio.presentation().place_at(place);
+        }
+    }
+
+    /// The rectangle of the display the person works on, in logical pixels.
+    fn captures_place(&self) -> Option<(i32, i32, i32, i32)> {
+        self.working_output().and_then(|output| output.rect)
+    }
+}
+
 impl CaptureStudio {
-    /// The studio sheet's presentation: where the sheet sits.
-    pub(crate) fn presentation(&self) -> &tilo_capture_studio::Presentation {
-        tilo_capture_studio::SheetState::presentation(&self.state)
+    /// The studio's presentation: whether its layer is up, and where it stands.
+    pub(crate) fn presentation(&self) -> &crate::captures::presentation::Presentation {
+        self.state.presentation()
     }
 
     /// Open the studio on what an app asked for, as the person's own shortcut opens it: the bar
     /// comes up choosing that kind of capture.
-    pub(crate) fn open_asked(&self, mode: tilo_app::capture::CaptureMode) {
+    pub(crate) fn open_asked(&self, mode: tilo_ui_capture::CaptureMode) {
         self.state.link().open_on(mode);
         self.presentation().open(false);
     }
@@ -854,7 +867,7 @@ impl CaptureStudio {
         let path = crate::capture::unique(
             &self.directory,
             "Recording",
-            tilo_capture_studio::extension(!audio.is_empty()),
+            tilo_captures::extension(!audio.is_empty()),
         );
         // The file is opened by the frame the worker encodes: a folder that cannot be written is
         // said rather than shown as a recording.
@@ -1139,7 +1152,7 @@ impl CaptureStudio {
         if !self.presentation().is_drawn() {
             return Availability::default();
         }
-        let audio = tilo_capture_studio::audio::probe();
+        let audio = tilo_captures::audio::probe();
         self.audio.set(Some(audio));
         audio
     }
@@ -1188,7 +1201,7 @@ impl CaptureStudio {
     fn take_presses(&mut self, compositor: &mut Compositor) {
         let Some((serial, controls)) = self
             .board
-            .pressed_controls(tilo_capture_studio::APP_ID, self.pressed)
+            .pressed_controls(crate::captures::APP_ID, self.pressed)
         else {
             return;
         };
@@ -1265,7 +1278,7 @@ impl CaptureStudio {
             return;
         }
         self.activity.clone_from(&activity);
-        self.board.show(tilo_capture_studio::APP_ID, activity);
+        self.board.show(crate::captures::APP_ID, activity);
     }
 
     /// What the floating layer shows now, if anything.
@@ -1508,7 +1521,7 @@ fn failed_words(why: &WriteFailed) -> String {
         &key,
         &[(
             "folder",
-            tilo_capture_studio::folder_words(&why.folder).into(),
+            crate::captures::i18n::folder_words(&why.folder).into(),
         )],
     )
 }
@@ -1773,7 +1786,7 @@ fn preview_pixels(width: u32, height: u32, rgba: &[u8]) -> CapturePreview {
 mod tests {
     use std::sync::mpsc::{Sender, channel};
 
-    use tilo_capture_studio::Unfinished;
+    use tilo_captures::Unfinished;
     use tilo_compositor::{Compositor, OutputConfig, StackPolicy};
 
     use super::*;
@@ -1782,7 +1795,7 @@ mod tests {
     /// became of the recorder is said: the worker's own notes go nowhere, so a test says what a
     /// failing encoder says.
     fn studio(pictures: &Path) -> (CaptureStudio, Compositor, Sender<Note>) {
-        studio_with(pictures, Studio::new())
+        studio_with(pictures, Studio::default())
     }
 
     /// [`studio`] over `state`, which a studio app in the test is lent too: the
@@ -1811,8 +1824,7 @@ mod tests {
             notes,
             &board,
             state,
-        )
-        .expect("the studio mounts");
+        );
         drop(worker_notes);
         (studio, compositor, said)
     }
@@ -1889,7 +1901,7 @@ mod tests {
     fn shown(studio: &CaptureStudio) -> ui::live_activity::Published {
         let activity = studio
             .board
-            .activity(tilo_capture_studio::APP_ID)
+            .activity(crate::captures::APP_ID)
             .expect("the studio says something on the floating layer");
         serde_json::from_value(activity).expect("a live activity")
     }
@@ -1951,7 +1963,7 @@ mod tests {
 
         // The person puts it away on the card.
         studio.board.press(
-            tilo_capture_studio::APP_ID,
+            crate::captures::APP_ID,
             serde_json::json!({"command": "dismiss-shot"}),
         );
         studio.serve(&mut compositor);
@@ -1960,7 +1972,7 @@ mod tests {
             "the card's own control acted on the shot"
         );
         assert!(
-            studio.board.activity(tilo_capture_studio::APP_ID).is_none(),
+            studio.board.activity(crate::captures::APP_ID).is_none(),
             "and nothing is shown any more"
         );
     }
@@ -1981,7 +1993,7 @@ mod tests {
         });
         studio.serve(&mut compositor);
         assert!(
-            studio.board.activity(tilo_capture_studio::APP_ID).is_some(),
+            studio.board.activity(crate::captures::APP_ID).is_some(),
             "the card is up with the shot"
         );
         let due = studio.next_deadline().expect("the card is due to go");
@@ -2002,7 +2014,7 @@ mod tests {
         });
         studio.serve(&mut compositor);
         assert!(
-            studio.board.activity(tilo_capture_studio::APP_ID).is_none(),
+            studio.board.activity(crate::captures::APP_ID).is_none(),
             "the card goes away once it has been up long enough"
         );
         assert!(studio.next_deadline().is_none(), "and nothing else is due");
@@ -2038,7 +2050,7 @@ mod tests {
         );
 
         studio.board.press(
-            tilo_capture_studio::APP_ID,
+            crate::captures::APP_ID,
             serde_json::json!({"command": "stop"}),
         );
         studio.serve(&mut compositor);
@@ -2047,7 +2059,7 @@ mod tests {
             "the card's Stop ends the recording"
         );
         assert!(
-            studio.board.activity(tilo_capture_studio::APP_ID).is_none(),
+            studio.board.activity(crate::captures::APP_ID).is_none(),
             "and the card goes with it"
         );
     }
@@ -2097,7 +2109,7 @@ mod tests {
                 ..
             }
         ));
-        let words = tilo_capture_studio::failure_words(&failed.failure);
+        let words = crate::captures::i18n::failed(&failed.failure);
         assert!(
             words.starts_with("Couldn't save the screenshot") && !words.contains("os error"),
             "the bar says what it means for the person, not what the system said: {words}"
@@ -2124,7 +2136,7 @@ mod tests {
         // Copying it instead puts the picture on its way to the clipboard without a file of its
         // own.
         studio.board.press(
-            tilo_capture_studio::APP_ID,
+            crate::captures::APP_ID,
             serde_json::json!({"command": "copy-failed-shot"}),
         );
         studio.take_presses(&mut compositor);
@@ -2143,23 +2155,53 @@ mod tests {
             "the pass that takes it down is due when it has been up long enough"
         );
         studio.board.press(
-            tilo_capture_studio::APP_ID,
+            crate::captures::APP_ID,
             serde_json::json!({"command": "dismiss-failed-shot"}),
         );
         studio.serve(&mut compositor);
         assert!(studio.failed_shot.is_none(), "the person put the card away");
         assert!(
-            studio.board.activity(tilo_capture_studio::APP_ID).is_none(),
+            studio.board.activity(crate::captures::APP_ID).is_none(),
             "and nothing is shown any more"
         );
     }
 
-    /// The controls the studio's markup editor offers now, by their ids.
-    fn editor_controls(
-        app: &mut tilo_app_test_host::TestApp<tilo_capture_studio::CaptureStudioApp>,
-    ) -> Vec<String> {
+    /// The studio's surface over `state`, as the session drives it.
+    fn surface_over(state: &Studio) -> ui::headless::Driver {
+        ui::headless::Driver::for_root(
+            ui::state::State::new(),
+            crate::captures::surface::StudioSurface::new(Some(state.clone())),
+            (1280, 800),
+            ui::Theme::dark(),
+        )
+    }
+
+    /// The surface as an action reaches it: what a key, the palette or an
+    /// agent asks runs here, as the layer runs it.
+    struct Surface<'a>(&'a mut ui::headless::Driver);
+
+    impl Surface<'_> {
+        fn effect(
+            &mut self,
+            effect: crate::captures::resource::CaptureEffect,
+        ) -> Result<(), String> {
+            self.0
+                .with_widget_mut::<crate::captures::surface::StudioSurface, _>(|surface| {
+                    surface.effect(effect)
+                })
+                .unwrap_or_else(|| Err("the studio's bar is not on its tree".to_owned()))
+        }
+
+        fn redraw(&mut self) {
+            self.0.relayout();
+        }
+    }
+
+    /// The controls the studio draws now, by their ids.
+    fn editor_controls(frame: &ui::headless::Driver) -> Vec<String> {
         use tilo_ui_base::widget::Widget as _;
-        app.surface_mut::<tilo_capture_studio::StudioSurface>()
+        frame
+            .root::<crate::captures::surface::StudioSurface>()
             .test_rects()
             .into_iter()
             .map(|(id, _)| id)
@@ -2172,38 +2214,36 @@ mod tests {
     /// shot its receipt sends or saves as any other.
     #[test]
     fn a_stroke_an_action_draws_is_in_the_picture_the_studio_keeps() {
-        use tilo_app_test_host::TestApp;
-        use tilo_capture_studio::{CaptureEffect, CaptureStudioApp};
+        use crate::captures::resource::CaptureEffect;
 
         let pictures = tempfile::tempdir().expect("a folder");
         let state = Studio::new();
         let (mut studio, mut compositor, _said) = studio_with(pictures.path(), state.clone());
-        let mut app = TestApp::<CaptureStudioApp>::for_person_with_lent("person", state)
-            .expect("the studio app");
-        app.harness().resize((1280, 800)).expect("a window");
+        let mut frame = surface_over(&state);
+        let mut app = Surface(&mut frame);
 
         // A screenshot, through the action the palette and an agent take. The
         // worker writes it off the pass: the session is served until it is
         // kept.
-        app.effect(&CaptureEffect::Screenshot {
+        app.effect(CaptureEffect::Screenshot {
             source: Some("display".to_owned()),
             window: None,
         })
         .expect("the screenshot action");
-        app.settle();
         tilo_test_env::wait_until("the shot is kept", || {
             studio.serve(&mut compositor);
             studio.last.is_some()
         });
         let kept = studio.last.clone().expect("the shot is kept");
+        // The bar reads what the session published: the shot its editor opens on.
+        app.redraw();
         let before = image::open(&kept.path)
             .expect("the shot's file")
             .into_rgba8();
 
         // The editor opens on it: the studio has shown the shot the action
         // marks up.
-        app.settle();
-        app.effect(&CaptureEffect::Annotate {
+        app.effect(CaptureEffect::Annotate {
             shape: None,
             color: None,
             width: None,
@@ -2211,7 +2251,6 @@ mod tests {
             keep: None,
         })
         .expect("the annotate action");
-        app.settle();
         studio.serve(&mut compositor);
         assert!(
             !studio.marking.is_empty(),
@@ -2221,8 +2260,8 @@ mod tests {
             studio.serve(&mut compositor);
             studio.marking.is_empty()
         });
-        app.settle();
-        let editor = editor_controls(&mut app);
+        app.redraw();
+        let editor = editor_controls(app.0);
         assert!(
             editor.iter().any(|id| id.starts_with("markup.")),
             "the editor is up with its tools: {editor:?}"
@@ -2230,7 +2269,7 @@ mod tests {
 
         // One stroke across the picture, kept at once, as the same action
         // does for a shortcut or an agent.
-        app.effect(&CaptureEffect::Annotate {
+        app.effect(CaptureEffect::Annotate {
             shape: Some("pen".to_owned()),
             color: Some("#ff0000".to_owned()),
             width: Some(6.0),
@@ -2238,7 +2277,6 @@ mod tests {
             keep: Some(true),
         })
         .expect("the stroke action");
-        app.settle();
         tilo_test_env::wait_until("the marked picture is kept", || {
             studio.serve(&mut compositor);
             studio

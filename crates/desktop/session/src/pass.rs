@@ -698,7 +698,7 @@ impl Session {
             self.shared.waking.next_deadline(),
             self.capture_studio
                 .as_ref()
-                .and_then(crate::capture_studio::CaptureStudio::next_deadline),
+                .and_then(crate::captures::CaptureStudio::next_deadline),
             self.automation.next_deadline(),
             self.rotation.next_deadline(),
             self.shared.window_shares.borrow().next_deadline(),
@@ -957,7 +957,7 @@ impl Session {
             self.displays.awaiting_confirmation().is_some(),
             &self.shared.invocations,
         );
-        self.place_sheets();
+        self.place_captures();
         // What the async work this session started answered since the last pass.
         self.shared.landings.land();
         self.settle_asks()?;

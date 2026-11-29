@@ -981,14 +981,14 @@ impl Shared {
                     Mode::PictureInPicture
                 };
                 self.invocations.borrow_mut().push(
-                    Invocation::new(tilo_capture_studio::RESOURCE, "open")
+                    Invocation::new(crate::captures::resource::RESOURCE, "open")
                         .with("mode", serde_json::to_value(mode).unwrap_or_default()),
                 );
             }
             // The last half minute, when the buffer keeps one; starting a recording when it does
             // not, as the studio's own button does when there is nothing to save.
             FixedAction::SaveRecentReplay => self.invocations.borrow_mut().push(Invocation::new(
-                tilo_capture_studio::RESOURCE,
+                crate::captures::resource::RESOURCE,
                 "save-replay",
             )),
             FixedAction::ShortcutGuide => self.shortcut_guide.toggle(),

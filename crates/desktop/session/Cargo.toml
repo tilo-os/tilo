@@ -388,7 +388,8 @@ host-fs = { path = "../../core/host-fs" }
 tilo-cli-kit = { path = "../../sdk/cli" }
 # The capture studio the session shows over the desktop, and the recorder
 # that feeds it the compositor's frames.
-tilo-capture-studio = { path = "../capture-studio" }
+tilo-captures = { path = "../../engines/captures" }
+tilo-ui-capture = { path = "../../ui/ui-capture" }
 # The wireless display sheet speaks the projector service's control socket; the
 # sender stacks themselves (Miracast, GStreamer) stay in the service.
 tilo-projector = { path = "../../services/projector", default-features = false }
@@ -633,7 +634,6 @@ ui = { package = "tilo-ui-app", path = "../../ui/ui-app", features = ["test-supp
 # as the person's own gesture.
 tilo-app = { path = "../../sdk/tilo-app", features = ["test-support"] }
 # The headless test host the tests open the app in, as a person's device hosts it.
-tilo-app-test-host = { path = "../../sdk/tilo-app-test-host" }
 wayland-client.workspace = true
 # What a scanner reads from a code the session draws: the invite sheet's
 # test decodes the invitation back out of its QR.

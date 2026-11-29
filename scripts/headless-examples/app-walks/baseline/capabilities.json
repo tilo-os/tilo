@@ -2154,92 +2154,41 @@
         "link"
        ]
       },
-      "so.tilo.session desktop.capture-studio#apply": {
-       "label": "Apply Capture studio edit",
-       "params": [
-        "action"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#group": {
-       "label": "Apply several Capture studio edits as one",
-       "params": [
-        "actions"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#field-edit": {
-       "label": "Edit a Capture studio field",
-       "params": [
-        "edit"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#open": {
+      "so.tilo.session desktop:captures#open": {
        "label": "Open Capture studio",
        "params": [
         "mode"
        ]
       },
-      "so.tilo.session desktop.capture-studio#screenshot": {
+      "so.tilo.session desktop:captures#screenshot": {
        "label": "Take a screenshot",
        "params": [
         "source",
         "window"
        ]
       },
-      "so.tilo.session desktop.capture-studio#record": {
+      "so.tilo.session desktop:captures#record": {
        "label": "Record the screen",
        "params": [
         "source",
         "window"
        ]
       },
-      "so.tilo.session desktop.capture-studio#stop-recording": {
+      "so.tilo.session desktop:captures#stop-recording": {
        "label": "Stop recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#pause-recording": {
+      "so.tilo.session desktop:captures#pause-recording": {
        "label": "Pause recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#resume-recording": {
+      "so.tilo.session desktop:captures#resume-recording": {
        "label": "Resume recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#save-replay": {
+      "so.tilo.session desktop:captures#save-replay": {
        "label": "Save the last half minute",
        "params": []
-      },
-      "so.tilo.session desktop.capture-studio#outline": {
-       "label": "Read the view",
-       "params": [
-        "anchor",
-        "picture",
-        "scale"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#render": {
-       "label": "See the app",
-       "params": [
-        "anchor",
-        "scale",
-        "version"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#activate-window": {
-       "label": "Show this window",
-       "params": []
-      },
-      "so.tilo.session desktop.capture-studio#share-link": {
-       "label": "Copy link",
-       "params": [
-        "mode",
-        "view"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#open-link": {
-       "label": "Open link",
-       "params": [
-        "link"
-       ]
       },
       "so.tilo.session desktop#show": {
        "label": "Show a readout",
@@ -14301,92 +14250,41 @@
         "link"
        ]
       },
-      "so.tilo.session desktop.capture-studio#apply": {
-       "label": "Apply Capture studio edit",
-       "params": [
-        "action"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#group": {
-       "label": "Apply several Capture studio edits as one",
-       "params": [
-        "actions"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#field-edit": {
-       "label": "Edit a Capture studio field",
-       "params": [
-        "edit"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#open": {
+      "so.tilo.session desktop:captures#open": {
        "label": "Open Capture studio",
        "params": [
         "mode"
        ]
       },
-      "so.tilo.session desktop.capture-studio#screenshot": {
+      "so.tilo.session desktop:captures#screenshot": {
        "label": "Take a screenshot",
        "params": [
         "source",
         "window"
        ]
       },
-      "so.tilo.session desktop.capture-studio#record": {
+      "so.tilo.session desktop:captures#record": {
        "label": "Record the screen",
        "params": [
         "source",
         "window"
        ]
       },
-      "so.tilo.session desktop.capture-studio#stop-recording": {
+      "so.tilo.session desktop:captures#stop-recording": {
        "label": "Stop recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#pause-recording": {
+      "so.tilo.session desktop:captures#pause-recording": {
        "label": "Pause recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#resume-recording": {
+      "so.tilo.session desktop:captures#resume-recording": {
        "label": "Resume recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#save-replay": {
+      "so.tilo.session desktop:captures#save-replay": {
        "label": "Save the last half minute",
        "params": []
-      },
-      "so.tilo.session desktop.capture-studio#outline": {
-       "label": "Read the view",
-       "params": [
-        "anchor",
-        "picture",
-        "scale"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#render": {
-       "label": "See the app",
-       "params": [
-        "anchor",
-        "scale",
-        "version"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#activate-window": {
-       "label": "Show this window",
-       "params": []
-      },
-      "so.tilo.session desktop.capture-studio#share-link": {
-       "label": "Copy link",
-       "params": [
-        "mode",
-        "view"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#open-link": {
-       "label": "Open link",
-       "params": [
-        "link"
-       ]
       },
       "so.tilo.session desktop#show": {
        "label": "Show a readout",
@@ -18388,92 +18286,41 @@
         "on"
        ]
       },
-      "so.tilo.session desktop.capture-studio#apply": {
-       "label": "Apply Capture studio edit",
-       "params": [
-        "action"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#group": {
-       "label": "Apply several Capture studio edits as one",
-       "params": [
-        "actions"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#field-edit": {
-       "label": "Edit a Capture studio field",
-       "params": [
-        "edit"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#open": {
+      "so.tilo.session desktop:captures#open": {
        "label": "Open Capture studio",
        "params": [
         "mode"
        ]
       },
-      "so.tilo.session desktop.capture-studio#screenshot": {
+      "so.tilo.session desktop:captures#screenshot": {
        "label": "Take a screenshot",
        "params": [
         "source",
         "window"
        ]
       },
-      "so.tilo.session desktop.capture-studio#record": {
+      "so.tilo.session desktop:captures#record": {
        "label": "Record the screen",
        "params": [
         "source",
         "window"
        ]
       },
-      "so.tilo.session desktop.capture-studio#stop-recording": {
+      "so.tilo.session desktop:captures#stop-recording": {
        "label": "Stop recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#pause-recording": {
+      "so.tilo.session desktop:captures#pause-recording": {
        "label": "Pause recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#resume-recording": {
+      "so.tilo.session desktop:captures#resume-recording": {
        "label": "Resume recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#save-replay": {
+      "so.tilo.session desktop:captures#save-replay": {
        "label": "Save the last half minute",
        "params": []
-      },
-      "so.tilo.session desktop.capture-studio#outline": {
-       "label": "Read the view",
-       "params": [
-        "anchor",
-        "picture",
-        "scale"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#render": {
-       "label": "See the app",
-       "params": [
-        "anchor",
-        "scale",
-        "version"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#activate-window": {
-       "label": "Show this window",
-       "params": []
-      },
-      "so.tilo.session desktop.capture-studio#share-link": {
-       "label": "Copy link",
-       "params": [
-        "mode",
-        "view"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#open-link": {
-       "label": "Open link",
-       "params": [
-        "link"
-       ]
       },
       "so.tilo.session desktop#show": {
        "label": "Show a readout",
@@ -30255,92 +30102,41 @@
        "label": "Today",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#apply": {
-       "label": "Apply Capture studio edit",
-       "params": [
-        "action"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#group": {
-       "label": "Apply several Capture studio edits as one",
-       "params": [
-        "actions"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#field-edit": {
-       "label": "Edit a Capture studio field",
-       "params": [
-        "edit"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#open": {
+      "so.tilo.session desktop:captures#open": {
        "label": "Open Capture studio",
        "params": [
         "mode"
        ]
       },
-      "so.tilo.session desktop.capture-studio#screenshot": {
+      "so.tilo.session desktop:captures#screenshot": {
        "label": "Take a screenshot",
        "params": [
         "source",
         "window"
        ]
       },
-      "so.tilo.session desktop.capture-studio#record": {
+      "so.tilo.session desktop:captures#record": {
        "label": "Record the screen",
        "params": [
         "source",
         "window"
        ]
       },
-      "so.tilo.session desktop.capture-studio#stop-recording": {
+      "so.tilo.session desktop:captures#stop-recording": {
        "label": "Stop recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#pause-recording": {
+      "so.tilo.session desktop:captures#pause-recording": {
        "label": "Pause recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#resume-recording": {
+      "so.tilo.session desktop:captures#resume-recording": {
        "label": "Resume recording",
        "params": []
       },
-      "so.tilo.session desktop.capture-studio#save-replay": {
+      "so.tilo.session desktop:captures#save-replay": {
        "label": "Save the last half minute",
        "params": []
-      },
-      "so.tilo.session desktop.capture-studio#outline": {
-       "label": "Read the view",
-       "params": [
-        "anchor",
-        "picture",
-        "scale"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#render": {
-       "label": "See the app",
-       "params": [
-        "anchor",
-        "scale",
-        "version"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#activate-window": {
-       "label": "Show this window",
-       "params": []
-      },
-      "so.tilo.session desktop.capture-studio#share-link": {
-       "label": "Copy link",
-       "params": [
-        "mode",
-        "view"
-       ]
-      },
-      "so.tilo.session desktop.capture-studio#open-link": {
-       "label": "Open link",
-       "params": [
-        "link"
-       ]
       },
       "so.tilo.session desktop#show": {
        "label": "Show a readout",

@@ -16398,15 +16398,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "tilo-capture-studio"
+name = "tilo-captures"
 version = "0.1.0"
 dependencies = [
  "tempfile",
- "tilo-app",
  "tilo-callstream",
  "tilo-clock",
  "tilo-media",
  "tilo-test-env",
+ "tilo-ui-capture",
  "workspace-hack",
 ]
 
@@ -20988,7 +20988,6 @@ dependencies = [
  "tilo-app-id",
  "tilo-app-launch",
  "tilo-app-package",
- "tilo-app-test-host",
  "tilo-app-window",
  "tilo-audio-service",
  "tilo-auth",
@@ -21003,7 +21002,7 @@ dependencies = [
  "tilo-broker-core",
  "tilo-callstream",
  "tilo-canonical-json",
- "tilo-capture-studio",
+ "tilo-captures",
  "tilo-cli-kit",
  "tilo-clipboard",
  "tilo-clock",
@@ -21118,6 +21117,7 @@ dependencies = [
  "tilo-tray",
  "tilo-ui-app",
  "tilo-ui-base",
+ "tilo-ui-capture",
  "tilo-ui-choosers",
  "tilo-ui-drawing",
  "tilo-ui-render",
@@ -29108,7 +29108,7 @@ dependencies = [
  "tilo-canvas-engine",
  "tilo-caps",
  "tilo-capture",
- "tilo-capture-studio",
+ "tilo-captures",
  "tilo-chip-design-engine",
  "tilo-chromium-blocker",
  "tilo-cli-kit",

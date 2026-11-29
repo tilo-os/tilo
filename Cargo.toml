@@ -469,7 +469,7 @@ members = [
     "crates/desktop/onboarding-session",
     "crates/os/polkit-agent",
     "crates/desktop/portal",
-    "crates/desktop/capture-studio",
+    "crates/engines/captures",
     "crates/os/power-service",
     "crates/desktop/render-service",
     "crates/desktop/flight-log",

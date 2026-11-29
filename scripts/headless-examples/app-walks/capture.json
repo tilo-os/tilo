@@ -10,7 +10,7 @@
       "ops": [
         {
           "act": [
-            "desktop.capture-studio",
+            "desktop:captures",
             "screenshot",
             {
               "source": "display"
@@ -33,7 +33,7 @@
       "ops": [
         {
           "act": [
-            "desktop.capture-studio",
+            "desktop:captures",
             "annotate"
           ]
         },
@@ -55,7 +55,7 @@
       "ops": [
         {
           "act": [
-            "desktop.capture-studio",
+            "desktop:captures",
             "annotate",
             {
               "shape": "pen",

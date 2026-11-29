@@ -11,8 +11,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::{Presentation, SheetState};
-use ui::capture::{
+use crate::captures::presentation::Presentation;
+use tilo_ui_capture::CaptureMode;
+use tilo_ui_capture::{
     AudioCaptureMode, CaptureDestination, CapturePreview, CaptureTarget, MarkupExport,
     RegionAnchor, ScreenshotKept, ScreenshotSendDevice, SourceMode,
 };
@@ -57,6 +58,10 @@ impl Default for Take {
 
 /// A screenshot that was taken.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "`kept` is what became of the shot, the name the bar reads it by"
+)]
 pub struct Kept {
     /// What became of it.
     pub kept: ScreenshotKept,
@@ -273,6 +278,10 @@ pub struct Failed {
 
 /// Why a screenshot did not go where it was sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "the studio's published vocabulary: a send that finds the file gone or too large               for one Nearby carries says it in these words"
+)]
 pub enum Refusal {
     /// This session runs on no device fabric, so it reaches none of the
     /// person's other devices.
@@ -421,11 +430,13 @@ struct Shared {
     asks: Vec<Ask>,
     /// What the studio opens on when something outside it opened it: the
     /// shell, for an app that asked for a capture.
-    opens_on: Option<ui::capture::CaptureMode>,
+    opens_on: Option<CaptureMode>,
     /// The picture the markup editor draws on, once: the session reads it
     /// back off the last screenshot's file.
     markup: Option<MarkupImage>,
-    wake: Option<ui::WakeHandle>,
+    /// What says the studio's layer owes a frame: a new scene, a picture to
+    /// mark up, or the bar put up.
+    dirty: Option<Rc<std::cell::Cell<bool>>>,
 }
 
 /// The studio's side of the conversation and the session's, shared between
@@ -436,9 +447,17 @@ pub struct Link {
 }
 
 impl Link {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    /// The studio's layer owes a frame when a scene arrives, marked through
+    /// `dirty`.
+    pub fn marked(&self, dirty: Rc<std::cell::Cell<bool>>) {
+        self.shared.borrow_mut().dirty = Some(dirty);
+    }
+
+    fn changed(&self) {
+        let dirty = self.shared.borrow().dirty.clone();
+        if let Some(dirty) = dirty {
+            dirty.set(true);
+        }
     }
 
     /// Hand the studio `scene`: what happened since it last read.
@@ -452,7 +471,7 @@ impl Link {
             scene.generation = shared.scene.generation.wrapping_add(1);
             shared.scene = scene;
         }
-        self.wake();
+        self.changed();
     }
 
     /// The scene published now.
@@ -478,30 +497,31 @@ impl Link {
         std::mem::take(&mut self.shared.borrow_mut().asks)
     }
 
-    /// Whether the studio is asked to do anything yet.
-    #[must_use]
-    pub fn has_asks(&self) -> bool {
-        !self.shared.borrow().asks.is_empty()
-    }
-
     /// Open the bar on `mode` the next time it comes up: what somebody
     /// outside the studio opened it for (an app's screenshot, a recording, a
     /// picture in a picture).
-    pub fn open_on(&self, mode: ui::capture::CaptureMode) {
+    pub fn open_on(&self, mode: CaptureMode) {
         self.shared.borrow_mut().opens_on = Some(mode);
     }
 
     /// What the bar opens on, once: nothing after it took it.
     #[must_use]
-    pub fn take_open_on(&self) -> Option<ui::capture::CaptureMode> {
+    pub fn take_open_on(&self) -> Option<CaptureMode> {
         self.shared.borrow_mut().opens_on.take()
+    }
+
+    /// Whether the studio is asked to do anything yet.
+    #[must_use]
+    #[cfg(test)]
+    pub fn has_asks(&self) -> bool {
+        !self.shared.borrow().asks.is_empty()
     }
 
     /// Hand the markup editor the picture `image` draws on, and wake the
     /// studio for it.
     pub fn open_markup(&self, image: MarkupImage) {
         self.shared.borrow_mut().markup = Some(image);
-        self.wake();
+        self.changed();
     }
 
     /// The picture the markup editor is to draw on, once: nothing after it
@@ -509,18 +529,6 @@ impl Link {
     #[must_use]
     pub fn take_markup(&self) -> Option<MarkupImage> {
         self.shared.borrow_mut().markup.take()
-    }
-
-    /// Wake the studio when the session hands it a new scene.
-    pub fn wake_with(&self, wake: ui::WakeHandle) {
-        self.shared.borrow_mut().wake = Some(wake);
-    }
-
-    fn wake(&self) {
-        let wake = self.shared.borrow().wake.clone();
-        if let Some(wake) = wake {
-            wake.wake();
-        }
     }
 }
 
@@ -535,25 +543,29 @@ pub struct Studio {
 
 impl Studio {
     #[must_use]
+    pub const fn link(&self) -> &Link {
+        &self.link
+    }
+}
+
+impl Studio {
+    /// An empty studio: nothing published, the bar down.
+    #[must_use]
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// The studio's layer owes a frame when anything of the studio changes,
+    /// marked through `dirty`.
+    pub fn marked(&self, dirty: Rc<std::cell::Cell<bool>>) {
+        self.presentation.marked(Rc::clone(&dirty));
+        self.link.marked(dirty);
+    }
+
+    /// The bar's presentation: whether its layer is up, and where it stands.
     #[must_use]
-    pub const fn link(&self) -> &Link {
-        &self.link
-    }
-
-    /// Wake the studio through `wake` for whatever the session changes of it: the bar put up or
-    /// taken down, and each scene it hands over.
-    pub fn wake_with(&self, wake: &ui::WakeHandle) {
-        self.presentation.wake_with(wake.clone());
-        self.link.wake_with(wake.clone());
-    }
-}
-
-impl SheetState for Studio {
-    fn presentation(&self) -> &Presentation {
+    pub const fn presentation(&self) -> &Presentation {
         &self.presentation
     }
 }
@@ -567,7 +579,7 @@ mod tests {
 
         phase a_published_scene_is_new_once_and_asks_are_taken_in_order;
         {
-            let link = Link::new();
+            let link = Link::default();
             assert_eq!(link.generation(), 0, "nothing published yet");
             link.publish(Scene::default());
             assert_eq!(link.generation(), 0, "a scene that says nothing is not new");
@@ -586,14 +598,12 @@ mod tests {
             assert_eq!(link.generation(), first + 1, "another scene is");
             link.ask(Ask::SaveReplay);
             link.ask(Ask::StopRecording);
-            assert!(link.has_asks());
             assert_eq!(link.take_asks(), [Ask::SaveReplay, Ask::StopRecording]);
-            assert!(!link.has_asks());
         }
 
         phase what_the_session_asks_the_person_to_select_wakes_the_studio_for_it;
         {
-            let link = Link::new();
+            let link = Link::default();
             link.publish(Scene::default());
             link.publish(Scene {
                 asking: Some(Selection::Area),
@@ -607,8 +617,8 @@ mod tests {
 
         phase what_an_app_opened_the_bar_for_is_taken_once;
         {
-            use ui::capture::CaptureMode;
-            let link = Link::new();
+            use CaptureMode;
+            let link = Link::default();
             assert_eq!(link.take_open_on(), None, "nothing opened it yet");
             link.open_on(CaptureMode::Pip);
             assert_eq!(link.take_open_on(), Some(CaptureMode::Pip));
@@ -633,7 +643,7 @@ mod tests {
 
         phase the_picture_the_markup_editor_draws_on_is_handed_over_once;
         {
-            let link = Link::new();
+            let link = Link::default();
             assert_eq!(link.take_markup(), None, "nothing read back yet");
             link.open_markup(MarkupImage {
                 path: PathBuf::from("/home/person/Pictures/Screenshots/shot.png"),

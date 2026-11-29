@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use tilo_capture_studio::{Refusal, Sent};
+use crate::captures::link::{Refusal, Sent};
 use tilo_service::Wake;
 
 use host_fs::transfer::Failure;

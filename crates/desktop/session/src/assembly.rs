@@ -655,7 +655,7 @@ pub struct Session {
     pub(crate) capture_io: Rc<crate::capture_io::CaptureIo>,
     /// The capture studio the session shows, and answers the asks of.
     #[cfg(target_os = "linux")]
-    pub(crate) capture_studio: Option<crate::capture_studio::CaptureStudio>,
+    pub(crate) capture_studio: Option<crate::captures::CaptureStudio>,
     /// The windows opening and closing.
     #[cfg(target_os = "linux")]
     pub(crate) windows: crate::window_motion::WindowMotions,

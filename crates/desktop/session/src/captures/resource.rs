@@ -1,18 +1,23 @@
-//! The capture studio as an app: the bar that takes a screenshot, records
-//! the screen or keeps the last half minute, and the actions anyone can
-//! take on it.
+//! The capture studio as the session publishes it: the bar that takes a
+//! screenshot, records the screen or keeps the last half minute, and the
+//! actions anyone can take on it.
 //!
 //! The studio keeps no document: what it shows is the desktop's windows and
-//! what came of the captures it asked for, lent to it ([`crate::link`]), and
-//! what the person did reaches the session as its asks and as these
-//! published actions.
+//! what came of the captures it asked for, lent to it
+//! ([`crate::captures::link`]), and what the person did reaches the session as
+//! its asks and as these published actions.
 
-use ui::framework::{ResourceApp, ViewCx};
-use ui::tilo_resource::{self, Effect, Model, resource};
-use ui::widget::Element;
+use tilo_actions::ResourceSpec;
+use tilo_resource::{Effect, LiveRow, Model, resource};
 
-use crate::link::Studio;
-use crate::surface::StudioSurface;
+/// The resource the capture studio's actions are published on, which a key
+/// that takes a screenshot addresses.
+pub const RESOURCE: &str = "desktop:captures";
+
+/// The resource's type, as a package reads it (`session.captures`).
+pub const KIND: &str = "captures";
+/// The app whose package the resource is described in: the captures app's.
+pub const APP_ID: &str = "so.tilo.captures";
 
 /// The studio resource, where its actions are published, so a
 /// keyboard shortcut, the palette, an agent and a script take a screenshot
@@ -21,13 +26,13 @@ use crate::surface::StudioSurface;
 #[derive(Model, Default, Debug, Clone, PartialEq)]
 pub struct Capture {}
 
-#[resource(kind = "desktop.capture-studio")]
+#[resource(kind = "captures")]
 impl Capture {}
 
 /// What anyone can do with the capture studio. Captures run on this device:
 /// what they make is a file here, and nothing of what they show leaves it.
 #[derive(Clone, Debug, PartialEq, Effect)]
-#[effect(operation = "so.tilo.capture-studio")]
+#[effect(operation = "so.tilo.captures")]
 pub enum CaptureEffect {
     /// Open capture studio
     ///
@@ -116,31 +121,13 @@ pub enum CaptureEffect {
     },
 }
 
-/// The studio app: the capture bar over [`Capture`].
-pub struct CaptureStudioApp;
-
-impl ResourceApp for CaptureStudioApp {
-    type Resource = Capture;
-    const ID: &'static str = crate::APP_ID;
-    const TITLE: &'static str = "Capture studio";
-    const ICON: Option<&'static str> = Some("camera");
-    // Over the desktop: what is not the bar shows the desktop under it.
-    const BEHAVIOUR: ui::application::ComponentBehaviour = ui::application::ComponentBehaviour {
-        window: ui::application::WindowRole::Sheet,
-        ..ui::application::ComponentBehaviour::DEFAULT
-    };
-    // Nothing is kept: there is nothing to look back on.
-    const DOCUMENT_HISTORY: bool = false;
-    // The studio shows this device's desktop: it is nobody's workspace
-    // member.
-    const ATTACHES_RUNTIME: bool = false;
-
-    fn view(cx: &mut ViewCx<Capture>) -> Element {
-        let lent = cx.take_lent::<Studio>();
-        let surface = StudioSurface::new(lent);
-        surface.studio().wake_with(&cx.waker());
-        cx.surface(surface)
-    }
+/// The capture studio's resource, as the session publishes it: the actions a
+/// key, the palette, an agent or a script takes, and what the bar's view reads.
+pub(crate) fn resource_spec() -> ResourceSpec {
+    tilo_service::offer::<CaptureEffect>(
+        LiveRow::typed::<Capture>(RESOURCE, crate::i18n::t("session-resource-captures"))
+            .into_resource(),
+    )
 }
 
 #[cfg(test)]

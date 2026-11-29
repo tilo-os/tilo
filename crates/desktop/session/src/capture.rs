@@ -3,7 +3,7 @@
 //! the portal's side ([`ScreenCapture`]) only sends a request and wakes the loop; the session
 //! answers it on its next pass ([`Captures::serve`]) with a PNG of what was asked for as it shows.
 //! What only the person can say — which window, which area — is asked in the capture studio's
-//! selector ([`crate::capture_studio`]), so the answer comes a pass after they took it, however
+//! selector ([`crate::captures`]), so the answer comes a pass after they took it, however
 //! long that was. A request the app stops waiting for takes the selector down with it: the future
 //! it awaited says so as it drops.
 //! A colour pick is answered on that same pass, from the same picture: the pixel under the pointer
@@ -16,13 +16,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
-use tilo_capture_studio::WriteCause;
+use crate::captures::link::WriteCause;
 use tilo_compositor::Compositor;
 use tilo_portal::{Capture, CaptureError, CaptureTarget, Pending};
 use tilo_service::Wake;
 
 use crate::capture_io::{CaptureIo, NO_WORKER, WriteFailed, Written};
-use crate::capture_studio::CaptureStudio;
+use crate::captures::CaptureStudio;
 
 /// What the portal asks for: what to capture, where its answer goes, and the request it belongs to.
 enum Asked {

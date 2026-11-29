@@ -1166,7 +1166,7 @@ impl Session {
         // file, and what it makes of the recorder's work.
         let (capture_io, capture_notes) = crate::capture_io::CaptureIo::new(options.wake.handle());
         // The capture studio, over everything it captures.
-        let capture_studio = crate::capture_studio::mount(
+        let capture_studio = Some(crate::captures::mount(
             &mut compositor,
             &mut published,
             &options,
@@ -1174,8 +1174,8 @@ impl Session {
             Rc::clone(&capture_io),
             capture_notes,
             &live_activities,
-            tilo_capture_studio::Studio::new(),
-        );
+            crate::captures::link::Studio::default(),
+        ));
 
         // The desktop's own chords win over every app's: the portal's
         // bindings step aside for the table the session answers first.

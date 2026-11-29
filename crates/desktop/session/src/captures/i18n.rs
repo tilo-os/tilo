@@ -5,9 +5,9 @@
 
 use std::path::Path;
 
-use crate::link::{Failure, Refusal, Sent, WriteCause};
+use crate::captures::link::{Failure, Refusal, Sent, WriteCause};
 
-ui::embedded_catalog!(pub(crate) fn, ["en-US", "de-DE"]);
+tilo_ui_base::embedded_catalog!(pub(crate) fn, ["en-US", "de-DE"]);
 
 /// What the studio says while a screenshot is on its way to `device`.
 pub(crate) fn sending(device: &str) -> String {

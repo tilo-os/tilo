@@ -1056,7 +1056,7 @@ doc = false
 "tilo-canvas-engine" = { path = "../../crates/engines/canvas-engine", default-features = false, features = [] }
 "tilo-caps" = { path = "../../crates/sdk/tilo-caps", default-features = false, features = [] }
 "tilo-capture" = { path = "../../crates/engines/tilo-capture", default-features = false, features = ["codes", "default"] }
-"tilo-capture-studio" = { path = "../../crates/desktop/capture-studio", default-features = false, features = [] }
+"tilo-captures" = { path = "../../crates/engines/captures", default-features = false, features = [] }
 "tilo-chip-design-engine" = { path = "../../crates/engines/tilo-chip-design-engine", default-features = false, features = [] }
 "tilo-chromium-blocker" = { path = "../../crates/engines/chromium-blocker", default-features = false, features = [] }
 "tilo-cli-kit" = { path = "../../crates/sdk/cli", default-features = false, features = [] }
@@ -3545,7 +3545,7 @@ doc = false
 "tilo-canvas-engine" = { path = "../../crates/engines/canvas-engine", default-features = false, features = [] }
 "tilo-caps" = { path = "../../crates/sdk/tilo-caps", default-features = false, features = [] }
 "tilo-capture" = { path = "../../crates/engines/tilo-capture", default-features = false, features = ["codes", "default"] }
-"tilo-capture-studio" = { path = "../../crates/desktop/capture-studio", default-features = false, features = [] }
+"tilo-captures" = { path = "../../crates/engines/captures", default-features = false, features = [] }
 "tilo-chip-design-engine" = { path = "../../crates/engines/tilo-chip-design-engine", default-features = false, features = [] }
 "tilo-chromium-blocker" = { path = "../../crates/engines/chromium-blocker", default-features = false, features = [] }
 "tilo-cli-kit" = { path = "../../crates/sdk/cli", default-features = false, features = [] }

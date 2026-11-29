@@ -154,7 +154,7 @@ mod capture_io;
 #[cfg(target_os = "linux")]
 mod capture_send;
 #[cfg(target_os = "linux")]
-mod capture_studio;
+pub mod captures;
 #[cfg(target_os = "linux")]
 mod cards;
 #[cfg(target_os = "linux")]
@@ -262,6 +262,7 @@ mod live_list;
 mod person_store;
 #[cfg(target_os = "linux")]
 mod power_hold;
+mod session_state;
 #[cfg(target_os = "linux")]
 mod starting;
 // What the session publishes for the quick settings to draw: the Devices section's rows, the
@@ -426,7 +427,6 @@ mod shared_input;
 #[cfg(target_os = "linux")]
 mod shared_storage;
 #[cfg(target_os = "linux")]
-mod sheets;
 #[cfg(target_os = "linux")]
 pub mod shell;
 #[cfg(target_os = "linux")]
