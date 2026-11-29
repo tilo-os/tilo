@@ -50,10 +50,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 #[cfg(target_os = "linux")]
-use runtime_portal::device_processes::{
-    FromDevice, HandedFds, HandedHost, HandedInstance, ToDevice,
-};
-use runtime_portal::device_processes::{MediaChange, Running};
+use runtime_portal::device_processes::{FromDevice, HandedFds, HandedInstance, ToDevice};
+use runtime_portal::device_processes::{HandedHost, MediaChange, Running};
 use runtime_portal::process_link::{
     AppBuild, Descriptor, FromProcess, InstanceFds, InstanceRequest, MediaCommand, MediaView,
     OpenRequest, Packet as _, TaskFds, TaskRequest, ToProcess,

@@ -118,6 +118,10 @@ tilo-startup-metrics = { path = "../../platform/startup-metrics" }
 # The installed applications this runtime launches, read through their signed
 # manifests.
 app-catalogue = { path = "../app-catalogue" }
+# The apps every platform's image ships, which a session's own surface must be one of
+# (`session_may_launch`): the same catalogue on every daemon, so a Mac daemon judges a surface
+# with no Linux's data beside it.
+fleet-catalogue = { package = "tilo-fleet-catalogue", version = "0.1.0", path = "../fleet-catalogue", features = ["surfaces"] }
 # Existing certified Join encoder; no new wire schema or credential.
 runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", default-features = false }
 runtime-fs = { package = "tilo-runtime-fs", path = "../runtime-fs" }
@@ -305,7 +309,6 @@ tilo-wasm-aot = { path = "../../platform/tilo-wasm-aot", features = ["compile"] 
 # The render broker this daemon serves while no session does, and the render service its
 # executable runs as: a tilolang window draws through it on another desktop's display too.
 tilo-render-service = { path = "../../desktop/render-service" }
-fleet-catalogue = { package = "tilo-fleet-catalogue", version = "0.1.0", path = "../fleet-catalogue", features = ["surfaces"] }
 fuser.workspace = true
 # The desktop's daemon runs the checks its projects' hosts approved, and a check's commands are
 # ush's own: a device with no Linux shell to run them with carries none of it.
