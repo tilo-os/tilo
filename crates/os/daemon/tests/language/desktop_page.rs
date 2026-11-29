@@ -1640,13 +1640,21 @@ fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
             tilo_user_identity::DeviceCapabilities::member(),
         );
         let theirs = Page::of(&daemon, &workspace, &host::linked(&bo_browser, &workspace)).await;
+        let their_apps = launcher_apps(&theirs.open_launcher().await);
         assert_eq!(
-            launcher_apps(&theirs.open_launcher().await),
+            their_apps,
             [NOTES],
-            "the second person's launcher lists what they may open: Notes, and not the Tasks \
-             they were denied"
+            "the second person's launcher lists {their_apps:?}; the apps they may open are {:?}, \
+             not the Tasks they were denied",
+            [NOTES]
         );
-        assert_eq!(launcher_apps(&page.open_launcher().await), [NOTES, TASKS]);
+        let apps = launcher_apps(&page.open_launcher().await);
+        assert_eq!(
+            apps,
+            [NOTES, TASKS],
+            "the owner's launcher lists {apps:?}; the apps they may open are {:?}",
+            [NOTES, TASKS]
+        );
         theirs.close();
         page.close();
     });

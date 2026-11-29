@@ -29,9 +29,8 @@ use std::time::Duration;
 
 use tilo_actions::remote::native_media::{Request, Snapshot};
 use tilo_actions::remote::{
-    APPLICATION_OPEN_ACTION, APPLICATION_RESOURCE_PREFIX, Caller, CatalogueQuery,
-    InvocationReceipt, InvokeArgument, InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget,
-    SIGNED_ARGUMENT, SignFacts, pending,
+    APPLICATION_OPEN_ACTION, Caller, CatalogueQuery, InvocationReceipt, InvokeArgument,
+    InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget, SIGNED_ARGUMENT, SignFacts, pending,
 };
 use tilo_actions::{ActionAddress, ActionOutput, InvocationId, InvocationUpdate};
 use tilo_lock::MutexRecover as _;
@@ -1043,11 +1042,9 @@ fn openable(
             .map(|row| row.resource.label.clone());
         apps.push((provider.app_id.clone(), title));
     }
-    for row in &installed.rows {
-        let opens_itself =
-            row.resource.id.strip_prefix(APPLICATION_RESOURCE_PREFIX) == Some(row.app_id.as_str());
-        if opens_itself && !apps.iter().any(|(app, _)| *app == row.app_id) {
-            apps.push((row.app_id.clone(), Some(row.resource.label.clone())));
+    for (app, title) in installed.apps_to_open() {
+        if !apps.iter().any(|(known, _)| *known == app) {
+            apps.push((app, Some(title)));
         }
     }
     Ok(apps)

@@ -86,11 +86,19 @@ pub fn release_to_install(
     policy: &tilo_action_policy::WorkspacePolicy,
     app: &str,
 ) -> Option<AppRelease> {
-    let given = roles::app_records_grant_id(app);
-    if policy.grants.iter().any(|grant| grant.id == given) {
+    if runs(policy, app) {
         return None;
     }
     held_release(app)
+}
+
+/// Whether the workspace whose policy is `policy` runs `app`: installing a version of it gave
+/// the app its own records there ([`roles::app_records_grant`]), which it keeps while a version
+/// runs. What a caller on another device is offered to open, whatever this device holds.
+#[must_use]
+pub fn runs(policy: &tilo_action_policy::WorkspacePolicy, app: &str) -> bool {
+    let given = roles::app_records_grant_id(app);
+    policy.grants.iter().any(|grant| grant.id == given)
 }
 
 /// The workspace `workspace`'s own `install` of `release`, leaving a version it already runs

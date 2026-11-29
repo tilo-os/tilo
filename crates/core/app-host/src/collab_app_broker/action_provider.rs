@@ -1549,11 +1549,17 @@ impl AppBrokerState {
                 // application is told only that one's.
                 let names_unopened =
                     caller.acting().is_agent() && caller.device_public_key().is_none();
+                // A caller on another device (a page in a person's browser, a member's device)
+                // is offered the apps the workspace runs, never the rest of what this device's
+                // package store holds: those are this device's people's to add to the workspace
+                // by opening one ([`install_on_open`]).
+                let offered_here =
+                    |app: &str| local || install_on_open::runs(&workspace.policy, app);
                 // A running app is offered to open as well: opening it brings its window
                 // forward, or gives an instance running without one its window.
                 for app in applications
                     .iter()
-                    .filter(|app| scope.wants_app(&app.package_id))
+                    .filter(|app| scope.wants_app(&app.package_id) && offered_here(&app.package_id))
                 {
                     if policy.may_in(
                         &workspace,

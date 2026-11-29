@@ -10,8 +10,8 @@
 //!   (`ToApp::Desktop`), written into the shell's `session.*` resources as a session writes it
 //!   ([`LayoutOrigin`]). The device hands it again while the page is open, so a window someone
 //!   opened or closed anywhere shows here.
-//! - **The apps** the launcher lists (`session:apps`) are those the dispatch's catalogue lists the
-//!   person, and **the windows** the dock and the switcher walk (`session:windows`) are the
+//! - **The apps** the launcher lists (`session:apps`) are those the dispatch's catalogue offers the
+//!   person to open, and **the windows** the dock and the switcher walk (`session:windows`) are the
 //!   layout's.
 //! - **The styles** the person's switch lists (`styles.installed`) are the ones the device
 //!   publishes in the person's own workspace, read as the person at the page and followed by
@@ -32,7 +32,9 @@ use std::rc::Rc;
 
 use collaboration::{CollabEvent, CollabRequest};
 use serde_json::{Value, json};
-use tilo_actions::remote::{CatalogueQuery, ReadAnswer, RemoteActionMessage, ResourceReadRequest};
+use tilo_actions::remote::{
+    APPLICATION_OPEN_ACTION, CatalogueQuery, ReadAnswer, RemoteActionMessage, ResourceReadRequest,
+};
 use tilolang_tilo::instance::Instance;
 use tilolang_tilo::runtime::delegate::{Invocation, Invoked, Invoker};
 use tilolang_tilo::shell::{LayoutOrigin, LayoutReading, LayoutWorkspaceReading};
@@ -281,8 +283,11 @@ impl ShellPage {
             self.listing = Some(correlation);
             self.queued.push(RemoteActionMessage::CatalogueRequest {
                 correlation,
+                // Only the apps' own opens: the rows a launcher lists, never crowded out by
+                // the actions the open apps publish.
                 query: CatalogueQuery {
                     max_results: MOST_APPS,
+                    action: Some(APPLICATION_OPEN_ACTION.to_owned()),
                     ..CatalogueQuery::default()
                 },
             });
@@ -533,26 +538,24 @@ fn fill(instance: &Instance, published: &str, reading: &Value) -> Result<(), Str
         .map_err(|error| error.to_string())
 }
 
-/// The apps `page` lists, each by its id and its name: named as its own top resource is.
+/// The apps `page` offers its person to open, each by its id and its name, in name order: the
+/// catalogue's own answer ([`tilo_actions::remote::CataloguePage::apps_to_open`]), so the
+/// launcher lists every app they may open, with a window or without, and none they may not. The
+/// shell is the page itself, never a window its launcher opens.
 fn listed(page: &tilo_actions::remote::CataloguePage) -> Vec<Listed> {
-    let mut apps: Vec<Listed> = Vec::new();
-    for provider in &page.providers {
-        let id = &provider.app_id;
-        if id.is_empty() || apps.iter().any(|app| &app.id == id) {
-            continue;
-        }
-        let title = page
-            .rows
-            .iter()
-            .find(|row| &row.app_id == id && row.parent_resource.is_empty())
-            .map(|row| row.resource.label.clone())
-            .filter(|label| !label.trim().is_empty())
-            .unwrap_or_else(|| named(id));
-        apps.push(Listed {
-            id: id.clone(),
-            title,
-        });
-    }
+    let mut apps: Vec<Listed> = page
+        .apps_to_open()
+        .into_iter()
+        .filter(|(id, _)| id != SHELL_APP)
+        .map(|(id, title)| {
+            let title = if title.trim().is_empty() {
+                named(&id)
+            } else {
+                title
+            };
+            Listed { id, title }
+        })
+        .collect();
     apps.sort_by(|a, b| a.title.cmp(&b.title));
     apps
 }

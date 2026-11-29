@@ -688,6 +688,38 @@ pub struct CataloguePage {
 }
 
 impl CataloguePage {
+    /// The apps this page offers its caller to open, each its id and its name, in the order the
+    /// page lists them: every row of an app's own `open` (`app.<id>`), which the catalogue
+    /// offers only for an app its caller may open. The one reading of which apps a person may
+    /// open, whether an agent, a page's launcher or a page's list of apps asks: what runs, what
+    /// publishes, and what has a window open are no part of it.
+    #[must_use]
+    pub fn apps_to_open(&self) -> Vec<(String, String)> {
+        let mut apps: Vec<(String, String)> = Vec::new();
+        for row in &self.rows {
+            let opens = row.action.as_ref().map_or_else(
+                || {
+                    row.offered.as_ref().is_some_and(|offered| {
+                        offered
+                            .actions
+                            .iter()
+                            .any(|action| action == super::APPLICATION_OPEN_ACTION)
+                    })
+                },
+                |action| action.address.action == super::APPLICATION_OPEN_ACTION,
+            );
+            let own = row
+                .resource
+                .id
+                .strip_prefix(super::APPLICATION_RESOURCE_PREFIX)
+                == Some(row.app_id.as_str());
+            if opens && own && !apps.iter().any(|(app, _)| *app == row.app_id) {
+                apps.push((row.app_id.clone(), row.resource.label.clone()));
+            }
+        }
+        apps
+    }
+
     /// Filter and page rows a provider holds in memory: the publishing
     /// application, parent, needle, exact target and the offset cursor, all
     /// against `revision`. Every filter narrows before the page bound, so a

@@ -582,4 +582,62 @@ tilo_test_env::scenario! {
         let program = member.from_program("/usr/bin/tool");
         assert!(opens(&program), "so does the program they said yes to");
     }
+
+    phase a_caller_on_another_device_is_offered_the_apps_the_workspace_runs_that_it_may_open;
+    // A page in a person's browser lists what the workspace runs, as its grants let them open
+    // it: never an app only this device's package store holds, nor one they were denied. Their
+    // own session here is offered this device's apps too, which opening one adds to the
+    // workspace.
+    {
+        const VAULT: &str = "so.tilo.vault";
+        let owner = Caller::authenticated([7; 32], [8; 32]);
+        let person = owner.acting().person_id().unwrap().to_owned();
+        let mut workspace = Workspace::new(WorkspaceId::from_u128(16), "Home");
+        let workspace_id = workspace.id().to_string();
+        workspace.policy.set_owner(&person);
+        workspace.deny(
+            Grantee::agent("scribe", &person),
+            &TreePath::root().app(SHEETS),
+            KindSet::ALL,
+        );
+        for app in [NOTES, SHEETS] {
+            workspace
+                .policy
+                .grants
+                .push(tilo_action_policy::roles::app_records_grant(&workspace_id, app, &person));
+        }
+        let state = broker(vec![workspace], vec![NOTES, SHEETS, VAULT], true);
+        let opened = |caller: &Caller| {
+            let mut apps: Vec<String> = installed(&state, caller, &workspace_id)
+                .expect("the workspace is reachable")
+                .apps_to_open()
+                .into_iter()
+                .map(|(app, _)| app)
+                .collect();
+            apps.sort();
+            apps
+        };
+
+        let page = owner.in_workspace(&workspace_id);
+        let theirs = opened(&page);
+        assert_eq!(
+            theirs,
+            [NOTES, SHEETS],
+            "the owner's page lists {theirs:?}; the workspace runs Notes and Sheets"
+        );
+        let agent = page.delegated_to("scribe");
+        let its = opened(&agent);
+        assert_eq!(
+            its,
+            [NOTES],
+            "the agent denied Sheets is offered {its:?}; it may open Notes alone"
+        );
+        let here = opened(&Caller::local_person(person.clone()).in_workspace(&workspace_id));
+        drop(state);
+        assert_eq!(
+            here,
+            [NOTES, SHEETS, VAULT],
+            "their session here is offered {here:?}: this device's apps beside the workspace's"
+        );
+    }
 }
