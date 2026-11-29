@@ -290,6 +290,10 @@ impl SessionLink {
         let Some(reading) = self.layout.borrow().clone() else {
             return false;
         };
+        // The person's layout is the workspace's only once that write is made: the device's
+        // answers are waited for, as at the open, because a layout the workspace never took is
+        // one the shell goes on showing as waiting, with nothing to open.
+        let _waits = crate::app_stores::waits_for_answers();
         let wrote = self.layout_writer.borrow_mut().write(cx, &reading);
         if wrote {
             self.layout_written.set(generation);
