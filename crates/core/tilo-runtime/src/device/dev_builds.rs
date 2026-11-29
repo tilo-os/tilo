@@ -1,14 +1,14 @@
 //! A development build in the workspace its device serves.
 //!
 //! A device's development build of an app (`<app>.dev.<device key>`) is its own install, under
-//! its own id. To keep records in a workspace an app must be installed there: installing gave it
-//! the grant over its own records, and a device signing what it runs grants nothing. So the
-//! device that installs a build also installs it in the workspace its person's services serve,
-//! through the workspace's own install action, asked as that person: the workspace decides
-//! whether they may install apps, as for any install. Members see it among the workspace's apps,
-//! marked as a development build and published by the device that signed it, and uninstalling
-//! it is the workspace's ordinary uninstall. Its records are its own id's, apart from the app it
-//! is a build of.
+//! its own id. A development build is an untrusted package: installing it grants nothing, and
+//! what it may do in the workspace comes only from the person's ordinary consent when they first
+//! use it. So the device that installs a build also installs it in the workspace its person's
+//! services serve, through the workspace's own install action, asked as that person: the
+//! workspace decides whether they may install apps, as for any install, and marks the record as a
+//! development build, published by the device that signed it. Members see it among the
+//! workspace's apps, and uninstalling it is the workspace's ordinary uninstall. Its records are
+//! its own id's, apart from the app it is a build of.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +17,10 @@ use serde_json::{Value, json};
 use tilo_actions::remote::{
     ActionCallError, Caller, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionTarget,
     WORKSPACE_GOVERNANCE_PROVIDER,
+};
+use tilo_workspace_service::workspaces::person_workspace;
+use tilo_workspace_service::workspaces::person_workspace::devices::{
+    DEVICES, Devices, MAX_NOTICE_SHOWN_MS, SharedNotice,
 };
 
 use super::workspaces::ServiceWorkspaces;
@@ -29,6 +33,17 @@ const WAIT: Duration = Duration::from_secs(60);
 
 /// The workspace's action that keeps a piece of a package file its install names.
 const UPLOAD: &str = "upload-app-file";
+
+/// The notice's id in the record of the person's devices: one for each build, so installing the
+/// same app again replaces its notice rather than stacking another.
+fn notice_id(device: [u8; 32], app: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"tilo-dev-build-notice-v1\0");
+    hasher.update(&device);
+    hasher.update(b"\0");
+    hasher.update(app.as_bytes());
+    hasher.finalize().to_hex().to_string()
+}
 
 /// The workspace a device's development builds are installed in, and the device's service that
 /// keeps it.
@@ -66,6 +81,7 @@ impl DevBuilds {
         let uploaded = install_package(package, &mut |verb, arguments| {
             self.ask(&app, verb, arguments)
         })?;
+        self.told(&app);
         Ok(format!(
             "installed in the workspace as a development build: {app} ({} KiB handed over in {} \
              ms, installed in {} ms)",
@@ -73,6 +89,47 @@ impl DevBuilds {
             uploaded.as_millis(),
             started.elapsed().saturating_sub(uploaded).as_millis()
         ))
+    }
+
+    /// Tell the person a development build of `app` is installed on this computer, as a notice in
+    /// the record of their devices where their shell shows it: it is untrusted code, given
+    /// nothing until they allow what it may do, and removed in the App Store.
+    fn told(&self, app: &str) {
+        let copies = self.workspaces.copies().clone();
+        let own = self.workspaces.device_cert().device_public_key;
+        let now = i64::try_from(tilo_clock::unix_now_ms()).unwrap_or(i64::MAX);
+        let notice = SharedNotice {
+            from: hex::encode(own),
+            app_id: app.to_owned(),
+            app_name: app.to_owned(),
+            title: crate::i18n::t_args("dev-build-installed-title", &[("app", app.into())]),
+            body: crate::i18n::t("dev-build-installed-body"),
+            redacted: false,
+            actions: Vec::new(),
+            urgency: 1,
+            shown_ms: now,
+            until_ms: now.saturating_add(MAX_NOTICE_SHOWN_MS),
+            ..SharedNotice::default()
+        };
+        let id = notice_id(own, app);
+        let workspace = self.workspace.clone();
+        let told = tilo_rt::app().handle().block_on(async move {
+            person_workspace::apply_on(
+                &copies,
+                &workspace,
+                DEVICES,
+                Devices::showing_notice(&id, &notice),
+            )
+            .await
+        });
+        match told {
+            Ok(()) => {}
+            Err(error) => tracing::warn!(
+                %error,
+                app,
+                "the development build's notice did not reach the person's record"
+            ),
+        }
     }
 
     /// The workspace's governance action `verb` with `arguments`, asked as this device's person,

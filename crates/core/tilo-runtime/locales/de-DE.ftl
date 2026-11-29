@@ -155,6 +155,11 @@ version-mismatch-unknown-updating-body = Dieser Rechner aktualisiert und startet
 version-mismatch-unknown-needs-update-title = Ein anderes Gerät muss aktualisieren
 version-mismatch-unknown-needs-update-body = Aktualisiere Tilo dort, dann arbeiten beide wieder zusammen.
 
+# Ein Entwicklungsbuild, den die Person auf diesem Rechner installiert hat: $app ist der Name,
+# unter dem er angezeigt wird. Er ist nicht vertrauenswürdiger Code, bis sie erlaubt, was er darf.
+dev-build-installed-title = { $app } ist als Entwicklungsbuild installiert
+dev-build-installed-body = Es ist nicht vertrauenswürdiger Code, den du hier installiert hast: Es bekommt nichts, bis du erlaubst, was es darf. Du kannst es im App Store entfernen.
+
 so-tilo-browser-open = Browser öffnen
 
 # The workspace's own folder on this device, as its actions list it.

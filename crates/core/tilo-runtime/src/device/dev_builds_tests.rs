@@ -1,10 +1,12 @@
 use std::sync::Arc;
 
-use tilo_action_policy::{Answer, Authority, Context, TreePath};
+use tilo_action_policy::{Answer, Authority, Change, Context, TreePath};
 use tilo_action_types::ActionKind;
 use tilo_actions::remote::{ActionCallError, Caller, ReceiptStatus, WORKSPACE_GOVERNANCE_PROVIDER};
 use tilo_app_package::{Manifest, SigningIdentity};
 use tilo_desktop_model::WorkspaceId;
+use tilo_workspace_service::workspaces::person_workspace;
+use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices};
 
 use super::{DevBuilds, refusal};
 use crate::device::workspaces::ServiceWorkspaces;
@@ -93,16 +95,17 @@ fn uninstall(workspaces: &ServiceWorkspaces, workspace: &str, app: &str) {
     );
 }
 
-/// A device's development build installed in the workspace its person's services serve keeps its
-/// own records there, apart from the app it is a build of; members find it among the workspace's
-/// apps, marked as a development build and published by the device that signed it; uninstalling
-/// it takes its records back; and another workspace the device keeps knows nothing of it.
+/// A device's development build installed in the workspace its person's services serve is an
+/// untrusted package: the install hands it nothing, and only the person's consent gives it its
+/// own records, apart from the app it is a build of. Members find it among the workspace's apps,
+/// marked as a development build and published by the device that signed it; uninstalling it
+/// takes its records back; and another workspace the device keeps knows nothing of it.
 #[test]
 #[allow(
     clippy::significant_drop_tightening,
     reason = "the workspaces and their service stay up until the test ends"
 )]
-fn a_development_build_keeps_its_records_in_the_workspace_its_person_installs_it_in() {
+fn a_development_build_is_installed_with_no_grant_until_its_person_consents() {
     let placed = WorkspaceId::new();
     let other = WorkspaceId::new();
     // A person's own device, its key service running: the workspace's apps are records of its
@@ -141,21 +144,59 @@ fn a_development_build_keeps_its_records_in_the_workspace_its_person_installs_it
         hex::encode(device.public_key_bytes()),
         "published by the device that signed it"
     );
+    // The person is told it is on their computer, in the record their shell shows notices from.
+    let record = tilo_rt::app()
+        .block_on(person_workspace::read_on::<Devices>(
+            workspaces.copies(),
+            &workspace,
+            DEVICES,
+        ))
+        .expect("this test's app runtime")
+        .expect("the record of their devices");
     assert!(
-        keeps_records(&workspaces, placed, &dev),
-        "the build keeps its own records"
+        record
+            .notices
+            .iter()
+            .any(|(_, notice)| notice.title.contains("development build")),
+        "the person is told it is installed: {:?}",
+        record.notices
+    );
+    assert!(
+        !keeps_records(&workspaces, placed, &dev),
+        "an untrusted package is installed with no grant at all"
     );
     assert!(
         !keeps_records(&workspaces, placed, OF),
         "and the app it is a build of keeps none through it"
     );
+    // The person's own consent, written as their shell writes it when they first use the build:
+    // their yes, and nothing the installer did, is what gives it its records.
+    let person = hex::encode(workspaces.device_cert().user_public_key);
+    tilo_rt::app()
+        .block_on(
+            tilo_workspace_service::workspaces::fixtures::commit_member_change(
+                workspaces.copies(),
+                &workspace,
+                Change::Grant(tilo_action_policy::roles::app_records_grant(
+                    &workspace, &dev, &person,
+                )),
+            ),
+        )
+        .expect("this test's app runtime")
+        .expect("the person consents to the build");
     assert!(
-        tilo_rt::app()
-            .block_on(workspaces.copies().app_versions(&other.to_string()))
-            .unwrap()
-            .unwrap()
-            .is_empty(),
-        "another workspace knows nothing of it"
+        keeps_records(&workspaces, placed, &dev),
+        "their consent is what gives it its own records"
+    );
+    let elsewhere = tilo_rt::app()
+        .block_on(workspaces.copies().app_versions(&other.to_string()))
+        .unwrap()
+        .unwrap();
+    assert!(
+        !elsewhere
+            .iter()
+            .any(|installed| installed.release.app == dev),
+        "another workspace knows nothing of it: {elsewhere:?}"
     );
     assert!(!keeps_records(&workspaces, other, &dev));
 

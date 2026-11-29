@@ -292,7 +292,9 @@ impl Workspaces {
     /// the workspace runs no version, as opening an app the device holds asks. It writes the
     /// app's record in the store, writes or revokes the records grant the oldest supported build
     /// still reads (61782b0f16a), roots a new install, and answers the change's own invocation,
-    /// which undo takes back by. Undo leaves the records grant as the change left it.
+    /// which undo takes back by. Undo leaves the records grant as the change left it. A
+    /// development build is installed with no grant at all: its grants come only from the
+    /// person's consent at its first use.
     ///
     /// A pending install (a phone's default app it has not fetched yet, named by a `pending`
     /// reason on the app's record) is an `install-app` whose release names no version, package
@@ -360,10 +362,13 @@ impl Workspaces {
             .map_err(ActionCallError::invalid_request)?;
         let digest = request_digest(&("app.version", &command)).map_err(|e| refused(&e))?;
         // An app the workspace runs keeps its own records in it. One it only names, pending,
-        // keeps none until it is installed.
+        // keeps none until it is installed. A development build is an untrusted package: the
+        // install hands it nothing, and what it may do comes only from the person's ordinary
+        // consent when they first use it.
         let installs_a_version = release
             .as_ref()
             .is_some_and(|release| release.pending.is_none());
+        let dev = release.as_ref().is_some_and(|release| release.dev);
         let key = self.inner.host.key.clone();
         let done = self
             .administer(
@@ -371,7 +376,7 @@ impl Workspaces {
                 request_id,
                 digest,
                 |peer| {
-                    if installs_a_version {
+                    if installs_a_version && !dev {
                         peer.grant_app_records(device, &app, &key, system_time(now))
                     } else {
                         peer.revoke_app_records(device, &app, &key, system_time(now))

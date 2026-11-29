@@ -144,9 +144,17 @@ There, on every save `tilolang dev`:
    it as this device's development build (`packages#install-dev`): the daemon marks it,
    packs it and signs it with the device's key, under the id its marking derives
    (`<app>.dev.<device key>`), which is the one the module was compiled as, and installs it
-   in the workspace it serves as its person, so the build keeps its records there. The tool
-   reads no publisher key and signs nothing;
+   in the workspace it serves as its person. The tool reads no publisher key and signs
+   nothing. A development build is an untrusted package: installing it grants nothing, and
+   it may do nothing until you allow what it may do when you first use it. The shell tells
+   you it is installed, and the App Store lists it as a development build you can remove;
 4. says in one line what the running app does with it.
+
+`devices#dev-id` and `packages#install-dev` are the device's own: only your own program,
+run in one of this computer's seats, is let install a build or read the id it runs under. An
+agent's session is refused, even one your shell handed over after you said yes to it there:
+an agent installs no unsigned code on your behalf. So is a call from another device of yours
+or from this computer's own system daemon.
 
 ## The gallery
 
