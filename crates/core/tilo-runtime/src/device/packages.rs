@@ -249,7 +249,7 @@ impl ResourceReads for Rows {
                 .as_ref()
                 .map(|failures| failures.watch());
             let wake = wake.clone();
-            tilo_rt::app().spawn(async move {
+            tilo_rt::part().spawn(async move {
                 if let Some(failed) = failed.as_mut() {
                     tokio::select! {
                         _ = seen.changed() => {}
@@ -1094,7 +1094,7 @@ pub(crate) fn follow(
     mut serves: tokio::sync::watch::Receiver<bool>,
 ) {
     let cache = Arc::clone(cache);
-    tilo_rt::app().spawn(async move {
+    tilo_rt::part().spawn(async move {
         while !*serves.borrow_and_update() {
             if serves.changed().await.is_err() {
                 return;
@@ -1355,7 +1355,7 @@ impl PackageCache {
             let cache = Arc::clone(self);
             let lists = lists.clone();
             let registries = Arc::clone(&registries);
-            tilo_rt::app().spawn(async move {
+            tilo_rt::part().spawn(async move {
                 while let Some(arrived) = news.recv().await {
                     if arrived.hash == file
                         && arrived.state == tilo_workspace_service::content::ContentState::Resolved
@@ -1930,7 +1930,7 @@ mod tests {
             "the person is told where it goes"
         );
         let placed = tilo_desktop_model::WorkspaceId::new();
-        let (workspaces, _home) = tilo_rt::app()
+        let (workspaces, _home) = tilo_rt::part()
             .block_on(super::super::workspaces::ServiceWorkspaces::test_hosting(
                 placed,
             ))
@@ -1944,7 +1944,7 @@ mod tests {
             .join()
             .unwrap();
         assert!(
-            tilo_rt::app()
+            tilo_rt::part()
                 .block_on(workspaces.copies().app_versions(&placed.to_string()))
                 .unwrap()
                 .unwrap()

@@ -332,7 +332,7 @@ fn outcome_of(
             completer.complete(ended);
             return;
         }
-        let Ok(runtime) = tilo_rt::try_app() else {
+        let Ok(runtime) = tilo_rt::try_part() else {
             completer.complete(Err(Box::new(failure(
                 "host_step_stopped",
                 "nothing follows the call here",

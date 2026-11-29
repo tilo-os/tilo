@@ -163,7 +163,7 @@ impl Daemon {
             return;
         };
         let workspaces = self.workspaces();
-        let held = tilo_rt::app()
+        let held = tilo_rt::part()
             .block_on(workspaces.state(&workspace))
             .ok()
             .flatten()
@@ -181,7 +181,7 @@ impl Daemon {
             &person,
             &Secrets,
             &mut |app, purpose, item, secret| {
-                tilo_rt::app()
+                tilo_rt::part()
                     .block_on(
                         PersonServices::of(workspaces)
                             .adopt_secret(&workspace, &person, app, purpose, item, secret),
@@ -325,7 +325,7 @@ where
 {
     fn exchange(&mut self, request: Value) -> Result<Option<Value>> {
         // A step of a migration runs on a thread of its own, never one of the runtime's.
-        tilo_rt::app()
+        tilo_rt::part()
             .block_on(self.0.handle(request))
             .map_err(|error| anyhow!("the session could not be asked: {error}"))
     }

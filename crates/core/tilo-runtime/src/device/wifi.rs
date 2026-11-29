@@ -118,7 +118,7 @@ impl Wifi {
         let keep = Devices::KEEP_WIFI.with((credential.network(), credential.to_hex()));
         // Kept once this device holds the person's workspace, which it may not yet as it starts.
         let workspaces = self.workspaces.clone();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             if let Err(error) = person_workspace::apply_when_held(&workspaces, DEVICES, keep).await
             {
                 tracing::warn!(%error, "a shared Wi-Fi passphrase was not kept");

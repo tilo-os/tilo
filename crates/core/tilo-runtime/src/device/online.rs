@@ -56,7 +56,7 @@ impl Online {
         let moved = online.moved.clone();
         let mut reached = online.actions.reached_changed();
         let mut record = online.devices.changes();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             loop {
                 tokio::select! {
                     outcome = reached.changed() => {

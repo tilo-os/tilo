@@ -55,7 +55,7 @@ impl WorkspaceSync {
         let copies = copies.clone();
         let sync = Arc::downgrade(self);
         let mut kept = copies.holds_changed();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             while kept.changed().await.is_ok() {
                 let Some(sync) = sync.upgrade() else {
                     return;
@@ -82,7 +82,7 @@ impl WorkspaceSync {
             self.note(&workspace, *up.borrow());
             let sync = Arc::downgrade(self);
             let named = workspace.clone();
-            tilo_rt::app().spawn(async move {
+            tilo_rt::part().spawn(async move {
                 while up.changed().await.is_ok() {
                     let Some(sync) = sync.upgrade() else {
                         return;

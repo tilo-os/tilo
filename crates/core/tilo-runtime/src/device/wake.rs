@@ -55,7 +55,7 @@ impl Wake {
             state: Mutex::default(),
         });
         let mut changes = wake.devices.changes();
-        tilo_rt::app().handle().spawn(async move {
+        tilo_rt::part().handle().spawn(async move {
             let mut scan = tokio::time::interval(ROUTE_SCAN_INTERVAL);
             loop {
                 let rescan = tokio::select! {
@@ -120,7 +120,7 @@ impl Wake {
     /// Make `action` on the record, once this device holds the person's workspace.
     fn apply(&self, action: tilo_resource::Invoke<Devices>) {
         let workspaces = self.workspaces.clone();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             if let Err(error) =
                 person_workspace::apply_when_held(&workspaces, DEVICES, action).await
             {

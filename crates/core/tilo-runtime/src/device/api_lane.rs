@@ -227,7 +227,7 @@ impl CallLanes for ApiLane {
         };
         let (request, body, out) = (request.clone(), body.to_vec(), Arc::clone(&self.out));
         let ended = Arc::clone(&self.ended);
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             let reply = api
                 .request(&request.method, &request.target, &request.headers, &body)
                 .await;

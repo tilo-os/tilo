@@ -225,7 +225,7 @@ pub(crate) fn action_service(
     });
     workspaces.copies().run_linux(shells.linux);
     let action_service = {
-        let _entered = tilo_rt::app().handle().enter();
+        let _entered = tilo_rt::part().handle().enter();
         ActionService::over(
             workspaces.signer(),
             workspaces.copies().device_actions(),
@@ -269,7 +269,7 @@ fn keep_vm_leases(holding: &Arc<ServiceWorkspaces>, vms: PathBuf) {
                 };
                 let rank = tilo_peer_state::vm_rank(tilo_peer_state::unranked(), 0, true);
                 let lease = tilo_peer_state::vm_lease(&environment);
-                if let Err(error) = tilo_rt::app()
+                if let Err(error) = tilo_rt::part()
                     .handle()
                     .block_on(held.claim_lease(id, lease, VM_LEASE, rank))
                 {
@@ -278,7 +278,7 @@ fn keep_vm_leases(holding: &Arc<ServiceWorkspaces>, vms: PathBuf) {
             }
             drop(held);
             // The timer is made on the runtime, which drives it.
-            tilo_rt::app().handle().block_on(async {
+            tilo_rt::part().handle().block_on(async {
                 let _ = tokio::time::timeout(VM_RENEWAL, entered.notified()).await;
             });
         }
@@ -440,7 +440,7 @@ impl Member {
         let workspaces = open_member_service(profile, &cert, identity, endpoint.clone())?;
         let takes_work = action_service(profile, &workspaces, server, None, browsers)?;
         let router = {
-            let _entered = tilo_rt::app().handle().enter();
+            let _entered = tilo_rt::part().handle().enter();
             let mut router = iroh::protocol::Router::builder(endpoint);
             for (alpn, handler) in takes_work.protocols() {
                 router = router.accept(alpn, handler);

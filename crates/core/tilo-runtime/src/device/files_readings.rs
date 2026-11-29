@@ -295,7 +295,7 @@ impl PublishedResources for Readings {
         let edits = Arc::clone(&self.edits);
         let caller = caller.clone();
         let resource: Arc<str> = Arc::from(resource);
-        let task = tilo_rt::app().handle().spawn(async move {
+        let task = tilo_rt::part().handle().spawn(async move {
             // Follow the workspace's writes before reading it, so a change between the two is
             // not missed: each write of the tree makes the reading again.
             let mut writes = folders.writes();

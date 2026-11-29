@@ -205,7 +205,7 @@ impl PublishedResources for Readings {
         let workspaces = self.workspaces.clone();
         let caller = caller.clone();
         let revision = self.edits.load(Ordering::Relaxed);
-        tilo_rt::app().handle().spawn(async move {
+        tilo_rt::part().handle().spawn(async move {
             let value = reading(&workspaces, &caller.workspace).await;
             let _ = answer.send(Ok((revision, encoded(&value))));
         });
@@ -225,7 +225,7 @@ impl PublishedResources for Readings {
         let workspaces = self.workspaces.clone();
         let edits = Arc::clone(&self.edits);
         let caller = caller.clone();
-        let task = tilo_rt::app().handle().spawn(async move {
+        let task = tilo_rt::part().handle().spawn(async move {
             // Follow the workspace's writes before reading it, so a change between the two is
             // not missed: each matching write makes the reading again.
             let mut writes = workspaces.document_writes();

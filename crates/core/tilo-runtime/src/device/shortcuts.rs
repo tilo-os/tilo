@@ -48,23 +48,22 @@ impl Shortcuts {
 }
 
 /// Where a shortcut's run executes and the change that saves one is committed: a thread of its
-/// own, started once for this process, so a run waiting on a step keeps the rest of the device
-/// answering.
+/// own, started once for each person's part and ending with it, so a run waiting on a step keeps
+/// the rest of the device answering.
 fn automation_runtime() -> std::io::Result<tokio::runtime::Handle> {
-    static RUNS: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
-        std::sync::OnceLock::new();
+    static RUNS: tilo_rt::PartLocal<Result<tokio::runtime::Handle, String>> =
+        tilo_rt::PartLocal::new();
     let runs = RUNS.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
+        let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .thread_name("tilo-automation")
             .enable_all()
-            .build()
+            .build();
+        runtime
+            .and_then(|runtime| tilo_rt::until_part_ends("tilo-automation", runtime))
             .map_err(|error| error.to_string())
     });
-    match runs {
-        Ok(runs) => Ok(runs.handle().clone()),
-        Err(error) => Err(std::io::Error::other(error.clone())),
-    }
+    runs.map_err(std::io::Error::other)
 }
 
 impl ShortcutLibraryServices for Shortcuts {

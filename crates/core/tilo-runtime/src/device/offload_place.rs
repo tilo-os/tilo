@@ -32,7 +32,7 @@ impl Placement {
     pub(crate) fn new(route: Option<Arc<dyn ActionOffload>>) -> Self {
         Self {
             route,
-            runtime: tilo_rt::app().handle().clone(),
+            runtime: tilo_rt::part().handle().clone(),
         }
     }
 

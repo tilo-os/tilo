@@ -121,7 +121,7 @@ pub(crate) fn watch(workspaces: &Arc<ServiceWorkspaces>) {
         }
         let cert = told.device_cert();
         let copies = told.copies().clone();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             post(
                 &copies,
                 cert.device_public_key,

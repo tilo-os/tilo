@@ -147,7 +147,7 @@ impl ActionProvider for OwnProcess {
             return from_the_host(host, &self.workspace, &request);
         }
         let (completer, answer) = pending();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             let invocation = request.invocation;
             let at = (app.as_str(), workspace.as_str());
             let services = PersonServices::of(&workspaces);

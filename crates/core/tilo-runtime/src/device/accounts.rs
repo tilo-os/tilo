@@ -46,7 +46,7 @@ pub fn published(
     let changes: Arc<Changes> = Arc::new(move || changing.subscribe());
     let watching = Arc::clone(workspaces);
     // On the process's runtime: the daemon publishes this before any task of its own runs.
-    tilo_rt::app().spawn(async move {
+    tilo_rt::part().spawn(async move {
         let mut writes = watching.copies().document_writes();
         loop {
             match writes.recv().await {

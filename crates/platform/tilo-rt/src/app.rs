@@ -47,20 +47,29 @@ pub fn try_app() -> Result<&'static AppRuntime, Error> {
 
 impl AppRuntime {
     fn start() -> std::io::Result<Self> {
+        Self::driven(APP_THREAD, |runtime| {
+            runtime.block_on(std::future::pending::<()>());
+        })
+        .map(|(runtime, _)| runtime)
+    }
+
+    /// An app runtime on the thread `name`, which `drive` drives for as long as it runs.
+    pub(crate) fn driven(
+        name: &str,
+        drive: impl FnOnce(tokio::runtime::Runtime) + Send + 'static,
+    ) -> std::io::Result<(Self, std::thread::JoinHandle<()>)> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .thread_name("tilo-rt-blocking")
             .max_blocking_threads(pool::APP_BLOCKING_THREADS)
             .build()?;
         let handle = runtime.handle().clone();
-        let driver = crate::spawn_thread(APP_THREAD, move || {
+        let driver = crate::spawn_thread(name, move || {
             let _driving = crate::Driving::enter();
-            runtime.block_on(std::future::pending::<()>());
+            drive(runtime);
         })?;
-        Ok(Self {
-            handle,
-            thread: driver.thread().id(),
-        })
+        let thread = driver.thread().id();
+        Ok((Self { handle, thread }, driver))
     }
 
     pub const fn handle(&self) -> &Handle {

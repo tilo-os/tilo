@@ -36,7 +36,7 @@ where
         Arc::new(host),
         Caller::local_person(actor).in_workspace(workspace),
     ));
-    let runtime = tilo_rt::try_app().map_err(io::Error::other)?;
+    let runtime = tilo_rt::try_part().map_err(io::Error::other)?;
     let feeding = Arc::clone(&search);
     let part = Arc::downgrade(part);
     runtime.handle().spawn(async move {

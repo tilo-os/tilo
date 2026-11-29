@@ -63,7 +63,7 @@ impl Carrying {
             return refuse(stream, "this computer's daemon is stopping");
         };
         // The device's actions run their steps on the process's runtime.
-        let _runtime = tilo_rt::app().handle().enter();
+        let _runtime = tilo_rt::part().handle().enter();
         let device = match reach(&daemon, carry) {
             Ok(device) => device,
             Err(why) => return refuse(stream, &why),

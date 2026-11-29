@@ -167,10 +167,10 @@ impl Home {
         if let Some(found) = self.known() {
             return Some(found);
         }
-        if let Ok(app) = tilo_rt::try_app() {
+        if let Ok(app) = tilo_rt::try_part() {
             debug_assert!(
                 !app.is_runtime_thread(),
-                "a task of the app runtime asks Home::get instead: this read waits on it"
+                "a task of the part's runtime asks Home::get instead: this read waits on it"
             );
         }
         let found = self.entered.clone().or_else(|| self.in_copy())?;

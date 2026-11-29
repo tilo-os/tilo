@@ -195,7 +195,7 @@ fn records(
     // workspace takes only a change naming its caller.
     let person = hex::encode(copies.device_person());
     let (done, answer) = tilo_actions::remote::pending();
-    tilo_rt::app().handle().spawn(async move {
+    tilo_rt::part().handle().spawn(async move {
         // A first write can wait for this device's keys of the workspace.
         let update = match copies
             .own_kind_command(
@@ -256,7 +256,7 @@ where
             address: host.address,
             request,
         };
-        tilo_rt::app().handle().spawn(carrying.carry(ours));
+        tilo_rt::part().handle().spawn(carrying.carry(ours));
         answered(invocation, json!({ "hosted": true }))
     }
     #[cfg(not(unix))]

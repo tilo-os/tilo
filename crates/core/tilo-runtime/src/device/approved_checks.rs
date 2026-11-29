@@ -345,7 +345,7 @@ impl Renewal for Taken {
 /// Run `future` on the daemon's runtime from this thread: a check runs on its own thread, off the
 /// runtime that answers the calls asking for it.
 fn on_runtime<F: std::future::Future>(future: F) -> F::Output {
-    tilo_rt::app().handle().block_on(future)
+    tilo_rt::part().handle().block_on(future)
 }
 
 /// What places a check's turn: [`takes_turn`] in the project's workspace, on the device that
@@ -1021,7 +1021,7 @@ impl ResourceReads for CheckJobs {
             }
             let mut seen = self.revision.subscribe();
             let wake = wake.clone();
-            tilo_rt::app().spawn(async move {
+            tilo_rt::part().spawn(async move {
                 if seen.changed().await.is_ok() {
                     wake.wake();
                 }

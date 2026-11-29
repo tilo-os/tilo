@@ -393,7 +393,7 @@ fn relay(
         "device": hex(&inner.workspaces.device_cert().device_public_key),
         "copies": copies,
     });
-    tilo_rt::app().spawn(async move {
+    tilo_rt::part().spawn(async move {
         let answered = call(&inner, target, &addrs, &workspace, RECEIVE, arguments).await;
         if let Err(reason) = answered {
             tracing::debug!(%reason, "a device did not take a copy");

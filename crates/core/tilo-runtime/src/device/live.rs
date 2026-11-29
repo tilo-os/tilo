@@ -65,7 +65,7 @@ impl Published {
             })
         });
         let (shown, showing) = (workspaces.clone(), rows.clone());
-        tilo_rt::app()
+        tilo_rt::part()
             .handle()
             .spawn(async move { shown.show_live(showing).await });
         Arc::new(Self {

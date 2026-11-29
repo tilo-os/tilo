@@ -998,6 +998,9 @@ fn serve_device(
             stop.waiting_on(what.clone());
             watched = Some(tilo_rt::stall::doing(what));
         };
+        // What this part spawns runs on a runtime of its own, which ends with it: nothing of the
+        // part outlives it to keep its stores or its workspaces.
+        let part = tilo_rt::Part::begin()?;
         let session = match Daemon::start_locked(
             profile,
             &mut stage,
@@ -1060,6 +1063,7 @@ fn serve_device(
             // this process, which still holds the port the endpoint bound.
             *LEFT.lock_recover() = Some((device_key, session.serving().endpoint()));
             drop(session);
+            part.end(PART_ENDS);
             return Ok(());
         }
         let closed = session.connections().end();
@@ -1118,9 +1122,11 @@ fn serve_device(
                 });
             },
         );
-        // What the part kept lets go here, on this thread. A stop is heard on a thread of its
-        // own, so a step that will not return cannot keep the daemon running.
+        // What the part kept lets go here, on this thread, and what it spawned with its runtime.
+        // A stop is heard on a thread of its own, so a step that will not return cannot keep the
+        // daemon running.
         drop(session);
+        part.end(PART_ENDS);
         match held {
             crate::device::Ended::Stopped => return Ok(()),
             crate::device::Ended::LoggedIn(device) => entered = Some(*device),
@@ -1469,6 +1475,10 @@ const CLOSING_ENDPOINT: Duration = Duration::from_secs(5);
 /// How long the workspace service of a person's part that ended may take to save what it took
 /// in and close before the next part starts without waiting for it.
 const CLOSING_WORKSPACES: Duration = Duration::from_secs(10);
+
+/// How long a part's runtime waits, as the part ends, for the blocking calls it started: what
+/// they keep is let go before the part after it opens the same stores.
+const PART_ENDS: Duration = Duration::from_secs(1);
 
 /// What records a shell the device's shell runtime started for an app, as that app's.
 fn record_shell(session: &Arc<Daemon>) -> crate::seats::RecordShell {
@@ -2436,10 +2446,8 @@ fn search_once_held(
 ) -> io::Result<()> {
     let entered = session.entered();
     let (session, search) = (Arc::downgrade(session), Arc::clone(search));
-    let runtime = tilo_rt::try_app()
-        .map_err(io::Error::other)?
-        .handle()
-        .clone();
+    // The wait ends with the part too, whose daemon it then finds gone.
+    let ended = futures::FutureExt::shared(tilo_rt::part_ended());
     std::thread::Builder::new()
         .name("tilo-os-search".into())
         .spawn(move || {
@@ -2471,7 +2479,13 @@ fn search_once_held(
                     Err(_) => {}
                 }
                 drop(daemon);
-                runtime.block_on(held);
+                let ended = ended.clone();
+                drop(tilo_rt::app().block_on(async move {
+                    tokio::select! {
+                        () = held => {}
+                        () = ended => {}
+                    }
+                }));
             }
         })?;
     Ok(())

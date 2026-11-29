@@ -219,7 +219,7 @@ pub(super) fn record_content_on(
     // last answer passed: a holder that said it keeps none may keep it a
     // moment later, and a large content crosses in windows of one answer.
     let ticking = Arc::clone(&served.content);
-    tilo_rt::app().spawn(async move {
+    tilo_rt::part().spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(PIECE_PATIENCE_MS)).await;
             ticking.retry(tilo_clock::unix_now_ms());

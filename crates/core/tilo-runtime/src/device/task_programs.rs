@@ -179,7 +179,7 @@ impl Programs for DaemonPrograms {
         let ProgramCaller::Person { person, session } = request.caller else {
             return self.0.run(request);
         };
-        if !tilo_rt::app().is_runtime_thread() {
+        if !tilo_rt::part().is_runtime_thread() {
             return self.0.run(request);
         }
         // A person's session is started through the daemon's API for them, which admits them in
@@ -200,7 +200,7 @@ impl Programs for DaemonPrograms {
         } = request;
         let sessions = Arc::clone(&self.0);
         let (ended, answer) = tilo_actions::remote::pending();
-        tilo_rt::app().handle().spawn_blocking(move || {
+        tilo_rt::part().handle().spawn_blocking(move || {
             let ran = sessions.run(ProgramRequest {
                 workspace: &workspace,
                 provider,

@@ -1172,7 +1172,7 @@ impl Tickets {
             // would all stop behind that wait. Asked there, they are answered from a thread of
             // their own.
             if matches!(action.as_str(), CERTIFY_KEY | ANSWER_SIGN_IN)
-                && tilo_rt::app().is_runtime_thread()
+                && tilo_rt::part().is_runtime_thread()
             {
                 let (answered, answer) = tilo_actions::remote::pending();
                 let served = self.clone();

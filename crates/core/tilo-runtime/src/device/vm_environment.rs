@@ -257,7 +257,7 @@ impl VmEnvironment {
     fn next_launch(self: &Arc<Self>, holds: Holds) -> Pending<Outcome> {
         let (done, answer) = tilo_actions::remote::pending();
         let environment = Arc::clone(self);
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             let waited = tokio::time::timeout(NEXT_WAIT, async {
                 loop {
                     // Followed before it is looked at, so a launch between the two still wakes it.
@@ -670,7 +670,7 @@ fn count_page_actions(daemon: &super::services::Daemon, environment: &Arc<VmEnvi
         return;
     };
     let environment = Arc::downgrade(environment);
-    tilo_rt::app().handle().spawn(async move {
+    tilo_rt::part().handle().spawn(async move {
         loop {
             match activity.recv().await {
                 Ok(ran) => {

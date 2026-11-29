@@ -37,20 +37,20 @@ const LAUNCH_CALLS: usize = 4;
 /// The runtime every launch-then-deliver waits on: one worker for all of
 /// them, since a wait is an event, never a thread, plus a bounded pool for
 /// the blocking launcher calls. It runs beside the broker, never on its
-/// local set, and starts on first use.
-pub(super) fn delivery_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
-    static RUNTIME: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
-        std::sync::OnceLock::new();
-    RUNTIME
-        .get_or_init(|| {
-            tilo_rt::daemon("tilo-launch")
-                .workers(1)
-                .max_blocking(LAUNCH_CALLS)
-                .build()
-                .map_err(|error| error.to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+/// local set, starts on first use, and ends with the part of the process
+/// whose launches they are.
+pub(super) fn delivery_runtime() -> Result<tokio::runtime::Handle, String> {
+    static RUNTIME: tilo_rt::PartLocal<Result<tokio::runtime::Handle, String>> =
+        tilo_rt::PartLocal::new();
+    RUNTIME.get_or_init(|| {
+        let runtime = tilo_rt::daemon("tilo-launch")
+            .workers(1)
+            .max_blocking(LAUNCH_CALLS)
+            .build();
+        runtime
+            .and_then(|runtime| tilo_rt::until_part_ends("tilo-launch", runtime))
+            .map_err(|error| error.to_string())
+    })
 }
 
 /// Keep overflow launches in the async task, where cancellation and the

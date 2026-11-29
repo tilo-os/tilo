@@ -298,7 +298,7 @@ impl DeviceAsked {
         // waiting on a host nobody is at.
         if program {
             let (store, at) = (Arc::clone(&self.store), at.clone());
-            tilo_rt::app().handle().spawn(async move {
+            tilo_rt::part().handle().spawn(async move {
                 tokio::time::sleep(PROGRAM_ANSWERED_WITHIN).await;
                 store.withdraw(&at, &crate::i18n::t("asked-program-unanswered"));
             });
@@ -815,10 +815,10 @@ impl AskedDispatch for DeviceAsked {
             // Admitting the run again waits on the workspaces: never on the app runtime's own
             // thread, whose tasks would all stop behind that wait. Asked there, the run is
             // admitted and sent from a thread of its own, and a refusal is how the call stands.
-            None if tilo_rt::app().is_runtime_thread() => {
+            None if tilo_rt::part().is_runtime_thread() => {
                 let me = self.me.upgrade().ok_or_else(not_waiting)?;
                 let (restored, context) = (restored.clone(), context.clone());
-                tilo_rt::app().handle().spawn_blocking(move || {
+                tilo_rt::part().handle().spawn_blocking(move || {
                     let invocation = request.invocation;
                     match me.admitted_again(&restored, &request, &context) {
                         Ok(waiting) => me.send_again(waiting, request),

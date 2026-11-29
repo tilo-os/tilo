@@ -60,7 +60,7 @@ pub(crate) fn serve(
     });
     let (told, access) = watch::channel(None);
     let copies = workspaces.copies().clone();
-    let follows = tilo_rt::app().spawn(follow_access(copies, (person.clone(), device), told));
+    let follows = tilo_rt::part().spawn(follow_access(copies, (person.clone(), device), told));
     // The workspace this device's session shows, as the session keeps it in the device's own
     // record: a mount serves that one's files, and reads it here before it opens a tree.
     let (told_shown, shown) = watch::channel(None);
@@ -68,7 +68,7 @@ pub(crate) fn serve(
         let workspaces = Arc::clone(workspaces);
         let own = tilo_action_policy::roles::workspace_of_person(&person);
         let nil = tilo_desktop_model::WorkspaceId::nil().to_string();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             loop {
                 let now = workspaces
                     .device_records()

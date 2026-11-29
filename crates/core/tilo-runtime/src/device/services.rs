@@ -560,11 +560,11 @@ fn device_answers(
     let cert = workspaces.device_cert().clone();
     let (moved, changes) = tokio::sync::watch::channel(0_u64);
     let answers = {
-        let _entered = tilo_rt::app().handle().enter();
+        let _entered = tilo_rt::part().handle().enter();
         workspaces.follow_record(&person_workspace::workspace_id(workspaces), DEVICE_ANSWERS)
     };
     let mut saved = answers.changes();
-    tilo_rt::app().spawn(async move {
+    tilo_rt::part().spawn(async move {
         while saved.changed().await.is_ok() && !moved.is_closed() {
             moved.send_modify(|count| *count = count.wrapping_add(1));
         }
@@ -573,7 +573,7 @@ fn device_answers(
         let workspaces = workspaces.clone();
         move |action: tilo_resource::Invoke<DeviceAnswers>| {
             let workspaces = workspaces.clone();
-            tilo_rt::app().spawn(async move {
+            tilo_rt::part().spawn(async move {
                 let applied =
                     person_workspace::apply_when_held(&workspaces, DEVICE_ANSWERS, action).await;
                 if let Err(error) = applied {
@@ -2378,7 +2378,7 @@ impl Daemon {
         // or is away), so it is asked again, less often each time, for as long as this account
         // is the one this part asks.
         let (own, asked) = (Arc::downgrade(&self.workspaces), Arc::downgrade(&account));
-        tilo_rt::app().handle().spawn(async move {
+        tilo_rt::part().handle().spawn(async move {
             let Some(own_workspace) = WorkspaceId::parse(&person) else {
                 return;
             };
@@ -2857,7 +2857,7 @@ impl Daemon {
         // the ones the endpoint is bound at, told again whenever a network change moves them.
         {
             let workspaces = Arc::clone(&workspaces);
-            tilo_rt::app().handle().spawn(async move {
+            tilo_rt::part().handle().spawn(async move {
                 use iroh::Watcher as _;
                 let mut watch = addr_watch;
                 loop {
@@ -2911,7 +2911,7 @@ impl Daemon {
         // A server its person's ticket made tells the device its login entered where it answers.
         if let Some(login) = entered.clone().filter(|_| joined && keeping.is_some()) {
             let workspaces = Arc::clone(&workspaces);
-            tilo_rt::app().handle().spawn(async move {
+            tilo_rt::part().handle().spawn(async move {
                 if let Err(error) = workspaces.enter_among_servers(&login).await {
                     tracing::warn!(%error, "this server did not tell where it answers");
                 }
@@ -3010,7 +3010,7 @@ impl Daemon {
                     .find(|kept| kept.entry.is_some())
                     .map(|kept| kept.id.as_uuid().to_string());
                 stage("founding the workspaces this server keeps");
-                let handle = tilo_rt::app().handle().clone();
+                let handle = tilo_rt::part().handle().clone();
                 for kept in listed {
                     // The entry the deployment names is the founder's first change: settled as
                     // the workspace is made, never again over what its owners chose since.
@@ -3051,7 +3051,7 @@ impl Daemon {
                 &content,
                 app_serving,
             );
-            tilo_rt::app().spawn(keeping);
+            tilo_rt::part().spawn(keeping);
             None
         };
         let (kept, kept_protocols) = kept.map_or((None, Vec::new()), |(kept, protocols)| {
@@ -3074,7 +3074,7 @@ impl Daemon {
             if let Some(home) = home_kept.as_ref() {
                 workspaces.admit_own_through(home);
             }
-            tilo_rt::app()
+            tilo_rt::part()
                 .handle()
                 .block_on(workspaces.claim_workspaces_here(&identity.cert.user_public_key));
             // The computer that just made the person's root founds their workspace further on,
@@ -3156,7 +3156,7 @@ impl Daemon {
                 let terminal = tilo_workspace_service::workspaces::terminal::TerminalService::new(
                     workspaces.copies().clone(),
                     host,
-                    tilo_rt::app().handle().clone(),
+                    tilo_rt::part().handle().clone(),
                 )
                 .keeping_output_on(Arc::new(move || shelves.content_shelf()));
                 workspaces.copies().provide(
@@ -3178,7 +3178,7 @@ impl Daemon {
         // The device actions the daemon answers itself.
         stage("opening the device's tickets");
         let tickets = Arc::new({
-            let _entered = tilo_rt::app().handle().enter();
+            let _entered = tilo_rt::part().handle().enter();
             Tickets::new(
                 (identity.key.clone(), identity.cert.clone()),
                 workspaces.endpoint(),
@@ -3198,7 +3198,7 @@ impl Daemon {
         });
         // A planned machine's ticket this daemon issued before it last stopped is served again.
         let restoring = Arc::clone(&tickets);
-        tilo_rt::app()
+        tilo_rt::part()
             .handle()
             .spawn(async move { restoring.restore().await });
         // What the person's other devices ask of this one: the device actions that are its own.
@@ -3209,7 +3209,7 @@ impl Daemon {
         // The relay of the workspaces this device serves, on its endpoint: a server's keeping runs
         // its own, which this device's live session joins.
         let live = {
-            let _entered = tilo_rt::app().handle().enter();
+            let _entered = tilo_rt::part().handle().enter();
             super::live_relay::Live::new(
                 &workspaces,
                 kept.as_ref().and_then(super::keep::Kept::live_session),
@@ -3220,7 +3220,7 @@ impl Daemon {
         // written once this device holds it: their devices, and the answers they gave about this
         // device's camera and microphone, which their other devices see and can take back.
         let person_devices = {
-            let _entered = tilo_rt::app().handle().enter();
+            let _entered = tilo_rt::part().handle().enter();
             workspaces.copies().follow_record(
                 &person_workspace::workspace_id(workspaces.copies()),
                 devices::DEVICES,
@@ -3243,7 +3243,7 @@ impl Daemon {
         // Where this device's member workspaces stand with the devices serving them, published
         // for its person's shell: what an app opening one shows.
         let workspace_sync = {
-            let _entered = tilo_rt::app().handle().enter();
+            let _entered = tilo_rt::part().handle().enter();
             super::workspace_sync::WorkspaceSync::new(workspaces.copies())
         };
         // The person's speakers and remote audio: the daemon holds the endpoint, so it is the one
@@ -3262,7 +3262,7 @@ impl Daemon {
         // The person's devices that hold a session with this one now, published for their shell:
         // what is theirs lasts in the record, and being reachable is this.
         let online = {
-            let _entered = tilo_rt::app().handle().enter();
+            let _entered = tilo_rt::part().handle().enter();
             super::online::Online::new(
                 actions.clone(),
                 identity.cert.device_public_key,
@@ -3371,7 +3371,7 @@ impl Daemon {
             let (copies, own) = (workspaces.copies().clone(), identity.cert.clone());
             // Those listed it already, so the start does not wait on reading the record back.
             if workspaces.keeps_now(own_workspace) {
-                tilo_rt::app().spawn(async move {
+                tilo_rt::part().spawn(async move {
                     use tilo_workspace_service::workspaces::person_workspace;
                     let listed = person_workspace::devices::of(&copies, &person)
                         .await
@@ -3537,7 +3537,7 @@ impl Daemon {
                 let jobs = Arc::clone(&jobs);
                 let copies = workspaces.copies().clone();
                 let _ = super::take_work::VOUCH.set(Box::new(move |workspace, job| {
-                    let handle = tilo_rt::app().handle();
+                    let handle = tilo_rt::part().handle();
                     let record = handle.block_on(jobs.running(job))?;
                     (record.get("workspace")?.as_str() == Some(workspace)).then_some(())?;
                     let actor = record.get("actor")?;
@@ -3691,7 +3691,7 @@ impl Daemon {
         let copies = workspaces.copies().clone();
         let settling = Arc::clone(&first);
         let following = Arc::downgrade(&asked);
-        tilo_rt::app().handle().spawn(async move {
+        tilo_rt::part().handle().spawn(async move {
             if let Err(error) = settling.settle().await {
                 tracing::warn!(%error, "the person's workspace is not settled as the daemon starts");
             }
@@ -3927,7 +3927,7 @@ impl Daemon {
                 else {
                     return;
                 };
-                tilo_rt::app().handle().spawn(async move {
+                tilo_rt::part().handle().spawn(async move {
                     let keys = tilo_api::calls::device_keys();
                     let cert = tilo_device_identity::persist::read_device_cert(
                         &keys.device_cert_for_user(&person),
@@ -4406,7 +4406,7 @@ fn published_here(parts: &BrokerParts<'_>) -> PublishedHere {
     // reached through the seat its shell serves: while none does, those calls say so.
     let seat = tilo_app_host::seat::Seat::new(
         parts.workspaces.copies().providers(),
-        tilo_rt::app().handle().clone(),
+        tilo_rt::part().handle().clone(),
     );
     let forwarded = seat.forwarders();
     // The session's roles that follow records hear of every record the workspaces took a change
@@ -4511,7 +4511,7 @@ fn readings_here(parts: &BrokerParts<'_>) -> ReadingsHere {
     let vault_codes: Arc<dyn PublishedResources> =
         Arc::new(tilo_app_host::vault_actions::VaultPublished::new(
             parts.workspaces.copies().clone(),
-            tilo_rt::app().handle().clone(),
+            tilo_rt::part().handle().clone(),
         ));
     // The workspace's machine environments, read where the workspace keeps their records and
     // made again whenever one of them changes.
@@ -4953,7 +4953,7 @@ fn follow_region(
     let mut writes = workspaces.document_writes();
     let apps = Arc::downgrade(apps);
     let workspaces = workspaces.downgrade();
-    tilo_rt::app().handle().spawn(async move {
+    tilo_rt::part().handle().spawn(async move {
         loop {
             let Some(workspaces) = workspaces.upgrade() else {
                 return;
@@ -5000,7 +5000,7 @@ fn follow_content_changes(
     let mut writes = workspaces.document_writes();
     let mut governance = workspaces.governance_changes();
     let processes = Arc::downgrade(processes);
-    tilo_rt::app().handle().spawn(async move {
+    tilo_rt::part().handle().spawn(async move {
         loop {
             let workspace = tokio::select! {
                 write = writes.recv() => match write {
@@ -5826,7 +5826,7 @@ impl tilo_api::session::Here for Daemon {
         let mut changes = self.workspaces.copies().governance_changes();
         let mut missing = self.workspaces.copies().not_here_changed();
         let (done, answer) = tilo_actions::remote::pending();
-        tilo_rt::app().handle().spawn(async move {
+        tilo_rt::part().handle().spawn(async move {
             tokio::select! {
                 () = held.notified() => {}
                 _ = changes.recv() => {}
@@ -6585,7 +6585,7 @@ impl RuntimeActionProvider {
     ) -> tilo_actions::remote::Pending<Result<(), tilo_actions::remote::ActionCallError>> {
         let mut writes = self.workspaces.copies().document_writes();
         let (landed, wait) = tilo_actions::remote::pending();
-        drop(tilo_rt::app().handle().spawn(async move {
+        drop(tilo_rt::part().handle().spawn(async move {
             tokio::select! {
                 // A write, writes missed or the service closing: each is something to read again.
                 _ = writes.recv() => landed.complete(Ok(())),
@@ -6628,7 +6628,7 @@ impl tilo_actions::remote::ChangeFeed for DeviceChanges {
         let (feed, reads) = provider.workspaces.change_feed();
         let (caller, after) = (caller.clone(), after.map(str::to_owned));
         let (paged, page) = tilo_actions::remote::pending();
-        drop(tilo_rt::app().handle().spawn(async move {
+        drop(tilo_rt::part().handle().spawn(async move {
             let answer = feed
                 .page_of_service(&reads, &caller, after.as_deref())
                 .await;
@@ -7027,7 +7027,7 @@ impl RuntimeActionProvider {
         let (done, receipt) = tilo_actions::remote::pending();
         let workspaces = Arc::clone(&self.workspaces);
         let invocation = request.invocation;
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             let cert = workspaces.device_cert().clone();
             let status = match workspaces
                 .service()
@@ -8874,7 +8874,7 @@ fn serve_device_endpoint(serving: EndpointServing<'_>) -> iroh::protocol::Router
         vpn,
         speakers,
     } = serving;
-    let runtime = tilo_rt::app().handle();
+    let runtime = tilo_rt::part().handle();
     let _entered = runtime.enter();
     let mut router = iroh::protocol::Router::builder(workspaces.endpoint());
     // The workspace host answers the person's keys as every host does. Every device answers
@@ -9042,7 +9042,7 @@ fn serve_agent_steps(workspaces: &ServiceWorkspaces, fanout: &Arc<FanoutState>) 
     let providers = workspaces.copies().providers();
     let service = tilo_workspace_service::service::ServiceSlot::default();
     service.install(Arc::clone(workspaces.service()));
-    let runtime = tilo_rt::app().handle().clone();
+    let runtime = tilo_rt::part().handle().clone();
     Arc::new(agents::assistant::Transforms::new(
         service.clone(),
         runtime.clone(),
@@ -9089,7 +9089,7 @@ fn start_agents(
         tracing::warn!("this device's broker is not up, so it runs no agents of its workspaces");
         return;
     };
-    tilo_rt::app()
+    tilo_rt::part()
         .handle()
         .spawn(tilo_app_host::agents::run_on_device(
             workspaces.copies().clone(),
@@ -9123,7 +9123,7 @@ fn start_triggers(
         tracing::warn!("this device's broker is not up, so it starts no shortcut's trigger");
         return;
     };
-    tilo_rt::app()
+    tilo_rt::part()
         .handle()
         .spawn(tilo_app_host::triggers::run_on_device_watching_invocations(
             workspaces.copies().clone(),
@@ -9155,7 +9155,7 @@ fn start_notices(
     let copies = workspaces.copies().clone();
     let cert = workspaces.device_cert();
     let apps = Arc::clone(apps);
-    tilo_rt::app().handle().spawn(async move {
+    tilo_rt::part().handle().spawn(async move {
         let mut notices = serves_pages.then(|| {
             tilo_app_host::served_notices::ServedNotices::new(
                 copies.clone(),

@@ -113,7 +113,9 @@ struct Inner {
     devices: FollowedRecord,
     /// Drives a content read and the workspace's own writes off this daemon's app runtime, whose
     /// one thread must not wait on another device's bytes.
-    read: tokio::runtime::Runtime,
+    /// The runtime the transfers' content is read on: it ends with the part whose transfers
+    /// these are.
+    read: tokio::runtime::Handle,
     state: Mutex<State>,
     /// Moves with every change of the state: what a reading follows.
     changed: tokio::sync::watch::Sender<u64>,
@@ -189,8 +191,8 @@ impl Nearby {
         let read = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
-            .thread_name("tilo-nearby-read")
             .build()?;
+        let read = tilo_rt::until_part_ends("tilo-nearby-read", read)?;
         Ok(Arc::new(Self {
             inner: Arc::new(Inner {
                 workspaces: Arc::clone(workspaces),
@@ -274,7 +276,7 @@ impl Nearby {
             // them, and moves again, once they are read.
             let inner = Arc::clone(&self.inner);
             let workspace = workspace.to_owned();
-            tilo_rt::app().spawn(async move {
+            tilo_rt::part().spawn(async move {
                 Inner::folders(&inner, &workspace).await;
             });
         }
@@ -407,7 +409,7 @@ impl Nearby {
                 "label": self.inner.workspaces.device_cert().device_label,
             });
             let workspace = workspace.to_owned();
-            tilo_rt::app().spawn(async move {
+            tilo_rt::part().spawn(async move {
                 let answered = call(&inner, target, &workspace, RECEIVE, offer).await;
                 match answered {
                     Ok(_) => Inner::settle(&inner, id, TransferState::Sending),
@@ -531,7 +533,7 @@ impl Nearby {
         self.moved();
         let nearby = Arc::clone(&self.inner);
         let workspace = workspace.to_owned();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             let (stopped, cancel) = {
                 let state = nearby.state.lock_recover();
                 state.transfers.get(&id).map_or_else(
@@ -576,7 +578,7 @@ impl Nearby {
         let result = json!({"transfer": hex(&id), "ok": false});
         let inner = Arc::clone(&self.inner);
         let workspace = workspace.to_owned();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             let _ = call(&inner, peer, &workspace, RESULT, result).await;
         });
         Inner::settle(&self.inner, id, TransferState::Declined);
@@ -644,7 +646,7 @@ impl Nearby {
             stopped,
             cancel,
         };
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             Inner::offer_again(&inner, again).await;
         });
         Ok(())
@@ -779,7 +781,7 @@ impl Inner {
         let workspace_owned = workspace.to_owned();
         let read = blocking(move || {
             let puts = reading.workspaces.copies().puts();
-            let handle = tilo_rt::app().handle().clone();
+            let handle = tilo_rt::part().handle().clone();
             handle.block_on(puts.read(id, &mut |tree| {
                 let mut folders = Vec::new();
                 if let Some(root) = tree.resolve_path_ino("") {
@@ -841,7 +843,7 @@ impl Inner {
             let paths = Paths::new(
                 held.workspaces.copies().clone(),
                 held.workspaces.record_content_service(),
-                held.read.handle().clone(),
+                held.read.clone(),
             );
             let mut report = |done: u64, total: u64| {
                 {
@@ -865,7 +867,7 @@ impl Inner {
             let writing = Paths::new(
                 held.workspaces.copies().clone(),
                 held.workspaces.record_content_service(),
-                tilo_rt::app().handle().clone(),
+                tilo_rt::part().handle().clone(),
             );
             let mut tried = 0_u32;
             loop {

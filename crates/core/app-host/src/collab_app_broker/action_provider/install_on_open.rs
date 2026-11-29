@@ -219,7 +219,7 @@ impl AppBrokerState {
                 }
                 ReceiptStatus::Accepted => {}
             }
-            let runtime = match tilo_rt::try_app() {
+            let runtime = match tilo_rt::try_part() {
                 Ok(runtime) => runtime,
                 Err(error) => return then(Err(format!("nothing follows the install: {error}"))),
             };

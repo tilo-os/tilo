@@ -491,7 +491,7 @@ impl Answers {
         let mut answering = Box::pin(answering);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             drop(runtime.spawn(async move { answering.as_mut().await }));
-        } else if let Ok(runtime) = tilo_rt::try_app() {
+        } else if let Ok(runtime) = tilo_rt::try_part() {
             drop(runtime.spawn(async move { answering.as_mut().await }));
         } else {
             return Err("this device's apps do not decide what its agents may read".to_owned());

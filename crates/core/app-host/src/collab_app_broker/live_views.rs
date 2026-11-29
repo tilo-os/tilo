@@ -61,19 +61,17 @@ fn failure(code: &str, message: impl Into<String>) -> ActionFailure {
 }
 
 /// The runtime live views run on: off the broker's local set, so a slow
-/// read never holds a connection's turn.
-fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
-    static RUNTIME: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
-        std::sync::OnceLock::new();
-    RUNTIME
-        .get_or_init(|| {
-            tilo_rt::daemon("tilo-live-views")
-                .workers(1)
-                .build()
-                .map_err(|error| error.to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+/// read never holds a connection's turn, and ending with the part of the
+/// process whose views they are.
+fn runtime() -> Result<tokio::runtime::Handle, String> {
+    static RUNTIME: tilo_rt::PartLocal<Result<tokio::runtime::Handle, String>> =
+        tilo_rt::PartLocal::new();
+    RUNTIME.get_or_init(|| {
+        let runtime = tilo_rt::daemon("tilo-live-views").workers(1).build();
+        runtime
+            .and_then(|runtime| tilo_rt::until_part_ends("tilo-live-views", runtime))
+            .map_err(|error| error.to_string())
+    })
 }
 
 impl LiveViews {

@@ -80,12 +80,13 @@ impl Files {
 impl WrittenPushes {
     /// Push what is written into `workspace`'s files, whose manifests `kept` reads, through
     /// `workspaces`.
-    /// The pushing runs on the process's app runtime, which lives as long as the process: a
-    /// runtime a caller drives only while it sets the folder up would leave it waiting.
+    /// The pushing runs on the part's runtime, which ends with the part that asked for it: the
+    /// push holds what it was asked by, and a runtime its caller drives only while it sets the
+    /// folder up would leave it waiting.
     #[must_use]
     pub fn start(workspaces: Workspaces, workspace: WorkspaceId, kept: Kept) -> Self {
         let shared = Arc::new(Shared::default());
-        drop(tilo_rt::app().handle().spawn(push(
+        drop(tilo_rt::part().handle().spawn(push(
             Arc::downgrade(&shared),
             workspaces,
             workspace,

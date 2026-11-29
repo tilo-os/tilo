@@ -114,7 +114,7 @@ impl Drop for ReplicaFiles {
             // tree's task is cancelled as its field drops, its last write as far as it got.
             return;
         }
-        let _ = tilo_rt::app().block_on(async move {
+        let _ = tilo_rt::part().block_on(async move {
             if let Some(keeper) = keeper {
                 let _ = tokio::time::timeout(STOPPING, keeper).await;
             }
@@ -166,7 +166,7 @@ impl ReplicaFiles {
                 app_id: FILES_APP.to_owned(),
                 document: fs_protocol::tree::document_id(),
             };
-            let runtime = tilo_rt::app().handle().clone();
+            let runtime = tilo_rt::part().handle().clone();
             FileKeys::from_session(workspace, move || {
                 // The keys arrive as the member copy syncs; a write waits for them, as the mirror did.
                 let until = std::time::Instant::now().checked_add(KEY_WAIT);
@@ -200,7 +200,7 @@ impl ReplicaFiles {
         // The folder is made where it is shown: a mount an ended daemon left on it answers
         // neither a look nor a mkdir (EEXIST) until it is cleared there first.
         let hydrator = {
-            let _entered = tilo_rt::app().handle().enter();
+            let _entered = tilo_rt::part().handle().enter();
             Arc::new(
                 Hydrator::new(Arc::clone(&parts.store))
                     .with_source(source)
@@ -208,14 +208,14 @@ impl ReplicaFiles {
             )
         };
         let showing = {
-            let _entered = tilo_rt::app().handle().enter();
+            let _entered = tilo_rt::part().handle().enter();
             mount::show(
                 || mount::filesystem(&mounted),
                 parts.folder,
                 &parts.state.join("folder"),
             )?
         };
-        let keeper = tilo_rt::app().spawn(keep_content(
+        let keeper = tilo_rt::part().spawn(keep_content(
             Arc::clone(&tree.namespace),
             hydrator,
             parts.content,

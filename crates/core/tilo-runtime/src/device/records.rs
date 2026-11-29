@@ -492,7 +492,7 @@ impl ResourceReads for DeviceRecords {
             }
             let mut seen = self.revision.subscribe();
             let wake = wake.clone();
-            tilo_rt::app().spawn(async move {
+            tilo_rt::part().spawn(async move {
                 if seen.changed().await.is_ok() {
                     wake.wake();
                 }

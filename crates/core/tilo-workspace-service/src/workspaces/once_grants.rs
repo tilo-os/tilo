@@ -64,7 +64,7 @@ impl Workspaces {
         let workspaces = self.clone();
         let workspace = workspace.to_owned();
         let grant = grant.clone();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             if let Err(error) = workspaces.take_back(&workspace, grant.clone()).await {
                 tracing::warn!(%grant, %error, "a grant given once could not be taken back");
             }

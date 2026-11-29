@@ -463,7 +463,7 @@ impl ShellSpeaking for Live {
     fn gone(&self) {
         let live = self.weak().upgrade();
         if let Some(live) = live {
-            tilo_rt::app().spawn(async move { live.shell_gone().await });
+            tilo_rt::part().spawn(async move { live.shell_gone().await });
         }
     }
 }
@@ -518,7 +518,7 @@ impl Admits for LiveCalls {
         };
         let live = self.0.upgrade().ok_or("this device's daemon is stopping")?;
         let (done, pending) = tilo_actions::remote::pending();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             done.complete(answered(live.join_in(&workspace, call).await));
         });
         Ok(pending)

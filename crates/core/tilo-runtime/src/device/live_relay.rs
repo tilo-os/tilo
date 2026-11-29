@@ -1304,7 +1304,7 @@ impl Live {
             return;
         }
         let shared = Arc::downgrade(&self.shared);
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             while moved.changed().await.is_ok() {
                 let Some(shared) = shared.upgrade() else {
                     return;
@@ -1337,7 +1337,7 @@ impl Live {
         let live = Arc::downgrade(self);
         let keys = self.workspaces.keys();
         let settle = Arc::clone(&self.settle);
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             let mut after = keys.generation();
             let mut missed: BTreeMap<WorkspaceId, u32> = BTreeMap::new();
             loop {

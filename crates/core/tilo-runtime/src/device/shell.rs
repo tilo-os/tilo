@@ -288,7 +288,7 @@ impl Dispatching {
             .ok_or("this computer's daemon is stopping")?;
         let api =
             super::api_lane::handed_program(&daemon, seat, &program.exe.display().to_string())?;
-        let runtime = tilo_rt::app().handle();
+        let runtime = tilo_rt::part().handle();
         let stream = {
             let _inside = runtime.enter();
             tilo_socket::tokio::from_std(stream)
@@ -696,7 +696,7 @@ impl Kept {
         let workspaces = Arc::clone(&self.workspaces);
         let changed = Arc::clone(&self.changed);
         let invocation = request.invocation;
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             let answer = Box::pin(ask(&workspaces, shell, request)).await;
             changed.notify_one();
             let status = match answer {
@@ -1064,7 +1064,7 @@ impl Standing {
         };
         let mut decided = copies.governance_changes();
         let hosted = tell(&self.changed);
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             while !matches!(
                 decided.recv().await,
                 Err(tokio::sync::broadcast::error::RecvError::Closed)
@@ -1073,13 +1073,13 @@ impl Standing {
             }
         });
         let (written, lagged) = (tell(&self.changed), tell(&self.changed));
-        tilo_rt::app().spawn(tilo_app_host::collab_inbound::follow_admitted_writes(
+        tilo_rt::part().spawn(tilo_app_host::collab_inbound::follow_admitted_writes(
             &copies,
             move |_| written(),
             lagged,
         ));
         let (taken, took) = (copies.members_held(), tell(&self.changed));
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             loop {
                 taken.notified().await;
                 took();
@@ -1089,14 +1089,14 @@ impl Standing {
         // it is held, so a follower of its resource reads it the moment the workspace exists.
         let told = tell(&self.changed);
         let mut founded = copies.holds_changed();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             while founded.changed().await.is_ok() {
                 told();
             }
         });
         let standing = Arc::downgrade(self);
         let changed = Arc::clone(&self.changed);
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             loop {
                 changed.notified().await;
                 let Some(standing) = standing.upgrade() else {

@@ -77,27 +77,20 @@ impl Drop for Serving {
     }
 }
 
-/// The runtime the trees' sockets are read and written on: a thread of their own. The service
-/// waits for a daemon's bytes on whatever thread needs them ([`Lender::lend`]), the app runtime's
-/// one thread included, and the daemon's answer is read here meanwhile.
-fn sockets() -> Result<&'static tokio::runtime::Handle, String> {
-    static SOCKETS: std::sync::OnceLock<Result<tokio::runtime::Handle, String>> =
-        std::sync::OnceLock::new();
-    SOCKETS
-        .get_or_init(|| {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|error| error.to_string())?;
-            let handle = runtime.handle().clone();
-            tilo_rt::spawn_thread("tilo-tree-sockets", move || {
-                runtime.block_on(std::future::pending::<()>());
-            })
+/// The runtime the trees' sockets are read and written on: a thread of their own, for the part
+/// of the process the trees are served for, ending with it. The service waits for a daemon's
+/// bytes on whatever thread needs them ([`Lender::lend`]), the app runtime's one thread
+/// included, and the daemon's answer is read here meanwhile.
+fn sockets() -> Result<tokio::runtime::Handle, String> {
+    static SOCKETS: tilo_rt::PartLocal<Result<tokio::runtime::Handle, String>> =
+        tilo_rt::PartLocal::new();
+    SOCKETS.get_or_init(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
             .map_err(|error| error.to_string())?;
-            Ok(handle)
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+        tilo_rt::until_part_ends("tilo-tree-sockets", runtime).map_err(|error| error.to_string())
+    })
 }
 
 /// Serve the trees of the workspaces `service` holds at `path`, to the processes `attest`
@@ -188,7 +181,7 @@ async fn carry(
         sending,
         lender: Arc::clone(&lender),
     };
-    let served = tilo_rt::app()
+    let served = tilo_rt::part()
         .spawn(async move { serve_one(wire, &service, content, &attest, offers, folders).await });
     loop {
         tokio::select! {

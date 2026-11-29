@@ -159,7 +159,7 @@ impl AppBrokerState {
             return false;
         };
         let state = Arc::clone(self);
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             if let Err(error) = state.apply_invocation_update(peer, job, update, None).await {
                 tracing::warn!(%error, "the invocation a job held could not be ended");
             }

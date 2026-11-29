@@ -741,7 +741,7 @@ impl ServiceWorkspaces {
         iroh::Endpoint,
         tokio::runtime::Handle,
     )> {
-        let runtime = tilo_rt::try_app().ok()?.handle().clone();
+        let runtime = tilo_rt::try_part().ok()?.handle().clone();
         let reads = Arc::new(Reads {
             service: Arc::clone(&self.service),
             entering: None,
@@ -767,7 +767,7 @@ impl ServiceWorkspaces {
         fanout: Arc<tilo_app_host::collab_broker::FanoutState>,
     ) {
         let delivering = Arc::clone(&fanout);
-        tilo_rt::app().spawn(tilo_app_host::collab_inbound::follow_workspace_writes(
+        tilo_rt::part().spawn(tilo_app_host::collab_inbound::follow_workspace_writes(
             self.copies(),
             fanout,
             move |document| {
@@ -884,7 +884,7 @@ impl RecordedAgents {
         session: Arc<tilo_app_host::seat::SeatAgents>,
     ) -> Self {
         let followed = tilo_workspace_service::workspaces::FollowedAgents::new(workspaces.copies());
-        tilo_rt::app().spawn(Arc::clone(&followed).follow());
+        tilo_rt::part().spawn(Arc::clone(&followed).follow());
         Self {
             workspaces: Arc::downgrade(workspaces),
             session,
@@ -901,7 +901,7 @@ impl tilo_app_host::services::AgentRoster for RecordedAgents {
         // The app runtime's own thread never waits on the workspaces: it is answered from the
         // list as last followed, which names nobody while a write of it is newer than the read.
         // Any other thread reads the list as it stands.
-        if tilo_rt::app().is_runtime_thread() {
+        if tilo_rt::part().is_runtime_thread() {
             return self.followed.listed(workspace);
         }
         let workspace = workspace.to_owned();
@@ -1298,7 +1298,7 @@ where
     F: std::future::Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    let runtime = tilo_rt::app();
+    let runtime = tilo_rt::part();
     if runtime.is_runtime_thread() {
         let at = std::panic::Location::caller();
         tracing::error!(

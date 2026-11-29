@@ -3456,7 +3456,7 @@ impl AppBrokerState {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             drop(runtime.spawn(wait));
         } else {
-            drop(tilo_rt::try_app().ok()?.spawn(wait));
+            drop(tilo_rt::try_part().ok()?.spawn(wait));
         }
         Some(change)
     }
@@ -3504,7 +3504,7 @@ impl AppBrokerState {
         // runtime: without one it would hear no change.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             drop(runtime.spawn(wait));
-        } else if let Ok(runtime) = tilo_rt::try_app() {
+        } else if let Ok(runtime) = tilo_rt::try_part() {
             drop(runtime.spawn(wait));
         }
         change

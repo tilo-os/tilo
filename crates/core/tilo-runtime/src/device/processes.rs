@@ -1038,7 +1038,7 @@ impl Processes {
         if self.content_of.get().is_some() {
             let processes = Arc::clone(self);
             let workspace = key.workspace;
-            tilo_rt::app()
+            tilo_rt::part()
                 .handle()
                 .spawn(async move { processes.content_changed(&workspace).await });
         }

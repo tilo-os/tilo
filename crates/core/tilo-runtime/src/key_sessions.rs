@@ -277,8 +277,8 @@ impl Runs {
             whose,
         };
         // Opening admits the key in its workspace, which waits on the workspaces: never on the
-        // app runtime's own thread, whose every task would wait with it.
-        if tilo_rt::app().is_runtime_thread() {
+        // part's runtime's own thread, whose every task would wait with it.
+        if tilo_rt::part().is_runtime_thread() {
             return Ok(Run::Opening(Box::new(opening)));
         }
         let (host, caller) = opening.open(&self.open)?;

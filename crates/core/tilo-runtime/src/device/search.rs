@@ -48,7 +48,7 @@ impl DeviceSearch {
         );
         let mut writes = copies.document_writes();
         let following = Arc::downgrade(&records);
-        tilo_rt::app().handle().spawn(async move {
+        tilo_rt::part().handle().spawn(async move {
             loop {
                 match writes.recv().await {
                     Ok(write) => match following.upgrade() {

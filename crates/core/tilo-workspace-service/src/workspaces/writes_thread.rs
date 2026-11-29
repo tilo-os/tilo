@@ -5,7 +5,8 @@
 //! loop answering a shell, or a runtime whose thread is sending to an app's process. Carrying the
 //! write on a thread nothing else uses lets it finish whatever those threads wait for.
 
-/// A thread of its own that carries writes, ended when it is dropped.
+/// A thread of its own that carries writes, ended when it is dropped or the part of the process
+/// it was started for ends: a write it runs may keep what asked for it.
 pub(crate) struct WritesThread {
     runtime: tokio::runtime::Handle,
     /// Dropped with its holder, which ends the thread.
@@ -21,12 +22,17 @@ impl WritesThread {
             .build()?;
         let handle = runtime.handle().clone();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let ended = tilo_rt::part_ended();
         std::thread::Builder::new()
             .name("tilo-ws-writes".into())
             .spawn(move || {
                 runtime.block_on(async {
-                    let _ = stopped.await;
+                    tokio::select! {
+                        _ = stopped => {}
+                        () = ended => {}
+                    }
                 });
+                runtime.shutdown_background();
             })?;
         Ok(Self {
             runtime: handle,

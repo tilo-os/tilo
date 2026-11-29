@@ -310,7 +310,7 @@ impl Frames {
         ending: Option<&dyn tilo_action_line_serve::Ending>,
     ) {
         // The tree's actions run their steps on the process's runtime, as they do for MCP.
-        let _runtime = tilo_rt::app().handle().enter();
+        let _runtime = tilo_rt::part().handle().enter();
         let own = match (self.tree)(None) {
             Ok(served) => served,
             Err(why) => {

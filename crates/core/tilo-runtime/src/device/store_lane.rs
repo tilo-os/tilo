@@ -136,7 +136,7 @@ impl StoreCommands for StoreLane {
         };
         match tilo_rt::Handle::try_current() {
             Ok(runtime) => drop(runtime.spawn(task)),
-            Err(_) => drop(tilo_rt::app().spawn(task)),
+            Err(_) => drop(tilo_rt::part().spawn(task)),
         }
         answered
     }

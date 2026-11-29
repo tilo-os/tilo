@@ -70,7 +70,7 @@ fn read_again(
 ) {
     static READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let styles = styles.clone();
-    tilo_rt::app().spawn_blocking(move || {
+    tilo_rt::part().spawn_blocking(move || {
         let _one = READING
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

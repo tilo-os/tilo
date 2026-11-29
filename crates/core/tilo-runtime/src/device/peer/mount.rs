@@ -290,14 +290,14 @@ mod tests {
     fn a_mounts_recovery_waits_off_the_runtime_that_cannot() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            tilo_rt::app()
+            tilo_rt::part()
                 .block_on(tilo_fs::ContentStore::open(dir.path().join("content")))
                 .unwrap()
                 .unwrap(),
         );
         let state = dir.path().join("evictions.json");
         let (told, heard) = std::sync::mpsc::channel();
-        tilo_rt::app().spawn(async move {
+        tilo_rt::part().spawn(async move {
             // The filesystem is made on the task, as `filesystem` makes it, and only the
             // recovery that waits is moved off.
             let hydrator = Arc::new(Hydrator::new(store));
@@ -318,7 +318,7 @@ mod tests {
         // for the founding on the app runtime's `block_on`: inside that runtime, but no task of it.
         let state = dir.path().join("evictions-again.json");
         let store = Arc::new(
-            tilo_rt::app()
+            tilo_rt::part()
                 .block_on(tilo_fs::ContentStore::open(
                     dir.path().join("content-again"),
                 ))
@@ -327,7 +327,7 @@ mod tests {
         );
         let (told, heard) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            tilo_rt::app().handle().block_on(async move {
+            tilo_rt::part().handle().block_on(async move {
                 let hydrator = Arc::new(Hydrator::new(store));
                 let namespace = Arc::new(std::sync::Mutex::new(
                     tilo_fs::namespace::Namespace::new("test").unwrap(),
@@ -348,7 +348,7 @@ mod tests {
         // the runtime all the same.
         let state = dir.path().join("evictions-driven.json");
         let store = Arc::new(
-            tilo_rt::app()
+            tilo_rt::part()
                 .block_on(tilo_fs::ContentStore::open(
                     dir.path().join("content-driven"),
                 ))
@@ -357,7 +357,7 @@ mod tests {
         );
         let (told, heard) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            tilo_rt::app()
+            tilo_rt::part()
                 .block_on(async move {
                     let hydrator = Arc::new(Hydrator::new(store));
                     let namespace = Arc::new(std::sync::Mutex::new(

@@ -47,7 +47,7 @@ pub(crate) fn follow_store(
     cache: Arc<super::packages::PackageCache>,
     failures: Arc<crate::apps::Failures>,
 ) {
-    tilo_rt::app().spawn(async move {
+    tilo_rt::part().spawn(async move {
         let mut stopped = failures.watch();
         let mut cannot_run = cache.watch_cannot_run();
         let stuck: Arc<Stuck> = Arc::new(move |workspace, release| {
