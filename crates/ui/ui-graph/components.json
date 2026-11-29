@@ -11255,6 +11255,11 @@
           "type": "bool"
         },
         {
+          "name": "framed",
+          "doc": "The page stands on the window as a sheet: edged with the hairline its own colour takes and lifted by the contact shadow, so a white slide on a light window still shows where it ends. A stage whose page is the whole screen (a slide shown to the room) leaves it off.",
+          "type": "bool"
+        },
+        {
           "name": "transition",
           "doc": "How the stage plays another page swapped for the one it shows: `.cross_fade` keeps the page that was shown laid out while it fades out and fades the new one in over it, for a stage that presents one page at a time. A change of the same page (a moved place, a zoom) is reconciled in place and never swaps.",
           "type": {

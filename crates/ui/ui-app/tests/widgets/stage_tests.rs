@@ -692,3 +692,43 @@ fn a_stage_answers_the_box_it_stands_in() {
         "a container sees the stage's box"
     );
 }
+
+/// A white slide on a light window still shows where it ends once it is framed.
+#[test]
+fn a_framed_white_page_keeps_its_edge_on_a_light_window() {
+    // The darkest any pixel gets across the page's top edge, where the page (fitted at 0.625 in
+    // 800 × 600) starts 75 window pixels down.
+    let darkest_at_the_edge = |framed: bool| {
+        let mut host = Driver::new_with_theme(
+            tilo_ui_app::State::new(),
+            Box::new(Stage::from_props(
+                "stage",
+                StageProps {
+                    name: Some("Slide".into()),
+                    canvas: vec![1280, 720],
+                    background: Some("#ffffff".into()),
+                    framed,
+                    ..StageProps::default()
+                },
+            )),
+            (800, 600),
+            Theme::light(),
+        );
+        host.poll_frame().expect("the frame draws");
+        let rgba = host.render_rgba();
+        (68..83)
+            .map(|y| {
+                let at = (y * 800 + 400) * 4;
+                rgba[at..at + 3].iter().map(|&c| u32::from(c)).sum::<u32>()
+            })
+            .min()
+            .expect("rows across the edge")
+    };
+    let bare = darkest_at_the_edge(false);
+    let framed = darkest_at_the_edge(true);
+    assert!(
+        framed + 3 * 12 < bare,
+        "a framed white page shows where it ends on a light window: darkest {framed} framed, \
+         {bare} bare"
+    );
+}

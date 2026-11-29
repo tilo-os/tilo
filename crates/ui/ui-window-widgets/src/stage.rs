@@ -164,6 +164,10 @@ pub struct StageProps {
     /// over a page another view draws sets this, so the page under it keeps its own zoom and
     /// its own keys and its places move only where the hand puts them.
     pub still: bool,
+    /// The page stands on the window as a sheet: edged with the hairline its own colour takes and
+    /// lifted by the contact shadow, so a white slide on a light window still shows where it
+    /// ends. A stage whose page is the whole screen (a slide shown to the room) leaves it off.
+    pub framed: bool,
     /// How the stage plays another page swapped for the one it shows: `.cross_fade` keeps the
     /// page that was shown laid out while it fades out and fades the new one in over it, for a
     /// stage that presents one page at a time. A change of the same page (a moved place, a zoom)
@@ -318,6 +322,8 @@ pub struct Stage {
     guides: RefCell<Vec<tilo_ui_base::snap::Guide>>,
     /// The page stands where the view puts it, taking no zoom, pan or keys of its own.
     still: bool,
+    /// The page is drawn as a sheet, edged and lifted ([`StageProps::framed`]).
+    framed: bool,
     /// The clicks on a place, so a second one on the same place opens it: a double click's, or a
     /// finger's double tap, which the window's touch emulation makes a click too.
     clicks: tilo_ui::widget::Clicks<usize>,
@@ -447,6 +453,12 @@ impl Stage {
     /// Where the page point `at` stands in this stage's own coordinates.
     fn screen_point(&self, at: Point) -> Point {
         self.rect.origin() + self.offset + at.to_vec2() * self.scale
+    }
+
+    /// How a page point is drawn: moved to where the page stands in the stage and shown at the
+    /// page's scale.
+    fn page_affine(&self) -> Affine {
+        Affine::translate(self.rect.origin().to_vec2() + self.offset) * Affine::scale(self.scale)
     }
 
     /// The page rectangle `rect` takes on screen, in this stage's own coordinates.
@@ -875,6 +887,7 @@ impl Default for StageProps {
             enabled: true,
             description: None,
             still: false,
+            framed: false,
             transition: None,
             motion: None,
         }
@@ -906,6 +919,7 @@ impl Described for Stage {
             enabled,
             description,
             still,
+            framed,
             transition: _,
             motion: _,
         } = props;
@@ -959,6 +973,7 @@ impl Described for Stage {
             editing: None,
             guides: RefCell::new(Vec::new()),
             still,
+            framed,
             clicks: tilo_ui::widget::Clicks::default(),
         };
         for pin in pins {
@@ -1005,6 +1020,7 @@ impl Described for Stage {
             enabled,
             description,
             still,
+            framed,
             transition: _,
             motion: _,
         } = props;
@@ -1061,6 +1077,10 @@ impl Described for Stage {
         self.open = open;
         self.delete = delete;
         self.still = still;
+        if framed != self.framed {
+            self.framed = framed;
+            self.dirty = true;
+        }
         self.items.clear();
         self.menus.clear();
         for (pin, (key, held, _)) in pins.into_iter().zip(self.pins.iter_mut()) {
@@ -1267,8 +1287,15 @@ impl Widget for Stage {
     }
 
     fn apply_layout(&mut self, tree: &TaffyTree<()>, node: NodeId, origin: Point) {
-        self.parts.apply_layout(tree, node, origin);
         let rect = tilo_ui_base::widget::layout_rect(tree, node, origin);
+        // The places stand in page coordinates, from the page's own corner, as a hand on the
+        // page reads them (`page_point`) and as the page draws them (`page_affine`), wherever
+        // the stage stands in its window.
+        self.parts.apply_layout(
+            tree,
+            node,
+            Point::new(origin.x - rect.x0, origin.y - rect.y0),
+        );
         if rect != self.rect {
             self.rect = rect;
         }
@@ -1317,16 +1344,45 @@ impl Widget for Stage {
             );
         }
         // The page itself, in the colour the view gave it.
-        let page = self.screen_rect(Rect::from_origin_size(
+        let sheet = self.screen_rect(Rect::from_origin_size(
             Point::ORIGIN,
             (self.canvas.0, self.canvas.1),
         ));
+        if self.framed && sheet.width() > 0.0 && sheet.height() > 0.0 {
+            tilo_ui_base::surface::elevation(
+                scene,
+                transform,
+                sheet,
+                &theme.tokens.elevation.contact,
+            );
+        }
         if let Some(colour) = self.background {
-            scene.fill(Fill::NonZero, transform, colour, None, &page);
+            scene.fill(Fill::NonZero, transform, colour, None, &sheet);
+        }
+        // The sheet's edge, inside the page so a page that fills its stage keeps it whole.
+        if self.framed && sheet.width() > 1.0 && sheet.height() > 1.0 {
+            let ground = self
+                .background
+                .unwrap_or(theme.tokens.colors.surfaces.content);
+            scene.stroke(
+                &vello::kurbo::Stroke::new(1.0),
+                transform,
+                tilo_ui_base::surface::edge_on(ground),
+                None,
+                &sheet.inset(-0.5),
+            );
         }
         // Everything on the page, drawn through the one scale the page is shown at: a text box
         // laid out at the slide's size, drawn small in a thumbnail and large on a projector.
-        let page_transform = transform * Affine::translate(self.offset) * Affine::scale(self.scale);
+        let page = self.page_affine();
+        let page_transform = transform * page;
+        // The places stand in page coordinates, so what they cull against is the viewport as the
+        // page sees it: a page shown small and far from the window's corner keeps its words.
+        if page.determinant().abs() > f64::EPSILON
+            && let Some(viewport) = env.viewport
+        {
+            env.viewport = Some(page.inverse().transform_rect_bbox(viewport));
+        }
         // What the place being dragged lines up with, across the page.
         let guides = self.guides.borrow();
         if !guides.is_empty() {
@@ -1429,7 +1485,7 @@ impl Widget for Stage {
         // is laid out and hit in page coordinates and drawn through the page's one scale, so
         // the menu's corner moves to the page point the place put it at and the menu keeps the
         // window's size, as one placed by hand does (`Embedded`).
-        let page = Affine::translate(self.offset) * Affine::scale(self.scale);
+        let page = self.page_affine();
         let mut child_env = env.clone();
         if page.determinant().abs() > f64::EPSILON
             && let Some(viewport) = env.viewport
