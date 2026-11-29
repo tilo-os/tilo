@@ -5,7 +5,7 @@
 # Device ↔ device: the certified handshake to a host and the peer-sync
 # messages two devices and their hosts exchange.
 name = "peer"
-version = 73
+version = 74
 version_const = "crates/core/neighbour-wire/src/lib.rs:PEER_PROTOCOL_VERSION"
 encoding = "postcard"
 served_to_apps = false
@@ -213,6 +213,9 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "Joining" = "enum external deny_unknown_fields"
 "Joining::Material" = "#0 tuple(JoinMaterial)"
 "Joining::Withheld" = "#1 tuple([u8; 32])"
+"Kept" = "struct"
+"Kept.app_id" = "#0 String"
+"Kept.hash" = "#1 String"
 "MasteringDisplayColorVolume" = "struct"
 "MasteringDisplayColorVolume.display_primaries" = "#0 [(u16, u16); 3]"
 "MasteringDisplayColorVolume.max_display_mastering_luminance" = "#2 u32"
@@ -260,6 +263,11 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "NeighbourMsg::DocumentContentKept.hash" = "#4 String"
 "NeighbourMsg::DocumentContentKept.requester" = "#1 PeerId"
 "NeighbourMsg::DocumentContentKept.responder" = "#0 PeerId"
+"NeighbourMsg::DocumentContentKeptMany" = "#33 struct"
+"NeighbourMsg::DocumentContentKeptMany.cluster_id" = "#2 String"
+"NeighbourMsg::DocumentContentKeptMany.kept" = "#3 Vec<Kept>"
+"NeighbourMsg::DocumentContentKeptMany.requester" = "#1 PeerId"
+"NeighbourMsg::DocumentContentKeptMany.responder" = "#0 PeerId"
 "NeighbourMsg::DocumentContentLacks" = "#24 struct"
 "NeighbourMsg::DocumentContentLacks.app_id" = "#2 String"
 "NeighbourMsg::DocumentContentLacks.cluster_id" = "#3 String"

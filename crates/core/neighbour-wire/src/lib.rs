@@ -48,7 +48,7 @@ use serde::{Deserialize, Serialize};
 /// [`NeighbourMsg::IdentityHello`] carries it first, at a variant index that
 /// never changes ([`IDENTITY_HELLO_INDEX`]), so every version reads another
 /// device's number before anything else it says.
-pub const PEER_PROTOCOL_VERSION: u32 = 73;
+pub const PEER_PROTOCOL_VERSION: u32 = 74;
 
 /// The oldest peer version this build still works with: the one before
 /// [`PEER_PROTOCOL_VERSION`] when this build reads and writes the frames of
@@ -56,7 +56,7 @@ pub const PEER_PROTOCOL_VERSION: u32 = 73;
 /// exactly as that version did, otherwise this one. The frames that version
 /// wrote are kept beside this crate (`previous-peer-frames.txt`), and a test
 /// fails a build whose file names another version.
-pub const OLDEST_PEER_PROTOCOL_VERSION: u32 = 72;
+pub const OLDEST_PEER_PROTOCOL_VERSION: u32 = 73;
 
 // A version bump moves `OLDEST_PEER_PROTOCOL_VERSION` in the same change, and
 // `previous-peer-frames.txt` with it: the window is one version wide, so a
@@ -790,6 +790,18 @@ pub enum NeighbourMsg {
         heads: Vec<[u8; 32]>,
         apps: Vec<u8>,
     },
+    /// [`Self::DocumentContentKept`] for each of `kept`, up to
+    /// [`content::KEPT_PER_FRAME`] of them: a host that keeps a folder's files says so in a few
+    /// frames rather than one for each file. Sent only to a device whose hello names a peer
+    /// version that reads it; a device of an earlier one is sent each as its own
+    /// [`Self::DocumentContentKept`] ([`Self::kept_each`]). Appended to preserve every existing
+    /// Postcard discriminant.
+    DocumentContentKeptMany {
+        responder: PeerId,
+        requester: PeerId,
+        cluster_id: String,
+        kept: Vec<content::Kept>,
+    },
 }
 
 impl NeighbourMsg {
@@ -827,6 +839,31 @@ impl NeighbourMsg {
             Ok(message)
         } else {
             Err(postcard::Error::DeserializeBadEncoding)
+        }
+    }
+
+    /// What a device of a peer version before [`Self::DocumentContentKeptMany`] reads of this
+    /// message: each content a [`Self::DocumentContentKeptMany`] names as its own
+    /// [`Self::DocumentContentKept`], any other message as it is.
+    #[must_use]
+    pub fn kept_each(self) -> Vec<Self> {
+        match self {
+            Self::DocumentContentKeptMany {
+                responder,
+                requester,
+                cluster_id,
+                kept,
+            } => kept
+                .into_iter()
+                .map(|kept| Self::DocumentContentKept {
+                    responder,
+                    requester,
+                    app_id: kept.app_id,
+                    cluster_id: cluster_id.clone(),
+                    hash: kept.hash,
+                })
+                .collect(),
+            other => vec![other],
         }
     }
 
@@ -915,7 +952,8 @@ impl NeighbourMsg {
             | Self::DocumentContentPieces { .. }
             | Self::DocumentContentKept { .. }
             | Self::DocumentContentReleased { .. }
-            | Self::WorkspaceApps { .. } => false,
+            | Self::WorkspaceApps { .. }
+            | Self::DocumentContentKeptMany { .. } => false,
         }
     }
 
@@ -972,6 +1010,7 @@ impl NeighbourMsg {
             Self::DocumentContentKept { .. } => "DocumentContentKept",
             Self::DocumentContentReleased { .. } => "DocumentContentReleased",
             Self::WorkspaceApps { .. } => "WorkspaceApps",
+            Self::DocumentContentKeptMany { .. } => "DocumentContentKeptMany",
         }
     }
 }
@@ -1165,6 +1204,24 @@ mod tests {
                 NeighbourMsg::MlsGovernanceWanted {
                     workspace: "workspace".into(),
                     from_epoch: 2,
+                },
+            ),
+            (
+                "record contents kept",
+                NeighbourMsg::DocumentContentKeptMany {
+                    responder: 3,
+                    requester: 4,
+                    cluster_id: "workspace".into(),
+                    kept: vec![
+                        content::Kept {
+                            app_id: "so.tilo.photos".into(),
+                            hash: "ab".into(),
+                        },
+                        content::Kept {
+                            app_id: "so.tilo.files".into(),
+                            hash: "cd".into(),
+                        },
+                    ],
                 },
             ),
         ]
@@ -1575,7 +1632,7 @@ mod tests {
         message.kind()
     }
 
-    const VARIANT_COUNT: usize = 33;
+    const VARIANT_COUNT: usize = 34;
 
     /// Postcard encodings pinned byte for byte. Peers running older builds
     /// decode these frames, so a change here is a wire break, not a refactor.
@@ -1626,7 +1683,7 @@ mod tests {
         (
             "identity hello",
             concat!(
-                "0949010101010101010101010101010101010101010101010101010101010101010102020202",
+                "094a010101010101010101010101010101010101010101010101010101010101010102020202",
                 "02020202020202020202020202020202020202020202020202020202064c6170746f70010000",
                 "000a004003030303030303030303030303030303030303030303030303030303030303030303",
                 "03030303030303030303030303030303030303030303030303030303030300",
@@ -1755,6 +1812,13 @@ mod tests {
         ),
         ("governance wanted", "1a09776f726b737061636502"),
         (
+            "record contents kept",
+            concat!(
+                "21030409776f726b7370616365020e736f2e74696c6f2e70686f746f730261620d736f2e7469",
+                "6c6f2e66696c6573026364",
+            ),
+        ),
+        (
             "the apps a workspace runs",
             concat!(
                 "2009776f726b7370616365010505050505050505050505050505050505050505050505050505",
@@ -1762,6 +1826,38 @@ mod tests {
             ),
         ),
     ];
+
+    /// A device of the peer version before the batched answer reads each content it names as
+    /// the answer it always read.
+    #[test]
+    fn contents_kept_together_read_as_each_kept_for_an_earlier_version() {
+        let (_, many) = fixtures()
+            .into_iter()
+            .find(|(case, _)| *case == "record contents kept")
+            .unwrap();
+        let each = many.kept_each();
+        assert_eq!(
+            each,
+            vec![
+                NeighbourMsg::DocumentContentKept {
+                    responder: 3,
+                    requester: 4,
+                    app_id: "so.tilo.photos".into(),
+                    cluster_id: "workspace".into(),
+                    hash: "ab".into(),
+                },
+                NeighbourMsg::DocumentContentKept {
+                    responder: 3,
+                    requester: 4,
+                    app_id: "so.tilo.files".into(),
+                    cluster_id: "workspace".into(),
+                    hash: "cd".into(),
+                },
+            ]
+        );
+        let heartbeat = NeighbourMsg::Heartbeat { peer: 1, ts: 2 };
+        assert_eq!(heartbeat.clone().kept_each(), vec![heartbeat]);
+    }
 
     /// A refusal is only kept by a receiver that can check it: the signature
     /// covers every field, so a changed reason or device is no refusal.

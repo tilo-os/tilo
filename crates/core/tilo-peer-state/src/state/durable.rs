@@ -19,26 +19,30 @@ use automerge::transaction::Transactable as _;
 /// stored bumps this: a build refuses state of another version by name
 /// rather than reading it as this one's, except the versions from 10 on,
 /// which it brings up ([`brought_up`]).
-pub const DURABLE_VERSION: u32 = 23;
+pub const DURABLE_VERSION: u32 = 24;
 
-/// The version before [`DURABLE_VERSION`]: the same layout and bytes, from before a reader set
-/// could stay on its device (`@device:`, [`collab_types::stays_on_device`]). Such a set's
-/// documents are never stored, and every set's id, name and key group derive as before, so it
-/// comes up relabelled ([`brought_up`]).
-pub(super) const PREVIOUS: u32 = 22;
+/// The version before [`DURABLE_VERSION`]: the same layout, whose waiting writes may not be the
+/// word that many pushed contents are kept ([`NeighbourMsg::DocumentContentKeptMany`]), which
+/// this build appends, so a build that reads none refuses a state that carries one rather than
+/// reading its writes wrong ([`brought_up`]).
+pub(super) const PREVIOUS: u32 = 23;
 
 /// The oldest version before [`PREVIOUS`] that reads as this build's layout once its version is
-/// relabelled: version 21 stores the same bytes; version 20 differs only in the message a waiting write may be, which this build
+/// relabelled: version 22 differs only in the reason an app may name that it runs not yet;
+/// version 21 stores the same bytes; version 20 differs only in the message a waiting write may be, which this build
 /// appends; version 19 stores the same bytes, naming the types its claims hold by the crates
 /// they live in now; versions 18 and 17 add only content messages a build before them never
 /// wrote, version 15 only a certificate marker, and version 14 only the mark a removed device's
 /// governance row carries ([`brought_up`]).
 pub(super) const RELABELLED: u32 = 14;
 
-/// `bytes`, a durable state, in this build's layout: versions 22 ([`PREVIOUS`]) to 14
+/// `bytes`, a durable state, in this build's layout: versions 23 ([`PREVIOUS`]) to 14
 /// ([`RELABELLED`]) relabelled, any other as it is, for [`Durable::read`] to read or refuse.
 ///
-/// Version 22 is this build's layout under another number: an app may name the reason it runs
+/// Version 23 differs from this one only in what a write waiting to be sent may be: this build
+/// appends the word that many pushed contents are kept
+/// ([`NeighbourMsg::DocumentContentKeptMany`]), which version 23's builds refuse, and a message
+/// version 23 wrote reads the same here. Version 22 is this build's layout under another number: an app may name the reason it runs
 /// not yet ([`crate::workspace_membership::AppRelease::pending`]), which a version 22 build
 /// refuses, and a state version 22 wrote reads the same here. Version 21 is this build's layout
 /// under another number: a reader set that stays on its device names its documents apart, and

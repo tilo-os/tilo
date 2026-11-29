@@ -677,6 +677,7 @@ fn records_frame(message: &NeighbourMsg) -> bool {
             | NeighbourMsg::DocumentContentLacks { .. }
             | NeighbourMsg::DocumentContentRefused { .. }
             | NeighbourMsg::DocumentContentKept { .. }
+            | NeighbourMsg::DocumentContentKeptMany { .. }
             | NeighbourMsg::DocumentContentReleased { .. }
     )
 }
@@ -704,7 +705,10 @@ fn by_remote(message: &NeighbourMsg, from: [u8; 32], remote: [u8; 32]) -> bool {
         NeighbourMsg::DocumentContentPieces { responder, .. }
         | NeighbourMsg::DocumentContentLacks { responder, .. }
         | NeighbourMsg::DocumentContentRefused { responder, .. }
-        | NeighbourMsg::DocumentContentKept { responder, .. } => *responder == peer_handle(&remote),
+        | NeighbourMsg::DocumentContentKept { responder, .. }
+        | NeighbourMsg::DocumentContentKeptMany { responder, .. } => {
+            *responder == peer_handle(&remote)
+        }
         NeighbourMsg::MlsGovernance { frame, .. } => frame.signed_by.as_bytes() == &remote,
         NeighbourMsg::MlsAccessRequest { request, .. } => request.device.as_bytes() == &remote,
         _ => true,
@@ -3170,13 +3174,19 @@ impl DirectSync {
             inner: content_send,
             counters: traffic.clone(),
         });
-        let (content_link, content_queue) = ContentLink::new(remote);
-        let _content_link = ContentLinked::new(self, content_link);
-        let content_out = Box::pin(write_content(self, content_send, remote, content_queue));
         // What the device at the link's other end said of itself as it opened:
         // its peer version and what it holds, and whether its state was
         // answered here yet ([`Opening`]).
         let opening = Opening::new(dialing);
+        let (content_link, content_queue) = ContentLink::new(remote);
+        let _content_link = ContentLinked::new(self, content_link);
+        let content_out = Box::pin(write_content(
+            self,
+            content_send,
+            remote,
+            content_queue,
+            opening.protocol.subscribe(),
+        ));
         // What this link alone carries, besides what every link does: this
         // device's asks for the other's state, and its answers to the other's.
         let (own, only_here) = tokio::sync::mpsc::unbounded_channel();
@@ -3946,7 +3956,8 @@ impl DirectSync {
                 NeighbourMsg::DocumentContentPieces { requester, .. }
                 | NeighbourMsg::DocumentContentLacks { requester, .. }
                 | NeighbourMsg::DocumentContentRefused { requester, .. }
-                | NeighbourMsg::DocumentContentKept { requester, .. } => {
+                | NeighbourMsg::DocumentContentKept { requester, .. }
+                | NeighbourMsg::DocumentContentKeptMany { requester, .. } => {
                     *requester == peer_handle(&device)
                 }
                 NeighbourMsg::AppDocument {
@@ -5684,6 +5695,7 @@ fn content_frame(message: &NeighbourMsg) -> bool {
             | NeighbourMsg::DocumentContentLacks { .. }
             | NeighbourMsg::DocumentContentRefused { .. }
             | NeighbourMsg::DocumentContentKept { .. }
+            | NeighbourMsg::DocumentContentKeptMany { .. }
             | NeighbourMsg::DocumentContentReleased { .. }
     )
 }
@@ -5696,7 +5708,10 @@ fn content_reaches(message: &NeighbourMsg, device: [u8; 32]) -> bool {
         NeighbourMsg::DocumentContentPieces { requester, .. }
         | NeighbourMsg::DocumentContentLacks { requester, .. }
         | NeighbourMsg::DocumentContentRefused { requester, .. }
-        | NeighbourMsg::DocumentContentKept { requester, .. } => *requester == peer_handle(&device),
+        | NeighbourMsg::DocumentContentKept { requester, .. }
+        | NeighbourMsg::DocumentContentKeptMany { requester, .. } => {
+            *requester == peer_handle(&device)
+        }
         _ => true,
     }
 }
@@ -5710,6 +5725,7 @@ fn content_answer(message: &NeighbourMsg) -> bool {
             | NeighbourMsg::DocumentContentLacks { .. }
             | NeighbourMsg::DocumentContentRefused { .. }
             | NeighbourMsg::DocumentContentKept { .. }
+            | NeighbourMsg::DocumentContentKeptMany { .. }
     )
 }
 
@@ -5805,22 +5821,56 @@ impl Drop for ContentLinked {
 
 /// Write each content frame `queued` holds on `send`, the link's content
 /// stream, in the order they were queued, until the workspace removes the
-/// device on the other end.
+/// device on the other end. A device whose hello (`protocol`) names a peer
+/// version before [`KEPT_MANY_PEER_VERSION`] is written what it reads: each
+/// content a host's batched answer names as its own answer.
 async fn write_content(
     link: &DirectSync,
     mut send: StreamSend,
     remote: [u8; 32],
     mut queued: tokio::sync::mpsc::UnboundedReceiver<Queued>,
+    protocol: watch::Receiver<Option<u32>>,
 ) -> Result<(), String> {
     while let Some((authored, room)) = queued.recv().await {
         if link.removed(remote) {
             return Err(REMOVED.into());
         }
-        write_authored(&mut send, &authored).await?;
+        let reads_many = protocol
+            .borrow()
+            .is_some_and(|protocol| protocol >= KEPT_MANY_PEER_VERSION);
+        if !reads_many
+            && matches!(
+                authored.message,
+                NeighbourMsg::DocumentContentKeptMany { .. }
+            )
+        {
+            let Authored {
+                from,
+                message,
+                published,
+            } = authored;
+            for message in message.kept_each() {
+                let each = Authored {
+                    from,
+                    message,
+                    published,
+                };
+                write_authored(&mut send, &each).await?;
+            }
+        } else {
+            write_authored(&mut send, &authored).await?;
+        }
         drop(room);
     }
     std::future::pending().await
 }
+
+/// The first peer version that reads a host's batched answer to pushed content
+/// ([`NeighbourMsg::DocumentContentKeptMany`]): a device of an earlier one is
+/// written each content it names as its own [`NeighbourMsg::DocumentContentKept`].
+///
+/// Kept while the oldest supported peer version is before it.
+const KEPT_MANY_PEER_VERSION: u32 = 74;
 
 /// Why a channel's governance is never admitted into the workspace: what a
 /// [`Heard`] carrying it reports.

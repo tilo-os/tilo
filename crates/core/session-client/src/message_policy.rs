@@ -66,6 +66,7 @@ pub fn required_workspace_action(msg: &NeighbourMsg) -> Option<WorkspaceAction> 
         | NeighbourMsg::DocumentContentLacks { .. }
         | NeighbourMsg::DocumentContentRefused { .. }
         | NeighbourMsg::DocumentContentKept { .. }
+        | NeighbourMsg::DocumentContentKeptMany { .. }
         | NeighbourMsg::DocumentContentReleased { .. }
         // Ephemeral liveness of a member who can see the workspace; nothing is written to its
         // state.

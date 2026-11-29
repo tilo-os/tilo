@@ -302,6 +302,12 @@ impl Workspaces {
     /// The host of `workspace` said it keeps `hash`, which this device pushed:
     /// it goes no more.
     pub(super) fn content_pushed(&self, workspace: &str, hash: &str) {
+        self.contents_pushed(workspace, &[hash]);
+    }
+
+    /// [`Self::content_pushed`] for each of `hashes`, which one answer named:
+    /// what is still going is told once for all of them.
+    pub(super) fn contents_pushed(&self, workspace: &str, hashes: &[&str]) {
         let answered = self
             .inner
             .content
@@ -310,8 +316,14 @@ impl Workspaces {
             .lock_recover()
             .going
             .get_mut(workspace)
-            .and_then(|going| going.remove(&hash.to_ascii_lowercase()))
-            .is_some();
+            .is_some_and(|going| {
+                // Every one is taken off, not only up to the first that was going.
+                let removed = hashes
+                    .iter()
+                    .filter(|hash| going.remove(&hash.to_ascii_lowercase()).is_some())
+                    .count();
+                removed > 0
+            });
         if answered {
             self.going_moved(workspace);
         }

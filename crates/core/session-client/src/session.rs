@@ -2538,6 +2538,7 @@ impl Task {
                 | neighbour_wire::NeighbourMsg::DocumentContentLacks { .. }
                 | neighbour_wire::NeighbourMsg::DocumentContentRefused { .. }
                 | neighbour_wire::NeighbourMsg::DocumentContentKept { .. }
+                | neighbour_wire::NeighbourMsg::DocumentContentKeptMany { .. }
         ) {
             self.content_arrived(workspace_id, author, &message);
             return;

@@ -12,7 +12,7 @@
 //! What a member pushes is taken only from a device of the workspace's
 //! members, kept only when its bytes hash to the address it was pushed as,
 //! and only when the device may write the record's app. The host then says it
-//! keeps it ([`NeighbourMsg::DocumentContentKept`]), and until then the
+//! keeps it ([`NeighbourMsg::DocumentContentKeptMany`]), and until then the
 //! pushing device keeps the push going.
 //!
 //! Each push is its member's hold on the content. A member whose own change
@@ -910,9 +910,13 @@ impl KeptContent {
         else {
             return;
         };
+        let mut answered = Vec::with_capacity(held.len());
         for (app, hash) in held {
             self.hold(workspace, &hash, &app, from);
-            self.answer(workspace, from, &app, &hash);
+            answered.push(neighbour_wire::content::Kept { app_id: app, hash });
+        }
+        if !answered.is_empty() {
+            self.answer(workspace, BTreeMap::from([(from, answered)]));
         }
         for (app, hash) in turned_away {
             self.answer_refused(workspace, from, &app, &hash);
@@ -1177,22 +1181,7 @@ impl KeptContent {
     /// that may write its record's app, then hold each for the member that
     /// pushed it and answer every device that pushed it.
     async fn keep_arrived(&self, workspace: &str, arrived: Vec<Arrival>) {
-        let mut allowed = Vec::new();
-        for arrival in arrived {
-            if self
-                .workspaces
-                .may_push_content(workspace, arrival.from, &arrival.app)
-                .await
-            {
-                allowed.push(arrival);
-            } else {
-                tracing::warn!(%workspace, app = %arrival.app, from = %hex::encode(arrival.from), "content pushed for an app its device may not write is refused");
-                self.state
-                    .lock_recover()
-                    .storing
-                    .remove(&(workspace.to_owned(), arrival.hash));
-            }
-        }
+        let allowed = self.allowed(workspace, arrived).await;
         let store = match self.store.get(workspace) {
             Ok(store) => store,
             Err(error) => {
@@ -1219,6 +1208,7 @@ impl KeptContent {
         };
         let mut withdrawn = Vec::new();
         let mut handed_on = Vec::new();
+        let mut answered: BTreeMap<[u8; 32], Vec<neighbour_wire::content::Kept>> = BTreeMap::new();
         for (blob, outcome) in arrived.into_iter().zip(outcomes) {
             let pushers = self
                 .state
@@ -1246,11 +1236,23 @@ impl KeptContent {
             if let Some(chunks) = chunks_of(&blob.bytes) {
                 self.held_by_manifest(workspace, &blob.hash, &blob.app, chunks);
             }
-            self.answer(workspace, blob.from, &blob.app, &blob.hash);
+            answered
+                .entry(blob.from)
+                .or_default()
+                .push(neighbour_wire::content::Kept {
+                    app_id: blob.app.clone(),
+                    hash: blob.hash.clone(),
+                });
             let mut pushed_by = vec![blob.from];
             for (from, app) in pushers {
                 self.hold(workspace, &blob.hash, &app, from);
-                self.answer(workspace, from, &app, &blob.hash);
+                answered
+                    .entry(from)
+                    .or_default()
+                    .push(neighbour_wire::content::Kept {
+                        app_id: app,
+                        hash: blob.hash.clone(),
+                    });
                 pushed_by.push(from);
             }
             // The members that asked this host while it kept none of it.
@@ -1261,6 +1263,8 @@ impl KeptContent {
                 pushed_by,
             });
         }
+        // Each member that pushed what this write kept is told once for all of it.
+        self.answer(workspace, answered);
         if !withdrawn.is_empty() {
             self.withdraw_refusals(workspace, withdrawn);
         }
@@ -1272,6 +1276,28 @@ impl KeptContent {
                 workspaces.hand_on_content(&held, &handed_on).await;
             });
         }
+    }
+
+    /// What of `arrived` came from a device that may write its record's app; the rest is
+    /// refused and no longer being stored.
+    async fn allowed(&self, workspace: &str, arrived: Vec<Arrival>) -> Vec<Arrival> {
+        let mut allowed = Vec::new();
+        for arrival in arrived {
+            if self
+                .workspaces
+                .may_push_content(workspace, arrival.from, &arrival.app)
+                .await
+            {
+                allowed.push(arrival);
+            } else {
+                tracing::warn!(%workspace, app = %arrival.app, from = %hex::encode(arrival.from), "content pushed for an app its device may not write is refused");
+                self.state
+                    .lock_recover()
+                    .storing
+                    .remove(&(workspace.to_owned(), arrival.hash));
+            }
+        }
+        allowed
     }
 
     /// Hold `hash` of `app` in `workspace` for the member of the device
@@ -1436,19 +1462,27 @@ impl KeptContent {
         }
     }
 
-    /// Say to the device `from` that this host keeps `hash` of `app` of
-    /// `workspace`, which it pushed: its push goes no more.
-    fn answer(&self, workspace: &str, from: [u8; 32], app: &str, hash: &str) {
-        self.tell_pusher(
-            workspace,
-            NeighbourMsg::DocumentContentKept {
-                responder: peer_handle(&self.device),
-                requester: peer_handle(&from),
-                app_id: app.to_owned(),
-                cluster_id: workspace.to_owned(),
-                hash: hash.to_owned(),
-            },
-        );
+    /// Say to each device in `kept` that this host keeps the contents of
+    /// `workspace` it pushed, each by its app and hash: its pushes go no more.
+    /// A device is told in as few frames as hold them.
+    fn answer(
+        &self,
+        workspace: &str,
+        kept: BTreeMap<[u8; 32], Vec<neighbour_wire::content::Kept>>,
+    ) {
+        for (from, contents) in kept {
+            for chunk in contents.chunks(neighbour_wire::content::KEPT_PER_FRAME) {
+                self.tell_pusher(
+                    workspace,
+                    NeighbourMsg::DocumentContentKeptMany {
+                        responder: peer_handle(&self.device),
+                        requester: peer_handle(&from),
+                        cluster_id: workspace.to_owned(),
+                        kept: chunk.to_vec(),
+                    },
+                );
+            }
+        }
     }
 
     /// Say to the device `from` that this host refuses `hash` of `app` of

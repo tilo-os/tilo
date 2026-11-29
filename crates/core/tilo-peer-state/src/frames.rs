@@ -166,7 +166,10 @@ pub(crate) fn from_device(message: &NeighbourMsg, device: [u8; 32]) -> bool {
         NeighbourMsg::DocumentContentPieces { responder, .. }
         | NeighbourMsg::DocumentContentLacks { responder, .. }
         | NeighbourMsg::DocumentContentRefused { responder, .. }
-        | NeighbourMsg::DocumentContentKept { responder, .. } => *responder == peer_handle(&device),
+        | NeighbourMsg::DocumentContentKept { responder, .. }
+        | NeighbourMsg::DocumentContentKeptMany { responder, .. } => {
+            *responder == peer_handle(&device)
+        }
         NeighbourMsg::LivePresence { peer, .. } | NeighbourMsg::Heartbeat { peer, .. } => {
             *peer == peer_handle(&device)
         }

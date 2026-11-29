@@ -2800,6 +2800,7 @@ impl Workspaces {
                         | NeighbourMsg::DocumentContentLacks { .. }
                         | NeighbourMsg::DocumentContentRefused { .. }
                         | NeighbourMsg::DocumentContentKept { .. }
+                        | NeighbourMsg::DocumentContentKeptMany { .. }
                 );
                 let asking = matches!(frame.message, NeighbourMsg::DocumentContentWants { .. });
                 // Answers go to the content's own intake as they came: they are

@@ -1598,6 +1598,7 @@ fn is_content(message: &NeighbourMsg) -> bool {
             | NeighbourMsg::DocumentContentRefused { .. }
             | NeighbourMsg::DocumentContentReleased { .. }
             | NeighbourMsg::DocumentContentKept { .. }
+            | NeighbourMsg::DocumentContentKeptMany { .. }
     )
 }
 

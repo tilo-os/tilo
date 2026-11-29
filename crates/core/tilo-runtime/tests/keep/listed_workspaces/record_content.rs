@@ -74,15 +74,17 @@ async fn kept(linked: &mut Linked, device: &TestDevice, host: &[u8; 32], address
             let Some(heard) = linked.next().await else {
                 panic!("the link ended before the host said it keeps the picture");
             };
-            if let NeighbourMsg::DocumentContentKept {
+            // The host answers in one frame for everything a write kept; a device of the
+            // version before reads each as the answer it always read.
+            let answers = heard.message.clone().kept_each();
+            if let Some(NeighbourMsg::DocumentContentKept {
                 responder,
                 requester,
                 app_id,
-                hash,
                 ..
-            } = &heard.message
-                && hash == address
-            {
+            }) = answers.iter().find(|answer| {
+                matches!(answer, NeighbourMsg::DocumentContentKept { hash, .. } if hash == address)
+            }) {
                 assert_eq!(
                     (*responder, *requester, app_id.as_str()),
                     (

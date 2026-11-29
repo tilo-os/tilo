@@ -85,6 +85,18 @@ pub struct Piece {
     pub bytes: Vec<u8>,
 }
 
+/// One content a host says it keeps ([`crate::NeighbourMsg::DocumentContentKeptMany`]): a
+/// record of `app_id` references it by its BLAKE3 `hash`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Kept {
+    pub app_id: String,
+    pub hash: String,
+}
+
+/// The most contents one [`crate::NeighbourMsg::DocumentContentKeptMany`] names, so a frame
+/// answering a folder of files stays well within what a link carries in one frame.
+pub const KEPT_PER_FRAME: usize = 1024;
+
 /// How long a want that got nothing waits before it is asked again, after
 /// `reasks` asks that brought no piece: the first wait is
 /// [`PIECE_PATIENCE_MS`], and each failed ask doubles it up to

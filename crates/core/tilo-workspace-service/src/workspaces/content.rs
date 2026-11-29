@@ -702,6 +702,21 @@ impl Workspaces {
 
     /// [`Self::content_for_host`] for a message already decoded.
     fn content_message_for_host(&self, workspace: &str, from: [u8; 32], message: NeighbourMsg) {
+        if let NeighbourMsg::DocumentContentKeptMany {
+            requester,
+            cluster_id,
+            kept,
+            ..
+        } = &message
+        {
+            if *requester == tilo_peer_state::peer_handle(&self.device_cert().device_public_key)
+                && cluster_id == workspace
+            {
+                let hashes: Vec<&str> = kept.iter().map(|kept| kept.hash.as_str()).collect();
+                self.contents_pushed(workspace, &hashes);
+            }
+            return;
+        }
         if let NeighbourMsg::DocumentContentKept {
             requester,
             cluster_id,
