@@ -5,7 +5,9 @@
 //! The device answers [`OFFERS`] under [`PROVIDER`], as an action of the app [`APP`] on the
 //! resource [`RESOURCE`]. Another of the person's devices reads it through the own-device path
 //! ([`crate::own_device`]), as the app the person uses there: the device decides it by the grant
-//! letting that app drive it, and refuses it in words without one.
+//! letting that app drive it, and refuses it in words without one. Each [`HardwareAction`] it lists
+//! is called the same way, at its own address under [`APP`] (`so.tilo.device/sound#mute`), and
+//! decided by that grant for the action's kind.
 
 use serde::{Deserialize, Serialize};
 

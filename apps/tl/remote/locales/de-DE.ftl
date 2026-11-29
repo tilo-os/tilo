@@ -665,3 +665,15 @@ d-y3tcfwce = Bereich mit dem Angebot des Geräts
     .w-it-has-no-programs-or-hardware = Es hat keine eigenen Programme oder Hardware zum Anzeigen. Seine Tilo-Apps hast du auch hier.
     .w-its-programs-and-hardware-show-once = Seine Programme und Hardware erscheinen, sobald es antwortet. Seine Tilo-Apps hast du auch hier.
     .w-see-what-it-has = Zeigen, was es hat
+    .w-runs-on-this-device = Läuft auf diesem Gerät
+
+d-x2ic3x3i = Auf dem Gerät ausführen
+    .doc = Führt `step` auf dem Gerät aus, das `c` nennt: eine der Aktionen, die es auf seiner eigenen Hardware anbietet. Es entscheidet nach der Erlaubnis, mit der Remote es nutzen darf, für diese Art von Aktion, und sagt, warum, wenn es ablehnt.
+    .w-ran-on = { $label } lief auf { $name }
+    .w-the-device-didn-t-answer = Das Gerät hat nicht geantwortet
+
+d-x2ic3x3i-resource = Ressource
+
+d-x2ic3x3i-step = Schritt
+
+d-x2ic3x3i-label = Bezeichnung

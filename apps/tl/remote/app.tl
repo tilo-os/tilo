@@ -1629,6 +1629,34 @@ action read_offers(c: Connection) (icon: .refresh, label: "Read what the device 
     }
 }
 
+/// Runs `step`, one of the actions the device `c` names offers on its own hardware, on that
+/// device. It decides by the grant letting Remote use it, for that kind of action, and says why
+/// when it refuses.
+action run_on_device(c: Connection, resource: Text, step: Text, label: Text) (
+    icon: .cpu,
+    label: "Run on the device",
+) {
+    match json.parse("\{\}") {
+        .err(why) => { notice(why, kind: .error) }
+        .ok(empty) => {
+            match try actions.call(
+                address: "so.tilo.device/{resource}#{step}",
+                arguments: empty,
+                device: c.host,
+            ) {
+                .err(why) => { notice(why, kind: .error) }
+                .ok(answer) => {
+                    if answer.status == .ended {
+                        notice("{label} ran on {c.name}")
+                    } else {
+                        notice(answer.failure ?? "The device didn't answer", kind: .error)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// What the device last answered it has; nothing before it answered.
 fn offers_of(v: Visited) -> Offers {
     if v.offers == "" {
@@ -1662,7 +1690,9 @@ view offers_section(c: Connection) {
                     ui.ListRow(p.name, icon: .app_window, secondary: p.about)
                 }
                 for a in offers.actions {
-                    ui.ListRow(a.label, icon: .cpu)
+                    ui.ListRow(a.label, icon: .cpu, secondary: "Runs on this device") {
+                        on activate: run_on_device(c, a.resource, a.step, a.label)
+                    }
                 }
             }
         } else {

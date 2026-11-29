@@ -72,6 +72,20 @@ const WAIT: &str = "wait";
 /// says when it was.
 struct Desktop {
     stopped: Arc<AtomicBool>,
+    /// How many times its sound was muted.
+    muted: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// The desktop's hardware action: muting its sound, a change of the device's own.
+fn mute() -> ActionDescriptor {
+    let mut mute = descriptor("mute", ExecutionMode::Immediate);
+    mute.address = ActionAddress::new("sound", "mute");
+    mute.kind = OperationKind::Effect;
+    mute.contract.kind = tilo_actions::ActionKind::Undoable;
+    mute.contract
+        .tags
+        .push(tilo_actions::contract::OWN_DEVICE_SCOPE.to_owned());
+    mute
 }
 
 fn descriptor(action: &str, execution: ExecutionMode) -> ActionDescriptor {
@@ -106,6 +120,7 @@ impl tilo_actions::remote::Admits for Desktop {
         top_level(vec![
             descriptor(device_offers::OFFERS, ExecutionMode::Immediate),
             descriptor(WAIT, ExecutionMode::Background { cancellable: true }),
+            mute(),
         ])
     }
 
@@ -135,6 +150,10 @@ impl tilo_actions::remote::Admits for Desktop {
         request: &InvokeRequest,
         admitted: &Admitted,
     ) -> Result<Pending<Outcome>, String> {
+        if request.target.address == mute().address {
+            self.muted.fetch_add(1, Ordering::AcqRel);
+            return Ok(Pending::ready(Ok(tilo_actions::ActionOutput::default())));
+        }
         if request.target.address.action == device_offers::OFFERS {
             let offers = device_offers::Offers {
                 programs: vec![device_offers::Program {
@@ -186,6 +205,10 @@ fn home() -> (WorkspaceTreeHandle, String) {
     tree.workspaces.push(workspace);
     (tree.shared(), id)
 }
+
+/// How many times the desktop's sound was muted, by every desktop the test made.
+static MUTED: std::sync::LazyLock<Arc<std::sync::atomic::AtomicUsize>> =
+    std::sync::LazyLock::new(Arc::default);
 
 /// The desktop's broker: it runs on [`DESKTOP`] and serves its own resources.
 struct Here;
@@ -298,6 +321,7 @@ fn devices() -> (
         Reach::Devices,
         Arc::new(Desktop {
             stopped: Arc::clone(&stopped),
+            muted: Arc::clone(&MUTED),
         }) as Arc<dyn ActionProvider + Send + Sync>,
     );
     let (desktop, _bridge) = AppBrokerState::test_state(
@@ -328,6 +352,12 @@ fn devices() -> (
 
 /// What `actions.call(address: "so.tilo.device/device#<action>", arguments: {}, device:)` sends.
 fn call(action: &str) -> InvokeRequest {
+    call_at(device_offers::RESOURCE, action)
+}
+
+/// What `actions.call(address: "so.tilo.device/<resource>#<action>", arguments: {}, device:)`
+/// sends.
+fn call_at(resource: &str, action: &str) -> InvokeRequest {
     InvokeRequest {
         asks: false,
         on_behalf_of: None,
@@ -338,7 +368,7 @@ fn call(action: &str) -> InvokeRequest {
         },
         argument: InvokeArgument::Json(
             serde_json::json!({
-                "address": format!("{}/{}#{action}", device_offers::APP, device_offers::RESOURCE),
+                "address": format!("{}/{resource}#{action}", device_offers::APP),
                 "arguments": {},
                 "device": hex::encode(DESKTOP),
             })
@@ -436,5 +466,52 @@ tilo_test_env::scenario! {
             }) => assert_eq!(reason, own_device::missing_drive_grant(REMOTE, &DESKTOP)),
             other => panic!("the desktop refuses in words naming the grant: {other:?}"),
         }
+    }
+
+    phase the_laptops_code_runs_a_hardware_action_the_grant_covers;
+    // Muting the desktop's sound is a change: a grant of every kind lets Remote do it, one of
+    // reads only does not, and nothing is muted then.
+    {
+        let (_desktop, tree, workspace, _stopped, laptop) = devices();
+        let before = MUTED.load(Ordering::Acquire);
+        let asked = call_at("sound", "mute");
+        let caller = remote(&laptop, &workspace, &asked);
+        let receipt = answered(laptop.action_invoke(&caller, None, None, &asked));
+        let ReceiptStatus::Completed { output } = receipt.status else {
+            panic!("the call answers what the desktop answered: {receipt:?}");
+        };
+        let record = output.value.expect("the invocation record");
+        assert_eq!(record["status"], "ended", "{record}");
+        assert_eq!(MUTED.load(Ordering::Acquire), before + 1, "the desktop muted its sound");
+
+        tree.write().desktop.workspaces[0]
+            .policy
+            .change_all_as_at(
+                &hex::encode(person()),
+                vec![tilo_action_policy::Change::Grant(tilo_action_policy::roles::drive_grant(
+                    &workspace,
+                    REMOTE,
+                    &DESKTOP,
+                    tilo_action_types::KindSet::READ,
+                    tilo_action_policy::Grantee::person(hex::encode(person())),
+                ))],
+                tilo_clock::unix_now(),
+            )
+            .expect("the person narrows their grant to reads");
+        let asked = call_at("sound", "mute");
+        let caller = remote(&laptop, &workspace, &asked);
+        let refused = laptop
+            .action_invoke(&caller, None, None, &asked)
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the call answers");
+        let ended = matches!(
+            &refused,
+            Ok(InvocationReceipt { status: ReceiptStatus::Completed { output }, .. })
+                if output.value.as_ref().is_some_and(|record| record["status"] == "ended")
+        );
+        assert!(!ended, "a grant of reads mutes nothing: {refused:?}");
+        assert_eq!(MUTED.load(Ordering::Acquire), before + 1, "nothing more was muted");
     }
 }
