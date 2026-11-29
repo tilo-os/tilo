@@ -2231,18 +2231,15 @@ async fn a_host_fills_the_workspace_emoji_and_context_inputs_a_shortcut_declares
         }
     }
 
+    use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
+    use tilo_workspace_service::workspaces::fixtures;
+
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n....";
 
     let dir = tempfile::tempdir().unwrap();
-    let keys = Arc::new(tilo_workspace_service::workspaces::fixtures::TestGroupKeys::default());
+    let keys = Arc::new(fixtures::TestGroupKeys::default());
     let (key, cert) = hosting_device();
-    let host = tilo_workspace_service::workspaces::fixtures::test_host_holding(
-        dir.path(),
-        &key,
-        &cert,
-        keys,
-    )
-    .await;
+    let host = fixtures::test_host_holding(dir.path(), &key, &cert, keys).await;
     let workspaces = host.workspaces();
     workspaces.set_member_device(Arc::new(tilo_workspace_service::workspaces::MemberDevice {
         cert: cert.clone(),
@@ -2258,6 +2255,11 @@ async fn a_host_fills_the_workspace_emoji_and_context_inputs_a_shortcut_declares
         root: cert.user_public_key,
         photo: PNG.to_vec(),
     }));
+    // The owner names themself there, a member-list change their own device signs.
+    let name_self = WorkspaceMembershipCommand::NameSelf { name: "Ada".into() };
+    fixtures::made_as(workspaces, &workspace, &cert, name_self)
+        .await
+        .unwrap();
     // The workspace's own emoji, as Chat's record holds them: founded from the same genesis
     // every reader of the workspace's records checks.
     found_party_emoji(workspaces, &workspace, &cert, PNG).await;
