@@ -536,6 +536,10 @@ else
 fi
 place_dir "$env_runtime_dir" "$out/env-runtime"
 place_dir "$chromium_dir" "$out/chromium-engine"
+# The engine's files hashed once, here: every session signs the engine runtime it runs, and a
+# session that hashed this tree on each start spent seconds of a person's start doing it.
+( cd "$out/chromium-engine" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum ) \
+    | sha256sum | cut -c1-64 > "$out/chromium-engine.sha256"
 place_dir "$fonts_dir" "$out/fonts"
 place_dir "$language_packs" "$out/language-packs"
 # The session's private D-Bus: Tilo OS hosts run their user bus on dbus-broker and carry no

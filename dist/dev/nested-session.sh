@@ -697,8 +697,18 @@ if ((wants_engine)) && [[ -x $engine_tree/tilo-chromium-host ]]; then
     engine_version=$(sed -n 's/^pub const RUNTIME_VERSION: &str = "\(.*\)";$/\1/p' \
         "$repo_root/crates/engines/tilo-webview/src/chromium/runtime.rs")
     [[ -n $engine_version ]] || die "the Chromium runtime names no RUNTIME_VERSION"
-    engine_key=$( { printf '%s\n' "$engine_version" "$pubkey"; find "$engine_tree" -type f -print0 \
-        | sort -z | xargs -0 sha256sum; } | sha256sum | cut -c1-64)
+    # The engine's files as the build hashed them once (`nested-session-build.sh`): a session
+    # that hashes the 350 MB tree on each start spends seconds of a person's start on it. A
+    # build made before that stamp existed is hashed here, and the session after this one is
+    # not.
+    if [[ -f $build_out/chromium-engine.sha256 ]]; then
+        engine_files=$(<"$build_out/chromium-engine.sha256")
+    else
+        engine_files=$( (cd "$engine_tree" && find . -type f -print0 | LC_ALL=C sort -z \
+            | xargs -0 sha256sum) | sha256sum | cut -c1-64)
+    fi
+    engine_key=$( { printf '%s\n' "$engine_version" "$pubkey" "$engine_files"; } \
+        | sha256sum | cut -c1-64)
     if [[ ! -f $runtimes/.engine-key || $(<"$runtimes/.engine-key") != "$engine_key" \
           || ! -f $runtimes/$engine_version/bundle.toml ]]; then
         say "signing the Chromium engine runtime $engine_version"
@@ -720,12 +730,20 @@ fi
 
 for tapp in "${install_tapps[@]}"; do
     [[ -f $tapp ]] || die "no package $tapp"
-    say "installing $(basename "$tapp")"
+    name=$(basename "$tapp")
+    # A package this state already installed, unchanged since, is not installed again: a walk
+    # prepares its session and then starts it, and the same packages are handed to both.
+    handed_key="$name-$(wc -c < "$tapp")-$(stat -c %Y "$tapp" 2>/dev/null || stat -f %m "$tapp")"
+    if [[ -f $stamps/handed-$name && $(<"$stamps/handed-$name") == "$handed_key" ]]; then
+        continue
+    fi
+    say "installing $name"
     # A package can pin a language runtime this session has no package of: the Discord
     # bridge's bun, which only an image stages. Its windows still open; its program, which no
     # walk starts, is refused when it starts, naming the runtime.
     "$bin/tilo-install" --offline-store "$TILO_APPS_DATA_DIR" install "$tapp" --allow-self-signed --force \
         --ignore-missing-runtime >/dev/null
+    printf '%s\n' "$handed_key" > "$stamps/handed-$name"
 done
 
 ((prepare_only)) && { say "prepared $state"; exit 0; }
