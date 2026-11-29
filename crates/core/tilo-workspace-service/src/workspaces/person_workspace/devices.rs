@@ -147,6 +147,16 @@ pub struct Devices {
     /// One device's camera, microphone, scanner or game controller used on another for a while,
     /// by the id the asking device drew ([`super::remote_use`]).
     pub uses: Collection<RemoteUse>,
+    /// The devices the person asked to add beside one of theirs, by key, until the key writes the
+    /// certificate their root signed for it ([`Devices::add_nearby_device`]).
+    pub joins: Collection<NearbyJoin>,
+}
+
+/// A device the person asked to add beside one of theirs, as their record keeps the ask until the
+/// key writes its certificate: the name they gave it.
+#[derive(Model, Default, Debug, Clone, PartialEq, Eq)]
+pub struct NearbyJoin {
+    pub name: String,
 }
 
 /// The longest a notification is shown on the person's other devices, ms.
@@ -1200,33 +1210,57 @@ impl Devices {
     /// taken back may read by that name already.
     #[action]
     pub fn name_device(&mut self, device: String, name: String) -> Result<(), Refusal> {
-        let name = name.trim().to_owned();
-        if name.is_empty()
-            || name.len() > MAX_CERTIFICATION_LABEL_BYTES
-            || name.chars().any(char::is_control)
-        {
-            return Err(Refusal::new(format!(
-                "a device's name is 1 to {MAX_CERTIFICATION_LABEL_BYTES} bytes, without control \
-                 characters"
-            )));
-        }
-        let taken = self
-            .devices
-            .iter()
-            .filter(|(id, _)| id.as_str() != device)
-            .filter_map(|(_, other)| other.cert().map(|cert| (other, cert)))
-            .filter(|(other, cert)| !other.revoked(cert))
-            .any(|(other, cert)| other.called(&cert) == name);
-        if taken {
-            return Err(Refusal::new(format!(
-                "another of your devices is already called “{name}”"
-            )));
-        }
+        let name = checked_name(self, &device, &name)?;
         let kept = self
             .devices
             .get_mut(&Id::from_raw(device))
             .ok_or_else(|| Refusal::new("that key is not one of your devices"))?;
         kept.name = Some(name);
+        Ok(())
+    }
+
+    /// Add the device `device`, beside this one, as `name`: the person's device the key is beside
+    /// asks for it, and the device the key names writes the certificate the person's root signed
+    /// for it ([`Self::keep_nearby_device`]). Until it does, the record keeps the ask beside the
+    /// devices, which no list shows. A key already one of their devices is named here and joins
+    /// no second time.
+    #[action]
+    pub fn add_nearby_device(&mut self, device: String, name: String) -> Result<(), Refusal> {
+        validate_key(&device)?;
+        let name = checked_name(self, &device, &name)?;
+        let key = Id::from_raw(device);
+        if let Some(kept) = self.devices.get_mut(&key) {
+            kept.name = Some(name);
+            return Ok(());
+        }
+        match self.joins.get_mut(&key) {
+            Some(asked) => asked.name = name,
+            None => {
+                self.joins.push(key, NearbyJoin { name });
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep the certificate `device` wrote when the person added it beside one of theirs, under
+    /// the name they asked for, and take the ask away. A name another device of theirs took since
+    /// is no name this one takes: it is listed under the label it was certified with.
+    #[action(housekeeping)]
+    pub fn keep_nearby_device(
+        &mut self,
+        device: String,
+        certificate: String,
+    ) -> Result<(), Refusal> {
+        let key = Id::from_raw(device.clone());
+        let asked = self.joins.get(&key).map(|asked| asked.name.clone());
+        self.keep_device(device.clone(), certificate)?;
+        let name = asked.and_then(|name| checked_name(self, &device, &name).ok());
+        if let Some(kept) = self.devices.get_mut(&key)
+            && let Some(name) = name
+        {
+            kept.name = Some(name);
+        }
+        self.joins.remove(&key);
         Ok(())
     }
 
@@ -2742,6 +2776,36 @@ pub async fn of(workspaces: &super::Workspaces, person: &[u8; 32]) -> Devices {
     workspaces.devices_of(person).await
 }
 
+/// `name` as the person gave the device `device`, checked: 1 to [`MAX_CERTIFICATION_LABEL_BYTES`]
+/// bytes without control characters, and no other of their devices still kept is called it.
+fn checked_name(devices: &Devices, device: &str, name: &str) -> Result<String, Refusal> {
+    let name = name.trim().to_owned();
+    if name.is_empty()
+        || name.len() > MAX_CERTIFICATION_LABEL_BYTES
+        || name.chars().any(char::is_control)
+    {
+        return Err(Refusal::new(format!(
+            "a device's name is 1 to {MAX_CERTIFICATION_LABEL_BYTES} bytes, without control \
+             characters"
+        )));
+    }
+    let taken = devices
+        .devices
+        .iter()
+        .filter(|(id, _)| id.as_str() != device)
+        .any(|(_, other)| match other.cert() {
+            // A key still waiting for its certificate is named by the ask alone.
+            None => other.name.as_deref() == Some(name.as_str()),
+            Some(cert) => !other.revoked(&cert) && other.called(&cert) == name,
+        });
+    if taken {
+        return Err(Refusal::new(format!(
+            "another of your devices is already called “{name}”"
+        )));
+    }
+    Ok(name)
+}
+
 /// What the certificate `certificate` (postcard in hex) certifies: a device when it does not read.
 fn kind_of(certificate: &str) -> KeyKind {
     Device {
@@ -3571,5 +3635,84 @@ mod tests {
             .apply(Devices::retiring_notice(&later))
             .expect("the desktop takes it away");
         assert!(devices.state().unwrap().notices.is_empty());
+    }
+
+    /// A device added from a nearby one is an ask the record keeps beside the person's devices,
+    /// named: no list shows it until the key writes its certificate, the same ask again renames
+    /// the one entry, and the certificate kept under it names the device.
+    #[test]
+    fn a_nearby_device_is_asked_for_once_and_listed_once_certified() {
+        let person = [5; 32];
+        let nearby = hex::encode([6; 32]);
+        let mut devices = tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
+        devices
+            .apply(Devices::ADD_NEARBY_DEVICE.with((nearby.clone(), "Ada's tablet".to_owned())))
+            .expect("the laptop adds the tablet beside it");
+        let state = devices.state().unwrap();
+        assert!(
+            state.devices.is_empty(),
+            "the ask is no entry of the person's devices yet"
+        );
+        assert_eq!(state.joins.len(), 1, "the ask is kept once");
+        assert_eq!(
+            state
+                .joins
+                .get(&Id::from_raw(nearby.clone()))
+                .map(|asked| asked.name.as_str()),
+            Some("Ada's tablet")
+        );
+        assert!(
+            state.listed(&person).is_empty(),
+            "a key the record keeps certified is in no list of theirs yet"
+        );
+        devices
+            .apply(Devices::ADD_NEARBY_DEVICE.with((nearby.clone(), "The tablet".to_owned())))
+            .expect("the ask again names it anew");
+        let state = devices.state().unwrap();
+        assert_eq!(state.joins.len(), 1, "the same ask is one entry");
+        assert_eq!(
+            state
+                .joins
+                .get(&Id::from_raw(nearby.clone()))
+                .map(|asked| asked.name.as_str()),
+            Some("The tablet")
+        );
+
+        // No key that is not one: the action takes a device's 32 bytes in hex.
+        for (why, key, name) in [
+            ("a key that is not hex", "00", "The tablet"),
+            ("no name", nearby.as_str(), "   "),
+        ] {
+            assert!(
+                devices
+                    .apply(Devices::ADD_NEARBY_DEVICE.with((key.to_owned(), name.to_owned())))
+                    .is_err(),
+                "{why} adds no device"
+            );
+        }
+        // A name another of their devices reads by is no name this one takes.
+        let other = hex::encode([7; 32]);
+        devices
+            .apply(Devices::ADD_NEARBY_DEVICE.with((other, "The tablet".to_owned())))
+            .is_err();
+
+        // The certificate the key writes is kept under the name the ask holds, and takes the ask
+        // away.
+        devices
+            .apply(Devices::KEEP_NEARBY_DEVICE.with((nearby.clone(), "00".to_owned())))
+            .expect("the tablet keeps its certificate");
+        let state = devices.state().unwrap();
+        assert!(
+            state.joins.is_empty(),
+            "a kept certificate takes the ask away"
+        );
+        assert_eq!(
+            state
+                .devices
+                .get(&Id::from_raw(nearby.clone()))
+                .and_then(|kept| kept.name.clone())
+                .as_deref(),
+            Some("The tablet")
+        );
     }
 }

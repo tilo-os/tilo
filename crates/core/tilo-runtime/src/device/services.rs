@@ -3300,6 +3300,14 @@ impl Daemon {
                 devices::DEVICES,
             )
         };
+        // A device the person adds beside another of theirs introduces itself when the record
+        // asks for its key: the certificate it writes into the entry is the root's own, which
+        // every reader of the record checks.
+        super::device_join::serve(
+            person_devices.clone(),
+            identity.cert.clone(),
+            workspaces.copies().clone(),
+        );
         // The device VPN's peer-to-peer half, when this program mounts one: it dials another of
         // the person's devices and answers their other devices dialling this one. The shell keeps
         // the TUN devices, which only it may open, and hands the packets over its link.
