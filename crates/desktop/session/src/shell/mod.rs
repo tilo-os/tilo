@@ -2639,6 +2639,12 @@ impl crate::Session {
         for app in self.shared.store_answers.take() {
             shell.store_answered(&app);
         }
+        // A record whose read came within the pass that asked it woke no answer: its roots are
+        // made here, and a read still on its way costs this pass nothing, the store answering the
+        // ask once and the next pass reading it.
+        if shell.record_state == RecordState::Reading {
+            shell.record_read();
+        }
         // The styles the device offers, followed as its daemon publishes them, so a style a
         // person or their agent installed is offered without a restart (shell.md §6).
         shell.follow_styles();

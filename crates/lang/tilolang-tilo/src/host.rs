@@ -2108,6 +2108,33 @@ impl Host {
         self.hold_root(app, ty, device_root)
     }
 
+    /// Whether the store holds the root `ty` of `app` now: the resource [`Self::root_resource`]
+    /// names, and makes where the store answers it holds none.
+    ///
+    /// A caller that writes a root's own making asks this first: a root made over one the
+    /// workspace may hold already is a write the workspace refuses. An answer still on its way is
+    /// [`StoreError::Pending`], never a root held, and the caller that may wait asks again once the
+    /// store answers ([`crate::shell::make_roots`]).
+    ///
+    /// # Errors
+    /// The package is not loaded, or the store has not answered yet.
+    pub fn root_made(&self, app: &str, ty: &str) -> Result<bool, HostError> {
+        let device_root = self.device_root_of(app, ty)?;
+        let root = self.root_ref(app, ty, device_root);
+        self.inner.store.presence(&root).map_err(HostError::Store)
+    }
+
+    /// The resource a root of the root type `ty` of `app` stands at: by its type's id, or under
+    /// the device this host runs as for a root each device keeps of its own.
+    fn root_ref(&self, app: &str, ty: &str, device_root: bool) -> ResourceRef {
+        let id = if device_root {
+            self.inner.runtime.device_root_doc(app, ty)
+        } else {
+            format!("root-{ty}")
+        };
+        ResourceRef::root(id, ty.to_owned())
+    }
+
     /// Whether `app` is loaded and `ty` is a root this device keeps of its own [`Self::root_resource`].
     fn device_root_of(&self, app: &str, ty: &str) -> Result<bool, HostError> {
         let app_is_loaded = self
@@ -2125,12 +2152,7 @@ impl Host {
 
     /// The root resource of `app` of the root type `ty`, made where the store holds none yet.
     fn hold_root(&self, app: &str, ty: &str, device_root: bool) -> Result<ResourceRef, HostError> {
-        let id = if device_root {
-            self.inner.runtime.device_root_doc(app, ty)
-        } else {
-            format!("root-{ty}")
-        };
-        let root = ResourceRef::root(id, ty.to_owned());
+        let root = self.root_ref(app, ty, device_root);
         // A root the store has not answered for is named by its id all the same: the views that
         // read it draw their waiting state, and the host that keeps the record makes it once the
         // record answered ([`crate::shell::make_roots`]). Making it now would be making one the

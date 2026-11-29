@@ -17,7 +17,7 @@ use crate::meta::{FieldKind, Ty};
 use crate::registry::{FieldInfo, TypeInfo};
 use crate::runtime::Runtime;
 use crate::store::{
-    Applied, ChangeNote, FieldSpec, FieldValue, Mutation, NewResource, Scalar, Txn,
+    Applied, ChangeNote, FieldSpec, FieldValue, Mutation, NewResource, Scalar, StoreError, Txn,
 };
 use crate::value::{ResourceRef, Value};
 
@@ -263,6 +263,14 @@ impl Runtime {
         let committed = self.core.store.borrow_mut().commit(txn, &change.note);
         match committed {
             Ok(()) => Ok(value),
+            // The device has not answered the change yet, which is not a refusal: it is sent and
+            // on its way, and the store asks it again unchanged — the same items, by the same
+            // ids — until the answer comes. What it made is named here now, so the origin
+            // changes those items next rather than writing them again as new ones.
+            Err(StoreError::Pending(why)) => {
+                tracing::debug!(%why, "an origin's write is on its way");
+                Ok(value)
+            }
             Err(error) => {
                 self.core.store.borrow_mut().rollback(txn);
                 Err(error.into())

@@ -280,16 +280,28 @@ fn compile_source() -> Result<Vec<Compiled>, String> {
 /// host that runs the shell makes its roots before its views read them — whether it draws them
 /// under a device's windows (a session) or a workspace's desktop as a page.
 ///
+/// A root the store has not answered for is asked again by the caller once it answers, never made
+/// over one the workspace may hold already: the error says the answer is on its way
+/// ([`crate::runtime::store::not_answered`]) and the caller that may wait makes the roots then.
+///
 /// Answers how many roots the shell names: none for a package that declares no named root.
 ///
 /// # Errors
-/// The package is not loaded, or the store refused a root: in the words the host said.
+/// The package is not loaded, the store has not answered a root yet, or the store refused a root:
+/// in the words the host said.
 pub fn make_roots(app: &str, host: &crate::host::Host) -> Result<usize, String> {
     let roots = host
         .package(app)
         .map(|package| package.meta.named_roots)
         .unwrap_or_default();
     for root in &roots {
+        // A root the store has not answered for is never made over one the workspace may hold
+        // already: the caller asks again once the store answers, and makes it then.
+        if let Err(error) = host.root_made(app, &root.ty) {
+            return Err(format!("`root {}` of {app}: {error}", root.name));
+        }
+        // A root it holds is named, and the roots this device keeps of the app are made beside
+        // it; one it holds none of is made by the write that answers when the device takes it.
         host.root_resource(app, &root.ty)
             .map_err(|error| format!("`root {}` of {app}: {error}", root.name))?;
     }
@@ -403,15 +415,32 @@ fn origin_root(cx: &OriginCx<'_>, kind: &str) -> Option<(ResourceRef, Vec<Origin
         .ty
         .clone();
     let made = ResourceRef::root(format!("root-{ty}"), ty.clone());
-    let root = if cx.host.store().contains(&made) {
-        made
-    } else {
-        match cx.host.runtime().create_root(&ty) {
-            Ok(root) => root,
-            Err(error) => {
-                tracing::error!(%error, kind, "the shell has no root to write");
-                return None;
+    // A root the store has not answered for is on its way, not missing: it is named all the
+    // same, and what the origin writes into it is written when the device takes it, as the
+    // layout write is. A root the answer says the workspace holds none of is made, and its
+    // making may itself be on its way — the same root, by the same id, which the writes
+    // after it are asked to.
+    let on_its_way = |error: &str| crate::runtime::store::not_answered(error);
+    let making = |ty: &str| match cx.host.runtime().create_root(ty) {
+        Ok(root) => root,
+        Err(error) => {
+            if !on_its_way(&error.to_string()) {
+                tracing::warn!(
+                    %error,
+                    kind,
+                    "the shell's root was not made; what it writes goes to the root by its name"
+                );
             }
+            made.clone()
+        }
+    };
+    let root = match cx.host.root_made(cx.app, &ty) {
+        Ok(true) => made,
+        Ok(false) => making(&ty),
+        Err(error) if on_its_way(&error.to_string()) => making(&ty),
+        Err(error) => {
+            tracing::error!(%error, kind, "the shell has no root to write");
+            return None;
         }
     };
     Some((root, types))

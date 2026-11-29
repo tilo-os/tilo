@@ -780,6 +780,10 @@ pub struct ShellPart {
     work: ShellWork,
     /// What the shell refused, in its words.
     refusals: Vec<String>,
+    /// The shell's actions pressed while the root they act on was still on its way: each runs
+    /// once the store answers, so a press that came before the record arrived is asked again
+    /// rather than refused.
+    waiting_actions: Vec<(String, Vec<Json>)>,
     /// The output this part stands on: its connector name, and its logical rectangle
     /// `(x, y, w, h)`. `None` before the outputs are told, when it spans their bounding box.
     output: Option<(String, (i32, i32, u32, u32))>,
@@ -1008,6 +1012,7 @@ impl ShellPart {
             again: true,
             work: ShellWork::default(),
             refusals: Vec::new(),
+            waiting_actions: Vec::new(),
             output: None,
             output_scale: scale,
             gone: None,
@@ -1809,13 +1814,27 @@ impl ShellPart {
     }
 
     /// The shell's store answered a command a pass went on without: the views that drew their
-    /// waiting state for it run again, and the part draws what the store answered.
+    /// waiting state for it run again, and the part draws what the store answered. An action
+    /// pressed while its root was on its way runs now, on the record the answer brought.
     pub(crate) fn store_answered(&mut self) {
         if let Some(host) = self.instance.host() {
             host.runtime().store_answered();
         }
         self.again = true;
         self.origin.borrow().link.store_answered();
+        self.run_waiting_actions();
+    }
+
+    /// Run the actions pressed while the root they act on was still on its way: the answer came,
+    /// so the root is the workspace's now, and the press runs as its own pass would run it. One
+    /// whose root is still on its way waits for the next answer, kept once.
+    fn run_waiting_actions(&mut self) {
+        let waiting = std::mem::take(&mut self.waiting_actions);
+        for (action, arguments) in waiting {
+            if let Err(why) = self.run_action(&action, arguments) {
+                tracing::warn!(%why, action, "a shell action that waited for the record was refused");
+            }
+        }
     }
 
     /// Whether the window holds something for the instance it has not sent: the space a layout

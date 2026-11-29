@@ -49,9 +49,32 @@ impl ShellPart {
                 },
             )
             .ok_or_else(|| format!("`{app}` declares no record `{action}` acts on"))?;
-        let record = host
-            .root_resource(&app, &root.ty)
-            .map_err(|error| format!("the shell's `{}` is not made: {error:?}", root.name))?;
+        // A root the store has not answered for is on its way, not missing: the action waits for
+        // that answer and runs when it comes, so a press that reached the shell before its record
+        // did is asked again rather than refused.
+        let record = match host.root_made(&app, &root.ty) {
+            Err(error) if tilolang_tilo::runtime::store::not_answered(&error.to_string()) => {
+                self.waiting_actions.push((action.to_owned(), arguments));
+                return Ok(());
+            }
+            Err(error) => Err(error),
+            // It is not there: making it writes the root, and that write answers when the device
+            // takes it. An answer on its way waits as a read does.
+            Ok(_) => host.root_resource(&app, &root.ty),
+        };
+        let record = match record {
+            Ok(record) => record,
+            Err(error) if tilolang_tilo::runtime::store::not_answered(&error.to_string()) => {
+                self.waiting_actions.push((action.to_owned(), arguments));
+                return Ok(());
+            }
+            Err(error) => {
+                return Err(format!(
+                    "the shell's `{}` is not made: {error:?}",
+                    root.name
+                ));
+            }
+        };
         let mut values = vec![Value::resource(&record)];
         for (param, argument) in declared.params.iter().skip(1).zip(arguments) {
             values.push(Self::case_value(meta, &param.ty, &argument)?);
