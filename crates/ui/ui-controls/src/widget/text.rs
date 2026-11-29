@@ -1217,7 +1217,40 @@ impl Widget for Text {
                         constraints.max_width,
                     ),
                     RendererInput::Owned(label, style) => {
-                        if let Some(engine) = self.layout_engine.as_deref_mut() {
+                        // A title or a subtitle breaks evenly over its lines rather than ending
+                        // on one orphan word. Balance changes the break, never the count, so the
+                        // height it was measured to holds.
+                        let balanced = (self.layout_engine.is_none()
+                            && self.role.is_title()
+                            && !self.truncate
+                            && self.max_lines.is_none())
+                        .then(|| {
+                            text_renderer.balanced_lines(
+                                &label,
+                                &style,
+                                constraints.max_width.unwrap_or(0.0),
+                            )
+                        })
+                        .flatten();
+                        if let Some(lines) = balanced {
+                            let line =
+                                f64::from(style.line_height_px_at(text_renderer.text_scale()));
+                            for (index, said) in lines.iter().enumerate() {
+                                #[allow(
+                                    clippy::cast_precision_loss,
+                                    reason = "a title is a handful of lines, exact in f64"
+                                )]
+                                let top = self.rect.y0 + index as f64 * line;
+                                text_renderer.draw_style(
+                                    cached,
+                                    said,
+                                    color,
+                                    Affine::translate((self.rect.x0, top)),
+                                    constraints.max_width,
+                                    &style,
+                                );
+                            }
+                        } else if let Some(engine) = self.layout_engine.as_deref_mut() {
                             engine.draw(
                                 text_renderer,
                                 cached,

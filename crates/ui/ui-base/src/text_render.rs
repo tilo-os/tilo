@@ -2623,6 +2623,51 @@ impl TextRenderer {
         lines
     }
 
+    /// The lines of `text` spread evenly over as many lines as it needs, so a title does not
+    /// end on one orphan word. Where the greedy wrap at `max_width` already reads well — one
+    /// line, or a last line of more than one word — this is `None`. Otherwise it is the
+    /// narrowest width that still breaks the text into the same number of lines, which gives
+    /// every line a share of the words.
+    pub fn balanced_lines(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_width: f32,
+    ) -> Option<Vec<String>> {
+        let lines = self.wrap_lines(text, style, max_width);
+        // Only an orphan on the last line is worth a re-break, and only where the column is
+        // wide enough to hold more than one word on a line at all.
+        if lines.len() < 2
+            || lines.last()?.split_whitespace().count() > 1
+            || lines[..lines.len() - 1]
+                .iter()
+                .any(|line| line.split_whitespace().count() < 2)
+        {
+            return None;
+        }
+        let count = lines.len();
+        let mut best = lines;
+        let (mut low, mut high) = (0.0_f32, max_width);
+        for _ in 0..16 {
+            let mid = f32::midpoint(low, high);
+            let candidate = self.wrap_lines(text, style, mid);
+            match candidate.len().cmp(&count) {
+                std::cmp::Ordering::Equal => {
+                    best = candidate;
+                    high = mid;
+                }
+                std::cmp::Ordering::Less => high = mid,
+                std::cmp::Ordering::Greater => low = mid,
+            }
+            if high - low < 0.5 {
+                break;
+            }
+        }
+        // The narrowest width that still breaks into the same lines may leave the last word
+        // alone again; then the break it was given is the better one.
+        (best.last()?.split_whitespace().count() > 1).then_some(best)
+    }
+
     pub fn draw_text(
         &mut self,
         scene: &mut Scene,
@@ -3886,6 +3931,52 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_title_breaks_evenly_rather_than_ending_on_one_word() {
+        let mut tr = crate::font_catalog::fixture_renderer();
+        let style = TextStyle::new(20.0).with_weight(TextWeight::Semibold);
+        let text = "Share this workspace with everyone in it";
+        let full = tr.measure_style(text, None, &style).0;
+        let orphan = (1..100_u16)
+            .rev()
+            .map(|step| full * f32::from(step) / 100.0)
+            .find(|width| {
+                let lines = tr.wrap_lines(text, &style, *width);
+                lines.len() > 1
+                    && lines
+                        .last()
+                        .is_some_and(|l| l.split_whitespace().count() == 1)
+            })
+            .expect("some width leaves one word on the last line");
+        let greedy = tr.wrap_lines(text, &style, orphan);
+        let balanced = tr
+            .balanced_lines(text, &style, orphan)
+            .expect("an orphaned last line is balanced");
+        assert_eq!(
+            balanced.len(),
+            greedy.len(),
+            "balance keeps the line count: {balanced:?} against {greedy:?}"
+        );
+        assert!(
+            balanced
+                .last()
+                .is_some_and(|l| l.split_whitespace().count() > 1),
+            "the last line keeps company: {balanced:?}"
+        );
+        // Every line still fits the width it is drawn in.
+        for line in &balanced {
+            assert!(
+                tr.measure_style(line, None, &style).0 <= orphan + 1.0,
+                "{line:?}"
+            );
+        }
+        // A text that already reads well is left as it is.
+        assert!(
+            tr.balanced_lines("Share this workspace", &style, orphan)
+                .is_none()
+        );
     }
 
     tilo_test_env::scenario! {

@@ -74,6 +74,16 @@ impl TextRole {
         Self::Code,
     ];
 
+    /// Whether the role names something rather than reading as prose: a title, a heading, a
+    /// group's subtitle. These break evenly over their lines instead of ending on one word.
+    #[must_use]
+    pub const fn is_title(self) -> bool {
+        matches!(
+            self,
+            Self::Display | Self::LargeTitle | Self::Title | Self::Heading | Self::Subheading
+        )
+    }
+
     const fn spec(self) -> RoleSpec {
         const fn sans(px: f32, weight: TextWeight, leading: f32, tracking: f32) -> RoleSpec {
             RoleSpec {
