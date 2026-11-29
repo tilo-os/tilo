@@ -13,6 +13,12 @@ use tilo_ui_base::widget::WidgetLayoutError;
 use tilo_ui_base::{num::f32_of_f64, num::f64_of_usize};
 use tilo_ui_base::{widget::manual::ManualContext, widget::manual::MeasureConstraint};
 
+/// Whether what a row's actions take stands wider than the room it has, past half a point of
+/// rounding.
+fn wider_than_room(total: f64, room: f64) -> bool {
+    total > room + 0.5
+}
+
 /// The layout policy the host runs: place every built part at the rect the
 /// plan gives it, and lay each header row out from what its parts measure.
 pub(super) fn place_parts(
@@ -183,8 +189,14 @@ fn place_header(
     let mut strips: Vec<bool> = Vec::with_capacity(count);
     for i in 0..count {
         if let Some(index) = index_of(Part::Action(column, i)) {
-            let strip = ctx.widget(index).is_some_and(super::hosted_toolbar);
+            let widget = ctx.widget(index);
+            let strip = widget.is_some_and(super::hosted_toolbar);
+            let control = widget.is_some_and(|action| super::button_of(action).is_none());
             let (w, h) = measure(ctx, index, Some(avail))?;
+            // A control the row cannot fold (a File menu) stands at least the row's own square: a
+            // bound narrower than its button would cut the button the row stands, and a press
+            // would land on the column behind it.
+            let w = if control { w.max(m.chip) } else { w };
             items.push((index, w, h));
             strips.push(strip);
         }
@@ -465,6 +477,51 @@ fn place_header(
             placed_total += w;
         }
         total = placed_total;
+    }
+    // An action the row cannot hold waits in its menu, which names it and runs it, rather than
+    // standing past the column's trailing edge where no press reaches it. The row gives up its
+    // last buttons first, and never what it stands whatever the room: the primary, a control it
+    // hosts (a File menu, a view switch), a strip that folds its own commands, or one the row
+    // kept because nothing else could stand.
+    let room = (trail - start).max(0.0);
+    if wider_than_room(total, room) {
+        let mut foldable: Vec<usize> = standing
+            .iter()
+            .copied()
+            .filter(|index| {
+                *index >= must
+                    && Some(*index) != words
+                    && Some(*index) != primary
+                    && !fit.controls.contains(index)
+                    && !strips.get(*index).copied().unwrap_or(false)
+                    && forced
+                        .as_ref()
+                        .is_none_or(|forced| !forced.iter().any(|(held, _)| held == index))
+            })
+            .collect();
+        let mut more = more_size;
+        while wider_than_room(total, room) {
+            let Some(index) = foldable.pop() else { break };
+            standing.retain(|held| *held != index);
+            // The menu runs from where the row stops showing: the first action it holds and those
+            // after it wait there.
+            if let Some(shown) = fit.shown.as_mut() {
+                *shown = (*shown).min(index);
+            }
+            if more.is_none()
+                && let Some(part) = more_control
+            {
+                more = Some((part, measure(ctx, part, None)?));
+            }
+            total = standing
+                .iter()
+                .map(|index| widths.get(*index).copied().unwrap_or(0.0))
+                .sum::<f64>()
+                + gap * f64_of_usize(standing.len().saturating_sub(1));
+            if let Some((_, (mw, _))) = more {
+                total += if standing.is_empty() { mw } else { gap + mw };
+            }
+        }
     }
     let mut x = (trail - total).max(start.min(trail));
     let actions_x0 = if total > 0.0 { x } else { trail };
