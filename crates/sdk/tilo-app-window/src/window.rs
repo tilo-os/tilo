@@ -327,6 +327,9 @@ pub struct AppWindow {
     /// the key of the bar's control they press ([`crate::shell::offer_primary`]).
     offered_presses: HashMap<String, String>,
     built: Option<UiNode>,
+    /// Whether the pane holds its shell with what the app drew beside it: a redraw reconciles the
+    /// shell alone, so such a window composes whole.
+    wrapped: bool,
     /// Where the root's view changed since [`Self::built`] was drawn of it, by path (keys from its
     /// root's children down): only its patches changed it. `None` when anything else did, and the
     /// next composition draws the whole tree anew.
@@ -586,6 +589,7 @@ impl AppWindow {
             pan_asks: Vec::new(),
             offered_presses: HashMap::new(),
             built: None,
+            wrapped: false,
             patched: None,
             rows,
             bound: Rc::default(),
@@ -1594,10 +1598,20 @@ impl AppWindow {
     }
 
     fn shell(&mut self) -> Option<&mut NavShell> {
-        self.shell_pane()?
-            .content_mut()
-            .as_any_mut()?
-            .downcast_mut::<NavShell>()
+        fn find(widget: &mut dyn Widget) -> Option<&mut NavShell> {
+            if widget.as_any_mut().is_some_and(|any| any.is::<NavShell>()) {
+                return widget
+                    .as_any_mut()
+                    .and_then(|any| any.downcast_mut::<NavShell>());
+            }
+            for child in widget.children_mut() {
+                if let Some(found) = find(child) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        find(self.shell_pane()?.content_mut().as_mut())
     }
 
     /// A one-column window whose body holds only an empty state opens on the list that chooses
@@ -1839,6 +1853,25 @@ impl AppWindow {
         self.refresh_bound();
     }
 
+    /// What the app drew beside its shells: the window's top layer, the root's surfaces and the
+    /// page's, the page's keyed as its own view so a press reaches it.
+    fn beside(&self) -> Vec<UiNode> {
+        let Some(root) = &self.root else {
+            return Vec::new();
+        };
+        let tree = crate::reconcile::normalize_shown(&root.tree);
+        let mut beside = crate::shell::surfaces(&tree);
+        if let Some(detail) = &self.detail {
+            let tree = crate::reconcile::normalize_shown(&detail.tree);
+            beside.extend(
+                crate::shell::surfaces(&tree)
+                    .into_iter()
+                    .map(|node| crate::shell::prefixed(&node, DETAIL)),
+            );
+        }
+        beside
+    }
+
     /// A shell's part is its view, with no window shell composed around it. What its patches
     /// changed is drawn again and reconciled where it stands; the rest of the tree, and the
     /// widgets built for it, stand as they are.
@@ -1865,6 +1898,7 @@ impl AppWindow {
     /// changed, the person moved a command the window relabels, nothing was built yet).
     fn redraw_patched(&mut self, paths: &[Vec<String>]) -> bool {
         if self.built.is_none()
+            || self.wrapped
             || !self.drawn.is_empty()
             // A change of the offered actions waits for the reconcile that converts the controls
             // it changed: drawing the patched parts only would leave them unbound.
@@ -1901,6 +1935,11 @@ impl AppWindow {
     }
 
     fn reconcile_into_pane(&mut self, composed: &UiNode) {
+        // What the app drew beside its shell is the window's top layer, never dropped with the
+        // fragments around the shell.
+        let root = crate::shell::with_surfaces(composed.clone(), self.beside());
+        self.wrapped = root.kind != composed.kind;
+        let composed = &root;
         // A shell built anew in place of this one keeps the notice it had up: an action that
         // changes what the app publishes rebinds the window's controls, and the person's offer to
         // undo what they just did outlives the shell it stood in.

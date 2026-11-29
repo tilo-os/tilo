@@ -1335,7 +1335,7 @@ view snapshot_sheet(b: Backups, s: Snapshot) {
                 if s.files.is_empty() {
                     ui.EmptyState("The snapshot holds no files", inline: true)
                 } else {
-                    ui.VirtualList(in_column: true, name: "The snapshot's files") {
+                    ui.VirtualList(name: "The snapshot's files") {
                         for entry in s.files {
                             if not folded_away(s, entry) {
                                 ui.ListItem(item: entry) {

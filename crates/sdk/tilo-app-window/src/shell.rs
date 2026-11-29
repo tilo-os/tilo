@@ -52,6 +52,54 @@ pub fn shell_of(tree: &UiNode) -> Option<&UiNode> {
     None
 }
 
+/// What a view draws beside its shell: a sheet, a dialog or a menu stands in the window's top
+/// layer, so it is never dropped with the fragments around the shell.
+#[must_use]
+pub fn surfaces(tree: &UiNode) -> Vec<UiNode> {
+    fn find(tree: &UiNode, out: &mut Vec<UiNode>) -> bool {
+        if tree.kind == shell_kind() {
+            return true;
+        }
+        if tree.kind != "fragment" {
+            return false;
+        }
+        let mut at = None;
+        for (index, child) in tree.children.iter().enumerate() {
+            if find(child, out) {
+                at = Some(index);
+                break;
+            }
+        }
+        let Some(at) = at else {
+            return false;
+        };
+        for (index, child) in tree.children.iter().enumerate() {
+            if index != at {
+                out.push(child.clone());
+            }
+        }
+        true
+    }
+    let mut out = Vec::new();
+    find(tree, &mut out);
+    out
+}
+
+/// The window's root: its `shell`, filled by the window, and the surfaces drawn beside it over
+/// it. A view with no sheets beside it is the shell alone.
+#[must_use]
+pub fn with_surfaces(shell: UiNode, beside: Vec<UiNode>) -> UiNode {
+    if beside.is_empty() {
+        return shell;
+    }
+    let mut shell = shell;
+    shell.props.insert("fill".to_owned(), Value::Float(1.0));
+    let mut root = UiNode::empty("layers", &format!("{}~beside", shell.key));
+    root.children.push(shell);
+    root.children.extend(beside);
+    root
+}
+
 #[must_use]
 pub fn as_shell(tree: &UiNode) -> UiNode {
     if let Some(shell) = shell_of(tree) {
@@ -1501,6 +1549,37 @@ mod tests {
         assert_eq!(
             content[0].key, "none",
             "the sidebar's state stands in content"
+        );
+    }
+
+    /// A view that draws a sheet beside its shell keeps it: the sheet is the window's top layer
+    /// over the shell, never dropped with the fragments around the shell.
+    #[test]
+    fn a_sheet_beside_a_shell_is_kept_over_it() {
+        let mut body = UiNode::empty("fragment", "body");
+        body.children
+            .push(shell("window", vec![], &[("title", Value::text("Files"))]));
+        body.children.push(node(
+            "ModalDialog",
+            "sheet",
+            &[("title", Value::text("About"))],
+        ));
+        let beside = surfaces(&body);
+        assert_eq!(beside.len(), 1, "the sheet stands beside the shell");
+        assert_eq!(beside[0].key, "sheet");
+        let root = with_surfaces(as_shell(&body), beside);
+        assert_eq!(root.kind, "layers", "the sheet stands over the shell");
+        assert_eq!(
+            root.children
+                .iter()
+                .map(|child| child.key.as_str())
+                .collect::<Vec<_>>(),
+            ["window", "sheet"]
+        );
+        assert_eq!(
+            root.children[0].props.get("fill"),
+            Some(&Value::Float(1.0)),
+            "the shell fills the window it stands in"
         );
     }
 }

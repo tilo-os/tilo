@@ -93,15 +93,17 @@ impl Default for ModalProps {
 }
 
 pub struct DeclaredModal {
-    dialog: ModalDialog<Container>,
+    dialog: ModalDialog<crate::widget::Scrollable>,
 }
 
 impl DeclaredModal {
     #[must_use]
     pub fn new(mut props: ModalProps) -> Self {
-        let mut dialog =
-            ModalDialog::new(props.title.clone(), column(std::mem::take(&mut props.body)))
-                .open(props.open);
+        // The sheet's body scrolls in the room the sheet has for it, so a long page keeps the
+        // answers under it reachable.
+        let body = crate::widget::Scrollable::new_vertical()
+            .with_child(Box::new(column(std::mem::take(&mut props.body))));
+        let mut dialog = ModalDialog::new(props.title.clone(), body).open(props.open);
         if let Some(icon) = props.icon {
             dialog = dialog.with_icon(icon);
         }
@@ -136,7 +138,7 @@ impl DeclaredModal {
     }
 
     #[must_use]
-    pub fn dialog(&mut self) -> &mut ModalDialog<Container> {
+    pub fn dialog(&mut self) -> &mut ModalDialog<crate::widget::Scrollable> {
         &mut self.dialog
     }
 }
@@ -173,6 +175,15 @@ impl Widget for DeclaredModal {
         node_map: &mut std::collections::HashMap<taffy::NodeId, *mut dyn Widget>,
     ) -> taffy::NodeId {
         self.dialog.build_layout(taffy, theme, node_map)
+    }
+
+    fn adjust_layout_style(
+        &mut self,
+        taffy: &mut taffy::TaffyTree<()>,
+        node: taffy::NodeId,
+        text: &mut tilo_ui_base::text_render::TextRenderer,
+    ) -> bool {
+        self.dialog.adjust_layout_style(taffy, node, text)
     }
 
     fn apply_layout(&mut self, taffy: &taffy::TaffyTree<()>, node: taffy::NodeId, origin: Point) {

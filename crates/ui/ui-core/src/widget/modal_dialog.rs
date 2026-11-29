@@ -883,6 +883,9 @@ pub struct ModalDialog<C: Widget + ?Sized> {
     header_origin: Point,
     header_detached: Option<floating_surface::DetachedContent>,
     pub content_size: (f64, f64),
+    /// The room the sheet has for its body, given to a body that scrolls: what a long page is
+    /// measured inside rather than growing the sheet past its answers.
+    body_cap: f64,
     content_laid_out_in: f64,
     content_origin: Point,
     scroll: f64,
@@ -945,6 +948,7 @@ impl<C: Widget + 'static> ModalDialog<C> {
             header_origin: Point::ZERO,
             header_detached: None,
             content_size: (0.0, 0.0),
+            body_cap: 0.0,
             content_laid_out_in: 0.0,
             content_origin: Point::ZERO,
             scroll: 0.0,
@@ -2558,7 +2562,108 @@ impl<C: Widget + 'static> Widget for ModalDialog<C> {
         node: NodeId,
         text: &mut TextRenderer,
     ) -> bool {
-        self.as_dyn_mut().adjust_layout_style(taffy, node, text)
+        let mut changed = self.as_dyn_mut().adjust_layout_style(taffy, node, text);
+        // A body that scrolls in the sheet takes the room the sheet has for it, so a long page
+        // never reaches past the answers under it; any other content scrolls by the sheet itself.
+        if !self
+            .content
+            .as_any_mut()
+            .is_some_and(|any| any.is::<crate::widget::Scrollable>())
+        {
+            return changed;
+        }
+        // The frame the window gave the dialog, once it has been placed: the tree's root includes
+        // the window's own bar, which is no part of the room the sheet has.
+        let window = if self.window.height() > 0.0 {
+            self.window
+        } else {
+            self.window_node
+                .and_then(|window| window_node_rect(taffy, node, window))
+                .or_else(|| tree_window(taffy, node))
+                .unwrap_or(self.window)
+        };
+        if window.height() <= 0.0 {
+            return changed;
+        }
+        let labels: Vec<(String, ModalEmphasis)> = self
+            .keys
+            .iter()
+            .map(|key| {
+                let emphasis = match key.slot {
+                    Slot::Primary if self.destructive => ModalEmphasis::Danger,
+                    Slot::Primary => ModalEmphasis::Primary,
+                    Slot::Secondary => ModalEmphasis::Secondary,
+                    Slot::Tertiary if self.tertiary_destructive => ModalEmphasis::AlternateDanger,
+                    Slot::Tertiary => ModalEmphasis::Alternate,
+                };
+                (key.label.clone(), emphasis)
+            })
+            .collect();
+        let actions: Vec<ModalAction<'_>> = labels
+            .iter()
+            .map(|(label, emphasis)| match emphasis {
+                ModalEmphasis::Primary => ModalAction::primary(label),
+                ModalEmphasis::Secondary => ModalAction::secondary(label),
+                ModalEmphasis::Danger => ModalAction::danger(label),
+                ModalEmphasis::AlternateDanger => ModalAction::alternate_danger(label),
+                ModalEmphasis::Alternate => ModalAction::alternate(label),
+            })
+            .collect();
+        let closable = self.as_dyn_mut().closable();
+        let spec = ModalSpec::new(&self.title)
+            .icon(self.icon)
+            .actions(&actions)
+            .body_height(window.height())
+            .header_height(self.header_size.1)
+            .max_width(self.max_width)
+            .closable(closable)
+            .dismiss_on_scrim(self.dismiss_on_scrim)
+            .anchor(self.anchor);
+        let layout = layout_for(window, &spec, text, &self.layout_theme, self.environment);
+        // The body the sheet last placed holds the room it has: the estimate above only stands
+        // until the first layout has read it, so the two never disagree by a wrapped title.
+        let placed = self
+            .layout
+            .as_ref()
+            .map_or(0.0, |layout| layout.body.height());
+        let body = if placed > 0.5 {
+            placed
+        } else {
+            layout.body.height()
+        };
+        // On a page the answers stand over the body's foot: what a body that scrolls keeps is
+        // the room above them, so its last lines are never under a button.
+        let actions = self.layout.as_ref().unwrap_or(&layout);
+        let foot = actions
+            .actions
+            .iter()
+            .map(|action| action.y0)
+            .fold(f64::INFINITY, f64::min);
+        let cap = if foot.is_finite() {
+            (body - (actions.body.y1 - foot).max(0.0)).max(0.0)
+        } else {
+            body
+        };
+        // A body of its own that scrolls takes the room above the answers: the sheet's own
+        // scroll carries any other content.
+        if (cap - self.body_cap).abs() > 0.5
+            && let Some(scroll) = self
+                .content
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<crate::widget::Scrollable>())
+        {
+            self.body_cap = cap;
+            if let Some(content) = self.host_content
+                && let Ok(mut style) = taffy.style(content).cloned()
+            {
+                style.max_size.height =
+                    taffy::Dimension::length(tilo_ui_base::num::f32_of_f64(cap));
+                let _ = taffy.set_style(content, style);
+            }
+            scroll.set_max_height(tilo_ui_base::num::f32_of_f64(cap));
+            changed = true;
+        }
+        changed
     }
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
