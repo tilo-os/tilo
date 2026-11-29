@@ -44,6 +44,9 @@ pub struct LaunchStatement {
     pub holder: String,
     /// The connection the delegation names.
     pub connection: String,
+    /// The line the device handed this launch, by the nonce it registered for it ([`Lines`]): the
+    /// statement holds only on that line, and only while it is open.
+    pub line: [u8; 32],
     /// The device's clock when it started the program, in ns since the epoch.
     pub issued_at_ns: u64,
     /// The key that signs: the one the carried certificate certifies.
@@ -78,9 +81,88 @@ impl LaunchStatement {
         }
         text(&mut out, &self.holder);
         text(&mut out, &self.connection);
+        out.extend_from_slice(&self.line);
         out.extend_from_slice(&self.issued_at_ns.to_le_bytes());
         out.extend_from_slice(&self.signer);
         out
+    }
+}
+
+/// The lines a device handed the connection programs it started, each by the nonce a
+/// [`LaunchStatement`] names: open while its launch runs, closed when it ends. The host that
+/// decides a program's calls takes its statement only on an open line of these that the statement
+/// names, so the statement is never a token that holds by itself.
+#[derive(Clone, Debug, Default)]
+pub struct Lines(std::sync::Arc<std::sync::Mutex<std::collections::HashSet<[u8; 32]>>>);
+
+impl Lines {
+    /// Open a new line, by a fresh nonce.
+    #[must_use]
+    pub fn open(&self) -> OpenLine {
+        // Two random v4 ids: 244 random bits, from the same source every invocation id takes.
+        let mut nonce = [0; 32];
+        nonce[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        nonce[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        self.held().insert(nonce);
+        OpenLine {
+            nonce,
+            lines: self.clone(),
+        }
+    }
+
+    /// The line `nonce` names, while it is open.
+    #[must_use]
+    pub fn line(&self, nonce: [u8; 32]) -> Option<OpenLine> {
+        self.held().contains(&nonce).then(|| OpenLine {
+            nonce,
+            lines: self.clone(),
+        })
+    }
+
+    /// Close the line `nonce` names: a statement naming it holds on it no more.
+    pub fn close(&self, nonce: [u8; 32]) {
+        self.held().remove(&nonce);
+    }
+
+    /// Whether `line` is one of these lines and still open.
+    #[must_use]
+    pub fn is_open(&self, line: &OpenLine) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &line.lines.0) && self.held().contains(&line.nonce)
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<[u8; 32]>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// One line of a device's [`Lines`], as the caller of a call that came on it carries it.
+#[derive(Clone, Debug)]
+pub struct OpenLine {
+    nonce: [u8; 32],
+    lines: Lines,
+}
+
+impl OpenLine {
+    /// The nonce the line is registered by.
+    #[must_use]
+    pub const fn nonce(&self) -> [u8; 32] {
+        self.nonce
+    }
+}
+
+impl PartialEq for OpenLine {
+    fn eq(&self, other: &Self) -> bool {
+        self.nonce == other.nonce && std::sync::Arc::ptr_eq(&self.lines.0, &other.lines.0)
+    }
+}
+
+impl Eq for OpenLine {}
+
+impl std::hash::Hash for OpenLine {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.nonce.hash(state);
     }
 }
 

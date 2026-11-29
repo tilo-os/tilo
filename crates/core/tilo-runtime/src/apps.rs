@@ -1313,6 +1313,8 @@ impl Apps {
             (Shows::Connection, None) => ActsFor::Nobody,
             _ => ActsFor::App,
         };
+        // Its line closes again if the program never starts.
+        let unstarted = attested::Unstarted::of(self.lines(), &acts_for);
         // The record the app is asked to open, as a window of the session asks for one.
         let open_uri = open.map(open_uri).transpose()?;
         self.run_with_signed_surface(&app);
@@ -1359,6 +1361,8 @@ impl Apps {
         // call *with* a capture — no instance is offered, and it ends by itself — but a connection
         // refused here leaves the app's own platform readings (its journal, its sound, its
         // settings) unread, and a capture that joins its workspace unreachable.
+        unstarted.started();
+        let line = acts_for.clone();
         match self.go_on(
             &mut launch,
             (&app.app_id, workspace, shows, open),
@@ -1371,6 +1375,7 @@ impl Apps {
             Ok(false) => return Ok(launch),
             Err(error) => {
                 launch.kill();
+                self.close_line(&line);
                 return Err(error);
             }
         }
@@ -2372,6 +2377,9 @@ pub(crate) struct Launched(
     /// Bumped whenever a launch connects, so a start waiting for its app's connection wakes and
     /// looks again at the record it waits on.
     tokio::sync::watch::Sender<u64>,
+    /// The lines the held connections' launches were handed, each open while its launch's record
+    /// stands ([`attested`]).
+    tilo_actions::remote::launch_attestation::Lines,
 );
 
 impl Default for Launched {
@@ -2380,6 +2388,7 @@ impl Default for Launched {
             Mutex::default(),
             Mutex::default(),
             tokio::sync::watch::channel(0).0,
+            tilo_actions::remote::launch_attestation::Lines::default(),
         )
     }
 }
@@ -2706,7 +2715,12 @@ impl Launched {
 
     /// Forget `pid`, once its process has been reaped.
     pub(crate) fn forget(&self, pid: u32) {
-        self.0.lock_recover().remove(&pid);
+        // A held connection's launch that ended takes its line with it: what its device attested
+        // holds on that line no more.
+        let ended = self.0.lock_recover().remove(&pid);
+        if let Some(record) = ended {
+            attested::close_line_of(&self.3, &record.acts_for);
+        }
         self.1.lock_recover().remove(&pid);
     }
 

@@ -47,6 +47,9 @@ pub enum LaunchError {
         "the computer that started the program is not one of the person's who holds the connection"
     )]
     NotHolders,
+    /// The workspace installed no release of the app.
+    #[error("the app is not installed in this workspace any more")]
+    Uninstalled,
     /// The package the program ran from is not the release the workspace installed.
     #[error("the program is not the version of the app this workspace installed")]
     Package,
@@ -56,6 +59,12 @@ pub enum LaunchError {
     /// The interpreter is none the system image ships.
     #[error("the program runs under an interpreter this system does not ship")]
     Runtime,
+    /// The call came on no open line of the program's.
+    #[error("the program's line to the computer that started it is closed")]
+    LineClosed,
+    /// The call came on another line than the one the statement names.
+    #[error("the program's attestation is for another line than the one it called on")]
+    OtherLine,
     /// The device's signer failed.
     #[error("this computer could not sign the program's start: {0}")]
     Signer(String),
@@ -67,8 +76,9 @@ pub struct Installed<'a> {
     pub workspace: &'a str,
     /// The app the call is made through.
     pub app: &'a str,
-    /// The content hash of the release the workspace installed for the app.
-    pub package: [u8; 32],
+    /// The content hash of the release the workspace installed for the app; `None` where it
+    /// installed none.
+    pub package: Option<[u8; 32]>,
     /// Whether the installed package holds a file at a path.
     pub holds: &'a dyn Fn(&str) -> bool,
     /// The interpreters the system image ships.
@@ -76,6 +86,9 @@ pub struct Installed<'a> {
     /// The live delegation of the app's connection: its holder and the connection it names.
     /// `None` when nobody holds it.
     pub delegation: Option<(&'a str, &'a str)>,
+    /// The nonce of the open line the call came on: `None` where it came on none, or the line
+    /// closed.
+    pub line: Option<[u8; 32]>,
 }
 
 /// `statement`, signed by the key `cert` certifies, which `signer` holds and answers at once.
@@ -108,7 +121,8 @@ pub fn sign_launch_now(
 /// Check `signed` against `installed` at `now_ns`, and return the signing device's verified
 /// certificate. Checks, in order: the signature under the signing key, the certificate (its
 /// chain to the person's root and its validity now) and its revocation in `revocations`, that
-/// the statement is for this workspace and app, that a live delegation names its holder and
+/// the call came on the open line the statement names, that the statement is for this workspace
+/// and app, that a live delegation names its holder and
 /// connection, that the signing device is the holder's and reaches the workspace, that the
 /// package is the installed release, that the entry is a file inside it and that the
 /// interpreter is one the image ships (none for a native program).
@@ -139,6 +153,11 @@ pub fn verify_launch(
     if revocations.refuses(&cert) {
         return Err(LaunchError::Revoked);
     }
+    match installed.line {
+        None => return Err(LaunchError::LineClosed),
+        Some(line) if line != statement.line => return Err(LaunchError::OtherLine),
+        Some(_) => {}
+    }
     if statement.workspace != installed.workspace || statement.app != installed.app {
         return Err(LaunchError::OtherApp);
     }
@@ -153,7 +172,10 @@ pub fn verify_launch(
     {
         return Err(LaunchError::NotHolders);
     }
-    if statement.package != installed.package {
+    if installed.package.is_none() {
+        return Err(LaunchError::Uninstalled);
+    }
+    if Some(statement.package) != installed.package {
         return Err(LaunchError::Package);
     }
     if !entry_stays_inside(&statement.entry) || !(installed.holds)(&statement.entry) {
@@ -190,6 +212,7 @@ mod tests {
     const CONNECTION: &str = "connection/so.tilo.discord";
     const NOW: u64 = 10_000_000_000_000;
     const PACKAGE: [u8; 32] = [3; 32];
+    const LINE: [u8; 32] = [5; 32];
 
     fn cert_of(root: &SigningKey, key: &SigningKey) -> DeviceCert {
         let mut cert = DeviceCert {
@@ -222,6 +245,7 @@ mod tests {
             runtime: Some(bun()),
             holder: holder.into(),
             connection: CONNECTION.into(),
+            line: LINE,
             issued_at_ns: NOW,
             signer: [0; 32],
         }
@@ -234,10 +258,11 @@ mod tests {
             &Installed {
                 workspace: WORKSPACE,
                 app: APP,
-                package: PACKAGE,
+                package: Some(PACKAGE),
                 holds: &|entry| entry == "bridge/main.js",
                 runtimes: &runtimes,
                 delegation: Some((holder, CONNECTION)),
+                line: Some(LINE),
             },
             &RevocationList::new(),
             NOW,
@@ -329,6 +354,36 @@ mod tests {
             assert_eq!(check(&mismatched, &holder), Err(LaunchError::SignerMismatch), "Ada's certificate under Bob's key");
         }
 
+        phase a_launch_holds_only_on_the_open_line_it_names;
+        {
+            let (root, _) = UserIdentity::generate("Ada", 1);
+            let holder = hex::encode(root.verifying_key().to_bytes());
+            let key = SigningKey::from_bytes(&[7; 32]);
+            let cert = cert_of(&root, &key);
+            let signed = sign_launch_now(statement(&holder), &cert, &key).unwrap();
+            let runtimes = [bun()];
+            let on = |line| {
+                verify_launch(
+                    &signed,
+                    &Installed {
+                        workspace: WORKSPACE,
+                        app: APP,
+                        package: Some(PACKAGE),
+                        holds: &|_| true,
+                        runtimes: &runtimes,
+                        delegation: Some((holder.as_str(), CONNECTION)),
+                        line,
+                    },
+                    &RevocationList::new(),
+                    NOW,
+                )
+            };
+            assert_eq!(on(Some([6; 32])), Err(LaunchError::OtherLine), "the same bytes on another line");
+            assert_eq!(on(None), Err(LaunchError::LineClosed), "its line closed");
+            let moved = resigned(|s| s.line = [6; 32], &holder, (&cert, &key));
+            assert_eq!(check(&moved, &holder), Err(LaunchError::OtherLine), "signed for another line");
+        }
+
         phase a_launch_with_no_live_delegation_is_refused;
         {
             let (root, _) = UserIdentity::generate("Ada", 1);
@@ -342,10 +397,11 @@ mod tests {
                 &Installed {
                     workspace: WORKSPACE,
                     app: APP,
-                    package: PACKAGE,
+                    package: Some(PACKAGE),
                     holds: &|_| true,
                     runtimes: &runtimes,
                     delegation: None,
+                    line: Some(LINE),
                 },
                 &RevocationList::new(),
                 NOW,

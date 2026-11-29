@@ -213,7 +213,7 @@ impl Apps {
             let held = tilo_actions::remote::Caller::launched(app)
                 .acting_for(holder)
                 .in_workspace(workspace)
-                .attested(launch);
+                .attested(launch.clone(), self.open_line(&launch)?);
             return self
                 .instances
                 .start_with_no_view(app, workspace, origin, Some(&held))

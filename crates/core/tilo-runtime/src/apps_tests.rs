@@ -1479,7 +1479,7 @@ fn a_held_connection_runs_at_the_app_host() {
         .ordering_of_the_seat()
         .hosting_connections_at(socket);
     let lines = own_lines_made(&apps);
-    apps.sign_launches_with(super::attested::unsigned_launches());
+    apps.sign_launches_with(super::attested::test_signer());
 
     connection_started(&apps, WORKSPACE, BRIDGE).expect("its connection starts at the app host");
     assert!(
@@ -2089,19 +2089,21 @@ tilo_test_env::scenario! {
             Vec::new(),
         );
         let ada = "ada".repeat(21);
+        apps.sign_launches_with(super::attested::test_signer());
+        let launch = apps.signed_for_test((WORKSPACE, VIEWER), &ada);
         let ours = std::process::id();
         assert!(apps.launched.record_showing(
             ours,
             (VIEWER, WORKSPACE, Shows::Connection, None),
             1,
-            crate::seats::ActsFor::Holder(ada.clone(), super::attested::unsigned_for(&ada)),
+            crate::seats::ActsFor::Holder(ada.clone(), launch.clone()),
         ));
         assert_eq!(
             apps.connected_as(ours),
             Some((
                 VIEWER.to_owned(),
                 WORKSPACE.to_owned(),
-                crate::seats::ActsFor::Holder(ada.clone(), super::attested::unsigned_for(&ada)),
+                crate::seats::ActsFor::Holder(ada.clone(), launch.clone()),
             )),
             "the connection's program acts for its holder"
         );
@@ -2111,12 +2113,17 @@ tilo_test_env::scenario! {
             .unwrap();
         assert_eq!(
             apps.connected_as(below.id()).map(|(_, _, acts_for)| acts_for),
-            Some(crate::seats::ActsFor::Holder(ada.clone(), super::attested::unsigned_for(&ada))),
+            Some(crate::seats::ActsFor::Holder(ada, launch.clone())),
             "a process below the connection's launch acts for its holder too"
         );
         below.kill().unwrap();
         below.wait().unwrap();
+        assert!(apps.lines().line(launch.statement().line).is_some(), "its line is open while it runs");
         apps.launched.forget(ours);
+        assert!(
+            apps.lines().line(launch.statement().line).is_none(),
+            "the launch that ended took its line with it"
+        );
         assert!(apps.launched.record_showing(
             ours,
             (VIEWER, WORKSPACE, Shows::Connection, None),

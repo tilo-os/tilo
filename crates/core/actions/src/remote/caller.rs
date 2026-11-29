@@ -139,7 +139,12 @@ pub struct Caller {
     // What the device that started this caller's program attests it ran, where the program keeps
     // a person's connection for them (`Self::attested`): set only by the daemon that started it,
     // and checked by the host on every call it makes.
-    launch: Option<Box<super::launch_attestation::SignedLaunch>>,
+    launch: Option<
+        Box<(
+            super::launch_attestation::SignedLaunch,
+            super::launch_attestation::OpenLine,
+        )>,
+    >,
 }
 
 /// The key one of a person's calls came in on, beside the person it acts as
@@ -527,18 +532,29 @@ impl Caller {
     }
 
     /// This caller, a program this device's daemon started for the person who holds the app's
-    /// connection, with what the daemon attests it ran ([`super::launch_attestation`]): the host
-    /// takes its calls as that person through the app only while the attestation holds.
+    /// connection, with what the daemon attests it ran ([`super::launch_attestation`]), on `line`,
+    /// the line the daemon handed that launch: the host takes its calls as that person through the
+    /// app only while the attestation holds on that line.
     #[must_use]
-    pub fn attested(mut self, launch: super::launch_attestation::SignedLaunch) -> Self {
-        self.launch = Some(Box::new(launch));
+    pub fn attested(
+        mut self,
+        launch: super::launch_attestation::SignedLaunch,
+        line: super::launch_attestation::OpenLine,
+    ) -> Self {
+        self.launch = Some(Box::new((launch, line)));
         self
     }
 
-    /// What the daemon that started this caller's program attests it ran ([`Self::attested`]).
+    /// What the daemon that started this caller's program attests it ran, and the line its calls
+    /// came on ([`Self::attested`]).
     #[must_use]
-    pub fn launch_attestation(&self) -> Option<&super::launch_attestation::SignedLaunch> {
-        self.launch.as_deref()
+    pub fn launch_attestation(
+        &self,
+    ) -> Option<(
+        &super::launch_attestation::SignedLaunch,
+        &super::launch_attestation::OpenLine,
+    )> {
+        self.launch.as_deref().map(|(launch, line)| (launch, line))
     }
 
     /// The app this device's daemon launched this caller's process as ([`Self::launched`]).

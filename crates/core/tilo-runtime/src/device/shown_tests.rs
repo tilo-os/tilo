@@ -210,7 +210,7 @@ fn a_connections_program_is_decided_as_the_person_who_holds_it() {
 
     let held = held_by(crate::seats::ActsFor::Holder(
         holder.clone(),
-        crate::apps::attested::unsigned_for(&holder),
+        daemon.apps().signed_for_test((&workspace, APP), &holder),
     ));
     let caller = daemon
         .app_caller(&held)
@@ -225,15 +225,22 @@ fn a_connections_program_is_decided_as_the_person_who_holds_it() {
         Some(holder.as_str()),
         "on behalf of the person who holds its connection"
     );
-    assert_eq!(
-        verdict(&held, true),
-        Ok(Some(ActionVerdict::Allowed)),
-        "its holder owns the workspace that keeps the record"
+    assert!(
+        verdict(&held_by(crate::seats::ActsFor::App), true).is_ok(),
+        "the device answers once it has opened the workspace"
+    );
+    // Its holder owns the workspace, but recorded no delegation of the connection: the device's
+    // signed word about the program holds only while one is live.
+    let refused =
+        verdict(&held, false).expect_err("a program with no live delegation is answered nothing");
+    assert!(
+        refused.contains(crate::seats::NOBODY_HOLDS),
+        "it is told why in those words: {refused}"
     );
 
     let held_by_stranger = held_by(crate::seats::ActsFor::Holder(
         stranger.clone(),
-        crate::apps::attested::unsigned_for(&stranger),
+        daemon.apps().signed_for_test((&workspace, APP), &stranger),
     ));
     assert_eq!(
         daemon

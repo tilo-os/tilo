@@ -1023,6 +1023,35 @@ pub fn verified_user_bundle(path: &Path) -> Result<runtime_bundle::BundleManifes
     verified_bundle(path, &LaunchOptions::default(), false)
 }
 
+/// The runtime bundle at `path` as one a program this device attests may run under: proven whole
+/// as a launch proves it (the image's as a root-owned tree, the device store's byte by byte), and
+/// signed by a runtime publisher the system lists. Never a bundle any key signed where nothing is
+/// listed, nor one an app brings signed by its own publisher.
+///
+/// # Errors
+/// The bundle does not verify, or no runtime publisher the system lists signed it.
+pub fn listed_runtime_bundle(path: &Path) -> Result<runtime_bundle::BundleManifest, LaunchError> {
+    let system = path.starts_with(runtime_bundle::system_bundle_path(""));
+    let manifest = verified_bundle(path, &LaunchOptions::default(), system)?;
+    let refused = |reason: String| LaunchError::RuntimeBundleSignature {
+        path: path.to_path_buf(),
+        reason,
+    };
+    let trusted =
+        load_trusted_publishers_for_bundle(path).map_err(|error| refused(error.to_string()))?;
+    if manifest
+        .publisher_hex
+        .as_deref()
+        .is_some_and(|publisher| trusted.lists(publisher))
+    {
+        Ok(manifest)
+    } else {
+        Err(refused(
+            "it is signed by no runtime publisher this system lists".to_owned(),
+        ))
+    }
+}
+
 /// [`enforce_bundle_policy`], returning the verified manifest.
 fn verified_bundle(
     path: &Path,
@@ -5144,6 +5173,70 @@ mod linked_runtime_tests {
         assert!(
             matches!(matched, LaunchError::RuntimeBundleMissing { .. }),
             "the pair it was built as is looked up: {matched}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod listed_runtime_tests {
+    use super::*;
+
+    /// A bundle of `version` at `out`, signed by `identity`.
+    fn signed_bundle(work: &Path, out: &Path, identity: &runtime_bundle::Identity) {
+        let identity_path = work.join("identity.json");
+        std::fs::write(&identity_path, identity.to_json_bytes()).unwrap();
+        let host = work.join("host");
+        let loader = runtime_bundle::host_minimal_paths_for(std::env::consts::ARCH).unwrap()[0]
+            .trim_start_matches('/');
+        std::fs::create_dir_all(host.join(loader).parent().unwrap()).unwrap();
+        std::fs::write(host.join(loader), [1; 64]).unwrap();
+        runtime_bundle::build_bundle_with(
+            out,
+            "1.4.5+bun",
+            &runtime_bundle::BuildOptions {
+                from: Some(&host),
+                arch: Some(std::env::consts::ARCH),
+                identity: Some(&identity_path),
+                extra_libs: &[],
+                extra_bins: &[],
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_attested_interpreter_is_signed_by_a_runtime_publisher_the_system_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let publisher = runtime_bundle::Identity::generate();
+        let stranger = runtime_bundle::Identity::generate();
+        let bundle = dir.path().join("runtimes/1.4.5+bun");
+        signed_bundle(&work, &bundle, &stranger);
+        let listed = dir.path().join("publishers");
+        std::fs::write(&listed, format!("{}\n", publisher.public_key_hex())).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set(crate::dev_env::TRUSTED_PUBLISHERS_FILE_ENV, &listed);
+        assert!(
+            matches!(
+                listed_runtime_bundle(&bundle),
+                Err(LaunchError::RuntimeBundleSignature { .. })
+            ),
+            "a bundle signed by another key than the listed publisher's is refused"
+        );
+        std::fs::remove_dir_all(&bundle).unwrap();
+        signed_bundle(&work, &bundle, &publisher);
+        assert!(
+            listed_runtime_bundle(&bundle).is_ok(),
+            "the listed publisher's bundle holds"
+        );
+        env.set(
+            crate::dev_env::TRUSTED_PUBLISHERS_FILE_ENV,
+            dir.path().join("no-list"),
+        );
+        assert!(
+            listed_runtime_bundle(&bundle).is_err(),
+            "with no publisher listed, no signature at all is enough"
         );
     }
 }

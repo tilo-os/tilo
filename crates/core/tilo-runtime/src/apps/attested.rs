@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use app_catalogue::apps::InstalledApp;
 use tilo_actions::remote::launch_attestation::{
-    LaunchStatement, ShippedRuntime, SignedLaunch, entry_stays_inside,
+    LaunchStatement, Lines, ShippedRuntime, SignedLaunch, entry_stays_inside,
 };
 
 use super::Apps;
@@ -24,13 +24,19 @@ impl Apps {
         let _ = self.signs_launches.set(signs);
     }
 
+    /// The lines this device hands the connection programs it starts ([`Lines`]).
+    pub(crate) fn lines(&self) -> &Lines {
+        &self.launched.3
+    }
+
     /// What this device attests about the program of `app_id`'s connection it starts in
     /// `workspace` for `holder`: the installed package whose signed record it verified, the file
-    /// inside it that the program runs, and the interpreter bundle a launch runs it under.
+    /// inside it that the program runs, the interpreter bundle a launch runs it under, and a line
+    /// opened for this launch alone, which closes when the launch ends ([`super::Launched::forget`]).
     ///
     /// # Errors
-    /// The package does not verify, its entry is no file inside it, its interpreter is not
-    /// installed, or this device cannot sign yet.
+    /// The package does not verify, its entry is no file inside it, its interpreter is not one a
+    /// runtime publisher the system lists signed, or this device cannot sign yet.
     pub(super) fn attest_holder_launch(
         &self,
         app: &InstalledApp,
@@ -65,14 +71,20 @@ impl Apps {
             Some(raw) => Some(
                 launcher::run::runtime_bundle_dir(raw)
                     .as_deref()
-                    .and_then(shipped_runtime)
-                    .ok_or_else(|| refuse(format!("its interpreter {raw} is not installed")))?,
+                    .and_then(accepted_runtime)
+                    .ok_or_else(|| {
+                        refuse(format!(
+                            "its interpreter {raw} is not installed, or no runtime publisher this \
+                             system lists signed it"
+                        ))
+                    })?,
             ),
         };
         let signs = self
             .signs_launches
             .get()
             .ok_or_else(|| refuse("this computer cannot sign for it yet".to_owned()))?;
+        let line = self.lines().open();
         signs(LaunchStatement {
             workspace: workspace.to_owned(),
             app: app.app_id.as_str().to_owned(),
@@ -81,10 +93,71 @@ impl Apps {
             runtime,
             holder: holder.to_owned(),
             connection: tilo_action_policy::roles::connection_id(app.app_id.as_str()),
+            line: line.nonce(),
             issued_at_ns: tilo_clock::unix_now_ns(),
             signer: [0; 32],
         })
-        .map_err(refuse)
+        .map_err(|why| {
+            self.lines().close(line.nonce());
+            refuse(why)
+        })
+    }
+
+    /// The open line `launch` names, as the caller of the program it attests carries it.
+    ///
+    /// # Errors
+    /// The line closed.
+    pub(super) fn open_line(
+        &self,
+        launch: &SignedLaunch,
+    ) -> Result<tilo_actions::remote::launch_attestation::OpenLine, String> {
+        self.lines()
+            .line(launch.statement().line)
+            .ok_or_else(|| tilo_server_protocol::launch::LaunchError::LineClosed.to_string())
+    }
+
+    /// Close the line `acts_for` names, where it is a held connection's: what a launch that never
+    /// started its program, or that ended, leaves.
+    pub(super) fn close_line(&self, acts_for: &crate::seats::ActsFor) {
+        close_line_of(self.lines(), acts_for);
+    }
+}
+
+/// The line of a held connection's launch whose program has not started yet: closed again when
+/// the launch is given up before it starts ([`Self::started`]).
+pub(super) struct Unstarted<'a> {
+    lines: &'a Lines,
+    line: Option<[u8; 32]>,
+}
+
+impl<'a> Unstarted<'a> {
+    /// The line `acts_for` names, on `lines`.
+    pub(super) fn of(lines: &'a Lines, acts_for: &crate::seats::ActsFor) -> Self {
+        let line = match acts_for {
+            crate::seats::ActsFor::Holder(_, launch) => Some(launch.statement().line),
+            _ => None,
+        };
+        Self { lines, line }
+    }
+
+    /// The program started: its launch's record keeps the line from now on.
+    pub(super) fn started(mut self) {
+        self.line = None;
+    }
+}
+
+impl Drop for Unstarted<'_> {
+    fn drop(&mut self) {
+        if let Some(line) = self.line {
+            self.lines.close(line);
+        }
+    }
+}
+
+/// [`Apps::close_line`], on `lines`.
+pub(super) fn close_line_of(lines: &Lines, acts_for: &crate::seats::ActsFor) {
+    if let crate::seats::ActsFor::Holder(_, launch) = acts_for {
+        lines.close(launch.statement().line);
     }
 }
 
@@ -101,9 +174,90 @@ fn entry_inside(payload_root: &Path, entry: &Path) -> Option<String> {
     (file.starts_with(&root) && file.is_file()).then(|| text.to_owned())
 }
 
+/// Where this device looks for the interpreters a connection program may run under: the ones the
+/// system image ships, and the device's own runtime store. The one place that says which sources
+/// count; each bundle found in them is still checked ([`accepted_runtime`]).
+fn runtime_roots() -> Vec<std::path::PathBuf> {
+    [
+        Some(runtime_bundle::system_bundle_path("")),
+        launcher::runtime_resident::user_runtime_root(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The interpreter bundle at `dir`, where a runtime publisher the system lists signed it and every
+/// byte of it is the one signed ([`launcher::run::listed_runtime_bundle`]): never one any key
+/// signed, an app's own publisher's, or one found on a search path.
+pub(crate) fn accepted_runtime(dir: &Path) -> Option<ShippedRuntime> {
+    match launcher::run::listed_runtime_bundle(dir) {
+        Ok(_) => shipped_runtime(dir),
+        Err(why) => {
+            tracing::warn!(bundle = %dir.display(), %why, "an interpreter is not one a connection program may run under");
+            None
+        }
+    }
+}
+
+/// The interpreters a connection program may run under here: each bundle of [`runtime_roots`]
+/// that [`accepted_runtime`] accepts.
+pub(crate) fn accepted_runtimes() -> Vec<ShippedRuntime> {
+    let mut runtimes: Vec<ShippedRuntime> = runtime_roots()
+        .iter()
+        .filter_map(|root| std::fs::read_dir(root).ok())
+        .flatten()
+        .flatten()
+        .filter_map(|bundle| accepted_runtime(&bundle.path()))
+        .collect();
+    runtimes.sort();
+    runtimes.dedup();
+    runtimes
+}
+
+/// What the broker checks each call of a connection program this device started against
+/// ([`tilo_app_host::LaunchSources`]): the workspaces' installed releases as this device holds
+/// them, its installed packages' files, the interpreters it accepts and the lines it handed.
+pub(crate) struct DeviceSources {
+    pub(crate) apps: Arc<Apps>,
+    pub(crate) copies: tilo_workspace_service::workspaces::Workspaces,
+}
+
+impl tilo_app_host::LaunchSources for DeviceSources {
+    fn installed_package(&self, workspace: &str, app: &str) -> Option<[u8; 32]> {
+        let copy = self
+            .copies
+            .copy_now(tilo_desktop_model::WorkspaceId::parse(workspace)?)?;
+        let running = copy.peer.governance().app_version(app)?;
+        hex::decode(&running.release.package).ok()?.try_into().ok()
+    }
+
+    fn holds(&self, app: &str, package: &[u8; 32], entry: &str) -> bool {
+        let package = hex::encode(package);
+        self.apps
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.list().ok())
+            .into_iter()
+            .flatten()
+            .find(|installed| installed.id == app && installed.package_id_hex == package)
+            .is_some_and(|installed| {
+                entry_inside(&installed.payload_root, Path::new(entry)).is_some()
+            })
+    }
+
+    fn runtimes(&self) -> Vec<ShippedRuntime> {
+        accepted_runtimes()
+    }
+
+    fn lines(&self) -> &Lines {
+        self.apps.lines()
+    }
+}
+
 /// The interpreter bundle at `dir`, by its path and the SHA-256 of its signed manifest, which
 /// lists the hash of every file in it: `None` where it holds no manifest.
-pub(crate) fn shipped_runtime(dir: &Path) -> Option<ShippedRuntime> {
+fn shipped_runtime(dir: &Path) -> Option<ShippedRuntime> {
     use sha2::Digest as _;
     let manifest = std::fs::read(dir.join(runtime_bundle::BUNDLE_MANIFEST_FILENAME)).ok()?;
     Some(ShippedRuntime {
@@ -112,32 +266,59 @@ pub(crate) fn shipped_runtime(dir: &Path) -> Option<ShippedRuntime> {
     })
 }
 
-/// What a test's device attests for `holder`, signed by no key: what a launch record keeps, for a
-/// test that never shows it to a host.
+/// What a test's device signs its launches with: a key of its own, certified by a root of its own.
 #[cfg(test)]
-pub(crate) fn unsigned_for(holder: &str) -> Box<SignedLaunch> {
-    Box::new(SignedLaunch::new(
-        LaunchStatement {
-            workspace: String::new(),
-            app: String::new(),
-            package: [0; 32],
-            entry: "main".into(),
-            runtime: None,
-            holder: holder.to_owned(),
-            connection: String::new(),
-            issued_at_ns: 0,
-            signer: [0; 32],
-        },
-        [0; 64],
-        Vec::new(),
-    ))
+pub(crate) fn test_signer() -> Arc<SignsLaunches> {
+    let root = ed25519_dalek::SigningKey::from_bytes(&[11; 32]);
+    let key = ed25519_dalek::SigningKey::from_bytes(&[12; 32]);
+    let mut cert = tilo_user_identity::DeviceCert {
+        user_public_key: root.verifying_key().to_bytes(),
+        device_public_key: key.verifying_key().to_bytes(),
+        device_label: "test".into(),
+        capabilities: tilo_user_identity::DeviceCapabilities::primary(),
+        issued_at_ns: 1,
+        expires_at_ns: None,
+        signature: [0; 64],
+        issuer: None,
+    };
+    tilo_user_identity::sign_device_cert(&mut cert, &root).unwrap();
+    Arc::new(move |statement| {
+        tilo_server_protocol::launch::sign_launch_now(statement, &cert, &key)
+            .map_err(|error| error.to_string())
+    })
 }
 
-/// What signs a test's launches: nothing, so each is kept as the daemon made it
-/// ([`unsigned_for`]'s kind).
 #[cfg(test)]
-pub(crate) fn unsigned_launches() -> Arc<SignsLaunches> {
-    Arc::new(|statement| Ok(SignedLaunch::new(statement, [0; 64], Vec::new())))
+impl Apps {
+    /// What this device attests for `holder`'s connection program of `app` in `workspace`, signed
+    /// as the device signs its launches, on a line opened for it: a test's launch of a program
+    /// it never starts.
+    pub(crate) fn signed_for_test(
+        &self,
+        (workspace, app): (&str, &str),
+        holder: &str,
+    ) -> Box<SignedLaunch> {
+        let line = self.lines().open();
+        let signs = self
+            .signs_launches
+            .get()
+            .expect("the device signs its launches");
+        Box::new(
+            signs(LaunchStatement {
+                workspace: workspace.to_owned(),
+                app: app.to_owned(),
+                package: [0; 32],
+                entry: "main".into(),
+                runtime: None,
+                holder: holder.to_owned(),
+                connection: tilo_action_policy::roles::connection_id(app),
+                line: line.nonce(),
+                issued_at_ns: tilo_clock::unix_now_ns(),
+                signer: [0; 32],
+            })
+            .expect("the device signs it"),
+        )
+    }
 }
 
 #[cfg(test)]

@@ -2341,9 +2341,19 @@ impl Daemon {
         let launched = Caller::launched(app);
         let caller = match &at.acts_for {
             crate::seats::ActsFor::App => launched,
-            crate::seats::ActsFor::Holder(holder, launch) => launched
-                .acting_for(holder.as_str())
-                .attested((**launch).clone()),
+            crate::seats::ActsFor::Holder(holder, launch) => {
+                // On the line this device handed that launch, while it is open.
+                let line = self
+                    .apps
+                    .lines()
+                    .line(launch.statement().line)
+                    .ok_or_else(|| {
+                        io::Error::other(tilo_server_protocol::launch::LaunchError::LineClosed)
+                    })?;
+                launched
+                    .acting_for(holder.as_str())
+                    .attested((**launch).clone(), line)
+            }
             crate::seats::ActsFor::Nobody => {
                 return Err(io::Error::other(crate::seats::NOBODY_HOLDS));
             }
@@ -3582,6 +3592,12 @@ impl Daemon {
         // device's one reader, decided by the workspace the record is in.
         if let Some(broker) = broker.app_action_broker() {
             broker.state().serve_invocations(Arc::clone(&invocations));
+            // Each call of a connection program this device started is checked against what the
+            // device attests it runs, on the line it handed that launch.
+            broker.check_launches_with(Arc::new(apps::attested::DeviceSources {
+                apps: Arc::clone(&apps),
+                copies: workspaces.copies().clone(),
+            }));
             // Another device's jobs are read there, over the same device action service this
             // device already serves: the read goes whole, its wait with it.
             let other_jobs: tilo_workspace_service::workspaces::OtherDeviceReads = {

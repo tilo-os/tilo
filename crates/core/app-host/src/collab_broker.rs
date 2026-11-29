@@ -419,7 +419,7 @@ pub struct AppActionBroker {
 /// An app's own calls on the device's socket, decided by the workspace's broker for the app: it
 /// holds what the workspace grants it, never the person's own rights, except for a step of an
 /// invocation it is serving, decided as whoever asked for that.
-struct AppCalls(Arc<AppBrokerState>);
+pub(crate) struct AppCalls(pub(crate) Arc<AppBrokerState>);
 
 impl tilo_actions::remote::ActionProvider for AppCalls {
     fn query(
@@ -429,6 +429,9 @@ impl tilo_actions::remote::ActionProvider for AppCalls {
     ) -> tilo_actions::remote::Pending<
         Result<tilo_actions::remote::CataloguePage, tilo_actions::remote::ActionCallError>,
     > {
+        if let Err(why) = self.0.held_launch(caller) {
+            return tilo_actions::remote::Pending::ready(Err(why));
+        }
         self.0.action_query(caller, &query)
     }
 
@@ -439,6 +442,9 @@ impl tilo_actions::remote::ActionProvider for AppCalls {
     ) -> tilo_actions::remote::Pending<
         Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
     > {
+        if let Err(why) = self.0.held_launch(caller) {
+            return tilo_actions::remote::Pending::ready(Err(why));
+        }
         self.0.app_line_invoke(caller, &request)
     }
 
@@ -447,6 +453,7 @@ impl tilo_actions::remote::ActionProvider for AppCalls {
         caller: &tilo_actions::remote::Caller,
         id: &tilo_actions::InvocationId,
     ) -> Option<tilo_actions::remote::InvocationState> {
+        self.0.held_launch(caller).ok()?;
         self.0.action_observe(caller, id)
     }
 
@@ -455,6 +462,7 @@ impl tilo_actions::remote::ActionProvider for AppCalls {
         caller: &tilo_actions::remote::Caller,
         id: &tilo_actions::InvocationId,
     ) -> Option<tilo_actions::remote::Pending<()>> {
+        self.0.held_launch(caller).ok()?;
         self.0.action_next_change_after_now(caller, id)
     }
 
@@ -463,13 +471,22 @@ impl tilo_actions::remote::ActionProvider for AppCalls {
         caller: &tilo_actions::remote::Caller,
         id: &tilo_actions::InvocationId,
     ) -> tilo_actions::remote::Pending<Result<(), tilo_actions::remote::ActionCallError>> {
+        if let Err(why) = self.0.held_launch(caller) {
+            return tilo_actions::remote::Pending::ready(Err(why));
+        }
         self.0.action_cancel(caller, id)
     }
 
     /// The device's one record reader, as every connection of an app reads through: a launched
     /// program reads its own records and the workspace's as its window's connection does.
     fn resource_reads(&self) -> Option<std::sync::Arc<dyn tilo_actions::remote::ResourceReads>> {
-        self.0.records()
+        // Each read of a connection program goes on only while what its device attests holds.
+        self.0.records().map(|reads| {
+            std::sync::Arc::new(crate::collab_app_broker::held_launch::HeldReads {
+                state: std::sync::Arc::clone(&self.0),
+                reads,
+            }) as std::sync::Arc<dyn tilo_actions::remote::ResourceReads>
+        })
     }
 
     /// What this device says of the actions an app's window shows, as the app's own connection
@@ -481,6 +498,9 @@ impl tilo_actions::remote::ActionProvider for AppCalls {
     ) -> tilo_actions::remote::Pending<
         Result<Vec<tilo_actions::shown::ActionDecision>, tilo_actions::remote::ActionCallError>,
     > {
+        if let Err(why) = self.0.held_launch(caller) {
+            return tilo_actions::remote::Pending::ready(Err(why));
+        }
         self.0.providers().map_or_else(
             || {
                 tilo_actions::remote::Pending::ready(Err(
@@ -819,6 +839,12 @@ impl AppActionBroker {
         running: tilo_actions::InvocationId,
     ) -> Result<tilo_actions::remote::Caller, String> {
         self.state.running_caller(app, workspace, running)
+    }
+
+    /// Check each call of a connection program this device started against `sources` from now
+    /// on: what the device attests about it must hold on every call ([`crate::LaunchSources`]).
+    pub fn check_launches_with(&self, sources: Arc<dyn crate::LaunchSources>) {
+        self.state.check_launches_with(sources);
     }
 
     /// Read what each application declared on the action api from

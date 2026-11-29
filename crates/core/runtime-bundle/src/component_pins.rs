@@ -93,6 +93,15 @@ impl BundleTrust {
             || !self.retained.is_empty()
     }
 
+    /// Whether `publisher` (hex) is a key the operator's list or the system's installed pins
+    /// name: never any key where nothing is listed, nor the identity one bundle retained.
+    #[must_use]
+    pub fn lists(&self, publisher: &str) -> bool {
+        self.publishers
+            .as_ref()
+            .is_some_and(|keys| keys.iter().any(|key| key.eq_ignore_ascii_case(publisher)))
+    }
+
     /// Apply policy to the manifest returned by the final signature/payload check.
     ///
     /// # Errors

@@ -21,6 +21,8 @@ mod authority;
 mod catalogue;
 mod routing;
 use tilo_actions::remote::argument_digest;
+/// Each call of a connection program, checked against what its device attests it runs.
+pub(crate) mod held_launch;
 mod invocation;
 use authority::*;
 #[cfg(test)]
@@ -498,6 +500,9 @@ pub struct AppBrokerState {
     /// What each application declared it may do on the action api under
     /// its own identity.
     app_action_access: RwLock<crate::app_actions::AppActionAccessResolver>,
+    /// What each call of a connection program is checked against ([`held_launch`]), once the
+    /// device that hosts the broker says it.
+    launch_sources: RwLock<Option<Arc<dyn held_launch::LaunchSources>>>,
     app_resource_kinds: RwLock<Option<crate::app_actions::AppResourceKindsResolver>>,
     /// Bumped whenever a pending or completed invocation changes, so hosts
     /// can refresh retained invocation projections exactly when needed and

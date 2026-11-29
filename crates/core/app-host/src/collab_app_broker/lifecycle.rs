@@ -870,6 +870,7 @@ impl AppBrokerState {
                 child_calls: Mutex::default(),
                 forwarded_calls: Mutex::default(),
                 ended_invocations: crate::automation::BrokerInvocations::default(),
+                launch_sources: RwLock::new(None),
                 app_action_access: RwLock::new(
                     services
                         .app_action_access
