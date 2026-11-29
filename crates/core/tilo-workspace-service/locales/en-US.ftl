@@ -119,6 +119,7 @@ tilo-devices-accessory-released = Say a device let go of an accessory
 tilo-devices-accessory-taken = Say a device connected an accessory
 tilo-devices-give-up-move = Give up moving an accessory
 tilo-devices-name-device = Rename a device
+tilo-devices-set-device-work = Run your work on a device or not
 tilo-devices-keep-agent = Keep the agent a device runs
 tilo-devices-revoke-device = Mark a device taken back
 tilo-devices-say-speaker-endpoints = Say the outputs and microphones a device offers to speaker groups

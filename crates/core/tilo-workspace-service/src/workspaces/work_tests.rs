@@ -12,6 +12,8 @@ use tilo_server_protocol::servers::person_workspace_id;
 use tilo_server_protocol::workspaces::Role;
 
 use super::fixtures::entry_join_as;
+use super::person_workspace;
+use super::person_workspace::devices::{DEVICES, Devices};
 use super::servers::{self, Servers};
 use super::tests::{guest_device, hosting_device, test_host};
 use super::*;
@@ -787,6 +789,78 @@ async fn a_firing_goes_to_its_starter_then_a_server_then_any_device() {
     assert!(
         takes_turn(workspaces, &workspace, &theirs).await.is_ok(),
         "an always-on server runs a member's automations for them"
+    );
+    host.shutdown().await;
+}
+
+/// The person can stop their work running on one of their devices, and start it again there:
+/// their own shortcut waits while their device is excluded and runs once they allow it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_person_can_stop_their_work_running_on_a_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let host = test_host(dir.path(), &key, &cert).await;
+    let workspaces = host.workspaces();
+    let workspace = workspaces.create("Home").await.unwrap().workspace;
+
+    // Their own device runs their work.
+    assert!(
+        takes_turn(
+            workspaces,
+            &workspace,
+            &firing(&cert, cert.device_public_key, 0)
+        )
+        .await
+        .is_ok(),
+        "their own device takes their shortcut"
+    );
+
+    // Their record of their devices keeps the device, and they stop running their work there.
+    let own = person_workspace_id(&cert.user_public_key);
+    workspaces
+        .create_workspace("Servers", Some(&own))
+        .await
+        .unwrap();
+    person_workspace::apply(workspaces, DEVICES, Devices::keeping(&cert).unwrap())
+        .await
+        .unwrap();
+    person_workspace::apply(
+        workspaces,
+        DEVICES,
+        Devices::setting_work(&cert.device_public_key, false),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        takes_turn(
+            workspaces,
+            &workspace,
+            &firing(&cert, cert.device_public_key, 0)
+        )
+        .await
+        .err(),
+        Some(NotTaken::Ineligible(Ineligible::Excluded)),
+        "their device no longer runs their work"
+    );
+
+    // Allowed again, it runs there once more.
+    person_workspace::apply(
+        workspaces,
+        DEVICES,
+        Devices::setting_work(&cert.device_public_key, true),
+    )
+    .await
+    .unwrap();
+    assert!(
+        takes_turn(
+            workspaces,
+            &workspace,
+            &firing(&cert, cert.device_public_key, 0)
+        )
+        .await
+        .is_ok(),
+        "their device runs their work again"
     );
     host.shutdown().await;
 }

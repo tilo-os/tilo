@@ -119,6 +119,7 @@ tilo-devices-accessory-released = Sagen, dass ein Gerät ein Zubehör freigegebe
 tilo-devices-accessory-taken = Sagen, dass ein Gerät ein Zubehör verbunden hat
 tilo-devices-give-up-move = Das Verschieben eines Zubehörs aufgeben
 tilo-devices-name-device = Ein Gerät umbenennen
+tilo-devices-set-device-work = Deine Arbeit auf einem Gerät ausführen oder nicht
 tilo-devices-keep-agent = Den Agenten behalten, den ein Gerät ausführt
 tilo-devices-revoke-device = Ein Gerät als zurückgenommen markieren
 tilo-devices-say-speaker-endpoints = Sagen, welche Ausgänge und Mikrofone ein Gerät für Lautsprechergruppen anbietet

@@ -51,7 +51,9 @@ use tilo_automation::source_change;
 use tilo_automation::{AutomationInvocationId, InvocationReport, Shortcut, TriggerSpec};
 
 use folders::{FolderChange, FolderWatch};
-use tilo_workspace_service::work::{Actor, Claim, NotTaken, Order, Turn, keep_done, takes_turn_in};
+use tilo_workspace_service::work::{
+    Actor, Claim, Ineligible, NotTaken, Order, Turn, keep_done, takes_turn_in,
+};
 use tilo_workspace_service::workspaces::Workspaces;
 
 /// How often the runner looks again with nothing written meanwhile: a schedule's fire time, a
@@ -1383,9 +1385,15 @@ impl Runner {
                         self.going.insert(lease, going);
                     }
                 }
-                // Another device may yet start it, or the one that claimed it may go quiet: it
-                // waits here meanwhile, however long no device can start it.
-                Err(NotTaken::Waiting { .. } | NotTaken::TakenBy(_) | NotTaken::Unwritten(_)) => {
+                // Another device may yet start it, or the one that claimed it may go quiet; or the
+                // person runs none of their work here and no device they allow has taken it yet.
+                // It waits here meanwhile, however long no device can start it.
+                Err(
+                    NotTaken::Waiting { .. }
+                    | NotTaken::TakenBy(_)
+                    | NotTaken::Unwritten(_)
+                    | NotTaken::Ineligible(Ineligible::Excluded),
+                ) => {
                     self.pending.insert(lease, Waiting { firing, turn });
                 }
                 Err(NotTaken::Done(_)) => {}

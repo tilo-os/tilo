@@ -434,6 +434,9 @@ pub enum Ineligible {
     OnBattery,
     /// The workspace does not let this device read the sealed records the app keeps.
     CannotReadSealed,
+    /// The person runs none of their work here: their own record of their devices excluded this
+    /// one ([`crate::workspaces::person_workspace::devices::Devices::set_device_work`]).
+    Excluded,
 }
 
 impl fmt::Display for Ineligible {
@@ -454,6 +457,7 @@ impl fmt::Display for Ineligible {
             Self::LacksCapability => "this device does not give the app a capability it needs",
             Self::OnBattery => "this device runs on its battery",
             Self::CannotReadSealed => "this device cannot read the app's sealed records",
+            Self::Excluded => "no device you allow runs this work",
         })
     }
 }
@@ -760,6 +764,18 @@ pub async fn offers_compute(workspaces: &Workspaces) -> bool {
         .is_some_and(|entry| entry.compute && !entry.retired)
 }
 
+/// Whether this device's person excluded it from running their work, as their record of their
+/// devices says ([`crate::workspaces::person_workspace::devices::Devices::set_device_work`]): their
+/// shortcuts, their agents' turns and the actions their other devices offload then wait for
+/// another device they allow.
+pub async fn excluded_from_work(workspaces: &Workspaces) -> bool {
+    use crate::workspaces::person_workspace::{self, devices};
+    let device = workspaces.device_cert().device_public_key;
+    person_workspace::read::<devices::Devices>(workspaces, devices::DEVICES)
+        .await
+        .is_ok_and(|record| record.excludes_work(&device))
+}
+
 /// This device's entry among the servers of the person whose root is `person`.
 async fn server_entry(workspaces: &Workspaces, person: &[u8; 32]) -> Option<servers::Server> {
     let device = workspaces.device_cert().device_public_key;
@@ -795,6 +811,9 @@ async fn eligibility(
         Turn::Invocation { requester, job, .. } => {
             if !offers_compute(workspaces).await {
                 return Err(Ineligible::OffersNoCompute);
+            }
+            if excluded_from_work(workspaces).await {
+                return Err(Ineligible::Excluded);
             }
             if !workspaces.serves_turn(workspace, job) {
                 return Err(Ineligible::CannotRun);
@@ -858,33 +877,75 @@ async fn eligibility(
             about,
             ..
         } => {
-            if let Some((app, record)) = about
-                && !workspaces
-                    .opens_record(device, workspace, app, record)
-                    .await
-            {
-                return Err(Ineligible::CannotOpen);
-            }
-            match actor {
-                // The workspace's host runs a member's shortcuts for them, as their saved proof
-                // says, so a member's automations go on while none of their own devices is up.
-                Some(Actor::Person(person)) => {
-                    let serving = hex::encode(workspaces.device_cert().user_public_key);
-                    if *person != serving && !hosts_shortcuts(workspaces).await {
-                        return Err(Ineligible::CannotActAs);
-                    }
-                    Ok(())
-                }
-                Some(Actor::Agent(agent)) => {
-                    let engine = workspaces.agent_keys().ok_or(Ineligible::RunsNoAgents)?;
-                    if !engine.acts_as(workspace, agent).await {
-                        return Err(Ineligible::CannotActAs);
-                    }
-                    Ok(())
-                }
-                None => once_unattributed_eligible(workspaces, workspace, device, address).await,
-            }
+            once_eligible(
+                workspaces,
+                workspace,
+                device,
+                address,
+                actor.as_ref(),
+                about.as_ref(),
+            )
+            .await
         }
+    }
+}
+
+/// Whether this device may take a turn that runs once, or why not: whether it opens the record
+/// the turn is about, and whether it may act as whoever the turn acts as.
+async fn once_eligible(
+    workspaces: &Workspaces,
+    workspace: &str,
+    device: [u8; 32],
+    address: &str,
+    actor: Option<&Actor>,
+    about: Option<&(String, String)>,
+) -> Result<(), Ineligible> {
+    if let Some((app, record)) = about
+        && !workspaces
+            .opens_record(device, workspace, app, record)
+            .await
+    {
+        return Err(Ineligible::CannotOpen);
+    }
+    match actor {
+        Some(Actor::Person(person)) => once_as_person(workspaces, person).await,
+        Some(Actor::Agent(agent)) => once_as_agent(workspaces, workspace, agent).await,
+        None => once_unattributed_eligible(workspaces, workspace, device, address).await,
+    }
+}
+
+/// Whether this device may run the workspace's work as `person`: their own device runs it unless
+/// their record of their devices excludes this one, and a server runs a member's shortcuts for
+/// them as their saved proof says, so their automations go on while none of their own devices is up.
+async fn once_as_person(workspaces: &Workspaces, person: &str) -> Result<(), Ineligible> {
+    let serving = hex::encode(workspaces.device_cert().user_public_key);
+    if person == serving {
+        if excluded_from_work(workspaces).await {
+            return Err(Ineligible::Excluded);
+        }
+        Ok(())
+    } else if hosts_shortcuts(workspaces).await {
+        Ok(())
+    } else {
+        Err(Ineligible::CannotActAs)
+    }
+}
+
+/// Whether this device may take an agent's turn: it acts only for its own person's agents, so that
+/// person's record of their devices decides whether their work runs here.
+async fn once_as_agent(
+    workspaces: &Workspaces,
+    workspace: &str,
+    agent: &str,
+) -> Result<(), Ineligible> {
+    if excluded_from_work(workspaces).await {
+        return Err(Ineligible::Excluded);
+    }
+    let engine = workspaces.agent_keys().ok_or(Ineligible::RunsNoAgents)?;
+    if engine.acts_as(workspace, agent).await {
+        Ok(())
+    } else {
+        Err(Ineligible::CannotActAs)
     }
 }
 
