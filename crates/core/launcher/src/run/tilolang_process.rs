@@ -65,12 +65,8 @@ fn own_storage_dir(named: &str) -> std::io::Result<std::path::PathBuf> {
 /// # Errors
 /// A name that is not two plain path components, no data directory, or one that cannot be made.
 pub fn own_storage(named: &str) -> std::io::Result<OwnedFd> {
-    use std::os::unix::fs::DirBuilderExt as _;
     let dir = own_storage_dir(named)?;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
+    make_storage_dir(&dir)?;
     let opened = std::fs::File::open(&dir)?;
     if !opened.metadata()?.is_dir() {
         return Err(std::io::Error::other(format!(
@@ -91,9 +87,56 @@ pub fn forget_spare_storage(named: &str) -> std::io::Result<()> {
     if named.split_once('/').map(|(workspace, _)| workspace) != Some(SPARE_STORAGE) {
         return Ok(());
     }
-    match std::fs::remove_dir_all(own_storage_dir(named)?) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        removed => removed,
+    remove_spare_storage_dir(&own_storage_dir(named)?)
+}
+
+/// Make the storage directory `dir`, with the directories that hold it, private to this
+/// account. A spare's storage stands in the directory of the spares, which the last spare to end
+/// removes ([`remove_spare_storage_dir`]): one that went as this was made is made again.
+///
+/// # Errors
+/// The directory cannot be made.
+pub fn make_storage_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let create = || {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+    };
+    for _ in 0..3 {
+        match create() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            made => return made,
+        }
+    }
+    create()
+}
+
+/// Remove `dir`, the storage of a spare that ended, and the directory of the spares
+/// ([`SPARE_STORAGE`]) with it once no other spare keeps storage there: no empty directory of a
+/// process that is gone is left behind.
+///
+/// # Errors
+/// Either is there and cannot be removed.
+pub fn remove_spare_storage_dir(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let Some(spares) = dir.parent() else {
+        return Ok(());
+    };
+    match std::fs::remove_dir(spares) {
+        Err(error)
+            if !matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Err(error)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -369,6 +412,32 @@ mod tests {
             .filter(|window| window[0] == flag)
             .map(|window| (window[1].clone(), window[2].clone()))
             .collect()
+    }
+
+    /// A spare's storage goes when it ends, and the directory of the spares goes with the last
+    /// one: no empty directory of a process that is gone stays behind, and a spare started after
+    /// it makes it again.
+    #[test]
+    fn the_last_spare_to_end_leaves_no_directory_of_the_spares() {
+        let data = tempfile::tempdir().unwrap();
+        let spares = data.path().join(SPARE_STORAGE);
+        let (first, second) = (spares.join("first"), spares.join("second"));
+        make_storage_dir(&first).unwrap();
+        make_storage_dir(&second).unwrap();
+        std::fs::write(first.join("kept"), b"an instance's").unwrap();
+        remove_spare_storage_dir(&first).unwrap();
+        assert!(
+            !first.exists() && second.is_dir(),
+            "the other spare's storage stays"
+        );
+        remove_spare_storage_dir(&second).unwrap();
+        assert!(
+            !spares.exists(),
+            "the last spare to end takes the directory of the spares"
+        );
+        remove_spare_storage_dir(&second).expect("storage already gone is no failure");
+        make_storage_dir(&first).unwrap();
+        assert!(first.is_dir(), "a later spare makes it again");
     }
 
     tilo_test_env::scenario! {

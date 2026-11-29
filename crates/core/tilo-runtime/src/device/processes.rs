@@ -1711,7 +1711,7 @@ impl Processes {
         let storage = if started_host.is_some() {
             None
         } else {
-            std::fs::create_dir_all(&path)?;
+            launcher::run::tilolang_process::make_storage_dir(&path)?;
             Some(path.clone())
         };
         // A spare runs no app: no workspace's refusals apply to it until a start takes it, and
@@ -2320,9 +2320,15 @@ fn let_go(spare: Spare) {
 
 /// Remove the storage of a process that kept it alone, once it ended.
 fn remove_storage(storage: &Path) {
-    if let Err(error) = std::fs::remove_dir_all(storage)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
+    // Spares run on Linux alone; anywhere else a process keeps no storage of its own.
+    #[cfg(target_os = "linux")]
+    let removed = launcher::run::tilolang_process::remove_spare_storage_dir(storage);
+    #[cfg(not(target_os = "linux"))]
+    let removed = match std::fs::remove_dir_all(storage) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    };
+    if let Err(error) = removed {
         tracing::warn!(%error, storage = %storage.display(), "a spare's storage stays");
     }
 }
