@@ -7,6 +7,7 @@
 //! The verdicts say how the window shows its controls; running an action is admitted on its own
 //! when it is called, by the same dispatch.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -107,52 +108,87 @@ pub(crate) fn declared(
 /// What `authority` says of `actions`, shown in a window open in `home`, for `actor` now: each
 /// the actor's ordinary answer in the workspace that keeps its record, and what a person reads when
 /// that workspace is not kept here or cannot be read.
+///
+/// Every action one workspace is asked about is asked in one read of its tree, not one read each:
+/// a window shows dozens of actions, and a launch hands their decisions before its first frame.
 fn decide_shown(
-    workspaces: &Workspaces,
+    authority: &(dyn WorkspaceAuthority + 'static),
     actor: &BrokerActor,
     home: Option<&str>,
     actions: &[ShownAction],
 ) -> Vec<ActionDecision> {
-    let authority: &(dyn WorkspaceAuthority + 'static) = workspaces;
     let now = tilo_clock::try_unix_now();
+    let workspace_of =
+        |action: &ShownAction| action.workspace.clone().or_else(|| home.map(str::to_owned));
     // Each action asked about, and what it is around it: the action as declared, and at each node
     // below that a grant names. A record made while the window is open takes the nearest.
-    let mut around = Vec::new();
+    let mut asked_about: BTreeMap<String, Vec<&ShownAction>> = BTreeMap::new();
     for action in actions {
-        let Some(workspace) = action.workspace.as_deref().or(home) else {
-            continue;
-        };
-        match authority.decide_in_workspace(workspace, |there| actor.shown_around(there, action)) {
-            Ok(more) => around.extend(more.into_iter().filter(|more| !actions.contains(more))),
-            Err(error) => {
-                tracing::warn!(%error, %workspace, "a shown action's workspace could not be read");
+        if let Some(workspace) = workspace_of(action) {
+            asked_about.entry(workspace).or_default().push(action);
+        }
+    }
+    let mut around = Vec::new();
+    for (workspace, group) in &asked_about {
+        if let Err(error) = authority.with_workspace(workspace, &mut |held| {
+            for action in group {
+                around.extend(
+                    actor
+                        .shown_around(held, action)
+                        .into_iter()
+                        .filter(|more| !actions.contains(more)),
+                );
             }
+        }) {
+            tracing::warn!(%error, %workspace, "a shown action's workspace could not be read");
         }
     }
     around.sort();
     around.dedup();
     let asked: Vec<ShownAction> = actions.iter().cloned().chain(around).collect();
-    let answered = &asked;
-    decide(answered, |action| {
-        // An answer besides those asked stands for a record the window did not ask about.
-        let action = &if actions.contains(action) {
+    // An answer besides those asked stands for a record the window did not ask about.
+    let standing = |action: &ShownAction| {
+        if actions.contains(action) {
             action.clone()
         } else {
             action.on_any_record()
-        };
-        let Some(now) = now else {
-            tracing::warn!("shown actions cannot be decided without the policy clock");
+        }
+    };
+    let mut verdicts: BTreeMap<ShownAction, ActionVerdict> = BTreeMap::new();
+    match now {
+        None => tracing::warn!("shown actions cannot be decided without the policy clock"),
+        Some(now) => {
+            let mut answers: BTreeMap<String, Vec<ShownAction>> = BTreeMap::new();
+            for action in &asked {
+                let action = standing(action);
+                if let Some(workspace) = workspace_of(&action) {
+                    answers.entry(workspace).or_default().push(action);
+                }
+            }
+            for (workspace, group) in &answers {
+                if let Err(error) = authority.with_workspace(workspace, &mut |held| {
+                    for action in group {
+                        verdicts.insert(action.clone(), actor.shown_verdict(held, action, now));
+                    }
+                }) {
+                    tracing::warn!(%error, %workspace, "a shown action's workspace could not be read");
+                }
+            }
+        }
+    }
+    let without_clock = now.is_none();
+    decide(&asked, |action| {
+        if without_clock {
             return ActionVerdict::Refused(UNREADABLE.into());
-        };
-        let Some(workspace) = action.workspace.as_deref().or(home) else {
+        }
+        let action = standing(action);
+        if workspace_of(&action).is_none() {
             return ActionVerdict::Refused(NOT_HERE.into());
-        };
-        authority
-            .decide_in_workspace(workspace, |held| actor.shown_verdict(held, action, now))
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, %workspace, "a shown action's workspace could not be read");
-                ActionVerdict::Refused(UNREADABLE.into())
-            })
+        }
+        verdicts
+            .get(&action)
+            .cloned()
+            .unwrap_or_else(|| ActionVerdict::Refused(UNREADABLE.into()))
     })
 }
 
@@ -238,5 +274,56 @@ impl ActionProvider for Shown {
             return Pending::ready(Ok(now));
         }
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// An authority that answers nothing and counts how often its tree is read.
+    struct Reads(AtomicUsize);
+
+    impl WorkspaceAuthority for Reads {
+        fn with_tree(
+            &self,
+            _read: &mut dyn FnMut(&tilo_desktop_model::Layout),
+        ) -> Result<(), String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    /// A window showing many actions of one workspace asks that workspace once for what stands
+    /// around them and once for their verdicts, not once per action: a launch hands their
+    /// decisions before the window's first frame.
+    #[test]
+    fn a_windows_actions_are_read_once_a_workspace_and_not_once_an_action() {
+        let authority = Reads(AtomicUsize::new(0));
+        let need = tilo_actions::ActionNeed::of(tilo_actions::ActionKind::Undoable);
+        let workspace = "3f1e4a02-0000-4000-8000-000000000001".to_owned();
+        let nodes: Vec<String> = (0..8)
+            .map(|n| format!("person:test.playback/{n}"))
+            .collect();
+        let actions: Vec<ShownAction> = nodes
+            .iter()
+            .map(|node| {
+                ShownAction::new(
+                    Some(&workspace),
+                    "so.tilo.notes",
+                    ("test.playback", node.as_str(), "mute"),
+                    &need,
+                )
+            })
+            .collect();
+        let decisions = decide_shown(&authority, &BrokerActor::person("Ada"), None, &actions);
+        assert_eq!(decisions.len(), actions.len(), "each action is answered");
+        assert_eq!(
+            authority.0.load(Ordering::Relaxed),
+            2,
+            "one read for what stands around the actions, one for their verdicts"
+        );
     }
 }
