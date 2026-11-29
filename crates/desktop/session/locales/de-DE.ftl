@@ -134,6 +134,9 @@ refused-write-body = Deine Änderung bleibt auf den Geräten, die sie angenommen
 settings-app-name = Einstellungen
 settings-not-saved-title = Einstellung nicht gespeichert
 settings-not-saved-body = Die Änderung ist gespeichert, aber die Programme dieses Rechners konnten sie nicht erfahren, deshalb handeln sie womöglich noch nach dem, was vorher eingestellt war. { $reason }
+settings-not-changed-title = Einstellungen nicht geändert
+settings-unanswered-body = Das Gerät, das deine Einstellungen aufbewahrt, hat nicht geantwortet, deshalb wurde deine Änderung an { $sections } nicht vorgenommen. Versuche es noch einmal, sobald es antwortet.
+settings-refused-body = Dein Arbeitsbereich hat deine Änderung an { $sections } nicht übernommen: { $reason }
 
 ## Diese Sitzung nimmt an der Zusammenarbeit des Arbeitsbereichs nicht teil: was
 ## die Person hier tut, erreicht kein anderes Gerät, und nichts von anderen erreicht

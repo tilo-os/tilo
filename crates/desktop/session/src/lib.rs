@@ -55,6 +55,10 @@ pub mod daemon_fixture;
 /// (`dev-overrides`), and only while `TILO_ALLOC_SITES` asks.
 #[cfg(all(target_os = "linux", feature = "dev-overrides"))]
 pub mod dev_alloc_sites;
+/// A device's daemon that keeps back its answers to the calls a test names, until the test lets
+/// them through: what a busy or stuck daemon is to the session.
+#[cfg(any(test, feature = "test-support"))]
+pub mod quiet_daemon;
 /// The session's allocator: the allocation-site probe's in a development build, the system's
 /// otherwise (a release build carries no wrapper at all).
 #[cfg(all(target_os = "linux", feature = "dev-overrides"))]

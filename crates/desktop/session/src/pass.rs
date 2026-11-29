@@ -899,6 +899,14 @@ impl Session {
                 .borrow()
                 .tell(&crate::notices::settings_not_saved_notice(&reason));
         }
+        // What the person set or took back that their workspace did not take is said too: the
+        // settings show what the workspace holds again, and the person knows why.
+        for refused in self.shared.settings.take_refused() {
+            self.shared
+                .notifications
+                .borrow()
+                .tell(&crate::notices::settings_not_changed_notice(&refused));
+        }
         // What was handed to an agent, and what was sent since the last look, by a box, an agent
         // or a script.
         self.shared.deliver_hands();

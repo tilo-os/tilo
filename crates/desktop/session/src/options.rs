@@ -213,6 +213,11 @@ pub struct Options {
     /// front of a login it did not start shows as the cause. `None`: no refusal to show.
     #[cfg(unix)]
     pub shell_link_refusal: Option<String>,
+    /// How long a read of the device's daemon waits for its answer before the session stops
+    /// waiting and shows the read as unanswered. `None`: the half minute a person's desktop gives
+    /// it ([`tilo_session_client::daemon_documents::ASK_DEADLINE`]); a test of a daemon that does
+    /// not answer gives it less.
+    pub daemon_answers_within: Option<std::time::Duration>,
     /// The person's settings, installed as this process's by whoever starts the session before it
     /// reads any of them: the desktop services and the session's own config read them before the
     /// session is built, and a watch on the settings follows only a source installed when it is
@@ -419,6 +424,7 @@ impl Default for Options {
             shell_link: None,
             #[cfg(unix)]
             shell_link_refusal: None,
+            daemon_answers_within: None,
             #[cfg(target_os = "linux")]
             settings: None,
             #[cfg(unix)]

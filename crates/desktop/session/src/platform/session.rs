@@ -429,6 +429,9 @@ impl Session {
             crate::broker_services::session_documents(
                 daemon_link.clone(),
                 tilo_rt::app().handle().clone(),
+                options
+                    .daemon_answers_within
+                    .unwrap_or(tilo_session_client::daemon_documents::ASK_DEADLINE),
             );
         // What a text that names an app's type does when the text names nothing held: ask that
         // app, through the search action its package tags `outside:<origin>.search` (shell.md §8,

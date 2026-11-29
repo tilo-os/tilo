@@ -121,7 +121,7 @@ const SLOW_ASK: std::time::Duration = std::time::Duration::from_secs(2);
 /// How long a blocking ask waits for the daemon's answer before it fails, saying what it asked,
 /// how long it waited, and whether the runtime that carries the link ever ran it: a daemon
 /// answers a desktop's ask in milliseconds, so one that waits this long waits on something held.
-pub(crate) const ASK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+pub const ASK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 /// What a blocking ask the daemon did not answer in time says first ([`ASK_DEADLINE`]): a caller
 /// tells a daemon that did not answer apart from one that refused.
 pub const DID_NOT_ANSWER: &str = "the device's daemon did not answer";
@@ -251,6 +251,8 @@ struct Inner {
     /// The one thread that drives [`Self::runtime`] when it has only one: a blocking ask made on
     /// it waits for frames only it could carry.
     driver: Arc<std::sync::OnceLock<std::thread::ThreadId>>,
+    /// How long a blocking ask waits for the daemon's answer before it fails ([`ASK_DEADLINE`]).
+    deadline: std::time::Duration,
 }
 
 impl std::fmt::Debug for DaemonShell {
@@ -265,6 +267,18 @@ impl DaemonShell {
     /// The shell's connection to the daemon over `link`, carried on `runtime`.
     #[must_use]
     pub fn new(link: Result<ShellClient, String>, runtime: tokio::runtime::Handle) -> Self {
+        Self::answering_within(link, runtime, ASK_DEADLINE)
+    }
+
+    /// [`Self::new`], whose blocking asks give up on the daemon after `deadline` rather than
+    /// [`ASK_DEADLINE`]: what a test of a daemon that does not answer waits for, in place of the
+    /// half minute a person's desktop gives it.
+    #[must_use]
+    pub fn answering_within(
+        link: Result<ShellClient, String>,
+        runtime: tokio::runtime::Handle,
+        deadline: std::time::Duration,
+    ) -> Self {
         let driver = Arc::new(std::sync::OnceLock::new());
         if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread {
             let noted = Arc::clone(&driver);
@@ -277,6 +291,7 @@ impl DaemonShell {
                 link,
                 runtime,
                 driver,
+                deadline,
             }),
         }
     }
@@ -338,11 +353,11 @@ impl DaemonShell {
         // and a wait on the desktop's own loop is moved off it.
         let mut said = false;
         let answered = loop {
-            match answer.recv_timeout(SLOW_ASK) {
+            match answer.recv_timeout(SLOW_ASK.min(self.inner.deadline)) {
                 Ok(answered) => break answered,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     let waited = tilo_clock::now().saturating_duration_since(asked);
-                    if waited >= ASK_DEADLINE {
+                    if waited >= self.inner.deadline {
                         return Err(unanswered(
                             &asking,
                             waited,
@@ -1128,7 +1143,14 @@ pub fn on_daemon(
     link: Result<ShellClient, String>,
     runtime: tokio::runtime::Handle,
 ) -> (Arc<dyn DeviceDocuments>, Arc<dyn DeviceWrites>, DaemonShell) {
-    let shell = DaemonShell::new(link, runtime);
+    on_shell(DaemonShell::new(link, runtime))
+}
+
+/// The documents and writes of the device's daemon on `shell`, and `shell` itself.
+#[must_use]
+pub fn on_shell(
+    shell: DaemonShell,
+) -> (Arc<dyn DeviceDocuments>, Arc<dyn DeviceWrites>, DaemonShell) {
     (
         Arc::new(DaemonDocuments(shell.clone())),
         Arc::new(DaemonWrites(shell.clone())),

@@ -185,19 +185,35 @@ tilo_test_env::scenario! {
             .unwrap();
         settings.sync();
         let me = [PERSON.to_owned()];
+        // A step is asked where the person pressed, and taken on the thread that carries the
+        // changes: the press never waits on the store's history.
+        let step = |undo: bool| {
+            assert!(settings.step("appearance", None, undo, &me).unwrap(), "the step is asked");
+            settings.sync();
+        };
         assert!(settings.step("appearance", None, true, &me).unwrap());
+        assert_eq!(
+            mode(&settings),
+            Some(json!("dark")),
+            "asking the step reads no history: it is taken with the next carry"
+        );
+        settings.sync();
         assert_eq!(mode(&settings), None, "the person's choice is taken back");
         assert_eq!(
             settings.load()["appearance"]["accent"],
             json!("teal"),
             "what the agent did stays"
         );
-        assert!(!settings.step("appearance", None, true, &me).unwrap(), "nothing more of theirs");
-        assert!(settings.step("appearance", None, false, &me).unwrap());
+        step(true);
+        assert_eq!(mode(&settings), None, "nothing more of theirs");
+        assert_eq!(settings.load()["appearance"]["accent"], json!("teal"));
+        step(false);
         assert_eq!(mode(&settings), Some(json!("dark")));
-        assert!(!settings.step("appearance", None, false, &me).unwrap());
-        assert!(settings.step("appearance", None, true, &me).unwrap(), "a redo is undone in turn");
-        assert_eq!(mode(&settings), None);
+        step(false);
+        assert_eq!(mode(&settings), Some(json!("dark")), "nothing more to bring back");
+        step(true);
+        assert_eq!(mode(&settings), None, "a redo is undone in turn");
+        assert!(settings.take_deferred_failures().is_empty());
     }
 
     phase a_conditional_change_over_a_newer_one_is_superseded;

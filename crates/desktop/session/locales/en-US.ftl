@@ -127,6 +127,9 @@ refused-write-body = Your change stays on the devices that took it: { $reason }.
 settings-app-name = Settings
 settings-not-saved-title = Setting not saved
 settings-not-saved-body = The change is kept, but this computer's programs could not be told about it, so they may still act on what was set before. { $reason }
+settings-not-changed-title = Settings not changed
+settings-unanswered-body = The device that keeps your settings didn't answer, so your change to { $sections } wasn't made. Try again once it answers.
+settings-refused-body = Your workspace didn't take your change to { $sections }: { $reason }
 
 ## This session is not taking part in the workspace's collaboration: what the
 ## person does here reaches no other device, and nothing anyone else does

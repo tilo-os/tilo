@@ -579,6 +579,32 @@ pub(crate) fn settings_not_saved_notice(reason: &str) -> Notice {
     )
 }
 
+/// The notice that the person's workspace did not take a change of their settings, or a step
+/// taken back: the device that keeps it did not answer, or the workspace refused it, saying why.
+pub(crate) fn settings_not_changed_notice(refused: &settings_store::DeferredFailure) -> Notice {
+    let sections = refused.sections.join(", ");
+    let body = if refused
+        .error
+        .contains(tilo_session_client::daemon_documents::DID_NOT_ANSWER)
+    {
+        t_args("settings-unanswered-body", &[("sections", sections.into())])
+    } else {
+        t_args(
+            "settings-refused-body",
+            &[
+                ("sections", sections.into()),
+                ("reason", refused.error.clone().into()),
+            ],
+        )
+    };
+    Notice::new(
+        t("settings-app-name"),
+        2,
+        t("settings-not-changed-title"),
+        body,
+    )
+}
+
 /// The notice that this session has no collaboration: what the person does here stays on this
 /// computer, and `reason` says why their other devices and the people they work with see none of
 /// it.

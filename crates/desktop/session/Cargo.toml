@@ -498,7 +498,7 @@ tilo-auth = { path = "../../os/tilo-auth", default-features = false }
 # Checks a password for the lock screen, through the unlock helper.
 bounded-command = { package = "tilo-bounded-command", path = "../../platform/bounded-command" }
 # The line framing an app's shell-ui connection speaks.
-wire-frame = { package = "tilo-wire-frame", path = "../../platform/wire-frame" }
+wire-frame = { package = "tilo-wire-frame", path = "../../platform/wire-frame", features = ["postcard"] }
 xkeysym = "0.2.1"
 zbus = { workspace = true, features = ["tokio"] }
 # The workspace-hack's native feature set does not build for wasm32.

@@ -59,6 +59,18 @@ struct Pending {
     undoable: bool,
 }
 
+/// A step of a section's history someone asked to take back (`undo`) or bring back, waiting to be
+/// asked of the store.
+struct Step {
+    section: String,
+    app: Option<String>,
+    undo: bool,
+    invokers: Vec<String>,
+    /// How many of the changes waiting for the store were made before it was asked: those are
+    /// written first, so the step takes back what its maker saw.
+    after: usize,
+}
+
 #[derive(Default)]
 struct State {
     /// What each resource held when last read or written, by its address.
@@ -69,6 +81,10 @@ struct State {
     seen: BTreeMap<Address, String>,
     /// Changes not yet written to the store, oldest first.
     pending: Vec<Pending>,
+    /// Steps taken back or brought back that are not yet asked of the store, oldest first: taken
+    /// on the thread that carries the changes ([`WorkspaceSettings::sync`]), never on the one
+    /// that asked for them.
+    steps: Vec<Step>,
     /// What every reader reads: [`Self::stored`], with [`Self::pending`] over it.
     view: Map<String, Value>,
     failures: Vec<DeferredFailure>,
@@ -300,19 +316,36 @@ impl WorkspaceSettings {
             return;
         };
         let device = stores.device();
-        let mut carried = false;
+        let (mut carried, mut stepped) = (false, false);
         loop {
             let (pending, made, kept) = {
                 let mut state = self.state.lock_recover();
+                if state
+                    .steps
+                    .first()
+                    .is_some_and(|step| step.after == 0 || state.pending.is_empty())
+                {
+                    let step = state.steps.remove(0);
+                    drop(state);
+                    self.take_step(stores.as_ref(), &step);
+                    stepped = true;
+                    continue;
+                }
                 if state.pending.is_empty() {
                     drop(state);
                     if carried {
                         self.keep();
                     }
+                    if stepped {
+                        self.refresh();
+                    }
                     return;
                 }
                 carried = true;
                 let pending = state.pending.remove(0);
+                for step in &mut state.steps {
+                    step.after = step.after.saturating_sub(1);
+                }
                 (pending, state.made.clone(), state.stored.clone())
             };
             let invocation = uuid::Uuid::new_v4().to_string();
@@ -503,6 +536,45 @@ impl WorkspaceSettings {
         {
             Reply::Versions(versions) => Ok(versions),
             _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Ask the store for `step`: the newest change of its maker's it takes back (or the undo it
+    /// takes back, to bring a change back), read from the section's history. One the store did not
+    /// answer or refused is kept for whoever made it to say so, as a refused change is
+    /// ([`SettingsSource::take_deferred_failures`]).
+    fn take_step(&self, stores: &dyn Stores, step: &Step) {
+        let address = placement::address(&step.section, step.app.as_deref(), &stores.device());
+        let taken = self
+            .history_of(&step.section, step.app.as_deref())
+            .map_err(|error| error.to_string())
+            .and_then(|versions| {
+                let Some((invocation, verb)) = step_of(&versions, step.undo, &step.invokers) else {
+                    return Ok(());
+                };
+                let stamp = Stamp {
+                    verb,
+                    invoker: step.invokers.first().cloned().unwrap_or_default(),
+                    invocation: uuid::Uuid::new_v4().to_string(),
+                    undoes: Some(invocation.clone()),
+                    moment: tilo_clock::try_unix_now_ns().unwrap_or_default(),
+                    ..Stamp::default()
+                };
+                stores
+                    .command(address.holder, Command::Undo { invocation, stamp })
+                    .map(drop)
+            });
+        let mut state = self.state.lock_recover();
+        state.seen.remove(&address);
+        if let Err(error) = taken {
+            tracing::warn!(%error, section = %step.section, "a settings step was not taken");
+            state.failures.push(DeferredFailure {
+                sections: vec![step.section.clone()],
+                error,
+            });
+            drop(state);
+            settings_store::note_deferred_failure();
+            self.moved();
         }
     }
 }
@@ -879,31 +951,27 @@ impl SettingsSource for WorkspaceSettings {
         undo: bool,
         invokers: &[String],
     ) -> std::io::Result<bool> {
-        self.sync();
         let Some(stores) = self.stores() else {
             // No workspace holds the settings yet: what waits on the device is taken back
             // here, so a change is undoable from the moment it is made.
             return Ok(self.step_kept(section, app, undo, invokers));
         };
-        let address = placement::address(section, app, &stores.device());
-        let Some((invocation, verb)) = step_of(&self.history_of(section, app)?, undo, invokers)
-        else {
-            return Ok(false);
-        };
-        let own = uuid::Uuid::new_v4().to_string();
-        let stamp = Stamp {
-            verb,
-            invoker: invokers.first().cloned().unwrap_or_default(),
-            invocation: own,
-            undoes: Some(invocation.clone()),
-            moment: tilo_clock::try_unix_now_ns().unwrap_or_default(),
-            ..Stamp::default()
-        };
-        stores
-            .command(address.holder, Command::Undo { invocation, stamp })
-            .map_err(std::io::Error::other)?;
-        self.state.lock_recover().seen.remove(&address);
-        self.refresh();
+        // Which step it is lies in the section's history, which the device keeps: reading it is a
+        // round trip the caller (a press in the session) must not wait on. The step is asked on
+        // the thread that carries the changes, after the ones made before it, and what it changed
+        // reaches every reader as the settings take in what moved.
+        {
+            let mut state = self.state.lock_recover();
+            let after = state.pending.len();
+            state.steps.push(Step {
+                section: section.to_owned(),
+                app: app.map(str::to_owned),
+                undo,
+                invokers: invokers.to_vec(),
+                after,
+            });
+        }
+        stores.wake();
         Ok(true)
     }
 

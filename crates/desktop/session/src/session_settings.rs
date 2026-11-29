@@ -230,6 +230,13 @@ impl SessionSettings {
         leave(self.publisher.as_ref(), publication, &self.failed);
     }
 
+    /// The changes and steps the person's workspace did not take since the last look, each once:
+    /// refused, or not answered by the device that keeps it. What the loop tells the person, since
+    /// what they set or took back is not what the workspace holds.
+    pub(crate) fn take_refused(&self) -> Vec<settings_store::DeferredFailure> {
+        settings_store::SettingsSource::take_deferred_failures(self.settings.as_ref())
+    }
+
     /// Why the settings were last not left for the processes outside the session, once: what the
     /// loop tells the person, since this computer's programs may act on what was set before.
     pub(crate) fn take_failure(&self) -> Option<String> {
@@ -310,14 +317,15 @@ struct SessionStores {
 
 impl Stores for SessionStores {
     fn command(&self, _holder: Holder, command: Command) -> Result<Reply, String> {
-        self.daemon
-            .runtime()
-            .block_on(crate::broker_services::daemon_resource_command(
-                &self.daemon,
-                self.workspace.clone(),
-                settings_store::workspace::SURFACE_APP.to_owned(),
-                &command,
-            ))
+        // Asked on the settings' own thread, never the loop's: a daemon that does not answer fails
+        // the command after the connection's deadline, and the person is told what did not reach
+        // their workspace, rather than the thread waiting on it for good.
+        crate::broker_services::daemon_resource_command_waiting(
+            &self.daemon,
+            self.workspace.clone(),
+            settings_store::workspace::SURFACE_APP.to_owned(),
+            &command,
+        )
     }
 
     fn readers(&self, _holder: Holder) -> String {
