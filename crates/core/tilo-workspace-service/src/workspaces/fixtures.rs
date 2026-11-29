@@ -772,6 +772,53 @@ pub async fn install_app_rooted(
     Ok(())
 }
 
+/// A workspace an older build made, brought over as a start serves it: `installed` is the version
+/// its governance's map names, as every build before the apps resource wrote it, and its store
+/// holds none of its apps, so the bring-over writes the records and roots each app it brought in,
+/// with no window of it open. Answers the workspace it made.
+///
+/// # Errors
+/// The workspace could not be made or served here, or refused the change.
+pub async fn bring_over_a_workspace_an_older_build_made(
+    workspaces: &Workspaces,
+    name: &str,
+    installed: &tilo_peer_state::InstalledApp,
+    key: &SigningKey,
+) -> Result<String, String> {
+    let keeping = uuid::Uuid::new_v4().to_string();
+    let workspace = workspaces
+        .create_workspace_keeping_its_apps(name, &keeping)
+        .await?
+        .workspace;
+    bring_over_as_a_start_does(workspaces, &workspace, installed, key).await?;
+    Ok(workspace)
+}
+
+/// The bring-over a start runs on `workspace`: `installed` is kept as the version its governance's
+/// map names, as every build before the apps resource wrote it, and the workspace's apps are
+/// written to its store and rooted as an install leaves them.
+///
+/// # Errors
+/// The workspace is not served here, or refused the change.
+pub async fn bring_over_as_a_start_does(
+    workspaces: &Workspaces,
+    workspace: &str,
+    installed: &tilo_peer_state::InstalledApp,
+    key: &SigningKey,
+) -> Result<(), String> {
+    let state = workspaces
+        .workspace(workspace)
+        .await
+        .map_err(|error| error.to_string())?;
+    {
+        let hosted = state.lock().await;
+        hosted
+            .peer()
+            .write_versions_map_as_before(installed, key, tilo_clock::wall())?;
+    }
+    workspaces.bring_apps_over(workspace).await
+}
+
 /// Uninstall `app` from `workspace` as the person this service's device acts for: the app's
 /// record goes, and with it the grant of its own records installing gave it, as the
 /// `uninstall-app` action takes both away.
