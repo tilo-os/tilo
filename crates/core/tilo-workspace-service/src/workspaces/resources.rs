@@ -555,18 +555,26 @@ impl Resources {
         self.readers = Some(readers);
     }
 
-    /// The reader set the store knows `doc` by.
+    /// The reader set the store knows `doc` by: none for a document it holds but has not
+    /// placed yet, which names no readers.
     fn readers(&self, doc: &str) -> Option<String> {
-        self.store_mut().index().readers(doc).map(str::to_owned)
+        self.store_mut()
+            .index()
+            .readers(doc)
+            .filter(|readers| !readers.is_empty())
+            .map(str::to_owned)
     }
 
     /// [`Self::readers`] while the workspace is read, not held alone.
     pub(super) fn known_readers(&self, doc: &str) -> Option<String> {
         use tilo_lock::MutexRecover as _;
+        // A document the store holds but has not placed names no readers yet: its set is not
+        // known here, and its keys are asked of the set the device's key service keeps for it.
         self.store
             .lock_recover()
             .index()
             .readers(doc)
+            .filter(|readers| !readers.is_empty())
             .map(str::to_owned)
     }
 
