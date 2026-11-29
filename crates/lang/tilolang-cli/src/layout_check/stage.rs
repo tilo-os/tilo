@@ -2034,6 +2034,9 @@ mod tests {
         fn heard(node: &tilo_ui_base::a11y::AccessNode, out: &mut Vec<String>) {
             out.extend(node.value.clone());
             out.extend(node.name.clone());
+            // A row's secondary line is said as its description, so a reader hears it after the
+            // name: what a step belongs to is written there.
+            out.extend(node.description.clone());
             for child in &node.children {
                 heard(child, out);
             }
