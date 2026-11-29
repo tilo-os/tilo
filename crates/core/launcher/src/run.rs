@@ -1479,7 +1479,11 @@ pub(crate) fn verified_original_manifest(
     let app = opts.app_id.as_deref().ok_or_else(refusal)?;
     let installed = original_catalog(opts)?
         .find(app)
-        .map_err(|_| refusal())?
+        .map_err(|error| {
+            LaunchError::InvalidServiceLaunch(format!(
+                "the store this launch names cannot be read: {error}"
+            ))
+        })?
         .ok_or_else(|| {
             LaunchError::InvalidServiceLaunch(format!(
                 "{app} is not installed in this device's store"
@@ -1492,8 +1496,8 @@ pub(crate) fn verified_original_manifest(
 /// and handed it, else the ones this process's environment names.
 fn original_catalog(opts: &LaunchOptions) -> Result<package_store::Catalog, LaunchError> {
     let Some(store) = &opts.apps_store else {
-        return package_store::Catalog::from_env().map_err(|_| {
-            LaunchError::InvalidServiceLaunch("original signed package launch changed".into())
+        return package_store::Catalog::from_env().map_err(|error| {
+            LaunchError::InvalidServiceLaunch(format!("no app store is readable: {error}"))
         });
     };
     let system = store
