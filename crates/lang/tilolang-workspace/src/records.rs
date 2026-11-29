@@ -521,6 +521,7 @@ impl Opened {
             self.run_of.clone().map(|shortcut| Run {
                 id: shortcut,
                 title: String::new(),
+                declared: None,
             })
         });
         let ran = run.is_some();
@@ -766,6 +767,7 @@ impl Opened {
         let run = context.group.as_ref().map(|group| Run {
             id: group.id.clone(),
             title: group.label.clone().unwrap_or_default(),
+            declared: group.declared_id.clone(),
         });
         // What the action writes is stamped with the invocation it serves, so the workspace's
         // history tells the step by the call that made it.
@@ -1062,6 +1064,7 @@ impl Records for crate::Service {
         store.set_run(Some(Run {
             id: id.to_owned(),
             title: title.to_owned(),
+            declared: None,
         }));
         // The undo serves the call that asked for it: it carries the call's invocation and
         // keeps what its caller signed, as every write made for a call does.

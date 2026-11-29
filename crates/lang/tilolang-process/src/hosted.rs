@@ -5206,6 +5206,7 @@ impl Hosted {
             .map(|group| tilolang_tilo::runtime::store::Run {
                 id: group.id.clone(),
                 title: group.label.clone().unwrap_or_default(),
+                declared: group.declared_id.clone(),
             });
         // Held to the end of the invocation, whichever way it ends: what a host verb it names
         // writes after it is built (a block run) is a step of the work too.

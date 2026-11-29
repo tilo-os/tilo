@@ -766,6 +766,10 @@ pub struct Run {
     /// What the run was asked, as it was titled when it ran.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// The id the caller gave the run, when it named it (a migration's run): what it finds the
+    /// run's changes by in history, where `id` is the host's group of its whole connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared: Option<String>,
 }
 
 impl Run {

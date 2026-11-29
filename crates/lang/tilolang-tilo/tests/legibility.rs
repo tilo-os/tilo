@@ -35,6 +35,7 @@ pub(crate) fn in_run(replica: &Replica, title: &str) {
         .set_run(Some(tilolang_tilo::runtime::store::Run {
             id: RUN.to_owned(),
             title: title.to_owned(),
+            declared: None,
         }));
 }
 

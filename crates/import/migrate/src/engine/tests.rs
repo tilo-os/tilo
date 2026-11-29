@@ -463,6 +463,18 @@ fn a_runs_change_in_effect_is_found_by_the_id_history_keeps() {
         super::RunInHistory::Undone,
         "a run someone undid already is there, with nothing left to take back"
     );
+    // A tilolang record's history keeps the run's id with the run, and says a change is undone
+    // by the later version that undoes its invocation.
+    let record = serde_json::json!({"versions": [
+        {"change": "e1", "invocation": "i1", "task": {"id": "agent-session:s", "declared": "migrate-thunderbird-1"}},
+        {"change": "e2", "invocation": "i2", "task": {"id": "agent-session:s", "declared": "migrate-thunderbird-1"}},
+        {"change": "e3", "invocation": "i3", "undoes": "i2"},
+    ]});
+    assert_eq!(
+        super::run_in_history(Some(&record), "migrate-thunderbird-1"),
+        super::RunInHistory::InEffect("e1".to_owned()),
+        "a tilolang record's run is found by its id, its undone change passed over"
+    );
     assert_eq!(
         super::run_in_history(None, "migrate-linear-5"),
         super::RunInHistory::Absent,

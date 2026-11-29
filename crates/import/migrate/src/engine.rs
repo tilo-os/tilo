@@ -673,7 +673,9 @@ pub enum RunInHistory {
 }
 
 /// What a record's `history` answer holds of the run `run`: History keeps with each change the id
-/// of the run its agent said it is a step of (`actor.declared`).
+/// of the run its agent said it is a step of (`actor.declared`; a tilolang record's history keeps
+/// it with the run, `task.declared`). A change is undone when History says so, or, in a tilolang
+/// record's, when a later version undoes its invocation.
 fn run_in_history(history: Option<&Value>, run: &str) -> RunInHistory {
     let entries = history
         .and_then(|value| {
@@ -682,16 +684,31 @@ fn run_in_history(history: Option<&Value>, run: &str) -> RunInHistory {
                 .find_map(|key| value.get(*key).and_then(Value::as_array).cloned())
         })
         .unwrap_or_default();
+    let undone_invocations: std::collections::HashSet<&str> = entries
+        .iter()
+        .filter_map(|entry| entry.get("undoes").and_then(Value::as_str))
+        .collect();
+    let undone = |entry: &Value| {
+        entry.get("undone").and_then(Value::as_bool) == Some(true)
+            || entry
+                .get("invocation")
+                .and_then(Value::as_str)
+                .is_some_and(|invocation| undone_invocations.contains(invocation))
+    };
     let mut of_run = entries
         .iter()
         .rev()
-        .filter(|entry| entry.pointer("/actor/declared").and_then(Value::as_str) == Some(run))
+        .filter(|entry| {
+            ["/actor/declared", "/task/declared"]
+                .iter()
+                .any(|at| entry.pointer(at).and_then(Value::as_str) == Some(run))
+        })
         .peekable();
     if of_run.peek().is_none() {
         return RunInHistory::Absent;
     }
     of_run
-        .find(|entry| entry.get("undone").and_then(Value::as_bool) != Some(true))
+        .find(|entry| !undone(entry))
         .and_then(|entry| entry.get("change").and_then(Value::as_str))
         .map_or(RunInHistory::Undone, |change| {
             RunInHistory::InEffect(change.to_owned())

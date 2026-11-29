@@ -1279,15 +1279,7 @@ impl ResourceStore {
             acted_for,
             context,
             signed: self.inner.serving_signed.borrow().clone(),
-            group: self
-                .inner
-                .run
-                .borrow()
-                .clone()
-                .map(|run| tilo_resource_store::Group {
-                    id: run.id,
-                    label: run.title,
-                }),
+            group: self.inner.run.borrow().clone().map(group_of),
             // Under a call its person signed, the move is that call's; else one of its own.
             invocation: self
                 .serving()
@@ -4550,10 +4542,7 @@ impl ResourceStore {
                 .group
                 .clone()
                 .or_else(|| self.inner.run.borrow().clone())
-                .map(|run| tilo_resource_store::Group {
-                    id: run.id,
-                    label: run.title,
-                }),
+                .map(group_of),
             suggested_by: String::new(),
             // The arguments of an action someone invoked, never a bound control's edit or the
             // platform's own write: those carry what the document already holds, or a mark.
@@ -4664,10 +4653,7 @@ impl ResourceStore {
             } else {
                 serde_json::Value::Array(stamp.args)
             },
-            run: stamp.group.map(|group| tilolang_runtime::store::Run {
-                id: group.id,
-                title: group.label,
-            }),
+            run: stamp.group.map(run_of),
             kind,
             fields,
             placed,
@@ -7482,5 +7468,23 @@ fn taken_back(versions: &mut [Version], undone: &BTreeSet<String>) {
         {
             version.taken_back = std::mem::take(&mut version.fields);
         }
+    }
+}
+
+/// The group a write of `run` is stamped with.
+fn group_of(run: tilolang_runtime::store::Run) -> tilo_resource_store::Group {
+    tilo_resource_store::Group {
+        id: run.id,
+        label: run.title,
+        declared: run.declared,
+    }
+}
+
+/// The run a write stamped with `group` was made in.
+fn run_of(group: tilo_resource_store::Group) -> tilolang_runtime::store::Run {
+    tilolang_runtime::store::Run {
+        id: group.id,
+        title: group.label,
+        declared: group.declared,
     }
 }

@@ -117,6 +117,10 @@ pub struct Group {
     pub id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// The id the caller gave the work (an agent's run), when it named it: what the caller finds
+    /// its own changes by in history, where `id` is the host's group of its whole connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared: Option<String>,
 }
 
 /// The form a change's label was written in ([`Stamp::read`]).
@@ -497,7 +501,7 @@ impl Stamp {
                 id: group.id.clone(),
                 label: (!group.label.is_empty()).then(|| group.label.clone()),
                 kind: crate::context::AGENT_SESSION_GROUP.to_owned(),
-                declared_id: None,
+                declared_id: group.declared.clone(),
                 session: None,
             });
         }
