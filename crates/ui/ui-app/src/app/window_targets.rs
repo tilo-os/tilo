@@ -87,18 +87,9 @@ impl App {
             if name.is_none() && identity.is_none() {
                 continue;
             }
-            let Some(bounds) = described.bounds() else {
+            let Some(bounds) = described.bounds().and_then(pressed_area) else {
                 continue;
             };
-            if !(bounds.x0.is_finite()
-                && bounds.y0.is_finite()
-                && bounds.x1.is_finite()
-                && bounds.y1.is_finite())
-                || bounds.x1 <= bounds.x0
-                || bounds.y1 <= bounds.y0
-            {
-                continue;
-            }
             let actions: Vec<TargetAction> =
                 [TargetAction::Activate, TargetAction::ShowContextMenu]
                     .into_iter()
@@ -451,5 +442,84 @@ impl App {
         if let Some(targets) = self.window_targets_to_tell() {
             crate::surface_peer::publish_targets(targets);
         }
+    }
+}
+
+/// Where a control is pressed on the window it is shown in: the part of its described bounds that
+/// stands on the window. A row drawn full-bleed past the window's edge — a list row inset to its
+/// page's margin — stands on the window from its edge on, and nothing of it lies outside where a
+/// press or a reader's point lands. `None` when the bounds are no rectangle, or no part of it is
+/// on the window at all.
+#[cfg(feature = "native")]
+fn pressed_area(bounds: crate::accesskit::Rect) -> Option<crate::accesskit::Rect> {
+    if !(bounds.x0.is_finite()
+        && bounds.y0.is_finite()
+        && bounds.x1.is_finite()
+        && bounds.y1.is_finite())
+        || bounds.x1 <= bounds.x0
+        || bounds.y1 <= bounds.y0
+    {
+        return None;
+    }
+    let inside = crate::accesskit::Rect {
+        x0: bounds.x0.max(0.0),
+        y0: bounds.y0.max(0.0),
+        x1: bounds.x1,
+        y1: bounds.y1,
+    };
+    (inside.x1 > inside.x0 && inside.y1 > inside.y0).then_some(inside)
+}
+
+#[cfg(all(test, feature = "native"))]
+mod pressed_area_tests {
+    use super::pressed_area;
+
+    #[test]
+    fn a_control_reaches_no_further_than_the_window_it_stands_on() {
+        // A list row inset to its page's margin: its background starts eight points left of the
+        // window, where the window's edge is what a press can reach.
+        let row = crate::accesskit::Rect {
+            x0: -8.0,
+            y0: 157.0,
+            x1: 1288.0,
+            y1: 193.0,
+        };
+        assert_eq!(
+            pressed_area(row),
+            Some(crate::accesskit::Rect {
+                x0: 0.0,
+                y0: 157.0,
+                x1: 1288.0,
+                y1: 193.0
+            })
+        );
+        // A control fully past the window's edge, or none at all, is nothing to press.
+        assert_eq!(
+            pressed_area(crate::accesskit::Rect {
+                x0: -20.0,
+                y0: -10.0,
+                x1: -8.0,
+                y1: -5.0
+            }),
+            None
+        );
+        assert_eq!(
+            pressed_area(crate::accesskit::Rect {
+                x0: 4.0,
+                y0: 6.0,
+                x1: 4.0,
+                y1: 24.0
+            }),
+            None
+        );
+        assert_eq!(
+            pressed_area(crate::accesskit::Rect {
+                x0: f64::NAN,
+                y0: 0.0,
+                x1: 8.0,
+                y1: 8.0
+            }),
+            None
+        );
     }
 }
