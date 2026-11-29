@@ -71,28 +71,13 @@ pub(crate) fn serve(
     let (told_shown, shown) = watch::channel(None);
     {
         let workspaces = Arc::clone(workspaces);
-        let nil = tilo_desktop_model::WorkspaceId::nil().to_string();
         tilo_rt::part().spawn(async move {
             loop {
                 let now = workspaces
                     .device_records()
                     .and_then(|records| records.get(tilo_session_client::session_shown::SHOWN))
                     .and_then(|value| {
-                        tilo_session_client::session_shown::shown_workspace(&value)
-                            .map(str::to_owned)
-                    })
-                    // Every workspace the session shows, the person's own included: the
-                    // mount's root holds no one's files, so each one's folder is
-                    // `.workspaces/<id>`.
-                    .filter(|workspace| workspace != &nil)
-                    // A workspace the device does not hold yet is one a mount cannot open: it
-                    // is named once the device has it, and the mount opens then.
-                    .filter(|workspace| {
-                        workspaces
-                            .copies()
-                            .held_workspaces()
-                            .iter()
-                            .any(|held| held == workspace)
+                        shown_to_serve(&value, &workspaces.copies().held_workspaces())
                     });
                 told_shown.send_if_modified(|was| {
                     if *was == now {
@@ -133,6 +118,24 @@ pub(crate) fn serve(
     })
 }
 
+/// The workspace a mount is told to serve, from the device record of what this device's session
+/// shows (`shown`), among the workspaces this device holds (`held`): the one in front, once it is
+/// held here.
+///
+/// Every workspace the session shows is served, the one the person was founded with included: the
+/// mount's root holds no one's files, so each one's folder is `.workspaces/<id>`. Nothing shown
+/// names none, and a workspace this device does not hold yet is one a mount cannot open: it is
+/// named once the device has it.
+fn shown_to_serve(shown: &serde_json::Value, held: &[String]) -> Option<String> {
+    let workspace = tilo_session_client::session_shown::shown_workspace(shown)?;
+    if workspace == tilo_desktop_model::WorkspaceId::nil().to_string() {
+        return None;
+    }
+    held.iter()
+        .any(|held| held == workspace)
+        .then(|| workspace.to_owned())
+}
+
 /// Tell the mounts the workspaces' access list each time it changes, as long as they listen.
 async fn follow_access(
     copies: tilo_workspace_service::workspaces::Workspaces,
@@ -168,5 +171,54 @@ async fn follow_access(
         if tilo_identity::policy_change::epoch() == seen {
             changed.notified().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown_to_serve;
+
+    /// A computer whose person has no other workspace yet: the one they were founded with is
+    /// their first, and the one their session shows. A mount serves it, or the person sees none
+    /// of their files.
+    #[test]
+    fn a_session_showing_the_persons_first_workspace_is_served() {
+        let theirs = tilo_action_policy::roles::person_workspace_id(&[7; 32]);
+        let shown = serde_json::json!({ "active": theirs });
+        assert_eq!(
+            shown_to_serve(&shown, std::slice::from_ref(&theirs)),
+            Some(theirs),
+        );
+    }
+
+    /// A workspace this device does not hold yet is named once it has it: a mount that opened it
+    /// now would open a tree this device does not keep.
+    #[test]
+    fn a_session_showing_an_unheld_workspace_is_not_served_yet() {
+        let work = "207953f8-1cd4-47a9-9b7e-c0c49d69934d".to_owned();
+        let shown = serde_json::json!({ "active": work });
+        assert_eq!(
+            shown_to_serve(&shown, &[]),
+            None,
+            "a workspace this device does not hold is not served"
+        );
+    }
+
+    /// A session that shows no workspace names none, and the record's nil id is the same nothing.
+    #[test]
+    fn a_session_showing_none_is_not_served() {
+        let nil = tilo_desktop_model::WorkspaceId::nil().to_string();
+        assert_eq!(
+            shown_to_serve(
+                &serde_json::json!({ "active": nil }),
+                std::slice::from_ref(&nil)
+            ),
+            None,
+        );
+        assert_eq!(
+            shown_to_serve(&serde_json::json!({ "active": "" }), &[]),
+            None,
+        );
+        assert_eq!(shown_to_serve(&serde_json::json!({}), &[]), None);
     }
 }
