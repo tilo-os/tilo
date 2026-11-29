@@ -445,6 +445,50 @@ fn a_contact_is_renamed_and_starred() {
     );
 }
 
+/// A starred card's address is what the priority contacts say once it is edited: leaving the
+/// field publishes the record as it now stands, with no second press on the star.
+#[test]
+fn a_starred_cards_new_address_is_published_as_the_record_stands() {
+    let device = Device::default();
+    let (ada, root, _) = book(&device);
+    let made = contact(&ada, &root, "Ada Lovelace");
+    call(
+        &ada,
+        "add_phone",
+        vec![
+            Value::resource(&made),
+            Value::text("+44 20 7946 0000"),
+            Value::text("Mobile"),
+        ],
+    );
+    call(&ada, "favorite", vec![Value::resource(&made)]);
+    ada.commit();
+    let mut page = ada.host.open_resource(&made, None).unwrap();
+    page.poll_patches().unwrap();
+    let field = all(&page, "ui.TextInput")
+        .into_iter()
+        .find(|node| word(node, "placeholder").as_deref() == Some("Phone number"))
+        .expect("the card shows its number");
+    let key = field.key.clone();
+    page.edit(&key, &Value::text("+44 20 7946 1111")).unwrap();
+    ada.commit();
+    assert!(flag(&ada, &made, "favorite"), "the card is still starred");
+    let derived = strings(call(
+        &ada,
+        "priority_contacts",
+        vec![Value::resource(&root)],
+    ))
+    .join("\n");
+    assert!(
+        derived.contains("7946 1111"),
+        "the priority contacts follow the edited record: {derived}"
+    );
+    assert!(
+        !derived.contains("7946 0000"),
+        "what the record no longer says is not published: {derived}"
+    );
+}
+
 #[test]
 fn numbers_mailboxes_and_addresses_are_added_and_taken_away() {
     let device = Device::default();

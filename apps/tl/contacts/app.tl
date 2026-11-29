@@ -182,6 +182,9 @@ type Book {
     last_import: ImportReport
     /// The import running now, if one is: its row says where its job has got.
     import: Option<ImportRun> = .none
+    /// The starred cards' names and addresses as the priority contacts last took them: a change
+    /// here is a change to publish, and the same value again is nothing to do.
+    priority: Text merge register = ""
 }
 
 root book: Book
@@ -224,7 +227,10 @@ action named_or_new(book: Book, name: Text) -> Contact (
 /// Renames a contact.
 action rename(c: Contact, name: Text) (icon: .pencil, label: "Rename", did: "renamed a contact") {
     c.name = name
-    if c.favorite { publish_priority_contacts(root Book) }
+    if c.favorite {
+        let b = root Book
+        publish_priority(b, b.contacts.filter(x -> x.favorite))
+    }
 }
 
 /// Adds a contact to favorites, or takes them off.
@@ -234,19 +240,60 @@ action favorite(c: Contact, on: Bool = not c.favorite) (
     on: c.favorite,
 ) {
     c.favorite = on
-    publish_priority_contacts(root Book)
+    let b = root Book
+    publish_priority(b, b.contacts.filter(x -> x.favorite))
 }
 
 /// Tells the notifications service which of the person's contacts are theirs to hear from: the
 /// cards they starred, with the addresses their messages come from, so those messages may break
 /// through focus and Do Not Disturb.
-action publish_priority_contacts(book: Book) (icon: .bell, label: "Publish priority contacts") {
-    let stars = book.contacts.filter(c -> c.favorite)
+action publish_priority(book: Book, stars: List<Contact>) (
+    icon: .bell,
+    label: "Publish priority contacts",
+) {
+    let signature = priority_signature(stars)
+    if signature == book.priority {
+        return
+    }
+    book.priority = signature
     device.notifications.set_priority_contacts(
         ids: stars.map(c -> c.id()),
         names: stars.map(c -> c.name),
         endpoints: stars.map(c -> contact_endpoints(c)),
     )
+}
+
+/// Publishes the priority contacts as the book now stands: what a view's own change runs once
+/// the change is in the record.
+action publish_priority_contacts(book: Book) (icon: .bell, label: "Publish priority contacts") {
+    publish_priority(book, book.contacts.filter(c -> c.favorite))
+}
+
+/// Who the priority contacts are and the addresses their messages come from, as the records now
+/// stand: what Contacts publishes, and what an agent or a script reads to know who may break
+/// through.
+agents action priority_contacts(book: Book) -> List<Text> (
+    icon: .bell,
+    label: "Priority contacts",
+) {
+    book.contacts
+        .filter(c -> c.favorite)
+        .sort_by(c -> c.id())
+        .map(c -> "{c.name}|{contact_endpoints(c)}")
+}
+
+/// The starred cards as the priority contacts say them, in one order whatever order the book
+/// lists them in: a change of it is a change to publish.
+fn priority_signature(stars: List<Contact>) -> Text {
+    stars.sort_by(c -> c.id()).map(c -> "{c.id()}|{c.name}|{contact_endpoints(c)}").join("\n")
+}
+
+/// Republishes the priority contacts after a starred card's name or an address changed, as the
+/// record is now: what follows the record rather than the press that starred it.
+action refresh_priority(book: Book, c: Contact) (icon: .bell, label: "Refresh priority contacts") {
+    if c.favorite {
+        publish_priority(book, book.contacts.filter(x -> x.favorite))
+    }
 }
 
 /// The addresses a contact's messages may come from: every mailbox and number the card holds,
@@ -268,14 +315,20 @@ action add_phone(c: Contact, number: Text = "", label: Text = "") -> Labeled (
     did: "added a phone number",
 ) {
     let made = c.phones.insert(Labeled(label: label, value: number))
-    if c.favorite { publish_priority_contacts(root Book) }
+    if c.favorite {
+        let b = root Book
+        publish_priority(b, b.contacts.filter(x -> x.favorite))
+    }
     made
 }
 
 /// Takes one of a contact's phone numbers away.
 action remove_phone(c: Contact, phone: Labeled) (icon: .trash, label: "Remove phone") {
     c.phones.remove(phone)
-    if c.favorite { publish_priority_contacts(root Book) }
+    if c.favorite {
+        let b = root Book
+        publish_priority(b, b.contacts.filter(x -> x.favorite))
+    }
 }
 
 /// Gives a contact a mailbox, as the `address` and the kind `label` where the caller knows them
@@ -286,14 +339,20 @@ action add_email(c: Contact, address: Text = "", label: Text = "") -> Labeled (
     did: "added an email address",
 ) {
     let made = c.emails.insert(Labeled(label: label, value: address))
-    if c.favorite { publish_priority_contacts(root Book) }
+    if c.favorite {
+        let b = root Book
+        publish_priority(b, b.contacts.filter(x -> x.favorite))
+    }
     made
 }
 
 /// Takes one of a contact's mailboxes away.
 action remove_email(c: Contact, mail: Labeled) (icon: .trash, label: "Remove email") {
     c.emails.remove(mail)
-    if c.favorite { publish_priority_contacts(root Book) }
+    if c.favorite {
+        let b = root Book
+        publish_priority(b, b.contacts.filter(x -> x.favorite))
+    }
 }
 
 /// Gives a contact a postal address to fill in.
@@ -1961,7 +2020,10 @@ view contact_page(c: Contact) {
             stack(gap: .related) {
                 row(gap: .related, align: .center) {
                     ui.Avatar(name: c.name, picture: c.photo)
-                    ui.TextInput(bind: c.name, title: true, placeholder: "Name", fill)
+                    ui.TextInput(bind: c.name, title: true, placeholder: "Name", fill) {
+                        on blur: refresh_priority(root Book, c)
+                        on submit: refresh_priority(root Book, c)
+                    }
                     ui.Button(
                         "Favorite",
                         icon: .star,
@@ -2081,7 +2143,10 @@ view phones(c: Contact) {
                             ui.Suggestion(kind, label: kind, icon: .tag)
                         }
                     }
-                    ui.TextInput(bind: p.value, placeholder: "Phone number", fill)
+                    ui.TextInput(bind: p.value, placeholder: "Phone number", fill) {
+                        on blur: refresh_priority(root Book, c)
+                        on submit: refresh_priority(root Book, c)
+                    }
                     ui.Button("Remove phone", icon: .x, icon_only: true, role: .plain) {
                         on press: remove_phone(c, p)
                     }
@@ -2125,7 +2190,10 @@ view emails(c: Contact) {
                             ui.Suggestion(kind, label: kind, icon: .tag)
                         }
                     }
-                    ui.TextInput(bind: e.value, placeholder: "Email address", fill)
+                    ui.TextInput(bind: e.value, placeholder: "Email address", fill) {
+                        on blur: refresh_priority(root Book, c)
+                        on submit: refresh_priority(root Book, c)
+                    }
                     ui.Button("Remove email", icon: .x, icon_only: true, role: .plain) {
                         on press: remove_email(c, e)
                     }
