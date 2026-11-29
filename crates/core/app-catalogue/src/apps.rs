@@ -73,22 +73,20 @@ impl InstalledApp {
     ///
     /// Each manifest is decoded once for as long as its file stays the same: every catalogue
     /// read lists every installed app, and decoding each manifest again on each one held the
-    /// broker's thread. Any write moves a file's change time, so a manifest written over is
-    /// decoded again.
+    /// broker's thread. Any write moves a file's length or its times, so a manifest written
+    /// over is decoded again.
     fn from_package(entry: &InstalledPackage) -> Option<Self> {
-        use std::os::unix::fs::MetadataExt as _;
-        type Decoded = HashMap<(String, PathBuf, PathBuf), ([i64; 6], InstalledApp)>;
+        /// What a manifest file is at one moment, on every platform: its length and its times.
+        /// A write moves the modification time, so a manifest written over is decoded again.
+        type Stamp = (
+            u64,
+            Option<std::time::SystemTime>,
+            Option<std::time::SystemTime>,
+        );
+        type Decoded = HashMap<(String, PathBuf, PathBuf), (Stamp, InstalledApp)>;
         static DECODED: Mutex<Option<Decoded>> = Mutex::new(None);
         let file = std::fs::metadata(&entry.manifest_path).ok()?;
-        let as_stamp = |value: u64| i64::from_ne_bytes(value.to_ne_bytes());
-        let stamp = [
-            as_stamp(file.dev()),
-            as_stamp(file.ino()),
-            as_stamp(file.size()),
-            file.mtime_nsec(),
-            file.ctime(),
-            file.ctime_nsec(),
-        ];
+        let stamp = (file.len(), file.modified().ok(), file.created().ok());
         let key = (
             entry.id.clone(),
             entry.manifest_path.clone(),
