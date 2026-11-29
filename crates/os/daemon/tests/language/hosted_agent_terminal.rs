@@ -45,7 +45,7 @@ const DENIED_BY_ITS_PERSON: &str =
     "the person you work for set this to Deny for you in this workspace";
 
 /// The workspace's invocations, as the person reads them.
-async fn invocations(host: &host::Host) -> Vec<Invocation> {
+pub(crate) async fn invocations(host: &host::Host) -> Vec<Invocation> {
     let dispatch = host.dispatch();
     let caller = host.caller();
     let reads = dispatch

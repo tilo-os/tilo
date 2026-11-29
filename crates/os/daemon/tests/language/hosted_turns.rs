@@ -41,17 +41,22 @@ pub(crate) const CHAT_PACKAGE: &str = "chat";
 /// Chat started in `workspace` with no window, as the daemon runs its workspace's apps: its
 /// instance opens the record there, so what Chat publishes is what the workspace's record holds.
 pub(crate) async fn start_chat(host: &Host, workspace: &str) {
+    start_app(host, workspace, CHAT).await;
+}
+
+/// The app `app` started in `workspace` with no window, as [`start_chat`] starts Chat.
+async fn start_app(host: &Host, workspace: &str, app: &str) {
     use tilo_actions::remote::{APPLICATION_RESOURCE_PREFIX, APPLICATION_START_ACTION};
     let target = tilo_actions::remote::RemoteActionTarget {
         provider: tilo_actions::remote::workspace_provider(workspace),
         address: ActionAddress::new(
-            format!("{APPLICATION_RESOURCE_PREFIX}{CHAT}"),
+            format!("{APPLICATION_RESOURCE_PREFIX}{app}"),
             APPLICATION_START_ACTION,
         ),
     };
     host::output(host, target, Value::Null)
         .await
-        .unwrap_or_else(|refused| panic!("the workspace starts Chat: {refused:?}"));
+        .unwrap_or_else(|refused| panic!("the workspace starts {app}: {refused:?}"));
 }
 
 /// What Chat's record publishes, as `person` reads it.
@@ -878,6 +883,80 @@ fn writing_to_an_agent_starts_its_turn_and_a_member_outside_the_conversation_is_
             scripted.asked().len(),
             1,
             "the refused send started no turn of the assistant"
+        );
+    });
+}
+
+/// What the Assistant app's `ask` does: the person writes to their assistant in Chat
+/// (`write_to`), and its model answers the turn, here a scripted one that adds a task through
+/// Tasks' own action. The answer lands in the person's conversation, and the step it took is on
+/// the workspace's record of what ran: the step the Assistant window shows under the answer.
+#[test]
+fn asking_the_assistant_answers_with_the_step_it_took() {
+    use tilo_action_services::workspace_invocations::InvocationStatus;
+    host::run_with(&[CHAT_PACKAGE, "tasks"], |host| async move {
+        let host = host.as_ref();
+        start_chat(host, host.workspace()).await;
+        start_app(host, host.workspace(), "so.tilo.tasks").await;
+        make_scout(host).await;
+        let scripted = scripted(
+            host,
+            [
+                Reply::tool_call(
+                    "call-1",
+                    "tilo_do",
+                    json!({"path": "so.tilo.tasks#new_task", "args": {"title": "Buy milk"}}),
+                ),
+                Reply::text("I added Buy milk to your tasks."),
+            ],
+        );
+        let scout = tilo_member_types::MemberId::agent(SCOUT_ID, host.person());
+        invoke(
+            host,
+            "write_to",
+            json!({"who": scout, "body": "Put buy milk on my list."}),
+        )
+        .await
+        .expect("the person writes to their assistant");
+        tokio::time::timeout(Duration::from_secs(90), asked(&scripted, 2))
+            .await
+            .expect("the turn asks its model again once Tasks answered");
+        let requests = scripted.asked();
+        assert!(
+            tool_answers(&requests[1].request)
+                .iter()
+                .all(|(answer, failed)| !failed && !answer.contains("failed:")),
+            "Tasks made the task: {:?}",
+            tool_answers(&requests[1].request)
+        );
+        assert!(
+            crate::language::chat::chat_holds_soon(host, "I added Buy milk to your tasks.").await,
+            "the turn answers in the person's conversation"
+        );
+        let deadline = tilo_test_env::hang_deadline();
+        let step = loop {
+            let found = crate::language::hosted_agent_terminal::invocations(host)
+                .await
+                .into_iter()
+                .find(|invocation| {
+                    invocation
+                        .action
+                        .as_deref()
+                        .is_some_and(|action| action.ends_with("#new_task"))
+                        && invocation.status == InvocationStatus::Ended
+                });
+            if let Some(found) = found {
+                break found;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the workspace keeps the step the turn took"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        };
+        assert_eq!(
+            step.by.kind, "agent",
+            "the step is the assistant's: {step:?}"
         );
     });
 }
