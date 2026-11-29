@@ -859,6 +859,7 @@ view feeds(lib: Library) {
         on search(t: Text): set(found, t)
         sidebar_actions: {
             library_menu(lib)
+            reading_menu(reader)
         }
         sidebar: {
             places(lib, reader)

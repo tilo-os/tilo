@@ -121,22 +121,27 @@
     },
     {
       "id": "reading",
-      "said": "Set the reading larger, which follows the person to their other devices",
+      "said": "Set the reading larger and on sepia paper, which follows the person to their other devices",
       "ops": [
         {
-          "use": {
-            "kind": "Reader",
-            "action": "larger_text"
-          }
+          "press_any": [
+            "Reading settings"
+          ]
         },
         {
-          "use": {
-            "kind": "Reader",
-            "action": "set_paper",
-            "args": {
-              "paper": "sepia"
-            }
-          }
+          "press_any": [
+            "Larger text"
+          ]
+        },
+        {
+          "press_any": [
+            "Reading settings"
+          ]
+        },
+        {
+          "press_any": [
+            "Sepia paper"
+          ]
         }
       ]
     },
