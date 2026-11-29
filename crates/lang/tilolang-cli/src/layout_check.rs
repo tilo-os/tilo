@@ -2708,6 +2708,108 @@ pub fn render(report: &Report) -> String {
 }
 
 #[cfg(test)]
+mod screen_root {
+    use std::path::Path;
+    use std::rc::Rc;
+
+    use super::stage;
+    use tilo_ui_base::widget::Widget;
+    use ui::headless::InspectionNode;
+    use ui::kurbo::Rect;
+
+    const SCREEN: &str = "so.tilo.lang.layoutscreen";
+
+    fn packages() -> Rc<stage::Packages> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tools/layout-check/tests/layout_check/screen");
+        let search = vec![dir.parent().expect("tests/layout_check").to_path_buf()];
+        let (built, platform) = super::build(&dir, &search).expect("the screen fixture compiles");
+        let app = built.last().expect("the fixture").compiled.meta.app.clone();
+        assert_eq!(app, SCREEN, "the fixture's app id");
+        Rc::new(stage::Packages::new(
+            Rc::new(built.into_iter().map(|b| b.compiled).collect()),
+            platform,
+        ))
+    }
+
+    /// Every widget under `node` named `name`, in drawing order.
+    fn named<'a>(node: &'a dyn Widget, name: &str, out: &mut Vec<&'a dyn Widget>) {
+        if node.name() == name {
+            out.push(node);
+        }
+        for child in node.children() {
+            named(child, name, out);
+        }
+    }
+
+    /// Where the words `label` stand under `node`, as the tree laid them out.
+    fn words(node: &InspectionNode, label: &str) -> Option<Rect> {
+        let says = node.semantics.as_ref().is_some_and(|access| {
+            access.name.as_deref() == Some(label) || access.value.as_deref() == Some(label)
+        });
+        if says && node.rect[2] > 0.0 && node.rect[3] > 0.0 {
+            return Some(Rect::new(
+                node.rect[0],
+                node.rect[1],
+                node.rect[0] + node.rect[2],
+                node.rect[1] + node.rect[3],
+            ));
+        }
+        node.children.iter().find_map(|child| words(child, label))
+    }
+
+    /// A view that declares `screen` is laid at the display's full size, with no app-window frame
+    /// around it: no `NavShell` of the window's, no window bar, and no room kept for window
+    /// controls. The app's own bar stands at the display's top leading corner, which the frame
+    /// would have pushed down and in.
+    #[test]
+    fn a_screen_root_fills_the_display_with_no_app_window_frame() {
+        tilo_app_window::i18n::ensure();
+        let packages = packages();
+        let (width, height) = (1280, 800);
+        let staged = stage::Staged::over(
+            SCREEN,
+            &packages,
+            "a screen",
+            (width, height),
+            tilo_ui_base::Theme::light(),
+            None,
+            &[],
+        )
+        .expect("the screen stages");
+        let harness = staged.harness();
+        assert!(
+            !harness.presents_window_bar(),
+            "a screen carries no window bar"
+        );
+        assert!(
+            !harness.hosts_window_controls(),
+            "a screen keeps no room for window controls"
+        );
+        let display = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+        let screen = harness.root_widget().get_rect();
+        assert!(
+            (screen.width() - display.width()).abs() < 1.0
+                && (screen.height() - display.height()).abs() < 1.0,
+            "the screen fills the display: {screen:?} in {display:?}"
+        );
+        let mut shells = Vec::new();
+        named(harness.root_widget(), "NavShell", &mut shells);
+        assert!(
+            shells.is_empty(),
+            "no app-window NavShell stands on a screen: {} found",
+            shells.len()
+        );
+        let bar =
+            words(&harness.inspection().root, "Top bar").expect("the screen draws its own bar");
+        assert!(
+            bar.x0 < 1.0 && bar.y0 < 1.0,
+            "the bar stands at the display's top leading corner, with no frame above or beside it: {bar:?}"
+        );
+    }
+}
+
+#[cfg(test)]
 mod windows;
 
 #[cfg(test)]

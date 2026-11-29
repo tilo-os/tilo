@@ -56,6 +56,10 @@ view window(p: Preferences) {
   presence. `default view v for T` is what opens a resource of `T`, `row view r for T` how it
   appears in a list, and `place view p for T` what a place of it shows access on its own when
   its default view is the app's window (a root's). Views decide which actions they show and where.
+  A view that is the root of a surface names it: `view notes(n: Notebook) window "Notes"` fills a
+  window, which assistive technology reads by that name, while `view desktop(l: Layout)
+  screen "Desktop shell"` fills the whole display with no app-window frame, as a shell, a lock
+  screen or a hardware key's readout does.
 - **Actions** are the only way to change anything, and every action is available to people,
   agents, the palette and programs. They are typed, attributed, undoable and permission-checked,
   declare their effects (`uses web`, `uses random`, `uses time`) and may carry metadata a view

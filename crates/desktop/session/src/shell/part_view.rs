@@ -378,6 +378,15 @@ pub struct PartView {
     dock: Option<(i32, i32, u32, u32)>,
 }
 
+/// Whether the view `view` (an id) of `meta` fills a whole screen (`screen "Lock screen"`): a
+/// host lays it at the display's full size, with no app-window frame.
+fn view_is_a_screen(meta: &tilolang_tilo::tilolang::PackageMeta, view: &str) -> bool {
+    meta.views
+        .iter()
+        .find(|declared| declared.id == view)
+        .is_some_and(tilolang_tilo::tilolang::meta::ViewMeta::is_screen)
+}
+
 impl PartView {
     /// The person's language or formats moved: the view runs again in the words and dates it
     /// reads now when it next draws, so a language chosen while it runs reaches what it says.
@@ -434,15 +443,16 @@ impl PartView {
     ) -> Result<(), String> {
         self.close();
         let bundle = Bundle::read(&spec.dir).map_err(|error| error.to_string())?;
-        let Some(view) = bundle
+        let view = bundle
             .meta
             .views
             .iter()
             .find(|declared| declared.name == spec.view)
             .map(|declared| declared.id.clone())
-        else {
-            return Err(format!("{} declares no view `{}`", spec.app, spec.view));
-        };
+            .ok_or_else(|| format!("{} declares no view `{}`", spec.app, spec.view))?;
+        // A view that declares `screen` fills the whole display, as the lock screen does: its
+        // surface reads as a screen, never as a window's frame.
+        let screen = view_is_a_screen(&bundle.meta, &view);
         // A part whose state is one of the platform's published resources (the on-screen
         // keyboard's, the lock screen's) reads it as that platform package declares it, the
         // package every view already reads.
@@ -514,7 +524,7 @@ impl PartView {
             return Err(format!("its view `{}` did not run", spec.view));
         }
         let window = AppWindow::part(Box::new(window_end));
-        let widgets = WidgetSurface::new(
+        let mut widgets = WidgetSurface::new(
             Box::new(window),
             Placement {
                 origin: (0, 0),
@@ -524,6 +534,9 @@ impl PartView {
             false,
         )
         .with_fingers();
+        if screen {
+            widgets = widgets.with_root_role(tilo_ui_base::accesskit_bridge::SCREEN_ROLE);
+        }
         self.anchor = anchor_of(reading);
         self.open = Some(Open {
             part: self.part,

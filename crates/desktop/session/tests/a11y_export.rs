@@ -103,7 +103,7 @@ fn reached(tree: &TreeUpdate, label: &str) -> (NodeId, Node) {
 }
 
 #[test]
-fn the_shell_is_one_window_whose_bar_a_screen_reader_reads() {
+fn the_shell_is_one_screen_whose_bar_a_screen_reader_reads() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let (_home, mut session) = session();
     // The bar stands, its bell among the nodes, so the shell has drawn itself.
@@ -122,11 +122,15 @@ fn the_shell_is_one_window_whose_bar_a_screen_reader_reads() {
         .iter()
         .find(|(id, _)| *id == root)
         .unwrap_or_else(|| panic!("the shell exports its root"));
-    assert_eq!(node.role(), Role::Window, "the shell is a window");
+    assert_eq!(
+        node.role(),
+        tilo_ui_base::accesskit_bridge::SCREEN_ROLE,
+        "the shell fills the display, so its surface reads as a screen, not a window"
+    );
     assert_eq!(
         node.label(),
         Some(SHELL_WINDOW),
-        "the window is named as the shell names it"
+        "the screen is named as the shell's view names it"
     );
     assert!(
         shell.nodes.len() > 1,

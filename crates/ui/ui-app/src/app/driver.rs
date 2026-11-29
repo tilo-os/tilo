@@ -246,6 +246,10 @@ pub struct Driver {
     /// The app a concrete root is ([`Driver::for_app`]): its kind and title, which its window's bar
     /// wears.
     window_app: Option<(crate::widget::AppKind, String)>,
+    /// The role the accessibility tree's root reads as, where the surface is no window: a
+    /// screen's surface ([`tilo_ui_base::accesskit_bridge::SCREEN_ROLE`]), which fills a display
+    /// rather than standing in a window's frame.
+    root_role: Option<accesskit::Role>,
     /// Frames run since construction.
     frames: u64,
     /// The window's bar, once the app is shown as a window of its own presents it
@@ -331,6 +335,7 @@ impl Driver {
             touch: tilo_ui_base::interaction::TouchPointerEmulator::default(),
             root_type: None,
             window_app: None,
+            root_role: None,
             frames: 0,
             bar: None,
             bar_at_rest: false,
@@ -2689,6 +2694,11 @@ impl Driver {
             .and_then(|bar| bar.accessibility(app))
         {
             tilo_ui_base::accesskit_bridge::publish_host_part(&mut update, &row, scale);
+        }
+        // A surface that fills a whole display reads under its own role, never as a window's
+        // frame ([`Self::set_root_role`]).
+        if let Some(role) = self.root_role {
+            tilo_ui_base::accesskit_bridge::set_root_role(&mut update, role);
         }
         update
     }

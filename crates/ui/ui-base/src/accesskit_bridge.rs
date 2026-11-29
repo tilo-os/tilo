@@ -613,6 +613,20 @@ pub fn name_window(update: &mut TreeUpdate, title: &str) {
     }
 }
 
+/// The role a whole display's surface reads as, rather than a window's: a panel, never a frame.
+/// A view declared `screen` fills a display with no app-window frame, and a screen reader finds
+/// its surface under this role ([`set_root_role`]).
+pub const SCREEN_ROLE: AkRole = AkRole::Pane;
+
+/// Read the root of `update` as `role`, where the surface is not a window: a screen's surface
+/// ([`SCREEN_ROLE`]), which fills a display rather than standing in a window's frame.
+pub fn set_root_role(update: &mut TreeUpdate, role: AkRole) {
+    let root = update.tree.as_ref().map_or(ROOT_ID, |tree| tree.root);
+    if let Some((_, node)) = update.nodes.iter_mut().find(|(id, _)| *id == root) {
+        node.set_role(role);
+    }
+}
+
 /// Build the widget accessibility tree and append the exact same live resource/action surface used by
 /// the palette, shell and collaboration API.
 pub fn build_tree_update_with_resources<S: BuildHasher>(

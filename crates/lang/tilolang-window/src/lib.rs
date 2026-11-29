@@ -92,6 +92,9 @@ impl Opening<'_> {
 pub struct Window {
     pub instance: Instance,
     pub harness: Driver,
+    /// The app's view fills a whole screen (`screen "Lock screen"`): it is laid at the display's
+    /// full size, with no app-window frame and no window bar, as the session draws the shell.
+    screen: bool,
 }
 
 impl Window {
@@ -185,9 +188,16 @@ impl Window {
             opened_link(&mut instance, app, me.0, link)?;
         }
         instance.update();
+        // A view that declares `screen` fills the whole area the window is given, with no
+        // app-window frame around it, exactly as the session draws the shell and the lock
+        // screen. A part is already laid that way; a screen root is laid as one too.
+        let screen = match &part {
+            Some((view, _)) => view_is_a_screen(packages, app, view),
+            None => instance.opens_a_screen(),
+        };
         // A view drawn over another app's state stands as the session's part does: the view's tree
         // over the whole area, with no window around it.
-        let mut window = if part.is_some() {
+        let mut window = if part.is_some() || screen {
             AppWindow::part(Box::new(window_end))
         } else {
             AppWindow::new(Box::new(window_end), Vec::new())
@@ -197,7 +207,18 @@ impl Window {
             return Err(format!("the window refused what the app sent: {why}"));
         }
         let harness = Driver::new_with_theme(ui::State::new(), Box::new(window), viewport, theme);
-        Ok(Self { instance, harness })
+        Ok(Self {
+            instance,
+            harness,
+            screen,
+        })
+    }
+
+    /// Whether the app's view fills a whole screen (`screen "Lock screen"`): the window was laid
+    /// at the display's full size, with no app-window frame and no window bar.
+    #[must_use]
+    pub fn is_screen(&self) -> bool {
+        self.screen
     }
 
     /// The app window's half of the window.
@@ -375,6 +396,22 @@ impl tilolang_tilo::runtime::NameHost for Me {
         }
         tilolang_tilo::names::installed(who)
     }
+}
+
+/// Whether the view `view` (an id or a declared name) of `app` fills a whole screen (`screen
+/// "Lock screen"`): a host lays it at the display's full size, with no app-window frame.
+fn view_is_a_screen(packages: &Packages, app: &str, view: &str) -> bool {
+    packages
+        .compiled
+        .iter()
+        .map(|package| &package.meta)
+        .find(|meta| meta.app == app)
+        .and_then(|meta| {
+            meta.views
+                .iter()
+                .find(|declared| declared.id == view || declared.name == view)
+        })
+        .is_some_and(tilolang_tilo::tilolang::meta::ViewMeta::is_screen)
 }
 
 /// What a window of `app` opens on when the package declares no root: a package with none

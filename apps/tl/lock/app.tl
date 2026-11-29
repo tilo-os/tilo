@@ -16,7 +16,7 @@ use so.tilo.device as device
 // ---------------------------------------------------------------- the screen
 /// The lock screen: the artwork on every display, and the prompt on the one the person works on.
 /// It goes quiet when no one touched it for a while, and leaves once a password unlocked it.
-view lock(l: device.Lock) {
+view lock(l: device.Lock) screen "Lock screen" {
     state typed: Text = ""
     state caps: Bool = false
     state keyboard: Bool = false

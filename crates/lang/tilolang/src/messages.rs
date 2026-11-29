@@ -724,6 +724,7 @@ mod tests {
             meta.views.push(ViewMeta {
                 id: "editor~row0".to_owned(),
                 window: None,
+                screen: None,
                 row_of: Some("editor".to_owned()),
                 ..alone("Note editor").views[0].clone()
             });
@@ -810,6 +811,7 @@ mod tests {
             id: "editor".to_owned(),
             name: name.to_owned(),
             window: None,
+            screen: None,
             doc: String::new(),
             params: Vec::new(),
             anchors: Vec::new(),

@@ -65,6 +65,15 @@ impl Instance {
         }
     }
 
+    /// Whether the view this instance opened as the window's own fills a whole screen (`screen
+    /// "Lock screen"`) rather than standing in a window's frame: a host lays it at the display's
+    /// full size, with no app-window frame, as the session draws the shell and the lock screen.
+    #[must_use]
+    pub fn opens_a_screen(&self) -> bool {
+        self.host()
+            .is_some_and(|host| host.opens_a_screen(&self.app, &self.root_view))
+    }
+
     /// Open the package's root view where none is open yet, so what its window would show can be
     /// read ([`Self::shown_now`]): an instance that shows nothing opens no view of its own until
     /// something reads it, and keeps it current from then on as a window's instance does.

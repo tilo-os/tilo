@@ -23,6 +23,8 @@ use tilo_compositor::OutputConfig;
 use tilo_session::{Options, Session};
 use ui::accesskit::{Node, NodeId, Role, TreeUpdate};
 
+use tilo_ui_base::accesskit_bridge::SCREEN_ROLE;
+
 use crate::common::{HEIGHT, PERSON, WIDTH, notebook as notes, until};
 
 /// The window a display's part of the shell publishes as, as the shell names it.
@@ -153,7 +155,7 @@ fn holding(tree: &TreeUpdate, words: &str) -> Option<(NodeId, Node)> {
 }
 
 #[test]
-fn the_shell_is_a_window_whose_bar_and_windows_a_screen_reader_reads() {
+fn the_shell_is_a_screen_whose_bar_and_windows_a_screen_reader_reads() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let (notebook, titles) = notes(&crate::common::TITLES[..1]);
     let mut session = crate::common::headless_on(
@@ -179,11 +181,15 @@ fn the_shell_is_a_window_whose_bar_and_windows_a_screen_reader_reads() {
             .collect::<Vec<_>>()
     );
     let (_, tree) = shell.into_iter().next().expect("the shell's window");
-    assert_eq!(root(&tree).role(), Role::Window, "the shell is a window");
+    assert_eq!(
+        root(&tree).role(),
+        SCREEN_ROLE,
+        "the shell fills the display, so its surface reads as a screen, not a window"
+    );
     assert_eq!(
         root(&tree).label(),
         Some(SHELL_WINDOW),
-        "the window is named as the shell names it"
+        "the screen is named as the shell's view names it"
     );
     assert!(
         tree.nodes.len() > 1,
@@ -275,8 +281,8 @@ fn every_display_draws_a_window_of_the_shell_of_its_own() {
     for (place, tree) in &shell {
         assert_eq!(
             root(tree).role(),
-            Role::Window,
-            "the display at {place} exports a window"
+            SCREEN_ROLE,
+            "the display at {place} exports a screen, not a window"
         );
         assert!(
             tree.nodes.iter().any(|(_, node)| node.label().is_some()),

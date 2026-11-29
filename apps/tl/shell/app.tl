@@ -26,7 +26,7 @@ default view shell_settings for Shell
 /// was: the session marks the style `loads: false` with why, and raises a notice naming it
 /// (`shell.md` §6, "Nothing can lock a person out"). Fixing the package flips it back, and the
 /// shell shows the chosen style again without a restart.
-view shell_view(a: Layout) window "Desktop shell" {
+view shell_view(a: Layout) screen "Desktop shell" {
     let chosen = style_of(viewing)
     layers {
         // A secondary press on the shell, where nothing of it took the press, is the workspaces'

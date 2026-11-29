@@ -1295,12 +1295,13 @@ impl Printer<'_> {
                     if v.template { "template " } else { "" },
                     v.name.name
                 );
-                let window = v
-                    .window
-                    .as_ref()
-                    .map(|name| format!(" window {}", quote(name)))
-                    .unwrap_or_default();
-                self.head(&lead, &v.params, &window, &[], " {", param_text);
+                let surface = [("window", &v.window), ("screen", &v.screen)]
+                    .into_iter()
+                    .filter_map(|(kind, name)| {
+                        name.as_ref().map(|name| format!(" {kind} {}", quote(name)))
+                    })
+                    .collect::<String>();
+                self.head(&lead, &v.params, &surface, &[], " {", param_text);
                 self.level += 1;
                 for protect in &v.protect {
                     self.comments_before(protect.span.start);

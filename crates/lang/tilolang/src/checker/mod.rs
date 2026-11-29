@@ -508,10 +508,11 @@ fn lower(
             }
         }
     }
-    // A view's `protect capture`, before any body is read: what it shows may be left out of a
-    // capture wherever it is.
+    // A view's root surface, and its `protect capture`, before any body is read: what it shows
+    // may be left out of a capture wherever it is.
     for item in &module.items {
         if let Item::View(v) = item {
+            c.check_surface(v);
             c.check_protect(v);
         }
     }
@@ -1271,6 +1272,19 @@ impl Checker<'_> {
         let mut f = self.end(kind, &c.name, &format!("{prefix}{}", c.id));
         f.nparams = c.params.len();
         f
+    }
+
+    /// Reads a view's root-surface declaration: `window "Name"` for a view shown in a window's
+    /// frame, or `screen "Name"` for one that fills a whole display with no frame. A view fills
+    /// one or the other, never both.
+    fn check_surface(&mut self, view: &ast::ViewDecl) {
+        if let Some(span) = view.surface_conflict {
+            self.err(
+                "E151",
+                span,
+                "a view names its root surface once: `window \"…\"` for a window with its frame, or `screen \"…\"` for a whole display with none",
+            );
+        }
     }
 
     /// Reads a view's `protect capture` declaration: only `capture` may follow `protect`, and a

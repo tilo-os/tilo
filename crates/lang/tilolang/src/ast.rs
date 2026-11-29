@@ -645,6 +645,13 @@ pub struct ViewDecl {
     /// `window "Desktop shell"`: what assistive technology knows the window this view fills by,
     /// when it is the view a whole window shows. A view that names none is known by its name.
     pub window: Option<String>,
+    /// `screen "Lock screen"`: what assistive technology knows the whole display this view
+    /// fills by, when it is the surface a display shows rather than a window in an app-window
+    /// frame. A view declares `window` or `screen`, never both.
+    pub screen: Option<String>,
+    /// Where the second of `window` and `screen` is declared, when a view names both: the
+    /// checker reports the contradiction there.
+    pub surface_conflict: Option<Span>,
     /// `protect capture`, heading the view's body: what a capture or a stream leaves out
     /// wherever the view is shown.
     pub protect: Vec<Protect>,

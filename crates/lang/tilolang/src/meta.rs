@@ -1078,6 +1078,11 @@ pub struct ViewMeta {
     /// (`window "Desktop shell"`): a whole screen's window is not its name in the code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<String>,
+    /// What assistive technology knows the whole display this view fills by, when the view
+    /// declares `screen "Lock screen"`: the surface is laid at the display's full size, with no
+    /// app-window frame, and reads as a screen rather than a window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
     pub doc: String,
     pub params: Vec<ParamMeta>,
     pub anchors: Vec<AnchorMeta>,
@@ -1181,6 +1186,21 @@ impl ViewMeta {
             .iter()
             .find(|anchor| anchor.name == name)
             .map(|anchor| anchor.id.as_str())
+    }
+
+    /// Whether the view is a whole screen (`screen "Lock screen"`): a host lays it at the
+    /// display's full size with no app-window frame, as the session draws the shell and the lock
+    /// screen, rather than in a window's frame.
+    #[must_use]
+    pub fn is_screen(&self) -> bool {
+        self.screen.is_some()
+    }
+
+    /// What assistive technology knows the surface the view fills by: the name its `screen` or
+    /// `window` declaration gives it.
+    #[must_use]
+    pub fn surface_name(&self) -> Option<&str> {
+        self.screen.as_deref().or(self.window.as_deref())
     }
 }
 

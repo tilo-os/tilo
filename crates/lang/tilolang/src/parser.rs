@@ -2221,13 +2221,31 @@ impl<'a> Parser<'a> {
             self.expect(&Tok::Gt)?;
         }
         let params = self.params()?;
-        // What a screen reader calls the window this view fills (`window "Desktop shell"`).
-        let window = if matches!(self.peek(), Tok::Ident(name) if name == "window") {
+        // What a screen reader calls the surface this view fills: the window it is shown in
+        // (`window "Desktop shell"`), or the whole display it fills (`screen "Lock screen"`),
+        // which no app-window frame wraps.
+        let mut window = None;
+        let mut screen = None;
+        let mut surface_conflict = None;
+        loop {
+            let kind = match self.peek() {
+                Tok::Ident(name) if name == "window" => "window",
+                Tok::Ident(name) if name == "screen" => "screen",
+                _ => break,
+            };
+            let at = self.span();
             self.bump();
-            Some(self.plain_string("a window name after `window`")?)
-        } else {
-            None
-        };
+            let name = self.plain_string(&format!("a {kind} name after `{kind}`"))?;
+            let (slot, other) = if kind == "window" {
+                (&mut window, screen.is_some())
+            } else {
+                (&mut screen, window.is_some())
+            };
+            if slot.is_some() || other {
+                surface_conflict.get_or_insert(at);
+            }
+            *slot = Some(name);
+        }
         let body_start = self.span();
         // `protect capture`, heading the body: a view-level declaration, read before the
         // statements the view's window shows.
@@ -2256,6 +2274,8 @@ impl<'a> Parser<'a> {
             type_params,
             params,
             window,
+            screen,
+            surface_conflict,
             protect,
             body,
             body_span: body_start.to(end),

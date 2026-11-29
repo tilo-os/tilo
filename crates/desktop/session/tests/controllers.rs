@@ -511,7 +511,7 @@ fn shell_focus(session: &Session) -> Option<String> {
     let windows = session.a11y_windows();
     let (_, _, tree) = windows.iter().find(|(_, name, _)| name == SHELL)?;
     let (_, node) = tree.nodes.iter().find(|(id, _)| *id == tree.focus)?;
-    (node.role() != ui::accesskit::Role::Window)
+    (node.role() != tilo_ui_base::accesskit_bridge::SCREEN_ROLE)
         .then(|| node.label().unwrap_or_default().to_owned())
 }
 

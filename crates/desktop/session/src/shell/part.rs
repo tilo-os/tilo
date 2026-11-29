@@ -101,6 +101,32 @@ pub fn screen_layer() -> RootView {
     }
 }
 
+/// What a screen reader calls the shell's surface, and the role it reads as: the name the view it
+/// fills declares (`screen "Desktop shell"`), or the shell's own when the view names none. The view
+/// fills the whole display, so its surface reads as a screen, never as a window's frame.
+fn shell_surface(packages: &[Compiled], app: &str) -> (String, ui::accesskit::Role) {
+    let view = packages
+        .iter()
+        .rev()
+        .find(|package| package.meta.app == app)
+        .and_then(|package| {
+            package
+                .meta
+                .views
+                .iter()
+                .find(|view| view.name == "shell_view")
+        });
+    let name = view
+        .and_then(|view| view.surface_name())
+        .map_or_else(|| "Desktop shell".to_owned(), str::to_owned);
+    let role = if view.is_some_and(tilolang_tilo::tilolang::meta::ViewMeta::is_screen) {
+        tilo_ui_base::accesskit_bridge::SCREEN_ROLE
+    } else {
+        ui::accesskit::Role::Window
+    };
+    (name, role)
+}
+
 /// The shell package, as the session runs it: the installed `so.tilo.shell` when the person's
 /// app store holds one, and this build's copy (`compile_shell`) when it does not
 /// (shell.md §6, "Where styles come from").
@@ -887,21 +913,9 @@ impl ShellPart {
             size: (1, 1),
             scale,
         };
-        // What a screen reader calls the shell's window: the name the view it fills declares
-        // (`window "Desktop shell"`), or the shell's own when the view names none.
-        let window_name = packages
-            .iter()
-            .rev()
-            .find(|package| package.meta.app == app)
-            .and_then(|package| {
-                package
-                    .meta
-                    .views
-                    .iter()
-                    .find(|view| view.name == "shell_view")
-            })
-            .and_then(|view| view.window.clone())
-            .unwrap_or_else(|| "Desktop shell".to_owned());
+        // What a screen reader calls the shell's surface, and the role it reads as: the name the
+        // view it fills declares, and a screen's role rather than a window's.
+        let (window_name, root_role) = shell_surface(&packages, app);
         tilo_app_window::i18n::ensure();
         let (app_end, window_end) = pair();
         let mut instance = Instance::new(
@@ -936,7 +950,9 @@ impl ShellPart {
         let window = AppWindow::part(Box::new(window_end));
         // The whole screen lies under the windows, which stand in its wells; the bar rides over
         // them.
-        let mut widgets = WidgetSurface::new(Box::new(window), placement, true).named(window_name);
+        let mut widgets = WidgetSurface::new(Box::new(window), placement, true)
+            .named(window_name)
+            .with_root_role(root_role);
         widgets.install_wells(wells.clone());
         let mut part = Self {
             widgets,

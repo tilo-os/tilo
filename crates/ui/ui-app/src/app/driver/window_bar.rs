@@ -56,6 +56,13 @@ impl Driver {
         }
     }
 
+    /// Read the exported tree's root as `role` rather than a window: a screen's surface
+    /// ([`tilo_ui_base::accesskit_bridge::SCREEN_ROLE`]), which fills a display with no
+    /// app-window frame, as the session draws the shell and the lock screen.
+    pub fn set_root_role(&mut self, role: crate::accesskit::Role) {
+        self.root_role = Some(role);
+    }
+
     /// The bar at rest hosts the app's parts as a shown bar does, and takes none of the window's
     /// height: the app's frame starts at the window's top.
     pub(super) fn rest_bar(&mut self) {

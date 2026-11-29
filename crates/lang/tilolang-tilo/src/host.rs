@@ -2410,6 +2410,27 @@ impl Host {
         self.open_layer(app, &RootView::default())
     }
 
+    /// Whether the view `chosen` names in `app` fills a whole screen (`screen "Lock screen"`)
+    /// rather than a window's frame: a host lays it at the display's full size with no app-window
+    /// frame, as the session draws the shell and the lock screen. The root and the view resolve
+    /// as [`Self::open_layer_at`] resolves them, without making what this device keeps of the app.
+    #[must_use]
+    pub fn opens_a_screen(&self, app: &str, chosen: &RootView) -> bool {
+        let Some(package) = self.package(app) else {
+            return false;
+        };
+        let view = match (&chosen.view, &chosen.root) {
+            (Some(name), _) => package.view_id(name),
+            (None, Some(_)) => self
+                .root_type_of(app, chosen)
+                .ok()
+                .and_then(|ty| package.meta.default_view(&ty).map(str::to_owned)),
+            (None, None) => package.main().map(|(view, _)| view),
+        };
+        view.and_then(|id| package.meta.views.iter().find(|view| view.id == id))
+            .is_some_and(tilolang::meta::ViewMeta::is_screen)
+    }
+
     /// Open the window of the layer `chosen` names in `app`: the root it names and the view it
     /// names ([`RootView::default`] takes the package's first root and that type's default
     /// view).

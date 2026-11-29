@@ -538,6 +538,7 @@ fn template_views(
                 id: id.clone(),
                 name: v.name.name.clone(),
                 window: None,
+                screen: None,
                 doc: doc(&v.doc),
                 // A template's defaults are filled where it expands, not by an invocation.
                 params: v
@@ -626,6 +627,7 @@ fn row_views(
             // the call would read the row's item and key instead of the view's parameters.
             name: v.id.clone(),
             window: None,
+            screen: None,
             doc: String::new(),
             params: params_meta(&v.params, app),
             anchors: Vec::new(),
@@ -1044,6 +1046,7 @@ fn build_meta(
                         id: v.id.clone(),
                         name: v.name.clone(),
                         window: None,
+                        screen: None,
                         doc: String::new(),
                         params: params_meta(&v.params, app),
                         anchors: Vec::new(),
@@ -1072,6 +1075,7 @@ fn build_meta(
                     id: c.id.clone(),
                     name: c.name.clone(),
                     window: v.window.clone(),
+                    screen: v.screen.clone(),
                     doc: doc(&v.doc),
                     params: params_meta(&c.params, app),
                     anchors,

@@ -6,7 +6,7 @@
 /// It stands at the foot of the screen, centred, over whatever the shell shows there, and takes
 /// neither the pointer nor the keyboard: a person reads it and goes on. Nothing while no key has
 /// just answered.
-view osd_readout() {
+view osd_readout() screen "Readout" {
     let o = device.osd
     if o.visible {
         row(fill, align: .center, distribute: .center, padding: .related) {

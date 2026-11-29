@@ -156,9 +156,13 @@ impl Staged {
             work: Work::default(),
         };
         // The window a person sees: the desktop's bar over the app's frame, the app's parts in it,
-        // and the app told that the bar hosts them, as the desktop tells it.
-        Self::name_window(&mut staged.window.harness, app, packages);
-        staged.window.harness.present_in_window_bar();
+        // and the app told that the bar hosts them, as the desktop tells it. A view that declares
+        // `screen` fills the whole display with no frame, as the session draws the shell, so no
+        // bar goes over it and nothing names one.
+        if !staged.window.is_screen() {
+            Self::name_window(&mut staged.window.harness, app, packages);
+            staged.window.harness.present_in_window_bar();
+        }
         staged.exchange();
         Ok(staged)
     }
@@ -183,14 +187,29 @@ impl Staged {
     ) -> Result<(), String> {
         theme.reduce_motion = true;
         self.window.harness.set_input_scale(display_scale)?;
-        self.window
-            .harness
-            .relayout_window_themed_for(viewport, theme, input)
+        self.lay_out_window(viewport, theme, input)
             .map_err(|error| format!("layout failed: {error:?}"))?;
         self.exchange();
         // A motion that lands even when reduced (a cross-fade) runs out on the toolkit's clock.
         self.settle()?;
         Ok(())
+    }
+
+    /// Lay the window out as a person sees it: with the desktop's bar over a window's frame, or,
+    /// for a view that declares `screen`, over the whole display it fills and no bar at all.
+    fn lay_out_window(
+        &mut self,
+        viewport: (u32, u32),
+        theme: tilo_ui_base::Theme,
+        input: InteractionEnvironment,
+    ) -> Result<(), tilo_ui_base::widget::WidgetLayoutError> {
+        if self.window.is_screen() {
+            self.window.harness.relayout_for(viewport, theme, input)
+        } else {
+            self.window
+                .harness
+                .relayout_window_themed_for(viewport, theme, input)
+        }
     }
 
     /// The window and its instance answer what the person just did, and the frames that follow
@@ -496,9 +515,7 @@ impl Staged {
         input: InteractionEnvironment,
     ) -> Result<(), String> {
         theme.reduce_motion = false;
-        self.window
-            .harness
-            .relayout_window_themed_for(viewport, theme, input)
+        self.lay_out_window(viewport, theme, input)
             .map_err(|error| format!("layout failed: {error:?}"))?;
         self.exchange();
         self.settle()

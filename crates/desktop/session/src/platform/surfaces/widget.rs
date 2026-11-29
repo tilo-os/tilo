@@ -440,6 +440,15 @@ impl WidgetSurface {
         self.held = Some(held);
     }
 
+    /// Read the surface's accessibility tree under `role` rather than a window's: a screen's
+    /// surface ([`tilo_ui_base::accesskit_bridge::SCREEN_ROLE`]), which fills a display with no
+    /// app-window frame.
+    #[must_use]
+    pub fn with_root_role(mut self, role: ui::accesskit::Role) -> Self {
+        self.host.set_root_role(role);
+        self
+    }
+
     /// Take keys from the focused window while `wants` holds: the tree
     /// sets it while a menu or field of its own is open.
     #[must_use]
