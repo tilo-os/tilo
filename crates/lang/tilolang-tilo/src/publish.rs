@@ -1765,6 +1765,12 @@ pub struct Publications {
     /// What the window showed when the reached trees were read: a frame that shows the same,
     /// with none of those documents moved, reads nothing.
     shown: Option<Vec<String>>,
+    /// The documents of [`Self::own_app`] as the last update that read every one listed them,
+    /// in that order, with each document a change named since: a surface with no window asks
+    /// for them again on every call, and listing them asks the store once for each type its
+    /// package declares. A new document comes as a change written in it, as [`Self::update`]
+    /// reads it; anything the store cannot name lists them all again.
+    listed: Vec<String>,
 }
 
 /// What a window reaches of a document, by the resource holding it: the resources under it the
@@ -1854,6 +1860,7 @@ impl Publications {
             motions: VecDeque::new(),
             reached: BTreeMap::new(),
             shown: None,
+            listed: Vec::new(),
         }
     }
 
@@ -1986,7 +1993,14 @@ impl Publications {
         app: Option<&str>,
     ) -> Vec<Rc<ResourceSpec>> {
         let pending = self.watch.peek();
-        Self::documents(host, app)
+        let docs = match app {
+            Some(app) if self.lists_own(host, app, &pending) => {
+                self.own_listed(host, app, &pending)
+            }
+            _ => Self::documents(host, app),
+        };
+        let mut gone = BTreeSet::new();
+        let trees = docs
             .into_iter()
             .filter_map(|doc| {
                 // A whole tree no change reached since it was read is the document as it is.
@@ -1997,9 +2011,64 @@ impl Publications {
                 {
                     return Some(Rc::clone(tree));
                 }
-                self.read(host, planner, &doc, None).map(Rc::new)
+                let read = self.read(host, planner, &doc, None).map(Rc::new);
+                if read.is_none() {
+                    gone.insert(doc);
+                }
+                read
             })
-            .collect()
+            .collect();
+        self.listed.retain(|doc| !gone.contains(doc));
+        trees
+    }
+
+    /// Whether the documents of `app` are [`Self::listed`] as the store holds them now: the
+    /// surface publishes them whole, an update listed them since anything changed every
+    /// document, and nothing since changed what lists them (the packages loaded, the words they
+    /// are read in, a change the store could not name).
+    fn lists_own(
+        &self,
+        host: &crate::host::Host,
+        app: &str,
+        pending: &crate::resources::Moved,
+    ) -> bool {
+        self.whole
+            && !self.fresh
+            && self.own_app.as_deref() == Some(app)
+            && !pending.everything
+            && self.packages == host.package_ids()
+            && self.words == host.runtime().words().revision()
+    }
+
+    /// [`Self::listed`], with each document of `app` a change named since it was listed, after
+    /// the rest: the documents [`Self::documents`] lists of `app`, without asking the store.
+    fn own_listed(
+        &mut self,
+        host: &crate::host::Host,
+        app: &str,
+        pending: &crate::resources::Moved,
+    ) -> Vec<String> {
+        let mut known: BTreeSet<String> = self.listed.iter().cloned().collect();
+        let named: Vec<String> = self
+            .trees
+            .keys()
+            .chain(&pending.docs)
+            .filter(|doc| !doc.contains('/') && !known.contains(*doc))
+            .filter(|doc| {
+                let store = host.store();
+                store
+                    .type_of_id(doc)
+                    .and_then(|ty| store.kinds().get(&ty).map(|kind| kind.app == app))
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect();
+        for doc in named {
+            if known.insert(doc.clone()) {
+                self.listed.push(doc);
+            }
+        }
+        self.listed.clone()
     }
 
     /// What the window's surface publishes: the documents `shown` reaches, each with the
@@ -2438,6 +2507,7 @@ impl Publications {
         touched: &mut Vec<String>,
     ) {
         let docs = Self::documents(host, self.own_app.as_deref());
+        self.listed.clone_from(&docs);
         let now: BTreeSet<&str> = docs.iter().map(String::as_str).collect();
         let gone: Vec<String> = self
             .trees
