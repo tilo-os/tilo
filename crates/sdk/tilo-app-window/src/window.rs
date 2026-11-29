@@ -2756,7 +2756,7 @@ impl AppWindow {
         // two changes are one step of the person's whether they land one before the other. Nor
         // does what they type after pointing into a field themselves: that field is in front of
         // them, not what the press opened, and the press they make next answers their words.
-        if self.fired > self.took && gesture.is_none() && !self.pointed_since_press() {
+        if self.fired > self.took && gesture.is_none() && !self.pointed_into(composed) {
             self.hold(composed, level, held, shown);
             return None;
         }
@@ -3026,10 +3026,12 @@ impl AppWindow {
         self.refresh_bound();
     }
 
-    /// Whether the person pointed into the window since the last press: they put the keyboard
-    /// where they chose, so what they type there is that field's, never what the press opens.
-    fn pointed_since_press(&self) -> bool {
-        self.pointed_after == Some(self.fired)
+    /// Whether the person pointed into `field` since the last press: they put the keyboard there
+    /// with a click or a touch, and it is still there, so what they type is in front of them, that
+    /// field's, never what the press opens. A key or a press that moved the keyboard into the
+    /// field does not count: what they type there belongs to the press they typed it after.
+    fn pointed_into(&self, field: &str) -> bool {
+        self.pointed_after == Some(self.fired) && self.focused_field().as_deref() == Some(field)
     }
 
     /// Hold `event` when it types text the window cannot place yet: while the keyboard is on its
@@ -3062,8 +3064,10 @@ impl AppWindow {
         }
         // A field the person put the keyboard in since the press is theirs: what they type is in
         // front of them, never held for what the unanswered press opens.
-        if self.fired <= self.took || self.pointed_since_press() || takes_typing(self.body.as_ref())
-        {
+        let pointed = self
+            .focused_field()
+            .is_some_and(|field| self.pointed_into(&field));
+        if self.fired <= self.took || pointed || takes_typing(self.body.as_ref()) {
             return false;
         }
         let fired = self.fired;
@@ -4856,16 +4860,20 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
     ) {
         use ui::winit::event::WindowEvent;
-        // A press in the window is the person putting the keyboard where they chose: a keyboard
-        // still on its way to the field a press opened stays where it was.
-        if matches!(
+        let pointed_press = matches!(
             event,
             WindowEvent::MouseInput {
                 state: ui::winit::event::ElementState::Pressed,
                 ..
             }
-        ) || matches!(event, WindowEvent::Touch(touch) if touch.phase == ui::winit::event::TouchPhase::Started)
-        {
+        ) || matches!(event, WindowEvent::Touch(touch) if touch.phase == ui::winit::event::TouchPhase::Started);
+        // What the controls reported before this input comes first: a key the person typed into a
+        // field before this event is judged with that field still holding the keyboard, not with
+        // the one this event moves it to.
+        self.take_events();
+        // A press in the window is the person putting the keyboard where they chose: a keyboard
+        // still on its way to the field a press opened stays where it was.
+        if pointed_press {
             self.landing = None;
             self.focus_request = None;
             // A drag this window gave the desktop ended somewhere else: what is dropped here
@@ -4900,14 +4908,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
                 self.out.push(ToApp::Composing(composing));
             }
         }
-        if matches!(
-            event,
-            WindowEvent::MouseInput {
-                state: ui::winit::event::ElementState::Pressed,
-                ..
-            }
-        ) || matches!(event, WindowEvent::Touch(touch) if touch.phase == ui::winit::event::TouchPhase::Started)
-        {
+        if pointed_press {
             self.pointed_after = Some(self.fired);
         }
         // A key answers the control the keyboard is in, unless a control declares it (below):
