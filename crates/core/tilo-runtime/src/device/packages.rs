@@ -67,7 +67,9 @@ struct Writer {
     /// side, and one that started earlier for an older version must not finish last.
     installing: Arc<Mutex<()>>,
     /// Where a development build this device installs is installed too: the workspace its
-    /// person's services serve, once they run ([`PackageCache::install_dev_builds_in`]).
+    /// person's services serve, once they run ([`PackageCache::install_dev_builds_in`]), kept
+    /// weakly there: the cache answers for the process, and never keeps a part alive into the
+    /// next.
     dev_builds: Arc<Mutex<DevBuildsIn>>,
     /// The packages (their roots, hex) a workspace named that this device cannot run, each with the
     /// repositories it was tried against: it is not tried again until those change.
@@ -78,7 +80,7 @@ struct Writer {
 /// services serve once they run, and until then each build installed meanwhile, by its id.
 #[derive(Default)]
 struct DevBuildsIn {
-    workspace: Option<Arc<super::dev_builds::DevBuilds>>,
+    workspace: Option<std::sync::Weak<super::dev_builds::DevBuilds>>,
     waiting: BTreeMap<String, Vec<u8>>,
 }
 
@@ -531,12 +533,11 @@ impl PackageCache {
     /// What installs them, when there are any: it runs on, and is joined only by a test.
     pub(crate) fn install_dev_builds_in(
         &self,
-        builds: super::dev_builds::DevBuilds,
+        builds: Arc<super::dev_builds::DevBuilds>,
     ) -> Option<std::thread::JoinHandle<()>> {
-        let builds = Arc::new(builds);
         let waiting = {
             let mut dev_builds = self.writer.dev_builds.lock_recover();
-            dev_builds.workspace = Some(Arc::clone(&builds));
+            dev_builds.workspace = Some(Arc::downgrade(&builds));
             std::mem::take(&mut dev_builds.waiting)
         };
         if waiting.is_empty() {
@@ -749,7 +750,11 @@ impl Writer {
             return Ok(report);
         };
         let mut dev_builds = self.dev_builds.lock_recover();
-        let Some(builds) = dev_builds.workspace.clone() else {
+        let Some(builds) = dev_builds
+            .workspace
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        else {
             // The person's services are starting: the build is installed in the workspace they
             // serve once they serve it.
             if let Some(app) = report.installed.clone() {
@@ -1948,10 +1953,10 @@ mod tests {
             ))
             .unwrap();
         cache
-            .install_dev_builds_in(super::super::dev_builds::DevBuilds::new(
+            .install_dev_builds_in(Arc::new(super::super::dev_builds::DevBuilds::new(
                 Arc::clone(&workspaces),
                 placed.to_string(),
-            ))
+            )))
             .expect("the waiting build is installed")
             .join()
             .unwrap();

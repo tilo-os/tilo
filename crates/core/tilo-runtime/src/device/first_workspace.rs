@@ -30,8 +30,14 @@ pub(crate) async fn settle_as_workspaces_arrive(
     first: Arc<FirstWorkspace>,
     copies: tilo_workspace_service::workspaces::Workspaces,
 ) {
+    // Kept weakly: the workspaces whose arrivals this follows are the ones this device's first
+    // workspace is read from, so following them never keeps them (nor this) alive.
+    let first = Arc::downgrade(&first);
     let mut holds = copies.holds_changed();
     while holds.changed().await.is_ok() {
+        let Some(first) = first.upgrade() else {
+            return;
+        };
         if let Err(error) = first.settle().await {
             tracing::warn!(%error, "the person's workspace is not settled as it arrives");
         }

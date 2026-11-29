@@ -406,7 +406,9 @@ pub struct Processes {
     /// What each workspace trusts for packages, as this device holds it, once the daemon keeps
     /// its workspaces here ([`Self::read_trust_from`]): the publishers an instance's app is
     /// refused by. None refused before then.
-    trust: OnceLock<Arc<dyn crate::apps::LaunchGrantsSource>>,
+    /// Kept weakly: the workspaces this device serves supply it, and the processes it starts
+    /// for them never keep them alive.
+    trust: OnceLock<std::sync::Weak<dyn crate::apps::LaunchGrantsSource>>,
     /// Where each workspace's content is read, once the daemon keeps its workspaces here
     /// ([`Self::read_content_from`]): what each window's process serves as `workspace.content`.
     #[cfg(target_os = "linux")]
@@ -696,14 +698,15 @@ impl Processes {
 
     /// Verify every app an instance runs against what its workspace trusts, as `trust` reads it
     /// from the workspace this device holds, from now on.
-    pub(crate) fn read_trust_from(&self, trust: Arc<dyn crate::apps::LaunchGrantsSource>) {
-        let _ = self.trust.set(trust);
+    pub(crate) fn read_trust_from(&self, trust: &Arc<dyn crate::apps::LaunchGrantsSource>) {
+        let _ = self.trust.set(Arc::downgrade(trust));
     }
 
     /// The publisher keys `workspace` refuses, as this device holds it now.
     fn revoked(&self, workspace: &str) -> tilo_app_package::RevocationList {
         self.trust
             .get()
+            .and_then(std::sync::Weak::upgrade)
             .map(|trust| super::package_runs::revocations(&trust.package_trust(workspace).1))
             .unwrap_or_default()
     }

@@ -1067,6 +1067,7 @@ fn serve_device(
         founding.ended_serving();
         // The keys and the shell the part served answer through its app broker: let go of them
         // with it, so the broker is not kept by what it served.
+        session.end_device_jobs();
         session.end_key_runs();
         session.end_shell_dispatch();
         native.forget_the_person();

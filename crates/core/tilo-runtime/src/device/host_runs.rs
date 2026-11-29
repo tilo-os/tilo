@@ -82,16 +82,17 @@ pub(super) fn settling(
         ));
     }
     let workspaces = Arc::downgrade(workspaces);
-    let (asked, tickets, cert) = (Arc::downgrade(asked), Arc::clone(tickets), cert.clone());
+    let (asked, tickets, cert) = (Arc::downgrade(asked), Arc::downgrade(tickets), cert.clone());
     Arc::new(move || {
         let (workspaces, asked, tickets, cert) = (
             workspaces.upgrade(),
             asked.upgrade(),
-            Arc::clone(&tickets),
+            tickets.upgrade(),
             cert.clone(),
         );
         Box::pin(async move {
-            let (Some(workspaces), Some(asked)) = (workspaces, asked) else {
+            let (Some(workspaces), Some(asked), Some(tickets)) = (workspaces, asked, tickets)
+            else {
                 return Ok(true);
             };
             // A workspace known here by its name whose copy has not arrived keeps no record to

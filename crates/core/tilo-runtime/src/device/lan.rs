@@ -85,8 +85,18 @@ impl Lan {
         self.keeping(now);
         let keeping = Arc::downgrade(self);
         let mut changes = record.changes();
+        // Followed on the app runtime, which outlives the part this follows for: the part's end
+        // ends it too, so nothing it keeps outlives the part.
+        let ended = tilo_rt::part_ended();
         tilo_rt::app().spawn(async move {
-            while changes.changed().await.is_ok() {
+            tokio::pin!(ended);
+            loop {
+                tokio::select! {
+                    moved = changes.changed() => if moved.is_err() {
+                        return;
+                    },
+                    () = &mut ended => return,
+                }
                 let Some(lan) = keeping.upgrade() else {
                     return;
                 };

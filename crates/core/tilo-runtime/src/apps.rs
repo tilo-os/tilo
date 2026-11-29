@@ -475,8 +475,8 @@ impl Apps {
 
     /// Read what a launch into this runtime's workspace is granted from
     /// `source` from now on: the workspace service, once it is open.
-    pub(crate) fn keep_launch_grants(&self, source: Arc<dyn LaunchGrantsSource>) {
-        let _ = self.grants.set(Arc::downgrade(&source));
+    pub(crate) fn keep_launch_grants(&self, source: &Arc<dyn LaunchGrantsSource>) {
+        let _ = self.grants.set(Arc::downgrade(source));
         self.instances.read_trust_from(source);
     }
 

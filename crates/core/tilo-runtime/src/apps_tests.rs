@@ -176,7 +176,7 @@ fn canonical_temp() -> (tempfile::TempDir, PathBuf) {
 /// apps reach their grants weakly, since the workspace service that grants them is the one that
 /// keeps them.
 fn granting(apps: &Apps, source: Arc<dyn LaunchGrantsSource>) {
-    apps.keep_launch_grants(Arc::clone(&source));
+    apps.keep_launch_grants(&source);
     std::mem::forget(source);
 }
 

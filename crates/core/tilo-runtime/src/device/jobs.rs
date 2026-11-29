@@ -32,7 +32,7 @@ use tilo_actions::remote::{
     ReadingAnswer, ReadsAnswer, ResourceAddress, ResourceCopy, ResourceReadRequest, ResourceReads,
     ResourceWake, device_record_space,
 };
-use tilo_lock::MutexRecover as _;
+use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
 use super::workspaces::ServiceWorkspaces;
 
@@ -47,8 +47,10 @@ pub struct DeviceJobs {
     /// The workspaces this device holds, bound once the daemon runs: what decides whether a
     /// caller may read the app a job runs.
     workspaces: OnceLock<std::sync::Weak<ServiceWorkspaces>>,
-    /// What the daemon does for a job's invocation, bound once the broker runs.
-    effects: OnceLock<Arc<dyn JobEffects>>,
+    /// What the daemon does for a job's invocation, bound once the broker runs: filled by the
+    /// part that serves it, and let go of as that part ends ([`Self::let_go`]), since it reaches
+    /// the part's broker back.
+    effects: std::sync::RwLock<Option<Arc<dyn JobEffects>>>,
     /// The processes that run the jobs, bound by the daemon: what a cancelled job is told.
     processes: OnceLock<Arc<dyn JobProcesses>>,
 }
@@ -123,7 +125,7 @@ impl DeviceJobs {
             records: Mutex::new(BTreeMap::new()),
             revision: tokio::sync::watch::Sender::new(0),
             workspaces: OnceLock::new(),
-            effects: OnceLock::new(),
+            effects: std::sync::RwLock::new(None),
             processes: OnceLock::new(),
         })
     }
@@ -142,7 +144,18 @@ impl DeviceJobs {
 
     /// What the daemon does for a job's invocation, bound once the broker runs.
     pub fn serve_effects(&self, effects: Arc<dyn JobEffects>) {
-        let _ = self.effects.set(effects);
+        *self.effects.write_recover() = Some(effects);
+    }
+
+    /// What the daemon does for a job's invocation, while the part that filled it serves.
+    fn effects(&self) -> Option<Arc<dyn JobEffects>> {
+        self.effects.read_recover().clone()
+    }
+
+    /// Let go of what the part that ends filled here: what it answered a job's invocation with
+    /// reaches the part's broker back, and a job this device keeps no longer has one.
+    pub fn let_go(&self) {
+        *self.effects.write_recover() = None;
     }
 
     /// The processes that run the jobs, bound by the daemon: what a cancelled job is told.
@@ -230,7 +243,7 @@ impl DeviceJobs {
             (value, first, moved, ended)
         };
         self.created();
-        let Some(effects) = self.effects.get() else {
+        let Some(effects) = self.effects() else {
             return;
         };
         let invocation = invocation_of(&value).map(str::to_owned);
@@ -281,7 +294,7 @@ impl DeviceJobs {
             drop(records);
             ended
         };
-        if let Some(effects) = self.effects.get() {
+        if let Some(effects) = self.effects() {
             for record in &ended {
                 effects.ended(record);
                 if let Some(invocation) = invocation_of(record)
@@ -351,13 +364,13 @@ impl DeviceJobs {
                 processes.cancel(process, job);
             }
         }
-        if let Some(effects) = self.effects.get() {
+        if let Some(effects) = self.effects() {
             for record in &ended {
                 effects.ended(record);
             }
         }
         if !ended.is_empty() {
-            if let Some(effects) = self.effects.get() {
+            if let Some(effects) = self.effects() {
                 effects.release(invocation);
             }
             self.created();
@@ -370,7 +383,7 @@ impl DeviceJobs {
     /// # Errors
     /// Why the job is refused.
     pub fn actor(&self, invocation: &str, workspace: &str, by: &str) -> Result<Value, String> {
-        match self.effects.get() {
+        match self.effects() {
             Some(effects) if !invocation.is_empty() => effects.actor(invocation, workspace, by),
             _ => Ok(Value::Null),
         }

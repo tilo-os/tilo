@@ -100,7 +100,9 @@ pub(crate) struct Instances {
     /// The providers this device registered, whose packages every instance is handed.
     provided: OnceLock<tilo_workspace_service::workspaces::providers::Providers>,
     /// What each workspace trusts for packages, which every instance's app is verified against.
-    trust: OnceLock<Arc<dyn super::LaunchGrantsSource>>,
+    /// Kept weakly: the workspaces this device serves supply it, and what starts for them
+    /// never keeps them (nor this daemon) alive.
+    trust: OnceLock<std::sync::Weak<dyn super::LaunchGrantsSource>>,
     /// What makes each app's own tilolang process its daemon line, once the daemon serves them.
     own_lines: OnceLock<crate::device::processes::OwnLines>,
     /// The web entry of the server this device keeps workspaces for, and the workspaces it
@@ -332,9 +334,19 @@ impl tilo_dialogs::chosen::Store for ChosenRecords {
     /// keeps reach this daemon's instances as they are chosen, not only at the next start.
     fn follow(&self, changed: Arc<dyn Fn(Vec<tilo_dialogs::chosen::Kept>) + Send + Sync>) -> bool {
         let records = Arc::clone(&self.records);
+        // Followed on the app runtime, which outlives the part this follows for: the part's end
+        // ends it too, so nothing it keeps outlives the part.
+        let ended = tilo_rt::part_ended();
         tilo_rt::app().handle().spawn(async move {
             let mut moved = records.changed();
-            while moved.changed().await.is_ok() {
+            tokio::pin!(ended);
+            loop {
+                tokio::select! {
+                    moved_changed = moved.changed() => if moved_changed.is_err() {
+                        return;
+                    },
+                    () = &mut ended => return,
+                }
                 changed(chosen_in(&records));
             }
         });
@@ -511,11 +523,11 @@ impl Instances {
 
     /// Verify the app of every instance the processes start against what its workspace trusts,
     /// as `trust` reads it, from now on.
-    pub(crate) fn read_trust_from(&self, trust: Arc<dyn super::LaunchGrantsSource>) {
+    pub(crate) fn read_trust_from(&self, trust: &Arc<dyn super::LaunchGrantsSource>) {
+        let _ = self.trust.set(Arc::downgrade(trust));
         if let Some(processes) = self.processes.get() {
-            processes.read_trust_from(Arc::clone(&trust));
+            processes.read_trust_from(trust);
         }
-        let _ = self.trust.set(trust);
     }
 
     /// Hand each app's own tilolang process started from now on its daemon line, made by `lines`.
@@ -571,8 +583,8 @@ impl Instances {
                 if let Some(providers) = self.provided.get() {
                     processes.read_provided_from(providers.clone());
                 }
-                if let Some(trust) = self.trust.get() {
-                    processes.read_trust_from(Arc::clone(trust));
+                if let Some(trust) = self.trust.get().and_then(std::sync::Weak::upgrade) {
+                    processes.read_trust_from(&trust);
                 }
                 if let Some(lines) = self.own_lines.get() {
                     processes.serve_own_lines(Arc::clone(lines));

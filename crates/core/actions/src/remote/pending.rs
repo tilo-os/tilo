@@ -265,14 +265,21 @@ impl Pending<()> {
     #[must_use]
     pub fn or_after(self, bound: Duration) -> Self {
         let (looked, again) = pending();
+        // A part that ends while the change is still waited for ends the wait with it: what the
+        // change reads may be kept by the part, which the task outlives.
+        let ended = tilo_rt::part_ended();
         drop(tilo_rt::app().spawn(async move {
             let mut change = self;
             let mut passed = std::pin::pin!(tilo_rt::sleep(bound));
+            let mut ended = std::pin::pin!(ended);
             std::future::poll_fn(|cx| {
                 if Pin::new(&mut change).poll(cx).is_ready() {
                     return Poll::Ready(());
                 }
-                passed.as_mut().poll(cx)
+                if passed.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(());
+                }
+                ended.as_mut().poll(cx)
             })
             .await;
             drop(change);

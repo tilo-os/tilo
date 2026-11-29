@@ -132,6 +132,9 @@ pub struct Daemon {
     /// The sessions the person's keys run in: what the part's app broker serves its pages
     /// through, let go of as the part ends ([`Self::end_key_runs`]).
     key_runs: std::sync::OnceLock<Arc<crate::key_sessions::KeySessions>>,
+    /// The engine jobs this part runs, as the workspaces' records report them: what the part
+    /// that ends filled lets go of ([`Self::end_device_jobs`]).
+    jobs: std::sync::OnceLock<Arc<super::jobs::DeviceJobs>>,
     /// How a workspace VM's daemon asks the host that placed it, where this daemon is one
     /// ([`super::vm_environment`]): its Browser's page logins come from the host's vault.
     #[cfg(target_os = "linux")]
@@ -170,6 +173,14 @@ pub struct Daemon {
     other_devices: Option<crate::other_devices::OtherDevices>,
     /// The apps installed for this profile: what each publishes, before it runs here.
     apps: Arc<apps::Apps>,
+    /// The development builds this part installs in the workspace it serves: kept here, since
+    /// the process's package cache reads them weakly and must never keep a part alive into the
+    /// next. Nothing here reads it back; living as long as the part does is its work.
+    #[expect(
+        dead_code,
+        reason = "kept for the part's life: the process's package cache reads it weakly"
+    )]
+    dev_builds: Option<Arc<super::dev_builds::DevBuilds>>,
     /// Whether this part answers its person's calls yet: what installs the app versions the
     /// workspaces run waits for, so an install never holds the start that founds and serves them
     /// ([`Self::serves_its_person`]).
@@ -3142,7 +3153,8 @@ impl Daemon {
         }
         // What the person granted apps in a workspace, as the service that holds its governance
         // answers: what every launch here hands the app it starts.
-        apps.keep_launch_grants(Arc::clone(&workspaces) as Arc<dyn apps::LaunchGrantsSource>);
+        let grants = Arc::clone(&workspaces) as Arc<dyn apps::LaunchGrantsSource>;
+        apps.keep_launch_grants(&grants);
         // The windows the daemon opens itself sign the person's presses as a session's do.
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         apps.sign_presses_with(press_signer(&workspaces));
@@ -3578,13 +3590,16 @@ impl Daemon {
             // Another device's jobs are read there, over the same device action service this
             // device already serves: the read goes whole, its wait with it.
             let other_jobs: tilo_workspace_service::workspaces::OtherDeviceReads = {
-                let workspaces = Arc::clone(&workspaces);
+                // Kept weakly: the reads are reached through the workspaces this device serves,
+                // which keep the reader that asks, so they never keep the workspaces.
+                let workspaces = Arc::downgrade(&workspaces);
                 let person_workspace = tilo_server_protocol::servers::person_workspace_id(
                     &identity.cert.user_public_key,
                 );
                 Arc::new(move |space: &str| {
                     let device = tilo_actions::remote::parse_device_record_space(space)?;
                     let addr = iroh::EndpointAddr::new(iroh::EndpointId::from_bytes(&device).ok()?);
+                    let workspaces = workspaces.upgrade()?;
                     Some(Arc::new(workspaces.copies().action_service().remote(
                         &workspaces.endpoint(),
                         &addr,
@@ -3876,6 +3891,7 @@ impl Daemon {
         // the tickets the sign-in asked for, and a fetch of a runtime holding the runtime's
         // blocking pool would hold that answer for as long as the fetch takes.
         let (serves, _) = tokio::sync::watch::channel(false);
+        let mut part_dev_builds: Option<Arc<super::dev_builds::DevBuilds>> = None;
         match super::packages::PackageCache::this_device(&identity.key) {
             Ok(cache) => {
                 // An app whose connection stopped coming up says why in its row.
@@ -3889,13 +3905,14 @@ impl Daemon {
                     serves.subscribe(),
                 );
                 // Builds installed while this start ran are installed in the workspace on a
-                // thread of their own.
-                drop(
-                    cache.install_dev_builds_in(super::dev_builds::DevBuilds::new(
-                        Arc::clone(&workspaces),
-                        workspace_id.clone(),
-                    )),
-                );
+                // thread of their own. This part keeps them: the cache answers for the process,
+                // and reads them weakly.
+                let builds = Arc::new(super::dev_builds::DevBuilds::new(
+                    Arc::clone(&workspaces),
+                    workspace_id.clone(),
+                ));
+                drop(cache.install_dev_builds_in(Arc::clone(&builds)));
+                part_dev_builds = Some(builds);
                 workspaces
                     .copies()
                     .provide(super::packages::PROVIDER, cache);
@@ -3949,10 +3966,12 @@ impl Daemon {
             own_shells,
             other_devices: other_devices(&workspaces),
             apps,
+            dev_builds: part_dev_builds,
             serves,
             workspaces,
             live: std::sync::OnceLock::new(),
             key_runs: std::sync::OnceLock::new(),
+            jobs: std::sync::OnceLock::new(),
             #[cfg(target_os = "linux")]
             host_asks: std::sync::OnceLock::new(),
             old_secrets: std::sync::atomic::AtomicBool::new(false),
@@ -3988,6 +4007,7 @@ impl Daemon {
             _served: identity.served,
         };
         let _ = daemon.live.set(Arc::clone(&live));
+        let _ = daemon.jobs.set(Arc::clone(&jobs));
         if let Some(key_sessions) = &key_sessions {
             let _ = daemon.key_runs.set(Arc::clone(key_sessions));
         }
@@ -5499,6 +5519,14 @@ impl Daemon {
     /// reaches this part's app broker back, so the broker outlives the part while it is kept.
     pub(crate) fn end_shell_dispatch(&self) {
         self.shell_dispatch.forget_person();
+    }
+
+    /// Let go of what this part answers a job's invocation with, as it ends: that answer
+    /// reaches the part's app broker back, so the broker outlives the part while it is kept.
+    pub(crate) fn end_device_jobs(&self) {
+        if let Some(jobs) = self.jobs.get() {
+            jobs.let_go();
+        }
     }
 
     /// Let go of the sessions the person's keys run in, as the part that served them ends: what
@@ -9595,7 +9623,7 @@ fn serve_key_sessions(
     key_sessions
         .pages_served()
         .notices_through(Arc::new(AppNotices {
-            workspaces: Arc::clone(workspaces),
+            workspaces: Arc::downgrade(workspaces),
         }));
     Ok(())
 }
@@ -9660,7 +9688,9 @@ impl crate::key_sessions::PageViews for AppViews {
 /// where what the person dismisses there is answered, so the record takes it off every device of
 /// theirs. The record is the person's own workspace's, whichever workspace the page shows.
 struct AppNotices {
-    workspaces: Arc<ServiceWorkspaces>,
+    /// Kept weakly: the pages answer for reads in the workspaces this device serves, which keep
+    /// these pages for as long as they serve, so the notices never keep the workspaces.
+    workspaces: std::sync::Weak<ServiceWorkspaces>,
 }
 
 impl crate::key_sessions::PersonNotices for AppNotices {
@@ -9668,7 +9698,9 @@ impl crate::key_sessions::PersonNotices for AppNotices {
         let Some(&person) = caller.user_public_key() else {
             return Vec::new();
         };
-        let workspaces = Arc::clone(&self.workspaces);
+        let Some(workspaces) = self.workspaces.upgrade() else {
+            return Vec::new();
+        };
         let record = block_on_owned(async move {
             person_workspace::devices::of(workspaces.copies(), &person).await
         });
@@ -9690,7 +9722,9 @@ impl crate::key_sessions::PersonNotices for AppNotices {
         let person = *caller
             .user_public_key()
             .ok_or("the page's person is not known")?;
-        let workspaces = Arc::clone(&self.workspaces);
+        let Some(workspaces) = self.workspaces.upgrade() else {
+            return Err("this computer's daemon is stopping".to_owned());
+        };
         let action = Devices::answering_notice(id, device, "");
         let workspace = person_workspace_id(&person);
         block_on_owned(async move {
