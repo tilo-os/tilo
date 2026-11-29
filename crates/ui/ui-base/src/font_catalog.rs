@@ -187,6 +187,38 @@ fn find_system_fonts_in_background(locale: String) {
     }
 }
 
+/// Hold the product's catalog alone for every font system this process makes from now on: no
+/// face of the machine's own, and no find started after it.
+///
+/// Finding the machine's fonts runs in the background, and every font system made once it lands
+/// holds those faces beside the catalog's. A program that lays windows out in parallel would
+/// then set some windows' text in the catalog's faces and others' in the catalog's and the
+/// machine's, depending on when each worker made its renderer, and two machines carry different
+/// fonts: the same sources would lay out a pixel or two apart and report different findings. A
+/// run that compares layouts settles the fonts once, in the catalog alone, before its first
+/// window, so every renderer it makes and every machine it runs on sets text the same.
+#[cfg(not(test))]
+#[must_use]
+pub fn settle_catalog_fonts() -> bool {
+    if cfg!(feature = "test-support") || FOUND.get().is_some() {
+        return true;
+    }
+    // The find that would add the machine's faces makes no font system after this one.
+    FINDING.store(true, std::sync::atomic::Ordering::Relaxed);
+    FIND_DEFERRED.store(false, std::sync::atomic::Ordering::Relaxed);
+    let locale = crate::i18n::I18nManager::current_locale();
+    match load_first_catalog(&catalog_roots(), &locale, |_| {}) {
+        Ok(font_system) => {
+            let _ = FOUND.set(mapped(font_system.db()));
+            true
+        }
+        Err(errors) => {
+            no_catalog(&errors);
+            false
+        }
+    }
+}
+
 #[cfg_attr(
     test,
     allow(dead_code, reason = "unit tests build the fixture font system instead")

@@ -994,3 +994,35 @@ fn a_state_with_no_value_or_that_no_view_declares_is_refused_at_the_unit_it_stop
         );
     }
 }
+
+#[test]
+fn two_runs_of_one_tree_find_the_same_things() {
+    // A check is a gate only if it answers the same on the same sources: the fixture's views,
+    // its two scenarios and the records they stage are laid out twice, and both runs must name
+    // the same findings and the same views no scenario reached.
+    let options = Options {
+        dirs: vec![manifest().join("tests/layout_check/board")],
+        ..Options::default()
+    };
+    let said = |report: &layout_check::Report| {
+        let mut out: Vec<String> = report
+            .findings
+            .iter()
+            .map(|finding| format!("{} at {:?}", finding.id, finding.layouts))
+            .collect();
+        out.extend(
+            report
+                .unreached
+                .iter()
+                .map(|view| format!("{} called={}", view.view, view.called)),
+        );
+        out
+    };
+    let first = layout_check::check(&options).expect("the fixture lays out");
+    let second = layout_check::check(&options).expect("the fixture lays out again");
+    assert_eq!(
+        said(&first),
+        said(&second),
+        "two runs of one tree find the same things"
+    );
+}

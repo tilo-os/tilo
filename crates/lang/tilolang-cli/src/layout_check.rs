@@ -353,6 +353,16 @@ fn open(options: &Options) -> Result<(Vec<App>, BTreeSet<String>), String> {
     if let Some(problem) = tilo_ui_base::text_render::font_catalog_problem() {
         return Err(problem);
     }
+    // One database of the product's faces for every window, before any worker makes a renderer:
+    // the machine's own fonts arrive on a background find, and the windows laid out before and
+    // after it landed would set text a pixel apart and report different findings.
+    if !tilo_ui_base::font_catalog::settle_catalog_fonts() {
+        return Err(
+            "the product font catalog did not load, so a layout's text would be set in a face \
+             the product does not ship"
+                .to_owned(),
+        );
+    }
     tilo_ui_base::clock::freeze_for_capture();
     stage_person_locale(&options.locale)?;
     tilo_app_window::i18n::ensure();

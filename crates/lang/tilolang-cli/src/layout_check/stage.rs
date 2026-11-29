@@ -371,6 +371,11 @@ impl Staged {
                 }
             }
         }
+        // The store answers a type's records in no promised order, so two runs of one window
+        // would name a type's resources differently and open different pages of them: by type
+        // and id, a run names the same resource every time.
+        out.sort_by(|a, b| (a.ty.as_str(), a.id.as_str()).cmp(&(b.ty.as_str(), b.id.as_str())));
+        out.dedup_by(|a, b| a.ty == b.ty && a.id == b.id);
         out
     }
 
