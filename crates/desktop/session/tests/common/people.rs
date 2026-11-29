@@ -147,6 +147,9 @@ pub struct Site {
     pub name: String,
     /// Where the site is reached: its entry, as a link names it.
     pub entry: String,
+    /// The site's own web-host line (`web_host_json`): its certificate and where it is dialled,
+    /// as a device of the person's names it when it hands the site a workspace of theirs.
+    line: String,
     /// The role the entry admits people at, as [`Self::publish`] set it: what the site's owner
     /// invites a device at when the entry itself takes the person in.
     published: Mutex<Option<Role>>,
@@ -239,6 +242,8 @@ impl Site {
         };
         let responder = entry_responder(&workspace, name, &published_host);
         let entry = format!("{}/", responder.url());
+        let line =
+            serde_json::to_string(&published_host).expect("the site's own web-host line is JSON");
         Self {
             runtime,
             server: Some(server),
@@ -248,6 +253,7 @@ impl Site {
             workspace,
             name: name.to_owned(),
             entry,
+            line,
             published: Mutex::new(None),
             _entry: responder,
             state,
@@ -259,6 +265,20 @@ impl Site {
         self.runtime
             .block_on(self.workspaces.delete(&self.workspace))
             .expect("the site deletes its workspace");
+    }
+
+    /// The site's own web-host line: its certificate and the address it is dialled at, as a
+    /// device of the person's names the server it hands a workspace to (`server.add`).
+    pub fn line(&self) -> &str {
+        &self.line
+    }
+
+    /// Whether the site holds `workspace` now: a workspace a device of the person's handed it,
+    /// which the site keeps and serves for them.
+    pub fn holds(&self, workspace: &str) -> bool {
+        self.runtime
+            .block_on(self.workspaces.summary(workspace))
+            .is_ok()
     }
 
     /// Where the site's server is reached, as a link to something it hands out names it.

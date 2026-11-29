@@ -27,8 +27,10 @@ fn listed(device: &Device) -> Vec<Value> {
     use tilo_server_protocol::devices::{DEVICES, FleetRecords, fleet, record_value};
     let person = device.cert.user_public_key;
     let workspace = tilo_action_policy::roles::person_workspace_id(&person);
+    // The record answers while its copy is still arriving: the read is held until it is here,
+    // as the device reads any record whose content it has not been handed yet.
     let read = device
-        .read(&workspace, DEVICES, None, None)
+        .read(&workspace, DEVICES, None, Some(250))
         .unwrap_or_else(|error| {
             panic!(
                 "{} reads the person's devices: {error}\n{}",
@@ -66,6 +68,40 @@ fn a_browser_approved_on_the_web_is_in_the_desktop_s_settings_list() {
     desktop.wait_holding(&site.workspace);
     desktop.wait_showing(&site.workspace);
 
+    // The record of the person's devices is a record of their own workspace,
+    // and this device reads it as it reads any of that workspace's records:
+    // waited for, as a record kept on another device of theirs arrives.
+    let person_workspace = tilo_action_policy::roles::person_workspace_id(&ada.public);
+    desktop.wait_reading(&person_workspace);
+    let until = tilo_test_env::hang_deadline();
+    loop {
+        let read = desktop
+            .read(
+                &person_workspace,
+                tilo_server_protocol::devices::DEVICES,
+                None,
+                Some(250),
+            )
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{} reads the person's devices: {error}\n{}",
+                    desktop.label,
+                    desktop.diagnostic()
+                )
+            });
+        if !tilo_server_protocol::devices::record_value(&read).is_null() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "{} never reads a device in the person's own workspace {person_workspace}: it reads \
+             {read}\n{}",
+            desktop.label,
+            desktop.diagnostic(),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
     // The desktop lists itself: the record holds the key its root certified
     // for it, and this is the device the person is using.
     let own = listed(&desktop);
@@ -74,6 +110,29 @@ fn a_browser_approved_on_the_web_is_in_the_desktop_s_settings_list() {
             .any(|device| device["label"] == "Ada's desktop" && device["current"] == true),
         "{own:?}"
     );
+
+    // The desktop hands the site its own person's workspace, as a device of
+    // theirs hands one to a server of theirs (`server.add`): a person's server
+    // keeps the record of their devices, and a key a page on it approves is
+    // kept there, where every device of theirs reads it.
+    let handed = desktop.act_confirming(
+        &tilo_actions::remote::RemoteActionTarget::workspace_governance(
+            &person_workspace,
+            "server.add",
+        ),
+        &json!({ "host": site.line() }),
+    );
+    assert!(
+        handed.get("err").is_none(),
+        "the desktop hands the site its person's workspace: {handed}\n{}",
+        desktop.diagnostic()
+    );
+    tilo_test_env::wait_until("the site holds the person's own workspace", || {
+        site.holds(&person_workspace)
+    });
+    // Both hold the workspace now, alike: the desktop still reads its records,
+    // and what the site keeps there reaches the desktop's copy.
+    desktop.wait_reading(&person_workspace);
 
     // The page's root certifies the browser it runs in, and the server keeps
     // that certificate in the person's record, as it keeps every key a root
@@ -102,7 +161,7 @@ fn a_browser_approved_on_the_web_is_in_the_desktop_s_settings_list() {
     assert_eq!(shown["key_hex"], hex::encode(browser.device_public_key));
     assert_eq!(shown["current"], false, "{shown}");
     assert_eq!(shown["revoked"], false, "{shown}");
-    assert_eq!(shown["kind"], "Device", "{shown}");
+    assert_eq!(shown["kind"], "device", "{shown}");
 }
 
 /// A device the desktop pairs joins the person's record even though no
