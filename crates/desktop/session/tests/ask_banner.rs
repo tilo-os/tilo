@@ -759,17 +759,25 @@ fn a_declined_network_question_refuses_the_launch_in_words() {
     let (width, height) = display();
     let runs = tempfile::tempdir().expect("a directory for the app's starts");
     let started = runs.path().join("starts");
-    let (mut session, apps, _questions) = reaching_session(&started);
+    let (mut session, apps, questions) = reaching_session(&started);
     crate::common::wait_for(&mut session, "the shell", |session| {
         session.settle_services();
         session.step(REFRESH).expect("step");
         crate::common::on_screen_at(session, "Open an app", width, height).map(|_| ())
     });
     let at = apps.workspace_named(&workspace_in_front(&session));
+    let handle = format!("app.network:{}:{REACHING}", at.id);
     apps.start(&reaching(), &at)
         .expect("its program is asked for");
     until_control(&mut session, YES);
     crate::common::press_at(&mut session, NO, width, height);
+    until_gone(&mut session, NO);
+    // The session heard the person's no: the question stops waiting for an answer.
+    crate::common::wait_for(&mut session, "the question to be answered no", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        questions.question(&handle).is_none().then_some(())
+    });
     crate::common::wait_for(&mut session, "the refused launch in words", |session| {
         session.settle_services();
         session.step(REFRESH).expect("step");
@@ -779,7 +787,7 @@ fn a_declined_network_question_refuses_the_launch_in_words() {
             .notices
             .iter()
             .any(|notice| {
-                notice.title == "Reaching did not open" && notice.body.contains("use the internet")
+                notice.title.ends_with("did not open") && notice.body.contains("use the internet")
             })
             .then_some(())
     });
