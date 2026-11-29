@@ -550,4 +550,36 @@ tilo_test_env::scenario! {
             "a denied caller sees no providers"
         );
     }
+
+    phase a_program_on_its_persons_rule_that_asks_first_is_offered_what_they_are;
+    // A program the person said yes to acts as them: where their rule asks first, it is offered
+    // the apps they are, never refused one for not being the person themselves.
+    {
+        let mut workspace = workspace();
+        workspace.answer(
+            Grantee::person("member"),
+            &TreePath::root(),
+            KindSet::ALL,
+            tilo_action_policy::Answer::Ask,
+        );
+        let workspace_id = workspace.id().to_string();
+        let state = broker(vec![workspace], vec![NOTES], true);
+        let opens = |caller: &Caller| {
+            installed(&state, caller, &workspace_id)
+                .expect("the workspace is reachable")
+                .rows
+                .iter()
+                .any(|row| {
+                    row.resource.id == format!("app.{NOTES}")
+                        && row
+                            .action
+                            .as_ref()
+                            .is_some_and(|action| action.address.action == APPLICATION_OPEN_ACTION)
+                })
+        };
+        let member = Caller::local_person("member").in_workspace(&workspace_id);
+        assert!(opens(&member), "the person opens Notes");
+        let program = member.from_program("/usr/bin/tool");
+        assert!(opens(&program), "so does the program they said yes to");
+    }
 }
