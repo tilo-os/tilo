@@ -540,7 +540,8 @@ needs = ["font-seed", "test-assets", "session-host", "app-open-tilolang"]
 # environment: there they would key every build script's and proc macro's cache entry by them.
 starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@test=app-launch", "tilo-cli:tilo"] }
 heavy = true
-on = ["dispatch", "idle", "stable"]
+timed = true
+on = ["idle"]
 
 # The repository policy suite, one check per step of `tools/policy/steps.toml`: the step's own
 # command, so `t test policy` runs the suite and `t test policy/<step>` one step. That file is the
@@ -2188,7 +2189,8 @@ on = ["dispatch"]
 name = "throughput"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 tool = "nextest"
-on = ["dispatch", "idle", "stable"]
+timed = true
+on = ["idle"]
 requires = ["arch=x86_64"]
 wrapper = ["bash", "tools/ci/nextest.sh"]
 args = ["--locked", "--profile", "ci", "--cargo-profile", "fast", "--tests", "--run-ignored", "only", "-E", "test(=language::throughput::a_workspace_takes_records_and_files_at_the_same_speed_however_full) | test(=language::import_rate::an_import_lands_at_its_floor_while_the_person_works_beside_it) | test(=language::api_beside_import::an_import_into_another_app_never_slows_a_keys_listings)", "--test-threads", "1"]
