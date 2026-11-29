@@ -2302,6 +2302,9 @@ class Walk:
         self.settle_theme(dark, switched, before)
         return self.shot(f"{name}-{'dark' if dark else 'light'}")
 
+    #: How long a theme switch waits for the window to draw a frame in it (`settle_theme`).
+    THEME_FRAME_WITHIN = 3.0
+
     def settle_theme(self, dark: bool, switched: bool, before: int) -> None:
         """Wait until the display shows the theme a window draws: a new theme
         reaches a window on the next frame it draws, and the display shows that
@@ -2312,12 +2315,15 @@ class Walk:
         if not switched:
             return
         # A window the walk has closed holds nothing to draw the theme: the display
-        # alone shows the switch, and the frame after it is waited for below.
+        # alone shows the switch, and the frame after it is waited for below. A window
+        # draws a new theme on its next frame or two; one that commits none (a window the
+        # app host draws, an app that does not redraw for the theme) would hold every
+        # switch for the whole wait, and the shots' pixels say which theme it shows anyway.
         if self.window_of() is not None:
             try:
                 until_value(f"the app to draw again in the {'dark' if dark else 'light'} theme",
                             lambda: ((self.window_of() or {}).get("frames") or 0) > before,
-                            20, 0.05)
+                            self.THEME_FRAME_WITHIN, 0.05)
             except Failed:
                 pass
         # A display frame the session presents after the window's commit composes
