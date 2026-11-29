@@ -1640,7 +1640,17 @@ fi
 # The installed image decides what this machine is; the destination must agree
 # with it. A server image boots a headless, always-on server with no login, and
 # a desktop image boots a graphical session for the account seeded below.
-INSTALLED_FLAVOUR="$(cat "$(dirname "$DEPLOY_ETC")/usr/lib/tilo/image-flavour" 2>/dev/null || true)"
+# A composefs deployment keeps /usr in the image, not beside its /etc: read it from the image.
+INSTALLED_FLAVOUR_FILE="$(dirname "$DEPLOY_ETC")/usr/lib/tilo/image-flavour"
+if [ -f "$INSTALLED_FLAVOUR_FILE" ]; then
+  INSTALLED_FLAVOUR="$(cat "$INSTALLED_FLAVOUR_FILE")"
+elif [ -n "$ENC_MNT" ] && [ -d "$ENC_MNT/composefs" ]; then
+  mount_installed_image
+  INSTALLED_FLAVOUR="$(cat "$INSTALLED_IMAGE_ROOT/usr/lib/tilo/image-flavour" 2>/dev/null || true)"
+  unmount_installed_image || die "could not unmount the installed image"
+else
+  INSTALLED_FLAVOUR=""
+fi
 if [ "$SERVER_DESTINATION" -eq 1 ]; then
   [ "$INSTALLED_FLAVOUR" = server ] \
     || die "the image being installed is not a Tilo Server image (flavour '${INSTALLED_FLAVOUR:-none}'); refusing to install it without a login account"
