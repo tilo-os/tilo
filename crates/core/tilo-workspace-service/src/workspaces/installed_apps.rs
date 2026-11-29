@@ -394,31 +394,60 @@ impl Workspaces {
             return;
         };
         for installed in versions {
-            let release = installed.release;
-            // An app the workspace names but runs no version of has nothing to root yet.
-            if release.pending.is_some() {
-                continue;
-            }
-            let release_rooted = RootedRelease {
-                workspace: workspace.to_owned(),
-                app: release.app.clone(),
-                version: release.version,
-                package: release.package,
-            };
-            if self
-                .inner
+            self.root_release(workspace, installed.release).await;
+        }
+    }
+
+    /// Make the root of `app`, which `workspace` runs, before a call reaches what the app
+    /// publishes on its whole: a call is an ask of an app the workspace keeps, and its root is
+    /// there for it even where an install this build did not make it — the apps a workspace was
+    /// brought over with — and no window of the app ever opened. A device that does not keep
+    /// `workspace` makes nothing, as [`Self::root_installed_apps`] makes nothing there.
+    pub async fn root_before_call(&self, workspace: &str, app: &str) {
+        let Some(workspace_id) = WorkspaceId::parse(workspace) else {
+            return;
+        };
+        if !self.hosts_here(workspace_id).await {
+            return;
+        }
+        let Ok(versions) = self.app_versions(workspace).await else {
+            return;
+        };
+        let Some(installed) = versions
+            .into_iter()
+            .find(|installed| installed.release.app == app)
+        else {
+            return;
+        };
+        self.root_release(workspace, installed.release).await;
+    }
+
+    /// Make the root of `release`'s app in `workspace`, once: a release this device confirmed
+    /// keeps its root without the record opened again, and one the workspace names but runs no
+    /// version of has nothing to root yet.
+    async fn root_release(&self, workspace: &str, release: AppRelease) {
+        if release.pending.is_some() {
+            return;
+        }
+        let release_rooted = RootedRelease {
+            workspace: workspace.to_owned(),
+            app: release.app.clone(),
+            version: release.version,
+            package: release.package,
+        };
+        if self
+            .inner
+            .roots_confirmed
+            .lock_recover()
+            .contains(&release_rooted)
+        {
+            return;
+        }
+        if self.root_installed(workspace, &release_rooted.app).await {
+            self.inner
                 .roots_confirmed
                 .lock_recover()
-                .contains(&release_rooted)
-            {
-                continue;
-            }
-            if self.root_installed(workspace, &release_rooted.app).await {
-                self.inner
-                    .roots_confirmed
-                    .lock_recover()
-                    .insert(release_rooted);
-            }
+                .insert(release_rooted);
         }
     }
 
@@ -646,10 +675,17 @@ impl Workspaces {
             .iter()
             .map(|(app, installed)| (app.clone(), Some(installed.clone())))
             .collect();
-        self.write_app_records(workspace, records)
+        let written = self
+            .write_app_records(workspace, records)
             .await
             .map(drop)
-            .inspect_err(|error| tracing::error!(%workspace, %error, "the apps the workspace runs were not brought into its store"))
+            .inspect_err(|error| tracing::error!(%workspace, %error, "the apps the workspace runs were not brought into its store"));
+        if written.is_ok() {
+            // The apps are installed here now, as an install would leave them: each app the
+            // workspace runs has its root from this bring-over on, as it has from an install.
+            self.root_installed_apps(workspace).await;
+        }
+        written
     }
 }
 

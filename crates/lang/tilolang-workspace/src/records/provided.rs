@@ -155,6 +155,10 @@ impl BuiltInRecords {
             .may_read_record(caller, workspace, self.app, "")
             .await
             .map_err(|refused| refused.to_string())?;
+        // The root a call acts on is there where the workspace runs the app, as an install
+        // leaves it: the apps a workspace was brought over with, and an instance that runs the
+        // app's turns with no window, make one here rather than leaving a call with no row.
+        self.workspaces.root_before_call(workspace, self.app).await;
         // The action is read where its address says, by running the app's program as a page is
         // read ([`Self::query`]): never every row of the record.
         let offered = {
@@ -390,21 +394,32 @@ mod tests {
     use tilo_action_types::KindSet;
     use tilo_actions::remote::ReceiptStatus;
     use tilo_workspace_service::workspaces::fixtures::{
-        hosting_device, record_grants, revoke_grants, test_host,
+        hosting_device, install_app, record_grants, revoke_grants, test_host,
     };
 
     const CHAT: &str = "so.tilo.chat";
     const DISCUSSION: &str = "so.tilo.lang.discussion";
     const TASKS: &str = "so.tilo.tasks";
+    /// Chat's root — its conversations — by the id its declaration keeps.
+    /// Discussion's root — its comments — by the id its declaration keeps, and the first action
+    /// it offers on the whole of its record.
+    const DISCUSSION_ROOT: &str = "tl:so.tilo.lang.discussion:root-d6k3e7fz";
+    const DISCUSSION_FIRST: &str = "comment";
+
+    /// `app`'s surface, declared as the device that runs the app names it, so a write to its
+    /// record is judged by the types this build carries.
+    fn declare(workspaces: &Workspaces, app: &str) {
+        let packages = built_in(app).unwrap().expect("the app is built in");
+        workspaces.declare_package_surface(
+            app,
+            &packages.surface(app).expect("the app declares its surface"),
+        );
+    }
 
     /// Chat's surface, declared as the device that runs the app names it, so a write to its
     /// record is judged by the types this build carries.
     fn declare_chat(workspaces: &Workspaces) {
-        let packages = built_in(CHAT).unwrap().expect("Chat is built in");
-        workspaces.declare_package_surface(
-            CHAT,
-            &packages.surface(CHAT).expect("Chat declares its surface"),
-        );
+        declare(workspaces, CHAT);
     }
 
     fn records(workspaces: &Workspaces) -> BuiltInRecords {
@@ -471,11 +486,21 @@ mod tests {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Result<tilo_actions::ActionOutput, String> {
-        let chat = workspaces
+        run_app(workspaces, caller, CHAT, request).await
+    }
+
+    /// [`run`] at the provider the dispatch hands `app`'s calls to.
+    async fn run_app(
+        workspaces: &Workspaces,
+        caller: &Caller,
+        app: &str,
+        request: InvokeRequest,
+    ) -> Result<tilo_actions::ActionOutput, String> {
+        let provider = workspaces
             .providers()
-            .get(CHAT)
-            .expect("tl Chat's records are served on this device");
-        let receipt = chat
+            .get(app)
+            .expect("the app's records are served on this device");
+        let receipt = provider
             .answers
             .run(caller, request, Admitted::default())
             .await
@@ -617,6 +642,115 @@ mod tests {
 
         // A first comment, made from a task, goes through Discussion's own provider.
         a_comment_on_a_new_task_lands(&workspaces, &caller).await;
+        server.shutdown().await;
+    }
+
+    /// A call of an app's action on its whole (Discussion's `comment` on its comments) finds the
+    /// action where its address says: the call makes the root of the app the workspace runs, as
+    /// an install does, where no install of this build and no window made one — a workspace
+    /// brought over with the app it runs, an install an older build wrote, or an instance
+    /// running the app's turns with no window. Discussion is no fleet app, so creating the
+    /// workspace makes no root of it: it is installed below as an older build's install leaves
+    /// one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario, end to end, reads as one test"
+    )]
+    async fn a_call_finds_the_action_of_an_installed_app_whose_root_was_never_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces().clone();
+        workspaces
+            .provide_tilolang(crate::host())
+            .expect("the build's tilolang apps declare their surfaces");
+        tilo_app_host::test_support::decide_record_reads(&workspaces);
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        register(&workspaces);
+        declare(&workspaces, DISCUSSION);
+        install_app(&workspaces, &workspace, DISCUSSION)
+            .await
+            .expect("the workspace runs Discussion");
+        let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+            .in_workspace(workspace.clone());
+        let person = hex::encode(owner.user_public_key);
+        let address = tilo_actions::ActionAddress::new(DISCUSSION_ROOT, DISCUSSION_FIRST);
+        let route = DocumentRoute {
+            app_id: DISCUSSION.to_owned(),
+            cluster_id: workspace.clone(),
+            document: String::new(),
+        };
+        let page = |query: &tilo_actions::remote::CatalogueQuery| {
+            workspaces
+                .record_page(&workspace, &route, &person, query)
+                .expect("the record reads")
+        };
+        let offers = |page: tilo_actions::remote::CataloguePage| {
+            page.rows
+                .into_iter()
+                .filter_map(|row| row.action)
+                .any(|action| action.address == address)
+        };
+        assert!(
+            !offers(page(&tilo_actions::remote::CatalogueQuery {
+                target: Some(address.clone()),
+                max_results: 1,
+                ..tilo_actions::remote::CatalogueQuery::default()
+            })),
+            "an app installed with no root offers nothing on its whole"
+        );
+
+        // The call makes the root and runs, and what the app offers on its whole reads after it.
+        let request = InvokeRequest {
+            asks: false,
+            invocation: tilo_actions::InvocationId::new(),
+            target: tilo_actions::remote::RemoteActionTarget {
+                provider: DISCUSSION.to_owned(),
+                address: address.clone(),
+            },
+            argument: InvokeArgument::Json(
+                serde_json::json!({ "text": "The standup notes are ready." })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+            context: None,
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        };
+        run_app(&workspaces, &caller, DISCUSSION, request)
+            .await
+            .expect("the call finds Discussion's comment on its root");
+        assert!(
+            offers(page(&tilo_actions::remote::CatalogueQuery {
+                target: Some(address.clone()),
+                max_results: 1,
+                ..tilo_actions::remote::CatalogueQuery::default()
+            })),
+            "the root the call made offers the action it ran"
+        );
+        let discussed = {
+            let records = BuiltInRecords {
+                workspaces: workspaces.clone(),
+                app: DISCUSSION,
+                runtime: tokio::runtime::Handle::current(),
+            };
+            let caller = caller.clone();
+            tokio::task::spawn_blocking(move || records.rows(&caller))
+                .await
+                .unwrap()
+        };
+        assert!(
+            serde_json::to_string(&discussed)
+                .unwrap()
+                .contains("The standup notes are ready."),
+            "the comment the call made stands in the record: {discussed:?}"
+        );
         server.shutdown().await;
     }
 
