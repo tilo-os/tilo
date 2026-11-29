@@ -91,6 +91,23 @@ pub enum CentreAction {
         #[param("Whether to hold banners back")]
         on: bool,
     },
+    /// Say which contacts are priority contacts, whose messages may break through focus and
+    /// Do Not Disturb: what Contacts hands over when a card is starred or unstarred
+    #[effect(kind = "outside")]
+    #[effect(own_device, idempotent)]
+    SetPriorityContacts {
+        /// The contacts' ids, in the order the names and addresses follow
+        #[param("The contacts' ids")]
+        ids: Vec<String>,
+        /// What each contact is called, in the same order
+        #[param("Their names, in the same order")]
+        names: Vec<String>,
+        /// The addresses each contact's messages come from, one per line, in the same order
+        #[param(
+            "The addresses each contact's messages come from, one per line, in the same order"
+        )]
+        endpoints: Vec<String>,
+    },
 }
 
 /// What a banner on screen does, by the id its row carries; left out, the newest banner does (for

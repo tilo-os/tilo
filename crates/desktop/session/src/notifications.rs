@@ -19,7 +19,9 @@ use settings_store::notification_policy::{EffectiveNotificationPolicy, Notificat
 use settings_store::system_sounds::{QuietState, SystemSoundEvent};
 use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
 use tilo_lock::MutexRecover as _;
-use tilo_notifications_service::{Arrival, Caller, Callers, CloseReason, Notifications, Sender};
+use tilo_notifications_service::{
+    Arrival, Caller, Callers, CloseReason, ContactProjection, Notifications, Sender,
+};
 use tilo_resource::Effect as _;
 use tilo_service::{Service, Started, decode, offer, reading};
 use tilo_session_client::device_records::{Arrived, DeviceRecord};
@@ -1700,6 +1702,36 @@ impl Service for Served {
             CentreAction::SetQuiet { on } => {
                 if let Err(error) = self.notifications.borrow().set_do_not_disturb(on) {
                     tracing::warn!(%error, "do not disturb was not kept");
+                }
+            }
+            CentreAction::SetPriorityContacts {
+                ids,
+                names,
+                endpoints,
+            } => {
+                // What Contacts hands over, each contact with the addresses its messages come
+                // from: the store turns them into digests nothing reads back as an address.
+                let contacts: Vec<ContactProjection> = ids
+                    .iter()
+                    .enumerate()
+                    .map(|(at, id)| ContactProjection {
+                        id: id.clone(),
+                        name: names.get(at).cloned().unwrap_or_default(),
+                        endpoints: endpoints
+                            .get(at)
+                            .map(|lines| {
+                                lines
+                                    .split('\n')
+                                    .map(str::trim)
+                                    .filter(|endpoint| !endpoint.is_empty())
+                                    .map(str::to_owned)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    })
+                    .collect();
+                if let Err(error) = self.daemon.priority_contacts().replace_verified(&contacts) {
+                    tracing::warn!(%error, "the priority contacts were not kept");
                 }
             }
         }

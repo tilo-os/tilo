@@ -232,3 +232,4 @@ so-tilo-lock-screen-play-pause = Play or pause
 so-tilo-lock-screen-previous-track = Play the previous song
 so-tilo-lock-screen-type-password = Type the password
 so-tilo-lock-screen-unlock = Unlock
+so-tilo-session-notifications-set-priority-contacts = Say which contacts are priority contacts

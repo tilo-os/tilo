@@ -790,3 +790,12 @@ d-z4nmbjdb = vCard-Version
     .doc = Die Versionen des Kartenformats, die ein anderes Adressbuch liest.
 
 d-z4nmbjdb-file = Datei
+d-gecyuzup = Erreichbare Arten
+    .w-mobile = Mobil
+    .w-home = Zuhause
+    .w-work = Geschäftlich
+    .w-main = Haupt
+    .w-other = Andere
+
+d-7uarufsw = Vorrangskontakte veröffentlichen
+    .doc = Sagt dem Benachrichtigungsdienst, welche Kontakte der Person von sich hören lassen dürfen: die Karten, die sie mit einem Stern versehen hat, mit den Adressen, von denen ihre Nachrichten kommen, damit diese Nachrichten Fokus und Nicht stören durchbrechen dürfen.

@@ -232,3 +232,4 @@ so-tilo-lock-screen-play-pause = Abspielen oder anhalten
 so-tilo-lock-screen-previous-track = Den vorherigen Titel abspielen
 so-tilo-lock-screen-type-password = Das Passwort eingeben
 so-tilo-lock-screen-unlock = Entsperren
+so-tilo-session-notifications-set-priority-contacts = Sag, welche Kontakte Vorrang haben

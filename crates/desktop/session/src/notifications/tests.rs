@@ -1992,3 +1992,33 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+/// Contacts hands the person's starred cards to the notification centre: the people whose
+/// messages may break through focus and Do Not Disturb, each with the addresses its messages
+/// come from.
+#[test]
+fn the_centre_keeps_the_people_whose_messages_may_break_through() {
+    use tilo_service::Service as _;
+    let rig = rig();
+    let arguments = serde_json::json!({
+        "ids": ["ada", "grace"],
+        "names": ["Ada Lovelace", "Grace Hopper"],
+        "endpoints": ["ada@example.org\n+15550100", "grace@example.org"],
+    });
+    rig.bridge
+        .borrow_mut()
+        .invoke(
+            "notifications",
+            "set-priority-contacts",
+            arguments.as_object().expect("an object"),
+        )
+        .expect("the centre takes the people over");
+    let kept = rig.daemon.priority_contacts().contacts();
+    assert_eq!(kept.len(), 2, "both are kept");
+    assert_eq!(kept[0].name, "Ada Lovelace");
+    assert_eq!(kept[1].name, "Grace Hopper");
+    assert!(
+        rig.daemon.priority_contacts().matches("ada@example.org"),
+        "a message from an address the person starred breaks through"
+    );
+}

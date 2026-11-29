@@ -5,6 +5,8 @@ app so.tilo.contacts "Contacts" (
     keywords: ["contacts", "address book", "people", "phone", "email", "vcard", "phone book", "phonebook", "friends", "gnome contacts", "kaddressbook", "adressbuch", "kontakt", "personen", "telefonbuch", "freunde", "adressen"],
 )
 
+use so.tilo.device as device
+
 /// One way to reach someone, and what kind it is: a phone number that is theirs at home, a
 /// mailbox that is their work's.
 type Labeled {
@@ -222,6 +224,7 @@ action named_or_new(book: Book, name: Text) -> Contact (
 /// Renames a contact.
 action rename(c: Contact, name: Text) (icon: .pencil, label: "Rename", did: "renamed a contact") {
     c.name = name
+    if c.favorite { publish_priority_contacts(root Book) }
 }
 
 /// Adds a contact to favorites, or takes them off.
@@ -231,6 +234,29 @@ action favorite(c: Contact, on: Bool = not c.favorite) (
     on: c.favorite,
 ) {
     c.favorite = on
+    publish_priority_contacts(root Book)
+}
+
+/// Tells the notifications service which of the person's contacts are theirs to hear from: the
+/// cards they starred, with the addresses their messages come from, so those messages may break
+/// through focus and Do Not Disturb.
+action publish_priority_contacts(book: Book) (icon: .bell, label: "Publish priority contacts") {
+    let stars = book.contacts.filter(c -> c.favorite)
+    device.notifications.set_priority_contacts(
+        ids: stars.map(c -> c.id()),
+        names: stars.map(c -> c.name),
+        endpoints: stars.map(c -> contact_endpoints(c)),
+    )
+}
+
+/// The addresses a contact's messages may come from: every mailbox and number the card holds,
+/// one a line.
+fn contact_endpoints(c: Contact) -> Text {
+    [c.emails.map(e -> e.value), c.phones.map(p -> p.value)]
+        .flat_map(x -> x)
+        .map(value -> value.trim())
+        .filter(value -> value != "")
+        .join("\n")
 }
 
 /// Gives a contact a phone number, as the number `number` and the kind `label` where the caller
@@ -241,12 +267,15 @@ action add_phone(c: Contact, number: Text = "", label: Text = "") -> Labeled (
     label: "Add phone",
     did: "added a phone number",
 ) {
-    c.phones.insert(Labeled(label: label, value: number))
+    let made = c.phones.insert(Labeled(label: label, value: number))
+    if c.favorite { publish_priority_contacts(root Book) }
+    made
 }
 
 /// Takes one of a contact's phone numbers away.
 action remove_phone(c: Contact, phone: Labeled) (icon: .trash, label: "Remove phone") {
     c.phones.remove(phone)
+    if c.favorite { publish_priority_contacts(root Book) }
 }
 
 /// Gives a contact a mailbox, as the `address` and the kind `label` where the caller knows them
@@ -256,12 +285,15 @@ action add_email(c: Contact, address: Text = "", label: Text = "") -> Labeled (
     label: "Add email",
     did: "added an email address",
 ) {
-    c.emails.insert(Labeled(label: label, value: address))
+    let made = c.emails.insert(Labeled(label: label, value: address))
+    if c.favorite { publish_priority_contacts(root Book) }
+    made
 }
 
 /// Takes one of a contact's mailboxes away.
 action remove_email(c: Contact, mail: Labeled) (icon: .trash, label: "Remove email") {
     c.emails.remove(mail)
+    if c.favorite { publish_priority_contacts(root Book) }
 }
 
 /// Gives a contact a postal address to fill in.
@@ -328,6 +360,7 @@ destructive action delete(book: Book, c: Contact, directory: Option<contacts.Ide
         if c.person != "" { contacts.remove_contact(d, c.person) }
     }
     book.contacts.remove(c)
+    publish_priority_contacts(book)
 }
 
 /// Merges the card that goes into the one that stays: every number, mailbox, address and group of
@@ -396,6 +429,7 @@ destructive action merge_into(
         }
     }
     book.contacts.remove(goes)
+    publish_priority_contacts(book)
 }
 
 /// The contacts that may be the same person as `c`: another card of the book that shares a mailbox
@@ -1480,6 +1514,12 @@ fn said_rows(rows: List<Labeled>) -> Text {
     said.join(", ")
 }
 
+/// The kinds a number, mailbox or place is usually kept as: what the kind field offers, while
+/// what a card brought with it (a `cell` from another book, a kind of one's own) stays writable.
+fn reach_kinds() -> List<Text> {
+    [std.say("Mobile"), std.say("Home"), std.say("Work"), std.say("Main"), std.say("Other")]
+}
+
 /// The orders the window lists a book's people in: by name, and by where they work.
 enum SortOrder {
     /// By name, ignoring case.
@@ -2036,7 +2076,17 @@ view phones(c: Contact) {
         for p in c.phones {
             stack(gap: .tight) {
                 row(gap: .tight, align: .center) {
-                    ui.TextInput(bind: p.label, placeholder: "Home", min: 6rem, max: 10rem)
+                    ui.Autocomplete(
+                        bind: p.label,
+                        placeholder: "Home",
+                        open_list: true,
+                        filter: true,
+                        max_visible: 5,
+                    ) {
+                        for kind in reach_kinds() {
+                            ui.Suggestion(kind, label: kind, icon: .tag)
+                        }
+                    }
                     ui.TextInput(bind: p.value, placeholder: "Phone number", fill)
                     ui.Button("Remove phone", icon: .x, icon_only: true, role: .plain) {
                         on press: remove_phone(c, p)
@@ -2070,7 +2120,17 @@ view emails(c: Contact) {
         for e in c.emails {
             stack(gap: .tight) {
                 row(gap: .tight, align: .center) {
-                    ui.TextInput(bind: e.label, placeholder: "Work", min: 6rem, max: 10rem)
+                    ui.Autocomplete(
+                        bind: e.label,
+                        placeholder: "Work",
+                        open_list: true,
+                        filter: true,
+                        max_visible: 5,
+                    ) {
+                        for kind in reach_kinds() {
+                            ui.Suggestion(kind, label: kind, icon: .tag)
+                        }
+                    }
                     ui.TextInput(bind: e.value, placeholder: "Email address", fill)
                     ui.Button("Remove email", icon: .x, icon_only: true, role: .plain) {
                         on press: remove_email(c, e)
@@ -2100,7 +2160,17 @@ view addresses(c: Contact) {
         for a in c.addresses {
             ui.Card {
                 row(gap: .tight, align: .center) {
-                    ui.TextInput(bind: a.label, placeholder: "Home", min: 6rem, max: 10rem)
+                    ui.Autocomplete(
+                        bind: a.label,
+                        placeholder: "Home",
+                        open_list: true,
+                        filter: true,
+                        max_visible: 5,
+                    ) {
+                        for kind in reach_kinds() {
+                            ui.Suggestion(kind, label: kind, icon: .tag)
+                        }
+                    }
                     ui.TextInput(bind: a.street, placeholder: "Street", fill)
                     ui.Button("Remove address", icon: .x, icon_only: true, role: .plain) {
                         on press: remove_address(c, a)

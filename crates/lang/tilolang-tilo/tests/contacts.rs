@@ -786,6 +786,30 @@ fn an_empty_book_says_so_and_the_entry_makes_the_first_card() {
         Value::Rich(note) => note,
         other => panic!("a card's notes: {other:?}"),
     };
+
+    // A number's kind is a picklist: the usual kinds are offered, and a card's own kind is
+    // still written as it was.
+    let _phone = call(
+        &ada,
+        "add_phone",
+        vec![
+            Value::resource(&made),
+            Value::text("+44 20 7946 0000"),
+            Value::text("Mobile"),
+        ],
+    );
+    let mut page = ada.host.open_resource(&made, None).unwrap();
+    page.poll_patches().unwrap();
+    let kinds: Vec<String> = all(&page, "ui.Suggestion")
+        .iter()
+        .filter_map(|offer| word(offer, "label"))
+        .collect();
+    for kind in ["Mobile", "Home", "Work", "Main", "Other"] {
+        assert!(
+            kinds.iter().any(|offered| offered == kind),
+            "the kind field offers {kind}: {kinds:?}"
+        );
+    }
 }
 
 /// A card the workspace's apps do not know yet is shared as a person of its own: the card keeps
