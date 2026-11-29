@@ -1068,12 +1068,6 @@ fn workspace_settings_adds_and_removes_the_workspaces_emoji() {
     );
     session.step(Duration::from_millis(1)).unwrap();
     own_workspace(&session, &[]);
-    let workspace = session.handle().read(|tree| {
-        tree.active_workspace()
-            .expect("a workspace in front")
-            .id()
-            .to_string()
-    });
     open_on(&mut session, "emoji");
 
     // The device answers what the tab offers before the person presses it: the tab offers
@@ -1110,12 +1104,24 @@ fn workspace_settings_adds_and_removes_the_workspaces_emoji() {
                     .is_some_and(|picture| picture.starts_with("data:image/png;base64,"))
         })
     });
+    // The workspace is the one in front now: a session starts on a workspace of its own and
+    // replaces it with its device's as the device answers which one it starts in.
+    let workspace = front_workspace(&session);
     let held = held_by_chat(&mut session, &workspace, |held| {
         held.is_some_and(|names| names.iter().any(|name| name == "wave"))
     });
     assert!(
         matches!(&held, Ok(Some(names)) if names.iter().any(|name| name == "wave")),
         "Chat's record holds the emoji the tab added: {held:?}"
+    );
+    // The rule lets the person read the workspace their device keeps, and nothing else's: the
+    // same record asked of a workspace this device does not hold is still refused.
+    let elsewhere = tilo_desktop_model::WorkspaceId::new().to_string();
+    let refused = chat_emoji(&session, &elsewhere)
+        .expect_err("a workspace this device does not hold is refused");
+    assert!(
+        refused.contains("not allowed to read this record"),
+        "{refused}"
     );
     // Remove takes it out of the tab and out of Chat's record.
     ask(
@@ -1131,6 +1137,7 @@ fn workspace_settings_adds_and_removes_the_workspaces_emoji() {
             .iter()
             .any(|emoji| emoji.name == "wave")
     });
+    let workspace = front_workspace(&session);
     let held = held_by_chat(&mut session, &workspace, |held| {
         held.is_some_and(|names| !names.iter().any(|name| name == "wave"))
     });
