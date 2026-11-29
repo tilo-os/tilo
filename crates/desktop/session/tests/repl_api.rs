@@ -21,12 +21,12 @@ use tilo_service::Started;
 use tilo_session::{Options, Session};
 
 use crate::common::{
-    Api, CANVAS, MAIL, NOTE_TITLE, NOTES, PERSON, SUBJECT, api_options, control, on_screen,
-    place_the_inbox, placed, placed_resources, private_home, seeded_session, show_preset, until,
+    Api, CANVAS, MAIL, NOTE_TITLE, NOTES, PERSON, SUBJECT, control, on_screen, place_the_inbox,
+    placed, placed_resources, private_home, seeded_session, show_preset, until,
 };
 
 /// The headless session with the shell as the screen and the seeded apps kept in the workspace,
-/// a note titled [`NOTE_TITLE`] among the notes app's; its sockets at `root` ([`api_options`]).
+/// a note titled [`NOTE_TITLE`] among the notes app's; its sockets at `root` ([`crate::common::api_session`]).
 /// Answers the session and that note.
 fn session(root: &std::path::Path) -> (Session, String) {
     let session = kept_seeded(root);
@@ -38,10 +38,7 @@ fn session(root: &std::path::Path) -> (Session, String) {
 /// finds and places what the workspace keeps, and a record placed before the seed moved there
 /// names one nobody shows.
 fn kept_seeded(root: &std::path::Path) -> Session {
-    let mut session = crate::common::headless(Options {
-        services: crate::common::seeded_apps(),
-        ..api_options(root)
-    });
+    let mut session = crate::common::api_session(root, crate::common::seeded_apps_of);
     crate::common::kept_in_workspace(&mut session);
     session
 }
@@ -192,7 +189,7 @@ fn a_program_names_the_shell_package_the_session_runs_with_none_installed() {
     // A session that runs no service of a seeded app's: an image's own, whose apps a person opens
     // when they want one, so nothing but the shell itself publishes a package to the API.
     let root = private_home();
-    let mut session = crate::common::headless(api_options(root.path()));
+    let mut session = crate::common::api_session(root.path(), |_| Vec::new());
     until(&mut session, "the bar's controls", |session| {
         on_screen(session, "Notifications").is_some()
     });
@@ -298,11 +295,7 @@ fn placing_what_text_finds_twice_keeps_the_session_answering() {
 fn a_record_the_sessions_services_publish_is_found_through_the_server() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
-    let apps = crate::common::seeded_apps();
-    let mut session = crate::common::headless(Options {
-        services: apps,
-        ..api_options(root.path())
-    });
+    let mut session = crate::common::api_session(root.path(), crate::common::seeded_apps_of);
     until(&mut session, "the bar's controls", |session| {
         on_screen(session, "Notifications").is_some()
     });
@@ -629,11 +622,7 @@ fn a_placed_record_is_drawn_through_its_own_apps_view() {
 fn my_mails_on_the_canvas_places_mails_root() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
-    let apps = crate::common::seeded_apps();
-    let mut session = crate::common::headless(Options {
-        services: apps,
-        ..api_options(root.path())
-    });
+    let mut session = crate::common::api_session(root.path(), crate::common::seeded_apps_of);
     show_preset(&mut session, "so.tilo.shell:frames");
     until(&mut session, "the canvas", |session| {
         on_screen(session, CANVAS).is_some()
@@ -738,7 +727,7 @@ fn the_seeded_inbox_placed_through_the_server_fills_in_settles_is_drawn_and_rere
         );
         let rounds_before = session.shell_reading_rounds();
         place_the_inbox(&mut session, root.path());
-        assert_eq!(session.shell_apps(), vec![MAIL.to_owned()]);
+        assert_eq!(session.shell_apps(), mail_and_its_contacts());
         for _ in 0..200 {
             session.step(Duration::from_millis(1)).expect("step");
         }
@@ -787,7 +776,7 @@ fn an_app_no_place_shows_is_unloaded() {
     let root = private_home();
     let mut session = seeded_session(root.path());
     place_the_inbox(&mut session, root.path());
-    assert_eq!(session.shell_apps(), vec![MAIL.to_owned()]);
+    assert_eq!(session.shell_apps(), mail_and_its_contacts());
     let places: Vec<u64> = crate::common::places(&session)
         .iter()
         .map(|place| crate::common::number(&place.key))
@@ -808,6 +797,12 @@ fn an_app_no_place_shows_is_unloaded() {
         !session.shell_says(SUBJECT),
         "nothing shows the conversation any more"
     );
+}
+
+/// The packages a place of the inbox loads: mail's, and the address book's, which a message's
+/// sender is read from.
+fn mail_and_its_contacts() -> Vec<String> {
+    vec!["so.tilo.contacts".to_owned(), MAIL.to_owned()]
 }
 
 /// The resource of the seeded mail of the type `ty` whose label is `label` .
@@ -1019,10 +1014,9 @@ impl tilo_service::Service for Withholding {
 fn a_place_whose_reading_never_arrives_leaves_the_rest_of_the_screen_working() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
-    let apps = crate::common::seeded_apps();
-    let mut session = crate::common::headless(Options {
-        // Every task's reading never comes: the window of the one placed has no record to draw.
-        services: apps
+    // Every task's reading never comes: the window of the one placed has no record to draw.
+    let mut session = crate::common::api_session(root.path(), |device| {
+        crate::common::seeded_apps_of(device)
             .into_iter()
             .map(|inner| {
                 Box::new(Withholding {
@@ -1031,8 +1025,7 @@ fn a_place_whose_reading_never_arrives_leaves_the_rest_of_the_screen_working() {
                     ids: std::cell::RefCell::new(None),
                 }) as Box<dyn tilo_service::Service>
             })
-            .collect(),
-        ..api_options(root.path())
+            .collect()
     });
     show_preset(&mut session, "so.tilo.shell:frames");
     until(&mut session, "the canvas", |session| {
@@ -1092,11 +1085,7 @@ fn then_the_overview_opens_and_closes(session: &mut Session, repl: &mut Api) {
 fn the_repl_finds_what_place_found_places() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
-    let apps = crate::common::seeded_apps();
-    let mut session = crate::common::headless(Options {
-        services: apps,
-        ..api_options(root.path())
-    });
+    let mut session = crate::common::api_session(root.path(), crate::common::seeded_apps_of);
     show_preset(&mut session, "so.tilo.shell:frames");
     until(&mut session, "the canvas", |session| {
         on_screen(session, CANVAS).is_some()
@@ -1174,9 +1163,7 @@ fn an_installed_apps_actions_and_root_are_named_as_it_declares_them() {
     let _settled = tilo_ui_base::motion::testing::settled();
     crate::common::app_store();
     let root = private_home();
-    let mut session = crate::common::headless(Options {
-        ..api_options(root.path())
-    });
+    let mut session = crate::common::api_session(root.path(), |_| Vec::new());
     until(&mut session, "the bar's controls", |session| {
         on_screen(session, "Notifications").is_some()
     });

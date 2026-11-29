@@ -1133,12 +1133,28 @@ pub fn device_in(home: &mut tilo_test_env::TestHome) -> std::path::PathBuf {
 /// its own ([`on_its_daemon`]): the workspace it shows, and the apps' resources kept there, are
 /// the ones that daemon holds.
 pub fn seeded_session(root: &Path) -> Session {
-    let mut session = on_its_daemon_with(
+    let mut session = api_session(root, seeded_apps_of);
+    // The shell shows the Frames canvas once it says so: what the canvas's own controls are called
+    // is the person's language's, so a fixture reads the style, not their words.
+    show_preset(&mut session, FRAMES);
+    until(&mut session, "the canvas", |session| canvas_shown(session));
+    kept_in_workspace(&mut session);
+    session
+}
+
+/// A headless session on a daemon of its own, as a person's login is, its sockets at `root` and
+/// its services what `services` makes for the device: Tilo's API, which a program reaches at the
+/// session's socket, is the daemon's.
+pub fn api_session(
+    root: &Path,
+    services: impl FnOnce(&Device) -> Vec<Box<dyn tilo_service::Service>>,
+) -> Session {
+    on_its_daemon_with(
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
         // Not `api_options`: its state is a device of another identity's, and the daemon's
         // identity is the one this session is.
         |device| Options {
-            services: seeded_apps_of(device),
+            services: services(device),
             test_control: Some(root.join("test-control.sock")),
             state: Some(root.join("state")),
             asks: Some(person_asked()),
@@ -1147,13 +1163,7 @@ pub fn seeded_session(root: &Path) -> Session {
             api_socket: Some(root.join("api.sock")),
             ..Options::default()
         },
-    );
-    // The shell shows the Frames canvas once it says so: what the canvas's own controls are called
-    // is the person's language's, so a fixture reads the style, not their words.
-    show_preset(&mut session, FRAMES);
-    until(&mut session, "the canvas", |session| canvas_shown(session));
-    kept_in_workspace(&mut session);
-    session
+    )
 }
 
 /// Wait until the seeded apps' resources are kept in the workspace the session shows: what a test
@@ -1294,7 +1304,11 @@ pub fn seeded_apps_of(device: &Device) -> Vec<Box<dyn tilo_service::Service>> {
         person: device.person.clone(),
         ..Options::default()
     });
-    seeded_as(&person, own_device.as_deref(), app_store())
+    // The apps are installed on the device, as a person's are: its daemon compiles a program
+    // against the packages its store holds, and the session runs the same copies.
+    let store = device.store();
+    dev_apps::install(&store, &store.join("scratch"));
+    seeded_as(&person, own_device.as_deref(), &store)
 }
 
 fn seeded_as(

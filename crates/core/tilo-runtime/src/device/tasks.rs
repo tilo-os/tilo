@@ -118,8 +118,8 @@ impl tilo_mcp::TaskHosts for TaskHosts {
 }
 
 /// The apps a workspace's host publishes, as a task's programs compile against them there: every
-/// app it lists to open, from the surface of the fleet's build of it, which is the one that host
-/// runs.
+/// tilolang app installed on this device by its package, and every other app it lists to open
+/// from the surface of the fleet's build of it, which is the one that host runs.
 pub struct WorkspaceCatalogue<H> {
     /// The workspace's actions, as the API above reaches them.
     host: H,
@@ -163,8 +163,16 @@ where
                 return Catalogue::default();
             }
         };
+        // Each tilolang app installed here by its own package, which declares the names a
+        // program calls its actions and roots by (the shell's among them), and every other app
+        // the workspace lists by the surface the fleet's build of it publishes.
         let mut apps = Vec::new();
         let mut named = BTreeSet::new();
+        for package in super::package_runs::task_packages() {
+            if named.insert(package.app) {
+                apps.push(App::Module(package.module));
+            }
+        }
         for row in page.rows {
             if row.action.is_none() {
                 continue;

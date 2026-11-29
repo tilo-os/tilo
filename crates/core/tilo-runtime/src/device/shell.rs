@@ -206,6 +206,10 @@ pub(crate) struct Dispatching {
     api: OnceLock<([u8; 32], std::sync::Weak<super::services::Daemon>)>,
     /// What serves an agent program's MCP connection as the person's agent for that program.
     agents: OnceLock<AgentPrograms>,
+    /// The API each program a seat handed over is served, by the seat and what the program runs:
+    /// one for all its connections, so what a program session keeps (a REPL's `let`s) lasts
+    /// from one call to the next.
+    programs: Mutex<HashMap<(u64, String), Arc<tilo_api::direct::Direct>>>,
 }
 
 /// What serves `stream`, an MCP connection of the agent program `program` names that the shell
@@ -286,8 +290,16 @@ impl Dispatching {
         let daemon = daemon
             .upgrade()
             .ok_or("this computer's daemon is stopping")?;
-        let api =
-            super::api_lane::handed_program(&daemon, seat, &program.exe.display().to_string())?;
+        let exe = program.exe.display().to_string();
+        let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
+        let api = if let Some(api) = programs.get(&(seat, exe.clone())) {
+            Arc::clone(api)
+        } else {
+            let api = super::api_lane::handed_program(&daemon, seat, &exe)?;
+            programs.insert((seat, exe), Arc::clone(&api));
+            api
+        };
+        drop(programs);
         let runtime = tilo_rt::part().handle();
         let stream = {
             let _inside = runtime.enter();
