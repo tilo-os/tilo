@@ -998,6 +998,10 @@ impl Session {
         window_shares
             .borrow_mut()
             .opened_everywhere_by(crate::apps::opens_on_every_device);
+        // A program another of the person's devices opens here starts as any launch does.
+        window_shares
+            .borrow_mut()
+            .launch_through(std::sync::Arc::clone(&options.launches));
         handle.set_peer_picture_wake(Some(options.wake.handle()));
         // A window's menu offers its share with the workspace as these shares read it, and asks
         // them for it.

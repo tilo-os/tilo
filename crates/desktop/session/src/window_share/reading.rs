@@ -191,6 +191,7 @@ impl WindowShares {
                     // Pictures of the window are what goes out.
                     "as_page": false,
                     "waiting_for": self.waiting_for(&hosted.workspace),
+                    "opened_from": self.opened.get(tab).cloned().unwrap_or_default(),
                 })
             })
             .collect();
@@ -234,6 +235,7 @@ impl WindowShares {
                     // The page its app draws is what goes out, and no picture of the window.
                     "as_page": true,
                     "waiting_for": waiting_for,
+                    "opened_from": self.opened.get(tab).cloned().unwrap_or_default(),
                 }));
             }
             sharing

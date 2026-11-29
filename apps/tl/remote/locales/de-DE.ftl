@@ -666,6 +666,25 @@ d-y3tcfwce = Bereich mit dem Angebot des Geräts
     .w-its-programs-and-hardware-show-once = Seine Programme und Hardware erscheinen, sobald es antwortet. Seine Tilo-Apps hast du auch hier.
     .w-see-what-it-has = Zeigen, was es hat
     .w-runs-on-this-device = Läuft auf diesem Gerät
+    .w-opens-here-from-this-device = Öffnet sich hier, von diesem Gerät
+
+d-gzrceh5p = Vom Gerät öffnen
+    .doc = Öffnet `program`, eines der Programme, die das Gerät `c` auflistet, auf diesem Gerät in einem Fenster dieses Arbeitsbereichs, mit ihm geteilt: Das Fenster erscheint hier, sobald es sich zeigt. Das Gerät entscheidet nach der Erlaubnis, mit der Remote es nutzen darf, und sagt, warum, wenn es ablehnt.
+    .w-opened-on = { $label } wurde auf { $name } geöffnet
+    .w-the-device-didn-t-answer = Das Gerät hat nicht geantwortet
+
+d-gzrceh5p-program = Programm
+
+d-gzrceh5p-label = Bezeichnung
+
+d-pdhsfqaz = Öffnen-Anfrage
+    .doc = Was Remote ein Gerät öffnen lässt: eines der Programme, die es auflistet, nach seiner ID dort.
+    .noun = { $count ->
+        [one] Öffnen-Anfrage
+       *[other] Öffnen-Anfragen
+    }
+
+d-ididyi6c = Programm
 
 d-x2ic3x3i = Auf dem Gerät ausführen
     .doc = Führt `step` auf dem Gerät aus, das `c` nennt: eine der Aktionen, die es auf seiner eigenen Hardware anbietet. Es entscheidet nach der Erlaubnis, mit der Remote es nutzen darf, für diese Art von Aktion, und sagt, warum, wenn es ablehnt.

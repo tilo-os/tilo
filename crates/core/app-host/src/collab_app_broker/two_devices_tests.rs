@@ -124,24 +124,8 @@ impl tilo_actions::remote::Admits for Desktop {
         ])
     }
 
-    /// What the device's dispatch publishes of a provider its session serves for the device: the
-    /// addresses its listing names.
     fn published(&self) -> Vec<tilo_actions::ResourceSpec> {
-        let listing = tilo_actions::remote::CataloguePage {
-            rows: self
-                .rows()
-                .into_iter()
-                .map(|placed| {
-                    tilo_actions::remote::CatalogueRow::for_placed_action(
-                        device_offers::PROVIDER,
-                        device_offers::APP,
-                        placed,
-                    )
-                })
-                .collect(),
-            ..tilo_actions::remote::CataloguePage::default()
-        };
-        listing.handed_on(device_offers::APP)
+        served(self.rows())
     }
 
     fn start(
@@ -183,6 +167,54 @@ impl tilo_actions::remote::Admits for Desktop {
             })));
         }));
         Ok(answer)
+    }
+}
+
+/// What the device's dispatch publishes of a provider its session serves for the device: the
+/// addresses its listing, `rows`, names.
+fn served(rows: Vec<tilo_actions::api::PlacedAction>) -> Vec<tilo_actions::ResourceSpec> {
+    let listing = tilo_actions::remote::CataloguePage {
+        rows: rows
+            .into_iter()
+            .map(|placed| {
+                tilo_actions::remote::CatalogueRow::for_placed_action(
+                    device_offers::PROVIDER,
+                    device_offers::APP,
+                    placed,
+                )
+            })
+            .collect(),
+        ..tilo_actions::remote::CataloguePage::default()
+    };
+    listing.handed_on(device_offers::APP)
+}
+
+/// The desktop's offers as its session serves them to the device's dispatch.
+struct Served(device_offers::DeviceOffers);
+
+impl tilo_actions::remote::Admits for Served {
+    const PROVIDER: &'static str = device_offers::PROVIDER;
+    const APP: &'static str = device_offers::APP;
+
+    fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {
+        self.0.rows()
+    }
+
+    fn published(&self) -> Vec<tilo_actions::ResourceSpec> {
+        served(self.0.rows())
+    }
+
+    fn start(
+        &self,
+        caller: &Caller,
+        request: &InvokeRequest,
+        admitted: &Admitted,
+    ) -> Result<Pending<Outcome>, String> {
+        self.0.start(caller, request, admitted)
+    }
+
+    fn stop_call(&self, caller: &Caller, id: &tilo_actions::InvocationId) -> bool {
+        self.0.stop_call(caller, id)
     }
 }
 
@@ -313,16 +345,29 @@ fn devices() -> (
     Arc<AppBrokerState>,
 ) {
     let stopped = Arc::new(AtomicBool::new(false));
+    let (desktop, desktop_tree, workspace, laptop) = devices_serving(Arc::new(Desktop {
+        stopped: Arc::clone(&stopped),
+        muted: Arc::clone(&MUTED),
+    }));
+    (desktop, desktop_tree, workspace, stopped, laptop)
+}
+
+/// The two devices, the desktop's own resources served by `offers`.
+fn devices_serving(
+    offers: Arc<dyn ActionProvider + Send + Sync>,
+) -> (
+    Arc<AppBrokerState>,
+    WorkspaceTreeHandle,
+    String,
+    Arc<AppBrokerState>,
+) {
     let (desktop_tree, workspace) = home();
     let providers = Providers::default();
     providers.provide(
         device_offers::PROVIDER,
         device_offers::APP,
         Reach::Devices,
-        Arc::new(Desktop {
-            stopped: Arc::clone(&stopped),
-            muted: Arc::clone(&MUTED),
-        }) as Arc<dyn ActionProvider + Send + Sync>,
+        offers,
     );
     let (desktop, _bridge) = AppBrokerState::test_state(
         Some(desktop_tree.authority()),
@@ -347,7 +392,7 @@ fn devices() -> (
             ..Default::default()
         },
     );
-    (desktop, desktop_tree, workspace, stopped, laptop)
+    (desktop, desktop_tree, workspace, laptop)
 }
 
 /// What `actions.call(address: "so.tilo.device/device#<action>", arguments: {}, device:)` sends.
@@ -358,6 +403,11 @@ fn call(action: &str) -> InvokeRequest {
 /// What `actions.call(address: "so.tilo.device/<resource>#<action>", arguments: {}, device:)`
 /// sends.
 fn call_at(resource: &str, action: &str) -> InvokeRequest {
+    call_with(resource, action, &serde_json::json!({}))
+}
+
+/// What `actions.call(address: "so.tilo.device/<resource>#<action>", arguments:, device:)` sends.
+fn call_with(resource: &str, action: &str, arguments: &serde_json::Value) -> InvokeRequest {
     InvokeRequest {
         asks: false,
         on_behalf_of: None,
@@ -369,7 +419,7 @@ fn call_at(resource: &str, action: &str) -> InvokeRequest {
         argument: InvokeArgument::Json(
             serde_json::json!({
                 "address": format!("{}/{resource}#{action}", device_offers::APP),
-                "arguments": {},
+                "arguments": arguments,
                 "device": hex::encode(DESKTOP),
             })
             .as_object()
@@ -513,5 +563,272 @@ tilo_test_env::scenario! {
         );
         assert!(!ended, "a grant of reads mutes nothing: {refused:?}");
         assert_eq!(MUTED.load(Ordering::Acquire), before + 1, "nothing more was muted");
+    }
+}
+
+/// The desktop's session as the programs reach it: a program it opens waits for its window to
+/// show, and the windows it opened are shared until one is closed.
+#[derive(Default)]
+struct DesktopSession {
+    /// The programs being opened: each one's answer, and the flag its caller's cancel sets.
+    opening: std::sync::Mutex<Vec<(tilo_actions::remote::Completer<Outcome>, Arc<AtomicBool>)>>,
+    /// The windows it opened and shares, by id.
+    shared: std::sync::Mutex<std::collections::BTreeSet<String>>,
+}
+
+impl DesktopSession {
+    /// The desktop's offers, its programs opened and closed by this session.
+    fn offers(self: &Arc<Self>) -> device_offers::DeviceOffers {
+        let session = Arc::clone(self);
+        device_offers::DeviceOffers {
+            programs: Box::new(|| {
+                vec![device_offers::Program {
+                    id: "org.gimp.GIMP".into(),
+                    name: "GIMP".into(),
+                    about: String::new(),
+                }]
+            }),
+            tilo_app: Box::new(|_| false),
+            actions: Box::new(Vec::new),
+            runs: Box::new(|_, _, _| Err("no hardware here".into())),
+            runs_program: Box::new(move |_, call, _, admitted| match call {
+                device_offers::ProgramCall::Open { .. } => {
+                    let (done, answer) = tilo_actions::remote::pending();
+                    session
+                        .opening
+                        .lock()
+                        .unwrap()
+                        .push((done, Arc::clone(&admitted.stop)));
+                    Ok(answer)
+                }
+                device_offers::ProgramCall::Close { window } => session.close(&window),
+            }),
+            stops: Box::new(|_, _| false),
+        }
+    }
+
+    /// The window of the program being opened shows as `window`: it is shared, and the open
+    /// answers with it.
+    fn shows(&self, window: &str) {
+        let (done, _) = self
+            .opening
+            .lock()
+            .unwrap()
+            .pop()
+            .expect("a program is opening");
+        self.shared.lock().unwrap().insert(window.to_owned());
+        done.complete(Ok(tilo_actions::ActionOutput {
+            value: Some(
+                serde_json::to_value(device_offers::Opened {
+                    window: window.to_owned(),
+                    node: format!("/w/so.tilo.window/{window}"),
+                })
+                .unwrap(),
+            ),
+            resources: Vec::new(),
+        }));
+    }
+
+    /// Close `window`, the one path the desktop's own Close and the laptop's take.
+    fn close(&self, window: &str) -> Result<Pending<Outcome>, String> {
+        if !self.shared.lock().unwrap().remove(window) {
+            return Err("That window wasn't opened from another device.".into());
+        }
+        Ok(Pending::ready(Ok(tilo_actions::ActionOutput::default())))
+    }
+
+    fn shares(&self, window: &str) -> bool {
+        self.shared.lock().unwrap().contains(window)
+    }
+}
+
+/// The record `actions.call` answers the laptop's code with, once the call ended.
+fn record_of(
+    laptop: &Arc<AppBrokerState>,
+    workspace: &str,
+    asked: &InvokeRequest,
+) -> serde_json::Value {
+    let caller = remote(laptop, workspace, asked);
+    match answered(laptop.action_invoke(&caller, None, None, asked)).status {
+        ReceiptStatus::Completed { output } => output.value.expect("the invocation record"),
+        other => panic!("the call answers a record: {other:?}"),
+    }
+}
+
+/// Whether the laptop's call `asked` was refused, in `words`.
+fn refused_in(laptop: &Arc<AppBrokerState>, workspace: &str, asked: &InvokeRequest, words: &str) {
+    let caller = remote(laptop, workspace, asked);
+    let answer = laptop
+        .action_invoke(&caller, None, None, asked)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the call answers");
+    let said = format!("{answer:?}");
+    assert!(
+        said.contains(words),
+        "refused in the words {words:?}: {said}"
+    );
+    let ended = matches!(
+        &answer,
+        Ok(InvocationReceipt { status: ReceiptStatus::Completed { output }, .. })
+            if output.value.as_ref().is_some_and(|record| record["status"] == "ended")
+    );
+    assert!(!ended, "a refused call ends nothing: {said}");
+}
+
+tilo_test_env::scenario! {
+    fn the_laptop_opens_a_program_of_the_desktop_and_closes_it;
+
+    phase the_open_answers_with_the_window_once_it_shows_and_either_device_closes_it;
+    {
+        let session = Arc::new(DesktopSession::default());
+        let (_desktop, _tree, workspace, laptop) = devices_serving(Arc::new(Served(session.offers())));
+        let asked = call_with(
+            device_offers::PROGRAMS,
+            device_offers::OPEN,
+            &serde_json::json!({ "program": "org.gimp.GIMP" }),
+        );
+        let caller = remote(&laptop, &workspace, &asked);
+        let Err(answer) = laptop
+            .action_invoke(&caller, None, None, &asked)
+            .wait_timeout(std::time::Duration::from_millis(50))
+        else {
+            panic!("the open waits for the window to show");
+        };
+        tilo_test_env::wait_until("the desktop starts the program", || {
+            !session.opening.lock().unwrap().is_empty()
+        });
+        session.shows("7");
+        let receipt = answer
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the open answers")
+            .expect("the open is admitted");
+        let ReceiptStatus::Completed { output } = receipt.status else {
+            panic!("the open answers what the desktop answered: {receipt:?}");
+        };
+        let record = output.value.expect("the invocation record");
+        assert_eq!(record["status"], "ended", "{record}");
+        assert_eq!(record["output"]["window"], "7", "{record}");
+        assert_eq!(record["output"]["node"], "/w/so.tilo.window/7", "{record}");
+        assert!(session.shares("7"), "the window is shared");
+
+        // Closed from the laptop: the share ends.
+        let record = record_of(
+            &laptop,
+            &workspace,
+            &call_with(
+                device_offers::PROGRAMS,
+                device_offers::CLOSE,
+                &serde_json::json!({ "window": "7" }),
+            ),
+        );
+        assert_eq!(record["status"], "ended", "{record}");
+        assert!(!session.shares("7"), "closing from the laptop ends the share");
+
+        // Opened again, and closed on the desktop by its own Close: the same path.
+        let asked = call_with(
+            device_offers::PROGRAMS,
+            device_offers::OPEN,
+            &serde_json::json!({ "program": "org.gimp.GIMP" }),
+        );
+        let caller = remote(&laptop, &workspace, &asked);
+        let answer = laptop.action_invoke(&caller, None, None, &asked);
+        tilo_test_env::wait_until("the desktop starts the program again", || {
+            !session.opening.lock().unwrap().is_empty()
+        });
+        session.shows("8");
+        drop(answer.wait_timeout(tilo_test_env::hang_bound()));
+        assert!(session.shares("8"));
+        session.close("8").expect("the desktop's Close closes it");
+        assert!(!session.shares("8"), "closing on the desktop ends the share");
+        refused_in(
+            &laptop,
+            &workspace,
+            &call_with(
+                device_offers::PROGRAMS,
+                device_offers::CLOSE,
+                &serde_json::json!({ "window": "8" }),
+            ),
+            "That window wasn't opened from another device.",
+        );
+    }
+
+    phase the_laptop_going_away_stops_the_open;
+    {
+        let session = Arc::new(DesktopSession::default());
+        let (_desktop, _tree, workspace, laptop) = devices_serving(Arc::new(Served(session.offers())));
+        let asked = call_with(
+            device_offers::PROGRAMS,
+            device_offers::OPEN,
+            &serde_json::json!({ "program": "org.gimp.GIMP" }),
+        );
+        let caller = remote(&laptop, &workspace, &asked);
+        let answer = laptop.action_invoke(&caller, None, None, &asked);
+        tilo_test_env::wait_until("the desktop starts the program", || {
+            !session.opening.lock().unwrap().is_empty()
+        });
+        drop(answer);
+        tilo_test_env::wait_until("the desktop stops opening it", || {
+            session
+                .opening
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(_, stop)| stop.load(Ordering::Acquire))
+        });
+    }
+
+    phase the_desktop_refuses_what_it_does_not_open_in_words;
+    {
+        let session = Arc::new(DesktopSession::default());
+        let (_desktop, tree, workspace, laptop) = devices_serving(Arc::new(Served(session.offers())));
+        let open = |program: &str| {
+            call_with(
+                device_offers::PROGRAMS,
+                device_offers::OPEN,
+                &serde_json::json!({ "program": program }),
+            )
+        };
+        refused_in(&laptop, &workspace, &open("so.tilo.notes"), device_offers::TILO_APPS_SHOW_ANYWHERE);
+        refused_in(&laptop, &workspace, &open("/usr/bin/gimp"), "is a path or a command line");
+        refused_in(&laptop, &workspace, &open("gimp --batch"), "is a path or a command line");
+        refused_in(&laptop, &workspace, &open("org.inkscape.Inkscape"), "isn't installed on this device");
+
+        // A grant of reads alone opens nothing.
+        tree.write().desktop.workspaces[0]
+            .policy
+            .change_all_as_at(
+                &hex::encode(person()),
+                vec![tilo_action_policy::Change::Grant(tilo_action_policy::roles::drive_grant(
+                    &workspace,
+                    REMOTE,
+                    &DESKTOP,
+                    tilo_action_types::KindSet::READ,
+                    tilo_action_policy::Grantee::person(hex::encode(person())),
+                ))],
+                tilo_clock::unix_now(),
+            )
+            .expect("the person narrows their grant to reads");
+        let asked = open("org.gimp.GIMP");
+        let caller = remote(&laptop, &workspace, &asked);
+        let answer = laptop
+            .action_invoke(&caller, None, None, &asked)
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the call answers");
+        let ended = matches!(
+            &answer,
+            Ok(InvocationReceipt { status: ReceiptStatus::Completed { output }, .. })
+                if output.value.as_ref().is_some_and(|record| record["status"] == "ended")
+        );
+        assert!(!ended, "a grant of reads opens nothing: {answer:?}");
+        assert!(
+            session.opening.lock().unwrap().is_empty(),
+            "nothing was opened"
+        );
     }
 }

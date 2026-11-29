@@ -98,6 +98,7 @@ fn member_outside_the_live_session(seed: u8, shell: Layout, salt: u16) -> Member
         _said: said,
         _content: content,
         _media: media,
+        _launcher: None,
     }
 }
 

@@ -119,6 +119,11 @@ type Program {
     about: Text = ""
 }
 
+/// What Remote asks a device to open: one of the programs it lists, by its id there.
+type OpenAsk {
+    program: Text = ""
+}
+
 /// One action a device offers on its own hardware.
 type HardwareAction {
     resource: Text = ""
@@ -1657,6 +1662,34 @@ action run_on_device(c: Connection, resource: Text, step: Text, label: Text) (
     }
 }
 
+/// Opens `program`, one of the programs the device `c` names lists, on that device in a window of
+/// this workspace, shared with it: the window shows here once it does. The device decides by the
+/// grant letting Remote use it, and says why when it refuses.
+action open_on_device(c: Connection, program: Text, label: Text) (
+    icon: .app_window,
+    label: "Open from the device",
+) {
+    match json.parse(json.encode(OpenAsk(program: program))) {
+        .err(why) => { notice(why, kind: .error) }
+        .ok(asked) => {
+            match try actions.call(
+                address: "so.tilo.device/programs#open",
+                arguments: asked,
+                device: c.host,
+            ) {
+                .err(why) => { notice(why, kind: .error) }
+                .ok(answer) => {
+                    if answer.status == .ended {
+                        notice("{label} opened on {c.name}")
+                    } else {
+                        notice(answer.failure ?? "The device didn't answer", kind: .error)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// What the device last answered it has; nothing before it answered.
 fn offers_of(v: Visited) -> Offers {
     if v.offers == "" {
@@ -1687,7 +1720,16 @@ view offers_section(c: Connection) {
                     )
                 }
                 for p in offers.programs {
-                    ui.ListRow(p.name, icon: .app_window, secondary: p.about)
+                    // Opened there, its window shows here.
+                    ui.ListRow(
+                        p.name,
+                        icon: .app_window,
+                        secondary: if p.about != "" {
+                            p.about
+                        } else { "Opens here from this device" },
+                    ) {
+                        on activate: open_on_device(c, p.program_id, p.name)
+                    }
                 }
                 for a in offers.actions {
                     ui.ListRow(a.label, icon: .cpu, secondary: "Runs on this device") {

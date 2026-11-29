@@ -35,6 +35,10 @@ struct SharedWindow {
     waiting_for: String,
     /// The devices showing it.
     viewers: Vec<ShareViewer>,
+    /// The device of the person's it was opened from, by what the workspace calls it, when it was
+    /// opened from another one: what the window says beside the way to close it. Empty for a
+    /// window opened here.
+    opened_from: String,
 }
 
 /// One device showing a shared window.
@@ -137,5 +141,23 @@ pub enum ShareEffect {
         /// The workspace in which it is shared
         #[param("The workspace in which it is shared")]
         workspace: String,
+    },
+    /// Open one of this device's programs in a window shared with a workspace: answered with the
+    /// window once it shows
+    #[effect(kind = "undoable", label = "session-window-share-open")]
+    Open {
+        /// The program, by the id this device lists it under
+        #[param("The program, by the id this device lists it under")]
+        program: String,
+        /// The workspace its window opens in and is shared with
+        #[param("The workspace its window opens in and is shared with")]
+        workspace: String,
+    },
+    /// Close a window opened from another device: its share ends with it
+    #[effect(kind = "undoable", label = "session-window-share-close")]
+    Close {
+        /// The tab this device shows the window in
+        #[param("The tab this device shows the window in")]
+        tab: String,
     },
 }

@@ -34,7 +34,7 @@ pub(crate) struct SeatProviders {
     /// The person's settings sections, where this session publishes them.
     pub(crate) settings: Option<Arc<SettingsSteps>>,
     /// What only this device has, as the person's other devices read it.
-    pub(crate) offers: Arc<crate::device_offers::DeviceOffers>,
+    pub(crate) offers: Arc<tilo_action_services::device_offers::DeviceOffers>,
 }
 
 /// The seat's providers as the daemon reaches them: what tells it they offer something new.

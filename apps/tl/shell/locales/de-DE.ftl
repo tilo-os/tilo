@@ -2421,12 +2421,16 @@ d-5xj23ufk = Frage-Karte
     .w-not-now = Jetzt nicht
 
 d-ktt65xag = Teilen-Steuerung
+    .w-opened-from = Geöffnet von { $opened_from }
+    .w-close = Schließen
+    .w-share-this-window = Dieses Fenster teilen
+
+d-67zmieta = Teilen-Menü
     .w-shared-with-the-workspace = Mit dem Arbeitsbereich geteilt
     .w-shared-watching = Geteilt, { $watching } sehen zu
     .w-stop-sharing = Teilen beenden
     .w-stop-letting-them-control-it = Steuerung nicht mehr erlauben
     .w-let-them-control-it = Steuerung erlauben
-    .w-share-this-window = Dieses Fenster teilen
 
 d-ltdydcpb = Widget-Art
     .doc = Die Widgets, die jemand auf seiner Shell behalten kann.

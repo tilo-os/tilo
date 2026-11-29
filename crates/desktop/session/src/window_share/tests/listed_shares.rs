@@ -65,6 +65,7 @@ fn session_of(key: &SigningKey, label: &str, state: &Path, daemon: &TestDaemon) 
         _said: said,
         _content: content,
         _media: media,
+        _launcher: None,
     }
 }
 

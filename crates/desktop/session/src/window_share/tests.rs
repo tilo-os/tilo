@@ -16,6 +16,7 @@
     clippy::too_many_lines,
     clippy::items_after_statements,
     clippy::significant_drop_tightening,
+    clippy::panic_in_result_fn,
     reason = "test fixtures: a failed step is the assertion, and the sessions outlive every call"
 )]
 
@@ -277,6 +278,8 @@ struct Member {
     /// The device's content store, on the socket its session reaches it at.
     _content: tempfile::TempDir,
     _media: tilo_runtime::profile::MediaHost,
+    /// The launcher it starts programs with, when it starts them.
+    _launcher: Option<(tempfile::TempDir, tilo_test_env::StandIn)>,
 }
 
 fn member(seed: u8, shell: Layout) -> Member {
@@ -304,6 +307,23 @@ fn member_as(seed: u8, shell: Layout, salt: u16, person: Option<String>) -> Memb
         salt,
         person,
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
+        None,
+    )
+}
+
+/// One device of the workspace that starts the programs installed on it, as the device's own
+/// session does, through a launcher whose program runs `body`.
+fn member_starting_programs(seed: u8, shell: Layout, body: &str) -> Member {
+    let held = tempfile::tempdir().expect("the launcher's directory");
+    let launcher =
+        tilo_test_env::stand_in(held.path().join("tilo-launcher"), body).expect("a launcher");
+    member_on(
+        seed,
+        shell,
+        Options::default().salt,
+        None,
+        &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
+        Some((held, launcher)),
     )
 }
 
@@ -321,14 +341,23 @@ fn device_content() -> (
     (content, media, socket)
 }
 
-/// One device of the workspace whose shell spreads over `outputs` .
+/// One device of the workspace whose shell spreads over `outputs`, starting programs through
+/// `launcher` when it is given.
 fn member_on(
     seed: u8,
     shell: Layout,
     salt: u16,
     person: Option<String>,
     outputs: &[OutputConfig],
+    launcher: Option<(tempfile::TempDir, tilo_test_env::StandIn)>,
 ) -> Member {
+    let launch = launcher.as_ref().map(|(_, launcher)| {
+        Rc::new(crate::apps::Apps::with_launcher(
+            tilo_app_launch::SessionEnvironment::from_process(),
+            None,
+            Some(launcher.path().to_owned()),
+        ))
+    });
     let (sync, said) = Client::without_network(
         device(seed),
         OwnPresence {
@@ -351,6 +380,8 @@ fn member_on(
             salt,
             sync: Some(Rc::clone(&sync)),
             content_socket: Some(content_socket),
+            apps: launch.clone().map(|apps| apps as Rc<dyn crate::AppActions>),
+            launch,
             ..Options::default()
         },
         outputs,
@@ -366,6 +397,7 @@ fn member_on(
         _said: said,
         _content: content,
         _media: media,
+        _launcher: launcher,
     }
 }
 
@@ -1315,6 +1347,7 @@ fn a_shared_window_is_prepared_for_the_display_it_stands_on() {
         Options::default().salt,
         None,
         &outputs,
+        None,
     );
     watch(&mut viewer, first);
     watch(&mut viewer, second);
@@ -2923,5 +2956,210 @@ fn a_shared_windows_pictures_reach_a_viewer_within_a_few_frames() {
     assert!(
         heard_p50 - encoded_p50 < 16.7,
         "the live session carries a picture within a frame: encoded p50 {encoded_p50:.1} ms, heard p50 {heard_p50:.1} ms"
+    );
+}
+
+/// A device with the program `program` installed, which runs `exec`: its desktop entry, in the
+/// data directory this test points the scan at.
+fn installing(
+    program: &str,
+    name: &str,
+    exec: &str,
+) -> (tempfile::TempDir, tilo_test_env::ScopedEnv) {
+    let data = tempfile::tempdir().expect("a data directory");
+    let applications = data.path().join("applications");
+    std::fs::create_dir_all(&applications).expect("the applications directory");
+    std::fs::write(
+        applications.join(format!("{program}.desktop")),
+        format!("[Desktop Entry]\nType=Application\nName={name}\nExec={exec}\n"),
+    )
+    .expect("the desktop entry");
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set("XDG_DATA_HOME", data.path());
+    env.set("XDG_DATA_DIRS", data.path());
+    desktop_entry::cache::invalidate();
+    (data, env)
+}
+
+/// What another of the person's devices asks of this one's programs: `action` with `arguments`,
+/// as the device's offers take it from the broker.
+fn ask_programs(
+    host: &Member,
+    from: EndpointId,
+    action: &str,
+    asked: Value,
+) -> Result<tilo_actions::remote::Pending<tilo_actions::remote::Outcome>, String> {
+    use tilo_actions::remote::Admits as _;
+    let launches = host
+        .session
+        .shared
+        .window_shares
+        .borrow()
+        .launches
+        .clone()
+        .expect("the session starts programs");
+    let offers = crate::device_offers::session(host.session.published_steps.clone(), launches);
+    let request = tilo_actions::remote::InvokeRequest {
+        asks: false,
+        invocation: tilo_actions::InvocationId::new(),
+        target: tilo_actions::remote::RemoteActionTarget {
+            provider: tilo_action_services::device_offers::PROVIDER.into(),
+            address: tilo_actions::ActionAddress::new(
+                tilo_action_services::device_offers::PROGRAMS,
+                action,
+            ),
+        },
+        argument: tilo_actions::remote::InvokeArgument::Json(arguments(asked)),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let caller = tilo_actions::remote::Caller::authenticated([0x51; 32], *from.as_bytes())
+        .from_another_device()
+        .in_workspace(WORKSPACE.to_owned());
+    offers.start(
+        &caller,
+        &request,
+        &tilo_actions::remote::Admitted::default(),
+    )
+}
+
+/// The answer `pending` has once `host` stepped until it came.
+#[track_caller]
+fn answer_of(
+    host: &mut Member,
+    window: &mut Option<TestClient>,
+    pending: tilo_actions::remote::Pending<tilo_actions::remote::Outcome>,
+) -> tilo_actions::remote::Outcome {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut pending = pending;
+    loop {
+        if let Some(client) = window.as_mut() {
+            client.exchange();
+        }
+        host.session.step(Duration::from_millis(2)).expect("step");
+        match pending.wait_timeout(Duration::ZERO) {
+            Ok(answer) => return answer.expect("the step answers"),
+            Err(waiting) => pending = waiting,
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the open did not answer: {}",
+            shares(&host.session)
+        );
+    }
+}
+
+/// A program another of the person's devices opens here answers once its window shows, which is
+/// shared, and the shell's share control says who opened it: its Close and the other device's
+/// close take one path and end the share. A program that ends before it shows a window is
+/// refused in words.
+#[test]
+fn a_program_opened_from_another_device_says_who_opened_it_and_closes_from_either() {
+    tilo_window_share::flatpak_share::read_encoders();
+    const PAINT: &str = "org.example.Paint";
+    let (_data, _env) = installing(PAINT, "Paint", "/bin/sleep 300");
+    let mut host = member_starting_programs(0xc4, empty_workspace_shell(), "exec sleep 300");
+    let laptop = device(0xd4);
+    let opening = ask_programs(
+        &host,
+        laptop,
+        "open",
+        serde_json::json!({ "program": PAINT }),
+    )
+    .expect("the program opens");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !host
+        .session
+        .shared
+        .window_shares
+        .borrow()
+        .opening
+        .iter()
+        .any(|open| {
+            open.launched
+                .as_ref()
+                .is_some_and(|went| went.lock().unwrap().is_some())
+        })
+    {
+        host.session.step(Duration::from_millis(2)).expect("step");
+        assert!(Instant::now() < deadline, "the program was never started");
+    }
+    // The program's window shows.
+    let mut window = Some(mapped(&mut host.session, PAINT));
+    let output = answer_of(&mut host, &mut window, opening).expect("the open answers the window");
+    let opened: tilo_action_services::device_offers::Opened =
+        serde_json::from_value(output.value.expect("the window it opened"))
+            .expect("an opened window");
+    let reading = shares(&host.session);
+    let sharing = rows(&reading, "sharing");
+    let row = sharing
+        .iter()
+        .find(|row| row["tab"] == opened.window)
+        .unwrap_or_else(|| panic!("the window is shared: {reading}"));
+    assert_eq!(row["opened_from"], "another of your devices", "{reading}");
+    assert!(!opened.node.is_empty(), "the window's node: {opened:?}");
+
+    // The shell's Close: the one path the other device's close takes too.
+    host.session
+        .invoke(
+            SHARES_RESOURCE,
+            "close",
+            &arguments(serde_json::json!({ "tab": opened.window })),
+        )
+        .expect("the shell closes the window it opened");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while rows(&shares(&host.session), "sharing")
+        .iter()
+        .any(|row| row["tab"] == opened.window)
+    {
+        if let Some(client) = window.as_mut() {
+            client.exchange();
+        }
+        host.session.step(Duration::from_millis(2)).expect("step");
+        assert!(
+            Instant::now() < deadline,
+            "the share never ended: {}",
+            shares(&host.session)
+        );
+    }
+    let again = ask_programs(
+        &host,
+        laptop,
+        "close",
+        serde_json::json!({ "window": opened.window }),
+    )
+    .expect("a close is asked");
+    let refused =
+        answer_of(&mut host, &mut window, again).expect_err("a closed window closes no more");
+    assert!(
+        refused
+            .message
+            .contains("wasn't opened from another device"),
+        "{refused:?}"
+    );
+}
+
+/// A program that ends before it showed a window answers so, in words.
+#[test]
+fn a_program_that_ends_before_its_window_shows_is_refused_in_words() {
+    const QUICK: &str = "org.example.Quick";
+    let (_data, _env) = installing(QUICK, "Quick", "/bin/true");
+    let mut host = member_starting_programs(0xc5, empty_workspace_shell(), "exit 0");
+    let opening = ask_programs(
+        &host,
+        device(0xd5),
+        "open",
+        serde_json::json!({ "program": QUICK }),
+    )
+    .expect("the program is started");
+    let refused = answer_of(&mut host, &mut None, opening).expect_err("nothing showed");
+    assert_eq!(
+        refused.message, "Quick closed before it showed a window.",
+        "{refused:?}"
     );
 }

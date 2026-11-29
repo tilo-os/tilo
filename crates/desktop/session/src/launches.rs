@@ -615,6 +615,28 @@ impl Launches {
         }
     }
 
+    /// Start `launch` in `workspace` at `place` on the loop's next pass, and tell `reply` how it
+    /// went then: for the loop itself, which hands the launch over and never waits for it.
+    ///
+    /// # Errors
+    /// More launches are waiting than a person's apps ask for.
+    pub(crate) fn launch_soon(
+        &self,
+        launch: tilo_app_launch::Launch,
+        workspace: &str,
+        place: LaunchPlace,
+        reply: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Result<(), String> {
+        self.hand_over(LaunchRequest {
+            launch,
+            workspace: workspace.to_owned(),
+            place,
+            context: None,
+            windowless: false,
+            reply: Box::new(reply),
+        })
+    }
+
     /// Hand `request` to the session's loop, the only thread that starts a process, and wake it.
     ///
     /// # Errors

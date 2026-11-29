@@ -253,7 +253,10 @@ pub(crate) fn start_app_wire(
             machines: crate::machine_steps::MachineSteps::session(view.clone()),
             models: crate::model_steps::ModelSteps::session(view.clone()),
             settings: settings_steps,
-            offers: crate::device_offers::DeviceOffers::session(session_actions.clone()),
+            offers: crate::device_offers::session(
+                session_actions.clone(),
+                std::sync::Arc::clone(&options.launches),
+            ),
         },
     );
     // The device's migrations read and write the person's own files: the steps run here, in their

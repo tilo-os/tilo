@@ -67,6 +67,11 @@ use tilo_session_client::membership::{Membership, project};
 /// The resource the session publishes its window shares on: what it shares,
 /// what it waits to share, what it watches and what it received.
 pub(crate) const SHARES_RESOURCE: &str = "session:window-share";
+/// The shares' action that opens one of this device's programs in a window shared with a
+/// workspace, for another of the person's devices ([`ShareEffect::Open`]).
+pub(crate) const OPEN_PROGRAM: &str = "open";
+/// The shares' action that closes a window opened so ([`ShareEffect::Close`]).
+pub(crate) const CLOSE_OPENED: &str = "close";
 
 /// How often a viewer says again which windows of a host it shows: the host ends the streams of a
 /// viewer it stops hearing from.
@@ -149,6 +154,32 @@ enum ShareCommand {
     Watch { tab: TabId, workspace: String },
     /// Stop showing it.
     Unwatch { tab: TabId, workspace: String },
+    /// Close the window of `tab`, which was opened from another device: its share ends with it.
+    Close { tab: TabId },
+}
+
+/// How a program's launch went, once the loop made it: `None` until it answered.
+type Launched = Arc<std::sync::Mutex<Option<Result<(), String>>>>;
+
+/// A program this device opens for another of the person's devices ([`WindowShares::open`]),
+/// until its window shows and is shared, or it cannot be.
+struct Opening {
+    /// The program, by its desktop-file id.
+    program: String,
+    /// What a person knows it by.
+    name: String,
+    /// The workspace its window opens in and is shared with.
+    workspace: String,
+    /// The device it was opened from, by its key.
+    from: Option<String>,
+    /// The answer its caller waits for: the window, once it shows.
+    answer: tilo_actions::remote::Completer<Result<tilo_actions::ActionOutput, ApiError>>,
+    /// How its launch went, once the loop made it; `None` before it was asked for.
+    launched: Option<Launched>,
+    /// The workspace's tabs before the launch: the window comes in one that is not among them.
+    before: BTreeSet<TabId>,
+    /// The tab its window comes in, once the shell holds one for it.
+    tab: Option<TabId>,
 }
 
 /// One window this session shares.
@@ -315,6 +346,13 @@ pub(crate) struct WindowShares {
     /// Which apps' windows every device of a workspace opens on its own, on the record the window
     /// shows ([`Self::opened_everywhere_by`]).
     everywhere: Option<fn(&str) -> bool>,
+    /// The programs being opened for another of the person's devices.
+    opening: Vec<Opening>,
+    /// The windows opened for another of the person's devices, by tab, with what the workspace
+    /// calls the device they were opened from.
+    opened: BTreeMap<TabId, String>,
+    /// What starts a program this session opens for another device ([`Self::launch_through`]).
+    launches: Option<Arc<crate::launches::Launches>>,
 }
 
 /// Who writes the shares of a session whose device has no part in its workspace's governance: the
@@ -396,6 +434,206 @@ impl WindowShares {
         self.landings = Some(landings);
     }
 
+    /// Start the programs another of the person's devices opens here through `launches`, the
+    /// session's one way of starting a program.
+    pub(crate) fn launch_through(&mut self, launches: Arc<crate::launches::Launches>) {
+        self.launches = Some(launches);
+    }
+
+    /// Open `program`, one this device lists, in `workspace` for another of the person's devices,
+    /// `from` by its key: answered with the window once it shows and is shared with the workspace,
+    /// or with why it did not show.
+    ///
+    /// # Errors
+    /// `program` names nothing this device opens for another ([`program_refusal`]), or it was
+    /// asked for in no workspace.
+    pub(crate) fn open(
+        &mut self,
+        program: String,
+        workspace: String,
+        from: Option<String>,
+    ) -> Result<Started, ApiError> {
+        use tilo_broker_core::services::LauncherServices as _;
+        let installed = crate::device_offers::installed();
+        let launches = self.launches.clone();
+        let tilo_app = |id: &str| {
+            launches.as_ref().is_some_and(|launches| {
+                launches
+                    .applications()
+                    .iter()
+                    .any(|app| app.package_id == id && !app.unconfined)
+            })
+        };
+        if let Some(why) =
+            tilo_action_services::device_offers::program_refusal(&program, &installed, &tilo_app)
+        {
+            return Err(ApiError::Failed(why));
+        }
+        if workspace.is_empty() {
+            return Err(ApiError::Failed(
+                "Open it from a workspace: its window shows there.".into(),
+            ));
+        }
+        let name = installed
+            .into_iter()
+            .find(|listed| listed.id == program)
+            .map_or_else(|| program.clone(), |listed| listed.name);
+        let (answer, later) = tilo_actions::remote::pending();
+        self.opening.push(Opening {
+            program,
+            name,
+            workspace,
+            from,
+            answer,
+            launched: None,
+            before: BTreeSet::new(),
+            tab: None,
+        });
+        self.changed();
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+        Ok(Started::Later(later))
+    }
+
+    /// Close the window of `tab`, opened from another device: by its own Close or the one the
+    /// device it was opened from asks for, the same way.
+    ///
+    /// # Errors
+    /// No window of `tab` was opened from another device.
+    pub(crate) fn close_opened(&mut self, tab: TabId) -> Result<Started, ApiError> {
+        if !self.opened.contains_key(&tab) {
+            return Err(ApiError::Failed(
+                "That window wasn't opened from another device.".into(),
+            ));
+        }
+        // Its share ends as a stop ends it, and then the window closes.
+        self.queue(ShareCommand::Stop { tab });
+        self.queue(ShareCommand::Close { tab });
+        Ok(Started::Accepted)
+    }
+
+    /// Follow the programs being opened for another device: start each, find the tab its window
+    /// comes in, and once the window shows there, share it with the workspace and answer with it.
+    /// One its caller stopped waiting for is closed again; one that ended before it showed a
+    /// window is answered so.
+    fn follow_opening(&mut self, session: &DesktopHandle, tree: &Layout, sync: &Client) {
+        let opening = std::mem::take(&mut self.opening);
+        for mut open in opening {
+            if open.answer.is_abandoned() {
+                if let Some(tab) = open.tab {
+                    close_tab(session, tab);
+                }
+                continue;
+            }
+            let Some(held) = tree
+                .workspaces
+                .iter()
+                .find(|held| held.policy.workspace == open.workspace)
+            else {
+                open.answer.complete(Err(ApiError::Failed(format!(
+                    "This device isn't in that workspace, so {} can't open there.",
+                    open.name
+                ))));
+                continue;
+            };
+            let Some(launched) = open.launched.clone() else {
+                open.before = held.tabs().map(|shown| shown.id).collect();
+                match self.launch(&open) {
+                    Ok(launched) => {
+                        open.launched = Some(launched);
+                        self.opening.push(open);
+                    }
+                    Err(why) => open.answer.complete(Err(ApiError::Failed(why))),
+                }
+                continue;
+            };
+            let went = launched
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if let Some(Err(why)) = went {
+                open.answer.complete(Err(ApiError::Failed(format!(
+                    "{} didn't open: {why}",
+                    open.name
+                ))));
+                continue;
+            }
+            if open.tab.is_none() {
+                open.tab = tab_of_opening(held, &open, went.is_some());
+            }
+            let Some(tab) = open.tab else {
+                self.opening.push(open);
+                continue;
+            };
+            if !held.tabs().any(|shown| shown.id == tab) || session.ended_answer(tab).is_some() {
+                close_tab(session, tab);
+                open.answer.complete(Err(ApiError::Failed(format!(
+                    "{} closed before it showed a window.",
+                    open.name
+                ))));
+                continue;
+            }
+            let Some(mapped) = mapped_window(&tree.workspaces, tab) else {
+                self.opening.push(open);
+                continue;
+            };
+            let node = window_node(&open.workspace, mapped.app_id, tab).to_string();
+            let from = opener(sync, &open);
+            self.opened.insert(tab, from);
+            self.queue(ShareCommand::Share {
+                window: String::new(),
+                tab,
+                app_id: String::new(),
+                workspace: open.workspace.clone(),
+            });
+            open.answer.complete(Ok(tilo_actions::ActionOutput {
+                value: serde_json::to_value(tilo_action_services::device_offers::Opened {
+                    window: tab.to_string(),
+                    node,
+                })
+                .ok(),
+                resources: Vec::new(),
+            }));
+        }
+        // A window opened from another device stays named so only while it is shared: one whose
+        // share ended, or that closed, is no longer.
+        let (hosted, starting, commands) = (&self.hosted, &self.starting, &self.commands);
+        self.opened.retain(|tab, _| {
+            hosted.contains_key(tab)
+                || starting.iter().any(|start| start.tab == *tab)
+                || commands.iter().any(|command| {
+                    matches!(command, ShareCommand::Share { tab: shared, .. } if shared == tab)
+                })
+        });
+    }
+
+    /// Start the program `open` names, in its workspace: how the launch went, once the loop made
+    /// it, or why it could not be asked for.
+    fn launch(&self, open: &Opening) -> Result<Launched, String> {
+        let Some(launches) = &self.launches else {
+            return Err("This session starts no programs.".into());
+        };
+        let answer: Launched = Arc::default();
+        let replied = Arc::clone(&answer);
+        launches
+            .launch_soon(
+                tilo_app_launch::Launch::Host {
+                    desktop_id: open.program.clone(),
+                    open: None,
+                },
+                &open.workspace,
+                tilo_broker_core::services::LaunchPlace::Aside,
+                move |went| {
+                    *replied
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(went);
+                },
+            )
+            .map_err(|why| format!("{} didn't open: {why}", open.name))?;
+        Ok(answer)
+    }
+
     /// Have the given source write this session's shares from now on, never the session itself.
     pub(crate) fn shares_from(&mut self, share_source: Rc<dyn ShareSource>) {
         self.share_source = Some(share_source);
@@ -465,6 +703,7 @@ impl WindowShares {
         let tree = session.read(Clone::clone);
         self.share_environment_windows(compositor, &tree);
         self.carry_out(compositor, session, &tree, sync, view, pages, now);
+        self.follow_opening(session, &tree, sync);
         self.follow_governance(session, sync, view, now);
         // A stream that reached this device before the session held the tab of its window is decoded
         // there from this pass on.
@@ -616,6 +855,12 @@ impl WindowShares {
                 }
                 ShareCommand::Watch { tab, workspace } => self.watch(tree, tab, workspace, now),
                 ShareCommand::Unwatch { tab, workspace } => self.unwatch(tab, workspace),
+                ShareCommand::Close { tab } => {
+                    if self.opened.remove(&tab).is_some() {
+                        close_tab(session, tab);
+                        self.changed();
+                    }
+                }
             }
         }
         self.settle_pages(compositor, tree, sync, &pages.borrow());
@@ -2633,6 +2878,39 @@ impl WindowShareService {
     }
 }
 
+impl WindowShareService {
+    /// Carry out the shares' action `action`, asked from the device `from` by its key, or from
+    /// this one.
+    fn invoke_from(
+        &self,
+        from: Option<String>,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        if resource != SHARES_RESOURCE {
+            return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
+        }
+        let address = ActionAddress::new(resource, action);
+        let encoded = tilo_actions::api::encode_json(&[shares_resource()], &address, arguments)?;
+        let effect = ShareEffect::from_payload(&encoded.payload)
+            .map_err(|error| ApiError::Failed(error.to_string()))?;
+        let mut shares = self.shares.borrow_mut();
+        match effect {
+            ShareEffect::Open { program, workspace } => {
+                shares.open(program.trim().to_owned(), workspace.trim().to_owned(), from)
+            }
+            ShareEffect::Close { tab } => shares.close_opened(tab_of_text(&tab)),
+            effect => {
+                if let Some(command) = command(&effect) {
+                    shares.queue(command);
+                }
+                Ok(Started::Accepted)
+            }
+        }
+    }
+}
+
 impl Service for WindowShareService {
     fn resources(&self) -> Vec<ResourceSpec> {
         vec![shares_resource()]
@@ -2651,12 +2929,20 @@ impl Service for WindowShareService {
         if resource != SHARES_RESOURCE {
             return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
         }
-        let address = ActionAddress::new(resource, action);
-        let encoded = tilo_actions::api::encode_json(&[shares_resource()], &address, arguments)?;
-        let effect = ShareEffect::from_payload(&encoded.payload)
-            .map_err(|error| ApiError::Failed(error.to_string()))?;
-        self.shares.borrow_mut().queue(command(&effect));
-        Ok(Started::Accepted)
+        self.invoke_from(None, resource, action, arguments)
+    }
+
+    /// A step of the shares taken by `invoker`: a program it opens is said to be opened from the
+    /// device it asks from.
+    fn invoke_as(
+        &mut self,
+        invoker: &tilo_actions::ActionInvoker,
+        resource: &str,
+        action: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Started, ApiError> {
+        let from = invoker.device.as_ref().map(|device| device.id.clone());
+        self.invoke_from(from, resource, action, arguments)
     }
 
     fn poll(&mut self) -> bool {
@@ -2673,9 +2959,9 @@ impl Service for WindowShareService {
 pub struct WindowSharesRoot;
 
 /// The command a share effect queues.
-fn command(effect: &ShareEffect) -> ShareCommand {
+fn command(effect: &ShareEffect) -> Option<ShareCommand> {
     let text = |value: &Option<String>| value.clone().unwrap_or_default().trim().to_owned();
-    match effect {
+    Some(match effect {
         ShareEffect::Share {
             window,
             tab,
@@ -2702,6 +2988,62 @@ fn command(effect: &ShareEffect) -> ShareCommand {
             tab: tab_of_text(tab),
             workspace: workspace.trim().to_owned(),
         },
+        // Each is carried out where it is taken ([`WindowShareService::invoke_from`]): an open
+        // answers once its window shows, and a close of a window nobody opened from elsewhere
+        // is refused there.
+        ShareEffect::Open { .. } | ShareEffect::Close { .. } => return None,
+    })
+}
+
+/// The tab the window of `open` comes in, in the workspace `held` it opens in: one that was not
+/// there before its launch, or, once the launch answered, a window of the program that showed
+/// here already, which the launch brings forward.
+fn tab_of_opening(
+    held: &tilo_desktop_model::Workspace,
+    open: &Opening,
+    answered: bool,
+) -> Option<TabId> {
+    held.tabs()
+        .map(|shown| shown.id)
+        .find(|tab| !open.before.contains(tab))
+        .or_else(|| {
+            answered
+                .then(|| {
+                    held.tabs().find(|shown| {
+                        matches!(
+                            &shown.tile,
+                            TileContent::Foreign { app_id, .. } if *app_id == open.program
+                        )
+                    })
+                })
+                .flatten()
+                .map(|shown| shown.id)
+        })
+}
+
+/// Who opened `open`: the device of the person's it was asked from, by what the workspace calls
+/// it, or another of their devices when the workspace names none.
+fn opener(sync: &Client, open: &Opening) -> String {
+    open.from
+        .as_deref()
+        .and_then(|key| {
+            sync.workspace_devices(&open.workspace)
+                .into_iter()
+                .find(|(device, _)| hex::encode(device.as_bytes()) == key)
+                .map(|(_, label)| label)
+        })
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| t("session-window-share-opened-elsewhere"))
+}
+
+/// Close the tab `tab` of the shell, and the window in it.
+fn close_tab(session: &DesktopHandle, tab: TabId) {
+    if let Err(error) = session.dispatch(
+        tilo_session_core::desktop::navigation::LayoutEffect::CloseTab {
+            tab: tab.to_string(),
+        },
+    ) {
+        tracing::warn!(tab, %error, "a window opened from another device did not close");
     }
 }
 
