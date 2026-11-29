@@ -827,9 +827,9 @@ impl Served {
         ))
     }
 
-    /// Let `app` drive `device` in `workspace` for `kinds` of action, or take that back: the grant
-    /// on the device's node ([`tilo_action_policy::roles::drive_grant`]), written through the
-    /// workspace's governance as the person at this desktop, as every grant here is.
+    /// Let `app` drive `device` in `workspace` for `kinds` of action, or take that back: the
+    /// workspace's own app-grant action, asked of the daemon keeping it, which decides and
+    /// records the change as any grant. The session keeps no grant of its own.
     fn set_drive(
         &self,
         workspace: &str,
@@ -855,48 +855,40 @@ impl Served {
                     ))
                 })
             })?;
-        let kinds = match kinds {
-            "read" => tilo_action_types::KindSet::READ,
-            "all" => tilo_action_types::KindSet::ALL,
-            other => {
-                return Err(ApiError::InvalidArguments(format!(
-                    "`{other}` is neither read nor all"
-                )));
-            }
-        };
-        let mut tree = self.handle.read(Clone::clone);
-        let Some(held) = tree
-            .workspaces
-            .iter_mut()
-            .find(|held| held.id().to_string() == workspace)
-        else {
-            return Err(ApiError::Failed(t("session-access-already-gone")));
-        };
-        let id = tilo_action_policy::roles::drive_grant_id(app, &device);
-        let change = if allowed {
-            tilo_action_policy::Change::Grant(tilo_action_policy::roles::drive_grant(
+        if !matches!(kinds, "read" | "all") {
+            return Err(ApiError::InvalidArguments(format!(
+                "`{kinds}` is neither read nor all"
+            )));
+        }
+        let view = self.view.clone().ok_or_else(|| {
+            ApiError::Failed(
+                "this desktop reaches no daemon keeping the workspace, so it cannot set the grant"
+                    .to_owned(),
+            )
+        })?;
+        let workspace_id = tilo_desktop_model::WorkspaceId::parse(workspace)
+            .ok_or_else(|| ApiError::InvalidArguments(format!("`{workspace}` is no workspace")))?;
+        let arguments = Map::from_iter([
+            ("app".to_owned(), Value::String(app.to_owned())),
+            ("device".to_owned(), Value::String(hex::encode(device))),
+            ("kinds".to_owned(), Value::String(kinds.to_owned())),
+            ("allowed".to_owned(), Value::Bool(allowed)),
+        ]);
+        let answer = view.ask_in(
+            workspace_id,
+            tilo_actions::remote::RemoteActionTarget::workspace_governance(
                 workspace,
-                app,
-                &device,
-                kinds,
-                Grantee::person(self.person.clone()),
-            ))
-        } else if held.policy.grants.iter().any(|held| held.id == id) {
-            tilo_action_policy::Change::Revoke(id.clone())
-        } else {
-            // Nothing to take back: the app drives nothing here already.
-            return Ok(Started::Done(drive_output(id.as_str())));
-        };
-        let edit = held
-            .policy
-            .change_all_as_at(&self.person, vec![change], tilo_clock::unix_now())
-            .map_err(|refusal| ApiError::Failed(refusal.to_string()))?;
-        let view = self.view.clone();
-        let written = view
-            .as_ref()
-            .map(|view| crate::membership::Membership::of(&**view, held.id()).changes(held, &edit));
-        let workspace_id = held.id();
-        Ok(self.write(tree, workspace_id, view, written, drive_output(id.as_str())))
+                tilo_actions::remote::WORKSPACE_APP_GRANT,
+            ),
+            arguments,
+        );
+        Ok(Started::Later(crate::landing::off_loop(async move {
+            let answer = answer.await.map_err(ApiError::Failed)?;
+            Ok(tilo_actions::ActionOutput {
+                value: Some(answer),
+                resources: Vec::new(),
+            })
+        })))
     }
 
     /// Give `person` the role `role` in the workspace in front: the workspace's own rule decides,
@@ -1550,14 +1542,6 @@ fn output(id: &str) -> tilo_actions::ActionOutput {
 fn outside_output(id: &str) -> tilo_actions::ActionOutput {
     tilo_actions::ActionOutput {
         value: Some(serde_json::json!({ "outside": id })),
-        resources: Vec::new(),
-    }
-}
-
-/// What a device grant's change answers.
-fn drive_output(id: &str) -> tilo_actions::ActionOutput {
-    tilo_actions::ActionOutput {
-        value: Some(serde_json::json!({ "drive": id })),
         resources: Vec::new(),
     }
 }
@@ -2884,16 +2868,27 @@ mod tests {
         );
     }
 
-    /// Letting an app drive a device writes the one grant the device decides by, the reading lists
-    /// it as a row, and taking it back revokes that same grant.
+    /// Letting an app drive a device is the workspace's own app-grant action: the daemon keeps
+    /// the one grant the device decides by, the reading lists it as a row, and taking it back
+    /// revokes that same grant.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one flow: the grant asked, the daemon's policy, the reading and its take-back"
+    )]
     fn an_app_let_drive_a_device_is_one_grant_listed_and_taken_back() {
-        let handle = DesktopHandle::new(workspace_owned_by("ada"), 1);
-        let workspace = handle.read(|tree| tree.workspaces[0].id().to_string());
+        use crate::daemon_fixture::TestDaemon;
+        let daemon = TestDaemon::start();
+        let workspace = tilo_desktop_model::WorkspaceId::from_u128(7);
+        daemon.found(workspace, "settings-access-test");
+        let person = hex::encode(daemon.certificate().user_public_key);
+        let mut tree = workspace_owned_by(&person);
+        tree.active = workspace;
+        let handle = DesktopHandle::new(tree, 1);
         let mut served = Served::new(
             handle.clone(),
-            "ada".into(),
-            None,
+            person.clone(),
+            Some(daemon.view()),
             None,
             no_outside(),
             MountMoves::default(),
@@ -2903,52 +2898,76 @@ mod tests {
         let device = [42; 32];
         let args = |kinds: &str, allowed: bool| {
             Map::from_iter([
-                ("workspace".to_owned(), Value::String(workspace.clone())),
+                ("workspace".to_owned(), Value::String(workspace.to_string())),
                 ("app".to_owned(), Value::String("so.tilo.remote".to_owned())),
                 ("device".to_owned(), Value::String(hex::encode(device))),
                 ("kinds".to_owned(), Value::String(kinds.to_owned())),
                 ("allowed".to_owned(), Value::Bool(allowed)),
             ])
         };
-        served
-            .invoke(RESOURCE, SET_DRIVE, &args("read", true))
-            .expect("the app may read the device");
-        served
-            .invoke(RESOURCE, SET_DRIVE, &args("all", true))
-            .expect("and then do everything there");
+        // Ask the action and land its answer, as the action's caller does.
+        let land = |started| match started {
+            Started::Done(output) => output,
+            Started::Accepted => panic!("a grant does not wait to be accepted"),
+            Started::Later(pending) => tilo_rt::app()
+                .block_on(pending)
+                .expect("the runtime runs")
+                .expect("the daemon answers the grant")
+                .expect("the grant lands"),
+        };
+        let policy = || {
+            tilo_rt::app()
+                .block_on(daemon.workspaces().policy_of(&workspace.to_string()))
+                .expect("the runtime runs")
+                .expect("the workspace's policy reads")
+        };
+        // The session follows the daemon's change into the workspace it shows.
+        let follow = |policy: tilo_action_policy::WorkspacePolicy| {
+            let mut tree = handle.read(Clone::clone);
+            tree.workspaces[0].policy = policy;
+            handle.replace_tree(tree);
+        };
+        let drives = |policy: &tilo_action_policy::WorkspacePolicy| {
+            policy
+                .grants
+                .iter()
+                .filter(|grant| tilo_action_policy::roles::drive_of(grant.id.as_str()).is_some())
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+
+        land(
+            served
+                .invoke(RESOURCE, SET_DRIVE, &args("read", true))
+                .expect("the app may read the device"),
+        );
+        land(
+            served
+                .invoke(RESOURCE, SET_DRIVE, &args("all", true))
+                .expect("and then do everything there"),
+        );
         let granted = tilo_action_policy::roles::drive_grant(
-            &workspace,
+            &workspace.to_string(),
             "so.tilo.remote",
             &device,
             tilo_action_types::KindSet::ALL,
-            Grantee::person("ada"),
+            Grantee::person(person),
         );
-        let drives = || {
-            handle.read(|tree| {
-                tree.workspaces[0]
-                    .policy
-                    .grants
-                    .iter()
-                    .filter(|grant| {
-                        tilo_action_policy::roles::drive_of(grant.id.as_str()).is_some()
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-        };
+        let held = policy();
         assert_eq!(
-            drives(),
+            drives(&held),
             vec![granted.clone()],
             "one grant, the one the device decides by, its kinds the latest"
         );
+        follow(held);
         assert!(served.poll(), "the change reaches the reading");
         let read = served.read(RESOURCE).expect("the reading");
         assert_eq!(
             read["drives"],
             serde_json::json!([{
                 "id": granted.id.as_str(),
-                "workspace": workspace,
-                "workspace_name": handle.read(|tree| tree.workspaces[0].name.clone()),
+                "workspace": workspace.to_string(),
+                "workspace_name": "settings-access-test",
                 "app": "so.tilo.remote",
                 "name": crate::app_names::listed_name("so.tilo.remote")
                     .unwrap_or_else(|| "so.tilo.remote".to_owned()),
@@ -2958,10 +2977,14 @@ mod tests {
             }])
         );
 
-        served
-            .invoke(RESOURCE, SET_DRIVE, &args("all", false))
-            .expect("the grant is taken back");
-        assert!(drives().is_empty());
+        land(
+            served
+                .invoke(RESOURCE, SET_DRIVE, &args("all", false))
+                .expect("the grant is taken back"),
+        );
+        let held = policy();
+        assert!(drives(&held).is_empty());
+        follow(held);
         served.poll();
         assert_eq!(
             served.read(RESOURCE).expect("the reading")["drives"],
