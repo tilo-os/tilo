@@ -231,13 +231,16 @@ impl Host {
     }
 
     /// This device founds `record` of Notes in `workspace`, in the workspace's store, of the
-    /// kind the app manifests here declare a read of.
+    /// kind the app manifests here declare a read of, in a workspace that runs it.
     async fn write(&self, workspace: &str, record: &str) {
         tilo_workspace_service::workspaces::fixtures::declare_record_kind_named(
             self.workspaces(),
             NOTES,
             NOTES_KIND,
         );
+        tilo_workspace_service::workspaces::fixtures::runs_app(self.workspaces(), workspace, NOTES)
+            .await
+            .expect("the workspace runs Notes, whose record it founds");
         self.workspaces()
             .author_record(workspace, (NOTES, NOTES_KIND, record), |document| {
                 use automerge::transaction::Transactable as _;
