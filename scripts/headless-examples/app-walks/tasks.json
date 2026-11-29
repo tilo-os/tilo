@@ -134,6 +134,9 @@
       "said": "Give the landlord call a day: tomorrow",
       "ops": [
         {
+          "select_row": "Today"
+        },
+        {
           "right_click": "Call the landlord"
         },
         {
