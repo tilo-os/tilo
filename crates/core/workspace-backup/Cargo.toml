@@ -22,6 +22,8 @@ memory = []
 fs-content = { package = "tilo-fs-content", version = "0.1.0", path = "../fs-content" }
 # Chunks and manifests sealed under the backup's key; the key sealed to each owner.
 tilo-seal = { version = "0.1.0", path = "../tilo-seal" }
+# What a disk another process opens is sent and answered as.
+base64.workspace = true
 # Opaque chunk names, and the key's sub-keys.
 blake3.workspace = true
 # The device that wrote a run signs its manifest.
@@ -34,6 +36,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 tilo-workspace-backup = { path = ".", features = ["memory"] }
+tempfile.workspace = true
 
 [package.metadata.cargo-machete]
 # The self dev-dependency only turns on `memory` for this crate's own tests.

@@ -62,6 +62,7 @@ pub(crate) fn serve_on(shell: &ShellClient, parts: SeatProviders) -> SeatServed 
     provide(shell, &served, machines);
     provide(shell, &served, models);
     provide(shell, &served, ServerAccountApi::session());
+    provide(shell, &served, crate::backup_disks::BackupDisks::new());
     if let Some(settings) = settings {
         provide(shell, &served, settings);
     }

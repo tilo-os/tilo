@@ -418,3 +418,84 @@ fn any_owner_opens_the_backup_with_their_secret_sync_key_and_nobody_else_does() 
         key
     );
 }
+
+/// Run twice onto `source`, reopen it with the key alone, and read every entry of the newest run
+/// back as it was written.
+fn back_up_and_read_back(source: &Arc<dyn Store>) {
+    let folder = crate::Folder::root(source)
+        .child("Tilo backups")
+        .unwrap()
+        .id();
+    let key = BackupKey::generate().unwrap();
+    let repository = repository(source, &folder, &key);
+    back_up(&repository, workspace(HOUR_MS, 20, "first"));
+    let second = back_up(&repository, workspace(2 * HOUR_MS, 20, "second"));
+    assert!(
+        second.summary.totals.sent_chunks < 12,
+        "{:?}",
+        second.summary.totals
+    );
+
+    let reopened = Repository::open(source, &folder, key).unwrap();
+    let listing = reopened.runs().unwrap();
+    assert!(listing.problems.is_empty(), "{:?}", listing.problems);
+    assert_eq!(listing.runs.len(), 2);
+    let body = reopened.body(&listing.runs[0]).unwrap();
+    let expected = workspace(0, 20, "second");
+    assert_eq!(body.entries.len(), expected.items.len());
+    for (entry, item) in body.entries.iter().zip(expected.items) {
+        let mut want = Vec::new();
+        std::io::Read::read_to_end(&mut (item.open)().unwrap(), &mut want).unwrap();
+        assert_eq!(reopened.read_entry(entry).unwrap(), want);
+    }
+    assert!(
+        reopened
+            .verify(&listing.runs[0], &Stop::new(), &mut |_| {})
+            .unwrap()
+            .problems
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_backup_on_a_folder_of_the_disk_reads_back_whole() {
+    let root = tempfile::tempdir().unwrap();
+    let disk: Arc<dyn Store> = Arc::new(crate::disk::Disk::new(root.path()).unwrap());
+    back_up_and_read_back(&disk);
+    // What a stopped write leaves is no object.
+    let leftovers = walk(root.path())
+        .into_iter()
+        .filter(|path| path.contains(".tilo-part-"))
+        .collect::<Vec<_>>();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+/// A disk another process opens, every step carried as the text a link carries.
+#[test]
+fn a_backup_asked_of_another_process_disk_reads_back_whole() {
+    use crate::disk::remote::{Answer, Ask, Asked, Steps};
+    let root = tempfile::tempdir().unwrap();
+    let disk = crate::disk::Disk::new(root.path()).unwrap();
+    let steps = Steps::new();
+    let asked: Arc<dyn Store> = Arc::new(Asked::new(Arc::new(move |ask: Ask| {
+        let sent: Ask = serde_json::from_str(&serde_json::to_string(&ask).unwrap()).unwrap();
+        let answered = steps.answer(&disk, sent);
+        Ok(serde_json::from_str::<Answer>(&serde_json::to_string(&answered).unwrap()).unwrap())
+    })));
+    back_up_and_read_back(&asked);
+    // A step that leaves the folder is refused on the disk's side.
+    let outside = asked.list("../etc");
+    assert!(outside.is_err(), "{outside:?}");
+}
+
+fn walk(root: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(walk(&path));
+        }
+        found.push(path.display().to_string());
+    }
+    found
+}

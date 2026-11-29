@@ -1,6 +1,6 @@
-//! A workspace's backup plan, run by its devices against a storage account held in memory: what
-//! a run keeps and sends, what a verification finds, which device runs, what a restore brings
-//! back, and who may set a plan at all.
+//! A workspace's backup plan, run by its devices against a storage account held in memory, a
+//! drive and a folder of the device: what a run keeps and sends, what a verification finds, which
+//! device runs, what a restore brings back, and who may set a plan at all.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -16,7 +16,7 @@ use tilo_server_protocol::workspaces::Role;
 use tilo_workspace_backup::memory::Memory;
 use tilo_workspace_backup::{Object, Store, StoreResult};
 
-use super::{BackupPlans, PLANS, Places, PlanSettings, Ran, Runner};
+use super::{BackupPlans, PLANS, Place, Places, PlanSettings, Ran, Runner};
 use crate::workspaces::fixtures::{
     declare_naming_kind, entry_join_as, guest_device, hosting_device, member_device, names_content,
     test_host, write_store,
@@ -28,23 +28,44 @@ const APP: &str = "test.notes";
 const PLAN: &str = "nightly";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// The storage account the backups go to, held in memory, and what the owner was told.
+/// The storage account the backups go to, held in memory, the drives plugged in, and what the
+/// owner was told.
 struct Account {
     place: Memory,
     /// How long each object sent to it takes: what gives a person time to stop a run.
     slow: Option<std::time::Duration>,
     told: Mutex<Vec<String>>,
+    /// The drives plugged in now, by their file system's id: where each is mounted.
+    drives: Mutex<BTreeMap<String, std::path::PathBuf>>,
+}
+
+/// A disk, asked one step at a time as the person's session answers the device: every step and
+/// its answer carried as the text the link carries.
+fn asked(root: &std::path::Path) -> Result<Arc<dyn Store>, String> {
+    use tilo_workspace_backup::disk::remote::{Answer, Ask, Asked, Steps};
+    let disk = tilo_workspace_backup::disk::Disk::new(root).map_err(|error| error.to_string())?;
+    let steps = Steps::new();
+    Ok(Arc::new(Asked::new(Arc::new(move |ask: Ask| {
+        let sent: Ask = serde_json::from_str(&serde_json::to_string(&ask).unwrap()).unwrap();
+        let answered = steps.answer(&disk, sent);
+        Ok(serde_json::from_str::<Answer>(&serde_json::to_string(&answered).unwrap()).unwrap())
+    }))))
 }
 
 impl Places for Account {
-    fn open(&self, _workspace: &str, account: &str) -> Result<Arc<dyn Store>, String> {
-        if account != "nextcloud" {
-            return Err(format!("no account {account} is connected"));
+    fn open(&self, _workspace: &str, place: &Place) -> Result<Arc<dyn Store>, String> {
+        match place {
+            Place::Account(account) if account == "nextcloud" => Ok(match self.slow {
+                Some(delay) => Arc::new(Slow(self.place.clone(), delay)),
+                None => Arc::new(self.place.clone()),
+            }),
+            Place::Account(account) => Err(format!("no account {account} is connected")),
+            Place::Drive(uuid) => {
+                let mounted = self.drives.lock().unwrap().get(uuid).cloned();
+                asked(&mounted.ok_or_else(|| format!("the drive {uuid} is not plugged in"))?)
+            }
+            Place::Folder { path, .. } => asked(std::path::Path::new(path)),
         }
-        Ok(match self.slow {
-            Some(delay) => Arc::new(Slow(self.place.clone(), delay)),
-            None => Arc::new(self.place.clone()),
-        })
     }
 
     fn failed(&self, _workspace: &str, plan: &super::Plan, why: &str) {
@@ -187,6 +208,7 @@ impl Setup {
             place: Memory::new(),
             slow,
             told: Mutex::new(Vec::new()),
+            drives: Mutex::new(BTreeMap::new()),
         });
         let runner = Runner::new(workspaces, Arc::clone(&account) as Arc<dyn Places>);
         let setup = Self {
@@ -205,6 +227,7 @@ impl Setup {
                 id: PLAN.to_owned(),
                 name: "Nightly".to_owned(),
                 sources: vec![setup.workspace.clone()],
+                place: String::new(),
                 account: "nextcloud".to_owned(),
                 account_name: "Nextcloud".to_owned(),
                 folder: "Backups/Studio".to_owned(),
@@ -523,6 +546,120 @@ async fn a_whole_restore_makes_an_equal_workspace() {
         "the restored workspace keeps no plan that backs up its source"
     );
     assert_eq!(setup.plan().await.restored_into, restored);
+    setup.host.shutdown().await;
+}
+
+/// Back the plan up at `at_ms` and bring that run back whole: the new workspace's note `a` names
+/// what it named then.
+async fn backs_up_and_restores(setup: &Setup, at_ms: i64, name: &str) {
+    let then = setup.names(&setup.workspace, "a").await.unwrap();
+    let run = Setup::kept(setup.tick(at_ms).await).remove(0);
+    setup
+        .apply(BackupPlans::RESTORE_RUN.with((
+            Id::from_raw(PLAN.to_owned()),
+            run,
+            name.to_owned(),
+            Vec::new(),
+            at_ms.saturating_add(20),
+        )))
+        .await;
+    let ran = setup.tick(at_ms.saturating_add(21)).await;
+    let Ran::Restored(restored, _) = ran else {
+        panic!("the run was not restored: {ran:?}");
+    };
+    assert_eq!(
+        setup.workspaces().summary(&restored).await.unwrap().name,
+        name
+    );
+    assert_eq!(setup.names(&restored, "a").await, Some(then));
+}
+
+/// A backup kept on a drive is made and restored where the drive is plugged in, and waits while
+/// it is not; one kept in a folder of this device is made and restored here, and one in a folder
+/// of another device is that device's to run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_on_a_drive_or_a_device_folder_is_made_and_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new(dir.path(), None).await;
+    let drive = tempfile::tempdir().unwrap();
+    let place = |place: &str, account: &str, folder: &str| {
+        BackupPlans::SET_PLACE.with((
+            Id::from_raw(PLAN.to_owned()),
+            place.to_owned(),
+            account.to_owned(),
+            "Backup drive".to_owned(),
+            folder.to_owned(),
+        ))
+    };
+
+    setup
+        .apply(place("drive", "4C3A-91F2", "Tilo backups/Studio"))
+        .await;
+    setup
+        .apply(BackupPlans::BACK_UP_NOW.with((
+            Id::from_raw(PLAN.to_owned()),
+            night(0),
+            String::new(),
+            false,
+        )))
+        .await;
+    let away = setup.runner.tick(night(0).saturating_add(1)).await;
+    assert!(
+        away.is_empty(),
+        "nothing runs while the drive is away: {away:?}"
+    );
+    setup
+        .account
+        .drives
+        .lock()
+        .unwrap()
+        .insert("4C3A-91F2".to_owned(), drive.path().to_path_buf());
+    backs_up_and_restores(&setup, night(0).saturating_add(2), "Studio, from the drive").await;
+    assert!(
+        drive.path().join("Tilo backups/Studio").is_dir(),
+        "the backup is in its folder on the drive"
+    );
+
+    let folder = tempfile::tempdir().unwrap();
+    let here = hex::encode(setup.workspaces().device_cert().device_public_key);
+    let path = folder.path().display().to_string();
+    setup
+        .apply(place("folder", &hex::encode([9; 32]), &path))
+        .await;
+    setup
+        .apply(BackupPlans::BACK_UP_NOW.with((
+            Id::from_raw(PLAN.to_owned()),
+            night(1),
+            String::new(),
+            false,
+        )))
+        .await;
+    let elsewhere = setup.runner.tick(night(1).saturating_add(1)).await;
+    assert!(
+        elsewhere.is_empty(),
+        "another device's folder is its own: {elsewhere:?}"
+    );
+    setup.apply(place("folder", &here, &path)).await;
+    backs_up_and_restores(
+        &setup,
+        night(1).saturating_add(2),
+        "Studio, from the folder",
+    )
+    .await;
+    assert!(
+        std::fs::read_dir(folder.path()).unwrap().next().is_some(),
+        "the backup is in the folder"
+    );
+
+    // A folder of a device is named by its whole path.
+    let refused = person_workspace::apply_on(
+        setup.workspaces(),
+        &setup.workspace,
+        PLANS,
+        place("folder", &here, "Backups"),
+    )
+    .await;
+    assert!(refused.is_err(), "{refused:?}");
     setup.host.shutdown().await;
 }
 

@@ -20387,6 +20387,7 @@ dependencies = [
  "tilo-wasm-aot",
  "tilo-web-search",
  "tilo-wire-frame",
+ "tilo-workspace-backup",
  "tilo-workspace-keys",
  "tilo-workspace-records",
  "tilo-workspace-search",
@@ -21015,6 +21016,7 @@ dependencies = [
  "tilo-window-share",
  "tilo-winit",
  "tilo-wire-frame",
+ "tilo-workspace-backup",
  "tilo-workspace-directory",
  "tilo-workspace-join",
  "tilo-workspace-keys",
@@ -23242,11 +23244,13 @@ dependencies = [
 name = "tilo-workspace-backup"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "ed25519-dalek 3.0.0",
  "hex",
  "serde",
  "serde_json",
+ "tempfile",
  "tilo-fs-content",
  "tilo-seal",
  "tilo-workspace-backup",

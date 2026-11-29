@@ -55,7 +55,7 @@
     },
     {
       "id": "place",
-      "said": "The sheet's next step asks where it is kept, and with no storage connected offers to connect an account",
+      "said": "The sheet's next step asks where it is kept: a connected account (offering to connect one when there is none), a drive plugged in, or a folder of this device",
       "ops": {
         "tl": [
           {
@@ -63,6 +63,15 @@
           },
           {
             "wait_for": "No storage connected yet"
+          },
+          {
+            "must": {
+              "see": [
+                "Connect an account",
+                "No drive plugged in",
+                "Choose a folder"
+              ]
+            }
           }
         ]
       }

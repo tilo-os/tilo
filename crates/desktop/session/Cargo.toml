@@ -458,6 +458,8 @@ compat-service = { path = "../../compat/compat-service" }
 # The udisks2 names the removable media are read and ejected by. The
 # blocking client is left out: this session speaks to the bus itself.
 block-devices = { path = "../../os/block-devices" }
+# The person's disks a workspace's backups are kept on, worked on for the device.
+tilo-workspace-backup = { path = "../../core/workspace-backup" }
 tilo-connectivity-service = { path = "../../os/connectivity-service" }
 tilo-system-service = { path = "../../os/system-service" }
 tilo-system-resources = { path = "../../desktop/tilo-system-resources" }

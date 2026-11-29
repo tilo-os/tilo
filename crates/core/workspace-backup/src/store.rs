@@ -5,7 +5,7 @@
 use std::fmt;
 
 /// An object or a folder on the store.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Object {
     /// What the store names it by; only the store reads it.
     pub id: String,

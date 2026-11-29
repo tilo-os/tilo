@@ -27,7 +27,7 @@ mod tests;
 
 pub use plans::{BackupPlans, KeptRun, PLANS, Plan, PlanSettings, RunRow, Shown, ShownItem};
 #[cfg(feature = "agents")]
-pub use runner::{Places, Ran, Runner, Work};
+pub use runner::{Place, Places, Ran, Runner, Work};
 /// Where a plan keeps its backup, as a [`Places`] opens it.
 #[cfg(feature = "agents")]
 pub use tilo_workspace_backup::Store;

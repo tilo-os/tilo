@@ -8,6 +8,7 @@ app so.tilo.backups "Backups" (
 
 use so.tilo.backups.plans as plans
 use tilo.accounts as accounts
+use so.tilo.device as device
 use tilo.workspace as workspace
 use so.tilo.session as session
 
@@ -39,9 +40,12 @@ type Backups (untitled: "Backups") {
     step: Text = "what"
     /// A plan the sheet changes the place of; empty for a new plan.
     changing: Text = ""
-    /// The sheet's answers.
+    /// The sheet's answers. The place is a connected account (`""`), a drive or a folder of this
+    /// device ([`plans.Plan`]'s `place`), with the drive's or the device's name.
     draft_name: Text = ""
+    draft_place: Text = ""
     draft_account: Text = ""
+    draft_place_name: Text = ""
     draft_folder: Text = ""
     draft_every: Text = "daily"
     draft_at: Text = "02:00"
@@ -211,7 +215,9 @@ fn sources_line(p: plans.Plan) -> Text {
 }
 
 fn place_line(p: plans.Plan) -> Text {
-    if p.folder == "" { p.account_name } else { "{p.account_name}, {p.folder}" }
+    if p.place == "folder" {
+        "{p.folder} on {p.account_name}"
+    } else if p.folder == "" { p.account_name } else { "{p.account_name}, {p.folder}" }
 }
 
 fn working_words(p: plans.Plan) -> Text {
@@ -319,7 +325,8 @@ fn places() -> List<accounts.AccountView> {
     accounts.accounts.accounts.filter(a -> a.services.files and a.enabled)
 }
 
-/// The account the sheet keeps the backup in: the one chosen, or else the first connected.
+/// The account, drive or device the sheet keeps the backup in: the one chosen, or else the first
+/// connected account.
 fn chosen_account(b: Backups) -> Text {
     if b.draft_account != "" {
         b.draft_account
@@ -330,6 +337,29 @@ fn chosen_account(b: Backups) -> Text {
 /// workspace.
 fn chosen_folder(b: Backups) -> Text {
     if b.draft_folder.trim() != "" { b.draft_folder.trim() } else { "Tilo backups/{here_name()}" }
+}
+
+/// The name of the place the sheet keeps the backup in.
+fn chosen_place_name(b: Backups) -> Text {
+    if b.draft_place == "" { place_name(chosen_account(b)) } else { b.draft_place_name }
+}
+
+/// This device's key, as the devices here name it, and its name.
+fn this_device() -> Text {
+    device.devices.devices.find(d -> d.local)?.id ?? ""
+}
+
+fn this_device_name() -> Text {
+    device.devices.devices.find(d -> d.local)?.label ?? "This device"
+}
+
+/// Whether a drive is plugged in that a backup can be kept on: a removable one whose file
+/// system is mounted.
+fn drive_plugged_in() -> Bool {
+    device.disks.drives.any(
+        d -> d.removable
+            and d.partitions.any(p -> (p.uuid ?? "") != "" and (p.mountpoint ?? "") != ""),
+    )
 }
 
 fn place_name(id: Text) -> Text {
@@ -374,7 +404,9 @@ action new_plan(b: Backups) (icon: .plus, label: "New backup") {
     b.step = "what"
     b.changing = ""
     b.draft_name = ""
+    b.draft_place = ""
     b.draft_account = ""
+    b.draft_place_name = ""
     b.draft_folder = ""
     b.draft_every = "daily"
     b.draft_at = "02:00"
@@ -394,7 +426,9 @@ action change_place(b: Backups, p: plans.Plan) (
     b.setting_up = true
     b.step = "where"
     b.changing = p.id()
+    b.draft_place = p.place
     b.draft_account = p.account
+    b.draft_place_name = p.account_name
     b.draft_folder = p.folder
     b.trouble = ""
 }
@@ -408,8 +442,23 @@ action go_to_step(b: Backups, step: Text) {
     b.step = step
 }
 
-action choose_place(b: Backups, account: Text) {
+/// Keep the backup in the connected account `account` (`place` empty), or on the drive with the
+/// file system `account` wherever it is plugged in (`place` is `drive`), called `name`.
+action choose_place(b: Backups, place: Text, account: Text, name: Text) {
+    if b.draft_place == "folder" {
+        b.draft_folder = ""
+    }
+    b.draft_place = place
     b.draft_account = account
+    b.draft_place_name = name
+}
+
+/// Keep the backup in the folder `path` of this device.
+action keep_in_folder(b: Backups, path: Text) uses files {
+    b.draft_place = "folder"
+    b.draft_account = this_device()
+    b.draft_place_name = this_device_name()
+    b.draft_folder = path
 }
 
 action choose_every(b: Backups, every: Text) {
@@ -448,8 +497,9 @@ action finish_setup(b: Backups) uses time (icon: .check, label: "Set up the back
         plans.set_place(
             plans.plans,
             plan: b.changing,
+            place: b.draft_place,
             account: chosen_account(b),
-            account_name: place_name(chosen_account(b)),
+            account_name: chosen_place_name(b),
             folder: chosen_folder(b),
         )
         b.plan = b.changing
@@ -461,8 +511,9 @@ action finish_setup(b: Backups) uses time (icon: .check, label: "Set up the back
             id: id,
             name: if b.draft_name.trim() == "" { here_name() } else { b.draft_name.trim() },
             sources: [here_id()],
+            place: b.draft_place,
             account: chosen_account(b),
-            account_name: place_name(chosen_account(b)),
+            account_name: chosen_place_name(b),
             folder: chosen_folder(b),
             every: b.draft_every,
             at_minute: if b.draft_every == "hourly" { minute % 60 } else { minute },
@@ -1111,43 +1162,92 @@ view setup_sheet(b: Backups) {
                 }
             } else if b.step == "where" {
                 stack(gap: .related) {
+                    ui.Text("Connected storage", role: .label)
                     if places().is_empty() {
                         ui.ListRow(
                             title: "No storage connected yet",
                             secondary: "Connect Nextcloud, a WebDAV server, Google Drive, Dropbox, OneDrive, iCloud or a server you reach over SFTP or SMB.",
+                            icon: .cloud,
+                        )
+                    }
+                    for a in places() {
+                        ui.ListRow(
+                            title: if a.name != "" { a.name } else { a.address },
+                            secondary: a.provider,
+                            icon: if b.draft_place == "" and chosen_account(b) == a.id {
+                                .circle_check
+                            } else { .circle },
+                        ) {
+                            on activate: choose_place(b, "", a.id, "")
+                        }
+                    }
+                    ui.Button(
+                        if places().is_empty() {
+                            "Connect an account"
+                        } else { "Connect another account" },
+                        icon: .link,
+                        role: .plain,
+                    ) {
+                        on press: connect_place(b)
+                    }
+                    ui.Text("Drives", role: .label)
+                    if not drive_plugged_in() {
+                        ui.ListRow(
+                            title: "No drive plugged in",
+                            secondary: "Plug in a USB drive or a disk to keep the backup on it.",
                             icon: .hard_drive,
                         )
-                        ui.Button("Connect an account", icon: .link, role: .primary) {
-                            on press: connect_place(b)
-                        }
-                    } else {
-                        for a in places() {
+                    }
+                    for d in device.disks.drives.filter(d -> d.removable) {
+                        for part in d.partitions.filter(
+                            p -> (p.uuid ?? "") != "" and (p.mountpoint ?? "") != "",
+                        ) {
+                            let named = part.label ?? (d.model ?? d.name)
+                            let uuid = part.uuid ?? ""
                             ui.ListRow(
-                                title: if a.name != "" { a.name } else { a.address },
-                                secondary: a.provider,
-                                icon: if chosen_account(b) == a.id {
+                                title: named,
+                                secondary: "{std.size(part.size_bytes - (part.used_bytes ?? 0))} free of {std.size(part.size_bytes)}",
+                                icon: if b.draft_place == "drive" and b.draft_account == uuid {
                                     .circle_check
-                                } else { .circle },
+                                } else { .hard_drive },
                             ) {
-                                on activate: choose_place(b, a.id)
+                                on activate: choose_place(b, "drive", uuid, named)
                             }
                         }
-                        ui.Button("Connect another account", icon: .link, role: .plain) {
-                            on press: connect_place(b)
-                        }
+                    }
+                    ui.Text("A folder on {this_device_name()}", role: .label)
+                    ui.ListRow(
+                        title: if b.draft_place == "folder" {
+                            b.draft_folder
+                        } else { "Choose a folder" },
+                        secondary: if b.draft_place == "folder" {
+                            "Backed up while {this_device_name()} is on"
+                        } else {
+                            "Another disk of this device, or a folder synced elsewhere"
+                        },
+                        icon: if b.draft_place == "folder" { .circle_check } else { .folder },
+                    ) {
+                        on activate: file.choose_folder(keep_in_folder(b))
+                    }
+                    if b.draft_place != "folder" {
                         stack(gap: .tight) {
-                            ui.Text("Folder", role: .label)
+                            ui.Text(
+                                if b.draft_place == "drive" {
+                                    "Folder on the drive"
+                                } else { "Folder" },
+                                role: .label,
+                            )
                             ui.TextInput(
                                 bind: b.draft_folder,
                                 placeholder: "Tilo backups/{here_name()}",
                             )
                         }
-                        ui.Text(
-                            "Everything is sealed on this device first: the place holds only pieces it cannot read.",
-                            role: .caption,
-                            secondary: true,
-                        )
                     }
+                    ui.Text(
+                        "Everything is sealed on this device first: the place holds only pieces it cannot read.",
+                        role: .caption,
+                        secondary: true,
+                    )
                 }
             } else if b.step == "often" {
                 stack(gap: .related) {

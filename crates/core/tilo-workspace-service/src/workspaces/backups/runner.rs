@@ -30,11 +30,12 @@ const VERIFY_EVERY_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// What a device that runs backups holds beside its workspaces: the storage accounts they
 /// connect, and where a person sees the work.
 pub trait Places: Send + Sync {
-    /// The storage account `account` of the workspace `workspace`, opened.
+    /// The place `place` of the workspace `workspace`, opened: a drive or a device's folder at
+    /// the folder itself.
     ///
     /// # Errors
     /// Why it does not open, in words a person reads.
-    fn open(&self, workspace: &str, account: &str) -> Result<Arc<dyn Store>, String>;
+    fn open(&self, workspace: &str, place: &Place) -> Result<Arc<dyn Store>, String>;
 
     /// The secret-sync key of this device's person, when the device holds their root: what an
     /// owner opens the backup with when every device of theirs was lost.
@@ -50,6 +51,35 @@ pub trait Places: Send + Sync {
     /// Work of `plan` failed for `why`: tell this device's person.
     fn failed(&self, workspace: &str, plan: &Plan, why: &str) {
         let _ = (workspace, plan, why);
+    }
+}
+
+/// Where a plan keeps its backup, as a [`Places`] opens it ([`Plan::place`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A connected storage account of the workspace, by its id.
+    Account(String),
+    /// A drive, by its file system's id, wherever it is plugged in.
+    Drive(String),
+    /// A folder of one device (hex), by its whole path there.
+    Folder { device: String, path: String },
+}
+
+impl Place {
+    /// Where `plan` keeps its backup, and the folder in that place its backup is in.
+    #[must_use]
+    pub fn of(plan: &Plan) -> (Self, String) {
+        match plan.place.as_str() {
+            "drive" => (Self::Drive(plan.account.clone()), plan.folder.clone()),
+            "folder" => (
+                Self::Folder {
+                    device: plan.account.clone(),
+                    path: plan.folder.clone(),
+                },
+                String::new(),
+            ),
+            _ => (Self::Account(plan.account.clone()), plan.folder.clone()),
+        }
     }
 }
 
@@ -199,12 +229,42 @@ impl Runner {
                     }
                 }
                 if let Some(work) = self.due(&workspace, id.as_str(), plan, now_ms).await {
+                    if !self.reaches(&workspace, plan).await {
+                        // Another device holds the folder, or has the drive plugged in: it takes
+                        // the turn, and this one leaves it.
+                        continue;
+                    }
                     let did = self.work(&workspace, id.as_str(), plan, work, now_ms).await;
                     ran.push(((workspace.clone(), id.as_str().to_owned()), did));
                 }
             }
         }
         ran
+    }
+
+    /// Whether this device reaches where `plan` keeps its backup: any device reaches a connected
+    /// account, only the device of a folder reaches it, and a drive is reached where it is
+    /// plugged in now.
+    async fn reaches(&self, workspace: &str, plan: &Plan) -> bool {
+        let (place, _) = Place::of(plan);
+        match &place {
+            Place::Account(_) => return true,
+            Place::Folder { device, .. }
+                if *device != hex::encode(self.workspaces.device_cert().device_public_key) =>
+            {
+                return false;
+            }
+            Place::Folder { .. } | Place::Drive(_) => {}
+        }
+        let places = Arc::clone(&self.places);
+        let workspace = workspace.to_owned();
+        tokio::task::spawn_blocking(move || {
+            places
+                .open(&workspace, &place)
+                .is_ok_and(|opened| opened.list(&opened.root()).is_ok())
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// The work `plan` asks for at `now_ms`, if any: verification first, then a backup.
@@ -502,13 +562,10 @@ impl Runner {
         // Opening an account speaks to its provider: off the async threads, as every read of it.
         let (place, folder) = {
             let places = Arc::clone(&self.places);
-            let (workspace, account, path) = (
-                workspace.to_owned(),
-                plan.account.clone(),
-                plan.folder.clone(),
-            );
+            let workspace = workspace.to_owned();
+            let (kept_in, path) = Place::of(plan);
             tokio::task::spawn_blocking(move || {
-                let place = places.open(&workspace, &account)?;
+                let place = places.open(&workspace, &kept_in)?;
                 let folder = folder_in(&place, &path).map_err(|error| error.to_string())?;
                 Ok::<_, String>((place, folder))
             })

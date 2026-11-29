@@ -359,6 +359,7 @@ mod presence_privacy;
 mod privacy;
 #[cfg(target_os = "linux")]
 pub use power::system_service;
+mod backup_disks;
 #[cfg(target_os = "linux")]
 mod media_controls;
 #[cfg(target_os = "linux")]

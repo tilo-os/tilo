@@ -3,8 +3,8 @@
 //! an author, a history and an undo. Only the workspace's owners act on it
 //! ([`super::super::system_records`] declares it governed).
 //!
-//! A plan says which workspaces it keeps, where (a connected storage account and a folder in
-//! it), how often and how long. What the devices did with it (the runs they kept, the last
+//! A plan says which workspaces it keeps, where (a folder in a connected storage account, on a
+//! drive the person plugs in, or on one of their devices), how often and how long. What the devices did with it (the runs they kept, the last
 //! failure, what a verification found) is written back into the same record by the device that
 //! did it, so every device and every view reads one plan.
 
@@ -15,6 +15,10 @@ pub const PLANS: (&str, &str) = ("so.tilo.backups.plans", "plans");
 
 /// The most of each class a plan keeps.
 pub const MAX_KEPT: u32 = 999;
+
+/// Where a plan keeps its backup ([`Plan::place`]): in a connected storage account (`""`), on a
+/// drive wherever it is plugged in, or in a folder of one device.
+pub const PLACES: [&str; 3] = ["", "drive", "folder"];
 
 /// How often a plan runs by itself: never (a person runs it), or every hour, day or week.
 pub const EVERY: [&str; 4] = ["", "hourly", "daily", "weekly"];
@@ -39,11 +43,14 @@ pub struct Plan {
     pub sources: Vec<String>,
     /// The kinds of record it narrows them to (`app` or `app/kind`); everything when empty.
     pub only: Vec<String>,
-    /// The connected storage account it keeps them on, by its id among the workspace's
-    /// accounts, and the name it goes by.
+    /// What kind of place it keeps them on ([`PLACES`]).
+    pub place: String,
+    /// Which one: a connected storage account by its id among the workspace's accounts, a drive
+    /// by its file system's id, or the device holding the folder (hex). And the name it goes by.
     pub account: String,
     pub account_name: String,
-    /// The folder in that account, `/` between its parts.
+    /// The folder there, `/` between its parts: in the account or on the drive, or the folder's
+    /// whole path on the device.
     pub folder: String,
     /// How often it runs by itself ([`EVERY`]).
     pub every: String,
@@ -188,10 +195,11 @@ pub struct PlanSettings {
     pub name: String,
     /// The workspaces it keeps, by id.
     pub sources: Vec<String>,
-    /// The connected storage account, by id, and its name.
+    /// Where it keeps them ([`Plan::place`], [`Plan::account`]), and the place's name.
+    pub place: String,
     pub account: String,
     pub account_name: String,
-    /// The folder in it.
+    /// The folder there ([`Plan::folder`]).
     pub folder: String,
     /// How often ([`EVERY`]), when, and in what zone.
     pub every: String,
@@ -272,12 +280,22 @@ fn check_kept(counts: [u32; 4]) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn check_place(account: &str, folder: &str) -> Result<(), Refusal> {
+fn check_place(place: &str, account: &str, folder: &str) -> Result<(), Refusal> {
+    if !PLACES.contains(&place) {
+        return Err(Refusal::new(
+            "a backup is kept in a connected account, on a drive or in a folder of a device",
+        ));
+    }
     if account.is_empty() {
         return Err(Refusal::new("choose where the backup is kept"));
     }
     if folder.split('/').any(|part| part == "..") {
-        return Err(Refusal::new("the folder is inside the account"));
+        return Err(Refusal::new("the folder is inside the place"));
+    }
+    if place == "folder" && !folder.starts_with('/') {
+        return Err(Refusal::new(
+            "a folder of a device is named by its whole path",
+        ));
     }
     Ok(())
 }
@@ -301,7 +319,7 @@ impl BackupPlans {
         if plan.sources.is_empty() {
             return Err(Refusal::new("choose the workspaces it keeps"));
         }
-        check_place(&plan.account, &plan.folder)?;
+        check_place(&plan.place, &plan.account, &plan.folder)?;
         check_schedule(&plan.every, plan.at_minute, plan.weekday)?;
         check_kept([plan.hourly, plan.daily, plan.weekly, plan.monthly])?;
         let id = Id::from_raw(plan.id.clone());
@@ -318,6 +336,7 @@ impl BackupPlans {
             Plan {
                 name,
                 sources: plan.sources,
+                place: plan.place,
                 account: plan.account,
                 account_name: plan.account_name,
                 folder: plan.folder,
@@ -340,13 +359,14 @@ impl BackupPlans {
     pub fn set_place(
         &mut self,
         plan: Id,
+        place: String,
         account: String,
         account_name: String,
         folder: String,
     ) -> Result<(), Refusal> {
-        check_place(&account, &folder)?;
+        check_place(&place, &account, &folder)?;
         let kept = self.plan(&plan)?;
-        if kept.account != account || kept.folder != folder {
+        if kept.place != place || kept.account != account || kept.folder != folder {
             kept.repository.clear();
             kept.sealed_key.clear();
             kept.runs = Collection::default();
@@ -354,6 +374,7 @@ impl BackupPlans {
             kept.last_ms = 0;
             kept.problems.clear();
         }
+        kept.place = place;
         kept.account = account;
         kept.account_name = account_name;
         kept.folder = folder;

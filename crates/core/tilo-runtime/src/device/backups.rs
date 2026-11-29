@@ -17,7 +17,8 @@ use tilo_actions::remote::{Caller, InvokeRequest, RemoteActionTarget};
 use tilo_fs::cloud::account_source::{AccountSource as _, Ask, Asked, SessionAccounts};
 use tilo_fs::cloud::providers;
 use tilo_server_protocol::servers::person_workspace_id;
-use tilo_workspace_service::workspaces::backups::{PLANS, Places, Plan, Runner, Store};
+use tilo_workspace_backup::disk::remote as disk;
+use tilo_workspace_service::workspaces::backups::{PLANS, Place, Places, Plan, Runner, Store};
 use tilo_workspace_service::workspaces::person_workspace;
 use tilo_workspace_service::workspaces::person_workspace::devices::{
     DEVICES, Devices, MAX_NOTICE_SHOWN_MS, SharedNotice,
@@ -94,7 +95,28 @@ struct DevicePlaces {
 }
 
 impl Places for DevicePlaces {
-    fn open(&self, workspace: &str, account: &str) -> Result<Arc<dyn Store>, String> {
+    fn open(&self, workspace: &str, place: &Place) -> Result<Arc<dyn Store>, String> {
+        let which = match place {
+            Place::Account(account) => return self.account(account),
+            Place::Drive(uuid) => disk::Which::Drive { uuid: uuid.clone() },
+            Place::Folder { path, .. } => disk::Which::Folder { path: path.clone() },
+        };
+        let _ = workspace;
+        Ok(Arc::new(self.disk(which)))
+    }
+
+    fn moved(&self, workspace: &str, job: &str, record: Value) {
+        self.told_moved(workspace, job, record);
+    }
+
+    fn failed(&self, workspace: &str, plan: &Plan, why: &str) {
+        self.told_failed(workspace, plan, why);
+    }
+}
+
+impl DevicePlaces {
+    /// The connected storage account `account`, opened as Files opens it.
+    fn account(&self, account: &str) -> Result<Arc<dyn Store>, String> {
         let accounts = SessionAccounts::over(Arc::clone(&self.ask) as Arc<dyn Ask>);
         let found = accounts
             .accounts()
@@ -107,7 +129,6 @@ impl Places for DevicePlaces {
                 &[("account", found.display_name.as_str().into())],
             )
         })?;
-        let _ = workspace;
         let source = providers::open(&spec, accounts.credential(&found)).map_err(|error| {
             crate::i18n::t_args(
                 "backups-place-unreachable",
@@ -120,7 +141,32 @@ impl Places for DevicePlaces {
         Ok(Arc::new(tilo_fs::cloud::backup_store::AccountStore(source)))
     }
 
-    fn moved(&self, workspace: &str, job: &str, record: Value) {
+    /// The disk `which`, asked one step at a time of the person's session, which reads and
+    /// writes their files and drives as this daemon's account does not.
+    fn disk(&self, which: disk::Which) -> disk::Asked {
+        let ask = Arc::clone(&self.ask);
+        disk::Asked::new(Arc::new(move |step: disk::Ask| {
+            let target = RemoteActionTarget {
+                provider: disk::PROVIDER.to_owned(),
+                address: tilo_actions::ActionAddress::new(disk::RESOURCE, disk::ACTION),
+            };
+            let mut arguments = Map::new();
+            arguments.insert(
+                "disk".to_owned(),
+                serde_json::to_value(&which).map_err(|error| error.to_string())?,
+            );
+            arguments.insert(
+                "ask".to_owned(),
+                serde_json::to_value(&step).map_err(|error| error.to_string())?,
+            );
+            let answered = ask
+                .invoke(None, target, arguments)
+                .map_err(|why| why.to_string())?;
+            serde_json::from_value(answered).map_err(|error| error.to_string())
+        }))
+    }
+
+    fn told_moved(&self, workspace: &str, job: &str, record: Value) {
         let process = ProcessKey {
             workspace: workspace.to_owned(),
             app: PLANS.0.to_owned(),
@@ -130,7 +176,7 @@ impl Places for DevicePlaces {
             .moved_for(&process, (workspace, PLANS.0), job, record);
     }
 
-    fn failed(&self, workspace: &str, plan: &Plan, why: &str) {
+    fn told_failed(&self, workspace: &str, plan: &Plan, why: &str) {
         let copies = self.copies.clone();
         let person = self.person;
         let from = hex::encode(copies.device_cert().device_public_key);

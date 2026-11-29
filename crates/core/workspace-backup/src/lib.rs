@@ -1,6 +1,6 @@
 //! Workspace backups, kept on any place a workspace can store things: a `WebDAV` or Nextcloud
-//! folder, Google Drive, Dropbox, `OneDrive`, iCloud Drive, a disk, or any other [`Store`].
-//! Nothing here knows which.
+//! folder, Google Drive, Dropbox, `OneDrive`, iCloud Drive, a folder or drive of a computer
+//! ([`disk`]), or any other [`Store`]. Nothing but [`disk`] knows which.
 //!
 //! A backup is a [`Repository`] in one folder of that place. What it keeps of a workspace is a
 //! [`Snapshot`]: every document with its whole change history, the content those documents name,
@@ -27,6 +27,7 @@
 //!   ([`BackupKey::seal_to`]), so any device of any owner opens the backup, and a device that is
 //!   lost loses nothing.
 
+pub mod disk;
 mod key;
 #[cfg(feature = "memory")]
 pub mod memory;

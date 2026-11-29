@@ -54,6 +54,10 @@ d-66mawx2o = Entwurf: Name
 
 d-aooyuy4y = Entwurf: Konto
 
+d-gkdmjttq = Entwurf: Art des Orts
+
+d-djvnddta = Entwurf: Name des Orts
+
 d-yssqh2yp = Entwurf: Ordner
 
 d-d56bxw6n = Entwurf: Wie oft
@@ -120,8 +124,18 @@ d-7zbbfcm6 = Zum Schritt
 d-7zbbfcm6-step = Schritt
 
 d-cyada665 = Ort wählen
+    .doc = Die Sicherung im verbundenen Konto `account` ablegen (`place` leer) oder auf dem Laufwerk mit dem Dateisystem `account`, wo immer es eingesteckt ist (`place` ist `drive`), genannt `name`.
+
+d-cyada665-place = Ort
 
 d-cyada665-account = Konto
+
+d-cyada665-name = Name
+
+d-wqx6iw3u = In einem Ordner ablegen
+    .doc = Die Sicherung im Ordner `path` dieses Geräts ablegen.
+
+d-wqx6iw3u-path = Pfad
 
 d-ttwgxcf3 = Häufigkeit wählen
 
@@ -296,6 +310,9 @@ d-krztysfo = Laufende Arbeit
     .w-reading-the-run-back = Lauf wird zurückgelesen
     .w-working = Arbeitet
 
+d-22pfo2gh = Ablageort
+    .w-on = { $folder } auf { $account_name }
+
 d-y33jk65h = Dateien
     .w-1-file = 1 Datei
     .w-files = { $n } Dateien
@@ -311,6 +328,9 @@ d-tgaw76i6 = Was wegfällt
 
 d-yxdnm7eh = Name hier
     .w-this-workspace = Dieser Arbeitsbereich
+
+d-e6nchym2 = Name dieses Geräts
+    .w-this-device = Dieses Gerät
 
 d-vsh7mrlg = Name des Schritts
     .w-what-it-keeps = Was sie enthält
@@ -474,6 +494,16 @@ d-7lta4opr = Einrichtungsblatt
     .w-monthly-runs-to-keep = Monatliche Läufe behalten
     .w-it-keeps-at-most-runs-older = Sie behält höchstens { $value } Läufe; ältere fallen weg, und was nur sie enthielten, wird eingesammelt
     .w-that-could-not-be-done = Das ging nicht
+    .w-connected-storage = Verbundener Speicher
+    .w-drives = Laufwerke
+    .w-no-drive-plugged-in = Kein Laufwerk eingesteckt
+    .w-plug-in-a-usb-drive-or = Stecke einen USB-Stick oder eine Festplatte ein, um die Sicherung darauf abzulegen.
+    .w-free-of = { $size } frei von { $size2 }
+    .w-a-folder-on = Ein Ordner auf { $this_device_name }
+    .w-choose-a-folder = Ordner wählen
+    .w-backed-up-while-is-on = Gesichert, solange { $this_device_name } läuft
+    .w-another-disk-of-this-device-or = Eine weitere Platte dieses Geräts oder ein anderswo synchronisierter Ordner
+    .w-folder-on-the-drive = Ordner auf dem Laufwerk
 
 d-7z4uqamk = Entwurfszeile
     .w-one-fewer = Einen weniger: { $label }
