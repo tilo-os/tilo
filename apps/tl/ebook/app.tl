@@ -1575,7 +1575,10 @@ view book_page(b: Book) {
         }
         content: {
             if let open = open_chapter {
-                stack(fill, gap: .related) {
+                // The page keeps the content gutter around the column it is read in: the
+                // reading face never runs to the frame's edge, and the progress row under it
+                // stands the same distance from the foot.
+                stack(fill, gap: .related, padding: .group) {
                     if find.trim() != "" {
                         find_line(b, chapter, find, hit, reveal)
                     }

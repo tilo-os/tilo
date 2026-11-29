@@ -1044,6 +1044,19 @@ pub fn paint_floating_drawer(
     rect: Rect,
     theme: &Theme,
 ) -> Theme {
+    paint_floating_drawer_on(scene, transform, rect, theme, None)
+}
+
+/// [`paint_floating_drawer`] for a drawer standing on the window's edge: its corners on that
+/// side are square and it keeps the panel radius on its free edge, so no notch of the content
+/// it covers shows beside it.
+pub fn paint_floating_drawer_on(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    theme: &Theme,
+    on_edge: Option<SidebarSide>,
+) -> Theme {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return theme.on_ground(tilo_ui_base::chrome::panel_ground(theme));
     }
@@ -1055,7 +1068,12 @@ pub fn paint_floating_drawer(
         radius,
         &theme.tokens.elevation.floating,
     );
-    tilo_ui_base::surface::panel(scene, transform, rect, radius, theme);
+    let radii = match on_edge {
+        Some(SidebarSide::Left) => [0.0, radius, radius, 0.0],
+        Some(SidebarSide::Right) => [radius, 0.0, 0.0, radius],
+        None => [radius; 4],
+    };
+    tilo_ui_base::surface::panel_with_radii(scene, transform, rect, radii, theme);
     theme.on_ground(tilo_ui_base::chrome::panel_ground(theme))
 }
 

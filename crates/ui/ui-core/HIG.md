@@ -126,11 +126,13 @@ email client's accounts + folders.
   - **A floating drawer** only for a *content-primary* app
     (`ContentKind::Document`: a document or editor whose sidebar is an
     occasional outline or list of documents) too narrow to dock. It opens
-    under the header row, which stays live, with the floating material,
-    `radii.panel` and the floating shadow — and **no scrim**: a drawer is
-    not modal, the content beside it stays visible, exposed and live, and a
-    press on it, the toggle or Esc puts the drawer away (the press does
-    nothing else). Choosing a destination in it closes it.
+    under the header row, which stays live, standing on the window's leading
+    edge with square corners there and the floating material, `radii.panel`
+    and the floating shadow on its free edge; the window behind it dims as it
+    slides in. A drawer is not modal: the content beside it stays exposed and
+    live under the dim, and a press on it, the toggle or Esc puts the drawer
+    away (the press does nothing else). Choosing a destination in it closes
+    it.
   - Every threshold has **hysteresis** (`layout_hysteresis`, 24): a layout
     that switched away comes back only that far past its threshold, so a
     window resized near it never flickers.
@@ -185,7 +187,7 @@ list (overview) + the message (detail).
   Back (`with_back`), never a hand-placed Back button.
 - Is it *properties of the selection*? → the **inspector**; it docks while
   the content keeps its kind's minimum beside it, floats as a drawer (no
-  scrim, as above) otherwise, and keeps the person's docked or closed
+  scrim) otherwise, and keeps the person's docked or closed
   choice per window size class.
 
 ### 1d. Concrete app mappings
@@ -1473,7 +1475,7 @@ is a field of `theme.tokens.metrics` (`ui::tokens::Metrics`), scaled by
   | `header_height` | 56 | the one header row: `min_pointer_target` 32 in an `s3` inset |
   | `sidebar_width` | 280 | a docked sidebar (drag range `sidebar_min_width` 200 – `sidebar_max_width` 420) |
   | `panel_min_width` | 200 | the narrowest a docked sidebar or panel shrinks to before it floats (`sidebar_min_width`); a content column beside it pans out of view at this width rather than shrinking further |
-  | `drawer_width` | 320 | the floating drawer, `s2` in from the window edges |
+  | `drawer_width` | 320 | the floating drawer, standing on the window's leading edge under the header row |
   | `rail_width` | 76 | a docked icon rail (`NavMode::Docked`, `NavList::rail`) |
   | `overview_width` | 340 | the overview column |
   | `list_min_width` | 320 | the narrowest a list or table works at (`ContentKind::List`) |

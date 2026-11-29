@@ -2835,6 +2835,21 @@ impl NavShell {
                     &self.rect,
                 );
             }
+            // The window behind an open navigation drawer dims as the drawer slides in, with
+            // the header row above it left clear: what the drawer covers stands behind the dim,
+            // and none of it reads as content cut by the panel's edge. The inspector's own
+            // drawer keeps no scrim.
+            if matches!(g.open_drawer(), Some(Column::Sidebar)) {
+                let under_header =
+                    Rect::new(self.rect.x0, g.header_height, self.rect.x1, self.rect.y1);
+                tilo_ui_base::overlay::scrim::modal(
+                    f.scene,
+                    f.transform,
+                    under_header,
+                    unit_f32(g.drawer_reveal),
+                    f.theme,
+                );
+            }
             for column in [Column::Inspector, Column::Sidebar] {
                 let rect = g.column(column);
                 if !g.floating(column) || rect.width() <= 0.0 {

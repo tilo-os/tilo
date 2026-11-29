@@ -683,6 +683,37 @@ pub fn panel_unsnapped(
     floating_edge_unsnapped(scene, transform, rect, radius, theme);
 }
 
+/// A floating Panel-role surface whose corners are `radii`, clockwise from the top-left: a
+/// drawer standing on the window's edge keeps square corners there and the floating radius on
+/// its free edge, so no notch of what it covers shows beside it.
+pub fn panel_with_radii(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    radii: [f64; 4],
+    theme: &Theme,
+) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let shape = RoundedRect::from_rect(rect, (radii[0], radii[1], radii[2], radii[3]));
+    crate::part_paint::material::paint_material(
+        scene,
+        transform,
+        &shape,
+        crate::part_paint::material::Material::Floating,
+        theme,
+    );
+    if paint_border(scene, transform, &shape, theme) {
+        return;
+    }
+    let edge = crate::chrome::panel_border(theme);
+    if edge.a() == 0 || rect.width() <= 1.0 || rect.height() <= 1.0 {
+        return;
+    }
+    scene.stroke(&Stroke::new(1.0), transform, edge, None, &shape);
+}
+
 /// The two-layer shadow of a floating surface: the tight contact layer that defines its
 /// edge, under the wide layer that reads as distance
 /// ([`crate::tokens::Elevation::contact`], [`crate::tokens::Elevation::floating`]), both

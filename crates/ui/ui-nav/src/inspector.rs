@@ -336,11 +336,14 @@ impl NavShell {
                 .paint_rule(f.scene, f.transform, &local);
             }
         } else {
-            tilo_ui_chrome::widget::sidebar::paint_floating_drawer(
+            // The navigation drawer stands on the window's leading edge: square corners there,
+            // the floating radius on the edge over the content.
+            tilo_ui_chrome::widget::sidebar::paint_floating_drawer_on(
                 f.scene,
                 f.transform,
                 rect,
                 f.theme,
+                Some(tilo_ui_chrome::widget::sidebar::SidebarSide::Left),
             );
         }
     }

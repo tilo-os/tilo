@@ -57,6 +57,8 @@ pub struct NavGeometry {
     /// text edge), where the content is one ([`NavShell::with_page_column`]).
     pub(super) page_edges: Option<(f64, f64)>,
     pub(super) sidebar_rail: bool,
+    /// How far the open drawer has slid in, eased, in `0..=1`: what the dim behind it follows.
+    pub drawer_reveal: f64,
 }
 
 impl NavGeometry {
@@ -513,7 +515,9 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
         }
     };
     let drawer_top = if hh > 0.0 { hh + m.gap } else { m.gap };
-    let drawer_bottom = (h - m.gap).max(drawer_top);
+    // A drawer that stands on the window's leading or trailing edge runs to its foot: no strip
+    // of what it covers shows under it either.
+    let drawer_bottom = h.max(drawer_top);
 
     let sidebar_moving = g.sidebar == SidebarPlacement::Docked
         && !rail_sidebar
@@ -550,13 +554,17 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
         }
         SidebarPlacement::Drawer => {
             if sidebar_reveal > 0.001 {
-                let dw = m.drawer.min((w - m.gap - m.drawer_dismiss_band).max(0.0));
-                let x0 = m.gap - (dw + m.gap) * (1.0 - sidebar_reveal);
+                let dw = m.drawer.min((w - m.drawer_dismiss_band).max(0.0));
+                // The panel stands on the window's leading edge when it is open: no strip of
+                // the content it covers shows beside it.
+                let x0 = -dw * (1.0 - sidebar_reveal);
                 g.sidebar_column = Rect::new(x0, drawer_top, x0 + dw, drawer_bottom);
+                g.drawer_reveal = sidebar_reveal;
                 (sidebar_header, sidebar_body) = drawer_split(
                     g.sidebar_column,
                     sidebar_hh,
                     inputs.header_wanted(Column::Sidebar),
+                    m.inset,
                 );
             }
         }
@@ -622,10 +630,12 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
                 let x1 = w - m.gap + (dw + m.gap) * (1.0 - inspector_reveal);
                 let x0 = (x1 - dw).max(0.0);
                 g.inspector_column = Rect::new(x0, drawer_top, x1, drawer_bottom);
+                g.drawer_reveal = inspector_reveal;
                 (inspector_header, inspector_body) = drawer_split(
                     g.inspector_column,
                     drawer_hh,
                     inputs.header_wanted(Column::Inspector),
+                    m.inset,
                 );
             }
         }
@@ -646,7 +656,8 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
                 .geometry(g.sheet, inspector_reveal, inspector_open);
             g.inspector_column = sheet.panel;
             g.sheet_covered = sheet.covered;
-            (inspector_header, inspector_body) = drawer_split(sheet.content, drawer_hh, header);
+            (inspector_header, inspector_body) =
+                drawer_split(sheet.content, drawer_hh, header, 0.0);
         }
     }
 
@@ -862,14 +873,17 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
     g
 }
 
-pub(super) fn drawer_split(col: Rect, hh: f64, header: bool) -> (Rect, Rect) {
+pub(super) fn drawer_split(col: Rect, hh: f64, header: bool, pad: f64) -> (Rect, Rect) {
     if col.width() <= 0.0 {
         return (Rect::ZERO, Rect::ZERO);
     }
     if header && hh > 0.0 {
-        let y1 = (col.y0 + hh).min(col.y1);
+        // A drawer's header row stands a panel's content inset under the panel's rounded top
+        // edge, so its title and controls never crowd the corner.
+        let y0 = (col.y0 + pad).min(col.y1);
+        let y1 = (y0 + hh).min(col.y1);
         (
-            Rect::new(col.x0, col.y0, col.x1, y1),
+            Rect::new(col.x0, y0, col.x1, y1),
             Rect::new(col.x0, y1, col.x1, col.y1),
         )
     } else {
