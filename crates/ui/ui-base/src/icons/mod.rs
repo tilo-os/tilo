@@ -149,6 +149,29 @@ pub const LUCIDE_VIEWBOX: f64 = 24.0;
 /// The icon stroke in output pixels, at every size: a theme's `icon_stroke_px` replaces it.
 pub const LUCIDE_DEFAULT_STROKE_PX: f64 = 1.5;
 
+/// The share a glyph's stroke takes of the design's stroke when it is drawn at `size_px`.
+///
+/// A stroke measured in output pixels reads heavier the smaller the glyph is: at 14 px the
+/// 24-unit design's 1.5 px line closes counters and the glyph goes muddy, while at 40 px it
+/// looks thin. Lightening it a little as the glyph shrinks and gaining a little as it grows
+/// keeps its optical weight the 24 px design's, without letting it fall below a hairline or
+/// grow into a slab. The fourth root is gentle enough that a step between two sizes never reads
+/// as a different icon.
+#[must_use]
+pub fn optical_stroke_factor(size_px: f64) -> f64 {
+    (size_px / LUCIDE_VIEWBOX)
+        .clamp(0.25, 4.0)
+        .powf(0.25)
+        .clamp(0.8, 1.25)
+}
+
+/// [`LUCIDE_DEFAULT_STROKE_PX`] at a glyph's optical size: the stroke a 24-unit glyph takes when
+/// it is drawn `size_px` wide.
+#[must_use]
+pub fn optical_stroke_px(size_px: f64) -> f64 {
+    LUCIDE_DEFAULT_STROKE_PX * optical_stroke_factor(size_px)
+}
+
 /// Parse an icon source's `d="…"` into a [`BezPath`].
 fn path_from_d(d: &str) -> BezPath {
     #[allow(
@@ -232,16 +255,18 @@ pub fn icon_for_path(path: &std::path::Path, is_dir: bool) -> Icon {
 }
 
 impl Icon {
-    /// Paint this glyph centred inside `rect`, stroked in `color` at the concept's default 1.5 px
-    /// lucide width — equivalent to [`draw_icon`] with `self` and [`LUCIDE_DEFAULT_STROKE_PX`].
+    /// Paint this glyph centred inside `rect`, stroked in `color` at the optical width for the
+    /// size it is drawn: the design's 1.5 px line at 24 px, a little lighter below and heavier
+    /// above ([`optical_stroke_px`]).
     pub fn draw(self, scene: &mut Scene, transform: Affine, rect: Rect, color: Color) {
+        let size = rect.size();
         draw_icon(
             scene,
             transform,
             rect,
             self,
             color,
-            LUCIDE_DEFAULT_STROKE_PX,
+            optical_stroke_px(size.width.min(size.height)),
         );
     }
 
@@ -380,6 +405,28 @@ mod tests {
 
     fn element_count(p: &BezPath) -> usize {
         p.elements().len()
+    }
+
+    #[test]
+    fn a_glyph_keeps_its_optical_weight_at_every_size() {
+        // The 24 px design's own stroke is the reference.
+        assert!((optical_stroke_px(LUCIDE_VIEWBOX) - LUCIDE_DEFAULT_STROKE_PX).abs() < 1e-9);
+        // A row's glyph and a bar's are lighter than the design's line, a large one heavier,
+        // and the weight only moves as the size does.
+        let small = optical_stroke_px(14.0);
+        let medium = optical_stroke_px(20.0);
+        let large = optical_stroke_px(40.0);
+        assert!(
+            small < medium && medium < LUCIDE_DEFAULT_STROKE_PX && large > LUCIDE_DEFAULT_STROKE_PX
+        );
+        // Never a hairline and never a slab.
+        for size in [1.0, 8.0, 14.0, 16.0, 20.0, 24.0, 32.0, 64.0, 512.0] {
+            let stroke = optical_stroke_px(size);
+            assert!(
+                (0.9..=2.2).contains(&stroke),
+                "{size} px draws a {stroke} px stroke"
+            );
+        }
     }
 
     tilo_test_env::scenario! {

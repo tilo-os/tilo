@@ -192,7 +192,11 @@ impl Widget for IconWidget {
             self.icon.draw_filled(scene, transform, self.rect, color);
         } else {
             let stroke = if (self.stroke_px - LUCIDE_DEFAULT_STROKE_PX).abs() < f64::EPSILON {
+                // The theme's stroke at the glyph's optical size: the same weight whether it
+                // stands in a row at 14 px or leads a bar at 20.
+                let edge = f64::from(self.rect.width().min(self.rect.height()));
                 f64::from(theme.tokens.icon_stroke_px)
+                    * tilo_ui_base::icons::optical_stroke_factor(edge)
             } else {
                 self.stroke_px
             };
