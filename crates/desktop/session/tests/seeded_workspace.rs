@@ -15,6 +15,7 @@
 use serde_json::json;
 use tilo_desktop_model::TileContent;
 use tilo_session::{Options, Session};
+use tilo_session_core::desktop::state::ACTIVITY_APP;
 use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
 
 use crate::common::{HEIGHT, NOTES, WIDTH};
@@ -134,4 +135,11 @@ fn a_history_opened_before_the_daemon_names_the_workspace_reads_it_after() {
         read["feed"]["total"].is_number(),
         "the history reads the workspace's changes: {read}"
     );
+    // The view a person sees stands in the workspace that took the shell's own place, as its
+    // reading is that workspace's history.
+    let history =
+        crate::common::wait_for(&mut session, "the history in that workspace", |session| {
+            place_in(session, ACTIVITY_APP, "Activity").filter(|workspace| *workspace == held)
+        });
+    assert_eq!(history, held);
 }
