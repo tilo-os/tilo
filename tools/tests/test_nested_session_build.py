@@ -42,10 +42,15 @@ class NestedSessionBuildEnvRuntimeTests(unittest.TestCase):
             (bin_dir / "t").write_text(
                 "#!/bin/bash\n"
                 '[[ $1 == outputs && $2 == nested-session && $3 == --to ]] || exit 9\n'
-                'mkdir -p "$4/target/nested-session/bin" && echo built > "$4/target/nested-session/bin/tilo-session"\n'
+                'mkdir -p "$4/target/nested-session/bin" "$4/target/nested-session/thin-app"\n'
+                'echo built > "$4/target/nested-session/bin/tilo-session"\n'
             )
             (bin_dir / "t").chmod(0o755)
-            for tool in ("bash", "find", "mkdir", "rm", "mv", "dirname", "realpath", "uname", "cat"):
+            # The tree's digest, which records the build as this checkout's: the tools it hashes
+            # and lists the sources with.
+            for tool in ("bash", "find", "mkdir", "rm", "mv", "dirname", "realpath", "uname", "cat",
+                         "mktemp", "cp", "cut", "git", "grep", "nproc", "sed", "tr", "xargs",
+                         "sha256sum", "sort"):
                 found = subprocess.run(["bash", "-c", f"command -v {tool}"], capture_output=True,
                                        text=True, check=True).stdout.strip()
                 (bin_dir / tool).symlink_to(found)
@@ -63,6 +68,9 @@ class NestedSessionBuildEnvRuntimeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((out / "bin" / "tilo-session").read_text(), "built\n")
             self.assertFalse((work / "target" / "nested-session.fetching").exists())
+            # t's job records no tree, so taking its build records it here: the run that reuses
+            # it is this checkout's.
+            self.assertTrue((out / ".tilo-build-provenance").exists())
 
 
 if __name__ == "__main__":
