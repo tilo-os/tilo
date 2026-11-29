@@ -52,7 +52,7 @@ pub use capability::{
 #[cfg(unix)]
 pub use capability::{chown_to, switch_identity};
 #[cfg(unix)]
-pub use cpu::thread_cpu_time;
+pub use cpu::{process_cpu_time, thread_cpu_time};
 pub use desktop::{TEST_ENVIRONMENT, desktop_isolation, require_isolated_desktop};
 pub use environment::{Clock, Network, TestEnv};
 pub use fixture::{Fixture, WORKSPACE_DOCUMENT};

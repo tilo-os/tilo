@@ -162,6 +162,14 @@ struct Measured {
     records: usize,
 }
 
+/// What a run of writes cost: the median and the 99th percentile of the time each took to be
+/// answered, and the median of the CPU time the process spent on each, every thread of it.
+#[cfg(feature = "device-keys")]
+struct Spread {
+    answered: (std::time::Duration, std::time::Duration),
+    cpu: std::time::Duration,
+}
+
 /// The median and the 99th percentile of `costs`.
 #[cfg(feature = "device-keys")]
 fn spread(mut costs: Vec<std::time::Duration>) -> (std::time::Duration, std::time::Duration) {
@@ -238,18 +246,20 @@ impl Measured {
         self.records = records;
     }
 
-    /// What one write costs its caller over `writes` writes: of one record written again and
-    /// again, and of new records, each the median and the 99th percentile.
-    async fn cost(&self, writes: usize) -> [(std::time::Duration, std::time::Duration); 2] {
+    /// What one write costs over `writes` writes: of one record written again and again, and of
+    /// new records.
+    async fn cost(&self, writes: usize) -> [Spread; 2] {
         let mut costs = [Vec::with_capacity(writes), Vec::with_capacity(writes)];
+        let mut cpu = [Vec::with_capacity(writes), Vec::with_capacity(writes)];
         for n in 0..writes {
-            for (new, costs) in costs.iter_mut().enumerate() {
+            for (new, (costs, cpu)) in costs.iter_mut().zip(&mut cpu).enumerate() {
                 let record = if new == 1 {
                     format!("note {} {n}", self.records)
                 } else {
                     "note".to_owned()
                 };
                 let started = std::time::Instant::now();
+                let worked = tilo_test_env::process_cpu_time();
                 write_record(
                     self.server.workspaces(),
                     &self.workspace,
@@ -263,9 +273,15 @@ impl Measured {
                 .await
                 .expect("the record is written");
                 costs.push(started.elapsed());
+                cpu.push(tilo_test_env::process_cpu_time().saturating_sub(worked));
             }
         }
-        costs.map(spread)
+        let [edits, new] = costs;
+        let [edits_cpu, new_cpu] = cpu;
+        [(edits, edits_cpu), (new, new_cpu)].map(|(costs, cpu)| Spread {
+            answered: spread(costs),
+            cpu: spread(cpu).0,
+        })
     }
 }
 
@@ -276,10 +292,12 @@ impl Measured {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_write_costs_the_same_in_a_large_workspace() {
     let mut measured = Measured::new().await;
-    let [(small_median, small_p99), _] = measured.cost(100).await;
+    let [small, _] = measured.cost(100).await;
+    let (small_median, small_p99) = small.answered;
     // Records small enough to be kept in the workspace file itself, which then holds 3 MB.
     measured.fill(300, 10 * 1024).await;
-    let [(large_median, large_p99), _] = measured.cost(100).await;
+    let [large, _] = measured.cost(100).await;
+    let (large_median, large_p99) = large.answered;
     measured.server.shutdown().await;
     eprintln!(
         "a write: median {small_median:?}, p99 {small_p99:?} in an empty workspace; median \
@@ -309,7 +327,8 @@ async fn a_write_is_answered_in_10_ms_at_ten_thousand_records() {
     let mut over = Vec::new();
     for records in [300, 3_000, 10_000] {
         measured.fill(records, 1024).await;
-        let [(median, p99), (new_median, new_p99)] = measured.cost(200).await;
+        let [edit, new] = measured.cost(200).await;
+        let ((median, p99), (new_median, new_p99)) = (edit.answered, new.answered);
         eprintln!(
             "{records} records: a write median {median:?}, p99 {p99:?}; a new record median \
              {new_median:?}, p99 {new_p99:?}"
@@ -325,4 +344,42 @@ async fn a_write_is_answered_in_10_ms_at_ten_thousand_records() {
         over.is_empty(),
         "a write is answered within {bound:?}: {over:?}"
     );
+}
+
+/// The CPU a write takes, every thread of the host's process together, stays within its budget
+/// at 3,000 and 10,000 records of 1 KB: the median of 200 writes to one record, and of 200 that
+/// each make a new one. CPU time is the work the write does, which a busy node stretches far
+/// less than the time it is answered in, so a rise past the budget is a change that made writes
+/// cost more. Built optimised, as a host runs: `t test workspace-write-cost`.
+#[cfg(feature = "device-keys")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "measured in an optimised build, by the workspace-write-cost check"]
+async fn a_write_takes_its_cpu_budget_at_ten_thousand_records() {
+    // A write to a record and a write that makes one, in microseconds: half again what an
+    // optimised build took on a shared build node.
+    const EDIT_BUDGET: u64 = 5_000;
+    const NEW_BUDGET: u64 = 10_500;
+    let budget =
+        |new: bool| std::time::Duration::from_micros(if new { NEW_BUDGET } else { EDIT_BUDGET });
+    let mut measured = Measured::new().await;
+    let mut over = Vec::new();
+    for records in [3_000, 10_000] {
+        measured.fill(records, 1024).await;
+        let [edit, new] = measured.cost(200).await;
+        eprintln!(
+            "{records} records: a write takes {:?} of CPU, a new record {:?}",
+            edit.cpu, new.cpu
+        );
+        for (cost, new) in [(edit.cpu, false), (new.cpu, true)] {
+            if cost > budget(new) {
+                over.push(format!(
+                    "{records} records: a {} takes {cost:?}, past {:?}",
+                    if new { "new record" } else { "write" },
+                    budget(new)
+                ));
+            }
+        }
+    }
+    measured.server.shutdown().await;
+    assert!(over.is_empty(), "a write takes its CPU budget: {over:?}");
 }
