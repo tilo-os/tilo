@@ -171,3 +171,48 @@ fn a_list_row_is_pressed_by_its_title_and_opens_what_it_names() {
     press(&device, "Buy milk");
     wait_drawn(&device, "Add a subtask");
 }
+
+/// Settings, whose sidebar offers every pane it shows.
+const SETTINGS: &str = "so.tilo.settings";
+
+/// Settings' sidebar offers every pane by name, the rows its window keeps below the edge included:
+/// what a screen reader, an agent or a story presses without scrolling to it first.
+#[test]
+fn the_settings_sidebar_offers_every_pane() {
+    let ada = Person::new("Ada");
+    let mut device = ada.device("Ada's laptop");
+    install(&device, SETTINGS);
+    device.start();
+    device.open(SETTINGS);
+    device.wait_for_window(SETTINGS);
+    wait_drawn(&device, "Appearance");
+
+    // Every pane the app shows is a control a caller names, the rows the window keeps below its
+    // edge among them: a screen reader, an agent or a keyboard walk finds it without scrolling
+    // to it first.
+    for pane in [
+        "Network",
+        "Sound",
+        "Diagnostics",
+        "Appearance",
+        "Keyboard shortcuts",
+        "People and access",
+        "Accounts",
+        "Agent models",
+        "Storage",
+        "About",
+    ] {
+        let found = wait_drawn(&device, pane);
+        assert_eq!(
+            found["name"].as_str(),
+            Some(pane),
+            "the sidebar names {pane}: {found}\n{}",
+            device.diagnostic()
+        );
+    }
+
+    // Pressing a row the window keeps below its edge brings the pane it stands for into the
+    // window.
+    press(&device, "Accounts");
+    wait_drawn(&device, "Connected accounts");
+}
