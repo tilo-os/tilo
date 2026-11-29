@@ -293,7 +293,16 @@ fn entry_did(
         .collect();
     let of_fields = version["kind"].as_str() == Some("Changed");
     let edit = match edits.len() {
-        _ if declared || step.is_some() || action == "$create" => None,
+        // A resource's making or removal is its action's words, naming the resource it made:
+        // the fields it began with, or let go with, are not changes a person made to it.
+        _ if declared
+            || step.is_some()
+            || action == "$create"
+            || version["kind"].as_str() == Some("Created")
+            || version["kind"].as_str() == Some("Removed") =>
+        {
+            None
+        }
         1 => edits.into_iter().next(),
         // Said field by field where a field says in its own words what its change did; else by
         // the action's label, which says more than a list of the fields it changed.
@@ -374,9 +383,11 @@ fn history_label(host: &Host, id: &str) -> (String, Option<String>) {
         return (String::new(), None);
     };
     match (&at.item, crate::schema::lookup(&at.ty)) {
+        // The type's noun, not the name its package goes by: a notebook's creation reads
+        // "Created Notebook", never "Created Notes".
         (None, Some(schema)) => (
             schema.spoken_name(),
-            Some(tilolang::messages::key_of(&at.ty)),
+            Some(format!("{}.noun", tilolang::messages::key_of(&at.ty))),
         ),
         _ => host.label_words_at(&at),
     }
