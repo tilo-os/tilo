@@ -111,6 +111,14 @@ pub struct Entry {
     pub notes: String,
     /// When its reminder rings, an instant, empty for none: its `VALARM`.
     pub remind: String,
+    /// Its `SEQUENCE`: raised each time it is written again over a version the server refused,
+    /// so the server and everyone it names see the newer revision (RFC 5545, 3.8.7.4).
+    #[serde(default)]
+    pub sequence: u32,
+    /// Write it over whatever the server holds now, without reading or matching a version: a
+    /// version the server refused, kept as the person wrote it, goes up again this way.
+    #[serde(default)]
+    pub force: bool,
 }
 
 /// One entry a server no longer holds.

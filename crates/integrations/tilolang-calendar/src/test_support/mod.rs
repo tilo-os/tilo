@@ -171,6 +171,15 @@ impl Rig {
         }
     }
 
+    /// What the field `field` of `at` says, as a number.
+    pub fn number(&self, ty: &str, at: &ResourceRef, field: &str) -> i64 {
+        let field = self.field(ty, field);
+        match self.host.runtime().read(at, &field).unwrap() {
+            Value::Int(number) => number,
+            other => panic!("{field} reads {other:?}"),
+        }
+    }
+
     /// What the field `field` of `at` says, as a flag.
     pub fn flag(&self, ty: &str, at: &ResourceRef, field: &str) -> bool {
         let field = self.field(ty, field);

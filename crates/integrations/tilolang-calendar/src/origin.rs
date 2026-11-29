@@ -29,6 +29,7 @@ use tilolang_tilo::runtime::store::{FieldKey, Store as _};
 use tilolang_tilo::runtime::{Delivery, ResourceRef, Value};
 
 use super::connector::{CalDavConnector, Entry, Event, Guest, Occurrence, Sync, Unmade};
+use super::engine::CHANGED_MEANWHILE;
 
 /// What every writing to a read-only account is refused with.
 pub const READ_ONLY: &str = "This calendar account is connected for reading only, so nothing is \
@@ -241,6 +242,14 @@ impl Drop for Polling {
     }
 }
 
+/// What one sync brought into an account: the calendars its server held, and the entries it gave
+/// that the workspace did not have or changed since it last saw them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SyncCounts {
+    calendars: i64,
+    events: i64,
+}
+
 /// The origin. See the module docs.
 pub struct CalDavOrigin {
     connector: Box<dyn CalDavConnector>,
@@ -263,8 +272,14 @@ pub struct CalDavOrigin {
     unsaved: HashMap<String, String>,
     /// When each account's calendars were last taken in: what the account says of itself.
     fetched: HashMap<String, String>,
+    /// What each account's last sync brought in: how many calendars its server held and how many
+    /// entries came or changed. Kept until the next sync so an account's record can say it.
+    synced: HashMap<String, SyncCounts>,
     /// Why the last write of each record was refused, until it is written again.
     refused: HashMap<String, String>,
+    /// The entries whose own version a server refused, by the sequence each goes up again with:
+    /// the person's fields are kept and sent again over what the server holds.
+    resend: HashMap<String, u32>,
     /// The steps the workspace could not take, oldest first.
     unwritten: Unwritten<Step>,
     /// The accounts whose changes to take in.
@@ -297,7 +312,9 @@ impl CalDavOrigin {
             trouble: HashMap::new(),
             unsaved: HashMap::new(),
             fetched: HashMap::new(),
+            synced: HashMap::new(),
             refused: HashMap::new(),
+            resend: HashMap::new(),
             unwritten: Unwritten::new(),
             due: Vec::new(),
             asked: HashSet::new(),
@@ -556,7 +573,8 @@ impl CalDavOrigin {
     }
 
     /// The server refused a change, or was not reached: the entry's fields go back to what the
-    /// server holds, and the account says why.
+    /// server holds, and the account says why. A version the server moved on from keeps the
+    /// person's fields instead and is sent again over it, with its sequence raised.
     fn refused(
         &mut self,
         host: &Host,
@@ -572,6 +590,22 @@ impl CalDavOrigin {
             return false;
         };
         let account = ev.account.clone();
+        if reason == CHANGED_MEANWHILE {
+            // The person's version stays as they wrote it, and the account says why; the next
+            // poll sends it again over whatever the server holds now.
+            let said = "The server held another version of this event. Your version is kept and \
+                        will be sent again.";
+            self.unsaved.insert(account, said.to_owned());
+            self.refused.insert(record.to_owned(), said.to_owned());
+            let sequence = self
+                .resend
+                .get(record)
+                .copied()
+                .unwrap_or(0)
+                .saturating_add(1);
+            self.resend.insert(record.to_owned(), sequence);
+            return false;
+        }
         ev.confirmed = before.clone();
         ev.calendar.clone_from(&before.calendar);
         if !before.href.is_empty() {
@@ -624,9 +658,14 @@ impl CalDavOrigin {
 
     /// A sync the workspace would not take is kept, and what a server said is not lost.
     fn take_sync(&mut self, host: &Host, now: &str, sync: Sync) -> Taken {
+        let counts = SyncCounts {
+            calendars: i64::try_from(sync.calendars.len()).unwrap_or(i64::MAX),
+            events: i64::try_from(sync.entries.len()).unwrap_or(i64::MAX),
+        };
         match self.take_in(host, now, &sync) {
             Ok(wrote) => {
                 self.settled(&sync.account);
+                self.synced.insert(sync.account.clone(), counts);
                 if wrote { Taken::Wrote } else { Taken::Nothing }
             }
             Err(error) => {
@@ -808,6 +847,37 @@ impl CalDavOrigin {
         }
         for record in calendars {
             wrote |= self.pushed_calendar(host, now, &record);
+        }
+        wrote
+    }
+
+    /// Each entry a server held another version of, written again over whatever it holds now,
+    /// with its sequence raised: the person's fields are what goes up.
+    fn retry_refused(&mut self, host: &Host, now: &str) -> bool {
+        let pending: Vec<(String, u32)> = std::mem::take(&mut self.resend).into_iter().collect();
+        let mut wrote = false;
+        for (record, sequence) in pending {
+            let Some(state) = self.state.as_ref() else {
+                continue;
+            };
+            let t = state.types.clone();
+            let Some(at) = ResourceRef::parse_id(&record, &t.event.ty) else {
+                continue;
+            };
+            let Ok(mut entry) = read_entry(host, state, &at, &t.event) else {
+                continue;
+            };
+            let Some(account) = state.events.get(&record).map(|ev| ev.account.clone()) else {
+                continue;
+            };
+            entry.sequence = sequence;
+            entry.force = true;
+            if self.write_to_server(host, now, &record, &entry, &account, None) {
+                wrote = true;
+            } else {
+                // Not asked again yet: the next poll tries it.
+                self.resend.insert(record, sequence);
+            }
         }
         wrote
     }
@@ -1265,10 +1335,16 @@ impl CalDavOrigin {
             let online = unreached.is_empty();
             let checking = self.checking.contains(id);
             let fetched = self.fetched.get(id).map_or("", String::as_str);
+            let counts = self.synced.get(id).copied();
+            let counts_changed = counts.is_some_and(|counts| {
+                read_int(host, record, ty, "calendars") != counts.calendars
+                    || read_int(host, record, ty, "events") != counts.events
+            });
             if read_text(host, record, ty, "trouble") != trouble
                 || read_bool(host, record, ty, "online") != online
                 || read_bool(host, record, ty, "checking") != checking
                 || (!fetched.is_empty() && read_text(host, record, ty, "fetched") != fetched)
+                || counts_changed
             {
                 let mut fields = Vec::new();
                 put(ty, &mut fields, "trouble", text(trouble));
@@ -1276,6 +1352,10 @@ impl CalDavOrigin {
                 put(ty, &mut fields, "checking", Value::Bool(checking));
                 if !fetched.is_empty() {
                     put(ty, &mut fields, "fetched", text(fetched));
+                }
+                if let Some(counts) = counts {
+                    put(ty, &mut fields, "calendars", Value::Int(counts.calendars));
+                    put(ty, &mut fields, "events", Value::Int(counts.events));
                 }
                 writes.push(OriginWrite::Set {
                     target: record.clone(),
@@ -1922,6 +2002,11 @@ fn read_bool(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> bool
     try_read_bool(host, at, ty, name).unwrap_or(false)
 }
 
+/// What the record says of `name` as a number, zero where it says nothing of it.
+fn read_int(host: &Host, at: &ResourceRef, ty: &OriginType, name: &str) -> i64 {
+    try_read_int(host, at, ty, name).unwrap_or_default()
+}
+
 fn try_read_text(
     host: &Host,
     at: &ResourceRef,
@@ -2074,6 +2159,8 @@ fn read_entry(
         color: try_read_text(host, at, ty, "color")?,
         notes: try_read_text(host, at, ty, "notes")?,
         remind: try_read_text(host, at, ty, "remind")?,
+        sequence: 0,
+        force: false,
     })
 }
 
@@ -2205,6 +2292,12 @@ fn same_entry(a: &Entry, b: &Entry) -> bool {
     let mut b = b.clone();
     a.href.clear();
     b.href.clear();
+    // How an entry is sent once, not what it says: a sequence raised for a resend, or the
+    // permission to write over another version, changes no field the person reads.
+    a.sequence = 0;
+    b.sequence = 0;
+    a.force = false;
+    b.force = false;
     a == b
 }
 
@@ -2428,6 +2521,8 @@ impl Origin for CalDavOrigin {
         let events = self.take_events(cx.host, &cx.now);
         polled.wrote |= events.wrote;
         polled.settle |= events.settle;
+        // What a server moved on from goes up again over it, the person's version kept.
+        polled.wrote |= self.retry_refused(cx.host, &cx.now);
         polled.wrote |= self.moved(cx.host, &cx.now);
         if self.reload {
             return polled;

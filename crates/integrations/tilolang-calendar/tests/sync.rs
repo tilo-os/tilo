@@ -62,6 +62,16 @@ fn an_account_says_of_itself_what_its_server_answered() {
         NOW,
         "the moment its calendars were last taken in"
     );
+    assert_eq!(
+        rig.number("Account", &account, "calendars"),
+        1,
+        "the one calendar its server holds"
+    );
+    assert_eq!(
+        rig.number("Account", &account, "events"),
+        0,
+        "a server holding no entry brought none in"
+    );
 }
 
 #[test]
@@ -135,6 +145,13 @@ fn an_accounts_calendars_and_entries_sync_into_records() {
         "a@example.test",
         "the server's UID names it"
     );
+    let account = rig.items("accounts").remove(0);
+    assert_eq!(rig.number("Account", &account, "calendars"), 1);
+    assert_eq!(
+        rig.number("Account", &account, "events"),
+        1,
+        "the one entry that sync brought in"
+    );
 }
 
 #[test]
@@ -181,30 +198,23 @@ fn a_servers_refusal_puts_the_field_back_and_says_why_on_the_account() {
     );
     let mut rig = rig(&server);
     let event = rig.events().remove(0);
-    // Another client writes the entry: the version the calendar saw is no longer the server's.
-    server.put(
-        "work",
-        "a.ics",
-        &entry(
-            "a@example.test",
-            "Review, by somebody else",
-            "20261119T190000Z",
-            "20261119T200000Z",
-        ),
-    );
+    // Another client takes the entry out: the write has no version to change, and is refused
+    // rather than bringing the entry back to life.
+    server.remove("work", "a.ics");
     rig.run(
         "Event",
         "rename_event",
         Some(&event),
         &[("title", serde_json::json!("Mine now"))],
     );
-    rig.settle();
+    // The refusal alone: the change the server would not take goes back.
+    rig.poll();
     assert_eq!(
         rig.text("Event", &event, "title"),
         "Review",
-        "the server's version is put back"
+        "what the server held is put back"
     );
-    assert!(held(&server, "work").contains("by somebody else"));
+    assert!(server.held("work").is_empty(), "it stays off the server");
 }
 
 #[test]
@@ -522,6 +532,68 @@ fn a_calendar_colour_a_server_refuses_puts_the_servers_back() {
         "",
         "the server's colour is put back"
     );
+}
+
+#[test]
+fn a_conflict_keeps_your_version_and_sends_it_again() {
+    let server = Server::start(ADA, PASSWORD);
+    server.add_calendar("work", "Work");
+    server.put(
+        "work",
+        "a.ics",
+        &entry(
+            "a@example.test",
+            "Review",
+            "20261119T190000Z",
+            "20261119T200000Z",
+        ),
+    );
+    let mut rig = rig(&server);
+    let event = rig.events().remove(0);
+    let account = rig.items("accounts").remove(0);
+    // Another client writes the entry after this workspace read it, so the server holds a
+    // version the workspace never saw.
+    server.put(
+        "work",
+        "a.ics",
+        &entry(
+            "a@example.test",
+            "Their revision",
+            "20261119T190000Z",
+            "20261119T200000Z",
+        ),
+    );
+    rig.run(
+        "Event",
+        "rename_event",
+        Some(&event),
+        &[("title", serde_json::json!("Our revision"))],
+    );
+    // The write is refused: the person's version stays, and the account says the server held
+    // another one.
+    rig.poll();
+    assert_eq!(
+        rig.text("Event", &event, "title"),
+        "Our revision",
+        "the version written here is kept"
+    );
+    assert!(
+        rig.text("Account", &account, "trouble")
+            .contains("another version"),
+        "the account says what the server held: {}",
+        rig.text("Account", &account, "trouble")
+    );
+    // The next sync sends it again over what the server holds, with its sequence raised, and
+    // the account stands well again.
+    rig.poll();
+    let text = held(&server, "work");
+    assert!(text.contains("SUMMARY:Our revision"), "{text}");
+    assert!(
+        text.contains("SEQUENCE:1"),
+        "a revision says it is newer: {text}"
+    );
+    assert_eq!(rig.text("Account", &account, "trouble"), "");
+    assert_eq!(rig.text("Event", &event, "title"), "Our revision");
 }
 
 #[test]

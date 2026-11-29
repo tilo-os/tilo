@@ -90,6 +90,11 @@ const WOULD_CALL_IT_OFF: &str = "the calendar server writes to the people this e
 const READ_ONLY: &str = "This calendar account is connected for reading only, so nothing is \
                          written to its calendar server.";
 
+/// Why a write over an entry the server has moved on from is refused: another version stands
+/// there, and the origin keeps the person's own and sends it again over it.
+pub(crate) const CHANGED_MEANWHILE: &str = "The server held another version of this event: the version wrote here stays, and is sent \
+     again over it with the next sync.";
+
 /// An account the connector signs in to: its settings, with the password the session released
 /// for it, or the session's words for why it released none.
 #[derive(Clone)]
@@ -993,30 +998,33 @@ impl Engine {
             if url.origin() != server.origin() {
                 return Err("an entry is on its account's server".to_owned());
             }
-            let held = match held_now(&client, &url, self.version(&signed.id, href).as_deref()) {
-                Ok((text, version)) => (text, version),
-                Err(Unread::Gone) => {
-                    return Err(
+            if entry.force {
+                // A version the person's own, kept after the server refused it: it goes up over
+                // whatever the server holds now, with its sequence raised to say it is newer.
+                url.to_string()
+            } else {
+                let held = match held_now(&client, &url, self.version(&signed.id, href).as_deref())
+                {
+                    Ok((text, version)) => (text, version),
+                    Err(Unread::Gone) => {
+                        return Err(
                         "This event is no longer on its server: it is taken out of the workspace \
                          with the next sync"
                             .to_owned(),
                     );
+                    }
+                    Err(Unread::Changed) => {
+                        return Err(CHANGED_MEANWHILE.to_owned());
+                    }
+                    Err(Unread::Failed(reason)) => return Err(reason),
+                };
+                body = ics::exported_beside(&body, &held.0);
+                if ics::ends_what_its_server_schedules(&body, &held.0) {
+                    return Err(WOULD_CALL_IT_OFF.to_owned());
                 }
-                Err(Unread::Changed) => {
-                    return Err(
-                        "This event changed on its server meanwhile: the change there is taken in \
-                         with the next sync"
-                            .to_owned(),
-                    );
-                }
-                Err(Unread::Failed(reason)) => return Err(reason),
-            };
-            body = ics::exported_beside(&body, &held.0);
-            if ics::ends_what_its_server_schedules(&body, &held.0) {
-                return Err(WOULD_CALL_IT_OFF.to_owned());
+                version = Some(held.1);
+                url.to_string()
             }
-            version = Some(held.1);
-            url.to_string()
         };
         let precondition = match version.as_deref() {
             Some(version) => Precondition::IfMatch(version),
@@ -1672,7 +1680,22 @@ fn entry_of(
                 Some(jiff::Timestamp::from_second(at).ok()?.to_string())
             })
             .unwrap_or_default(),
+        sequence: sequence_of(text),
+        force: false,
     }
+}
+
+/// The `SEQUENCE` the entry `text` names, zero when it names none.
+fn sequence_of(text: &str) -> u32 {
+    for line in text.split("\r\n") {
+        let Some((property, value)) = line.split_once(':') else {
+            continue;
+        };
+        if property.eq_ignore_ascii_case("SEQUENCE") {
+            return value.trim().parse().unwrap_or(0);
+        }
+    }
+    0
 }
 
 /// The instant the wall time `wall` is in `zone`.
@@ -1934,5 +1957,33 @@ pub fn text_of(entry: &Entry) -> String {
             tilo_document::RichText::from_markdown(entry.notes.clone()),
         );
     }
-    with_color(&set_uid(&ics::export(&calendar), &entry.uid), &entry.color)
+    with_color(
+        &with_sequence(
+            &set_uid(&ics::export(&calendar), &entry.uid),
+            entry.sequence,
+        ),
+        &entry.color,
+    )
+}
+
+/// `text` with its `SEQUENCE` raised to `sequence`, on every component it holds: a revision a
+/// server is asked to take over what it holds says how much newer it is (RFC 5545, 3.8.7.4).
+fn with_sequence(text: &str, sequence: u32) -> String {
+    if sequence == 0 {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive("\r\n") {
+        let property = line.split([';', ':']).next().unwrap_or_default();
+        if property.eq_ignore_ascii_case("SEQUENCE") {
+            continue;
+        }
+        if property.eq_ignore_ascii_case("END") && line.trim().eq_ignore_ascii_case("END:VEVENT") {
+            out.push_str("SEQUENCE:");
+            out.push_str(&sequence.to_string());
+            out.push_str("\r\n");
+        }
+        out.push_str(line);
+    }
+    out
 }

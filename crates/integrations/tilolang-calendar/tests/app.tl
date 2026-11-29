@@ -29,6 +29,8 @@ type Account (origin: caldav.account) {
     online: Bool
     checking: Bool
     fetched: Time
+    calendars: Int = 0
+    events: Int = 0
 }
 
 /// One entry of a calendar.
