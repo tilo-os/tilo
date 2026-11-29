@@ -197,35 +197,39 @@ impl PeerDocument {
         Ok(parts)
     }
 
-    /// The lengths and digests of [`Self::beside_parts`], taken without keeping them.
+    /// The lengths and digests of [`Self::beside_parts`], taken without keeping them: each run's
+    /// parts kept, then that run's tail, in the order the parts are.
     ///
     /// # Errors
     ///
     /// A write does not encode.
     fn beside_digests(&self) -> Result<Vec<super::StretchDigest>, String> {
-        let mut digests: Vec<super::StretchDigest> = self
-            .beside
-            .resealed
-            .iter()
-            .chain(self.beside.checkpoint.iter())
-            .map(|part| {
-                (
-                    u64::try_from(part.len()).unwrap_or(u64::MAX),
-                    *blake3::hash(part).as_bytes(),
-                )
-            })
-            .collect();
+        let mut digests = Self::digests_of(&self.beside.resealed);
         digests.extend(SealedLog::digests(
             self.resealed
                 .get(self.beside.resealed_covered..)
                 .unwrap_or_default(),
         )?);
+        digests.extend(Self::digests_of(&self.beside.checkpoint));
         digests.extend(SealedLog::digests(
             self.checkpoint_writes
                 .get(self.beside.checkpoint_covered..)
                 .unwrap_or_default(),
         )?);
         Ok(digests)
+    }
+
+    /// The lengths and digests of encoded parts kept.
+    fn digests_of(parts: &[Arc<[u8]>]) -> Vec<super::StretchDigest> {
+        parts
+            .iter()
+            .map(|part| {
+                (
+                    u64::try_from(part.len()).unwrap_or(u64::MAX),
+                    *blake3::hash(part).as_bytes(),
+                )
+            })
+            .collect()
     }
 
     /// Whether the record keeps anything of a sealed history: writes to replay, originals of

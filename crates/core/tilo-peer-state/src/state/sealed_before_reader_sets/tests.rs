@@ -408,3 +408,139 @@ tilo_test_env::scenario! {
         assert!(f.replica.publication().sealed_history(APP, DOC).is_empty());
     }
 }
+
+/// A peer holding [`DOC`] with `count` writes sealed before reader sets in its history, sealed
+/// again by a device with the workspace's keys: each of the runs it keeps beside the history is
+/// longer than a part, and the originals' end is not one.
+fn resealed_with(count: u64) -> (StatePeer, ContentKeys) {
+    let fixture = fixture();
+    let keys = fixture.keys();
+    let (owner, editor) = (fixture.owner.clone(), fixture.editor.clone());
+    let mut owner_device = Author::by(&fixture.replica, &owner);
+    let mut editor_device = Author::by(&fixture.replica, &editor);
+    let now = fixture.now;
+    let mut peer = fixture.replica;
+    for seq in 1..=count {
+        let (key, plaintext) = if seq % 2 == 0 {
+            (&owner, owner_device.edit("value", &format!("owner {seq}")))
+        } else {
+            (
+                &editor,
+                editor_device.edit("value", &format!("editor {seq}")),
+            )
+        };
+        let message =
+            named_before_reader_sets(key, next_seq(&peer, key), DOC, plaintext, Some(&keys));
+        admit(&mut peer, key, message, now);
+    }
+    let (converter, _) = device(1, 3);
+    reseal(&mut peer, &keys, &converter);
+    (peer, keys)
+}
+
+/// [`DOC`]'s route.
+fn document_route() -> Route {
+    Route {
+        app: APP.into(),
+        record: DOC.into(),
+    }
+}
+
+/// A record keeping more than a part of each run beside its history digests as it stores, and
+/// comes up the same after a restart: the digest path and the parts' digests are one order.
+#[test]
+fn a_record_keeping_many_writes_beside_its_history_digests_as_it_stores() {
+    let (peer, _keys) = resealed_with(130);
+    let document = peer.core.documents.get(&document_route()).unwrap();
+    assert!(
+        document.resealed.len() > 64,
+        "more than a part of originals is kept"
+    );
+    assert!(
+        document.checkpoint_writes.len() > 64,
+        "more than a part of folded writes is kept"
+    );
+    assert_ne!(
+        document.resealed.len() % 64,
+        0,
+        "the originals end inside a part"
+    );
+    assert_eq!(
+        peer.durable_hash().unwrap(),
+        peer.durable_hash_of_kept_parts().unwrap(),
+        "the digest is the one the stored encoding has"
+    );
+    let bytes = peer.durable().unwrap();
+    let restored = StatePeer::restore(
+        &bytes,
+        WORKSPACE,
+        device(1, 2).1,
+        vec![],
+        RevocationList::new(),
+        fixture_now(),
+    )
+    .unwrap();
+    assert_eq!(
+        restored.durable_hash().unwrap(),
+        restored.durable_hash_of_kept_parts().unwrap(),
+        "a restored record's digest is the one its stored encoding has"
+    );
+    assert_eq!(
+        restored.publication().sealed_history(APP, DOC),
+        peer.publication().sealed_history(APP, DOC),
+        "the record's history comes up as it was stored"
+    );
+    assert_eq!(
+        restored.publication().resealed_originals(APP, DOC),
+        peer.publication().resealed_originals(APP, DOC),
+        "the writes sealed again come up as they were stored"
+    );
+}
+
+/// A checkpoint every device with the record's keys checked takes the place of the writes kept
+/// before it: their parts are let go, and what the record keeps now still digests as it stores.
+#[test]
+fn a_checked_checkpoints_fold_lets_go_the_parts_kept_of_the_run_before() {
+    let (peer, _keys) = resealed_with(130);
+    let mut document = peer.core.documents.get(&document_route()).unwrap().clone();
+    assert!(
+        !document.beside.checkpoint.is_empty(),
+        "the folded run's parts are kept"
+    );
+    let leading = document
+        .sealed
+        .first()
+        .cloned()
+        .expect("the record has a history");
+    assert!(
+        super::checkpoints::is_checkpoint(&leading),
+        "the history leads with its checkpoint"
+    );
+    let history = super::backend::SealedLog::of(
+        document.sealed.iter().skip(1).cloned().collect::<Vec<_>>(),
+        |_| true,
+    );
+    document.fold_sealed(history, |_| true, true).unwrap();
+    assert!(
+        document.beside.checkpoint.is_empty(),
+        "the run before the checked checkpoint is no longer encoded"
+    );
+    let parts = document
+        .sealed_entry(&document_route())
+        .unwrap()
+        .expect("the record keeps a history");
+    let digests: Vec<super::StretchDigest> = parts
+        .iter()
+        .map(|part| {
+            (
+                u64::try_from(part.len()).unwrap_or(u64::MAX),
+                *blake3::hash(part).as_bytes(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        document.sealed_entry_digests(&document_route()).unwrap(),
+        digests,
+        "the digest path takes the parts the record keeps"
+    );
+}
