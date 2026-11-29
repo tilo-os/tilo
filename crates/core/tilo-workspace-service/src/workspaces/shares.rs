@@ -78,7 +78,14 @@ impl Workspaces {
                 "a member shares from their own device, which signs the share as theirs",
             ));
         }
-        let mut after = (*member.policy).clone();
+        // The policy a member is decided by carries the grants of the apps the workspace runs
+        // and of what its entry opens, which the written policy does not, and applying a change
+        // puts the shares' derived grants after the rest: two policies differing only in that
+        // order read as different, and a share made twice would say the workspace changed. Both
+        // sides are brought to the policy the workspace writes, which tells a repeat from a
+        // change.
+        let before = (*member.policy).clone().with_current_roles();
+        let mut after = before.clone();
         after
             .apply(
                 &host,
@@ -88,7 +95,7 @@ impl Workspaces {
                 false,
             )
             .map_err(refused)?;
-        if after == *member.policy {
+        if after == before {
             return Ok(false);
         }
         let digest = request_digest(&("resource.share", &change))?;
