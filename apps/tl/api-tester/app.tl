@@ -1286,10 +1286,6 @@ view tester(w: Workspace) {
             ui.Scroll(fill_height: true) {
                 stack(gap: .tight) {
                     url_bar(w)
-                    let hint = variable_hint(w)
-                    if hint != "" {
-                        ui.Text(hint, role: .caption, secondary: true)
-                    }
                     request_panel(w, tab)
                     response_pane(w, response_view)
                 }
@@ -1457,7 +1453,12 @@ view url_bar(w: Workspace) {
     row(gap: .related, align: .center) {
         ui.EnumField(bind: w.builder.method, label: "Method")
         ui.Labelled("Request URL") {
-            ui.TextInput(bind: w.builder.url, placeholder: "Enter a URL", fill)
+            ui.TextInput(
+                bind: w.builder.url,
+                placeholder: "Enter a URL",
+                message: variable_hint(w),
+                fill,
+            )
         }
     }
 }
