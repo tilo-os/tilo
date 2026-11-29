@@ -1848,6 +1848,8 @@ mod tests {
             assert!(found(Kind::CodedName, &say("X"), (1280, 800)).is_empty());
             assert!(found(Kind::CodedName, &say("A note"), (1280, 800)).is_empty());
             assert!(found(Kind::CodedName, &say("I pinned this"), (1280, 800)).is_empty());
+            // A number and its unit are words a person says, not a binding.
+            assert!(found(Kind::CodedName, &say("91 B"), (1280, 800)).is_empty());
         }
 
         phase a_destructive_control_says_delete;

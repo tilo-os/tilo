@@ -302,7 +302,8 @@ pub fn stale_keys_for(app: &str, source: &str, translation: &str) -> Vec<String>
 
 /// Why `words` read as code rather than as words a person says, if they do: a name keeps what it was
 /// written with (`save_draft`, `notes.save()`, `store::notes`), and a one-letter word inside a phrase
-/// is the binding a name was built from.
+/// is the binding a name was built from. A one-letter word after a number is a unit (`91 B`,
+/// `2 s`), which a person says.
 #[must_use]
 pub fn reads_as_code(words: &str) -> Option<&'static str> {
     if words.contains('_') && !words.contains(' ') {
@@ -318,10 +319,24 @@ pub fn reads_as_code(words: &str) -> Option<&'static str> {
     if words.iter().any(|word| word.ends_with("()")) {
         return Some("function call");
     }
-    if words.len() > 1 && words.iter().any(|word| one_letter(word)) {
+    if words.len() > 1
+        && words
+            .iter()
+            .enumerate()
+            .any(|(at, word)| one_letter(word) && !unit(&words, at))
+    {
         return Some("code identifier");
     }
     None
+}
+
+/// Whether `at` is a unit: a one-letter word right after a number (`91 B`, `2 s`).
+fn unit(words: &[&str], at: usize) -> bool {
+    at > 0
+        && !words[at - 1].is_empty()
+        && words[at - 1]
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
 }
 
 fn one_letter(word: &str) -> bool {
@@ -630,6 +645,10 @@ mod tests {
             for words in ["Note editor", "Save draft", "X", "A note", "I pinned this"] {
                 assert!(reads_as_code(words).is_none(), "{words}");
                 assert!(views_named_as_code(&alone(words)).is_empty(), "{words}");
+            }
+            // A number and its unit are words a person says, not a binding: `91 B`, `2 s`.
+            for words in ["91 B", "2 s", "1.5 MB", "6.7 MB/s"] {
+                assert!(reads_as_code(words).is_none(), "{words}");
             }
         }
 

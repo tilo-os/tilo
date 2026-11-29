@@ -12,12 +12,6 @@ overflow onboarding › setup › stack [Container]
 overlap onboarding › intro_page › ui.Text [Text]
 cramped-gutter onboarding › setup › setup_card [ListRow]
 
-# A failed snapshot's line says nothing changed, and its size is zero: "0 B" reads as a
-# number and a one-letter unit, which the words rule reads as code.
-coded-name backups › shell › source_page [ListRow]
-coded-name backups › shell › timeline [DescribedList]
-coded-name backups › snapshot_row › ui.ListRow [SwipeRow]
-
 # Imported evidence keeps the identity its producer gave it, and the words rule reads a
 # checkpoint's or a mapping's name as code: a receipt's evidence, a check's name, a stage.
 coded-name chip-design › window › places [NavRow]
