@@ -87,6 +87,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         "so.tilo.terminal" => "../../../apps/tl/terminal",
         "so.tilo.lang.board" => "../../../apps/tl/board",
         "so.tilo.mail" => "../../../apps/tl/mail",
+        "so.tilo.camera" => "../../../apps/tl/camera",
         "so.tilo.calendar" => "../../../apps/tl/calendar",
         "so.tilo.contacts" => "../../../apps/tl/contacts",
         "so.tilo.word-processor" => "../../../apps/tl/word-processor",

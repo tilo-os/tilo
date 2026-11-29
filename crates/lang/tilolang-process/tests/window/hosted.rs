@@ -3666,3 +3666,23 @@ fn task_in_workspace(session: &Session, title: &str, done: bool) -> bool {
             ))
     })
 }
+
+#[test]
+fn a_window_whose_app_connection_ended_settles_on_its_error_state() {
+    tilo_app_window::i18n::ensure();
+    let (app, window) = Channel::pair().expect("a patch connection");
+    drop(app);
+    let window = HostedWindow::over(window);
+    let mut harness = Driver::new(ui::State::new(), Box::new(window), VIEWPORT);
+    harness.relayout();
+    assert_eq!(
+        harness.take_skip_report(),
+        None,
+        "the frame after the app's connection ended lays out"
+    );
+    let words = ui::a11y::texts(harness.root_widget());
+    assert!(
+        words.iter().any(|text| text.contains("couldn't be shown")),
+        "the window says its view could not be shown: {words:?}"
+    );
+}

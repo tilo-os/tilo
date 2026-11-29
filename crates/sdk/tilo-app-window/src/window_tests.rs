@@ -6626,3 +6626,50 @@ fn a_page_opens_with_no_save_under_way_from_the_page_before_it() {
         "the page that opened has no save under way"
     );
 }
+
+/// The window a driver lays out, to tell it a frame could not settle.
+fn laid_out(harness: &mut ui::headless::Driver) -> &mut AppWindow {
+    harness
+        .root_widget_mut()
+        .as_any_mut()
+        .and_then(|any| any.downcast_mut::<AppWindow>())
+        .expect("the window")
+}
+
+#[test]
+fn a_page_that_cannot_settle_shows_the_error_state_and_settles() {
+    crate::i18n::ensure();
+    let (mut app, mut window) = window();
+    send(&mut app, &titled_page());
+    window.receive();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (900, 700));
+    harness.relayout();
+    // The host could not lay the tree out: the window says so rather than leaving the frame
+    // before it, and says it once however often the same failure comes.
+    assert!(laid_out(&mut harness).layout_failed("the tree would not settle"));
+    harness.relayout();
+    assert_eq!(harness.take_skip_report(), None, "the error state settles");
+    let words = ui::a11y::texts(harness.root_widget());
+    assert!(
+        words.iter().any(|text| text.contains("couldn't be shown")),
+        "the window says its page could not be shown: {words:?}"
+    );
+    assert!(!laid_out(&mut harness).layout_failed("the tree would not settle"));
+    harness.relayout();
+    assert_eq!(
+        harness.take_skip_report(),
+        None,
+        "the same failure asks no new frame"
+    );
+    // Try again builds the app's last view again: the window answers it on its next flush.
+    let again = laid_out(&mut harness);
+    again.try_again.set(true);
+    again.flush();
+    harness.relayout();
+    assert_eq!(harness.take_skip_report(), None, "the page builds again");
+    let words = ui::a11y::texts(harness.root_widget());
+    assert!(
+        !words.iter().any(|text| text.contains("couldn't be shown")),
+        "the page stands where the error state was: {words:?}"
+    );
+}

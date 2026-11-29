@@ -656,6 +656,7 @@ decorator_trait! {
         fn restore_dev_route(route: &::tilo_ui_base::widget::router::RouteSnapshot) -> bool;
         fn set_motion_reduced(reduced: bool);
         fn take_structure_dirty() -> bool;
+        fn layout_failed(why: &str) -> bool;
         fn dismiss_presented_modal() -> bool;
         fn remount_children(remount: &mut ::tilo_ui_base::widget::Remount<'_>) -> bool;
         fn mark_drawn();

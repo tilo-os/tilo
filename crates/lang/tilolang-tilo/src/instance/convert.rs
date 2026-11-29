@@ -446,8 +446,14 @@ pub(crate) fn invokes(
     key: &str,
     event: &str,
 ) -> Option<wire::Invoked> {
-    // What the control does, where a `then` runs more than one action to do it.
-    let aref = view.event_action(key, event)?.acting().clone();
+    let action = view.event_action(key, event)?;
+    // An event that runs more than one step (`begin_presenting(d).then(set(presenting, true))`)
+    // is the view's own: the window fires this control's event, so every step runs. Named as
+    // the one action it starts with, a window binding it would run that step alone.
+    if action.action == crate::runtime::value::THEN_ACTION {
+        return None;
+    }
+    let aref = action;
     // The host's own action on an invocation record (`host.resolve`): the record's verb, which
     // the dispatch answers at the workspace's invocations provider before any package's action
     // ([`crate::call::Callees::call`]). Its address is the record's id there and the verb, so a

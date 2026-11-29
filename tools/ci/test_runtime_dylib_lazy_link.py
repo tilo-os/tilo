@@ -296,6 +296,48 @@ class RealLink(unittest.TestCase):
         self.assertEqual(missing.returncode, 0, missing.stderr)
         self.assertEqual(missing.stdout, "libgstreamer-1.0.so.0\n")
 
+    def test_the_probe_is_exported_where_rustc_narrows_a_dylibs_exports(self):
+        # rustc exports a dylib's symbols through a version script that hides every name it does
+        # not list. The loader's probe is a C entry no dependant links: unnamed, it is hidden,
+        # the engine loader reads the library as one with nothing lazy, calls into it, and the
+        # first use of a missing media library aborts the process.
+        (self.directory / "list").write_text(
+            "{\n  global:\n    runtime_plain;\n  local:\n    *;\n};\n")
+        linked = self.lazy_link("runtime.o", "-Wl,--version-script=list")
+        self.assertEqual(linked.returncode, 0, linked.stderr)
+        exports = subprocess.run(
+            ["readelf", "--dyn-syms", "-W", str(self.directory / "libruntime_dylib.so")],
+            capture_output=True, text=True).stdout
+        self.assertIn(LAZY.PROBE, exports)
+        self.assertNotIn(" runtime_media", exports, hasattr)
+        (self.directory / "ask.c").write_text(
+            "#include <dlfcn.h>\n"
+            "#include <stdio.h>\n"
+            "int main(void) {\n"
+            "    void *handle = dlopen(\"libruntime_dylib.so\", RTLD_NOW | RTLD_LOCAL);\n"
+            "    if (!handle) { printf(\"open: %s\\n\", dlerror()); return 1; }\n"
+            "    const char *(*probe)(void) =\n"
+            "        (const char *(*)(void))dlsym(handle, \"tilo_lazy_probe\");\n"
+            "    if (!probe) { printf(\"no probe\\n\"); return 2; }\n"
+            "    const char *missing = probe();\n"
+            "    printf(\"%s\\n\", missing ? missing : \"none\");\n"
+            "    return 0;\n"
+            "}\n")
+        self.cc("ask.c", "-ldl", "-o", "ask")
+        self.assertEqual(self.run_app("ask").stdout, "none\n")
+        names = ("libglib-2.0.so.0", "libgstreamer-1.0.so.0")
+        for name in names:
+            (self.directory / name).rename(self.directory / f"{name}.away")
+            (self.directory / name).write_text("not a library\n")
+        try:
+            missing = self.run_app("ask")
+        finally:
+            for name in names:
+                (self.directory / name).unlink()
+                (self.directory / f"{name}.away").rename(self.directory / name)
+        self.assertEqual((missing.returncode, missing.stdout), (0, "libgstreamer-1.0.so.0\n"),
+                         missing.stderr)
+
     def test_a_library_without_a_function_aborts_at_first_use_and_names_it(self):
         # A missing library would fall back to the host's own GLib, so take
         # the function away instead: the stand-in now exports nothing.

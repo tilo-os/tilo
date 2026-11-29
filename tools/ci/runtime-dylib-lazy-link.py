@@ -95,6 +95,9 @@ MANGLED = re.compile(r"_R|_ZN")
 NM_BATCH = 64
 PROGRAM = "runtime-dylib-lazy-link"
 ROLES = ("runtime", "app", "engine", "entry-engine")
+# What a caller asks a library built with this loader, before it calls in: the first lazy
+# library the device cannot carry, or none.
+PROBE = "tilo_lazy_probe"
 
 
 class LinkError(Exception):
@@ -630,6 +633,31 @@ def mangled(line: str) -> bool:
     return bool(MANGLED.match(line.strip()))
 
 
+def export_probe(arguments: list[str]) -> None:
+    """Name the loader's probe in rustc's export list.
+
+    A dylib's version script exports the symbols it names and hides every other one, the
+    loader's C entry among them. An engine loader opens a library and asks its probe what the
+    device cannot carry before it calls in (`tilo_process::library::missing_toolkit`): hidden,
+    the probe reads as a library with nothing lazy, the engine is called, and the first use of a
+    missing media library aborts the process where the probe would have answered.
+    """
+    for argument in arguments:
+        for option in argument.split(","):
+            if not option.startswith("--version-script="):
+                continue
+            script = pathlib.Path(option.removeprefix("--version-script="))
+            text = script.read_text(encoding="utf-8")
+            if PROBE in text:
+                continue
+            lines = text.splitlines(keepends=True)
+            for index, line in enumerate(lines):
+                if line.strip() == "global:":
+                    lines.insert(index + 1, f"    {PROBE};\n")
+                    break
+            script.write_text("".join(lines), encoding="utf-8")
+
+
 def narrow_exports(arguments: list[str], role: str = "runtime") -> int:
     """Leave out of rustc's export list what no dependant links; how many were left out.
 
@@ -676,6 +704,8 @@ def main(argv: list[str]) -> int:
     kept, names = split_libraries(arguments)
     if role not in ("runtime", "app") or not names:
         return subprocess.run([linker, *argv, *GC]).returncode
+    # The loader is in this link, so its probe answers from here.
+    export_probe(arguments)
     try:
         directories = search_directories(arguments)
         libraries = [library(name, directories, compiler) for name in names]

@@ -330,6 +330,22 @@ struct Keys {
     composing: bool,
 }
 
+/// Whether the app's end of the window still answers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Connection {
+    Live,
+    Ended,
+}
+
+/// What the error state's Try again does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Retry {
+    /// Ask the app for its views whole.
+    Resend,
+    /// Build the last view the app sent again: the tree, not what it sent, could not settle.
+    Rebuild,
+}
+
 pub struct AppWindow {
     transport: Box<dyn Transport>,
     limits: PatchLimits,
@@ -377,6 +393,13 @@ pub struct AppWindow {
     /// Why the window shows the platform's error state: something its app sent that it refused.
     /// It takes no view until the app sends its root whole again.
     failed: Option<String>,
+    /// Whether the app's connection still answers: ended, nothing comes from it and nothing
+    /// sent reaches it, and the error state is shown once rather than rebuilt on every frame
+    /// this window reads.
+    connection: Connection,
+    /// What Try again does under the error state: the app sends its views whole, or the host
+    /// builds the last view it took again (the tree could not settle).
+    retry: Retry,
     /// The window asked its app to send its views whole again ([`ToApp::Resend`]) and has not
     /// taken them yet: a refusal while it waits shows the error state without asking again.
     resend_asked: bool,
@@ -691,6 +714,8 @@ impl AppWindow {
             out: Vec::new(),
             structure_dirty: true,
             failed: None,
+            connection: Connection::Live,
+            retry: Retry::Resend,
             resend_asked: false,
             try_again: Rc::default(),
             keys: Keys::default(),
@@ -1001,6 +1026,9 @@ impl AppWindow {
     }
 
     pub fn receive(&mut self) -> bool {
+        if self.connection == Connection::Ended {
+            return false;
+        }
         let mut any = false;
         loop {
             let batch = match self.transport.recv() {
@@ -1009,6 +1037,10 @@ impl AppWindow {
                 // The app went after the window already said why it shows nothing: that stays.
                 Err(tilo_render_protocol::WireError::Closed) if self.failed.is_some() => break,
                 Err(error) => {
+                    // The app's end is gone: nothing more comes of it. Reading it again on every
+                    // frame would refuse the same end again, and a refusal that replaced the
+                    // error state each time would keep the window from ever settling.
+                    self.connection = Connection::Ended;
                     self.fail(&error.to_string());
                     break;
                 }
@@ -1060,10 +1092,23 @@ impl AppWindow {
     /// one update goes on showing what its app sends. One whose app's answer is refused again
     /// keeps the error state, with Try again to ask once more.
     fn fail(&mut self, why: &str) {
+        // The same failure again is the state already standing: replacing it would rebuild the
+        // window for a reason it already shows, and a window that reads its app every frame
+        // would never settle.
+        if self.failed.as_deref() == Some(why) {
+            return;
+        }
         tracing::warn!(app = %self.app_id, why, "a window refused what its app sent");
-        if !self.resend_asked {
+        if !self.resend_asked && self.connection == Connection::Live {
             self.ask_resend();
         }
+        self.retry = Retry::Resend;
+        self.show_error(why);
+    }
+
+    /// The platform's error state stands where the window's page would, saying `why` under it,
+    /// with Try again.
+    fn show_error(&mut self, why: &str) {
         let try_again = Rc::clone(&self.try_again);
         let state = ui::widget::EmptyState::new(t("tilolang-view-failed"))
             .with_quote(why)
@@ -1109,6 +1154,8 @@ impl AppWindow {
             self.built = None;
             self.structure_dirty = true;
         }
+        self.retry = Retry::Resend;
+        self.connection = Connection::Ended;
         self.failed = Some(why.to_owned());
     }
 
@@ -1330,6 +1377,7 @@ impl AppWindow {
     ) -> bool {
         if self.opens_whole(level) {
             self.failed = None;
+            self.retry = Retry::Resend;
             self.resend_asked = false;
         }
         self.forget_level(level);
@@ -2431,7 +2479,7 @@ impl AppWindow {
             self.save.publish();
         }
         if self.try_again.take() && self.failed.is_some() {
-            self.ask_resend();
+            self.retry_failed();
         }
         if input {
             self.follow_focus();
@@ -2453,7 +2501,9 @@ impl AppWindow {
                 store: asked.store,
             });
         }
-        if self.out.is_empty() {
+        // Nothing reaches an app whose end is gone: what the window would tell it stands nowhere.
+        if self.out.is_empty() || self.connection == Connection::Ended {
+            self.out.clear();
             return took;
         }
         let mut messages = std::mem::take(&mut self.out);
@@ -2464,11 +2514,25 @@ impl AppWindow {
             Ok(batch) => {
                 if let Err(error) = self.transport.send(batch) {
                     tracing::warn!(%error, "the app's connection failed");
+                    self.connection = Connection::Ended;
                 }
             }
             Err(error) => tracing::error!(%error, "a frame's batch did not encode"),
         }
         true
+    }
+
+    /// The error state's Try again: ask the app for its views whole, or build the last view it
+    /// sent again when the tree, not what it sent, could not settle.
+    fn retry_failed(&mut self) {
+        if self.retry == Retry::Rebuild {
+            self.failed = None;
+            self.retry = Retry::Resend;
+            self.structure_dirty = true;
+            self.compose();
+        } else if self.connection == Connection::Live {
+            self.ask_resend();
+        }
     }
 
     /// Ask the person for the files the page's input takes, in the host's picker, and answer the
@@ -5032,6 +5096,19 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
     fn take_structure_dirty(&mut self) -> bool {
         let dirty = std::mem::take(&mut self.structure_dirty);
         self.body.take_structure_dirty() || dirty
+    }
+
+    /// The host skipped its frame because the window's page would not settle: the page is
+    /// replaced by the platform's error state, saying why, rather than the person left the frame
+    /// before it. Try again builds the app's last view again.
+    fn layout_failed(&mut self, why: &str) -> bool {
+        if self.failed.as_deref() == Some(why) {
+            return false;
+        }
+        tracing::error!(app = %self.app_id, why, "a window's page could not be laid out");
+        self.retry = Retry::Rebuild;
+        self.show_error(why);
+        true
     }
 
     /// The window's own changes (a shell built, a bar shown) rebuild; what its body describes (a

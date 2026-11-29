@@ -1048,6 +1048,11 @@ fn lay_out_window(
         if let Some(line) = app.layout.skipped_frames.skip(&error) {
             tracing::error!("{line}");
         }
+        // What could not be drawn says so in place of the frame the person would have seen:
+        // the window's shared error state, which offers to build the tree again.
+        if app.root_widget.layout_failed(&error.to_string()) {
+            app.layout.structure_dirty = true;
+        }
         app.layout.layout_dirty = true;
         app.layout.last_layout_logical = None;
         return None;

@@ -1373,6 +1373,14 @@ pub trait Widget {
         StructureChange::of(self.take_structure_dirty())
     }
 
+    /// The host skipped the frame it laid this widget's tree out in, because the tree would not
+    /// settle (`why`). A window that cannot draw its app's page shows its shared error state
+    /// instead of leaving the person the frame before it. Whether this changed what the widget
+    /// shows: the host then builds the tree again and draws what replaced it.
+    fn layout_failed(&mut self, _why: &str) -> bool {
+        false
+    }
+
     /// This widget's own layout node while the widgets under it are laid out again in place, in it, by
     /// the coming [`Self::remount_children`]: it then names none of them through
     /// [`Self::for_each_layout_child`], and the host lets go of every node under this one, as their
