@@ -806,7 +806,7 @@ mod access {
         let route = RouteSpec::app(TASKS, uuid::Uuid::new_v4());
         let workspace = route.cluster_id.to_string();
         let bus = Rc::new(Bus::default());
-        bus.set_access(&route, "ada", ada_as(&workspace, role));
+        bus.grants_changed(&route, "ada", ada_as(&workspace, role));
         let spec = Spec::new(TASKS, workspace, 1, "ada").in_language("en-US");
         let mut session = Session::on_bus_window(&bus, &route, spec, Window::in_harness);
         session.settle();
@@ -851,7 +851,7 @@ mod access {
         let new_task = session.identity_doing("Tasks", "new_task");
 
         // Bob makes Ada an editor; her device says so to the window already open.
-        bus.set_access(&route, "ada", ada_as(&workspace, Role::Editor));
+        bus.grants_changed(&route, "ada", ada_as(&workspace, Role::Editor));
         session.settle();
         let button = new_task_button(&mut session);
         assert_ne!(
@@ -897,8 +897,8 @@ mod access {
             Grantee::person("bob"),
         ));
         let bus = Rc::new(Bus::default());
-        bus.set_access(&route, "ada", MemberAccess::person(policy.clone(), "ada"));
-        bus.set_access(&route, "bob", MemberAccess::person(policy, "bob"));
+        bus.grants_changed(&route, "ada", MemberAccess::person(policy.clone(), "ada"));
+        bus.grants_changed(&route, "bob", MemberAccess::person(policy, "bob"));
         let spec = Spec::new(TASKS, workspace.clone(), 1, "ada").in_language("en-US");
         let mut ada = Session::on_bus_window(&bus, &route, spec, Window::live);
         let button = new_task_button(&mut ada);

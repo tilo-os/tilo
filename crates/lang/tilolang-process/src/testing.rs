@@ -6,7 +6,7 @@
 //! workspace's member list, and answers reads of a device's records (its engine jobs) as the
 //! record API does, a waiting read once the record moves, as the device does. It answers what each
 //! person's window asks of the actions it shows as their device does: as the workspace's owner
-//! unless the test gave them another access ([`Bus::set_access`]), an ask waiting until that moves.
+//! unless the test gave them another access ([`Bus::grants_changed`]), an ask waiting until that moves.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
@@ -346,7 +346,7 @@ pub struct Bus {
     /// The asks of what a window shows, waiting until its device says something else: the person,
     /// where it is answered, its correlation and what it asked.
     waiting_shown: RefCell<Vec<WaitingShown>>,
-    /// The workspace's policy, once a test set one ([`Self::set_access`]): the members' reading
+    /// The workspace's policy, once a test set one ([`Self::grants_changed`]): the members' reading
     /// then names only the people it gives a role and the software it admitted, as a device's does.
     policy: RefCell<Option<tilo_action_policy::WorkspacePolicy>>,
 }
@@ -529,9 +529,10 @@ impl Bus {
         }
     }
 
-    /// `person`'s device decides what their windows show by `access` from now on, as when the
-    /// workspace's grants change: each ask waiting on them is answered.
-    pub fn set_access(
+    /// The workspace's governance changes for `person`: their device decides by `access` from
+    /// now on, as a device does once grants or roles change, and answers each ask waiting on
+    /// them. No window is handed an access of its own: what it shows is what the device says.
+    pub fn grants_changed(
         &self,
         route: &RouteSpec,
         person: &str,

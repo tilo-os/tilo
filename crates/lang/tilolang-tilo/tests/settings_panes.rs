@@ -224,6 +224,61 @@ fn the_content_pane_shows_what_the_host_keeps_in_mebibytes() {
     );
 }
 
+/// Settings in a window, which keeps no member access: what Ada may do, her role among it, is
+/// what her device says, as the device decides it from `access`.
+fn settings_at_a_window(access: MemberAccess) -> (Host, tilolang::Compiled) {
+    let (host, compiled) = settings_with(None);
+    let cx = tilo_action_policy::Context::at_secs(0);
+    host.as_window(std::rc::Rc::new(move |node, kind| {
+        let question = tilo_actions::shown::ShownAction::at(node.clone(), kind);
+        Some(
+            match tilo_actions::shown::role_verdict(&question, || Some(access.role(&cx))) {
+                Some(tilo_actions::shown::ActionVerdict::Allowed) | None => {
+                    tilo_action_policy::Answer::Allow
+                }
+                Some(_) => tilo_action_policy::Answer::Deny,
+            },
+        )
+    }));
+    (host, compiled)
+}
+
+/// At a window, the workspace's owner is offered to change its content limits, by the role her
+/// device says she holds; an editor reads them and is offered nothing to change.
+#[test]
+fn at_a_window_the_owner_changes_the_content_limits_and_an_editor_reads_them() {
+    use tilo_action_policy::{Role, WorkspacePolicy};
+
+    let owner = MemberAccess::person(WorkspacePolicy::new("team", "ada"), "ada");
+    let (host, _) = settings_at_a_window(owner);
+    limits(&host);
+    invoke(&host, "open_pane", vec![Value::text("content")]);
+    let view = open_content_pane(&host);
+    assert!(
+        !view.tree().of_kind("ui.Button").is_empty(),
+        "the owner is offered to change the limits: {:?}",
+        texts(&view)
+    );
+
+    let mut policy = WorkspacePolicy::new("team", "bo");
+    policy.members.insert("ada".to_owned(), Role::Editor.into());
+    let (host, _) = settings_at_a_window(MemberAccess::person(policy, "ada"));
+    limits(&host);
+    invoke(&host, "open_pane", vec![Value::text("content")]);
+    let view = open_content_pane(&host);
+    let shown = texts(&view);
+    assert!(
+        shown
+            .iter()
+            .any(|text| text == "Only the workspace's owners can change these."),
+        "an editor reads them and changes none: {shown:?}"
+    );
+    assert!(
+        view.tree().of_kind("ui.Button").is_empty(),
+        "an editor is offered no limit to change: {shown:?}"
+    );
+}
+
 /// A limit nobody set reads as no limit: the workspace's folders are its storage, not a
 /// ceiling's, and the pane says so for each of the three.
 #[test]

@@ -1071,7 +1071,7 @@ impl HostInner {
         // answer, before what it needs to run.
         let decided = |reason: Option<String>| match reason {
             Some(reason) => tilo_actions::Availability::Unavailable {
-                code: "unmet".to_owned(),
+                code: tilo_actions::Availability::UNMET.to_owned(),
                 reason,
             },
             None => tilo_actions::Availability::Available,

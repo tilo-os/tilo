@@ -126,7 +126,7 @@ fn member(bus: &Rc<Bus>, workspace: uuid::Uuid, person: &str, bundle: &Arc<Bundl
         Answer::Allow,
         Grantee::person(ADA),
     ));
-    bus.set_access(
+    bus.grants_changed(
         &route,
         person,
         MemberAccess::new(policy, Acting::person(person)),
@@ -330,7 +330,7 @@ fn workspace_members_share_mail_and_the_viewer_cannot_archive_it() {
     assert!(available(&bo) > 0, "Bo, a viewer, may read his mail");
     let mut without_bo = policy(workspace);
     without_bo.members.remove(BO);
-    bus.set_access(
+    bus.grants_changed(
         &bo.route,
         BO,
         MemberAccess::new(without_bo, Acting::person(BO)),

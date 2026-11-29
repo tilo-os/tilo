@@ -198,8 +198,13 @@ impl AppBrokerState {
         if offered.0.route.cluster_id.is_empty() {
             return Err("the application is not attached to a workspace".into());
         }
+        // What the window published of the action is said for the person at it. What their
+        // permissions allow is decided below for this invoker, and what the app's own
+        // requirements hold the app decides for them before it runs: neither refuses anyone else
+        // here. What the app says of its resource's state holds for every caller.
         if let tilo_actions::Availability::Unavailable { reason, .. } =
             &offered.1.contract.availability
+            && !offered.1.contract.availability.for_its_viewer()
         {
             return Err(format!("the application action is unavailable: {reason}").into());
         }

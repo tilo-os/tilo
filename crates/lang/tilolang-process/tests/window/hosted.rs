@@ -870,7 +870,7 @@ impl Session {
         let mut policy = WorkspacePolicy::new(route.cluster_id.to_string(), "ada");
         policy.members.insert("bo".to_owned(), Role::Editor.into());
         let bus = Rc::new(tilolang_process::testing::Bus::default());
-        bus.set_access(&route, "bo", MemberAccess::person(policy, "bo"));
+        bus.grants_changed(&route, "bo", MemberAccess::person(policy, "bo"));
         let spec = Spec::new(app, route.cluster_id.to_string(), 1, "bo").in_language("en-US");
         Self::on_bus_window(&bus, &route, spec, window)
     }
@@ -891,7 +891,7 @@ impl Session {
         use tilo_permissions::policy::WorkspacePolicy;
         let route = RouteSpec::app(app, uuid::Uuid::new_v4());
         let policy = WorkspacePolicy::new(route.cluster_id.to_string(), person);
-        bus.set_access(&route, person, MemberAccess::person(policy, person));
+        bus.grants_changed(&route, person, MemberAccess::person(policy, person));
         let spec = Spec::new(app, route.cluster_id.to_string(), 1, person).in_language("en-US");
         Self::on_bus_window(bus, &route, spec, Window::in_harness)
     }

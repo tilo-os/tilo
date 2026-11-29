@@ -465,6 +465,119 @@ async fn a_held_record_is_admitted_by_its_workspace_whatever_its_verdict_said() 
         .await;
 }
 
+/// A window publishes what the app's own requirement says for the person at it: a viewer's
+/// window offers a moderator's action as unmet, a moderator's window as available. An agent
+/// calling it through either is decided for itself: the device admits the call by the agent's own
+/// grants, never refusing it for what the window said of its viewer, and hands the app the role it
+/// decided the agent holds. A moderator's agent is a moderator through the viewer's window; an
+/// editor's agent is an editor through the moderator's, and the app's requirement refuses it
+/// with its reason. What an app says of its resource's state still refuses every caller here.
+#[tokio::test(flavor = "current_thread")]
+async fn an_agent_is_decided_by_its_own_role_whatever_the_window_said_for_its_viewer() {
+    use crate::test_support::{
+        Grantee, Grants as _, KindSet, Role, TreePath, Workspace, WorkspaceId,
+    };
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (moderator, editor) = (actor_root(61), actor_root(62));
+            let mut workspace = Workspace::new(WorkspaceId::from_u128(71), "Chat");
+            // The fixture's own person owns it.
+            workspace.policy.set_owner(actor_root(51));
+            workspace
+                .policy
+                .add_member(moderator.clone(), Role::Moderator);
+            workspace.policy.add_member(editor.clone(), Role::Editor);
+            for person in [&moderator, &editor] {
+                workspace.allow(
+                    Grantee::agent("helper", person.clone()),
+                    &TreePath::root(),
+                    KindSet::READ_UNDOABLE,
+                );
+            }
+            let mut tree = WorkspaceTree::default();
+            tree.workspaces.push(workspace);
+            tree.set_active(WorkspaceId::from_u128(71));
+            tree.persist_path = Some(root.path().join("state.json"));
+            let (mut fixture, _) = durable_fixture(root.path(), Some(tree.shared()));
+            let surface = fixture.state.publishers.surfaces.lock().unwrap()[&71].clone();
+            let offered = |availability: tilo_actions::Availability| {
+                let surface = surface.clone();
+                let mut action = surface.actions[0].clone();
+                // A change of a channel the agents' own grants reach.
+                action.contract.kind = tilo_actions::ActionKind::Undoable;
+                action.contract.availability = availability;
+                (surface, action)
+            };
+            let call = |fixture: &DurableFixture,
+                        offered: (PublishedSurface, PublishedAction),
+                        actor: &BrokerActor| {
+                fixture.state.dispatch_invocation_from_offered_owned(
+                    71,
+                    offered,
+                    InvocationInputs {
+                        original_request: None,
+                        requested: Some(tilo_actions::InvocationId::new()),
+                        caller: None,
+                        execution: None,
+                        argument: None,
+                        actor,
+                        confirmation_token: None,
+                        context: None,
+                    },
+                    AdmissionProvenance {
+                        revision: None,
+                        origin: None,
+                        retained_time: None,
+                    },
+                )
+            };
+            // What the viewer's window says of the moderator's action.
+            let unmet = tilo_actions::Availability::Unavailable {
+                code: tilo_actions::Availability::UNMET.to_owned(),
+                reason: "Only the workspace's moderators rename a channel".to_owned(),
+            };
+            for (person, role, window) in [
+                (&moderator, Role::Moderator, unmet),
+                (&editor, Role::Editor, tilo_actions::Availability::Available),
+            ] {
+                let agent =
+                    BrokerActor::agent("helper", person.as_str()).for_person(person.as_str());
+                call(&fixture, offered(window), &agent)
+                    .unwrap_or_else(|refused| {
+                        panic!(
+                            "the device admits the agent's call for the app to decide: {refused}"
+                        )
+                    })
+                    .start_blocking(&fixture.state)
+                    .unwrap();
+                let delivered = fixture.invocation_rx.try_recv().unwrap();
+                assert_eq!(
+                    delivered.on_wire().unwrap().role,
+                    Some(role),
+                    "the app is handed the role the device decided the agent holds"
+                );
+            }
+
+            // An app's own say of its resource's state refuses every caller.
+            let agent =
+                BrokerActor::agent("helper", moderator.as_str()).for_person(moderator.as_str());
+            let refused = call(
+                &fixture,
+                offered(tilo_actions::Availability::Unavailable {
+                    code: "archived".to_owned(),
+                    reason: "the channel is archived".to_owned(),
+                }),
+                &agent,
+            );
+            assert_eq!(
+                refused.err().map(|refused| refused.to_string()).as_deref(),
+                Some("the application action is unavailable: the channel is archived"),
+            );
+        })
+        .await;
+}
+
 /// The person id of the root seeded with `seed`.
 fn actor_root(seed: u8) -> String {
     person_id_for_root(

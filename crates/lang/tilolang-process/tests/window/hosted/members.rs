@@ -41,7 +41,7 @@ fn in_a_conversation(
                 .entry(speaker.to_owned())
                 .or_insert_with(|| Role::Editor.into());
         }
-        bus.set_access(&route, "ada", policy::MemberAccess::person(policy, "ada"));
+        bus.grants_changed(&route, "ada", policy::MemberAccess::person(policy, "ada"));
     }
     let mut session = Session::on_bus(&bus, &route, spec);
     session.stage("a conversation");

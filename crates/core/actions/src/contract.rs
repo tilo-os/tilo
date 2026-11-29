@@ -31,6 +31,21 @@ impl Availability {
     /// The code of an action its caller's permissions deny ([`Self::not_allowed`]).
     pub const NOT_ALLOWED: &'static str = "not_allowed";
 
+    /// The code of an action the app's own code says cannot run for the person at the window:
+    /// its `applies`, or a `require` it states, read for them.
+    pub const UNMET: &'static str = "unmet";
+
+    /// Whether this is what a window says for the person at it alone: what their permissions
+    /// allow ([`Self::NOT_ALLOWED`]) and what the app's requirements hold for them
+    /// ([`Self::UNMET`]). The device decides the first again for whoever invokes the action, and
+    /// the app the second, before it runs; only what the app says of its resource's state holds
+    /// for every caller.
+    #[must_use]
+    pub fn for_its_viewer(&self) -> bool {
+        matches!(self, Self::Unavailable { code, .. }
+            if code == Self::NOT_ALLOWED || code == Self::UNMET)
+    }
+
     pub fn is_available(&self) -> bool {
         matches!(self, Self::Available)
     }

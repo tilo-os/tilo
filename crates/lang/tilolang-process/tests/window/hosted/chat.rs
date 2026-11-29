@@ -46,7 +46,7 @@ fn chat_with_an_agent() -> (Session, String) {
         policy::Answer::Allow,
         policy::Grantee::person("ada"),
     ));
-    bus.set_access(&route, "ada", MemberAccess::person(policy, "ada"));
+    bus.grants_changed(&route, "ada", MemberAccess::person(policy, "ada"));
     let spec = spec_of(&route, "ada");
     // A window tall enough to show a conversation's messages and the turn under them without
     // scrolling: what the test reads and presses is what the person sees.

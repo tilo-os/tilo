@@ -1514,7 +1514,7 @@ fn a_reply_goes_out_as_far_as_the_workspace_lets_mail_send() {
         let mut policy = WorkspacePolicy::new(workspace.clone(), "ada");
         policy.grants.extend(denials(&workspace));
         let bus = std::rc::Rc::new(tilolang_process::testing::Bus::default());
-        bus.set_access(&route, "ada", MemberAccess::person(policy, "ada"));
+        bus.grants_changed(&route, "ada", MemberAccess::person(policy, "ada"));
         let spec = Spec::new(APP, workspace, 1, "ada").in_language("en-US");
         let mut session = connector.attach(Session::on_bus(&bus, &route, spec));
         synced(&mut session);

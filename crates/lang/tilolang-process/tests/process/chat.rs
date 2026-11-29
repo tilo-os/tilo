@@ -242,7 +242,7 @@ fn a_role_changed_while_the_window_is_open_decides_the_next_rename() {
         }]);
     };
 
-    bus.set_access(
+    bus.grants_changed(
         &route,
         "ada",
         ada_as(&workspace, tilo_action_policy::Role::Viewer),
@@ -257,7 +257,7 @@ fn a_role_changed_while_the_window_is_open_decides_the_next_rename() {
         window.notices
     );
 
-    bus.set_access(
+    bus.grants_changed(
         &route,
         "ada",
         ada_as(&workspace, tilo_action_policy::Role::Moderator),
@@ -297,7 +297,7 @@ fn an_agents_call_is_decided_by_its_own_role_not_the_viewers() {
     );
     assert_eq!(name_of(&host, &channel), Value::text("new-channel"));
 
-    bus.set_access(
+    bus.grants_changed(
         &route,
         "ada",
         ada_as(
