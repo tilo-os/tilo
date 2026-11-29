@@ -291,10 +291,41 @@ fn keep_vm_leases(holding: &Arc<ServiceWorkspaces>, vms: PathBuf) {
     }
 }
 
-/// Whom a job acts as, for every workspace shell here, once the daemon's jobs exist.
+/// Whom the line `job` types at a shell of `workspace` acts as: the member the job's invocation
+/// acts for, as the workspace names them, while `workspaces`' part keeps its jobs.
 #[cfg(target_os = "linux")]
-pub(crate) static VOUCH: std::sync::OnceLock<Box<ush::workspace_shell::Vouch>> =
-    std::sync::OnceLock::new();
+fn vouch(
+    workspaces: &ServiceWorkspaces,
+    workspace: &str,
+    job: &str,
+) -> Option<tilo_action_services::environment_commands::Person> {
+    let handle = tilo_rt::part().handle();
+    let record = handle.block_on(workspaces.jobs()?.running(job))?;
+    (record.get("workspace")?.as_str() == Some(workspace)).then_some(())?;
+    let actor = record.get("actor")?;
+    let member: tilo_actions::MemberId =
+        serde_json::from_value(actor.get("member")?.clone()).ok()?;
+    let name = actor
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let caller = match member.as_agent() {
+        Some((agent, person)) => {
+            tilo_actions::remote::Caller::local_person(person.clone()).delegated_to(agent)
+        }
+        None => tilo_actions::remote::Caller::local_person(member.person_id()?),
+    }
+    .named(name);
+    let summary = handle
+        .block_on(workspaces.copies().summary(workspace))
+        .ok()?;
+    let names: Vec<_> = summary
+        .members
+        .into_iter()
+        .map(|m| (m.id, m.name))
+        .collect();
+    tilo_agent_session::shell::person_of(&caller, &names, &format!("{}.tilo", summary.name))
+}
 
 /// This device's workspaces' shells, ush's: the folder of the synced replica of each
 /// workspace's files once `replicas` holds them, and the hosted-VM service it runs programs on.
@@ -309,7 +340,13 @@ pub(crate) fn workspace_shells(
     let member = profile.to_path_buf();
     let holder = Arc::downgrade(workspaces);
     WorkspaceShells::from_env(profile.join(STATE))
-        .vouching(Arc::new(|workspace, job| VOUCH.get()?(workspace, job)))
+        .vouching({
+            let vouching = Arc::downgrade(workspaces);
+            Arc::new(move |workspace, job| {
+                let workspaces = vouching.upgrade()?;
+                vouch(&workspaces, workspace, job)
+            })
+        })
         .with_files(move |workspace| {
             // The workspace's files are held from its first run on, a workspace
             // entered for the run included.

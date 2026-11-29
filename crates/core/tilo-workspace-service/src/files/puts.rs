@@ -8,7 +8,7 @@
 //! the tree goes through.
 //!
 //! The tree of each workspace is opened when the first file is put into it, and kept while this
-//! service runs.
+//! service runs: the service's stop lets go of the trees ([`Puts::let_go`]).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -19,7 +19,7 @@ use tilo_fs::tree_sync::TreeSync;
 use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::WorkspaceId;
 
-use crate::workspaces::Workspaces;
+use crate::workspaces::{WeakWorkspaces, Workspaces};
 
 /// How long the changes of a burst — a folder copied in, a sync's pass — are gathered before the
 /// folders they moved are told once.
@@ -27,10 +27,14 @@ const SETTLE: Duration = Duration::from_millis(150);
 
 /// The trees this service puts files into, by workspace.
 pub struct Puts {
-    workspaces: Workspaces,
+    /// The workspaces the trees are put into, held weakly: they keep these puts, so a strong
+    /// hold would keep them, and the endpoint they sync over, alive after their part ended.
+    workspaces: WeakWorkspaces,
     /// Where each workspace's tree is kept between runs.
     root: PathBuf,
-    held: Arc<tokio::sync::Mutex<HashMap<WorkspaceId, Arc<TreeSync>>>>,
+    /// The trees opened so far. Each tree holds the workspaces it syncs, so the workspaces' stop
+    /// lets go of them ([`Self::let_go`]).
+    held: Arc<std::sync::Mutex<HashMap<WorkspaceId, Arc<TreeSync>>>>,
 }
 
 /// A watch of a workspace's files ([`Puts::watch`]): the watch ends when this is dropped.
@@ -45,23 +49,38 @@ impl Drop for FilesWatch {
 }
 
 impl Puts {
-    pub(crate) fn new(workspaces: Workspaces, root: PathBuf) -> Self {
-        let held: Arc<tokio::sync::Mutex<HashMap<WorkspaceId, Arc<TreeSync>>>> = Arc::default();
+    pub(crate) fn new(workspaces: &Workspaces, root: PathBuf) -> Self {
+        let held: Arc<std::sync::Mutex<HashMap<WorkspaceId, Arc<TreeSync>>>> = Arc::default();
         // A workspace this host deleted is let go of: its tree is no one's to sync.
         let mut deletions = workspaces.deletions();
         let stopping = Arc::clone(&held);
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::spawn(async move {
                 while let Ok((_, workspace)) = deletions.recv().await {
-                    stopping.lock().await.remove(&workspace);
+                    stopping.lock_recover().remove(&workspace);
                 }
             });
         }
         Self {
-            workspaces,
+            workspaces: workspaces.downgrade(),
             root,
             held,
         }
+    }
+
+    /// Let go of every tree opened: the workspaces stopped, and a tree kept would keep them.
+    pub(crate) fn let_go(&self) {
+        let trees = std::mem::take(&mut *self.held.lock_recover());
+        drop(trees);
+    }
+
+    /// The workspaces the trees are put into, while their service runs: a stopped one opens no
+    /// tree again.
+    fn workspaces(&self) -> Result<Workspaces, String> {
+        self.workspaces
+            .upgrade()
+            .filter(|workspaces| !workspaces.stopped())
+            .ok_or_else(|| "this device's workspace service stopped".to_owned())
     }
 
     /// Change `workspace`'s tree with `change`, as `acting`, and answer what it answered once the
@@ -153,7 +172,7 @@ impl Puts {
     /// opened when it is not open yet.
     async fn held_tree(&self, workspace: WorkspaceId) -> Result<Arc<TreeSync>, String> {
         if self
-            .workspaces
+            .workspaces()?
             .read_now(&workspace.to_string(), |_| ())
             .is_none()
         {
@@ -165,20 +184,20 @@ impl Puts {
     /// The tree of `workspace`, opened when it is not open yet: the one this service syncs,
     /// kept under this service's state.
     async fn hold(&self, workspace: WorkspaceId) -> Result<Arc<TreeSync>, String> {
-        if let Some(tree) = self.held.lock().await.get(&workspace) {
+        if let Some(tree) = self.held.lock_recover().get(&workspace) {
             return Ok(Arc::clone(tree));
         }
-        let certificate = self.workspaces.device_cert();
+        let workspaces = self.workspaces()?;
+        let certificate = workspaces.device_cert();
         let keys = (certificate.device_public_key, certificate.user_public_key);
         let kept_at = self.root.join(workspace.to_string());
-        let tree = crate::files::start(&self.workspaces, workspace, &kept_at, keys, None, None)
+        let tree = crate::files::start(&workspaces, workspace, &kept_at, keys, None, None)
             .await
             .map_err(|error| format!("the workspace's tree does not open: {error}"))?;
         // A put that opened one meanwhile keeps the first: both sync the same records.
         Ok(Arc::clone(
             self.held
-                .lock()
-                .await
+                .lock_recover()
                 .entry(workspace)
                 .or_insert_with(|| Arc::new(tree)),
         ))

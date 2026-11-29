@@ -971,7 +971,7 @@ pub fn routes_content(
     let content = RouteContent::new(
         Arc::clone(&shelf),
         Arc::new(MemberPeers {
-            workspaces: workspaces.clone(),
+            workspaces: workspaces.downgrade(),
             device: workspaces.device_cert().device_public_key,
         }),
     );
@@ -995,8 +995,12 @@ impl WorkspaceContent for ShelfContent {
 }
 
 /// The workspaces' links as the route of their records' content.
+///
+/// It reaches the workspaces weakly: they keep the content route this serves (their jobs ask it
+/// what is kept here), so a strong hold would keep them, and the endpoint they sync over, alive
+/// after their device let go of them.
 struct MemberPeers {
-    workspaces: Workspaces,
+    workspaces: super::workspaces::WeakWorkspaces,
     /// This device's own certificate key, which a want names, as the one key it serves,
     /// answers and asks with.
     device: [u8; 32],
@@ -1010,7 +1014,8 @@ impl MemberPeers {
 
 impl ContentPeers for MemberPeers {
     fn want(&self, route: &CrdtRoute, hash: &str, have: &[Span]) {
-        let Some(workspace) = Self::workspace(route) else {
+        let (Some(workspace), Some(copies)) = (Self::workspace(route), self.workspaces.upgrade())
+        else {
             return;
         };
         let message = NeighbourMsg::DocumentContentWants {
@@ -1022,15 +1027,14 @@ impl ContentPeers for MemberPeers {
                 have: have.to_vec(),
             }],
         };
-        if self.workspaces.member_link(workspace).is_some() {
-            let _ = self.workspaces.send_member(workspace, message);
+        if copies.member_link(workspace).is_some() {
+            let _ = copies.send_member(workspace, message);
             return;
         }
         // The workspace this device hosts: it asks its members.
         let Ok(body) = postcard::to_stdvec(&message) else {
             return;
         };
-        let copies = self.workspaces.clone();
         let cluster = route.cluster_id.clone();
         tokio::spawn(async move {
             if let Err(error) = copies.ask_members(&cluster, body).await {
@@ -1052,21 +1056,23 @@ impl ContentPeers for MemberPeers {
     /// Content written here goes to the workspace's host too
     /// ([`Workspaces::push_content`]).
     fn kept(&self, route: &CrdtRoute, hash: &str, written: bool) {
+        let Some(copies) = self.workspaces.upgrade() else {
+            return;
+        };
         if written {
-            self.workspaces.content_kept(&route.cluster_id, hash);
-            self.workspaces
-                .push_content(&route.cluster_id, &route.app_id, hash);
+            copies.content_kept(&route.cluster_id, hash);
+            copies.push_content(&route.cluster_id, &route.app_id, hash);
         } else {
-            self.workspaces.content_fetched(&route.cluster_id, hash);
+            copies.content_fetched(&route.cluster_id, hash);
         }
     }
 
     fn sources(&self, route: &CrdtRoute) -> ContentSources {
-        let Some(workspace) = Self::workspace(route) else {
+        let (Some(workspace), Some(copies)) = (Self::workspace(route), self.workspaces.upgrade())
+        else {
             return ContentSources::default();
         };
-        let hosts = self
-            .workspaces
+        let hosts = copies
             .member_material(workspace)
             .map(|material| peer_handle(&material.hint.host.device_public_key))
             .into_iter()

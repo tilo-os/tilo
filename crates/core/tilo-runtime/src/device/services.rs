@@ -3624,41 +3624,7 @@ impl Daemon {
             // A line a job types at a workspace shell's prompt runs as whom the job's invocation
             // acts for, as the workspace names them.
             #[cfg(target_os = "linux")]
-            {
-                let jobs = Arc::clone(&jobs);
-                let copies = workspaces.copies().clone();
-                let _ = super::take_work::VOUCH.set(Box::new(move |workspace, job| {
-                    let handle = tilo_rt::part().handle();
-                    let record = handle.block_on(jobs.running(job))?;
-                    (record.get("workspace")?.as_str() == Some(workspace)).then_some(())?;
-                    let actor = record.get("actor")?;
-                    let member: tilo_actions::MemberId =
-                        serde_json::from_value(actor.get("member")?.clone()).ok()?;
-                    let name = actor
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let caller = match member.as_agent() {
-                        Some((agent, person)) => {
-                            tilo_actions::remote::Caller::local_person(person.clone())
-                                .delegated_to(agent)
-                        }
-                        None => tilo_actions::remote::Caller::local_person(member.person_id()?),
-                    }
-                    .named(name);
-                    let summary = handle.block_on(copies.summary(workspace)).ok()?;
-                    let names: Vec<_> = summary
-                        .members
-                        .into_iter()
-                        .map(|m| (m.id, m.name))
-                        .collect();
-                    tilo_agent_session::shell::person_of(
-                        &caller,
-                        &names,
-                        &format!("{}.tilo", summary.name),
-                    )
-                }));
-            }
+            workspaces.keep_jobs(&jobs);
             let cancelling = Arc::clone(&jobs);
             broker.state().serve_job_canceller(Arc::new(
                 move |invocation: &tilo_actions::InvocationId| {
@@ -4985,10 +4951,17 @@ fn broker_services(
 
 /// What signs each press of the person at a tilolang window as this device, theirs: the writes
 /// it makes are theirs, where every other write of the app's shared process is its own.
+///
+/// It reaches the workspaces weakly: the apps keep it, and the workspaces' search index reads
+/// through the apps, so a strong hold would keep the stopped part's workspaces, and the endpoint
+/// they hold, alive for as long as the process.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn press_signer(workspaces: &Arc<ServiceWorkspaces>) -> Arc<apps::presses::SignsPresses> {
-    let signing = Arc::clone(workspaces);
+    let signing = Arc::downgrade(workspaces);
     Arc::new(move |(workspace, app), act| {
+        let signing = signing
+            .upgrade()
+            .ok_or_else(|| "this device stopped, so it signs no press".to_owned())?;
         let act = serde_json::from_str(act)
             .map_err(|error| format!("the press names no act: {error}"))?;
         let cert = signing.device_cert();

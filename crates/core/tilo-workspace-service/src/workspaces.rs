@@ -1755,7 +1755,7 @@ impl Workspaces {
     pub fn puts(&self) -> Arc<crate::files::Puts> {
         Arc::clone(self.inner.puts.get_or_init(|| {
             Arc::new(crate::files::Puts::new(
-                self.clone(),
+                self,
                 self.inner.host.access.state_root().join("files-puts"),
             ))
         }))
@@ -2094,6 +2094,11 @@ impl Workspaces {
         // What the part that ends filled in is let go of with it: the work it ran, which reaches
         // the device's broker back, so the broker outlives the part while it is kept.
         self.inner.jobs.let_go();
+        // The trees files were put into hold these workspaces: they go with the part too.
+        #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+        if let Some(puts) = self.inner.puts.get() {
+            puts.let_go();
+        }
         self.inner.stops.send_replace(true);
         // The links to the devices serving this device's member copies end with the part: a
         // link left running would hold the endpoint it was dialled from open.

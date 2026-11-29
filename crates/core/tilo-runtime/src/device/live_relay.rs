@@ -1244,14 +1244,14 @@ impl Live {
         workspaces.copies().publish_own(
             link::TURNED_AWAY,
             tilo_workspace_service::workspaces::OwnReaders::ThisDevice,
-            Arc::new(TurnedAwayReads(Arc::clone(&shared))),
+            Arc::new(TurnedAwayReads(Arc::downgrade(&shared))),
         );
         // How far this device's place in each workspace's live session came: what the desktop
         // shows beside the workspace, and what its link tells it to carry.
         workspaces.copies().publish_own(
             link::SESSIONS,
             tilo_workspace_service::workspaces::OwnReaders::ThisDevice,
-            Arc::new(SessionReads(Arc::clone(&shared))),
+            Arc::new(SessionReads(Arc::downgrade(&shared))),
         );
         let live = Arc::new_cyclic(|this| Self {
             shared,
@@ -1669,7 +1669,11 @@ mod own;
 /// The endpoints the relay turned away from each workspace's live session and has not let in
 /// since: this device's own resource [`link::TURNED_AWAY`] (`record` empty), read in the person's
 /// own workspace by this device's own person alone, as a JSON object of the lists by workspace.
-struct TurnedAwayReads(Arc<Shared>);
+///
+/// It reaches the live session weakly: the workspaces keep it among their own resources, and
+/// the live session keeps the workspaces, so a strong hold would keep both, and the endpoint
+/// they sync over, past the part's end.
+struct TurnedAwayReads(std::sync::Weak<Shared>);
 
 impl ResourceReads for TurnedAwayReads {
     fn answer_read(
@@ -1698,9 +1702,10 @@ impl ResourceReads for TurnedAwayReads {
             if address.app != link::TURNED_AWAY || !address.record.is_empty() {
                 return Ok(ResourceCopy::Absent);
             }
+            let shared = live_session(&self.0)?;
             // The revision first: a refusal while the lists are read moves it past this one.
-            let revision = self.0.turned_revision.load(Ordering::Relaxed).to_string();
-            serde_json::to_value(self.0.turned_rows())
+            let revision = shared.turned_revision.load(Ordering::Relaxed).to_string();
+            serde_json::to_value(shared.turned_rows())
                 .map(|value| ResourceCopy::reading(value, Some(revision)))
                 .map_err(|error| ActionCallError::Unavailable {
                     reason: error.to_string(),
@@ -1715,7 +1720,8 @@ impl ResourceReads for TurnedAwayReads {
         wake: &'a ResourceWake,
     ) -> ReadsAnswer<'a, ()> {
         reads_answer(async move {
-            let mut waiting = self.0.turned_waiting.lock_recover();
+            let shared = live_session(&self.0)?;
+            let mut waiting = shared.turned_waiting.lock_recover();
             waiting.retain(ResourceWake::waiting);
             waiting.push(wake.clone());
             drop(waiting);
@@ -1726,8 +1732,9 @@ impl ResourceReads for TurnedAwayReads {
 
 /// How far this device's place in each workspace's live session came: this device's own resource
 /// [`link::SESSIONS`] (`record` empty), read in the person's own workspace by this device's own
-/// person alone, as a JSON object by workspace.
-struct SessionReads(Arc<Shared>);
+/// person alone, as a JSON object by workspace. It reaches the live session weakly, as
+/// [`TurnedAwayReads`] does.
+struct SessionReads(std::sync::Weak<Shared>);
 
 impl SessionReads {
     fn rows(shared: &Shared) -> BTreeMap<String, serde_json::Value> {
@@ -1775,8 +1782,9 @@ impl ResourceReads for SessionReads {
             if address.app != link::SESSIONS || !address.record.is_empty() {
                 return Ok(ResourceCopy::Absent);
             }
-            let revision = self.0.sessions_revision.load(Ordering::Relaxed).to_string();
-            serde_json::to_value(Self::rows(&self.0))
+            let shared = live_session(&self.0)?;
+            let revision = shared.sessions_revision.load(Ordering::Relaxed).to_string();
+            serde_json::to_value(Self::rows(&shared))
                 .map(|value| ResourceCopy::reading(value, Some(revision)))
                 .map_err(|error| ActionCallError::Unavailable {
                     reason: error.to_string(),
@@ -1791,13 +1799,23 @@ impl ResourceReads for SessionReads {
         wake: &'a ResourceWake,
     ) -> ReadsAnswer<'a, ()> {
         reads_answer(async move {
-            let mut waiting = self.0.sessions_waiting.lock_recover();
+            let shared = live_session(&self.0)?;
+            let mut waiting = shared.sessions_waiting.lock_recover();
             waiting.retain(ResourceWake::waiting);
             waiting.push(wake.clone());
             drop(waiting);
             Ok(())
         })
     }
+}
+
+/// The live session `shared` names, while the part that runs it does.
+fn live_session(shared: &std::sync::Weak<Shared>) -> Result<Arc<Shared>, ActionCallError> {
+    shared
+        .upgrade()
+        .ok_or_else(|| ActionCallError::Unavailable {
+            reason: "this device's live session ended".to_owned(),
+        })
 }
 
 impl Shared {

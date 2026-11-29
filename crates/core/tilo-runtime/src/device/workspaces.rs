@@ -96,6 +96,11 @@ pub(crate) struct ServiceWorkspaces {
     /// The host of the one workspace this device's certificate confines it to, once its login
     /// named it ([`super::confined`]).
     confined: OnceLock<super::confined::ConfinedHost>,
+    /// The engine jobs of the part these workspaces serve, once its broker runs: whom a job's
+    /// line at a workspace shell acts as. Kept weakly: the jobs belong to the part, which drops
+    /// them as it ends.
+    #[cfg(target_os = "linux")]
+    jobs: OnceLock<std::sync::Weak<super::jobs::DeviceJobs>>,
 }
 
 impl ServiceWorkspaces {
@@ -213,6 +218,8 @@ impl ServiceWorkspaces {
             hosts: OnceLock::new(),
             changes: OnceLock::new(),
             confined: OnceLock::new(),
+            #[cfg(target_os = "linux")]
+            jobs: OnceLock::new(),
         }
     }
 
@@ -815,6 +822,18 @@ impl ServiceWorkspaces {
     /// The record content service of these workspaces, once it is made.
     pub(crate) fn record_content_service(&self) -> Option<Arc<RouteContent>> {
         self.content.get().map(|(content, _)| Arc::clone(content))
+    }
+
+    /// Keep `jobs` as the engine jobs of the part these workspaces serve.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn keep_jobs(&self, jobs: &Arc<super::jobs::DeviceJobs>) {
+        let _ = self.jobs.set(Arc::downgrade(jobs));
+    }
+
+    /// The engine jobs of the part these workspaces serve, while it runs.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn jobs(&self) -> Option<Arc<super::jobs::DeviceJobs>> {
+        self.jobs.get()?.upgrade()
     }
 
     /// Keep `search` as the device's search index.

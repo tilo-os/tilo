@@ -46,7 +46,10 @@ pub(super) fn start(workspaces: &Arc<ServiceWorkspaces>, jobs: &Arc<DeviceJobs>)
         person,
     });
     let runner = Runner::new(copies, places);
-    tilo_rt::app().handle().spawn(async move {
+    // On the part's runtime, which ends with the part: the runner holds the part's workspaces
+    // and jobs, and a loop on the process's runtime would keep them, and the endpoint the
+    // workspaces sync over, past the part's end.
+    tilo_rt::part().handle().spawn(async move {
         let mut tick = tokio::time::interval(EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
