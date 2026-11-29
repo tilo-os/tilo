@@ -1328,3 +1328,32 @@ fn a_wheel_a_scroll_refuses_reaches_the_row_above_it() {
     assert_eq!(row.offset_x(), 240.0, "the row went on sideways");
     assert_eq!(inner_offset(&row), 0.0, "the column keeps its place");
 }
+
+/// Showing a control whose edge falls between a display's pixels — the focus moving to a row of
+/// a sheet below text of a fractional height — lands the content on a whole pixel of the display
+/// it was placed on, so the rows it brings to view are drawn sharp; and it still shows the control.
+#[test]
+fn a_reveal_lands_the_content_on_a_whole_pixel() {
+    for scale in [1.0_f32, 1.5, 2.0] {
+        let mut spy = TestLeaf::sized(200.0, 500.0);
+        spy.rect = Rect::new(12.0, 520.37, 188.0, 568.61);
+        let mut scroll = vertical(900.0).with_child(Box::new(spy));
+        scroll.rect = Rect::new(0.0, 0.0, 200.0, 300.0);
+        scroll.placed_scale = Some(scale);
+        let target = {
+            let child = scroll.child.as_deref_mut().expect("child");
+            std::ptr::from_ref::<dyn Widget>(child)
+        };
+        assert!(scroll.reveal_descendant(target, Rect::new(12.0, 520.37, 188.0, 568.61)));
+        let offset = scroll.offset_y();
+        let device = offset * scale;
+        assert!(
+            (device - device.round()).abs() < 1e-3,
+            "at {scale}x the content stands between pixels, at offset {offset}"
+        );
+        assert!(
+            offset <= 520.37 && offset + 300.0 >= 568.61 - 1.0,
+            "at {scale}x the control is shown: offset {offset}"
+        );
+    }
+}

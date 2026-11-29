@@ -332,11 +332,6 @@ d-yxdnm7eh = Name hier
 d-e6nchym2 = Name dieses Geräts
     .w-this-device = Dieses Gerät
 
-d-vsh7mrlg = Name des Schritts
-    .w-what-it-keeps = Was sie enthält
-    .w-where-it-is-kept = Wo sie liegt
-    .w-how-often = Wie oft
-    .w-how-long = Wie lange
 
 d-iqtqclee = Einrichtung abschließen
 
@@ -466,7 +461,10 @@ d-egoopayr = Eintragszeile
 d-7lta4opr = Einrichtungsblatt
     .w-where-the-backup-is-kept = Wo die Sicherung liegt
     .w-set-up-a-backup = Sicherung einrichten
-    .w-step-of-4 = { $step_name }, Schritt { $value } von 4
+    .w-what = Was
+    .w-where = Wo
+    .w-how-often = Wie oft
+    .w-how-long = Wie lange
     .w-done = Fertig
     .w-next = Weiter
     .w-cancel = Abbrechen

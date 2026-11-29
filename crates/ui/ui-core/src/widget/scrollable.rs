@@ -1207,13 +1207,7 @@ impl Scrollable {
             f32_of_f64(rect.width()),
             f32_of_f64(rect.height()),
         );
-        // A reveal lands on a display's pixel, so the content it brings to view stands on
-        // it: the offset it reached, the content's end at most, taken down to the pixel.
-        let scale = f64::from(tilo_ui_base::widget::layout::device_scale()).max(f64::MIN_POSITIVE);
-        let snap = |offset: f32| f32_of_f64((f64::from(offset) * scale).floor() / scale);
         self.glide.stop();
-        self.move_by(tx - self.offset_x, ty - self.offset_y);
-        let (tx, ty) = (snap(self.offset_x), snap(self.offset_y));
         self.move_by(tx - self.offset_x, ty - self.offset_y);
         self.scroll_to
             .land(vello::kurbo::Vec2::new(f64::from(tx), f64::from(ty)));
@@ -1329,7 +1323,26 @@ impl Scrollable {
         let oy = self.snap_showing(&self.snap_y, oy, viewport_h, y, h);
         let ox = self.snap_showing(&self.snap_x, ox, self.viewport_w, x, w);
         let max_x = (self.content_w - self.viewport_w).max(0.0);
-        (ox.clamp(0.0, max_x), oy.clamp(0.0, self.max_offset_y()))
+        // Whatever it shows, the content lands on a display's pixel: a row whose top falls
+        // between pixels would draw its edges blurred. The content's edge moves to the pixel at or
+        // past it, so the offset only shrinks and stays within the content's end.
+        // The display the content was last placed on: a reveal a key or a click asks for runs
+        // between layouts, where no layout names the display.
+        let scale = f64::from(
+            self.placed_scale
+                .unwrap_or_else(tilo_ui_base::widget::layout::device_scale),
+        )
+        .max(f64::MIN_POSITIVE);
+        let snap = |offset: f32, edge: f64| {
+            // A content edge a rounding error short of a pixel already stands on it.
+            let content = ((edge - f64::from(offset)) * scale - 1e-4).ceil() / scale;
+            f32_of_f64(edge - content).max(0.0)
+        };
+        let viewport = self.content_viewport_rect();
+        (
+            snap(ox.clamp(0.0, max_x), viewport.x0),
+            snap(oy.clamp(0.0, self.max_offset_y()), viewport.y0),
+        )
     }
     /// The gutters for the bar the view needs, laid out at `size` holding `reserved` (vertical,
     /// horizontal) with its content laid out to `content`: the bar's gutter on the edge it

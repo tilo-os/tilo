@@ -1198,10 +1198,9 @@ view setup_sheet(b: Backups) {
         on dismiss: close_setup(b)
         body: {
             if b.changing == "" {
-                ui.Text(
-                    "{step_name(b.step)}, step {step_index(b.step) + 1} of 4",
-                    role: .label,
-                    secondary: true,
+                ui.Stepper(
+                    steps: ["What", "Where", "How often", "How long"],
+                    current: .some(step_index(b.step)),
                 )
             }
             if b.step == "what" {
@@ -1377,9 +1376,8 @@ view setup_sheet(b: Backups) {
 }
 
 view draft_row(b: Backups, class: Text, label: Text, kept: Int) {
-    // The count and its buttons lead: a sheet is as wide as what it holds, so a label that
-    // fills the row would push them out of it.
     row(gap: .related, align: .center) {
+        ui.Text(label, role: .body, fill: 1.0)
         ui.Button("One fewer: {label}", icon: .minus, icon_only: true) {
             on press: draft_keep(b, class, -1)
         }
@@ -1387,20 +1385,11 @@ view draft_row(b: Backups, class: Text, label: Text, kept: Int) {
         ui.Button("One more: {label}", icon: .plus, icon_only: true) {
             on press: draft_keep(b, class, 1)
         }
-        ui.Text(label, role: .body)
     }
 }
 
 fn next_step(step: Text) -> Text {
     if step == "what" { "where" } else if step == "where" { "often" } else { "long" }
-}
-
-fn step_name(step: Text) -> Text {
-    if step == "what" {
-        "What it keeps"
-    } else if step == "where" {
-        "Where it is kept"
-    } else if step == "often" { "How often" } else { "How long" }
 }
 
 fn step_index(step: Text) -> Int {
