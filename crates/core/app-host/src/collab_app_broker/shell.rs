@@ -394,11 +394,31 @@ async fn launching(
     Ok(match call {
         // Deciding reads the device's packages and grants: it runs off the dispatch, which goes
         // on answering every other call meanwhile.
-        ShellCall::Launch(ask) => ShellReply::Launching(
-            tokio::task::spawn_blocking(move || launcher.launch(ask))
-                .await
-                .map_err(|error| format!("the launch was not decided: {error}"))?,
-        ),
+        ShellCall::Launch(ask) => {
+            // A slow open's log says where its decision went: waiting for a blocking thread,
+            // deciding, or waiting for the dispatch to carry the answer back.
+            let app = ask.app.clone();
+            let asked = tilo_clock::now();
+            let decided = tokio::task::spawn_blocking(move || {
+                let began = tilo_clock::now();
+                (began, launcher.launch(ask), tilo_clock::now())
+            })
+            .await
+            .map_err(|error| format!("the launch was not decided: {error}"))?;
+            let (began, answer, done) = decided;
+            let us = |from: tilo_clock::time::Instant, to: tilo_clock::time::Instant| {
+                to.saturating_duration_since(from).as_micros()
+            };
+            tracing::info!(
+                target: "tilo::launch_latency",
+                package_id = %app,
+                queued_us = us(asked, began),
+                decided_us = us(began, done),
+                carried_us = us(done, tilo_clock::now()),
+                "the daemon decided a launch"
+            );
+            ShellReply::Launching(answer)
+        }
         ShellCall::Orders => ShellReply::Orders(launcher.orders().await),
         ShellCall::Started {
             ticket,

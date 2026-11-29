@@ -200,13 +200,18 @@ impl Launches {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             .wrapping_add(1);
         let launches = std::sync::Arc::downgrade(self);
+        let app = ask.app.clone();
         self.decided.ask(
             id,
             async move {
-                match tokio::time::timeout(DECISION_WAIT, shell.launch(ask)).await {
+                let answer = match tokio::time::timeout(DECISION_WAIT, shell.launch(ask)).await {
                     Ok(answer) => answer.map_err(|error| error.to_string()),
                     Err(_) => Err("the device's daemon did not decide the launch".to_owned()),
-                }
+                };
+                // The open's phases split the daemon's answer reaching the session from the
+                // session's loop taking it up.
+                tilo_startup_metrics::launch_phase(&app, "decided");
+                answer
             },
             std::sync::Arc::new(move || {
                 if let Some(launches) = launches.upgrade() {
