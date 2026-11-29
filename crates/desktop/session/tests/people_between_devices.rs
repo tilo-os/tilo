@@ -746,15 +746,16 @@ fn two_people_arrive_wave_and_follow_on_each_others_bars() {
     // apart from.
     snapshot(&bob_laptop, "before-waved");
     bob_laptop.press("Wave at Ada Lovelace");
+    // Ada's bar says who waved, beside her faces. It is looked at first, here, while the news is
+    // up: the frames of his own bar come after, and their pictures take longer than a wave stays
+    // said.
+    says(&ada_laptop, "Bob Builder waved at you");
+    snapshot_changed(&ada_laptop, "wave", "before-wave");
+    discard("before-wave");
     // The row says the wave went, to the eye and to assistive technology alike.
     says(&bob_laptop, "You waved at Ada Lovelace");
     snapshot_changed(&bob_laptop, "waved", "before-waved");
     discard("before-waved");
-
-    // Ada's bar says who waved, beside her faces.
-    says(&ada_laptop, "Bob Builder waved at you");
-    snapshot_changed(&ada_laptop, "wave", "before-wave");
-    discard("before-wave");
 
     // Bob follows Ada from her row: her view becomes the one his bar keeps in front.
     bob_laptop.press("Follow Ada Lovelace");
