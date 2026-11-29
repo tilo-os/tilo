@@ -354,25 +354,25 @@ impl Workspaces {
         }
     }
 
-    /// Push `hash` of `app`, content a member pushed to this host, on to the
-    /// other holders of `workspace`, all but the devices in `pushed_by`, which
-    /// keep it already: each holder keeps the workspace's content whole,
-    /// whichever of them a member reaches.
-    pub async fn hand_on_content(
-        &self,
-        workspace: &str,
-        app: &str,
-        hash: &str,
-        pushed_by: &[[u8; 32]],
-    ) {
+    /// Push each of `contents`, content members pushed to this host (its app,
+    /// its hash, and the devices that pushed it), on to the other holders of
+    /// `workspace`, all but the devices that pushed it, which keep it already:
+    /// each holder keeps the workspace's content whole, whichever of them a
+    /// member reaches. The holders are read once for all of them.
+    pub async fn hand_on_content(&self, workspace: &str, contents: &[HandedOn]) {
         let Ok(hosts) = self.hosts(workspace).await else {
             return;
         };
         let own = self.device_cert().device_public_key;
         for hint in hosts {
             let host = hint.host.device_public_key;
-            if host != own && !pushed_by.contains(&host) {
-                self.push_to(workspace, host, app, hash);
+            if host == own {
+                continue;
+            }
+            for content in contents {
+                if !content.pushed_by.contains(&host) {
+                    self.push_to(workspace, host, &content.app, &content.hash);
+                }
             }
         }
     }
@@ -590,6 +590,17 @@ impl Workspaces {
             )
         })
     }
+}
+
+/// Content a member pushed to a host, which the host hands on to the workspace's other holders
+/// ([`Workspaces::hand_on_content`]).
+pub struct HandedOn {
+    /// The app whose record names it.
+    pub app: String,
+    /// Its address.
+    pub hash: String,
+    /// The devices that pushed it, which keep it already.
+    pub pushed_by: Vec<[u8; 32]>,
 }
 
 /// The content `document`, a saved Automerge record of `app`, names now, by

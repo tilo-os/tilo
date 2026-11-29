@@ -53,7 +53,7 @@ mod channel_governance;
 mod collaboration;
 mod content;
 mod pushes;
-pub use pushes::content_of;
+pub use pushes::{HandedOn, content_of};
 /// The records of the content a host stopped keeping, which its members read.
 pub use refused::Refusal as ContentRefusalRecord;
 mod creating;

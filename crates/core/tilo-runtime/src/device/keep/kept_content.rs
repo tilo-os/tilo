@@ -73,7 +73,9 @@ use tilo_actions::{Actor, MemberId, PersonId};
 
 use tilo_content::WorkspaceStores;
 use tilo_workspace_service::workspaces::ContentRefusalRecord;
-use tilo_workspace_service::workspaces::{ContentHeld, ContentKeeper, ContentRefusal, Workspaces};
+use tilo_workspace_service::workspaces::{
+    ContentHeld, ContentKeeper, ContentRefusal, HandedOn, Workspaces,
+};
 
 mod ledger;
 
@@ -1200,6 +1202,7 @@ impl KeptContent {
             return;
         };
         let mut withdrawn = Vec::new();
+        let mut handed_on = Vec::new();
         for (blob, outcome) in arrived.into_iter().zip(outcomes) {
             let pushers = self
                 .state
@@ -1236,22 +1239,22 @@ impl KeptContent {
             }
             // The members that asked this host while it kept none of it.
             self.workspaces.content_kept(workspace, &blob.hash);
-            // The workspace's other holders keep it too, whichever of them a
-            // member reaches.
-            let (workspaces, held, app, hash) = (
-                self.workspaces.clone(),
-                workspace.to_owned(),
-                blob.app.clone(),
-                blob.hash.clone(),
-            );
-            tokio::spawn(async move {
-                workspaces
-                    .hand_on_content(&held, &app, &hash, &pushed_by)
-                    .await;
+            handed_on.push(HandedOn {
+                app: blob.app,
+                hash: blob.hash,
+                pushed_by,
             });
         }
         if !withdrawn.is_empty() {
             self.withdraw_refusals(workspace, withdrawn);
+        }
+        // The workspace's other holders keep it too, whichever of them a member reaches: read
+        // once for the whole write, not once a file.
+        if !handed_on.is_empty() {
+            let (workspaces, held) = (self.workspaces.clone(), workspace.to_owned());
+            tokio::spawn(async move {
+                workspaces.hand_on_content(&held, &handed_on).await;
+            });
         }
     }
 
