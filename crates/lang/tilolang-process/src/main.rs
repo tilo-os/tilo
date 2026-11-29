@@ -70,9 +70,18 @@ fn launched() -> std::process::ExitCode {
         };
     }
     // A window a device shows on a web page draws nothing: it answers the device on its page
-    // link, and needs no package of its own, since its instance runs in the app's process.
+    // link, and needs no package of its own, since its instance runs in the app's process. Its
+    // stderr is what the device reads of it, as of every process it starts, so it keeps its own
+    // log: without a subscriber every line it says is dropped, and a page whose press did nothing
+    // has no account of why.
     #[cfg(unix)]
     if let Ok(named) = std::env::var(runtime_portal::process_link::PAGE_ENV) {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(
+                tilo_startup_metrics::log_directives(std::env::var("RUST_LOG").ok().as_deref()),
+            ))
+            .with_writer(std::io::stderr)
+            .init();
         return match tilolang_process::window::shown_on_page::serve_from_env(&named) {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => {
