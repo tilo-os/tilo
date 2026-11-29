@@ -18,6 +18,7 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -35,6 +36,8 @@ use tilo_service::{Service, Started};
 use tilo_session_client::daemon_documents::DaemonShell;
 use tilo_session_client::daemon_documents::DaemonWritesFeed;
 use tilo_session_core::desktop::authority::WorkspaceAuthority as _;
+use tilo_session_core::desktop::host::chrome::ChromeIntent;
+use tilo_session_core::desktop::host::contract::DesktopAsk;
 use tilo_session_core::desktop::state::DesktopHandle;
 use tilo_session_core::desktop::workspace_settings::{
     AppDirectory, apply_revoke, listed_permissions, may_revoke,
@@ -279,6 +282,32 @@ pub enum AccessEffect {
         #[param("The action, by its id.")]
         action: String,
     },
+    /// Give someone in the workspace a permission beyond their role, for as long as it lasts.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-grant")]
+    Grant {
+        /// Who it is for: `member:<person id>`, `agent:<agent id>` or `app:<app id>`.
+        #[param("member:<person id>, agent:<agent id> or app:<app id>")]
+        subject: String,
+        /// What it allows, by its key: `network`, `read-files` or `edit-files`.
+        #[param("network, read-files or edit-files")]
+        permission: String,
+        /// When it ends, in Unix milliseconds; none keeps it until it is taken back.
+        #[param("When it ends, in Unix milliseconds; none keeps it until it is taken back.")]
+        until: Option<u64>,
+    },
+    /// Hand the workspace in front to a member, who becomes its owner.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-transfer-ownership")]
+    TransferOwnership {
+        /// The member, by their person id in the list.
+        #[param("The member, by their person id in the list.")]
+        person: String,
+    },
+    /// Open the workspace's activity, where its history shows what was done in it.
+    #[effect(own_device, kind = "read")]
+    #[effect(label = "session-access-review-activity")]
+    ReviewActivity,
 }
 
 /// The workspace's grants, as the session publishes them: its declared type.
@@ -394,6 +423,9 @@ pub(crate) struct Served {
     wake: tilo_service::Wake,
     /// The emoji record followed for the workspace and person in front.
     emoji: RefCell<Option<EmojiOpen>>,
+    /// What a page asked the session to open: the workspace's activity, as the shell's own Review
+    /// activity opens it.
+    asks: Rc<RefCell<Vec<DesktopAsk>>>,
 }
 
 /// The workspace's emoji, followed as the person at this desktop: the record, and the workspace
@@ -455,7 +487,15 @@ impl Served {
             daemon,
             wake,
             emoji: RefCell::new(None),
+            asks: Rc::new(RefCell::new(Vec::new())),
         }
+    }
+
+    /// What a page's asks reach: the session, so Review activity opens the workspace's activity
+    /// there as the shell's own does. A host with no asks of its own keeps an empty queue.
+    pub(crate) fn with_asks(mut self, asks: Rc<RefCell<Vec<DesktopAsk>>>) -> Self {
+        self.asks = asks;
+        self
     }
 
     /// What the reading is made from now: the workspaces' governance, the device's chosen files
@@ -891,6 +931,59 @@ impl Served {
             },
             answer,
         )
+    }
+
+    /// Give `subject` the permission `permission` in the workspace in front, for as long as
+    /// `until` says: the same grant a chooser writes, checked by the workspace's governance as
+    /// the person at this desktop. A subject the workspace does not hold, or an end already
+    /// past, makes no change.
+    fn grant(
+        &self,
+        subject: &str,
+        permission: &str,
+        until: Option<u64>,
+    ) -> Result<Started, ApiError> {
+        let (subject, permission) = (subject.to_owned(), permission.to_owned());
+        let answer = serde_json::json!({
+            "granted": subject,
+            "permission": permission,
+        });
+        self.change_in_front(
+            move |workspace, actor| {
+                use tilo_session_core::desktop::workspace_settings as domain;
+                let now = tilo_clock::unix_now_ms();
+                let Some(draft) = domain::draft_for(workspace, &subject, &permission, until, now)
+                else {
+                    return Ok(domain::PolicyEdit::default());
+                };
+                domain::apply_grant_draft(workspace, actor, &draft)
+            },
+            answer,
+        )
+    }
+
+    /// Hand the workspace in front to `person`, who becomes its owner: the workspace's own rule
+    /// decides, and refuses it from anyone but its owner.
+    fn transfer_ownership(&self, person: &str) -> Result<Started, ApiError> {
+        let person = person.to_owned();
+        let answer = serde_json::json!({ "owner": person });
+        self.change_in_front(
+            move |workspace, actor| {
+                tilo_session_core::desktop::workspace_settings::transfer_ownership(
+                    workspace, actor, &person,
+                )
+            },
+            answer,
+        )
+    }
+
+    /// Ask the session to open the workspace's activity, where its history shows what was done
+    /// in it: the same view the shell's own Review activity opens.
+    fn review_activity(&self) -> Started {
+        self.asks
+            .borrow_mut()
+            .push(DesktopAsk::Intent(ChromeIntent::ShowActivity));
+        Started::Done(tilo_actions::ActionOutput::default())
     }
 
     /// Have the next app open `resource` for everyone in the workspace in front.
@@ -1432,6 +1525,13 @@ impl Service for Served {
                 kind,
                 action,
             } => self.reset_agent_exception(&agent, &person, &app, &kind, &action),
+            AccessEffect::Grant {
+                subject,
+                permission,
+                until,
+            } => self.grant(&subject, &permission, until),
+            AccessEffect::TransferOwnership { person } => self.transfer_ownership(&person),
+            AccessEffect::ReviewActivity => Ok(self.review_activity()),
             AccessEffect::AddEmoji { name, path } => self.add_emoji(&name, &path),
             AccessEffect::RemoveEmoji { name } => self.remove_emoji(&name),
         }
@@ -1651,23 +1751,60 @@ fn governance_of(
             })
         })
         .collect();
+    // Who the composer may give a permission to, what it may give, and for how long: the same
+    // choices the shell's own permissions tab offers, in its order, read here for the page.
+    let can_administer = workspace.may_administer(person);
+    let (subjects, permissions, expiries) = grant_composer(workspace, person);
     serde_json::json!({
         "workspace": workspace.id().to_string(),
         "name": workspace.name,
         "you": person,
         "owner": workspace.policy.owner.clone().unwrap_or_default(),
         "can_govern": can_set_role,
-        "can_administer": workspace.may_administer(person),
+        "can_administer": can_administer,
         "can_rename": can_rename,
         "can_invite": can_invite,
+        "can_grant": can_administer,
+        "can_transfer": workspace.policy.is_owner(person),
         "roles": roles,
         "custom_roles": custom_roles,
         "people": people,
         "holders": holders,
+        "subjects": subjects,
+        "permissions": permissions,
+        "expiries": expiries,
         "sole_member": sole_member,
         "leavable": tree.workspaces.len() > 1 && !sole_member,
         "deletable": deletable,
     })
+}
+
+/// The composer's choices for `workspace` read as `person`: who a permission may be given to, what
+/// it may allow, and how long it may last, in the order the shell's own permissions tab offers
+/// them.
+fn grant_composer(workspace: &Workspace, person: &str) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
+    let apps = crate::workspace_settings::Directory::default();
+    let subjects: Vec<Value> =
+        tilo_session_core::desktop::workspace_settings::grant_recipients(workspace)
+            .iter()
+            .filter_map(|subject| {
+                let key =
+                    tilo_session_core::desktop::workspace_settings::grant_recipient_key(subject)?;
+                Some(serde_json::json!({
+                    "key": key,
+                    "label": subject.display(workspace, person, &apps),
+                }))
+            })
+            .collect();
+    let choices = |pairs: Vec<(&'static str, String)>| -> Vec<Value> {
+        pairs
+            .into_iter()
+            .map(|(key, label)| serde_json::json!({"key": key, "label": label}))
+            .collect()
+    };
+    let permissions = choices(tilo_session_core::desktop::workspace_settings::grant_choices());
+    let expiries = choices(tilo_session_core::desktop::workspace_settings::lifetime_choices());
+    (subjects, permissions, expiries)
 }
 
 /// Whether this session may delete `workspace` from here: the workspace's own view says, where it
@@ -2426,6 +2563,93 @@ mod tests {
             .expect("the exception goes back to asking");
         let read = served.read(RESOURCE).expect("the reading");
         assert_eq!(read["agent_exceptions"], serde_json::json!([]));
+    }
+
+    /// A permission is given through the workspace's own governance, the workspace is handed to
+    /// another member, and Review activity asks the session to open its history.
+    #[test]
+    fn a_permission_is_granted_the_workspace_is_handed_over_and_activity_opens() {
+        let mut tree = workspace_owned_by("ada");
+        tree.active = tree.workspaces[0].id();
+        tree.workspaces[0]
+            .policy
+            .members
+            .insert("cy".to_owned(), tilo_action_policy::Role::Viewer.into());
+        let handle = DesktopHandle::new(tree, 1);
+        let asks = Rc::new(RefCell::new(Vec::new()));
+        let mut served = Served::new(
+            handle,
+            "ada".to_owned(),
+            None,
+            None,
+            no_outside(),
+            MountMoves::default(),
+            None,
+            test_wake(),
+        )
+        .with_asks(Rc::clone(&asks));
+        let read = served.read(RESOURCE).expect("the reading");
+        let governance = &read["governance"];
+        assert_eq!(governance["can_grant"], serde_json::json!(true));
+        assert_eq!(governance["can_transfer"], serde_json::json!(true));
+        let subjects = governance["subjects"].as_array().expect("the subjects");
+        assert!(
+            subjects
+                .iter()
+                .any(|subject| subject["key"] == serde_json::json!("member:cy")),
+            "the composer offers Cy: {subjects:?}"
+        );
+        assert!(
+            !governance["permissions"]
+                .as_array()
+                .expect("the permissions")
+                .is_empty(),
+            "the composer offers what a permission allows"
+        );
+        assert!(
+            !governance["expiries"]
+                .as_array()
+                .expect("the expiries")
+                .is_empty(),
+            "the composer offers how long it lasts"
+        );
+
+        let grant = Map::from_iter([
+            ("subject".to_owned(), serde_json::json!("member:cy")),
+            ("permission".to_owned(), serde_json::json!("read-files")),
+        ]);
+        served
+            .invoke(RESOURCE, "grant", &grant)
+            .expect("the permission is given");
+        let held = served
+            .handle
+            .read(|tree| tree.workspaces[0].sandbox.clone());
+        assert!(
+            held.iter()
+                .any(|capability| capability.grantee == Grantee::person("cy")),
+            "Cy holds the permission it was given: {held:?}"
+        );
+
+        let transfer = Map::from_iter([("person".to_owned(), serde_json::json!("cy"))]);
+        served
+            .invoke(RESOURCE, "transfer-ownership", &transfer)
+            .expect("the workspace is handed over");
+        assert!(
+            served
+                .handle
+                .read(|tree| tree.workspaces[0].policy.is_owner("cy")),
+            "the workspace is Cy's"
+        );
+
+        served
+            .invoke(RESOURCE, "review-activity", &Map::new())
+            .expect("the activity is asked for");
+        assert!(
+            asks.borrow()
+                .iter()
+                .any(|ask| matches!(ask, DesktopAsk::Intent(ChromeIntent::ShowActivity))),
+            "the session is asked to open the workspace's activity"
+        );
     }
 
     /// A role change and a removal are the workspace's own: the reading shows the change, and a

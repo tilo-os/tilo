@@ -61,6 +61,22 @@ const ACCESS: &str = r#"{
     "can_administer": true,
     "can_rename": true,
     "can_invite": true,
+    "can_grant": true,
+    "can_transfer": true,
+    "subjects": [
+      {"key": "member:bo", "label": "Bo"},
+      {"key": "member:cy", "label": "Cy"},
+      {"key": "app:so.tilo.notes", "label": "Notes"}
+    ],
+    "permissions": [
+      {"key": "network", "label": "Reach the network"},
+      {"key": "read-files", "label": "Read the workspace's files"},
+      {"key": "edit-files", "label": "Change the workspace's files"}
+    ],
+    "expiries": [
+      {"key": "always", "label": "Always"},
+      {"key": "until", "label": "Until"}
+    ],
     "sole_member": false,
     "holders": [
       {"device": "aa11", "name": "Kitchen NAS", "reads": true, "cloud": false},
@@ -225,7 +241,7 @@ fn changing_a_role_and_removing_a_member_are_the_workspaces_verbs() {
 /// own verb; a kind of file's opener moves to the next app through the workspace's own verbs.
 #[test]
 fn permissions_and_default_apps_change_through_the_workspaces_verbs() {
-    let (host, view) = access_page();
+    let (host, mut view) = access_page();
     let sent = Sent::new();
     host.runtime().set_invoker(sent.clone());
     let shown = texts(&view);
@@ -237,6 +253,17 @@ fn permissions_and_default_apps_change_through_the_workspaces_verbs() {
     }
     let take_back = crate::fixtures::labelled(view.tree(), "ui.Button", "Take it back");
     view.press_answering(&host, &me(), &take_back)
+        .expect("the grant asks first");
+    view.poll_patches().expect("the question draws");
+    let dialog = view
+        .tree()
+        .of_kind("ui.ModalDialog")
+        .into_iter()
+        .find(|node| node.props.get("open") == Some(&Value::Bool(true)))
+        .expect("the revoke question")
+        .key
+        .clone();
+    view.fire_answering(&host, &me(), &dialog, "act_primary")
         .expect("the grant is taken back");
     let asked = sent.last_args_on("tilo.workspace", "revoke");
     assert_eq!(
@@ -267,6 +294,83 @@ fn permissions_and_default_apps_change_through_the_workspaces_verbs() {
             "tilo.workspace".to_owned(),
             "next-personal-default".to_owned()
         )
+    );
+}
+
+/// The composer gives a permission through the workspace's own verb: who, what and how long it
+/// offers are the session's, and the grant names the first of each until the person picks.
+#[test]
+fn a_permission_is_granted_from_the_composer() {
+    let (host, view) = access_page();
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    let shown = texts(&view);
+    assert!(
+        shown.iter().any(|text| text.contains("Grant a permission")),
+        "the composer stands under Permissions: {shown:?}"
+    );
+    let grant = crate::fixtures::labelled(view.tree(), "ui.Button", "Grant");
+    view.press_answering(&host, &me(), &grant)
+        .expect("the permission is given");
+    let asked = sent.last_args_on("tilo.workspace", "grant");
+    for (named, value) in [
+        ("subject", Value::text("member:bo")),
+        ("permission", Value::text("network")),
+    ] {
+        assert_eq!(
+            asked
+                .iter()
+                .find(|(asked, _)| asked == named)
+                .map(|(_, value)| value.clone()),
+            Some(value),
+            "the grant names {named}: {asked:?}"
+        );
+    }
+}
+
+/// Handing the workspace over asks first, then is the workspace's own verb for the member.
+#[test]
+fn the_workspace_is_handed_over_after_a_question() {
+    let (host, mut view) = access_page();
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    let hand = crate::fixtures::labelled(view.tree(), "ui.Button", "Hand over");
+    view.press_answering(&host, &me(), &hand)
+        .expect("the question opens");
+    view.poll_patches().expect("the question draws");
+    let dialog = view
+        .tree()
+        .of_kind("ui.ModalDialog")
+        .into_iter()
+        .find(|node| node.props.get("open") == Some(&Value::Bool(true)))
+        .expect("the transfer question")
+        .key
+        .clone();
+    view.fire_answering(&host, &me(), &dialog, "act_primary")
+        .expect("the workspace is handed over");
+    let asked = sent.last_args_on("tilo.workspace", "transfer-ownership");
+    assert_eq!(
+        asked
+            .iter()
+            .find(|(named, _)| named == "person")
+            .map(|(_, value)| value.clone()),
+        Some(Value::text("cy")),
+        "the hand-over names the member: {asked:?}"
+    );
+}
+
+/// Review activity is the workspace's own verb, which asks the session to open its history.
+#[test]
+fn review_activity_is_the_workspaces_own_verb() {
+    let (host, view) = access_page();
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    let review = crate::fixtures::labelled(view.tree(), "ui.Button", "Review activity");
+    view.press_answering(&host, &me(), &review)
+        .expect("the activity is asked for");
+    assert_eq!(
+        sent.called(),
+        ("tilo.workspace".to_owned(), "review-activity".to_owned())
     );
 }
 

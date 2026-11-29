@@ -5242,6 +5242,26 @@ mod surface_tests {
                 ],
             },
             {
+                "id": "grant",
+                "kind": "outside",
+                "params": [
+                    { "name": "subject", "required": true, "schema": { "type": "string" } },
+                    { "name": "permission", "required": true, "schema": { "type": "string" } },
+                    { "name": "until", "required": false, "schema": { "type": "integer" } },
+                ],
+            },
+            {
+                "id": "transfer-ownership",
+                "kind": "outside",
+                "params": [
+                    { "name": "person", "required": true, "schema": { "type": "string" } },
+                ],
+            },
+            {
+                "id": "review-activity",
+                "kind": "read",
+            },
+            {
                 "id": "add-emoji",
                 "kind": "outside",
                 "params": [
@@ -5435,13 +5455,26 @@ mod surface_tests {
                     { "name": "can_administer", "type": "bool", "title": "Whether the person reading it administers it: its roles, rules and grants." },
                     { "name": "can_rename", "type": "bool", "title": "Whether the person reading it renames it." },
                     { "name": "can_invite", "type": "bool", "title": "Whether the person reading it invites people." },
+                    { "name": "can_grant", "type": "bool", "title": "Whether the person reading it gives a permission beyond a role." },
+                    { "name": "can_transfer", "type": "bool", "title": "Whether the person reading it hands the workspace to another member." },
                     { "name": "roles", "type": { "list": { "named": "RoleChoice" } }, "title": "The roles a member may be given, least to most." },
                     { "name": "custom_roles", "type": { "list": { "named": "CustomRole" } }, "title": "The roles this workspace defines for itself." },
                     { "name": "people", "type": { "list": { "named": "Person" } }, "title": "Everyone in the workspace, owner first." },
                     { "name": "holders", "type": { "list": { "named": "Holder" } }, "title": "Where the workspace is kept: each device holding it, and what each reads of it." },
+                    { "name": "subjects", "type": { "list": { "named": "GrantChoice" } }, "title": "Who the composer may give a permission to, in its order." },
+                    { "name": "permissions", "type": { "list": { "named": "GrantChoice" } }, "title": "What a permission may allow, in the composer's order." },
+                    { "name": "expiries", "type": { "list": { "named": "GrantChoice" } }, "title": "How long a permission may last, longest first." },
                     { "name": "sole_member", "type": "bool", "title": "Whether the person reading it is the only one in the workspace." },
                     { "name": "leavable", "type": "bool", "title": "Whether it may be left here: there is another workspace to go to and someone to stay for." },
                     { "name": "deletable", "type": "bool", "title": "Whether it may be deleted from here: it is the person's own, alone, and on no other device." },
+                ],
+            },
+            {
+                "name": "GrantChoice",
+                "doc": "One choice the grant composer offers: a subject, a permission or an expiry.",
+                "fields": [
+                    { "name": "key", "type": "text", "title": "What a grant names it by." },
+                    { "name": "label", "type": "text", "title": "What it is called, in the person's words." },
                 ],
             },
             {

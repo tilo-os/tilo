@@ -13,6 +13,21 @@ view workspace_pane() {
     state confirming_delete: Bool = false
     state invite_role: Text = "Editor"
     state invite_name: Text = ""
+    // The grant composer: who, what and for how long, first in the session's order until the
+    // person picks, and the day and time an `until` permission ends.
+    state grant_who: Text = ""
+    state grant_what: Text = ""
+    state grant_expiry: Text = ""
+    state grant_day: Option<Time> = .none
+    state grant_at: Option<Time> = .none
+    // The change asked about before it is made: handing the workspace over, or taking a
+    // permission back.
+    state confirming_transfer: Bool = false
+    state transfer_to: Text = ""
+    state transfer_name: Text = ""
+    state confirming_revoke: Bool = false
+    state revoke_id: Text = ""
+    state revoke_holder: Text = ""
     let access = workspace.access
     if let gov = access.governance {
         ui.Section("This workspace") {
@@ -132,6 +147,25 @@ view workspace_pane() {
                     role: .caption,
                 )
             }
+            ui.ModalDialog(
+                title: "Hand the workspace over?",
+                description: "It becomes theirs: they decide who is in it, what each of them may do, and what you keep. This cannot be undone.",
+                secondary: "Keep it",
+                tertiary: "Review activity first",
+                primary: "Hand it over",
+                destructive: true,
+                open: confirming_transfer,
+            ) {
+                on act_primary: workspace.access
+                    .transfer_ownership(person: transfer_to)
+                    .then(set(confirming_transfer, false))
+                on act_secondary: set(confirming_transfer, false)
+                on act_tertiary: workspace.access
+                    .review_activity()
+                    .then(set(confirming_transfer, false))
+                on dismiss: set(confirming_transfer, false)
+                ui.Text("To {transfer_name}", role: .caption, secondary: true)
+            }
         }
         ui.Section("People") {
             ui.Text(
@@ -205,6 +239,17 @@ view workspace_pane() {
                                     size: .small,
                                 ) {
                                     on press: workspace.access.remove_member(person: person.person)
+                                }
+                            }
+                            if gov.can_transfer and not person.you and not person.owner {
+                                ui.Button("Hand over", role: .secondary, size: .small) {
+                                    on press: set(transfer_to, person.person)
+                                        .then(
+                                            set(transfer_name, person_name(person)),
+                                        )
+                                        .then(
+                                            set(confirming_transfer, true),
+                                        )
                                 }
                             }
                         }
@@ -447,6 +492,75 @@ view workspace_pane() {
             role: .caption,
             secondary: true,
         )
+        if let gov = access.governance {
+            if gov.can_grant {
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.Button("Review activity", icon: .history) {
+                        on press: workspace.access.review_activity()
+                    }
+                }
+                let subject = gov.subjects.find(x -> x.key == grant_who) ?? gov.subjects.first()
+                let permission = gov.permissions.find(x -> x.key == grant_what)
+                    ?? gov.permissions.first()
+                let lasts = if grant_expiry == "" {
+                    gov.expiries.first()?.key ?? ""
+                } else { grant_expiry }
+                ui.Section("Grant a permission") {
+                    if subject == .none {
+                        ui.Text(
+                            "Nobody to grant to yet. Invite someone, or open an app here.",
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
+                    row(gap: .related, align: .start, wrap: true) {
+                        if subject != .none {
+                            ui.Dropdown(
+                                bind: grant_who,
+                                options: gov.subjects.map(x -> x.label),
+                                values: gov.subjects.map(x -> x.key),
+                                caption: "Who",
+                            )
+                        }
+                        if permission != .none {
+                            ui.Dropdown(
+                                bind: grant_what,
+                                options: gov.permissions.map(x -> x.label),
+                                values: gov.permissions.map(x -> x.key),
+                                caption: "What it allows",
+                            )
+                        }
+                    }
+                    ui.Text("For how long", role: .caption, secondary: true)
+                    ui.ToggleGroup(label: "For how long") {
+                        for choice in gov.expiries {
+                            ui.Segment(choice.label, chosen: choice.key == lasts) {
+                                on press: set(grant_expiry, choice.key)
+                            }
+                        }
+                    }
+                    if lasts == "until" {
+                        row(gap: .related, align: .center, wrap: true) {
+                            ui.DateField(label: "Ends on", optional: true) {
+                                on change(picked: Time): set(grant_day, .some(picked))
+                            }
+                            ui.TimePicker(bind: grant_at, label: "At", step: 15)
+                        }
+                    }
+                    row(gap: .related) {
+                        ui.Button("Grant", role: .primary) {
+                            on press: grant_permission(
+                                subject?.key ?? "",
+                                permission?.key ?? "",
+                                lasts,
+                                grant_day,
+                                grant_at,
+                            )
+                        }
+                    }
+                }
+            }
+        }
         let shown = permissions_of(access)
         if shown.is_empty() {
             ui.Text(
@@ -465,12 +579,35 @@ view workspace_pane() {
                         ui.Chip(grant.section, tone: .neutral)
                         if grant.can_revoke {
                             ui.Button("Take it back", icon: .x, role: .destructive, size: .small) {
-                                on press: workspace.access.revoke(id: grant.id)
+                                on press: set(revoke_id, grant.id)
+                                    .then(
+                                        set(revoke_holder, grant.holder),
+                                    )
+                                    .then(
+                                        set(confirming_revoke, true),
+                                    )
                             }
                         }
                     }
                 }
             }
+        }
+        ui.ModalDialog(
+            title: "Take back this permission?",
+            description: "It stops applying at once. Review its activity first if you are unsure.",
+            secondary: "Keep permission",
+            tertiary: "Review activity first",
+            primary: "Take back permission",
+            destructive: true,
+            open: confirming_revoke,
+        ) {
+            on act_primary: workspace.access
+                .revoke(id: revoke_id)
+                .then(set(confirming_revoke, false))
+            on act_secondary: set(confirming_revoke, false)
+            on act_tertiary: workspace.access.review_activity().then(set(confirming_revoke, false))
+            on dismiss: set(confirming_revoke, false)
+            ui.Text(revoke_holder, role: .caption, secondary: true)
         }
     }
     if let documents = access.documents {
@@ -756,6 +893,38 @@ action add_emoji_picture(file: File) (
     label: "Add a picture to the workspace's emoji",
 ) {
     workspace.access.add_emoji(name: "", path: file.url)
+}
+
+/// Give `subject` the permission `permission` for as long as `lasts` says: an `until` one ends
+/// on `day` at the time of day `at`, and is given once both are picked and still ahead.
+action grant_permission(
+    subject: Text,
+    permission: Text,
+    lasts: Text,
+    day: Option<Time>,
+    at: Option<Time>,
+) uses time (label: "Give a permission") {
+    require subject != "" and permission != "" "Choose who it is for and what it allows"
+    require lasts != "until" or grant_ends(day, at, now) != .none "Pick a day and a time still ahead for it to end"
+    workspace.access.grant(
+        subject: subject,
+        permission: permission,
+        until: if lasts == "until" { grant_ends(day, at, now) } else { .none },
+    )
+}
+
+/// The moment a permission picked to end on `day` at the time of day `at` ends, in Unix
+/// milliseconds: none until both are picked, and none for one already past at `moment`.
+fn grant_ends(day: Option<Time>, at: Option<Time>, moment: Time) -> Option<Int> {
+    if let d = day, t = at {
+        let ends = d + (t.time_of_day() - d.time_of_day())
+        if ends > moment {
+            if let epoch = Time.from_wall("UTC", "1970-01-01T00:00:00") {
+                return .some((ends - epoch).seconds() * 1000)
+            }
+        }
+    }
+    return .none
 }
 
 /// One of the workspace's own roles: its name, and a field to rename it.

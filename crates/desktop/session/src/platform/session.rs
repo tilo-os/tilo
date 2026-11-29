@@ -1765,9 +1765,8 @@ impl Session {
             &tilo_rt::app().handle().clone(),
             options.wake.handle(),
         );
-        services
-            .borrow_mut()
-            .add(Box::new(crate::workspace_access::Served::new(
+        services.borrow_mut().add(Box::new(
+            crate::workspace_access::Served::new(
                 handle.clone(),
                 options.person.clone(),
                 view.clone(),
@@ -1782,7 +1781,9 @@ impl Session {
                     tilo_rt::app().handle().clone(),
                 )),
                 options.wake.handle(),
-            )));
+            )
+            .with_asks(std::rc::Rc::clone(&asks)),
+        ));
         // The layouts this machine installs and the keys of the one inspected, drawn for a pane.
         services
             .borrow_mut()
