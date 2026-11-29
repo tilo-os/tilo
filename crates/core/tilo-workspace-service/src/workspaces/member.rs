@@ -1264,6 +1264,24 @@ impl Workspaces {
         Ok(workspace)
     }
 
+    /// Stop syncing every member copy this device keeps: the part that served on this service
+    /// has ended, and a link left running would hold the endpoint it was dialled from open.
+    pub(super) fn let_go_members(&self) {
+        let Ok(mut all) = self.inner.member.syncing.lock() else {
+            return;
+        };
+        let taken = std::mem::take(&mut *all);
+        for (workspace, syncing) in taken {
+            syncing.abort();
+            if let Ok(mut links) = self.inner.member.links.lock() {
+                links.remove(&workspace);
+            }
+            if let Ok(mut ups) = self.inner.member.up.lock() {
+                ups.remove(&workspace);
+            }
+        }
+    }
+
     /// Stop syncing the member copy `workspace`, which this device let go of: its link, its wait
     /// for the group's keys and its answers end with it.
     pub(super) fn let_go_member(&self, workspace: WorkspaceId) {

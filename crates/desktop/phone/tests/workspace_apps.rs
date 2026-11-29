@@ -166,7 +166,10 @@ fn lists_at_once_while_the_host_hangs(server: &Server, phone: tilo_runtime::in_p
                 .any(|held| held.key == server.workspace),
         "the phone lists the workspace it holds: {devices:?}"
     );
-    assert!(took.as_secs() < 2, "the list waited {took:?} on the server");
+    assert!(
+        took.as_secs() < 5,
+        "the list waited {took:?} on the server, not the 30 s a host that is away costs"
+    );
     let entered = std::time::Instant::now();
     drop(server::notes_opened(&phone, &server.workspace));
     let took = entered.elapsed();

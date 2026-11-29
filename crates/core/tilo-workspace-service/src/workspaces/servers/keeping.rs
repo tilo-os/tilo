@@ -575,6 +575,7 @@ impl Workspaces {
         let mut governance = self.governance_changes();
         let mut holds = self.holds_changed();
         let workspaces = Arc::downgrade(&self.inner);
+        let mut stops = self.stops_changed();
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -582,13 +583,24 @@ impl Workspaces {
         runtime.spawn(async move {
             let mut failures = 0_u32;
             loop {
+                if *stops.borrow() {
+                    return;
+                }
                 // What landed while the last pass ran is read by this one, not one pass each.
                 while writes.try_recv().is_ok() {}
                 let unsettled = {
                     let Some(inner) = workspaces.upgrade() else {
                         return;
                     };
-                    match Box::pin(keep_listed(&Self { inner })).await {
+                    let this = Self { inner };
+                    let pass = Box::pin(keep_listed(&this));
+                    // A part that stops during a pass ends with it: the pass can wait on a
+                    // device that is away, and the next part keeps the list itself.
+                    let kept = tokio::select! {
+                        kept = pass => kept,
+                        _ = stops.changed() => return,
+                    };
+                    match kept {
                         Ok(kept) => {
                             if !kept.none() {
                                 tracing::info!(?kept, "this device keeps the person's list");
@@ -635,6 +647,14 @@ impl Workspaces {
                                 return;
                             }
                             true
+                        }
+                        _ = stops.changed() => {
+                            // The part that served on this service has ended: its follower ends
+                            // with it rather than wait out a retry the next part does itself.
+                            if *stops.borrow_and_update() {
+                                return;
+                            }
+                            false
                         }
                         () = &mut retry => break,
                     };

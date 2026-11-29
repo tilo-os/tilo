@@ -485,3 +485,43 @@ async fn a_listed_workspace_whose_device_is_away_is_not_here_with_why_until_it_a
     .await
     .expect("the laptop keeps saying what it misses");
 }
+
+/// A follower that waits out its retry ends when the service it follows on stops: a part that
+/// stops leaves nothing running, and the part that starts next keeps the list itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_follower_waiting_out_its_retry_ends_when_its_service_stops() {
+    let devices = desk_and_laptop().await;
+    let workspaces = devices.laptop.workspaces();
+    // A row of the person's list that names no device keeping it is missed without a dial, so
+    // each pass is quick and the follower reaches its longest wait.
+    let person = workspaces.device_cert().user_public_key;
+    let own = person_workspace_id(&person);
+    for invoke in crate::workspaces::person_list::listing(&devices.made, "Desk", None) {
+        crate::workspaces::person_workspace::apply_on(workspaces, &own, IDENTITY_LIST, invoke)
+            .await
+            .expect("the person's list names it");
+    }
+    let passes = workspaces.inner.list_passes.load(Ordering::Relaxed);
+    tilo_test_env::within("the follower misses it again and again", async {
+        while workspaces.inner.list_passes.load(Ordering::Relaxed) < passes + 5 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let watched = workspaces.stops_watched();
+    assert!(watched > 0, "the follower waits for its service to stop");
+    let stopping = std::time::Instant::now();
+    workspaces.stop();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while workspaces.stops_watched() >= watched {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the follower ends with its service");
+    let took = stopping.elapsed();
+    assert!(
+        took < std::time::Duration::from_millis(500),
+        "the follower waited {took:?} out after its service stopped"
+    );
+}

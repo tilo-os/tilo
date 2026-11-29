@@ -2076,6 +2076,9 @@ impl Workspaces {
         // the device's broker back, so the broker outlives the part while it is kept.
         self.inner.jobs.let_go();
         self.inner.stops.send_replace(true);
+        // The links to the devices serving this device's member copies end with the part: a
+        // link left running would hold the endpoint it was dialled from open.
+        self.let_go_members();
     }
 
     /// Whether the part that served on this service has ended ([`Workspaces::stop`]).
@@ -2091,6 +2094,13 @@ impl Workspaces {
     #[must_use]
     pub fn stops_changed(&self) -> tokio::sync::watch::Receiver<bool> {
         self.inner.stops.subscribe()
+    }
+
+    /// How many wait for this service to stop: the follower of the person's list, each loop that
+    /// waits out a retry, and whoever else asked. One fewer once a waiter has ended.
+    #[must_use]
+    pub fn stops_watched(&self) -> usize {
+        self.inner.stops.receiver_count()
     }
 
     /// Hold the operator's kill switch: from now on the entry admits nobody new while the mode

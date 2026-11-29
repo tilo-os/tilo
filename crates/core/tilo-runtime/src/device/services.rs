@@ -2399,24 +2399,36 @@ impl Daemon {
                 if own.confined().is_some() || own.keeps(own_workspace).await {
                     return;
                 }
-                let entered = match asked
-                    .listed(&person_key, &WorkspaceLabels::new(), Some(&person))
-                    .await
-                {
-                    Ok(listed) => match listed
-                        .workspaces
-                        .first()
-                        .map(tilo_server_protocol::workspaces::ListedWorkspace::entered_at)
+                // The part's stop ends an ask on its way too: a host that is away holds the
+                // answer, and the part that starts next asks again.
+                let mut stops = own.copies().stops_changed();
+                if *stops.borrow() {
+                    return;
+                }
+                let attempt = async {
+                    match asked
+                        .listed(&person_key, &WorkspaceLabels::new(), Some(&person))
+                        .await
                     {
-                        Some(Ok(hint)) => own
-                            .copies()
-                            .hold_as_member(own_workspace, &hint)
-                            .await
-                            .map(drop),
-                        Some(Err(why)) => Err(why),
-                        None => Err("the person's list does not name it yet".to_owned()),
-                    },
-                    Err(why) => Err(why),
+                        Ok(listed) => match listed
+                            .workspaces
+                            .first()
+                            .map(tilo_server_protocol::workspaces::ListedWorkspace::entered_at)
+                        {
+                            Some(Ok(hint)) => own
+                                .copies()
+                                .hold_as_member(own_workspace, &hint)
+                                .await
+                                .map(drop),
+                            Some(Err(why)) => Err(why),
+                            None => Err("the person's list does not name it yet".to_owned()),
+                        },
+                        Err(why) => Err(why),
+                    }
+                };
+                let entered = tokio::select! {
+                    entered = attempt => entered,
+                    _ = stops.changed() => return,
                 };
                 let Err(why) = entered else {
                     return;
@@ -2426,8 +2438,16 @@ impl Daemon {
                     retry_in_s = pause.as_secs(),
                     "the person's own workspace is not kept here yet"
                 );
-                drop((own, asked));
-                tokio::time::sleep(pause).await;
+                drop(asked);
+                // Waited out, ending at once when the part stops.
+                tokio::select! {
+                    () = tokio::time::sleep(pause) => {}
+                    _ = stops.changed() => {}
+                }
+                if own.copies().stopped() {
+                    return;
+                }
+                drop(own);
                 pause = pause.saturating_mul(2).min(PERSONS_WORKSPACE_LONGEST_PAUSE);
             }
         });
@@ -2952,10 +2972,17 @@ impl Daemon {
                 let mut pause = PERSONS_WORKSPACE_FIRST_PAUSE;
                 let mut attempt = !kept_here;
                 loop {
+                    if entering_with.copies().stopped() {
+                        return;
+                    }
                     if attempt {
                         let entering =
                             super::home::entered_while_running(&entering_with, &cert, &login);
-                        match tokio::time::timeout(crate::daemon::WAITED_WITHIN, entering).await {
+                        let answered = tokio::select! {
+                            answered = tokio::time::timeout(crate::daemon::WAITED_WITHIN, entering) => answered,
+                            _ = stops.changed() => return,
+                        };
+                        match answered {
                             Ok(Ok(())) => return,
                             Ok(Err(why)) => tracing::info!(
                                 %why,
