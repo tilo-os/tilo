@@ -1618,6 +1618,14 @@ impl Session {
         if let Some(view) = &view {
             crate::workspace_apps::lend(Arc::clone(view));
         }
+        // Which of them the person may open is asked of the workspaces through the device's one
+        // dispatch, as the person: the answer an agent and a page are given too.
+        if let Some(dispatch) = app_wire
+            .as_ref()
+            .and_then(|app_wire| app_wire.dispatch.clone())
+        {
+            crate::workspace_apps::ask_as(dispatch, &options.person);
+        }
         // The session's own controls, served beside its services: an app
         // reads what they are now and invokes what changes them the way it
         // does every other resource of this device's.

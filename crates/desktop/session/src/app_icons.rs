@@ -355,6 +355,13 @@ pub(crate) fn set_wake(wake: Arc<dyn Fn() + Send + Sync>) {
     tilo_ui_base::icons::set_app_artwork(Arc::new(app_art));
 }
 
+/// Wake the loop, as artwork that became ready does: for an answer that arrived off its thread.
+pub(crate) fn wake_loop() {
+    if let Some(wake) = registry().wake.lock_recover().as_ref() {
+        wake();
+    }
+}
+
 struct Registry {
     /// Each icon's pixels at each size; `None` once a theme was found not to have it.
     answers: Mutex<BTreeMap<(String, u32), Option<ui::peniko::ImageData>>>,

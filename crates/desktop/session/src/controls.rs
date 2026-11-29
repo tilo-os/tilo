@@ -358,23 +358,51 @@ pub(crate) struct SessionControls {
     reading: Rc<RefCell<ControlsReading>>,
     /// The reading last reported, so a pass that changed nothing is no revision.
     published: RefCell<Option<ControlsReading>>,
-    /// The app lists' generation last reported: an app installed or taken away moves it.
+    /// The app lists' generation last reported: an app installed or taken away moves it, and so
+    /// does an answer that changed which apps the person may open.
     apps: u64,
 }
 
 /// The applications this device lists as `session:apps`: the apps its workspaces run and the
-/// packages installed here.
+/// packages installed here, each one the person may open, as the workspace answers it.
 fn installed_apps() -> Apps {
+    let packages = crate::app_icons::app_lists_snapshot()
+        .map(|(_, lists)| {
+            lists
+                .applications
+                .iter()
+                .map(|app| App {
+                    key: app.id.clone(),
+                    name: app.title.clone(),
+                    icon: tilo_ui_base::icons::app_glyph(&app.id, app.category.as_deref())
+                        .name()
+                        .to_owned(),
+                    category: app.category.clone().unwrap_or_default(),
+                    pending: None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     #[cfg(target_os = "linux")]
-    let workspace_apps: Vec<tilo_runtime::in_process::App> = crate::workspace_apps::current();
+    let (workspace_apps, may_open) = {
+        let (apps, may_open) = crate::workspace_apps::current();
+        (apps, Some(may_open))
+    };
+    // No workspace answers what its person may open on this platform: what is installed here is
+    // theirs.
     #[cfg(not(target_os = "linux"))]
-    let workspace_apps: Vec<tilo_runtime::in_process::App> = Vec::new();
-    listed_apps(workspace_apps)
+    let (workspace_apps, may_open) = (Vec::new(), None);
+    listed_apps(workspace_apps, packages, may_open.as_ref())
 }
 
-/// [`installed_apps`] for the apps `workspace_apps` names the workspaces run, each first and an
-/// app named by both once.
-fn listed_apps(workspace_apps: Vec<tilo_runtime::in_process::App>) -> Apps {
+/// [`installed_apps`] for the apps `workspace_apps` names the workspaces run, each first, and
+/// this computer's `packages` the person may open (`may_open`, every one where nothing answers
+/// it): an app named by both once.
+fn listed_apps(
+    workspace_apps: Vec<tilo_runtime::in_process::App>,
+    packages: Vec<App>,
+    may_open: Option<&std::collections::BTreeSet<String>>,
+) -> Apps {
     let mut installed: Vec<App> = workspace_apps
         .into_iter()
         .map(|row| App {
@@ -385,19 +413,10 @@ fn listed_apps(workspace_apps: Vec<tilo_runtime::in_process::App>) -> Apps {
             pending: row.pending,
         })
         .collect();
-    if let Some((_, lists)) = crate::app_icons::app_lists_snapshot() {
-        for app in lists.applications.iter().map(|app| App {
-            key: app.id.clone(),
-            name: app.title.clone(),
-            icon: tilo_ui_base::icons::app_glyph(&app.id, app.category.as_deref())
-                .name()
-                .to_owned(),
-            category: app.category.clone().unwrap_or_default(),
-            pending: None,
-        }) {
-            if !installed.iter().any(|row| row.key == app.key) {
-                installed.push(app);
-            }
+    for app in packages {
+        let theirs = may_open.is_none_or(|may_open| may_open.contains(&app.key));
+        if theirs && !installed.iter().any(|row| row.key == app.key) {
+            installed.push(app);
         }
     }
     Apps {
@@ -473,6 +492,8 @@ impl Service for SessionControls {
 
     fn poll(&mut self) -> bool {
         let apps = crate::app_icons::app_lists_snapshot().map_or(0, |(generation, _)| generation);
+        #[cfg(target_os = "linux")]
+        let apps = apps.wrapping_add(crate::workspace_apps::generation());
         let apps_moved = std::mem::replace(&mut self.apps, apps) != apps;
         let now = self.reading.borrow().clone();
         let mut published = self.published.borrow_mut();
@@ -705,7 +726,7 @@ mod tests {
                 category: String::new(),
                 pending: Some(reason.into()),
             };
-            let listed = listed_apps(vec![app]);
+            let listed = listed_apps(vec![app], Vec::new(), None);
             assert!(
                 listed
                     .installed
@@ -744,6 +765,30 @@ mod tests {
             ] {
                 assert_eq!(personal(id), Some(true), "{id} stays the person's own");
             }
+        }
+
+        phase a_package_the_person_may_not_open_is_not_listed;
+        {
+            let package = |key: &str, name: &str| App {
+                key: key.into(),
+                name: name.into(),
+                icon: String::new(),
+                category: String::new(),
+                pending: None,
+            };
+            let packages = vec![
+                package("so.tilo.notes", "Notes"),
+                package("so.tilo.vault", "Vault"),
+            ];
+            let may_open = std::collections::BTreeSet::from(["so.tilo.notes".to_owned()]);
+            let listed = listed_apps(Vec::new(), packages, Some(&may_open));
+            let keys: Vec<&str> = listed.installed.iter().map(|app| app.key.as_str()).collect();
+            assert_eq!(
+                keys,
+                ["so.tilo.notes"],
+                "the person is listed the apps they may open, {:?}, and not Vault: {keys:?}",
+                may_open
+            );
         }
     }
 }
