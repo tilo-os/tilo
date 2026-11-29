@@ -98,10 +98,14 @@ class NestedSessionBuildTests(unittest.TestCase):
     def test_each_piece_check_names_the_build_its_script_runs(self):
         # t starts a piece's job on a kept build of the units its `cargo` names, and main warms
         # those: a script that ran another build would compile its units afresh on every commit,
-        # and a checkout made from main would find none of its own builds kept.
+        # and a checkout made from main would find none of its own builds kept. Asked in a t job,
+        # whose compiles go through t's wrapper, as in a person's checkout.
+        environment = dict(os.environ, RUSTC_WRAPPER="/run/t/wrapper")
+        for name in ("TILO_ENV_RUNTIME", "TILO_ENV_RUNTIME_TREES"):
+            environment.pop(name, None)
         printed = subprocess.run(
             ["bash", "dist/dev/nested-session-build.sh", "--builds"],
-            cwd=ROOT, capture_output=True, text=True, check=True,
+            cwd=ROOT, env=environment, capture_output=True, text=True, check=True,
         ).stdout.splitlines()
         builds = {selection(line.split()) for line in printed}
         project = tomllib.loads((ROOT / "t.toml").read_text())

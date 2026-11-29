@@ -61,7 +61,7 @@ cp -p "$(rustc --print target-libdir)/$needed_std" "$out/"
 # On t nothing is recorded: the check's key, every file its job read, says which tree made it,
 # and the record hashes every file of the tree, which would make each of them an input and
 # rebuild the runtime for any commit at all. Whoever takes the build from t records it then.
-if [[ -z ${T_RUN_ID:-}${T_COMMIT:-} ]]; then
+if [[ ${RUSTC_WRAPPER:-} != /run/t/wrapper && -z ${T_RUN_ID:-} ]]; then
     "$repo_root/dist/dev/build-provenance.sh" write "$out" "$target/thin-dev"
 fi
 printf 'built the thin tilolang runtime in %s\n' "$out"

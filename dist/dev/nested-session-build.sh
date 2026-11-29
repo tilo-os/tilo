@@ -81,8 +81,10 @@ cd "$repo_root"
 arch=$(uname -m)
 target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
 out=${out:-$target/nested-session}
+# A t job: its compiles go through t's compiler cache (the wrapper every job is given, as
+# os/scripts/build-thin-apps.sh tells it), and t names the run.
 in_t_job=
-[[ -z ${T_RUN_ID:-}${T_COMMIT:-} ]] || in_t_job=1
+if [[ ${RUSTC_WRAPPER:-} == /run/t/wrapper || -n ${T_RUN_ID:-} ]]; then in_t_job=1; fi
 # Every piece from t: a person's checkout with t at hand, outside a t job.
 from_t=
 if [[ -z $in_t_job ]] && command -v t >/dev/null; then from_t=1; fi
@@ -94,7 +96,7 @@ for app in $apps; do
 done
 # Before anything builds: a t job assembling the session is handed the env-runtime by its need, and never resolves a
 # registry image by name, which is egress no check pins.
-if [[ -n $in_t_job && -z $piece && -z ${TILO_ENV_RUNTIME:-}${TILO_ENV_RUNTIME_TREES:-} ]]; then
+if [[ -n $in_t_job && -z $piece$print_builds && -z ${TILO_ENV_RUNTIME:-}${TILO_ENV_RUNTIME_TREES:-} ]]; then
     echo 'the env-runtime comes from the env-runtime-dev check: a t job names its output in TILO_ENV_RUNTIME' >&2
     exit 1
 fi
