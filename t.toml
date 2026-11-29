@@ -3187,6 +3187,31 @@ outputs = ["/target/publish/web-entry/bundle/**"]
 git = true
 default = false
 
+# The development image's bundle (`build.sh --profile check`): release optimisation without the
+# whole-program link, as `lounge-check` is to the native release. A dispatch publishes the dev
+# channel, whose image need not be the release's bytes, and a change to one crate then compiles
+# that crate and relinks instead of rerunning the link over the whole module. A release tag builds
+# `web-entry-bundle`; image-web-entry takes whichever its run has (see there).
+[[check]]
+name = "web-entry-dev-wasm"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash tools/ci/publish/web-entry-bundle.sh wasm /target/publish/web-entry-dev/wasm check"
+needs = ["test-assets"]
+env = { CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets" }
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/web-entry-dev/wasm/**"]
+on = ["dispatch"]
+
+[[check]]
+name = "web-entry-dev-bundle"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash tools/ci/publish/web-entry-bundle.sh bundle /target/publish/web-entry-dev/bundle /target/publish/web-entry-dev/wasm check"
+needs = ["web-entry-dev-wasm"]
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/web-entry-dev/bundle/**"]
+git = true
+on = ["dispatch"]
+
 # The dates the images below are built at, oci-build.sh's SOURCE_DATE_EPOCH: the commit time of
 # the newest commit that changed a file the image is built from (`source-date.sh`). Only these
 # read Git, so only they are kept per commit, and each takes a second; an image build needs the
@@ -8259,15 +8284,31 @@ needs = ["web-entry-bundle", "docs-site"]
 outputs = ["/target/publish/web-entry/context/**"]
 git = true
 requires = ["arch=x86_64"]
-default = false
+# The release image's context: a release tag's run builds it for image-web-entry, and the checks
+# of the local stack need it directly.
+on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
+
+# The development image's context, from the development bundle: what a dispatch publishes to the
+# dev channel.
+[[check]]
+name = "image-web-entry-dev-context"
+run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry-dev/context /target/publish/web-entry-dev/bundle /target/docs/site"
+needs = ["web-entry-dev-bundle", "docs-site"]
+outputs = ["/target/publish/web-entry-dev/context/**"]
+git = true
+requires = ["arch=x86_64"]
+on = ["dispatch"]
 
 [[check]]
 name = "image-web-entry"
 # Pulls and builds container images whose packages come from mirrors and registries no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
-run = "bash tools/ci/publish/oci-build.sh /target/publish/web-entry/context /target/publish/web-entry/context/Containerfile /target/publish/web-entry --build-arg SOURCE_REVISION=$(cat /target/publish/web-entry/context/source-revision)\nbash crates/core/tilo-browser-runtime/container/test-image.sh /target/publish/web-entry/image.oci.tar"
-needs = ["image-web-entry-context"]
+# The reference picks the build: a release tag's run has the release context (its `on`), a
+# dispatch on a branch the development one, and a dispatch of a release tag both, where the
+# release is the one built.
+run = "set -eu\nctx=/target/publish/web-entry/context\n[ -d \"$ctx\" ] || ctx=/target/publish/web-entry-dev/context\nbash tools/ci/publish/oci-build.sh \"$ctx\" \"$ctx/Containerfile\" /target/publish/web-entry --build-arg SOURCE_REVISION=$(cat \"$ctx/source-revision\")\nbash crates/core/tilo-browser-runtime/container/test-image.sh /target/publish/web-entry/image.oci.tar"
+optional_needs = ["image-web-entry-context", "image-web-entry-dev-context"]
 outputs = ["/target/publish/web-entry/image.oci.tar", "/target/publish/web-entry/digest"]
 requires = ["arch=x86_64"]
 isolation = "vm"
@@ -8342,9 +8383,10 @@ outputs = ["/target/publish/lounge/binaries/**"]
 # checks that run these programs themselves (e2e, the tilo.sh stack) ask for
 # `lounge-check-binaries` below. A release waits
 # for it, so it gets longer than a check of a change does: the whole-program link grows with the
-# graph and this is the only build of it left.
+# graph and this is the only build of it left. Only a release tag's image carries it (its `on`); a
+# dispatch's development image carries `lounge-check-binaries` (image-lounge-context).
 timeout_secs = 5400
-default = false
+on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
 
 # The same programs, for the checks that run them directly (e2e, the tilo.sh
 # stack): the profile Cargo.toml's `lounge-check` describes, which is release optimisation
@@ -8365,7 +8407,9 @@ outputs = ["/target/publish/lounge-check/binaries/**"]
 # resolves features per selection, so a crate two of them carry is a different unit in each
 # selection that reaches it, and only a unit their selections resolve alike is served to both.
 timeout_secs = 7200
-default = false
+# A dispatch's development Lounge image carries these programs (image-lounge-context), and main
+# builds them on its newest head, so a dispatch near main and the stack's checks find them built.
+on = ["dispatch", "idle"]
 
 # The apps a Lounge runs for its workspace's people (tools/ci/publish/lounge-apps.sh): the
 # launcher each app's process starts in, the Tilo and tilolang runtime bundles, the one key they
@@ -8380,7 +8424,19 @@ needs = ["tilolang-runtime", "lounge-fonts", "lounge-app-programs"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge/apps/**"]
 timeout_secs = 7200
-default = false
+on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
+
+# The development image's apps: packed with `lounge-check` programs that carry the image's
+# launcher (lounge-dev-app-programs), what a dispatch publishes to the dev channel.
+[[check]]
+name = "lounge-dev-apps"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash tools/ci/publish/lounge-apps.sh /target/publish/lounge-dev/apps /target/tilolang-runtime /target/publish/lounge/fonts lounge-check /target/publish/lounge-dev/app-programs"
+needs = ["tilolang-runtime", "lounge-fonts", "lounge-dev-app-programs"]
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/lounge-dev/apps/**"]
+timeout_secs = 7200
+on = ["dispatch"]
 
 # The same apps for the checks that run the Lounge's programs directly (the page checks, the
 # local stack): the launcher built with `dev-overrides`, so it reads the trust list this build
@@ -8412,7 +8468,19 @@ run = "bash tools/ci/publish/lounge-app-programs.sh /target/publish/lounge/app-p
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge/app-programs/**"]
 timeout_secs = 7200
-default = false
+on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
+
+# `lounge-check` programs with the launcher the image ships, not the check's `dev-overrides` one:
+# the development image's. Every program but the launcher is the same build as
+# lounge-check-app-programs', so each finds the other's units.
+[[check]]
+name = "lounge-dev-app-programs"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash tools/ci/publish/lounge-app-programs.sh /target/publish/lounge-dev/app-programs lounge-check image"
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/lounge-dev/app-programs/**"]
+timeout_secs = 7200
+on = ["dispatch"]
 
 [[check]]
 name = "lounge-check-app-programs"
@@ -8434,10 +8502,16 @@ requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge/fonts/**"]
 default = false
 
+# The reference picks the build the image carries. A release tag's run builds the release
+# (lounge-binaries and lounge-apps, by their `on`); a dispatch on a branch builds the
+# development image's: the `lounge-check` programs the stack's checks and main's newest head
+# build too, so a dispatch near main finds most of them built, and the apps packed with the same
+# profile. A dispatch of a release tag has both, and the release is the one packed.
 [[check]]
 name = "image-lounge-context"
-run = "bash tools/ci/publish/lounge-context.sh /target/publish/lounge/context /target/publish/lounge/binaries /target/publish/lounge/fonts /target/publish/lounge/apps"
-needs = ["lounge-binaries", "lounge-fonts", "lounge-apps"]
+run = "set -eu\nset -- /target/publish/lounge/binaries /target/publish/lounge/apps\n[ -d \"$1\" ] || set -- /target/publish/lounge-check/binaries /target/publish/lounge-dev/apps\nbash tools/ci/publish/lounge-context.sh /target/publish/lounge/context \"$1\" /target/publish/lounge/fonts \"$2\""
+needs = ["lounge-fonts"]
+optional_needs = ["lounge-binaries", "lounge-apps", "lounge-check-binaries", "lounge-dev-apps"]
 outputs = ["/target/publish/lounge/context/**"]
 requires = ["arch=x86_64"]
 git = true
@@ -9768,14 +9842,32 @@ env = { CARGO_BUILD_JOBS = "8" }
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/api/binaries/**"]
 timeout_secs = 7200
-default = false
+# A release tag's image carries it; a dispatch's development image carries api-dev-binaries.
+on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
+
+# The development image's programs: the release profile without LTO, its codegen units spread
+# and no line tables (server-binaries.sh's TILO_SERVER_LTO=off, as the development OS is built),
+# so a change compiles the crates it reaches and relinks instead of rerunning the whole-program
+# link. What a dispatch publishes to the dev channel.
+[[check]]
+name = "api-dev-binaries"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash tools/ci/publish/server-binaries.sh api /target/publish/api-dev/binaries"
+env = { CARGO_BUILD_JOBS = "8", TILO_SERVER_LTO = "off" }
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/api-dev/binaries/**"]
+timeout_secs = 7200
+on = ["dispatch"]
 
 [[check]]
 name = "image-api"
 # Fetches from mirrors, registries and release hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/api-build.sh /target/publish/rpm-snapshot/x86_64 /target/publish/rpms/x86_64 /target/publish/api/binaries /target/publish/api"
-needs = ["api-binaries", "image-rpms-x86_64"]
+# The reference picks the programs: a release tag's run has api-binaries (its `on`), a dispatch
+# on a branch api-dev-binaries, and a dispatch of a release tag both, where the release is packed.
+run = "set -eu\nbin=/target/publish/api/binaries\n[ -d \"$bin\" ] || bin=/target/publish/api-dev/binaries\nbash tools/ci/publish/api-build.sh /target/publish/rpm-snapshot/x86_64 /target/publish/rpms/x86_64 \"$bin\" /target/publish/api"
+needs = ["image-rpms-x86_64"]
+optional_needs = ["api-binaries", "api-dev-binaries"]
 # The frozen snapshot is the published set, which only a run that can publish one resolves: on a
 # dispatch that cannot (a main dispatch, whose signing is skipped) the resolver is skipped and the
 # image installs from this run's own image-rpms-x86_64 instead, which oci-sign.sh refuses to sign
