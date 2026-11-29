@@ -3579,22 +3579,44 @@ fn a_volume_key_shows_the_readout_over_the_shell() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = device_session(WIDTH, HEIGHT);
     until_settled(&mut session, |session| says(session, &time(session).clock));
-    for pressed in [true, false] {
-        session
-            .compositor()
-            .input(InputEvent::Key {
-                keycode: VOLUME_UP,
-                pressed,
-            })
-            .expect("the key is taken");
-        session.step(Duration::from_millis(1)).expect("step");
-    }
-    // The pill waits for the level the device settles at, so it stands a pass after the key.
-    until_settled(&mut session, |session| {
-        session
-            .read("session:osd")
-            .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
-    });
+    // The press answers on its own pass: the pill stands at once, showing the level the step
+    // lands on (the fixture plays at 40%, a press is 5%).
+    session
+        .compositor()
+        .input(InputEvent::Key {
+            keycode: VOLUME_UP,
+            pressed: true,
+        })
+        .expect("the key is taken");
+    session.step(Duration::from_millis(1)).expect("step");
+    let osd = session
+        .read("session:osd")
+        .expect("the readout is published");
+    assert_eq!(
+        osd["visible"],
+        serde_json::json!(true),
+        "the key's readout stands on the press's own pass: {osd}"
+    );
+    assert!(
+        osd["level"]
+            .as_f64()
+            .is_some_and(|level| (level - 0.45).abs() < 1e-6),
+        "the pill shows where the step lands before the device answers: {osd}"
+    );
+    session.step(Duration::from_millis(1)).expect("step");
+    assert!(
+        says(&session, "Speakers, 45%"),
+        "the shell draws it within a frame of the press: {:?}",
+        session.accessible_labels()
+    );
+    session
+        .compositor()
+        .input(InputEvent::Key {
+            keycode: VOLUME_UP,
+            pressed: false,
+        })
+        .expect("the key is taken");
+    session.step(Duration::from_millis(1)).expect("step");
     let osd = session
         .read("session:osd")
         .expect("the readout is published");

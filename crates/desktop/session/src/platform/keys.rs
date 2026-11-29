@@ -1,7 +1,8 @@
 //! The keys this device has and the session answers on it: the levels, the media, power, Print and
-//! the virtual terminals, read from the compositor's keysyms, and the apps' shortcuts the portal
+//! keysyms, and the apps' shortcuts the portal
 //! binds. [`NativeKeys`] reads each press into the session's [`Press`] and hands it to the session's
-//! keys; what a device key ran shows its readout once the device answers.
+//! keys; a device key's readout shows the level the step reaches as the press is answered, and
+//! settles to the device's if that differs.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -584,18 +585,18 @@ impl Shared {
             match outcome {
                 Ok(started) => {
                     if let Some(kind) = invocation.readout {
-                        let now = self.reading(kind);
+                        // The press answers on this pass: the pill shows the level the step lands
+                        // on, which the key knows, not the one it left behind.
+                        let now = self.predicted(kind, invocation.address.action.as_str());
+                        self.show_readout(&now);
                         if started == ResourceOperationStart::Accepted {
-                            // The device has not answered yet: the readout waits for the reading
-                            // it settles at, so the pill never arrives showing the level the key
-                            // left behind.
+                            // The device has not answered yet: where its answer differs from what
+                            // the step lands on, the readout settles to it.
                             self.waiting.borrow_mut().push(PendingReadout {
                                 kind,
                                 before: now,
                                 at: Instant::now(),
                             });
-                        } else {
-                            self.show_readout(&now);
                         }
                     }
                 }
@@ -624,6 +625,58 @@ impl Shared {
     /// What a service publishes now, read back from `resource`.
     fn published<T: serde::de::DeserializeOwned>(&self, resource: &str) -> Option<T> {
         self.services.borrow().published(resource)
+    }
+
+    /// The readout `kind` shows as the key's `action` lands, before the device answers: the step
+    /// the key takes is the session's to know, so the pill says where the press goes rather than
+    /// where it found the level.
+    fn predicted(&self, kind: OsdKind, action: &str) -> Osd {
+        let mut osd = self.reading(kind);
+        let Osd::Level(level) = &mut osd else {
+            return osd;
+        };
+        match kind {
+            OsdKind::Volume => match action {
+                "volume-up" => {
+                    level.level = (level.level + tilo_audio_service::sound::VOLUME_STEP).min(1.0);
+                    level.on = true;
+                }
+                "volume-down" => {
+                    level.level = (level.level - tilo_audio_service::sound::VOLUME_STEP).max(0.0);
+                }
+                "toggle-muted" => level.on = !level.on,
+                _ => {}
+            },
+            OsdKind::Brightness => match action {
+                "brightness-up" => {
+                    level.level = (level.level + displays::BRIGHTNESS_STEP).min(1.0);
+                }
+                "brightness-down" => {
+                    level.level = (level.level - displays::BRIGHTNESS_STEP).max(0.0);
+                }
+                _ => {}
+            },
+            OsdKind::KeyboardBacklight => {
+                let now = self
+                    .published::<tilo_system_service::model::KeyboardLight>(KEYBOARD_BACKLIGHT)
+                    .as_ref()
+                    .and_then(tilo_system_service::model::backlight_of);
+                if let Some(light) = now {
+                    let next = match action {
+                        "brighter" => light.step(true),
+                        "dimmer" => light.step(false),
+                        "toggle" => light.toggled(),
+                        _ => light.level,
+                    };
+                    if light.max > 0 {
+                        level.level = (next as f32 / light.max as f32).clamp(0.0, 1.0);
+                    }
+                    level.on = next > 0;
+                }
+            }
+            _ => {}
+        }
+        osd
     }
 
     /// The readout of `kind` as the device's own service publishes it now: naming the device it is
@@ -752,9 +805,6 @@ impl Shared {
                 self.show_readout(&answered);
             } else if now.saturating_duration_since(pending.at) < READOUT_SETTLE {
                 unanswered.push(pending);
-            } else {
-                // The device answered nothing: what the key read stands as it is.
-                self.show_readout(&answered);
             }
         }
         *self.waiting.borrow_mut() = unanswered;
