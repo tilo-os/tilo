@@ -397,25 +397,31 @@ impl Workspaces {
             .map_err(|e| refused(&e))?;
         self.tell_apps_written(&*state.lock().await);
         if installs_a_version {
-            let _ = self.root_installed(workspace, &app).await;
+            let _ = self.root_installed(workspace, &app, None).await;
         }
         let running = state.lock().await.peer().governance().app_version(&app);
         Ok(json!({ "generation": done.generation, "running": running, "invocation": invocation }))
     }
 
-    /// Make the root of `app`, installed in `workspace`: the app's actions on its whole are
-    /// offered from the install on, before anyone opened it. An app this build carries no package
-    /// of is rooted where a window of it opens. Whether this build made the root: `false` for an
-    /// app it carries no package of, which is rooted where a window of it opens, and for one it
-    /// could not make.
-    pub(crate) async fn root_installed(&self, workspace: &str, app: &str) -> bool {
-        if !self
-            .tilolang()
-            .is_some_and(|tilolang| tilolang.records.built_in(app))
+    /// Make the root of `app`, installed in `workspace`, through `package`, the app's package as
+    /// this device has it (`None` for the one this build carries): the app's actions on its whole
+    /// are offered from the install on, before anyone opened it. Whether the root was made:
+    /// `false` for an app this build carries no package of and none was given, which is rooted
+    /// where a window of it opens, and for one it could not make.
+    pub(crate) async fn root_installed(
+        &self,
+        workspace: &str,
+        app: &str,
+        package: Option<&crate::tl_records::Package>,
+    ) -> bool {
+        if package.is_none()
+            && !self
+                .tilolang()
+                .is_some_and(|tilolang| tilolang.records.built_in(app))
         {
             return false;
         }
-        if let Err(error) = self.root_app(workspace, app, None).await {
+        if let Err(error) = self.root_app(workspace, app, package).await {
             tracing::warn!(%workspace, app, %error, "an installed app's root is not made");
             return false;
         }
@@ -467,7 +473,10 @@ impl Workspaces {
         {
             return;
         }
-        if self.root_installed(workspace, &release_rooted.app).await {
+        if self
+            .root_installed(workspace, &release_rooted.app, None)
+            .await
+        {
             self.inner
                 .roots_confirmed
                 .lock_recover()

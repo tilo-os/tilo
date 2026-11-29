@@ -293,7 +293,7 @@ pub fn verified_payload(app: &str) -> Result<std::path::PathBuf, String> {
 /// `tilo-launcher` verifies a launch, on macOS and Windows as the daemon verifies an app it
 /// launches (`crate::apps`). An app installed for runtimes since replaced runs nowhere until it
 /// is built again.
-pub(super) fn verified_installed(
+pub(crate) fn verified_installed(
     _workspace: &str,
     app: &str,
     revoked: &tilo_app_package::RevocationList,

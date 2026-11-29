@@ -618,10 +618,16 @@ pub async fn takes_turn_in(
         Some(holder) if holder == device => {
             // The device holding an app's connection starts its program, which reaches and
             // watches the app's own record from its first moment: the record has its root
-            // before that, made here as an install makes it. One device holds the lease, so
+            // before that, made here as an install makes it, through the package this device
+            // installed when the build carries none of the app. One device holds the lease, so
             // no two make it before they sync.
             if let Turn::Connection { app, .. } = turn {
-                workspaces.root_installed(workspace, app).await;
+                let package = workspaces
+                    .host_connections()
+                    .and_then(|host| host.package(workspace, app));
+                workspaces
+                    .root_installed(workspace, app, package.as_ref())
+                    .await;
             }
             Ok(Claim {
                 workspaces: workspaces.clone(),
@@ -1051,6 +1057,13 @@ pub trait HostConnections: Send + Sync {
 
     /// Stop the process this device started for `app` in `workspace`.
     fn stop(&self, workspace: &str, app: &str);
+
+    /// The package of `app` this device installed, verified as a start of it verifies it: what
+    /// its record of `workspace` is read and rooted through. `None` where the build carries the
+    /// app's package itself, or none of it is installed here.
+    fn package(&self, _workspace: &str, _app: &str) -> Option<crate::tl_records::Package> {
+        None
+    }
 }
 
 /// The agent engine a device runs, as [`takes_turn`] asks it about an agent.

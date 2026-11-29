@@ -113,6 +113,28 @@ impl HostConnections for Apps {
         self.launched.stop_no_window(app, workspace);
     }
 
+    /// The tilolang package of `app` installed here, verified as its start verifies it, under
+    /// what `workspace` refuses: what the device taking its connection roots its record through.
+    fn package(
+        &self,
+        workspace: &str,
+        app: &str,
+    ) -> Option<tilo_workspace_service::tl_records::Package> {
+        if !crate::device::package_runs::runs_in_process(app) {
+            return None;
+        }
+        let revoked = crate::device::package_runs::revocations(&self.package_trust(workspace).1);
+        match crate::device::package_runs::verified_installed(workspace, app, &revoked) {
+            Ok(verified) => Some(tilo_workspace_service::tl_records::Package::Installed(
+                verified.module,
+            )),
+            Err(error) => {
+                tracing::warn!(workspace, app, %error, "an installed app's package does not verify");
+                None
+            }
+        }
+    }
+
     fn ended(&self, workspace: &str, app: &str) -> Option<StartRefusal> {
         // An app that keeps its own process ended on its own: it is backed off by how long it
         // ran and what it said, as a connector is, rather than started again on every look.

@@ -385,7 +385,7 @@ mod tests {
     )]
 
     use super::*;
-    use crate::records::{built_in, with_tl_record};
+    use crate::records::{Package, built_in, with_tl_record};
     use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
     use tilo_action_types::KindSet;
     use tilo_actions::remote::ReceiptStatus;
@@ -895,9 +895,11 @@ mod tests {
     }
 
     /// A device that keeps `app`'s long-lived connection, as the daemon's apps do: installed,
-    /// given what it needs, on power, its program's starts counted.
+    /// given what it needs, on power, its program's starts counted. `package` is the package of
+    /// it this device installed, `None` for an app the build carries.
     struct Connected {
         app: &'static str,
+        package: Option<Package>,
         started: std::sync::Mutex<Vec<String>>,
     }
 
@@ -933,6 +935,9 @@ mod tests {
             self.started.lock().unwrap().iter().any(|w| w == workspace)
         }
         fn stop(&self, _: &str, _: &str) {}
+        fn package(&self, _: &str, app: &str) -> Option<Package> {
+            self.package.clone().filter(|_| app == self.app)
+        }
     }
 
     /// A built-in app whose program keeps a connection reaches its own record from its first
@@ -954,6 +959,7 @@ mod tests {
         register(&workspaces);
         workspaces.run_connections(Arc::new(Connected {
             app: CHAT,
+            package: None,
             started: std::sync::Mutex::default(),
         }));
         let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
@@ -1002,6 +1008,111 @@ mod tests {
                 .any(|action| action.address.action == "write_to"),
             "Chat offers write_to on its whole: {:?}",
             offered.rows
+        );
+        claim.release().await;
+        server.shutdown().await;
+    }
+
+    /// An app this build does not carry, installed here, whose program keeps a connection.
+    const BRIDGE: &str = r#"app test.bridge "Bridge"
+
+type Bridge {
+    said: Text = ""
+}
+
+root Bridge
+
+default view bridge for Bridge
+
+view bridge(b: Bridge) {
+    text(b.said)
+}
+
+/// The bridge's program says it runs, at `at`.
+action ran(b: Bridge, at: Text) {
+    b.said = at
+}
+"#;
+
+    /// An installed app's program reaches its own record from its first moment as a built-in
+    /// one's does: the device that takes its connection's turn roots the record through the
+    /// package it installed, before the program starts and with no window of it open.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_device_taking_an_installed_apps_connection_makes_its_record_through_its_package() {
+        let app = "test.bridge";
+        let packages = crate::records::Packages::compile(&[(BRIDGE, "")])
+            .expect("the bridge's package compiles");
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces().clone();
+        workspaces
+            .provide_tilolang(crate::host())
+            .expect("the build's tilolang apps declare their surfaces");
+        workspaces.declare_package_surface(
+            app,
+            &packages
+                .surface(app)
+                .expect("the bridge declares its surface"),
+        );
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        // The workspace runs the app, at the version whose types this device declares.
+        tilo_workspace_service::workspaces::fixtures::install_app(&workspaces, &workspace, app)
+            .await
+            .expect("the bridge is installed in the workspace");
+        workspaces.run_connections(Arc::new(Connected {
+            app,
+            package: Some(Package::Compiled(
+                tilo_workspace_service::tl_records::Compiled::new(packages.clone()),
+            )),
+            started: std::sync::Mutex::default(),
+        }));
+        let person = hex::encode(owner.user_public_key);
+        let device = member(tilo_actions::MemberId::person(person.clone()));
+        // The bridges the record holds, read through the package and making nothing.
+        let bridges = || {
+            let (packages, device, person) = (packages.clone(), device.clone(), person.clone());
+            let (workspaces, workspace) = (workspaces.clone(), workspace.clone());
+            async move {
+                with_tl_record(
+                    &workspaces,
+                    &workspace,
+                    &packages,
+                    (device, &person),
+                    |opened| {
+                        let host = opened.host();
+                        let ty = host
+                            .package("test.bridge")
+                            .and_then(|package| package.root_type("Bridge"))
+                            .ok_or("the bridge's package declares its root")?;
+                        host.store()
+                            .resources_of(&ty)
+                            .map_err(|error| error.to_string())
+                    },
+                )
+                .await
+                .expect("the bridge's record reads")
+            }
+        };
+        assert!(
+            bridges().await.is_empty(),
+            "nothing made the bridge's root yet"
+        );
+
+        let turn = tilo_workspace_service::work::Turn::connection(app.to_owned(), Vec::new());
+        let order = tilo_workspace_service::work::Order {
+            server_grace: std::time::Duration::ZERO,
+            other_grace: std::time::Duration::ZERO,
+        };
+        let claim =
+            tilo_workspace_service::work::takes_turn_in(&workspaces, &workspace, &turn, order)
+                .await
+                .unwrap_or_else(|not| panic!("this device takes the bridge's connection: {not:?}"));
+
+        assert_eq!(
+            bridges().await.len(),
+            1,
+            "the installed package rooted the record for its program to read and watch"
         );
         claim.release().await;
         server.shutdown().await;

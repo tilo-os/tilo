@@ -768,7 +768,7 @@ pub async fn install_app_rooted(
 ) -> Result<(), String> {
     install_app(workspaces, workspace, app).await?;
     // A build that carries no package of the app roots it where a window of it opens instead.
-    let _ = workspaces.root_installed(workspace, app).await;
+    let _ = workspaces.root_installed(workspace, app, None).await;
     Ok(())
 }
 
