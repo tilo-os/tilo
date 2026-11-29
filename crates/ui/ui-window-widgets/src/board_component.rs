@@ -234,6 +234,7 @@ fn card_body(
             title: None,
             accessible_name: None,
             count: None,
+            icon: None,
             item,
             selected,
             body,

@@ -149,6 +149,95 @@ fn a_selected_card_replaces_its_edge_with_one_accent_outline() {
 }
 
 #[test]
+fn a_card_leads_with_its_icon_and_its_title_and_detail_follow_it() {
+    for theme in [Theme::dark(), Theme::light()] {
+        let padding = f64::from(theme.tokens.spacing.rhythm.section);
+        let gap = f64::from(theme.tokens.spacing.rhythm.related);
+        let icon_edge = f64::from(theme.tokens.metrics.icon_md);
+        let build = |icon: bool| {
+            let card = Card::new(Box::new(Text::new("detail"))).with_title("Report");
+            let card = if icon {
+                card.with_icon(Icon::FileText)
+            } else {
+                card
+            };
+            let harness = Driver::new_with_theme(
+                tilo_ui_app::State::new(),
+                Box::new(Container::new().with_child(Box::new(card))),
+                (400, 300),
+                theme.clone(),
+            );
+            harness.inspection().root
+        };
+        let parts = |root: &InspectionNode| {
+            let mut cards = Vec::new();
+            collect_named(root, "Card", &mut cards);
+            let mut icons = Vec::new();
+            collect_named(root, "IconWidget", &mut icons);
+            let mut texts = Vec::new();
+            collect_named(root, "Text", &mut texts);
+            (
+                rect(cards[0]),
+                icons.first().copied().map(rect),
+                rect(texts[0]),
+                rect(texts[1]),
+            )
+        };
+
+        let (card, icon, title, detail) = parts(&build(true));
+        let icon = icon.expect("the icon leads the card");
+        assert!(
+            (icon.x0 - (card.x0 + padding)).abs() < 0.5,
+            "{}: the icon starts at the card's padding: {icon:?} in {card:?}",
+            theme.name
+        );
+        assert!(
+            (icon.width() - icon_edge).abs() < 0.5,
+            "{}: the icon takes its own edge: {icon:?}",
+            theme.name
+        );
+        assert!(
+            (title.x0 - (icon.x1 + gap)).abs() < 0.5,
+            "{}: the title follows the icon and its gap: {title:?} after {icon:?}",
+            theme.name
+        );
+        assert!(
+            (detail.x0 - title.x0).abs() < 0.5,
+            "{}: the detail stands on the title's edge: {detail:?} {title:?}",
+            theme.name
+        );
+        assert!(
+            (icon.center().y - title.center().y).abs() <= 1.0,
+            "{}: the icon sits on the title's line: {icon:?} {title:?}",
+            theme.name
+        );
+        assert!(
+            title.y1 <= detail.y0 + 0.5,
+            "{}: the title stands above the detail: {title:?} {detail:?}",
+            theme.name
+        );
+
+        let (card, icon, title, detail) = parts(&build(false));
+        assert!(icon.is_none(), "{}: no icon means no glyph", theme.name);
+        assert!(
+            (title.x0 - (card.x0 + padding)).abs() < 0.5,
+            "{}: an iconless title keeps the card's padding: {title:?} in {card:?}",
+            theme.name
+        );
+        assert!(
+            (detail.x0 - (card.x0 + padding)).abs() < 0.5,
+            "{}: an iconless detail keeps the card's padding: {detail:?} in {card:?}",
+            theme.name
+        );
+        assert!(
+            (detail.width() - (card.width() - 2.0 * padding)).abs() < 0.5,
+            "{}: an iconless body keeps the full inner width: {detail:?} in {card:?}",
+            theme.name
+        );
+    }
+}
+
+#[test]
 fn scrolling_reaches_the_last_scaled_action() {
     let root = Scrollable::new_vertical().with_child(long_fixture());
     let mut harness = Driver::new_with_theme(

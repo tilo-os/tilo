@@ -379,6 +379,13 @@
           }
         },
         {
+          "name": "icon",
+          "doc": "The glyph naming what the card stands for, leading its title: an app's icon, a file's kind.",
+          "type": {
+            "option": "icon"
+          }
+        },
+        {
           "name": "item",
           "doc": "The resource the card summarizes.",
           "type": {

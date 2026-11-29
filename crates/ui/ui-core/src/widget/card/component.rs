@@ -1,6 +1,7 @@
 //! [`Card`] as a described component.
 
 use crate::widget::SectionHeader;
+use tilo_ui_base::icons::Icon;
 use tilo_ui_base::tokens::Rhythm;
 use tilo_ui_base::widget::Element;
 use tilo_ui_base::{
@@ -21,6 +22,9 @@ pub struct CardProps {
     pub accessible_name: Option<String>,
     /// How many things the card lists, as a count beside its title.
     pub count: Option<i64>,
+    /// The glyph naming what the card stands for, leading its title: an app's icon, a file's
+    /// kind.
+    pub icon: Option<Icon>,
     /// The resource the card summarizes.
     #[component(positional)]
     pub item: Option<ResourceId>,
@@ -64,6 +68,7 @@ impl Described for Card {
             title,
             accessible_name,
             count,
+            icon,
             item: _,
             selected,
             body,
@@ -88,7 +93,7 @@ impl Described for Card {
         }
         card.hover = hover;
         card.middle = middle;
-        match title {
+        let mut card = match title {
             Some(title) if !title.is_empty() => {
                 let header = SectionHeader::group(title);
                 let header = match count {
@@ -98,7 +103,9 @@ impl Described for Card {
                 card.with_section_header(header)
             }
             _ => card,
-        }
+        };
+        card.set_icon(icon);
+        card
     }
 
     fn set_props(&mut self, props: CardProps) -> bool {
@@ -106,6 +113,7 @@ impl Described for Card {
             title,
             accessible_name,
             count,
+            icon,
             item: _,
             selected,
             body: _,
@@ -117,6 +125,7 @@ impl Described for Card {
         self.hover = hover;
         self.middle = middle;
         self.set_selected(selected);
+        self.set_icon(icon);
         let title = title.filter(|title| !title.is_empty());
         let count = count.map(|count| usize::try_from(count.max(0)).unwrap_or(0));
         if title != self.title || count != self.header_count {

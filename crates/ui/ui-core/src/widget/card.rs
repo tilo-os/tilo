@@ -13,12 +13,15 @@ use winit::keyboard::{Key, NamedKey};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::widget::composition_parts::Parts;
 
+use tilo_ui_base::icons::Icon;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{widget::Element, widget::TaffyTreeExt, widget::Tone, widget::Widget};
 use tilo_ui_controls::{widget::Button, widget::Text};
+
+use super::{IconSize, IconWidget};
 use tilo_ui_controls::{
     widget::activation::Activation, widget::activation::Interaction,
     widget::activation::activation_controls,
@@ -54,8 +57,12 @@ pub fn card_column_width(avail_w: f64, cols: usize, gap: f64) -> f64 {
 pub(crate) struct CardMetrics {
     padding: f64,
     gap: f64,
+    /// The gap inside the header row, between the icon and the title.
+    header_gap: f64,
     pub(crate) radius: f64,
     stripe: f64,
+    /// The edge an object's icon takes in the card's header.
+    icon: f64,
 }
 
 impl CardMetrics {
@@ -64,8 +71,20 @@ impl CardMetrics {
         Self {
             padding: f64::from(rhythm.section),
             gap: f64::from(rhythm.sibling),
+            header_gap: f64::from(rhythm.related),
             radius: theme.radius_standard,
             stripe: f64::from(theme.tokens.metrics.chrome_rule_px) * 3.0,
+            icon: f64::from(theme.tokens.metrics.icon_md),
+        }
+    }
+
+    /// How far the title and the body stand in from the card's leading padding when an
+    /// icon leads the header: clear of the icon column and the gap after it.
+    fn text_inset(self, icon: bool) -> f64 {
+        if icon {
+            self.icon + self.header_gap
+        } else {
+            0.0
         }
     }
 }
@@ -128,12 +147,13 @@ pub(crate) fn paint_surface(
     }
 }
 
-/// Immediate-mode card: the surface, leading stripe, title and focus ring
+/// Immediate-mode card: the surface, leading stripe, icon, title and focus ring
 /// of a [`Card`], for a caller that paints its own body into
 /// [`CardFace::body_rect`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CardFace<'a> {
     title: Option<&'a str>,
+    icon: Option<Icon>,
     stripe: Option<Tone>,
     pressable: bool,
     selected: bool,
@@ -149,6 +169,14 @@ impl<'a> CardFace<'a> {
     #[must_use]
     pub fn title(mut self, title: &'a str) -> Self {
         self.title = Some(title);
+        self
+    }
+
+    /// An object led by the glyph that names its kind. The title and the body
+    /// stand in past it, so the card reads as icon, then name and detail.
+    #[must_use]
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -186,9 +214,25 @@ impl<'a> CardFace<'a> {
         body_height: f64,
     ) -> f64 {
         let m = CardMetrics::new(theme);
-        let title = self.title_height(text, theme, width);
-        let header = if title > 0.0 { title + m.gap } else { 0.0 };
+        let header = self.header_height(text, theme, width);
+        let header = if header > 0.0 { header + m.gap } else { 0.0 };
         (2.0 * m.padding + header + body_height).ceil()
+    }
+
+    /// Whether the card leads with anything above its body.
+    fn has_header(&self) -> bool {
+        self.title.is_some() || self.icon.is_some()
+    }
+
+    /// The height of the header row: its title's wrapped block, or its icon
+    /// where that is taller, and nothing at all when it has neither.
+    fn header_height(&self, text: &mut TextRenderer, theme: &Theme, width: f64) -> f64 {
+        if !self.has_header() {
+            return 0.0;
+        }
+        let m = CardMetrics::new(theme);
+        let icon = if self.icon.is_some() { m.icon } else { 0.0 };
+        self.title_height(text, theme, width).max(icon)
     }
 
     fn title_height(&self, text: &mut TextRenderer, theme: &Theme, width: f64) -> f64 {
@@ -196,7 +240,8 @@ impl<'a> CardFace<'a> {
             return 0.0;
         };
         let m = CardMetrics::new(theme);
-        let wrap = tilo_ui_base::num::f32_of_f64((width - 2.0 * m.padding).max(1.0));
+        let inset = 2.0 * m.padding + m.text_inset(self.icon.is_some());
+        let wrap = tilo_ui_base::num::f32_of_f64((width - inset).max(1.0));
         f64::from(
             text.measure_style(title, Some(wrap), &theme.text(TextRole::Subheading))
                 .1,
@@ -206,10 +251,11 @@ impl<'a> CardFace<'a> {
     /// Where the caller paints its body inside a card at `rect`.
     pub fn body_rect(&self, text: &mut TextRenderer, theme: &Theme, rect: Rect) -> Rect {
         let m = CardMetrics::new(theme);
-        let title = self.title_height(text, theme, rect.width());
-        let header = if title > 0.0 { title + m.gap } else { 0.0 };
+        let header = self.header_height(text, theme, rect.width());
+        let header = if header > 0.0 { header + m.gap } else { 0.0 };
+        let inset = m.padding + m.text_inset(self.icon.is_some());
         Rect::new(
-            rect.x0 + m.padding,
+            rect.x0 + inset,
             rect.y0 + m.padding + header,
             rect.x1 - m.padding,
             rect.y1 - m.padding,
@@ -233,16 +279,35 @@ impl<'a> CardFace<'a> {
             self.pressable,
             self.selected,
         );
+        if !self.has_header() {
+            return;
+        }
+        let m = CardMetrics::new(ctx.theme);
+        let header = self.header_height(ctx.text, ctx.theme, rect.width());
+        if let Some(icon) = self.icon {
+            let icon_rect = Rect::new(
+                rect.x0 + m.padding,
+                rect.y0 + m.padding + (header - m.icon) / 2.0,
+                rect.x0 + m.padding + m.icon,
+                rect.y0 + m.padding + (header + m.icon) / 2.0,
+            );
+            icon.draw(ctx.scene, ctx.transform, icon_rect, ctx.theme.text_dim);
+        }
         if let Some(title) = self.title {
-            let m = CardMetrics::new(ctx.theme);
             let style = ctx.theme.text(TextRole::Subheading);
-            let wrap = tilo_ui_base::num::f32_of_f64((rect.width() - 2.0 * m.padding).max(1.0));
+            let inset = 2.0 * m.padding + m.text_inset(self.icon.is_some());
+            let wrap = tilo_ui_base::num::f32_of_f64((rect.width() - inset).max(1.0));
             let ink = ctx.theme.text_primary;
+            let (_, title_h) = ctx.text.measure_style(title, Some(wrap), &style);
+            let title_top = rect.y0 + m.padding + (header - f64::from(title_h)).max(0.0) / 2.0;
             ctx.text(
                 title,
                 &style,
                 ink,
-                Point::new(rect.x0 + m.padding, rect.y0 + m.padding),
+                Point::new(
+                    rect.x0 + m.padding + m.text_inset(self.icon.is_some()),
+                    title_top,
+                ),
                 Some(wrap),
             );
         }
@@ -251,10 +316,66 @@ impl<'a> CardFace<'a> {
 
 struct CardHeader {
     parts: Parts,
+    /// Whether `parts` starts with the object's icon: a card is icon first,
+    /// then title and detail.
+    icon_first: bool,
+}
+
+impl CardHeader {
+    fn new(title: Option<Element>, action: Option<Element>, icon: Option<Icon>) -> Self {
+        let mut children = Vec::new();
+        if let Some(icon) = icon {
+            children.push(icon_element(icon));
+        }
+        if let Some(title) = title {
+            children.push(title);
+        }
+        if let Some(action) = action {
+            children.push(action);
+        }
+        Self {
+            parts: Parts::new(children),
+            icon_first: icon.is_some(),
+        }
+    }
+
+    /// The trailing action's node, when the header carries one.
+    fn action_index(&self) -> Option<usize> {
+        (self.parts.children.len() > usize::from(self.icon_first) + 1)
+            .then(|| self.parts.children.len() - 1)
+    }
+
+    fn set_icon(&mut self, icon: Option<Icon>) {
+        match icon {
+            Some(icon) if self.icon_first => self.parts.children[0] = icon_element(icon),
+            Some(icon) => {
+                self.parts.children.insert(0, icon_element(icon));
+                self.icon_first = true;
+            }
+            None if self.icon_first => {
+                self.parts.children.remove(0);
+                self.icon_first = false;
+            }
+            None => {}
+        }
+    }
+}
+
+/// The glyph that leads a card's header, in the card's secondary ink.
+fn icon_element(icon: Icon) -> Element {
+    Box::new(IconWidget::new(icon).sized(IconSize::Regular).dim())
 }
 
 impl Widget for CardHeader {
     tilo_ui_base::retained_parts!("CardHeader");
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
 
     fn build_layout(
         &mut self,
@@ -262,10 +383,15 @@ impl Widget for CardHeader {
         theme: &Theme,
         map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
+        let columns = if self.icon_first {
+            vec![auto(), minmax(length(0.0_f32), fr(1.0_f32)), auto()]
+        } else {
+            vec![minmax(length(0.0_f32), fr(1.0_f32)), auto()]
+        };
         let node = self.parts.build(
             Style {
                 display: taffy::Display::Grid,
-                grid_template_columns: vec![minmax(length(0.0_f32), fr(1.0_f32)), auto()],
+                grid_template_columns: columns,
                 justify_items: Some(taffy::AlignItems::Stretch),
                 align_items: Some(taffy::AlignItems::Center),
                 gap: Size {
@@ -282,10 +408,21 @@ impl Widget for CardHeader {
             theme,
             map,
         );
+        // The icon keeps its own square at the leading edge instead of
+        // stretching over the column.
+        if self.icon_first
+            && let Some(&icon) = self.parts.nodes.first()
+            && let Ok(style) = taffy.style(icon)
+        {
+            let mut style = style.clone();
+            style.justify_self = Some(taffy::AlignItems::Start);
+            let _ = taffy.set_style(icon, style);
+        }
         // The trailing action (a button, a `Row` or `Actions` of icon
         // buttons) keeps its own width in the `auto` column instead of
         // claiming the header's.
-        if let Some(&action) = self.parts.nodes.get(1)
+        if let Some(action) = self.action_index()
+            && let Some(&action) = self.parts.nodes.get(action)
             && let Ok(style) = taffy.style(action)
         {
             let mut style = style.clone();
@@ -332,6 +469,7 @@ pub struct Card {
     cursor: Point,
     dirty: bool,
     title: Option<String>,
+    icon: Option<Icon>,
     header_count: Option<usize>,
     accessible_name: Option<String>,
     selected: bool,
@@ -352,6 +490,7 @@ impl Card {
             cursor: Point::ZERO,
             dirty: true,
             title: None,
+            icon: None,
             header_count: None,
             accessible_name: None,
             selected: false,
@@ -432,15 +571,46 @@ impl Card {
         self.with_header_parts(header.into_element(), None)
     }
 
+    /// The glyph that names what the card stands for. It leads the header,
+    /// and the title and the body stand in past it, so the card reads as
+    /// icon, then name and detail.
+    #[must_use]
+    pub fn with_icon(mut self, icon: Icon) -> Self {
+        self.set_icon(Some(icon));
+        self
+    }
+
+    pub fn set_icon(&mut self, icon: Option<Icon>) {
+        if self.icon == icon {
+            return;
+        }
+        self.icon = icon;
+        if self.has_header {
+            let at = usize::from(self.media_first);
+            if let Some(header) = self
+                .parts
+                .children
+                .get_mut(at)
+                .and_then(|slot| slot.as_any_mut())
+                .and_then(|any| any.downcast_mut::<CardHeader>())
+            {
+                header.set_icon(icon);
+            }
+            self.dirty = true;
+        } else if icon.is_some() {
+            self.set_header_parts(None, None);
+        }
+    }
+
     fn with_header_parts(mut self, title: Element, action: Option<Element>) -> Self {
-        self.set_header_parts(title, action);
+        self.set_header_parts(Some(title), action);
         self
     }
 
     pub(crate) fn set_header(&mut self, header: super::SectionHeader) {
         self.title = Some(header.title().to_owned());
         self.header_count = header.stated_count();
-        self.set_header_parts(header.into_element(), None);
+        self.set_header_parts(Some(header.into_element()), None);
     }
 
     pub(crate) fn remove_header(&mut self) {
@@ -454,14 +624,8 @@ impl Card {
         self.dirty = true;
     }
 
-    fn set_header_parts(&mut self, title: Element, action: Option<Element>) {
-        let mut children = vec![title];
-        if let Some(action) = action {
-            children.push(action);
-        }
-        let header: Element = Box::new(CardHeader {
-            parts: Parts::new(children),
-        });
+    fn set_header_parts(&mut self, title: Option<Element>, action: Option<Element>) {
+        let header: Element = Box::new(CardHeader::new(title, action, self.icon));
         let at = usize::from(self.media_first);
         if self.has_header
             && let Some(slot) = self.parts.children.get_mut(at)
@@ -619,6 +783,17 @@ impl Widget for Card {
             theme,
             map,
         );
+        // The body stands in past the icon the header leads with, so the
+        // card reads as icon, then name and detail on one leading edge.
+        let body_at = usize::from(self.media_first) + usize::from(self.has_header);
+        if self.icon.is_some()
+            && let Some(&body) = self.parts.nodes.get(body_at)
+            && let Ok(style) = taffy.style(body)
+        {
+            let mut style = style.clone();
+            style.margin.left = length(tilo_ui_base::num::f32_of_f64(m.text_inset(true)));
+            let _ = taffy.set_style(body, style);
+        }
         map.insert(node, std::ptr::from_mut::<dyn Widget>(self));
         node
     }
