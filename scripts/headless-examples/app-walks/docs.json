@@ -110,7 +110,8 @@
           "read": {
             "app": "so.tilo.word-processor",
             "operation": "read_content",
-            "contains": "**Book the venue**"
+            "contains": "**Book the venue**",
+            "within": 10
           }
         }
       ]
