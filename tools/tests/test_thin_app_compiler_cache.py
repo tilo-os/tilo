@@ -20,8 +20,8 @@ class ThinAppCompilerCacheTests(unittest.TestCase):
             root = Path(directory)
             (root / "os/scripts").mkdir(parents=True)
             shutil.copy(ROOT / "os/scripts/build-thin-apps.sh", root / "os/scripts/build-thin-apps.sh")
-            for name in ('tools/ci/rustc-thin-app-wrapper.sh', 'tools/ci/thin-app/sccache',
-                         'tools/ci/thin-app/rustc-wrapper'):
+            for name in ('tools/ci/rustc-thin-app-wrapper.sh', 'tools/ci/runtime-dylib-lazy-link.py',
+                         'tools/ci/thin-app/sccache', 'tools/ci/thin-app/rustc-wrapper'):
                 target = root / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(ROOT / name, target)
