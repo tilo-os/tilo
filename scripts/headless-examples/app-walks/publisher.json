@@ -69,7 +69,7 @@
       "said": "Claim a domain and see every place its proof goes",
       "ops": [
         {
-          "press": "example.com"
+          "press": "Domain"
         },
         {
           "type": "lovelace.dev"
@@ -88,7 +88,7 @@
           }
         },
         {
-          "press": "github:ada"
+          "press": "Forge account"
         },
         {
           "type": "codeberg:ada"
