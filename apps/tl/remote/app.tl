@@ -1568,7 +1568,7 @@ view drive_section(c: Connection) {
             )
         } else if let g = workspace.access.governance {
             ui.Text(
-                "Remote uses this device's apps only once you allow it. Your answer is kept in Settings ▸ Access, where you can take it back.",
+                "Remote uses this device's apps only once you allow it. Your answer is kept in Settings, under Access, where you can take it back.",
                 role: .caption,
                 secondary: true,
             )

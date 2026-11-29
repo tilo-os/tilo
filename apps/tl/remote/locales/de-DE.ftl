@@ -591,7 +591,7 @@ d-dnnoueyr = Ob Remote die Apps des Geräts von hier aus nutzen darf
     .w-remote-may = Remote darf
     .w-read-its-apps = Seine Apps lesen
     .w-use-its-apps = Seine Apps nutzen
-    .w-remote-uses-this-device-s-apps = Remote nutzt die Apps dieses Geräts erst, wenn du es erlaubst. Deine Antwort steht unter Einstellungen ▸ Zugriff, wo du sie zurücknehmen kannst.
+    .w-remote-uses-this-device-s-apps = Remote nutzt die Apps dieses Geräts erst, wenn du es erlaubst. Deine Antwort steht in den Einstellungen unter Zugriff, wo du sie zurücknehmen kannst.
     .w-use-this-device-from-here = Dieses Gerät von hier aus nutzen
     .w-open-a-workspace-to-use-this = Öffne einen Arbeitsbereich, um die Apps dieses Geräts von hier aus zu nutzen.
 
