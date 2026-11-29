@@ -8,6 +8,7 @@ app so.tilo.calendar "Calendar" (
 use so.tilo.mail as mail
 use so.tilo.contacts as contacts
 use so.tilo.settings as settings
+use tilo.accounts as accounts
 use tilo.workspace as workspace
 
 /// Someone invited to an event, and what they answered: `needs-action` until they say.
@@ -4128,4 +4129,78 @@ scenario "a week of two accounts" {
         ),
     )
     calendar.anchor_at = Time("2026-06-29T00:00:00Z")
+    // The workspace's accounts as the connector reports them: the two the calendars above come
+    // from, each with the calendars it holds, so the window's accounts place lists what the
+    // sidebar's accounts say.
+    stage(
+        accounts.accounts,
+        accounts.Accounts(
+            accounts: [
+                accounts.AccountView(
+                    id: "northwind",
+                    kind: .calendar,
+                    name: "Northwind",
+                    address: "ada@northwind.example",
+                    username: "ada@northwind.example",
+                    provider: "other",
+                    status: .connected,
+                    words: "",
+                    devices: [],
+                    enabled: true,
+                    incoming: "",
+                    outgoing: "",
+                    identities: [],
+                    calendars: [
+                        accounts.CalendarView(
+                            id: "team",
+                            name: "Team",
+                            visible: true,
+                            read_only: false,
+                        ),
+                        accounts.CalendarView(
+                            id: "holidays",
+                            name: "Holidays",
+                            visible: true,
+                            read_only: false,
+                        ),
+                    ],
+                    services: accounts.AccountServices(mail: false, calendar: true, files: false),
+                    files_mode: "",
+                    paused: false,
+                    service: "caldav",
+                    scope: "",
+                ),
+                accounts.AccountView(
+                    id: "lakeside",
+                    kind: .calendar,
+                    name: "Lakeside",
+                    address: "ada@lakeside.example",
+                    username: "ada@lakeside.example",
+                    provider: "other",
+                    status: .connected,
+                    words: "",
+                    devices: [],
+                    enabled: true,
+                    incoming: "",
+                    outgoing: "",
+                    identities: [],
+                    calendars: [
+                        accounts.CalendarView(
+                            id: "pavilion",
+                            name: "Pavilion",
+                            visible: true,
+                            read_only: false,
+                        ),
+                    ],
+                    services: accounts.AccountServices(mail: false, calendar: true, files: false),
+                    files_mode: "",
+                    paused: false,
+                    service: "caldav",
+                    scope: "",
+                ),
+            ],
+            connected: [],
+            now_ms: 0,
+        ),
+    )
 }
