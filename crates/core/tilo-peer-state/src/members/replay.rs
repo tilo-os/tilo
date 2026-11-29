@@ -133,6 +133,8 @@ struct Replayed {
     /// workspace's members takes a change's subject from ([`subjects`]). An operation its author
     /// was not allowed to make changed nothing, and names no one.
     applied: BTreeMap<OpId, Vec<Subject>>,
+    /// The grants operations took back, and those taken back before each.
+    take_backs: TakeBacks,
 }
 
 /// One person an applied membership operation is about, with the action it took on them: a
@@ -272,7 +274,18 @@ pub(crate) fn carry(
             return;
         };
         let owner = replayed.policy.owner.clone();
-        let (admitted, applied) = op_effect(&mut replayed.policy, &op, &mut log);
+        let inherited = replayed.take_backs.inherited(&op.parents);
+        let superseded = replayed.take_backs.superseding(&op, &inherited);
+        let before = grant_ids(&replayed.policy);
+        let (admitted, applied) = op_effect(&mut replayed.policy, &op, &mut log, &superseded);
+        replayed.take_backs.note(
+            id,
+            &op,
+            inherited,
+            &before,
+            &grant_ids(&replayed.policy),
+            applied,
+        );
         replayed.unadmitted |= !admitted;
         if applied {
             replayed.applied.insert(id, subjects_of(&op));
@@ -330,15 +343,16 @@ fn read_replay(doc: &AutoCommit, workspace: &str) -> Replayed {
             )
         })
         .collect();
-    let (policy, unadmitted, owner_moved, applied) = replay_held(doc, workspace, &held);
+    let reached = replay_held(doc, workspace, &held);
     Replayed {
-        policy,
+        policy: reached.policy,
         op_keys,
         heads: heads(&held).into_iter().collect(),
-        unadmitted,
-        owner_moved,
+        unadmitted: reached.unadmitted,
+        owner_moved: reached.owner_moved,
         grant_times: grant_times_of(&held),
-        applied,
+        applied: reached.applied,
+        take_backs: reached.take_backs,
     }
 }
 
@@ -413,20 +427,28 @@ pub(super) fn start(doc: &AutoCommit, workspace: &str) -> WorkspacePolicy {
     .with_current_roles()
 }
 
-/// The membership `held`, `doc`'s operations, give, whether an admission
-/// admitted no one, and whether a transfer moved the owner from the one the
-/// `owner` row names.
-fn replay_held(
-    doc: &AutoCommit,
-    workspace: &str,
-    held: &HeldOps,
-) -> (WorkspacePolicy, bool, bool, BTreeMap<OpId, Vec<Subject>>) {
+/// The membership `held`, `doc`'s operations, give, and what the operations themselves tell a
+/// reader after the replay.
+struct Reached {
+    policy: WorkspacePolicy,
+    /// Whether an admission admitted no one.
+    unadmitted: bool,
+    /// Whether a transfer moved the owner from the one the `owner` row names.
+    owner_moved: bool,
+    /// The operations the replay applied, with the people each is about.
+    applied: BTreeMap<OpId, Vec<Subject>>,
+    /// The grants operations took back, and those taken back before each.
+    take_backs: TakeBacks,
+}
+
+fn replay_held(doc: &AutoCommit, workspace: &str, held: &HeldOps) -> Reached {
     let mut policy = start(doc, workspace);
     order(&mut policy);
     let mut log = Log::new(doc, workspace);
     let mut unadmitted = false;
     let mut owner_moved = false;
     let mut applied = BTreeMap::new();
+    let mut take_backs = TakeBacks::default();
     // Each operation waits for the parents it was written on top of; one
     // whose parents are all applied is ready. Of the ready ones the next is
     // the one the order reaches first. An operation written on top of one
@@ -454,11 +476,15 @@ fn replay_held(
         ready.remove(&next);
         if let Some(op) = held.get(&next) {
             let owner = policy.owner.clone();
-            let (admitted, took) = op_effect(&mut policy, op, &mut log);
+            let inherited = take_backs.inherited(&op.parents);
+            let superseded = take_backs.superseding(op, &inherited);
+            let before = grant_ids(&policy);
+            let (admitted, took) = op_effect(&mut policy, op, &mut log, &superseded);
             unadmitted |= !admitted;
             if took {
                 applied.insert(next, subjects_of(op));
             }
+            take_backs.note(next, op, inherited, &before, &grant_ids(&policy), took);
             log.record_entry(op);
             owner_moved |= policy.owner != owner;
         }
@@ -473,7 +499,112 @@ fn replay_held(
         }
     }
     order(&mut policy);
-    (policy, unadmitted, owner_moved, applied)
+    Reached {
+        policy,
+        unadmitted,
+        owner_moved,
+        applied,
+        take_backs,
+    }
+}
+
+/// The grants `op` gives that a take-back already removed, which `op` was not written on top of.
+///
+/// The grants each operation took back, and the grants taken back before it: an operation that
+/// gives a grant again stands only where it was written on top of the take-back. One written
+/// beside it, on a copy that had not heard of it, does not give it again: a grant taken back
+/// once stays taken back, whichever copy either came from.
+#[derive(Clone, Default)]
+struct TakeBacks {
+    /// The grants each operation took back, by the operation.
+    by_op: BTreeMap<OpId, BTreeSet<GrantId>>,
+    /// The grants taken back before an operation, by the operation.
+    before: BTreeMap<OpId, BTreeSet<GrantId>>,
+}
+
+impl TakeBacks {
+    /// The grants taken back before an operation written on top of `parents`.
+    fn inherited(&self, parents: &[OpId]) -> BTreeSet<GrantId> {
+        parents
+            .iter()
+            .filter_map(|parent| self.before.get(parent))
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    /// The grants `op` gives that a take-back already removed, which `op` was not written on top
+    /// of: `inherited` names the grants taken back before it, and a take-back of one of its
+    /// grants in neither that set nor `op` itself is one its copy had not heard of. The
+    /// take-back wins over such a grant.
+    fn superseding(
+        &self,
+        op: &SignedMembershipOp,
+        inherited: &BTreeSet<GrantId>,
+    ) -> BTreeSet<GrantId> {
+        let MembershipOpCommand::Project { changes } = &op.command else {
+            return BTreeSet::new();
+        };
+        let mut superseded = BTreeSet::new();
+        for change in changes {
+            let Change::Grant(grant) = change else {
+                continue;
+            };
+            if inherited.contains(&grant.id) {
+                continue;
+            }
+            if self.by_op.values().any(|taken| taken.contains(&grant.id)) {
+                superseded.insert(grant.id.clone());
+            }
+        }
+        superseded
+    }
+
+    /// Note what `op` took back: the grants its changes revoke by name, and the grants `before`
+    /// held that `after` does not, `inherited` being what was taken back before it.
+    fn note(
+        &mut self,
+        id: OpId,
+        op: &SignedMembershipOp,
+        inherited: BTreeSet<GrantId>,
+        before: &BTreeSet<GrantId>,
+        after: &BTreeSet<GrantId>,
+        applied: bool,
+    ) {
+        let mut removed: BTreeSet<GrantId> = before.difference(after).cloned().collect();
+        if applied {
+            // A take-back names the grant it removes even where this copy holds none of it: one
+            // a copy beside this gave is not given again by that.
+            removed.extend(revoked_by(op));
+        }
+        let mut taken = inherited;
+        if !removed.is_empty() {
+            taken.extend(removed.iter().cloned());
+            self.by_op.insert(id, removed);
+        }
+        if !taken.is_empty() {
+            self.before.insert(id, taken);
+        }
+    }
+}
+
+/// The ids of the grants `policy` holds.
+fn grant_ids(policy: &WorkspacePolicy) -> BTreeSet<GrantId> {
+    policy.grants.iter().map(|grant| grant.id.clone()).collect()
+}
+
+/// The grants `op`, a `Project` operation, takes back by name.
+fn revoked_by(op: &SignedMembershipOp) -> BTreeSet<GrantId> {
+    let MembershipOpCommand::Project { changes } = &op.command else {
+        return BTreeSet::new();
+    };
+    changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Revoke(id) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The grants of a membership in the one order every device reads them in: by
@@ -776,7 +907,12 @@ fn tier(policy: &WorkspacePolicy, person: &str) -> u8 {
 /// a change past the membership by putting an allowed one in front of it.
 /// Whether it admitted whoever an admission names (false only for an admission that admitted no
 /// one), and whether it took effect at all.
-fn op_effect(policy: &mut WorkspacePolicy, op: &SignedMembershipOp, log: &mut Log) -> (bool, bool) {
+fn op_effect(
+    policy: &mut WorkspacePolicy,
+    op: &SignedMembershipOp,
+    log: &mut Log,
+    superseded: &BTreeSet<GrantId>,
+) -> (bool, bool) {
     match &op.command {
         MembershipOpCommand::Governance { .. }
         | MembershipOpCommand::Compact { .. }
@@ -798,7 +934,7 @@ fn op_effect(policy: &mut WorkspacePolicy, op: &SignedMembershipOp, log: &mut Lo
         MembershipOpCommand::Project { .. } => {
             let Ok(next) = tilo_failure::ignored!(
                 "a change this author's grants do not allow takes the whole operation with it",
-                effect(log.doc, policy, op)
+                effect(log.doc, policy, op, superseded)
             ) else {
                 return (true, false);
             };
@@ -839,6 +975,7 @@ fn effect(
     doc: &AutoCommit,
     policy: &WorkspacePolicy,
     op: &SignedMembershipOp,
+    superseded: &BTreeSet<GrantId>,
 ) -> Result<WorkspacePolicy, Box<(Change, String)>> {
     let MembershipOpCommand::Project { changes } = &op.command else {
         return Ok(policy.clone());
@@ -849,6 +986,13 @@ fn effect(
     let foreign = op.author.capabilities.foreign && !next.is_owner(&person);
     let device = hex::encode(op.author.device_public_key);
     for change in changes {
+        // A grant a copy had not heard taken back is not given again: the take-back wins over
+        // it ([`replay_held`]).
+        if let Change::Grant(grant) = change
+            && superseded.contains(&grant.id)
+        {
+            continue;
+        }
         // The change is decided against the membership as the changes before
         // it left it, and applied to the operation's own copy. One the
         // workspace's grants do not allow may still be the member's by their
@@ -894,7 +1038,11 @@ pub fn refused(
     policy: &WorkspacePolicy,
     op: &SignedMembershipOp,
 ) -> Option<String> {
-    effect(doc, policy, op).err().map(|refused| refused.1)
+    // Whether its author may make the change, which is no part of what a take-back beside it
+    // does: a grant such an operation would not give again is still the author's to write.
+    effect(doc, policy, op, &BTreeSet::new())
+        .err()
+        .map(|refused| refused.1)
 }
 
 /// Whether `candidate` keeps every operation `before` holds and adds only

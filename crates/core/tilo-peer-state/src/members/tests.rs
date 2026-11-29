@@ -16,6 +16,25 @@ fn person(cert: &DeviceCert) -> String {
     hex::encode(cert.user_public_key)
 }
 
+/// Another device of the person whose root `seed` names: a key of its own, and a certificate that
+/// root signed, as every device of one person holds.
+fn sibling(seed: u8, device_seed: u8) -> (SigningKey, DeviceCert) {
+    let root = SigningKey::from_bytes(&[seed; 32]);
+    let key = SigningKey::from_bytes(&[device_seed; 32]);
+    let mut cert = DeviceCert {
+        user_public_key: root.verifying_key().to_bytes(),
+        device_public_key: key.verifying_key().to_bytes(),
+        device_label: format!("device {device_seed}"),
+        capabilities: tilo_user_identity::DeviceCapabilities::member(),
+        issued_at_ns: 1,
+        expires_at_ns: None,
+        signature: [0; 64],
+        issuer: None,
+    };
+    tilo_user_identity::sign_device_cert(&mut cert, &root).unwrap();
+    (key, cert)
+}
+
 /// A workspace document naming `owner` its owner, and nothing else.
 fn workspace(owner: &DeviceCert) -> AutoCommit {
     let mut doc = AutoCommit::new();
@@ -283,6 +302,78 @@ tilo_test_env::scenario! {
             grant_times(&doc, WORKSPACE).get(&granted.id),
             Some(&(AT_NS + 1)),
             "a carried membership names the times of the grants its operations wrote"
+        );
+    }
+}
+
+tilo_test_env::scenario! {
+    fn a_take_back_wins_over_a_grant_written_beside_it;
+
+    phase a_grant_written_on_a_copy_that_had_not_heard_the_take_back_is_not_given_again;
+    // The person's server takes an administrator's grant back while one of their own devices,
+    // whose copy of the workspace had not heard of it, gives that same grant again. The two
+    // operations are written on the same membership, so neither came first: the take-back wins,
+    // whichever copy either came from.
+    {
+        let owner = device(1);
+        let elsewhere = sibling(1, 21);
+        let ada = device(3);
+        let doc = workspace(&owner.1);
+        let granted = roles::administrator_grant(
+            WORKSPACE,
+            &person(&ada.1),
+            tilo_action_policy::Grantee::person(person(&owner.1)),
+        );
+        let given = op(&owner, Vec::new(), 1, vec![Change::Grant(granted.clone())]);
+        let taken_back = op(
+            &owner,
+            vec![id(&given)],
+            2,
+            vec![Change::Revoke(granted.id.clone())],
+        );
+        let again = op(
+            &elsewhere,
+            vec![id(&given)],
+            3,
+            vec![Change::Grant(granted)],
+        );
+        let policy = replay(&holding(&doc, &[&given, &taken_back, &again]), WORKSPACE);
+        assert!(
+            !policy.is_administrator(&person(&ada.1)),
+            "a grant written beside the take-back is not given again: {:?}",
+            policy.grants
+        );
+    }
+
+    phase a_grant_written_after_the_take_back_is_given;
+    {
+        let owner = device(1);
+        let elsewhere = sibling(1, 21);
+        let ada = device(3);
+        let doc = workspace(&owner.1);
+        let granted = roles::administrator_grant(
+            WORKSPACE,
+            &person(&ada.1),
+            tilo_action_policy::Grantee::person(person(&owner.1)),
+        );
+        let given = op(&owner, Vec::new(), 1, vec![Change::Grant(granted.clone())]);
+        let taken_back = op(
+            &owner,
+            vec![id(&given)],
+            2,
+            vec![Change::Revoke(granted.id.clone())],
+        );
+        let again = op(
+            &elsewhere,
+            vec![id(&taken_back)],
+            3,
+            vec![Change::Grant(granted)],
+        );
+        let policy = replay(&holding(&doc, &[&given, &taken_back, &again]), WORKSPACE);
+        assert!(
+            policy.is_administrator(&person(&ada.1)),
+            "a grant written on top of the take-back is given: {:?}",
+            policy.grants
         );
     }
 }
