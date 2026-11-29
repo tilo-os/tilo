@@ -65,13 +65,12 @@ pub(crate) fn serve(
     });
     let (told, access) = watch::channel(None);
     let copies = workspaces.copies().clone();
-    let follows = tilo_rt::part().spawn(follow_access(copies, (person.clone(), device), told));
+    let follows = tilo_rt::part().spawn(follow_access(copies, (person, device), told));
     // The workspace this device's session shows, as the session keeps it in the device's own
     // record: a mount serves that one's files, and reads it here before it opens a tree.
     let (told_shown, shown) = watch::channel(None);
     {
         let workspaces = Arc::clone(workspaces);
-        let own = tilo_action_policy::roles::workspace_of_person(&person);
         let nil = tilo_desktop_model::WorkspaceId::nil().to_string();
         tilo_rt::part().spawn(async move {
             loop {
@@ -82,7 +81,9 @@ pub(crate) fn serve(
                         tilo_session_client::session_shown::shown_workspace(&value)
                             .map(str::to_owned)
                     })
-                    .filter(|workspace| own.as_deref() != Some(workspace.as_str()))
+                    // Every workspace the session shows, the person's own included: the
+                    // mount's root holds no one's files, so each one's folder is
+                    // `.workspaces/<id>`.
                     .filter(|workspace| workspace != &nil)
                     // A workspace the device does not hold yet is one a mount cannot open: it
                     // is named once the device has it, and the mount opens then.
