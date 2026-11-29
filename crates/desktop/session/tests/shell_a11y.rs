@@ -203,11 +203,33 @@ fn the_shell_is_a_screen_whose_bar_and_windows_a_screen_reader_reads() {
         bell.supports_action(ui::accesskit::Action::Click),
         "the button a screen reader reads is one it can press"
     );
+    // The shell names a control by whose it is and what pressing it opens — "Pat: open your
+    // card" — so the face is found by the person's name leading its label, and it is a button a
+    // screen reader presses like any other.
+    let named = tree
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| node.label())
+        .collect::<Vec<_>>();
+    let (_, own) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| {
+            node.label()
+                .is_some_and(|label| label.starts_with(&format!("{PERSON}: ")))
+        })
+        .cloned()
+        .unwrap_or_else(|| {
+            panic!("the person's own face is named for assistive technology: {named:?}")
+        });
+    assert_eq!(
+        own.role(),
+        Role::Button,
+        "the person's own face is a button"
+    );
     assert!(
-        tree.nodes
-            .iter()
-            .any(|(_, node)| node.label() == Some(PERSON)),
-        "the person's own face is named for assistive technology"
+        own.supports_action(ui::accesskit::Action::Click),
+        "the face a screen reader reads is one it can press"
     );
 
     // A window placed on the shell reads as a node of it, by what it shows.

@@ -404,11 +404,12 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
             // devices, pairing a new one and Settings. A question put to them shows as its dot
             // here, and their card is where it is asked properly; a person the session has not
             // named yet still has a face, since that is where the name is set.
+            let person = if invoker.name().trim() != "" { invoker.name() } else { layout.person }
             ui.Button(
                 if device.overlays.ask != "" {
                     std.say("{device.overlays.ask}: open your card")
-                } else if layout.person != "" {
-                    std.say("{layout.person}: open your card")
+                } else if person != "" {
+                    std.say("{person}: open your card")
                 } else { std.say("You: open your card") },
                 faces: [invoker],
                 dot: device.overlays.ask != "",
