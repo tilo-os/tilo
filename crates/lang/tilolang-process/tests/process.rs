@@ -2148,6 +2148,7 @@ tilo_test_env::scenario! {
             )),
             actor: tilo_actions::MemberId::person("ada").into(),
             context: None,
+            role: None,
         });
         settle_with_no_view(&mut host);
         let answer = answered(&sent, 1).expect("the broker hears how the call ended");
@@ -2210,6 +2211,7 @@ tilo_test_env::scenario! {
             )),
             actor: tilo_actions::MemberId::person("ada").into(),
             context: None,
+            role: None,
         });
         settle_with_no_view(&mut host);
         let answer = answered(&sent, 2).expect("the broker hears the reading");
