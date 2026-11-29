@@ -750,6 +750,35 @@ fn live_action_invocation_is_fresh_directed_and_permission_checked() {
         }
     );
 
+    // An application whose connection ends owing an answer fails it then, not as fifteen
+    // minutes of silence: what its caller hears names what happened.
+    let owed = invoke(
+        &state,
+        7,
+        "files.entry:/tmp/report",
+        "reveal",
+        None,
+        "owner",
+    )
+    .expect("owner can invoke the live offer");
+    let owed_invocation = invocations.try_recv().expect("the owed invocation");
+    state.end_peer_invocations(7, "the application's connection ended before it answered");
+    assert_eq!(
+        owed.recv().expect("the owed invocation's completion"),
+        InvocationCompletion {
+            code: "application_disconnected".into(),
+            message: "the application's connection ended before it answered".into(),
+        }
+    );
+    assert!(
+        !state
+            .pending_invocations
+            .lock()
+            .expect("pending")
+            .contains_key(&owed_invocation.id),
+        "nothing stays pending for an application that is gone"
+    );
+
     let launchable = PublishedSurface {
         peer_id: 99,
         app_id: "so.tilo.files".into(),

@@ -633,23 +633,82 @@ impl AppBrokerState {
             } else {
                 (update, completion)
             };
-            if self.persist_uncertain_outcome(&pending, &update).is_err() {
-                self.execution_activity
-                    .publish_status(pending.activity.as_ref(), ExecutionStatus::OutcomeUnknown);
-                continue;
-            }
-            self.publish_activity(pending.activity.as_ref(), &update);
-            self.record_completion(id, pending.completion_owner(), update.clone());
-            // What the app wrote for it may still be on its way, as for an answer.
-            self.keep_served(
-                pending.peer_id,
-                pending.update.invocation(),
-                acting_of(&pending),
-            );
-            if let Ok(mut requests) = self.cancellation_requests.lock() {
-                requests.remove(&id);
-            }
-            let _ = pending.tx.send(completion);
+            self.settle_failed(id, &pending, update, completion);
+        }
+    }
+    /// Fail `id`, which `pending` holds, with `completion` and the `update` its record keeps: what
+    /// an application that stopped answering owes its caller, whether it went silent or its
+    /// connection ended. What the app wrote for it may still be on its way, as for an answer, so
+    /// the invocation stays served.
+    pub(super) fn settle_failed(
+        &self,
+        id: u64,
+        pending: &PendingInvocation,
+        update: tilo_actions::InvocationUpdate,
+        completion: InvocationCompletion,
+    ) {
+        if self.persist_uncertain_outcome(pending, &update).is_err() {
+            self.execution_activity
+                .publish_status(pending.activity.as_ref(), ExecutionStatus::OutcomeUnknown);
+            return;
+        }
+        self.publish_activity(pending.activity.as_ref(), &update);
+        self.record_completion(id, pending.completion_owner(), update);
+        self.keep_served(
+            pending.peer_id,
+            pending.update.invocation(),
+            acting_of(pending),
+        );
+        if let Ok(mut requests) = self.cancellation_requests.lock() {
+            requests.remove(&id);
+        }
+        let _ = pending.tx.send(completion);
+    }
+    /// Fail every invocation `peer_id` still owes an answer for: its application's connection
+    /// ended, and none can come from it. Without this a caller waits out
+    /// [`Self::INVOCATION_IDLE_TIMEOUT`] for an application that is gone.
+    pub(super) fn end_peer_invocations(&self, peer_id: u64, why: &str) {
+        let ended: Vec<(u64, PendingInvocation)> = {
+            let Ok(mut pending) = self.pending_invocations.lock() else {
+                return;
+            };
+            let ids: Vec<u64> = pending
+                .iter()
+                .filter(|(id, _)| !self.committing(**id))
+                .filter(|(_, invocation)| invocation.peer_id == peer_id)
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| pending.remove(&id).map(|invocation| (id, invocation)))
+                .collect()
+        };
+        for (id, pending) in ended {
+            pending.cancellation_fence.store(true, Ordering::Release);
+            let completion = InvocationCompletion {
+                code: "application_disconnected".into(),
+                message: why.to_owned(),
+            };
+            let update = tilo_actions::InvocationUpdate::Failed {
+                invocation: pending.update.invocation(),
+                error: tilo_actions::ActionFailure {
+                    code: completion.code.clone(),
+                    message: completion.message.clone(),
+                    details: None,
+                    retryable: pending.retryable_on_disconnect,
+                },
+            };
+            let (update, completion) = if pending.journal_key.is_some() {
+                (
+                    tilo_invocation_journal::unknown(pending.update.invocation()),
+                    InvocationCompletion {
+                        code: "action_outcome_unknown".into(),
+                        message: "application outcome unknown after its connection ended".into(),
+                    },
+                )
+            } else {
+                (update, completion)
+            };
+            self.settle_failed(id, &pending, update, completion);
         }
     }
     /// So tests can register inbound state before pushing signed

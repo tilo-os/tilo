@@ -849,6 +849,12 @@ impl InvocationFeedEnd {
         drop(sender);
         if removed {
             self.state.publishers.streams_changed();
+            // Its app answers no more on this connection: what it still owes is failed now, not
+            // waited out as silence.
+            self.state.end_peer_invocations(
+                self.peer_id,
+                "the application's connection ended before it answered",
+            );
         }
     }
 }
