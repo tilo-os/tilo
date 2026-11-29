@@ -3330,6 +3330,22 @@ fn waiting_words(why: invocations.WaitingReason) -> Text {
     }
 }
 
+/// The device a run went on, as the workspace proves it: its name, and whose it is when it is not
+/// `me`'s, only from a certificate the workspace verified; its short key otherwise.
+fn device_words(device: invocations.ExecutingDevice, me: Actor) -> Text {
+    let key = device.short
+    // Only a certificate the workspace verified names whose device it is.
+    if let owner = device.owner {
+        let called = if device.name == "" { key } else { device.name }
+        if owner == me {
+            "On {called}"
+        } else {
+            let person = owner.name()
+            "On {called}, a device of {person}"
+        }
+    } else { "On a device you can't identify, {key}" }
+}
+
 /// The newest run of a saved shortcut: one this app started, or one a trigger started or that
 /// waits for a device to run it, as the workspace's invocations name it by the shortcut.
 fn last_run(s: Shortcut) -> Option<invocations.Invocation> {
@@ -4312,6 +4328,9 @@ view saved_page(w: Workbench, s: Shortcut) {
     if let call = last_run(s) {
         ui.Section(title: "Last invocation") {
             text(run_words(call))
+            if let device = call.executing_device {
+                text(device_words(device, invoker), role: .caption, secondary: true)
+            }
             text(when(call.started_ms), role: .caption, secondary: true)
         }
     }

@@ -1318,6 +1318,10 @@ d-kxopeuny = Laufworte
     .w-taken-back = Zurückgenommen
     .w-finished = Fertig
 
+d-hsc2z34w = Gerätewörter
+    .w-on-a-device-you-can-t = Auf einem Gerät, das du nicht erkennen kannst, { $key }
+    .w-on = Auf { $called }
+    .w-on-a-device-of = Auf { $called }, einem Gerät von { $person }
 d-2w43u3z2 = Warteworte
     .w-waiting-no-device-you-allow-runs = Wartet: Kein Gerät, das du zulässt, führt ihn aus
 

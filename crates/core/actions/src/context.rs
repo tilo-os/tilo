@@ -129,6 +129,12 @@ pub struct ActionContext {
     /// from a caller's context.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pressed: bool,
+    /// The device that carried this change out: the key, in lowercase hex, of the device that
+    /// committed it. Set only by the host that admitted the invocation, from its own device,
+    /// never from a caller's context; whose device it is, a reader proves from the certificate
+    /// the workspace's identities hold for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executing_device: Option<String>,
 }
 
 read_through_json_value!(ActionContext);
@@ -190,6 +196,7 @@ impl Clone for ActionContext {
             shows: self.shows.clone(),
             approval: self.approval.clone(),
             pressed: self.pressed,
+            executing_device: self.executing_device.clone(),
         }
     }
 }
@@ -300,6 +307,15 @@ impl ActionContext {
     #[must_use]
     pub fn with_source_invocation(mut self, invocation: Option<InvocationId>) -> Self {
         self.source_invocation = invocation;
+        self
+    }
+
+    /// Name `device`'s key as the device that carries this change out. This replaces rather than
+    /// fills a value the caller wrote: only the host that admits the invocation calls it, with its
+    /// own device.
+    #[must_use]
+    pub fn carried_out_by(mut self, device: [u8; 32]) -> Self {
+        self.executing_device = Some(hex::encode(device));
         self
     }
 
@@ -900,6 +916,8 @@ mod wire {
         change: ChangeKind,
         #[serde(rename = "sh", default, skip_serializing_if = "Vec::is_empty")]
         shows: Vec<crate::remote::asked::Fact>,
+        #[serde(rename = "xd", default, skip_serializing_if = "Option::is_none")]
+        executing_device: Option<String>,
     }
 
     /// The fields of an [`Entry`] an index keeps of every change, each left
@@ -1292,6 +1310,7 @@ mod wire {
                     .map(|gesture| gesture.0.simple().to_string()),
                 change: context.change,
                 shows: context.shows.clone(),
+                executing_device: context.executing_device.clone(),
             }
         }
 
@@ -1335,6 +1354,7 @@ mod wire {
                 action,
                 approval: None,
                 pressed: false,
+                executing_device: self.executing_device,
             }
         }
     }

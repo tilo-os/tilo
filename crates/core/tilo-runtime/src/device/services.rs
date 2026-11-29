@@ -3092,6 +3092,8 @@ impl Daemon {
         // What a server keeps beyond its copies, on the workspace service it runs.
         let serves_pages = keeping.is_some();
         let invocations: Arc<Invocations> = Arc::default();
+        // Every call this device runs names it as the device that carried it out.
+        invocations.runs_on(identity.cert.device_public_key);
         workspaces.serve_invocations(Arc::clone(&invocations));
         let kept = if let (Some(keeping), Some(relay), Some(itself)) = (keeping, relay, itself) {
             stage("keeping what this server keeps");

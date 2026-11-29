@@ -330,6 +330,55 @@ pub struct Spend {
     pub cost_micros: u64,
 }
 
+/// The device that carried an invocation out, as the workspace it ran in proves it: its key
+/// always, and whose device it is and its name only from the certificate the workspace's
+/// identities hold for it, verified against that person's root. A device the workspace proves
+/// nothing of is named by its short key alone, never by a guess.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExecutingDevice {
+    /// The device's public key, in lowercase hex.
+    pub key: String,
+    /// The start of its key: what names it when nothing else may.
+    pub short: String,
+    /// Whose device it is ([`tilo_actions::PersonId`]): set only when its certificate
+    /// verified against their root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// What its verified certificate calls it; empty when it names none or nothing verified.
+    pub name: String,
+    /// The workspace verified its certificate: `owner` and `name` are proven, not claimed.
+    pub identified: bool,
+}
+
+impl ExecutingDevice {
+    /// The device of `key`, whose certificate the workspace verified: owned by the person of
+    /// `root`, and called `label` by that certificate.
+    #[must_use]
+    pub fn identified(key: [u8; 32], root: [u8; 32], label: &str) -> Self {
+        let device = tilo_actions::InvokerDevice::certified(key, label);
+        Self {
+            short: device.short_id().to_owned(),
+            owner: Some(tilo_actions::PersonId::from_root(root).to_string()),
+            name: device.name,
+            key: device.id,
+            identified: true,
+        }
+    }
+
+    /// The device of `key`, whose certificate the workspace does not prove: named by its short
+    /// key alone.
+    #[must_use]
+    pub fn unidentified(key: [u8; 32]) -> Self {
+        let device = tilo_actions::InvokerDevice::certified(key, "");
+        Self {
+            short: device.short_id().to_owned(),
+            key: device.id,
+            ..Self::default()
+        }
+    }
+}
+
 /// One invocation of a workspace.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -368,6 +417,9 @@ pub struct Invocation {
     /// Why it waits with no device running it yet, typed: set only while it does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_reason: Option<WaitingReason>,
+    /// The device that carries it out, or carried it out: `None` while no device runs it yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executing_device: Option<ExecutingDevice>,
     /// Why it failed, typed (`confirmation_required`, ...), never the
     /// failure's words, which may hold what it was given.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -333,6 +333,20 @@ impl StatePeer {
             .is_some_and(|cert| !self.core.revocations.refuses(cert))
     }
 
+    /// The certificate this workspace's identities hold for `device`, verified against its
+    /// person's root when it was taken in and not revoked since: whose device it is and what it
+    /// is called, as far as the workspace proves it. `None` for a device it proves nothing of.
+    #[must_use]
+    pub fn verified_device(&self, device: &[u8; 32]) -> Option<DeviceCert> {
+        self.core
+            .certificates
+            .get(device)
+            .filter(|cert| {
+                cert.device_public_key == *device && !self.core.revocations.refuses(cert)
+            })
+            .map(|cert| cert.as_ref().clone())
+    }
+
     /// Whether `person` is a member of this workspace, at any role: the owner,
     /// or anyone the governance this replica holds names as a member.
     #[must_use]

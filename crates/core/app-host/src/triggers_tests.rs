@@ -1195,6 +1195,122 @@ async fn a_firing_no_allowed_device_takes_waits_in_sight_and_runs_once_one_is_al
     host.shutdown().await;
 }
 
+/// A run names the device that carried it out, and a firing another member's server took names
+/// that server: whose it is and its name only where the workspace verified its certificate
+/// against its person's root, and its short key alone where the workspace proves nothing of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_names_its_device_and_a_stranger_s_server_only_as_the_workspace_proves_it() {
+    use tilo_action_services::workspace_invocations::ExecutingDevice;
+    use tilo_workspace_service::workspaces::fixtures::{admit_device, device_cert};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let host = test_host(dir.path(), &key, &cert).await;
+    let workspaces = host.workspaces();
+    let workspace = workspaces.create("Lounge").await.unwrap().workspace;
+    let tidy = shortcut(
+        "tidy",
+        at_a_moment(tilo_clock::unix_now_ms_i64() - 1_000),
+        Vec::new(),
+    );
+    save_signed(workspaces, &workspace, tidy, (&key, &cert)).await;
+    let authority: &dyn crate::services::WorkspaceAuthority = workspaces;
+    let named = |device: [u8; 32]| {
+        crate::collab_app_broker::executing_device(Some(authority), &workspace, device)
+    };
+
+    let started = Arc::new(Started::default());
+    let invocations = Arc::new(tilo_invocations::Invocations::default());
+    invocations.runs_on(cert.device_public_key);
+    let mut runner = Runner::new(
+        workspaces.clone(),
+        Arc::clone(&started) as Arc<dyn StartRun>,
+        Order::WORKSPACE,
+    )
+    .watching_invocations(Arc::clone(&invocations));
+    runner.arm().await;
+    run_once(&mut runner).await;
+    let listed = invocations.listed(&workspace);
+    assert_eq!(listed.len(), 1, "the firing ran here");
+    let ran = listed[0].clone();
+    assert_eq!(
+        ran.executing_device,
+        Some(cert.device_public_key),
+        "the run names the device that carried it out"
+    );
+    assert_eq!(
+        named(cert.device_public_key),
+        ExecutingDevice::identified(
+            cert.device_public_key,
+            cert.user_public_key,
+            &cert.device_label
+        ),
+        "named by its own verified certificate"
+    );
+
+    // Another person's server, admitted to the workspace: its certificate verified against its
+    // own person's root, so it is named with them.
+    let (_, server) = admit_device(workspaces, &workspace, &cert, 7).await;
+    assert_ne!(server.user_public_key, cert.user_public_key);
+    let theirs = named(server.device_public_key);
+    assert!(theirs.identified, "{theirs:?}");
+    assert_eq!(
+        theirs.owner,
+        Some(tilo_actions::PersonId::from_root(server.user_public_key).to_string()),
+        "the owner is the person whose root signed it, nobody the server claims"
+    );
+    assert_eq!(theirs.name, server.device_label);
+
+    // A firing that server took is this person's to read, with it named the same way.
+    let mut taken = ran.request.clone();
+    taken.invocation = tilo_actions::InvocationId(uuid::Uuid::new_v4());
+    invocations.record_elsewhere(
+        &ran.caller,
+        &taken,
+        Some(&workspace),
+        server.device_public_key,
+    );
+    let elsewhere = invocations
+        .listed(&workspace)
+        .into_iter()
+        .find(|recorded| recorded.request.invocation == taken.invocation)
+        .expect("the run the server took is listed");
+    assert_eq!(elsewhere.executing_device, Some(server.device_public_key));
+    assert!(elsewhere.ended_ms.is_none(), "it runs there");
+    invocations.ended_elsewhere(tilo_actions::remote::InvocationState::new(
+        taken.invocation,
+        tilo_actions::InvocationUpdate::Succeeded {
+            invocation: taken.invocation,
+            output: tilo_actions::ActionOutput::default(),
+        },
+    ));
+    assert!(
+        invocations
+            .listed(&workspace)
+            .iter()
+            .any(|recorded| recorded.request.invocation == taken.invocation
+                && recorded.ended_ms.is_some()),
+        "and ends as that server kept it"
+    );
+
+    // A server the workspace never admitted, though its certificate names a real person: the
+    // workspace proves nothing of it, so it is its short key alone.
+    let (_, unproven) = device_cert(
+        &ed25519_dalek::SigningKey::from_bytes(&[9; 32]),
+        "Bob's server",
+        DeviceCapabilities::member(),
+    );
+    let shown = named(unproven.device_public_key);
+    assert_eq!(
+        shown,
+        ExecutingDevice::unidentified(unproven.device_public_key),
+        "never a guessed name or owner"
+    );
+    assert!(!shown.identified && shown.owner.is_none() && shown.name.is_empty());
+    assert_eq!(shown.short, hex::encode(unproven.device_public_key)[..8]);
+    host.shutdown().await;
+}
+
 /// A counted shortcut's runs are kept in the workspace as counted, one per fire time, so its
 /// count carries on after a restart and reaches its multiple at the tenth and twentieth run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

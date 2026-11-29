@@ -106,6 +106,18 @@ pub trait WorkspaceAuthority: Send + Sync {
         None
     }
 
+    /// The certificate `workspace`'s identities hold for `device`, verified against its person's
+    /// root and not revoked: whose device it is and what it is called, as the workspace proves
+    /// it. `None` when this host holds no document of the workspace, or the workspace proves
+    /// nothing of the device; a list of the devices keeping a workspace never stands in for it.
+    fn verified_device(
+        &self,
+        _workspace: &str,
+        _device: &[u8; 32],
+    ) -> Option<tilo_user_identity::DeviceCert> {
+        None
+    }
+
     /// The registries `workspace`'s document says it fetches apps from, as its `registry.list`
     /// reading answers them (`{"registries": [...]}`). `None` when this host holds no document
     /// of the workspace: nothing is a registry of it here.

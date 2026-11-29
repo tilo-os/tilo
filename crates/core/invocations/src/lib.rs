@@ -108,7 +108,10 @@ pub struct Recorded {
     /// Why it waits with no device running it yet ([`Invocations::record_waiting`]): it has no
     /// route until a device takes it, and then this is cleared.
     pub waiting_reason: Option<WaitingReason>,
-    /// Where it runs: `None` while no device runs it yet ([`Self::waiting_reason`]).
+    /// The device that carries it out: this one for a call it runs, another for one that device
+    /// took ([`Invocations::record_elsewhere`]), `None` while no device runs it yet.
+    pub executing_device: Option<[u8; 32]>,
+    /// Where it runs: `None` while no device runs it here ([`Self::waiting_reason`]).
     route: Option<Route>,
     /// How often the device itself said how it stands ([`Invocations::answered`]): what its
     /// provider was asked before that says is older, and is not kept over it.
@@ -280,6 +283,9 @@ pub struct Invocations {
     /// Whether each call's action answers a secret, as the device's dispatch reads its
     /// declaration ([`Self::keep_secret_answers`]): no record here keeps its answer.
     answers: std::sync::OnceLock<SecretAnswers>,
+    /// This device's key, once its embedder named it ([`Self::runs_on`]): what every call it
+    /// runs names as the device that carries it out.
+    device: std::sync::OnceLock<[u8; 32]>,
 }
 
 #[derive(Default)]
@@ -416,14 +422,67 @@ impl Invocations {
         }
     }
 
-    /// Forget `id` while no device here runs it ([`Self::record_waiting`]): another device took it,
-    /// and its run is that device's record.
+    /// Record that `caller` asked for `request` in `workspace`, and that `device`, another device
+    /// than this one, took it: its person reads which device carries it out, and how it ended
+    /// once that device says ([`Self::answered`]). It turns into this device's own run if this
+    /// device takes it after all ([`Self::record`]).
+    pub fn record_elsewhere(
+        &self,
+        caller: &Caller,
+        request: &InvokeRequest,
+        workspace: Option<&str>,
+        device: [u8; 32],
+    ) {
+        self.recorded(caller, caller, request, workspace, None, None);
+        let mut kept = self.kept();
+        let Some(recorded) = kept.by_id.get_mut(&request.invocation) else {
+            return;
+        };
+        if recorded.route.is_some() || recorded.executing_device == Some(device) {
+            return;
+        }
+        recorded.waiting_reason = None;
+        recorded.executing_device = Some(device);
+        recorded.changes = recorded.changes.saturating_add(1);
+        let woken = woken_in(&mut kept, workspace);
+        drop(kept);
+        for wake in woken {
+            wake.wake();
+        }
+    }
+
+    /// How a call another device took ended, as that device kept it ([`Self::record_elsewhere`]):
+    /// a call this device runs is told how it stands by its own route, never by this.
+    pub fn ended_elsewhere(&self, state: InvocationState) {
+        let id = state.invocation();
+        let mut kept = self.kept();
+        let elsewhere = kept.by_id.get(&id).is_some_and(|recorded| {
+            recorded.route.is_none() && recorded.executing_device.is_some()
+        });
+        if !elsewhere || !state.update.is_terminal() {
+            return;
+        }
+        let woken = heard(&mut kept, &id, Some(state), false);
+        drop(kept);
+        for wake in woken {
+            wake.wake();
+        }
+    }
+
+    /// This device's key: every call it runs from now on names it as the device that carries the
+    /// call out. Set once; a later key is ignored.
+    pub fn runs_on(&self, device: [u8; 32]) {
+        let _ = self.device.set(device);
+    }
+
+    /// Forget `id` while no device runs it yet ([`Self::record_waiting`]): it waits no more, and
+    /// a run of it is kept where it runs. One another device took stays, naming that device.
     pub fn forget_waiting(&self, id: &InvocationId) {
         let mut kept = self.kept();
         let Some(recorded) = kept.by_id.get(id) else {
             return;
         };
-        if recorded.route.is_some() {
+        if recorded.route.is_some() || recorded.executing_device.is_some() {
             return;
         }
         let workspace = recorded.workspace.clone();
@@ -471,6 +530,7 @@ impl Invocations {
             undone: false,
             secret,
             waiting_reason: None,
+            executing_device: route.as_ref().and_then(|_| self.device.get().copied()),
             route,
             told: 0,
         };
@@ -478,8 +538,9 @@ impl Invocations {
         if let Some(known) = kept.by_id.get_mut(&id) {
             // A run that waited for a device turns into the run once one takes it.
             if let Some(route) = recorded.route {
-                let waited = known.waiting_reason.take().is_some();
+                let waited = known.waiting_reason.take().is_some() || known.route.is_none();
                 known.route = Some(route);
+                known.executing_device = recorded.executing_device;
                 if waited {
                     known.started_ms = recorded.started_ms;
                     let woken = woken_in(&mut kept, workspace);

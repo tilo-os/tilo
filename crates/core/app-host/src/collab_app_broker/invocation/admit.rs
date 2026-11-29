@@ -93,6 +93,18 @@ impl AppBrokerState {
                 ..context.unwrap_or_default()
             }),
         };
+        // The device that carries the call out is this host's own, never one a caller named.
+        let device = self
+            .certificate_authority
+            .get()
+            .and_then(|authority| authority.device());
+        let context = context.map(|context| match device {
+            Some(device) => context.carried_out_by(device),
+            None => tilo_actions::ActionContext {
+                executing_device: None,
+                ..context
+            },
+        });
         // A certified local origin retains its original registered clock and
         // exact person/workspace through an asynchronous directory lookup. Never
         // recapture a replacement origin at dispatch or accept a payload actor.

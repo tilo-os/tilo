@@ -419,6 +419,20 @@ impl Workspaces {
             .map(|reading| HeldCopy::of(&reading))
     }
 
+    /// The certificate `workspace`'s copy here verified for `device` against its person's root,
+    /// and not revoked: whose device it is, as the workspace proves it. `None` for a workspace
+    /// not held here, or a device it proves nothing of.
+    #[must_use]
+    pub fn device_in(
+        &self,
+        workspace: &str,
+        device: &[u8; 32],
+    ) -> Option<tilo_user_identity::DeviceCert> {
+        self.copy_now(WorkspaceId::parse(workspace)?)?
+            .peer
+            .verified_device(device)
+    }
+
     /// Every workspace this service holds now, read as [`Self::copy_now`] reads one.
     #[must_use]
     pub fn copies_now(&self) -> Vec<(WorkspaceId, HeldCopy)> {
@@ -489,6 +503,16 @@ impl tilo_broker_core::services::WorkspaceAuthority for Workspaces {
             revocations.insert(entry).ok()?;
         }
         Some(revocations)
+    }
+
+    /// The certificate the workspace's copy here verified for `device` against its person's root:
+    /// whose device ran a call, as a run names it.
+    fn verified_device(
+        &self,
+        workspace: &str,
+        device: &[u8; 32],
+    ) -> Option<tilo_user_identity::DeviceCert> {
+        self.device_in(workspace, device)
     }
 
     /// The registries the workspace's copy here records: what a moderation request's destination

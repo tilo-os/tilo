@@ -1411,9 +1411,9 @@ impl Runner {
                     self.note_waiting(&firing, WaitingReason::NoAllowedDevice);
                     self.pending.insert(lease, Waiting { firing, turn });
                 }
-                // Another device took it: its run is that device's record.
-                Err(NotTaken::TakenBy(_)) => {
-                    self.forget_waiting(&firing);
+                // Another device took it: its person reads which device carries it out.
+                Err(NotTaken::TakenBy(device)) => {
+                    self.note_elsewhere(&firing, device);
                     self.pending.insert(lease, Waiting { firing, turn });
                 }
                 // Another device may yet start it, or the one that claimed it may go quiet. It
@@ -1421,7 +1421,7 @@ impl Runner {
                 Err(NotTaken::Waiting { .. } | NotTaken::Unwritten(_)) => {
                     self.pending.insert(lease, Waiting { firing, turn });
                 }
-                Err(NotTaken::Done(_)) => self.forget_waiting(&firing),
+                Err(NotTaken::Done(kept)) => self.note_done_elsewhere(&firing, kept),
                 Err(NotTaken::Ineligible(why)) => {
                     tracing::info!(shortcut = %firing.shortcut, %why, "a shortcut trigger fired for a device that may not start it");
                 }
@@ -1445,6 +1445,49 @@ impl Runner {
         if let Some(invocations) = &self.invocations {
             invocations.forget_waiting(&tilo_actions::InvocationId(firing.invocation.0));
         }
+    }
+
+    /// Record that `device`, another device than this one, took `firing`: its person reads its
+    /// run with the device that carries it out.
+    fn note_elsewhere(&mut self, firing: &Firing, device: [u8; 32]) {
+        let Some(invocations) = self.invocations.clone() else {
+            return;
+        };
+        let request = run_request(firing, firing.invocation);
+        self.seen_here(firing, &request);
+        invocations.record_elsewhere(&firing.caller(), &request, Some(&firing.workspace), device);
+    }
+
+    /// `firing` was done by another device, which kept how it ended as `kept`: the record of its
+    /// run there ends the same way, and one that only waited here is forgotten.
+    fn note_done_elsewhere(&self, firing: &Firing, kept: Value) {
+        self.forget_waiting(firing);
+        let (Some(invocations), Ok(ended)) =
+            (&self.invocations, serde_json::from_value::<Ended>(kept))
+        else {
+            return;
+        };
+        let invocation = tilo_actions::InvocationId(firing.invocation.0);
+        let update = match ended.ended {
+            retry::Ended::Ran => tilo_actions::InvocationUpdate::Succeeded {
+                invocation,
+                output: tilo_actions::ActionOutput::default(),
+            },
+            retry::Ended::Refused | retry::Ended::Failed => {
+                tilo_actions::InvocationUpdate::Failed {
+                    invocation,
+                    error: tilo_actions::ActionFailure {
+                        code: "shortcut_step_failed".into(),
+                        message: ended.why.unwrap_or_default(),
+                        details: None,
+                        retryable: false,
+                    },
+                }
+            }
+        };
+        invocations.ended_elsewhere(tilo_actions::remote::InvocationState::new(
+            invocation, update,
+        ));
     }
 
     /// Record `firing`'s run `run`, started here: one that waited for a device turns into it.

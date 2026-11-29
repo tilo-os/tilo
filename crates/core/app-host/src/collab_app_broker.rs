@@ -84,6 +84,8 @@ mod file_clipboard;
 mod files_listing;
 mod host_workers;
 mod invocations;
+#[cfg(test)]
+pub(crate) use invocations::executing_device;
 mod invoker;
 mod item_use;
 mod kept_document;

@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use tilo_action_policy::TreePath;
 use tilo_action_services::workspace_invocations::{
-    Invocation, InvocationBy, InvocationStatus, Invocations as Listed, InvocationsQuery, MOST,
-    Origin,
+    ExecutingDevice, Invocation, InvocationBy, InvocationStatus, Invocations as Listed,
+    InvocationsQuery, MOST, Origin,
 };
 use tilo_action_types::ActionKind;
 use tilo_actions::remote::{ActionCallError, Caller, CataloguePage, CatalogueQuery, InvokeRequest};
@@ -192,7 +192,11 @@ impl AppBrokerState {
             return None;
         }
         let action = described_action(self.services.providers.as_ref(), recorded);
-        Some(described(recorded, action))
+        let mut invocation = described(recorded, action);
+        invocation.executing_device = recorded
+            .executing_device
+            .map(|device| executing_device(self.membership.as_deref(), workspace, device));
+        Some(invocation)
     }
 
     /// Whether `caller`'s grants let them read what a call addressed now: the resource of `app` at
@@ -263,6 +267,24 @@ impl AppBrokerState {
     }
 }
 
+/// The device of key `device` as `workspace` proves it, which carries out one of its calls:
+/// whose device it is and its name only from the certificate the workspace's identities verified
+/// against that person's root (`authority`'s copy of the workspace), and its short key alone
+/// otherwise. Which devices keep the workspace never names one.
+pub(crate) fn executing_device(
+    authority: Option<&dyn crate::services::WorkspaceAuthority>,
+    workspace: &str,
+    device: [u8; 32],
+) -> ExecutingDevice {
+    authority
+        .and_then(|authority| authority.verified_device(workspace, &device))
+        .filter(|cert| cert.device_public_key == device)
+        .map_or_else(
+            || ExecutingDevice::unidentified(device),
+            |cert| ExecutingDevice::identified(device, cert.user_public_key, &cert.device_label),
+        )
+}
+
 /// What a recorded call asked for, as the listing names it: the app that publishes it and its
 /// action (`so.tilo.notes#rename`): the app the provider registered on this device that answers
 /// it registered under, which for an app's record is that app. A call outside any
@@ -319,6 +341,7 @@ fn described(recorded: &Recorded, action: String) -> Invocation {
             status(recorded)
         },
         waiting_reason: recorded.waiting_reason,
+        executing_device: None,
         failure: recorded.state.as_ref().and_then(
             |state| match EffectReceiptStatus::from_terminal(&state.update) {
                 Some(EffectReceiptStatus::Failed { code }) => Some(code),
