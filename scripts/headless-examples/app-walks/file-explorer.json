@@ -7,6 +7,42 @@
   },
   "steps": [
     {
+      "id": "fixtures",
+      "said": "The workspace's folder holds what a person keeps in it: a folder of plans, notes, a budget, a report and a photo",
+      "ops": [
+        {
+          "file": {
+            "name": "Plans/Trip to Lisbon.md",
+            "text": "# Trip to Lisbon\n\n- Flights booked\n- Tram 28 on Sunday\n"
+          }
+        },
+        {
+          "file": {
+            "name": "Meeting notes.md",
+            "text": "# Monday\n\nShip the Files walk with a real folder.\n"
+          }
+        },
+        {
+          "file": {
+            "name": "Budget.csv",
+            "text": "Item,Cost\nRent,1200\nGroceries,320\n"
+          }
+        },
+        {
+          "pdf": {
+            "name": "Quarterly report.pdf",
+            "text": "Quarterly report"
+          }
+        },
+        {
+          "image": {
+            "name": "Beach.png"
+          }
+        }
+      ],
+      "budget_ms": 120000
+    },
+    {
       "id": "open",
       "said": "Open Files on the workspace's own folder",
       "ops": [
@@ -24,6 +60,16 @@
         },
         {
           "targets": true
+        },
+        {
+          "wait_for": {
+            "shown": "Plans"
+          }
+        },
+        {
+          "wait_for": {
+            "shown": "Budget.csv"
+          }
         }
       ]
     },
