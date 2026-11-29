@@ -617,12 +617,23 @@ class SetupHandedProgramTests(unittest.TestCase):
                     handed = {
                         started(entry) for entry in family.get("starts", {}).get(tested, [])
                     }
+                    # A program another check built, which the family needs and hands its runs
+                    # in its own environment (TILO_SIBLING_BIN_<bin>): the setup builds nothing
+                    # for it either.
+                    by_environment = {
+                        name.removeprefix("TILO_SIBLING_BIN_")
+                        for name in family.get("env", {})
+                        if name.startswith("TILO_SIBLING_BIN_")
+                    }
                     for entry in entries:
                         # The package's own plain bin is nextest's to build for its tests
                         # (NEXTEST_BIN_EXE_<bin>), and t refuses it as a `starts` entry: the
                         # family's own build already made it.
-                        package, _, features = started(entry)
+                        package, target, features = started(entry)
                         if package == tested and not features:
+                            continue
+                        if target.replace("-", "_") in by_environment:
+                            checked += 1
                             continue
                         with self.subTest(setup=name, program=entry, tested=tested,
                                           family=family["name"]):

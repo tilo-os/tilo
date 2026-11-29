@@ -168,8 +168,7 @@ isolation = { nested = ["launcher", "ush", "tilo-fs", "tilo-runtime", "tilo-devi
 # second build of everything it links, and each with features of its own a third, which a change
 # to a core crate compiled again for every test run (1,678 of one build's 1,776 compiles were the
 # started programs). The one test that is about optimised builds, the app-open budget, is the
-# `app-open-budget` family's, which builds them. The launcher keeps `dev-overrides`, which a debug
-# build honours anyway, so that family's optimised launcher and this one are one declaration.
+# `app-open-budget` family's, which times the development session's own optimised programs.
 # The tilolang runtime host is built with the `test` profile, the one these tests are compiled
 # with: the tests install it in a runtime bundle, which carries no program over 256 MiB
 # (`runtime-bundle`), and unoptimised with `app-launch` it is 265 MiB of machine code. The `test`
@@ -513,11 +512,14 @@ on = ["schedule:0 3 * * *", "idle", "stable"]
 # The app-open budget: the session opens every installed app and holds each open to the splash
 # budget its manifest declares, counted as the work the session, the launcher and the app run
 # (crates/desktop/session/tests/app_open_budget.rs). That work is a person's only on optimised
-# builds, so the session (with the overrides its tests sign in with), the launcher and the tilolang
-# runtime are built with the `fast` profile, as a dev image builds them. A started build of the
-# session's own binary reaches the test as T_STARTED_BIN_<bin>_<profile>_<features>
-# (`tilo_test_env::started_variant`). Those builds are a second build of everything they link, so
-# this test is not the `test` family's, which leaves it out (`.config/nextest-filters.toml`,
+# builds, so the programs it times are the development session's own: the session and the
+# launcher of `session-host`'s piece, side by side as a session finds its launcher
+# (`TILO_TIMED_PROGRAMS`), and the tilolang host of `app-open-tilolang` (`app-launch`, which the
+# session's tilolang piece leaves out), handed to the tests as the run's tilolang host. Those are
+# checks of their own, `lounge-local` builds that start on t's kept builds and that main builds of
+# its newest head (`warm`): built here, inside the test job, they were three more optimised builds
+# of most of the workspace that no kept build held, which every run after a move of main compiled
+# again. This test is not the `test` family's, which leaves it out (`.config/nextest-filters.toml`,
 # `budgets`): it runs on main's newest head when t has room, which bisects a failure to its
 # commit, when dispatched, and by name. `unify` keeps the test binary the `test` family's build.
 # The daemon's start budget runs here too: an app's first call with no window, timed on the
@@ -533,7 +535,9 @@ unify = "workspace-unify"
 packages = ["tilo-session", "tilo-daemon"]
 args = ["--locked", "--profile", "ci", "--tests", "-E", "(package(tilo-session) and binary(it) and test(app_open_budget::)) or (package(tilo-daemon) and binary(it) and test(language::start_budget::))"]
 isolation = { nested = ["tilo-session", "tilo-daemon"] }
-starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["tilo-session:tilo-session@fast=dev-overrides", "launcher:tilo-launcher@fast=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@fast=app-launch"] }
+needs = ["font-seed", "test-assets", "session-host", "app-open-tilolang"]
+env = { TILO_TIMED_PROGRAMS = "/target/session-pieces/host", TILO_SIBLING_BIN_tilo_launcher = "/target/session-pieces/host/tilo-launcher", TILO_SIBLING_BIN_tilolang_process = "/target/app-open/tilolang/tilolang-process" }
+starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["tilo-daemon:tilo-runtime=test-support,agents"] }
 heavy = true
 on = ["dispatch", "idle", "stable"]
 
@@ -4019,7 +4023,8 @@ default = false
 [[check]]
 name = "session-host"
 # The development session's host piece: the session and the programs beside it (`tilo` among
-# them), with `dev-overrides`.
+# them), with `dev-overrides`. app-open-budget times this piece's tilo-session and tilo-launcher
+# (`TILO_TIMED_PROGRAMS`).
 run = "bash dist/dev/nested-session-build.sh --piece host /target/session-pieces/host"
 cargo = "build --locked --profile lounge-local -p tilo-session --bin tilo-session -p tilo-daemon --bin tilo-runtime -p launcher --bin tilo-launcher -p install --bin tilo-install -p ush --bin tilo-ush -p tilo-app-package-cli --bin tilo-app-package -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilo-control --bin tilo-control -p tilo-cli --bin tilo -p tilo-fs --bin fs -p projector-stand-in --bin projector-stand-in -p fake-model-providers --bin fake-model-providers -p nested-session-bus --bin nested-session-bus -p tilo-unlock-helper --bin tilo-unlock-helper -p tilo-model-gateway --bin tilo-model-gateway --features tilo-session/dev-overrides,tilo-daemon/dev-overrides,launcher/dev-overrides,install/dev-overrides,ush/dev-overrides,tilo-model-gateway/server,tilo-model-gateway/host-backend,tilo-model-gateway/local-models,tilo-model-gateway/runtime-client"
 needs = ["font-seed", "test-assets"]
@@ -4045,6 +4050,24 @@ outputs = ["/target/session-pieces/tilolang/**"]
 timeout_secs = 5400
 default = false
 
+# The tilolang host app-open-budget installs as its runs' tilolang runtime: tilolang-process with
+# `app-launch`, which draws an app's windows as well as running its code, built as the session's
+# pieces are (`lounge-local`, on t's kept builds, built of main's newest head before anyone asks).
+# The session's own tilolang piece leaves `app-launch` out. Copied stripped of its symbols, as the
+# runtime bundle the tests make carries no program over 256 MiB; cargo's own file stays as cargo
+# wrote it, so the build t keeps finds it fresh.
+[[check]]
+name = "app-open-tilolang"
+run = "set -eu\ncargo build --locked --profile lounge-local -p tilolang-process --bin tilolang-process --features tilolang-process/app-launch\nmkdir -p /target/app-open/tilolang\nstrip --strip-all -o /target/app-open/tilolang/tilolang-process \"$CARGO_TARGET_DIR/lounge-local/tilolang-process\"\n"
+cargo = "build --locked --profile lounge-local -p tilolang-process --bin tilolang-process --features tilolang-process/app-launch"
+needs = ["font-seed", "test-assets"]
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
+on = ["warm"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+requires = ["arch=x86_64"]
+outputs = ["/target/app-open/tilolang/**"]
+timeout_secs = 5400
+default = false
 [[check]]
 name = "session-cli"
 # The development session's cli piece: the `tilolang` CLI and `tilolang-std`.

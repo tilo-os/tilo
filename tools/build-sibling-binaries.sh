@@ -23,8 +23,10 @@
 # test build (t.toml's `starts`), keeps them in the archive its shards run
 # from, and names each to the tests as NEXTEST_BIN_EXE_<bin>, a library as
 # T_STARTED_CDYLIB_<lib>. Built here, every shard compiled the three apps
-# again (~850 units, minutes a shard). With every one handed, Cargo is not
-# started at all.
+# again (~850 units, minutes a shard). A family may instead hand one as
+# TILO_SIBLING_BIN_<bin> in its own environment: a program a check of its own
+# built, which the family needs (app-open-budget's optimised session programs,
+# t.toml). With every one handed, Cargo is not started at all.
 #
 # A test run that is not a nextest run (`scripts/two-netns-share.sh`, a test
 # binary started by hand) runs this once before its tests, and the binaries it
@@ -77,6 +79,7 @@ for binary; do
         continue
     fi
     handed=$(printenv "NEXTEST_BIN_EXE_${target}" || true)
+    [[ -n "$handed" ]] || handed=$(printenv "TILO_SIBLING_BIN_${target//-/_}" || true)
     if [[ -n "$handed" && -x "$handed" ]]; then
         # A featured entry's hand is that build: t builds each `starts` artifact with the
         # features it names and refuses one target declared with two feature sets in a

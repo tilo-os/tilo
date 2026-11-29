@@ -13,7 +13,7 @@
 //! wall clock of an open mostly measures how long its threads waited for a core; the time they
 //! waited, and the wall time, are reported beside the work for whoever reads a failure. The
 //! session, the apps, the launcher and the tilolang runtime are optimised builds, as they are on
-//! a person's machine (t.toml's `starts`).
+//! a person's machine (t.toml's `session-host` and `app-open-tilolang`).
 //!
 //! Each app opens twice: once on an idle machine and once while one busy thread per core
 //! saturates the job, so an app whose open does more work under contention (a spin, a retry, a
@@ -488,43 +488,30 @@ fn descends(pid: u32, session: u32, under: &mut HashMap<u32, bool>) -> bool {
     answer
 }
 
-/// The session in a directory with the launcher it starts apps through beside it, where an
-/// installed session finds its launcher. The session is the optimised build the run made for this
-/// test (`t.toml` `starts`), whose passes are what the budget counts: the tests' own debug build
-/// spends several times the work on the same pass, so a run that made no optimised one has nothing
-/// to judge and says so. The directory is made beside that build, so the programs are linked into
-/// it rather than copied where the file system allows.
-fn session_beside_launcher() -> (tempfile::TempDir, PathBuf) {
-    let session = tilo_test_env::started_variant("tilo-session", "fast", "dev-overrides")
-        .unwrap_or_else(|| {
-            panic!(
-                "no optimised session to time: the budget is about the `fast` build of \
-                 tilo-session with `dev-overrides`, which `t test` builds from t.toml's starts \
-                 (`tilo-session:tilo-session@fast=dev-overrides`) and hands over as \
-                 T_STARTED_BIN_tilo-session_fast_dev-overrides. Run it with `t test \
-                 test/tilo-session --test app_open_budget::`, or set that variable to a session \
-                 built with `--profile fast --features dev-overrides`"
-            )
-        });
-    let launcher = tilo_test_env::sibling_binary("launcher", "tilo-launcher");
-    let directory = session
-        .parent()
-        .and_then(|beside| tempfile::tempdir_in(beside).ok())
-        .unwrap_or_else(|| tempfile::tempdir().expect("a directory for the session's programs"));
-    for program in [&session, &launcher] {
-        let to = directory
-            .path()
-            .join(program.file_name().expect("a program's file name"));
-        if std::fs::hard_link(program, &to).is_err() {
-            std::fs::copy(program, &to).unwrap_or_else(|error| {
-                panic!("{} copied to {}: {error}", program.display(), to.display())
-            });
-        }
+/// The session the budget times, in the directory that holds the launcher it starts apps
+/// through, where an installed session finds its launcher: the development session's own
+/// optimised build, `session-host`'s piece, which t.toml's `app-open-budget` hands its runs as
+/// `TILO_TIMED_PROGRAMS`. Its passes are what the budget counts: the tests' own debug build spends
+/// several times the work on the same pass, so a run handed no optimised one has nothing to judge
+/// and says so.
+fn timed_session() -> PathBuf {
+    let Some(programs) = std::env::var_os("TILO_TIMED_PROGRAMS").map(PathBuf::from) else {
+        panic!(
+            "no optimised session to time: the budget is about the development session's \
+             optimised build, which `t test app-open-budget` hands over as \
+             TILO_TIMED_PROGRAMS (the `session-host` check's programs). Set it to a directory \
+             holding tilo-session and tilo-launcher built with `--profile lounge-local \
+             --features tilo-session/dev-overrides,launcher/dev-overrides`"
+        );
+    };
+    for program in ["tilo-session", "tilo-launcher"] {
+        assert!(
+            programs.join(program).is_file(),
+            "TILO_TIMED_PROGRAMS ({}) holds no {program}",
+            programs.display()
+        );
     }
-    let run = directory
-        .path()
-        .join(session.file_name().expect("a program's file name"));
-    (directory, run)
+    programs.join("tilo-session")
 }
 
 /// One busy thread per core of the job, spinning until it is dropped: the CPU contention the
@@ -566,7 +553,7 @@ impl Drop for Load {
 #[test]
 fn every_installed_app_opens_within_the_budget_its_manifest_declares() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let (_programs, session) = session_beside_launcher();
+    let session = timed_session();
     let ada = Person::new("Ada");
     let apps: Vec<&str> = APPS.iter().chain(TL_APPS.iter()).copied().collect();
 
@@ -656,7 +643,7 @@ fn an_apps_first_frame_is_mapped_without_waiting_a_second_one() {
     let ada = Person::new("Ada");
     let mut device = ada.device("Ada's laptop");
     // The session finds the launcher beside its own program, as an installed one does.
-    let (_programs, session) = session_beside_launcher();
+    let session = timed_session();
     device.run_session(session);
     install_tl(&device);
     let trusted = install_runtimes(&device);
@@ -705,7 +692,7 @@ fn an_apps_open_reaches_its_first_frame_within_the_bar() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let ada = Person::new("Ada");
     let mut device = ada.device("Ada's laptop");
-    let (_programs, session) = session_beside_launcher();
+    let session = timed_session();
     device.run_session(session);
     install_tl(&device);
     let trusted = install_runtimes(&device);
