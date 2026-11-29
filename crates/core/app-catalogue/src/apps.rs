@@ -4,7 +4,9 @@
 //! on the action API under its own identity. The desktop session launches from this one answer,
 //! and so does the device daemon that serves the workspace's app actions.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use package_store::{Catalog, CatalogError, InstalledPackage};
 use tilo_member_types::AppId;
@@ -68,7 +70,45 @@ impl InstalledApp {
 
     /// The application `entry` installs, read through its manifest. `None` when the manifest is
     /// missing (the payload was deleted behind the registry's back) or unreadable.
+    ///
+    /// Each manifest is decoded once for as long as its file stays the same: every catalogue
+    /// read lists every installed app, and decoding each manifest again on each one held the
+    /// broker's thread. Any write moves a file's change time, so a manifest written over is
+    /// decoded again.
     fn from_package(entry: &InstalledPackage) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        type Decoded = HashMap<(String, PathBuf, PathBuf), ([i64; 6], InstalledApp)>;
+        static DECODED: Mutex<Option<Decoded>> = Mutex::new(None);
+        let file = std::fs::metadata(&entry.manifest_path).ok()?;
+        let as_stamp = |value: u64| i64::from_ne_bytes(value.to_ne_bytes());
+        let stamp = [
+            as_stamp(file.dev()),
+            as_stamp(file.ino()),
+            as_stamp(file.size()),
+            file.mtime_nsec(),
+            file.ctime(),
+            file.ctime_nsec(),
+        ];
+        let key = (
+            entry.id.clone(),
+            entry.manifest_path.clone(),
+            entry.payload_root.clone(),
+        );
+        let decoded = || DECODED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((kept, app)) = decoded().get_or_insert_default().get(&key)
+            && *kept == stamp
+        {
+            return Some(app.clone());
+        }
+        let app = Self::decoded(entry)?;
+        decoded()
+            .get_or_insert_default()
+            .insert(key, (stamp, app.clone()));
+        Some(app)
+    }
+
+    /// [`Self::from_package`], decoded from the manifest on disk.
+    fn decoded(entry: &InstalledPackage) -> Option<Self> {
         // One decode of the signed manifest: the view and the offers are
         // both read from it.
         let source = std::fs::read_to_string(&entry.manifest_path).ok()?;

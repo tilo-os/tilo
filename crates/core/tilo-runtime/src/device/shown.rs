@@ -248,32 +248,51 @@ impl ActionProvider for Shown {
         let (completer, answer) = pending();
         let (workspaces, person) = (self.workspaces.clone(), self.person.clone());
         let caller = caller.clone();
-        let deciding = move || {
-            tilo_identity::policy_change::wait_for_a_change(Some(wait));
-            let actor = BrokerActor::person(
-                caller
-                    .acting()
-                    .person_id()
-                    .or_else(|| caller.acting_for_person())
-                    .unwrap_or(&person)
-                    .to_owned(),
-            )
-            .capped(caller.is_foreign_device());
-            completer.complete(Ok(decide_shown(
-                &workspaces,
-                &actor,
-                home.as_deref(),
-                &ask.actions,
-            )));
-        };
-        if let Err(error) = std::thread::Builder::new()
-            .name("tilo-shown-wait".into())
-            .spawn(deciding)
-        {
-            tracing::warn!(%error, "a shown action's wait could not start");
-            return Pending::ready(Ok(now));
-        }
+        // The wait holds no thread: it is a task of the app runtime until the grants change or it
+        // passes, and the decision then runs on the runtime's pool of blocking threads.
+        tilo_rt::part().spawn(async move {
+            a_change_within(wait).await;
+            let decided = tilo_rt::part().spawn_blocking(move || {
+                let actor = BrokerActor::person(
+                    caller
+                        .acting()
+                        .person_id()
+                        .or_else(|| caller.acting_for_person())
+                        .unwrap_or(&person)
+                        .to_owned(),
+                )
+                .capped(caller.is_foreign_device());
+                decide_shown(&workspaces, &actor, home.as_deref(), &ask.actions)
+            });
+            match decided.await {
+                Ok(decided) => completer.complete(Ok(decided)),
+                Err(error) => {
+                    tracing::warn!(%error, "a shown action's wait was not decided");
+                    completer.complete(Ok(now));
+                }
+            }
+        });
         answer
+    }
+}
+
+/// Wait at most `wait` for something every authorization decision here reads to change, holding
+/// no thread.
+///
+/// The identity store and the device fleet announce every write, and the policy clock announces
+/// what another process writes to the identity directories, so nothing here is polled. A change
+/// that arrived between the caller's read and this arming is already there to read, and this
+/// returns at once for it instead of waiting for one that came before.
+async fn a_change_within(wait: Duration) {
+    let changed = Arc::new(tokio::sync::Notify::new());
+    let woken = Arc::clone(&changed);
+    let watch = tilo_identity::policy_change::Watch::new(move || woken.notify_one());
+    let armed_at = watch.arm();
+    // Start the watch on the identity directories: a record another login's process writes is
+    // announced as well.
+    let _ = tilo_identity::policy_change::identity_files_watched();
+    if tilo_identity::policy_change::epoch() == armed_at {
+        let _ = tokio::time::timeout(wait, changed.notified()).await;
     }
 }
 

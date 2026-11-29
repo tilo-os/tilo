@@ -73,13 +73,13 @@ pub struct HeldCopy {
     pub member: bool,
     /// The name its governance gives it.
     pub name: String,
-    /// Its replica.
-    pub peer: StatePeer,
+    /// Its replica, as every reader shares it until its next change.
+    pub peer: Arc<StatePeer>,
 }
 
 impl HeldCopy {
     fn of(reading: &Reading) -> Self {
-        let peer = reading.replica.read(StatePeer::clone);
+        let peer = reading.replica.snapshot();
         Self {
             member: reading.member,
             name: peer.governance().workspace_name().unwrap_or_default(),

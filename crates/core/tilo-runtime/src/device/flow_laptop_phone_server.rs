@@ -1281,6 +1281,7 @@ async fn a_removed_owners_server_writes_nothing_into_the_workspace() {
     let mut away = laptop
         .own
         .peer(tilo_desktop_model::WorkspaceId::parse(&studio).expect("the studio's id"))
+        .map(|peer| (*peer).clone())
         .expect("the laptop keeps the studio");
 
     let removed = hosted
@@ -1610,6 +1611,7 @@ async fn a_removed_invited_server_writes_nothing_and_re_enters_by_a_deliberate_a
     let mut away = laptop
         .own
         .peer(tilo_desktop_model::WorkspaceId::parse(&studio).expect("the studio's id"))
+        .map(|peer| (*peer).clone())
         .expect("the laptop keeps the studio");
 
     let removed = hosted

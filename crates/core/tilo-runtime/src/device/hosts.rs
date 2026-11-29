@@ -96,7 +96,7 @@ impl Hosts {
             }
             None => {
                 let own = workspaces.device_cert().device_public_key;
-                let host = standing::host_elsewhere(&workspaces.peer(id)?, &own)?;
+                let host = standing::host_elsewhere(&*workspaces.peer(id)?, &own)?;
                 (host.device, host.address)
             }
         };

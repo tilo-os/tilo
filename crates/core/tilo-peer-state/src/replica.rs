@@ -21,6 +21,9 @@ pub struct Replica(Arc<Shared>);
 pub struct Shared {
     writers: Mutex<()>,
     state: Mutex<StatePeer>,
+    /// The state as readers that keep it last copied it ([`Replica::snapshot`]): shared until a
+    /// writer's turn ends, which lets it go.
+    copied: Mutex<Option<Arc<StatePeer>>>,
 }
 
 impl Shared {
@@ -30,6 +33,7 @@ impl Shared {
         PeerGuard {
             state: self.state.lock(),
             _writing: writing,
+            copied: &self.copied,
         }
     }
 }
@@ -39,6 +43,15 @@ pub struct PeerGuard<'a> {
     // Declared first, so the state is let go before the turn.
     state: MutexGuard<'a, StatePeer>,
     _writing: MutexGuard<'a, ()>,
+    copied: &'a Mutex<Option<Arc<StatePeer>>>,
+}
+
+impl Drop for PeerGuard<'_> {
+    /// What the writer changed is no longer what readers keep: the copy goes while the state is
+    /// still held, so no reader copies the state from before the change after this.
+    fn drop(&mut self) {
+        *self.copied.lock() = None;
+    }
 }
 
 impl PeerGuard<'_> {
@@ -72,6 +85,7 @@ impl Replica {
         Self(Arc::new(Shared {
             writers: Mutex::new(()),
             state: Mutex::new(peer),
+            copied: Mutex::new(None),
         }))
     }
 
@@ -84,6 +98,15 @@ impl Replica {
     /// Read the replica: no writer's turn is waited for, only a change being applied.
     pub fn read<R>(&self, read: impl FnOnce(&StatePeer) -> R) -> R {
         read(&self.0.state.lock())
+    }
+
+    /// The replica as it stands, for a reader that keeps it: one copy shared by every reader until
+    /// the next change, rather than a copy of the whole state each.
+    #[must_use]
+    pub fn snapshot(&self) -> Arc<StatePeer> {
+        let state = self.0.state.lock();
+        let mut copied = self.0.copied.lock();
+        Arc::clone(copied.get_or_insert_with(|| Arc::new(state.clone())))
     }
 
     /// Change the replica: a governance change, or anything else the action service's
@@ -123,6 +146,21 @@ mod tests {
     use super::Replica;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    /// Readers that keep the replica share one copy of it until a writer's turn ends; the next
+    /// reader then copies what the writer left.
+    #[test]
+    fn readers_share_one_copy_until_a_write() {
+        let founding = crate::fixture::Founding::by(&crate::fixture::device(1, 2));
+        let replica = Replica::new(founding.empty());
+        let first = replica.snapshot();
+        assert!(std::sync::Arc::ptr_eq(&first, &replica.snapshot()));
+        let changed = founding.peer();
+        replica.write(|peer| *peer = changed.clone());
+        let after = replica.snapshot();
+        assert!(!std::sync::Arc::ptr_eq(&first, &after));
+        assert_eq!(after.workspace_heads(), changed.workspace_heads());
+    }
 
     /// A writer keeping its change on disk lets the state go: a read answers meanwhile, from the
     /// state as it stood, and another writer waits until the change replaced it.

@@ -583,13 +583,13 @@ impl ServiceWorkspaces {
 
     /// `workspace`'s replica as this device holds it: its member copy, or the
     /// workspace the service hosts here.
-    pub(crate) fn peer(&self, workspace: WorkspaceId) -> Option<StatePeer> {
+    pub(crate) fn peer(&self, workspace: WorkspaceId) -> Option<Arc<StatePeer>> {
         self.copies().copy_now(workspace).map(|copy| copy.peer)
     }
 
     /// The workspaces this device holds, each with the name its governance gives it and the
     /// copy it keeps: the workspaces served from here first, then the ones it takes part in.
-    pub(crate) fn held(&self) -> Vec<(WorkspaceId, String, StatePeer)> {
+    pub(crate) fn held(&self) -> Vec<(WorkspaceId, String, Arc<StatePeer>)> {
         // Read without waiting on any workspace's lock or the runtime that serves them: a
         // workspace busy taking in a flood of changes is still listed.
         let mut copies = self.copies().copies_now();
@@ -1351,7 +1351,8 @@ async fn test_endpoint(key: &ed25519_dalek::SigningKey) -> iroh::Endpoint {
 /// tasks: what the synchronous calls into the service use.
 ///
 /// On a thread already driving a runtime a second `block_on` would panic, so
-/// the future is driven from a thread of its own there. The app runtime's own
+/// the future is driven by a plain executor there, in the app runtime's
+/// context. The app runtime's own
 /// thread never waits here: every task of every session and daemon in the
 /// process runs on it, and the future waits on that thread's timers and
 /// sockets, so the wait would hold them all until something else gave way.
@@ -1379,12 +1380,11 @@ where
     if tokio::runtime::Handle::try_current().is_err() {
         return runtime.handle().block_on(future);
     }
-    std::thread::scope(
-        |scope| match scope.spawn(|| runtime.handle().block_on(future)).join() {
-            Ok(output) => output,
-            Err(panic) => std::panic::resume_unwind(panic),
-        },
-    )
+    // Driven here, with the app runtime's timers and sockets as its context: a thread of its own
+    // for every call cost a thread start each (stalled seconds in the kernel under memory
+    // pressure) on the broker's thread, which asks this on every catalogue read.
+    let _entered = runtime.handle().enter();
+    futures::executor::block_on(future)
 }
 
 #[cfg(test)]
