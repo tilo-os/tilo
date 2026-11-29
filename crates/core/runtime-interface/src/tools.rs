@@ -126,12 +126,16 @@ pub enum ToolIntent {
     OpenDrive {
         drive: String,
     },
-    /// The apps that open a file here, the one it opens with today first: the file at `path`, or
-    /// the kind name the one decision every caller asks by (`file.md`, `document_app_for_with`),
-    /// which the shell routes by its extension and reads no file for.
+    /// The apps that open a file here, the one it opens with today first: the file at `path` (of
+    /// this device, or of the caller's workspace by its path there, as [`Self::OpenDocument`]
+    /// names it), or the kind name the one decision every caller asks by (`file.md`,
+    /// `document_app_for_with`), which the shell routes by its extension and reads no file for.
     DocumentApps {
         path: String,
     },
+    /// Open the document at `path`: a file of this device by its absolute path, or a file of the
+    /// caller's workspace by its path there (`Plans/trip.pdf`), as the workspace's reading of its
+    /// folders names it, which the shell opens from the workspace's tree on this device.
     OpenDocument {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,13 +332,13 @@ impl ToolIntent {
             Self::DocumentApps { path } => {
                 // A path Files opens, or the kind name the one decision for every caller asks by
                 // (`file.md`): a name is no path, and no file is opened by it.
-                if !is_path(path) && !is_file_name(path) {
+                if !is_path(path) && !is_workspace_path(path) {
                     return Err("invalid document path or kind".into());
                 }
                 Ok(())
             }
             Self::OpenDocument { path, app } => {
-                if !is_path(path) {
+                if !is_path(path) && !is_workspace_path(path) {
                     return Err("invalid document path".into());
                 }
                 if app.as_deref().is_some_and(|app| !is_app(app)) {
@@ -457,6 +461,13 @@ fn is_link(url: &str) -> bool {
 
 fn is_path(path: &str) -> bool {
     path.starts_with('/') && path.len() <= MAX_PATH_BYTES && !path.chars().any(char::is_control)
+}
+
+/// A file of the caller's workspace named by its path there (`Plans/trip.pdf`): relative, each
+/// part a name, so it names nothing outside the workspace's tree.
+#[must_use]
+pub fn is_workspace_path(path: &str) -> bool {
+    path.len() <= MAX_PATH_BYTES && !path.starts_with('~') && path.split('/').all(is_file_name)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -923,10 +934,28 @@ mod tests {
                 serde_json::to_value(&listed).unwrap(),
                 serde_json::json!({ "tool": "document_apps", "path": path })
             );
+            // A file of the caller's workspace is named by its path there, and never by one that
+            // climbs out of the workspace's tree.
+            for workspace in ["walk.pdf", "Plans/trip.pdf"] {
+                assert!(
+                    ToolIntent::OpenDocument {
+                        path: workspace.into(),
+                        app: None
+                    }
+                    .validate()
+                    .is_ok(),
+                    "{workspace:?}"
+                );
+            }
             for bad in [
                 String::new(),
-                "relative.pdf".to_string(),
+                "../walk.pdf".to_string(),
+                "Plans/../../walk.pdf".to_string(),
+                "Plans//walk.pdf".to_string(),
+                "./walk.pdf".to_string(),
+                "~/walk.pdf".to_string(),
                 "/a\nb".to_string(),
+                "a\nb".to_string(),
                 format!("/{}", "a".repeat(MAX_PATH_BYTES)),
             ] {
                 assert!(
@@ -948,12 +977,20 @@ mod tests {
                 kind.validate().is_ok(),
                 "the kind a Markdown file is, asked by its name"
             );
-            for bad in ["", ".", "..", "a/b", "a\nb"] {
+            assert!(
+                ToolIntent::DocumentApps {
+                    path: "Plans/trip.pdf".into()
+                }
+                .validate()
+                .is_ok(),
+                "a file of the workspace, by its path there"
+            );
+            for bad in ["", ".", "..", "../a", "a//b", "a\nb"] {
                 assert!(
                     ToolIntent::DocumentApps { path: bad.into() }
                         .validate()
                         .is_err(),
-                    "a listing is bounded like a name: {bad:?}"
+                    "a listing is bounded like a path in the workspace: {bad:?}"
                 );
             }
             assert!(

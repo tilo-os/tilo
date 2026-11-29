@@ -1218,13 +1218,26 @@ action zoom_out(f: Files) {
 }
 
 /// Opens the entry `e`: a folder in this window, a file in the app that opens its kind.
+///
+/// A file of the workspace's tree is named by its path there, as the workspace's reading of its
+/// folder lists it, and the shell opens it from the workspace's tree by that path; a folder of it
+/// is gone into where it is pressed. The disk is asked only for what the person picked on this
+/// device.
 action open_entry(f: Files, path: Text) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    let found = match File.stat(path) {
-        .ok(entry) => entry,
-        .err(why) => {
-            s.notice = "Couldn’t open “{name_of(path)}”: {why}"
-            return
+    let found: Option<Entry> = if workspace_place(path) {
+        .some(Entry(name: name_of(path), path: path))
+    } else {
+        match File.stat(path) {
+            .ok(entry) => {
+                if let e = entry {
+                    .some(Entry(name: e.name, path: e.path, folder: e.folder))
+                } else { .none }
+            }
+            .err(why) => {
+                s.notice = "Couldn’t open “{name_of(path)}”: {why}"
+                return
+            }
         }
     }
     if let e = found {
@@ -3262,7 +3275,7 @@ view entry_grid(f: Files, s: Session, entries: List<Entry>) {
             grid(min: if s.zoom == 0 { 8rem } else if s.zoom == 2 { 16rem } else { 12rem }) {
                 for e in entries {
                     ui.Card(title: e.name) {
-                        on activate: open_entry(f, e.path)
+                        on activate: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
                         body: {
                             ui.DragSource("", files: dragged(s, e), title: e.name) {
                                 if e.folder {
@@ -3438,7 +3451,7 @@ view entry_row(f: Files, s: Session, e: Entry, smaller: Bool) {
         // A preview of what it is, where the device made one from the entry as it stands: the row
         // leads with it, so a folder of photographs reads as photographs, as the grid does. The
         // smaller step draws one quiet line, so it keeps its glyph.
-        on activate: open_entry(f, e.path)
+        on activate: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
     }
 }
 

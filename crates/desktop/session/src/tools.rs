@@ -535,7 +535,15 @@ fn document_apps(inner: &Inner, caller: &Caller, path: &str) -> ToolReply {
             "a file's apps are listed for Files, or for an app that declares files.open",
         );
     }
-    let launches = match openers(inner, caller, Path::new(path)) {
+    // A file of the workspace is read where this device shows it; a kind's name, which names no
+    // file, is routed by its extension.
+    let shown = document_path(
+        &tilo_app_launch::downloaded::workspace_roots(),
+        caller,
+        path,
+    )
+    .unwrap_or_else(|_| std::path::PathBuf::from(path));
+    let launches = match openers(inner, caller, &shown) {
         Ok(launches) => launches,
         Err(message) => return refused(&message),
     };
@@ -566,7 +574,15 @@ fn open_document(inner: &Inner, caller: &Caller, path: &str, app: Option<&str>) 
     if !opens_files(inner, caller) {
         return refused("a file is opened by Files, or by an app that declares files.open");
     }
-    let launches = match openers(inner, caller, Path::new(path)) {
+    let shown = match document_path(
+        &tilo_app_launch::downloaded::workspace_roots(),
+        caller,
+        path,
+    ) {
+        Ok(shown) => shown,
+        Err(message) => return refused(&message),
+    };
+    let launches = match openers(inner, caller, &shown) {
         Ok(launches) => launches,
         Err(message) => return refused(&message),
     };
@@ -590,6 +606,31 @@ fn open_document(inner: &Inner, caller: &Caller, path: &str, app: Option<&str>) 
         Ok(()) => accepted("opened"),
         Err(message) => refused(&message),
     }
+}
+
+/// Where this device shows the document `path` names: a file of this device stays at its path,
+/// and a file of the caller's workspace, named by its path there as the workspace's reading of
+/// its folders names it (`Plans/trip.pdf`), is that file of the workspace's tree in the mount of
+/// `roots` that shows it (`<mount>/.workspaces/<workspace>/Plans/trip.pdf`), so the app that
+/// opens it reads the workspace's own file, as the workspace's grants let it.
+fn document_path(
+    roots: &[std::path::PathBuf],
+    caller: &Caller,
+    path: &str,
+) -> Result<std::path::PathBuf, String> {
+    if path.starts_with('/') {
+        return Ok(std::path::PathBuf::from(path));
+    }
+    let shown = roots
+        .iter()
+        .filter_map(|root| tilo_paths::workspace_tree(root, &caller.workspace))
+        .find(|tree| tree.is_dir())
+        .ok_or("this device shows none of the workspace's files")?;
+    let file = shown.join(path);
+    if !file.exists() {
+        return Err(format!("the workspace has no {path:?}"));
+    }
+    Ok(file)
 }
 
 /// Open the file `name`, whose bytes the caller's workspace keeps under `hash`, in `app`: the
@@ -759,6 +800,43 @@ mod tests {
             let reply = document_apps(&handle.inner, &caller, "/home/you/notes.pdf");
             assert!(!reply.accepted);
             assert!(reply.documents.is_empty());
+        }
+
+        phase a_workspace_file_opens_from_the_workspace_tree_on_this_device;
+        {
+            let mount = tempfile::tempdir().unwrap();
+            let workspace = "ws1";
+            let tree = tilo_paths::workspace_tree(mount.path(), workspace).unwrap();
+            std::fs::create_dir_all(tree.join("Plans")).unwrap();
+            std::fs::write(tree.join("Plans/trip.pdf"), b"%PDF-1.4").unwrap();
+            let caller = Caller {
+                app: "so.tilo.file-explorer".into(),
+                workspace: workspace.into(),
+            };
+            let roots = [
+                std::path::PathBuf::from("/nowhere/mounted"),
+                mount.path().to_path_buf(),
+            ];
+            assert_eq!(
+                document_path(&roots, &caller, "Plans/trip.pdf").unwrap(),
+                tree.join("Plans/trip.pdf"),
+                "a path in the workspace is its file in the mount that shows the workspace"
+            );
+            assert_eq!(
+                document_path(&roots, &caller, "/home/you/notes.pdf").unwrap(),
+                std::path::PathBuf::from("/home/you/notes.pdf"),
+                "a file of this device stays where it is"
+            );
+            let gone = document_path(&roots, &caller, "Plans/gone.pdf").unwrap_err();
+            assert!(gone.contains("Plans/gone.pdf"), "{gone}");
+            let other = Caller {
+                app: "so.tilo.file-explorer".into(),
+                workspace: "ws2".into(),
+            };
+            assert!(
+                document_path(&roots, &other, "Plans/trip.pdf").is_err(),
+                "another workspace's path never reaches this workspace's tree"
+            );
         }
     }
 }
