@@ -44,6 +44,8 @@ pub mod malformed_items;
 pub mod one_pass_reads;
 #[path = "outbox.rs"]
 pub mod outbox;
+#[path = "page.rs"]
+pub mod page;
 #[path = "paths.rs"]
 pub mod paths;
 #[path = "reading.rs"]

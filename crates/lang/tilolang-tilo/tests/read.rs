@@ -545,10 +545,10 @@ action add(p: Paged, title: Text, body: Text) -> Item {
 /// The app [`PAGED`] declares.
 const PAGED_APP: &str = "test.paged";
 
-/// A page of ten thousand items is the page's rows and no more, each row with what a read of the
-/// item gives it: a body cut at the read's text cap, a nested collection as its count alone. The
-/// answer stays under four mebibytes however long the items' texts are — a read that walked the
-/// collection would answer hundreds of megabytes for these items, in seconds.
+/// A page of ten thousand items is the page's rows and no more, each row with a body cut to a
+/// row's short text and a nested collection as its count alone: the page stays under 200 KiB
+/// however long the items' texts are, and a row's cut body reads in full through the item's own
+/// address. A read that walked the collection would answer hundreds of megabytes, in seconds.
 #[allow(
     clippy::too_many_lines,
     reason = "one page read, staged and checked top to bottom"
@@ -559,12 +559,16 @@ fn a_page_of_ten_thousand_long_items_carries_the_page_alone() {
     const ITEMS: usize = 10_000;
     /// The rows a page reads unless it asks for others.
     const ROWS: usize = 25;
-    /// A body past the read's text cap, so the page shows a cut one.
-    const LONG: usize = 200_000;
-    /// One item's body is a mebibyte of text: the page cuts it as it cuts any body.
+    /// A body over a row's short text and under a read of one item's text: the page cuts it, and
+    /// the item's own read gives it whole.
+    const LONG: usize = 5_000;
+    /// One item's body is a mebibyte: the page cuts it to a row's text, and the item's own read
+    /// to the text a read of an item keeps.
     const HUGE: usize = 1_000_000;
+    /// The text a read of one item keeps, before it says the text was cut.
+    const ITEM_TEXT_CHARS: usize = 100_000;
     /// What a page of these rows may cost: the rows' cut texts, their facts, and room to spare.
-    const BOUND: usize = 4 * 1024 * 1024;
+    const BOUND: usize = 200 * 1024;
 
     let (ada, packages) = Replica::new("ada", Workspace::new(), &[PAGED]);
     let meta = packages[0].meta.clone();
@@ -654,12 +658,31 @@ fn a_page_of_ten_thousand_long_items_carries_the_page_alone() {
         elapsed < Duration::from_secs(1),
         "a page of {ROWS} reads in {elapsed:?}"
     );
-    // A page's body is the body its own read gives, cut where that read cuts it.
+    // A row's text is short: what it holds is said, not shown, and the item's own address shows
+    // the body in full.
     let of_first = rows[0]["item"].as_str().unwrap().to_owned();
     let own = read(&ada.host, "ada", &of_first, json!({})).unwrap();
+    let own_body = &own["fields"]["body"];
     assert_eq!(
-        rows[0]["fields"]["body"], own["fields"]["body"],
-        "the page's first row holds the body its own read holds"
+        own_body["truncated"],
+        json!(true),
+        "an item's read keeps {ITEM_TEXT_CHARS} characters of a mebibyte: {own_body:#}"
+    );
+    assert_eq!(own_body["chars"], json!(HUGE));
+    assert_eq!(
+        own_body["text"].as_str().unwrap().chars().count(),
+        ITEM_TEXT_CHARS,
+        "an item's read keeps the text an item's read keeps"
+    );
+    let of_second = rows[1]["item"].as_str().unwrap().to_owned();
+    let second = read(&ada.host, "ada", &of_second, json!({})).unwrap();
+    assert_eq!(
+        second["fields"]["body"]
+            .as_str()
+            .map(|text| text.chars().count()),
+        Some(LONG),
+        "a row's cut body reads in full through the item: {}",
+        second["fields"]["body"]
     );
     for (index, row) in rows.iter().enumerate() {
         let body = &row["fields"]["body"];
@@ -668,11 +691,16 @@ fn a_page_of_ten_thousand_long_items_carries_the_page_alone() {
             json!(true),
             "row {index} is a long body, cut: {body:#}"
         );
-        let shown = body["text"].as_str().unwrap().chars().count();
-        let whole = usize::try_from(body["chars"].as_u64().unwrap()).unwrap();
-        assert!(
-            shown < whole,
-            "row {index} shows {shown} of {whole} characters"
+        assert_eq!(
+            body["text"].as_str().unwrap().chars().count(),
+            tilo_resource::read::PAGE_ROW_TEXT_CHARS,
+            "row {index} shows a row's text: {body:#}"
+        );
+        let holds = if index == 0 { HUGE } else { LONG };
+        assert_eq!(
+            body["chars"],
+            json!(holds),
+            "row {index} says how much text it holds: {body:#}"
         );
         let parts = &row["fields"]["parts"];
         assert!(

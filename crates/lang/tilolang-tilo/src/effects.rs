@@ -839,16 +839,17 @@ impl Host {
     }
 
     /// A resource as a page of a collection lists it: its type, id, published id and label, who
-    /// made it, and what it holds as a read of it shows that — bounded as that read bounds it:
-    /// each text cut at `READ_TEXT_CHARS`, each list at `READ_ITEMS`, and a nested collection its
-    /// count alone, never its items. A page of rows costs what its rows cost, never what the
-    /// collection holds.
+    /// made it, and what it holds as a read of it shows that — bounded as a page's row is for
+    /// every reader of a resource: each text cut at `PAGE_ROW_TEXT_CHARS`, each list at
+    /// `READ_ITEMS`, and a nested collection its count alone, never its items. An item's own
+    /// read keeps its text at `READ_TEXT_CHARS`; a page of rows costs what its rows cost, never
+    /// what the collection holds.
     fn row(&self, at: &ResourceRef, app: &str, reads: &dyn Fn(&ResourceRef) -> bool) -> Json {
         let mut row = self.runtime().project_with(
             &tilolang_runtime::Value::resource(at),
             tilolang_runtime::project::ProjectOptions {
                 max_items: READ_ITEMS,
-                max_text_chars: READ_TEXT_CHARS,
+                max_text_chars: tilo_resource::read::PAGE_ROW_TEXT_CHARS,
                 depth: 1,
             },
         );

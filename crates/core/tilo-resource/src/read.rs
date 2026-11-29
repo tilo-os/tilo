@@ -194,13 +194,20 @@ fn spec_on(record: Option<&str>, item: Option<&str>) -> tilo_actions::ActionSpec
 pub const PAGE_SIZE: usize = 25;
 /// Most entries of each list a page of a read holds.
 pub const MAX_PAGE_SIZE: usize = 200;
+/// How much of one text a page's row shows: a row is for recognising an item, not reading it, so
+/// every reader that pages a resource's lists cuts each text in a row at this — an app's own read,
+/// the CLI, MCP and the SDK alike. A longer text reads as `{"text": <the cut text>, "truncated":
+/// true, "chars": <its full length>}`; a read of the item itself keeps the text its own read
+/// keeps.
+pub const PAGE_ROW_TEXT_CHARS: usize = 1_000;
 
 /// One page of `value`, a read of a whole resource: each list it holds at
 /// its top level cut to the `size` entries from `cursor` on (the cursor a
 /// page before answered), so a read costs a page however much the resource
 /// holds. A page that leaves entries out says how many each list holds
 /// (`totals`) and where the next page starts (`next_cursor`); one that cut
-/// nothing answers `value` as it was.
+/// nothing answers `value` as it was. Each row's text is cut at
+/// [`PAGE_ROW_TEXT_CHARS`], whatever the list held.
 ///
 /// # Errors
 /// `cursor` is not one a read answered.
@@ -229,13 +236,17 @@ pub fn page(
         let serde_json::Value::Array(entries) = entries else {
             continue;
         };
-        if offset == 0 && entries.len() <= size {
-            continue;
+        if offset > 0 || entries.len() > size {
+            totals.insert(name.clone(), entries.len().into());
+            more |= entries.len() > end;
+            let kept: Vec<serde_json::Value> = entries.drain(..).skip(offset).take(size).collect();
+            *entries = kept;
         }
-        totals.insert(name.clone(), entries.len().into());
-        more |= entries.len() > end;
-        let kept: Vec<serde_json::Value> = entries.drain(..).skip(offset).take(size).collect();
-        *entries = kept;
+        // The page's rows, whether or not the list was cut: a row shows its text short, so what
+        // a page costs is the page and its rows' cut texts, never the texts the resource holds.
+        for entry in entries.iter_mut() {
+            row_texts(entry);
+        }
     }
     if !totals.is_empty() {
         fields.insert("totals".into(), serde_json::Value::Object(totals));
@@ -244,6 +255,37 @@ pub fn page(
         fields.insert("next_cursor".into(), end.to_string().into());
     }
     Ok(serde_json::Value::Object(fields))
+}
+
+/// Cut every text in `value` longer than [`PAGE_ROW_TEXT_CHARS`] to it, as a page's row shows it:
+/// the text, that it was cut, and how long it was. A text within the bound, and every value that
+/// is no text, stays as it is; a record or a list inside a row is walked too, so a row nested
+/// under one costs no more than the row itself.
+fn row_texts(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(text) => {
+            let chars = text.chars().count();
+            if chars > PAGE_ROW_TEXT_CHARS {
+                let cut: String = text.chars().take(PAGE_ROW_TEXT_CHARS).collect();
+                let mut shown = serde_json::Map::new();
+                shown.insert("text".into(), serde_json::Value::String(cut));
+                shown.insert("truncated".into(), serde_json::Value::Bool(true));
+                shown.insert("chars".into(), serde_json::json!(chars));
+                *value = serde_json::Value::Object(shown);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                row_texts(item);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for field in fields.values_mut() {
+                row_texts(field);
+            }
+        }
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
+    }
 }
 
 /// What a record holds, as the record's own model's JSON
