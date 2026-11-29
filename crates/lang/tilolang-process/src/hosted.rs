@@ -3437,6 +3437,11 @@ impl Hosted {
         if let Some(shell) = &mut self.shell {
             changed |= shell.turn(&mut self.instance);
             shell.say(|request| connection.manager().send(request));
+            // What the shell's turn asked of the desktop goes with this frame, not the next: the
+            // page's window is answered once it ran the press, and what that press asks the
+            // device (a window placed or closed) must be with the window by then, so the answer
+            // that follows carries it out.
+            self.instance.flush();
         }
         self.say_presence();
         self.keep_personal();
