@@ -166,6 +166,9 @@
       "said": "Browse the table's rows in the Data view",
       "ops": [
         {
+          "press_any": ["notes"]
+        },
+        {
           "press_any": ["Data"]
         },
         {
