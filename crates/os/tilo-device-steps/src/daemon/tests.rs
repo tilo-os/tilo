@@ -1573,7 +1573,7 @@ fn dev_base() -> BaseInfo {
 /// A session whose onboarding shows its pages one after another as its
 /// controls are pressed, then the desktop.
 fn onboarding_session() -> RecordingApply {
-    let pages: [&[&str]; 7] = [
+    let pages: [&[&str]; 8] = [
         &["Create a new identity"],
         &[
             "I understand that losing this device without a backup means losing this identity.",
@@ -1583,14 +1583,9 @@ fn onboarding_session() -> RecordingApply {
             "I understand that losing this device without a backup means losing this identity.",
             "Create local identity",
         ],
-        &[
-            "I understand that without a recovery key or backup, losing this device means losing this identity.",
-            "Continue without backup",
-        ],
-        &[
-            "I understand that without a recovery key or backup, losing this device means losing this identity.",
-            "Continue without backup",
-        ],
+        &["Later"],
+        &["Install", "Not now"],
+        &["Skip tour", "Enter Tilo"],
         &["Continue to desktop"],
         &["Search"],
     ];
@@ -1649,8 +1644,9 @@ fn account_create_device_identity_goes_through_onboarding_and_starts_fs() {
             "Create a new identity",
             "I understand that losing this device without a backup means losing this identity.",
             "Create local identity",
-            "I understand that without a recovery key or backup, losing this device means losing this identity.",
-            "Continue without backup",
+            "Later",
+            "Not now",
+            "Skip tour",
             "Continue to desktop",
         ]
     );
