@@ -31,7 +31,7 @@ use tilo_actions::remote::native_media::{Request, Snapshot};
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, Caller, CatalogueQuery, InvocationReceipt, InvokeArgument,
     InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget, SIGNED_ARGUMENT, SignFacts,
-    WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_INVITE, pending,
+    WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_INVITE, pending, workspace_governance_operation,
 };
 use tilo_actions::{ActionAddress, ActionOutput, InvocationId, InvocationUpdate};
 use tilo_lock::MutexRecover as _;
@@ -295,6 +295,9 @@ impl Inner {
                 asking: None,
                 pending: None,
                 signing: None,
+                waiting: None,
+                waiting_asked: None,
+                needle: String::new(),
             };
             let needle = address.show.as_deref().unwrap_or_default();
             search.find(needle);
@@ -1203,6 +1206,17 @@ const COPY_INVITE_LABEL: &str = "Copy an invite link";
 /// What that row says it gives.
 const COPY_INVITE_HINT: &str = "Anyone with it joins as an editor";
 
+/// The row that opens the workspace's wait list: the addresses people left at its entry, each to
+/// invite or take off, and the invitation mailed to one.
+const WAITING_LABEL: &str = "Waiting to join";
+/// What that row is for, after its name.
+const WAITING_HINT: &str = "Invite people who left their address at the entry";
+
+/// The element numbers the waiting card's own controls stand at, below every row and field: its
+/// link to copy (which the page copies) and what closes it.
+const WAITING_COPY: u32 = 1 << 19;
+const WAITING_CLOSE: u32 = WAITING_COPY.saturating_sub(1);
+
 /// Whether what the person typed is about handing an invitation over in one press: every word
 /// they typed begins a word of the row's own.
 fn hands_invite(typed: &str) -> bool {
@@ -1237,6 +1251,53 @@ struct Search {
     pending: Option<PendingRun>,
     /// The action the page ran that waits for the person's browser to sign its change.
     signing: Option<Signing>,
+    /// The workspace's wait list, while the card showing it is open.
+    waiting: Option<Waiting>,
+    /// The card's press the page waits to read an answer for.
+    waiting_asked: Option<WaitingAsked>,
+    /// The words the rows were last found for, to come back to when the card closes.
+    needle: String,
+}
+
+/// The workspace's wait list, while its card is open: its addresses are rows, rendered and run
+/// as any search row is.
+struct Waiting {
+    /// The action that lists it, read again after every press.
+    list: RowRun,
+    /// Whether the workspace's entry mails an invitation, which the card says.
+    mails: bool,
+    /// The invitation the card says it made, once one was.
+    sent: Option<String>,
+    /// What could not be read or done, said in the card.
+    error: Option<String>,
+}
+
+/// One address on the workspace's wait list.
+#[derive(Clone)]
+struct WaitingEntry {
+    /// Its id on the list, as inviting and removing it name it.
+    entry: String,
+    contact: String,
+    added_at_ns: i64,
+    invited_at_ns: Option<i64>,
+}
+
+/// What a row on the waiting card is for: opening it, or offering an address.
+#[derive(Clone)]
+enum WaitingRow {
+    Open,
+    Invite {
+        contact: String,
+        added: String,
+        invited: Option<String>,
+    },
+    Remove,
+}
+
+/// The card's press the page waits to read an answer for.
+enum WaitingAsked {
+    Invite(String),
+    Remove,
 }
 
 /// A run the workspace answered as its caller's device's to sign, as every change of its
@@ -1273,6 +1334,9 @@ struct SearchRow {
     browser: Option<BrowserAction>,
     /// Whether the row stands under the apps.
     app: bool,
+    /// What the row is on the waiting card, when the card is open: the control that opened it,
+    /// or an address it offers to invite or take off.
+    waiting: Option<WaitingRow>,
 }
 
 impl SearchRow {
@@ -1418,6 +1482,7 @@ impl Search {
     /// whose text holds it, and the actions their catalogue offers.
     fn find(&mut self, needle: &str) {
         let typed = needle.trim();
+        typed.clone_into(&mut self.needle);
         let query = typed.to_lowercase();
         self.rows.clear();
         self.copy = None;
@@ -1440,6 +1505,7 @@ impl Search {
                         run: None,
                         browser: None,
                         app: true,
+                        waiting: None,
                     });
                 }
             }
@@ -1480,6 +1546,7 @@ impl Search {
                 run: None,
                 browser: Some(action),
                 app: false,
+                waiting: None,
             });
         }
     }
@@ -1520,6 +1587,7 @@ impl Search {
                 run: None,
                 browser: None,
                 app: false,
+                waiting: None,
             });
         }
         Ok(())
@@ -1531,6 +1599,10 @@ impl Search {
     /// The workspace's own tree (its members, invitations and vault: setting one's name among
     /// them) is asked by name beside them and waited for. The catalogue of the workspace's apps
     /// lists what each provider already keeps, and the tree builds its rows as it is asked.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one row per action the catalogue lists, read in the order a person searches them"
+    )]
     fn actions(&mut self, typed: &str) -> Result<(), PageRefusal> {
         let ask = |provider: Option<&str>| CatalogueQuery {
             needle: typed.to_owned(),
@@ -1553,6 +1625,15 @@ impl Search {
                 let Some(fields) = RowField::of(&action.params) else {
                     continue;
                 };
+                // The wait list's own actions are the waiting card's: taking an address off it,
+                // and mailing an invitation to one, are presses there, where the address is
+                // read. Listing it opens the card, named for what a person is looking for.
+                let operation =
+                    workspace_governance_operation(&action.address).map(|(_, name)| name);
+                if matches!(operation, Some("wait-list.remove" | "wait-list.mail")) {
+                    continue;
+                }
+                let wait_list = operation == Some("wait-list.list");
                 let target = RemoteActionTarget {
                     provider: row.provider,
                     address: ActionAddress::new(row.resource.id, action.address.action),
@@ -1563,8 +1644,16 @@ impl Search {
                 let id = self.next_id();
                 self.rows.push(SearchRow {
                     id,
-                    label: action.action_label,
-                    secondary: row.resource.label,
+                    label: if wait_list {
+                        WAITING_LABEL.to_owned()
+                    } else {
+                        action.action_label
+                    },
+                    secondary: if wait_list {
+                        WAITING_HINT.to_owned()
+                    } else {
+                        row.resource.label
+                    },
                     href: None,
                     run: Some(RowRun {
                         target,
@@ -1574,6 +1663,7 @@ impl Search {
                     }),
                     browser: None,
                     app: false,
+                    waiting: wait_list.then_some(WaitingRow::Open),
                 });
             }
         }
@@ -1621,6 +1711,7 @@ impl Search {
                     }),
                     browser: None,
                     app: false,
+                    waiting: None,
                 });
             }
         }
@@ -1652,8 +1743,18 @@ impl Search {
             PageAction::Activate if id == SEARCH_FORM_CANCEL => self.asking = None,
             PageAction::Activate if id == SEARCH_FORM_RUN => self.run_asked(),
             PageAction::Value(answer) if id == SEARCH_SIGN => self.signed(&answer),
+            // The waiting card's own controls: its link (copied by the page, which asks here
+            // too) and what closes it, which puts the search's own rows back.
+            PageAction::Activate if id == WAITING_COPY => return Vec::new(),
+            PageAction::Activate if id == WAITING_CLOSE => {
+                self.waiting = None;
+                self.waiting_asked = None;
+                self.find(&self.needle.clone());
+            }
             PageAction::Value(text) => {
                 self.notice = None;
+                self.waiting = None;
+                self.waiting_asked = None;
                 self.find(&text);
             }
             PageAction::Activate => self.run_row(id),
@@ -1663,26 +1764,39 @@ impl Search {
             | PageAction::Select { .. }
             | PageAction::Increment
             | PageAction::Decrement
-            | PageAction::Resize { .. } => {
-                return Vec::new();
-            }
+            | PageAction::Resize { .. } => return Vec::new(),
         }
         self.patched()
     }
 
-    /// Run the row numbered `id`'s action, or ask for its fields first.
+    /// Run the row numbered `id`'s action, or ask for its fields first. The row that opens the
+    /// wait list reads it instead; a row on its card is any other row, run the same way.
     fn run_row(&mut self, id: u32) {
         if self.pending.is_some() {
             return;
         }
-        let Some((label, run)) = self
+        let Some((label, waiting, run)) = self
             .rows
             .iter()
             .find(|row| row.id == id)
-            .and_then(|row| row.run.clone().map(|run| (row.label.clone(), run)))
+            .map(|row| (row.label.clone(), row.waiting.clone(), row.run.clone()))
         else {
             return;
         };
+        let Some(run) = run else {
+            return;
+        };
+        match waiting {
+            Some(WaitingRow::Open) => {
+                self.open_waiting(run);
+                return;
+            }
+            Some(WaitingRow::Invite { contact, .. }) => {
+                self.waiting_asked = Some(WaitingAsked::Invite(contact));
+            }
+            Some(WaitingRow::Remove) => self.waiting_asked = Some(WaitingAsked::Remove),
+            None => {}
+        }
         if run.fields.is_empty() {
             let mut run = run;
             let argument = if run.preset.is_empty() {
@@ -1697,6 +1811,167 @@ impl Search {
                 values: vec![String::new(); run.fields.len()],
                 run,
             });
+        }
+    }
+
+    /// Open the waiting card: list the addresses left at the workspace's entry as its own
+    /// wait-list action answers them, and offer each as a row that invites or takes it off.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one row per address, with the invite and remove it runs"
+    )]
+    fn open_waiting(&mut self, list: RowRun) {
+        self.notice = None;
+        self.copy = None;
+        self.asking = None;
+        self.waiting_asked = None;
+        self.rows.clear();
+        let Some((workspace, _)) = workspace_governance_operation(&list.target.address) else {
+            self.waiting = Some(Waiting {
+                list,
+                mails: false,
+                sent: None,
+                error: Some("The waiting action names no workspace.".to_owned()),
+            });
+            return;
+        };
+        let workspace = workspace.to_owned();
+        let request = InvokeRequest {
+            asks: false,
+            invocation: InvocationId::new(),
+            target: list.target.clone(),
+            argument: InvokeArgument::None,
+            context: None,
+            confirmation: None,
+            revision: Some(list.revision.clone()),
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        };
+        let read = waited(self.dispatch.invoke(&self.caller, request))
+            .map_err(|refusal| refused_words(&refusal))
+            .and_then(|receipt| receipt.map_err(|error| error.to_string()))
+            .and_then(|receipt| match receipt.status {
+                ReceiptStatus::Completed { output } => waiting_list_of(&output)
+                    .ok_or_else(|| "The waiting addresses do not read.".to_owned()),
+                other => Err(said_of_status(WAITING_LABEL, other)),
+            });
+        let (entries, mails) = match read {
+            Ok(read) => read,
+            Err(reason) => {
+                self.waiting = Some(Waiting {
+                    list,
+                    mails: false,
+                    sent: None,
+                    error: Some(reason),
+                });
+                return;
+            }
+        };
+        let run = |verb: &str| RowRun {
+            target: RemoteActionTarget::workspace_governance(&workspace, verb),
+            revision: list.revision.clone(),
+            fields: Vec::new(),
+            preset: serde_json::Map::new(),
+        };
+        for entry in entries {
+            let (_, added) = at_when(entry.added_at_ns);
+            let last_invited = entry.invited_at_ns.map(|ns| at_when(ns).1);
+            let mut invite = run(WORKSPACE_INVITE);
+            invite.preset.insert(
+                "role".to_owned(),
+                serde_json::Value::String("editor".to_owned()),
+            );
+            invite.preset.insert(
+                "wait_list_entry".to_owned(),
+                serde_json::Value::String(entry.entry.clone()),
+            );
+            let id = self.next_id();
+            self.rows.push(SearchRow {
+                id,
+                label: if entry.invited_at_ns.is_none() {
+                    "Invite"
+                } else {
+                    "Invite again"
+                }
+                .to_owned(),
+                secondary: String::new(),
+                href: None,
+                run: Some(invite),
+                browser: None,
+                app: false,
+                waiting: Some(WaitingRow::Invite {
+                    contact: entry.contact,
+                    added,
+                    invited: last_invited,
+                }),
+            });
+            let mut remove = run("wait-list.remove");
+            remove
+                .preset
+                .insert("entry".to_owned(), serde_json::Value::String(entry.entry));
+            let id = self.next_id();
+            self.rows.push(SearchRow {
+                id,
+                label: "Remove".to_owned(),
+                secondary: String::new(),
+                href: None,
+                run: Some(remove),
+                browser: None,
+                app: false,
+                waiting: Some(WaitingRow::Remove),
+            });
+        }
+        self.waiting = Some(Waiting {
+            list,
+            mails,
+            sent: None,
+            error: None,
+        });
+    }
+
+    /// Say what the last run answered: on the waiting card where it stands, or as the page's
+    /// notice.
+    fn route(&mut self, said: String, done: bool) {
+        let Some(asked) = self.waiting_asked.take() else {
+            self.notice = Some(said);
+            return;
+        };
+        if let Some(waiting) = self.waiting.as_mut() {
+            match (asked, done) {
+                (WaitingAsked::Invite(contact), true) => {
+                    waiting.error = None;
+                    waiting.sent = Some(if waiting.mails {
+                        format!("Invitation emailed to {contact}.")
+                    } else {
+                        format!("Invitation made for {contact}: copy the link.")
+                    });
+                }
+                (WaitingAsked::Remove, true) => waiting.error = None,
+                (_, false) => waiting.error = Some(said),
+            }
+        }
+        self.refresh_waiting();
+    }
+
+    /// Read the wait list again, keeping what the card just said.
+    fn refresh_waiting(&mut self) {
+        let Some((list, sent, error, copy)) = self.waiting.as_ref().map(|waiting| {
+            (
+                waiting.list.clone(),
+                waiting.sent.clone(),
+                waiting.error.clone(),
+                self.copy.clone(),
+            )
+        }) else {
+            return;
+        };
+        self.open_waiting(list);
+        self.copy = copy;
+        if let Some(waiting) = self.waiting.as_mut() {
+            waiting.sent = sent;
+            waiting.error = error;
         }
     }
 
@@ -1778,25 +2053,35 @@ impl Search {
             return;
         }
         let receipt = answered.and_then(|admitted| admitted.map_err(unavailable));
-        self.notice = Some(match receipt {
+        match receipt {
             Ok(InvocationReceipt {
                 status: ReceiptStatus::Accepted,
                 ..
             }) => {
-                let running = format!("Running {label}…");
+                if self.waiting_asked.is_none() {
+                    self.notice = Some(format!("Running {label}…"));
+                }
                 self.pending = Some(PendingRun { invocation, label });
-                running
+            }
+            Ok(InvocationReceipt {
+                status: ReceiptStatus::Completed { output },
+                ..
+            }) => {
+                if label == COPY_INVITE_LABEL || self.waiting_asked.is_some() {
+                    self.copy = invite_link_of(&output);
+                }
+                let said = said_of(&label, &output);
+                self.route(said, true);
             }
             Ok(InvocationReceipt { status, .. }) => {
-                if label == COPY_INVITE_LABEL
-                    && let ReceiptStatus::Completed { output } = &status
-                {
-                    self.copy = invite_link_of(output);
-                }
-                said_of_status(&label, status)
+                let said = said_of_status(&label, status);
+                self.route(said, false);
             }
-            Err(refusal) => format!("{label}: {}", refused_words(&refusal)),
-        });
+            Err(refusal) => {
+                let said = format!("{label}: {}", refused_words(&refusal));
+                self.route(said, false);
+            }
+        }
     }
 
     /// The browser answered the page's ask to sign: the run is asked again with the changes its
@@ -1813,13 +2098,13 @@ impl Search {
         let changes = match serde_json::from_str(answer) {
             Ok(SignAnswer::Signed(changes)) => changes,
             Ok(SignAnswer::Refused(reason)) => {
-                self.notice = Some(format!("{label}: {reason}"));
+                let said = format!("{label}: {reason}");
+                self.route(said, false);
                 return;
             }
             Err(error) => {
-                self.notice = Some(format!(
-                    "{label}: this browser's answer does not read: {error}"
-                ));
+                let said = format!("{label}: this browser's answer does not read: {error}");
+                self.route(said, false);
                 return;
             }
         };
@@ -1833,8 +2118,7 @@ impl Search {
         self.ask(label, request, Some(&facts));
     }
 
-    /// Whether the action the page waits on has settled: what it answered is then the page's
-    /// notice.
+    /// Whether the action the page waits on has settled: say what it answered.
     fn settled(&mut self) -> bool {
         let Some(run) = self.pending.as_ref() else {
             return false;
@@ -1844,26 +2128,28 @@ impl Search {
             .dispatch
             .observe(&self.caller, &run.invocation)
             .map(|state| state.update);
-        let notice = match update {
+        match update {
             Some(InvocationUpdate::Succeeded { output, .. }) => {
-                if label == COPY_INVITE_LABEL {
+                if label == COPY_INVITE_LABEL || self.waiting_asked.is_some() {
                     self.copy = invite_link_of(&output);
                 }
-                said_of(&label, &output)
+                let said = said_of(&label, &output);
+                self.route(said, true);
             }
             Some(InvocationUpdate::Failed { error, .. }) => {
-                format!("{label}: {}", error.message)
+                let said = format!("{label}: {}", error.message);
+                self.route(said, false);
             }
             Some(InvocationUpdate::Cancelled { message, .. }) => {
-                format!(
-                    "{label}: {}",
-                    message.unwrap_or_else(|| "stopped.".to_owned())
-                )
+                let said = format!("{label}: {}", message.as_deref().unwrap_or("stopped."));
+                self.route(said, false);
             }
             Some(_) => return false,
-            None => format!("{label}: the device no longer knows of it."),
-        };
-        self.notice = Some(notice);
+            None => {
+                let said = format!("{label}: the device no longer knows of it.");
+                self.route(said, false);
+            }
+        }
         self.pending = None;
         true
     }
@@ -1875,6 +2161,7 @@ impl Search {
             self.notice.as_deref(),
             self.notes.as_deref(),
             self.copy.as_deref(),
+            self.waiting.as_ref(),
         );
         if let Some(asking) = &self.asking {
             html = asking_html(&asking.label, &asking.run.fields, &asking.values) + &html;
@@ -1989,13 +2276,14 @@ fn asking_html(label: &str, fields: &[RowField], values: &[String]) -> String {
 }
 
 /// The rows of the search page, grouped: the apps, then what the workspace holds and what its
-/// actions offer. `notice` says what the last action answered, and `notes` what could not be
-/// searched here.
+/// actions offer; or the waiting card, whose addresses are rows too. `notice` says what the last
+/// action answered, and `notes` what could not be searched here.
 fn results_html(
     rows: &[SearchRow],
     notice: Option<&str>,
     notes: Option<&str>,
     copy: Option<&str>,
+    waiting: Option<&Waiting>,
 ) -> String {
     let mut out = String::new();
     if let Some(notice) = notice {
@@ -2022,6 +2310,54 @@ fn results_html(
     if let Some(notes) = notes {
         let _ = write!(out, "<p class=\"tilo-search-note\">{}</p>", escape(notes));
     }
+    if let Some(waiting) = waiting {
+        out.push_str(
+            "<section class=\"tilo-search-group tilo-waiting\" aria-label=\"Waiting to join\">\
+             <h2>Waiting to join</h2>",
+        );
+        if rows.is_empty() && waiting.error.is_none() {
+            out.push_str("<p class=\"tilo-waiting-none\">Nobody is waiting to join.</p>");
+        } else if !rows.is_empty() {
+            out.push_str(
+                "<p class=\"tilo-waiting-note\">They asked to join without an invitation. Invite \
+                 sends them a link to join; they leave the list once they join.</p><ul>",
+            );
+            for row in rows.iter().take(MOST_ROWS) {
+                out.push_str(&search_row_html(row));
+            }
+            out.push_str("</ul>");
+        }
+        if let Some(sent) = &waiting.sent {
+            let copy = copy.map_or_else(String::new, |link| {
+                format!(
+                    " <button type=\"button\" data-a=\"activate\" data-p=\"{WAITING_COPY}\" \
+                     data-copy=\"{}\">Copy link</button>",
+                    escape(link)
+                )
+            });
+            let _ = write!(
+                out,
+                "<p class=\"tilo-waiting-sent\" role=\"status\">{copy}{}</p>",
+                escape(sent)
+            );
+        }
+        match &waiting.error {
+            Some(error) => {
+                let _ = write!(
+                    out,
+                    "<p class=\"tilo-entry-error\" role=\"alert\">{}</p>",
+                    escape(error)
+                );
+            }
+            None => out.push_str("<p class=\"tilo-entry-error\" role=\"alert\" hidden></p>"),
+        }
+        let _ = write!(
+            out,
+            "<button type=\"button\" class=\"tilo-waiting-close\" data-a=\"activate\" \
+             data-p=\"{WAITING_CLOSE}\">Close</button></section>"
+        );
+        return out;
+    }
     for (app, heading) in [(true, "Apps"), (false, "Actions and records")] {
         let group: Vec<&SearchRow> = rows
             .iter()
@@ -2036,39 +2372,7 @@ fn results_html(
             "<section class=\"tilo-search-group\" aria-label=\"{heading}\"><h2>{heading}</h2><ul>"
         );
         for row in group {
-            let secondary = if row.secondary.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "<span class=\"tilo-search-row-kind\">{}</span>",
-                    escape(&row.secondary)
-                )
-            };
-            let label = escape(&row.label);
-            let _ = match (&row.href, row.browser) {
-                (Some(href), _) => write!(
-                    out,
-                    "<li><a class=\"tilo-search-row\" href=\"{}\">\
-                     <span class=\"tilo-search-row-label\">{label}</span>{secondary}</a></li>",
-                    escape(href),
-                ),
-                // A browser's own action: the page runs it, so it is drawn now and offered once
-                // the page can (`page.mjs`, the rows it arms).
-                (None, Some(browser)) => write!(
-                    out,
-                    "<li><button class=\"tilo-search-row\" type=\"button\" data-a=\"browser\" \
-                     data-browser=\"{}\" disabled><span class=\"tilo-search-row-label\">{label}\
-                     </span>{secondary}</button></li>",
-                    browser.name(),
-                ),
-                (None, None) => write!(
-                    out,
-                    "<li><button class=\"tilo-search-row\" type=\"button\" data-a=\"activate\" \
-                     data-p=\"{}\"><span class=\"tilo-search-row-label\">{label}</span>\
-                     {secondary}</button></li>",
-                    row.id,
-                ),
-            };
+            out.push_str(&search_row_html(row));
         }
         out.push_str("</ul></section>");
     }
@@ -2078,6 +2382,122 @@ fn results_html(
 /// The results element, holding `contents`: the one element a search page patches.
 fn results_div(contents: &str) -> String {
     format!("<div class=\"tilo-search-results\" data-p=\"{SEARCH_RESULTS}\">{contents}</div>")
+}
+
+/// One row of a search page: the address it stands for when it is on the waiting card, then the
+/// page it opens or the action it runs.
+fn search_row_html(row: &SearchRow) -> String {
+    let mut out = String::new();
+    let who = match &row.waiting {
+        Some(WaitingRow::Invite {
+            contact,
+            added,
+            invited,
+        }) => {
+            let invited = invited.as_deref().map_or_else(String::new, |at| {
+                format!(
+                    "<time class=\"tilo-waiting-invited\">Invited {}</time>",
+                    escape(at)
+                )
+            });
+            format!(
+                "<span class=\"tilo-waiting-who\">\
+                 <span class=\"tilo-waiting-contact\" title=\"{}\">{}</span>\
+                 <time class=\"tilo-waiting-added\">{}</time>{invited}</span>",
+                escape(contact),
+                escape(contact),
+                escape(added)
+            )
+        }
+        _ => String::new(),
+    };
+    let secondary = if row.secondary.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<span class=\"tilo-search-row-kind\">{}</span>",
+            escape(&row.secondary)
+        )
+    };
+    let label = escape(&row.label);
+    let kind = if matches!(row.waiting.as_ref(), Some(WaitingRow::Invite { .. })) {
+        " tilo-waiting-invite"
+    } else {
+        ""
+    };
+    let _ = match (&row.href, row.browser) {
+        (Some(href), _) => write!(
+            out,
+            "<li>{who}<a class=\"tilo-search-row\" href=\"{}\">\
+             <span class=\"tilo-search-row-label\">{label}</span>{secondary}</a></li>",
+            escape(href),
+        ),
+        // A browser's own action: the page runs it, so it is drawn now and offered once
+        // the page can (`page.mjs`, the rows it arms).
+        (None, Some(browser)) => write!(
+            out,
+            "<li>{who}<button class=\"tilo-search-row\" type=\"button\" data-a=\"browser\" \
+             data-browser=\"{}\" disabled><span class=\"tilo-search-row-label\">{label}\
+             </span>{secondary}</button></li>",
+            browser.name(),
+        ),
+        (None, None) => write!(
+            out,
+            "<li>{who}<button class=\"tilo-search-row{kind}\" type=\"button\" \
+             data-a=\"activate\" data-p=\"{}\"><span class=\"tilo-search-row-label\">{label}\
+             </span>{secondary}</button></li>",
+            row.id,
+        ),
+    };
+    out
+}
+
+/// The wait list a workspace's listing action answered, as the card shows it: the addresses
+/// waiting, oldest first, and whether its entry mails an invitation.
+fn waiting_list_of(output: &ActionOutput) -> Option<(Vec<WaitingEntry>, bool)> {
+    let Some(serde_json::Value::Object(fields)) = &output.value else {
+        return None;
+    };
+    let mails = fields
+        .get("mails")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let entries = fields
+        .get("entries")?
+        .as_array()?
+        .iter()
+        .filter_map(|entry| {
+            let entry = entry.as_object()?;
+            Some(WaitingEntry {
+                entry: entry.get("entry")?.as_str()?.to_owned(),
+                contact: entry.get("contact")?.as_str()?.to_owned(),
+                added_at_ns: entry
+                    .get("added_at_ns")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or_default(),
+                invited_at_ns: entry
+                    .get("invited_at_ns")
+                    .and_then(serde_json::Value::as_i64),
+            })
+        })
+        .collect();
+    Some((entries, mails))
+}
+
+/// When an address was left on the wait list, or invited, as a person reads it in the device's
+/// zone, and the same instant as its `datetime` names it.
+fn at_when(ns: i64) -> (String, String) {
+    jiff::Timestamp::from_millisecond(ns / 1_000_000).map_or_else(
+        |_| (String::new(), String::new()),
+        |at| {
+            (
+                at.to_string(),
+                tilo_local_time::at(at)
+                    .strftime("%Y-%m-%d %H:%M")
+                    .to_string(),
+            )
+        },
+    )
 }
 
 /// What the page asks its browser to sign, unseen: the change the host named (`data-sign`) for
@@ -2186,7 +2606,21 @@ border-radius:8px;background:var(--tilo-ground);color:var(--tilo-text);font:inhe
 .tilo-search-form-actions{display:flex;justify-content:flex-end;gap:8px;}\
 .tilo-search-form-actions button{padding:7px 14px;border:0;border-radius:8px;font:inherit;font-size:14px;\
 background:var(--tilo-hover);color:var(--tilo-text);}\
-.tilo-search-form-actions button[type=submit]{background:var(--tilo-accent);color:var(--tilo-on-accent);}";
+.tilo-search-form-actions button[type=submit]{background:var(--tilo-accent);color:var(--tilo-on-accent);}\
+.tilo-waiting-note,.tilo-waiting-none{margin:0;font-size:13px;color:var(--tilo-text-dim);}\
+.tilo-waiting li{display:flex;align-items:center;gap:10px;padding:4px 10px;border-radius:8px;}\
+.tilo-waiting-who{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;}\
+.tilo-waiting-contact{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;\
+white-space:nowrap;}\
+.tilo-waiting-added,.tilo-waiting-invited{font-size:12px;color:var(--tilo-text-tertiary);}\
+.tilo-waiting li button,.tilo-waiting-close{padding:6px 12px;border:0;border-radius:8px;\
+font:inherit;font-size:13px;background:var(--tilo-hover);color:var(--tilo-text);}\
+.tilo-waiting li button.tilo-waiting-invite{background:var(--tilo-accent);color:var(--tilo-on-accent);}\
+.tilo-waiting-sent{margin:0;font-size:13px;color:var(--tilo-text);}\
+.tilo-waiting-sent button{padding:2px 8px;border:0;border-radius:6px;font:inherit;font-size:12px;\
+background:var(--tilo-hover);color:var(--tilo-text);}\
+.tilo-entry-error{margin:0;font-size:13px;color:var(--tilo-danger);}\
+.tilo-waiting-close{align-self:flex-start;}";
 
 #[cfg(test)]
 mod tests {
@@ -2216,6 +2650,80 @@ mod tests {
         assert_eq!(
             said_of(COPY_INVITE_LABEL, &output),
             format!("{COPY_INVITE_LABEL}: https://site.example/#/w/abc?invite=short")
+        );
+    }
+
+    #[test]
+    fn the_waiting_addresses_read_as_the_workspace_lists_them() {
+        let output = ActionOutput {
+            value: Some(serde_json::json!({
+                "mails": true,
+                "entries": [
+                    {"entry": "aa", "contact": "ada@example.com", "added_at_ns": 1_000_000_000,
+                     "invited_at_ns": null},
+                    {"entry": "bb", "contact": "grace@example.com", "added_at_ns": 2_000_000_000,
+                     "invited_at_ns": 3_000_000_000_i64},
+                ],
+            })),
+            resources: Vec::new(),
+        };
+        let (entries, mails) = waiting_list_of(&output).expect("the wait list reads");
+        assert!(mails);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].entry, "aa");
+        assert_eq!(entries[0].contact, "ada@example.com");
+        assert_eq!(entries[0].invited_at_ns, None);
+        assert_eq!(entries[1].invited_at_ns, Some(3_000_000_000));
+    }
+
+    #[test]
+    fn the_waiting_card_draws_each_address_with_its_presses() {
+        let row = SearchRow {
+            id: SEARCH_FIRST_ROW,
+            label: "Invite".to_owned(),
+            secondary: String::new(),
+            href: None,
+            run: Some(RowRun {
+                target: RemoteActionTarget::workspace_governance("abc", WORKSPACE_INVITE),
+                revision: "1".to_owned(),
+                fields: Vec::new(),
+                preset: serde_json::Map::new(),
+            }),
+            browser: None,
+            app: false,
+            waiting: Some(WaitingRow::Invite {
+                contact: "ada@example.com".to_owned(),
+                added: "2026-11-21 20:48".to_owned(),
+                invited: None,
+            }),
+        };
+        let mut waiting = Waiting {
+            list: RowRun {
+                target: RemoteActionTarget::workspace_governance("abc", "wait-list.list"),
+                revision: "1".to_owned(),
+                fields: Vec::new(),
+                preset: serde_json::Map::new(),
+            },
+            mails: true,
+            sent: None,
+            error: None,
+        };
+        let rows = std::slice::from_ref(&row);
+        let card = results_html(rows, None, None, None, Some(&waiting));
+        assert!(card.contains("class=\"tilo-search-group tilo-waiting\""));
+        assert!(card.contains("class=\"tilo-waiting-contact\""));
+        assert!(card.contains("ada@example.com"));
+        assert!(card.contains("tilo-waiting-invite"));
+        assert!(card.contains("Invite</span></button>"));
+        assert!(
+            card.contains(&format!("data-p=\"{WAITING_CLOSE}\"")),
+            "Close: {card}"
+        );
+        assert!(!card.contains("tilo-waiting-sent"));
+        waiting.sent = Some("Invitation emailed to ada@example.com.".to_owned());
+        assert!(
+            results_html(rows, None, None, None, Some(&waiting))
+                .contains("Invitation emailed to ada@example.com.")
         );
     }
 }
