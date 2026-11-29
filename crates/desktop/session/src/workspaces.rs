@@ -163,9 +163,11 @@ pub(crate) struct Personal {
     told_awaiting: BTreeSet<WorkspaceId>,
     /// The workspace the shell started with on a device that kept none, while the device's daemon
     /// has not answered which workspace the person starts in ([`First`]): it stands where theirs
-    /// will, waiting, and is neither founded nor listed meanwhile. The shell reads it while a pass
-    /// over the list holds the list ([`Self::seed_reading`]), so it is shared apart from it.
-    seed: Rc<Cell<Option<WorkspaceId>>>,
+    /// will, waiting, and is neither founded nor listed meanwhile.
+    seed: Option<WorkspaceId>,
+    /// [`Self::seed`] as the shell reads it at any time ([`Self::seed_reading`]): what the
+    /// workspace in front is asks it while a pass over the list holds the list.
+    seed_shown: Rc<Cell<Option<WorkspaceId>>>,
     /// The daemon's answer for the workspace the person starts in, once asked.
     first: Rc<RefCell<First>>,
     /// The writes a pass sent to the list, by action and arguments, while the daemon makes them:
@@ -256,7 +258,8 @@ impl Personal {
             devices: None,
             seen: (0, 0),
             told_awaiting: BTreeSet::new(),
-            seed: Rc::default(),
+            seed: None,
+            seed_shown: Rc::default(),
             first: Rc::default(),
             writing: RefCell::default(),
             choosing: RefCell::default(),
@@ -390,11 +393,7 @@ impl Personal {
                     workspace.name.clone_from(&listed.name);
                     changed = true;
                 }
-            } else if !id.is_nil()
-                && self.seed.get() != Some(id)
-                && !self.is_own(id)
-                && !list.went(id)
-            {
+            } else if !id.is_nil() && self.seed != Some(id) && !self.is_own(id) && !list.went(id) {
                 refused.push(id);
             }
         }
@@ -455,9 +454,10 @@ impl Personal {
 
     /// Hold `workspace`, the one the shell started with on a device that kept none, until it is
     /// known whether the person has workspaces of their own ([`Self::seed`]).
-    pub(crate) fn hold_seed(&self, workspace: WorkspaceId) {
+    pub(crate) fn hold_seed(&mut self, workspace: WorkspaceId) {
         if !workspace.is_nil() {
-            self.seed.set(Some(workspace));
+            self.seed = Some(workspace);
+            self.seed_shown.set(self.seed);
         }
     }
 
@@ -473,14 +473,13 @@ impl Personal {
 
     /// The workspace the shell started with, while it is not known whether the person has
     /// workspaces of their own: it is neither founded nor listed meanwhile.
-    pub(crate) fn seed(&self) -> Option<WorkspaceId> {
-        self.seed.get()
+    pub(crate) const fn seed(&self) -> Option<WorkspaceId> {
+        self.seed
     }
 
-    /// [`Self::seed`] as the shell reads it at any time, a pass over the list included: what the
-    /// workspace in front is asks it while the list is held for that pass.
+    /// [`Self::seed`] as the shell reads it at any time, a pass over the list included.
     pub(crate) fn seed_reading(&self) -> Rc<Cell<Option<WorkspaceId>>> {
-        Rc::clone(&self.seed)
+        Rc::clone(&self.seed_shown)
     }
 
     /// Settle the workspace the shell started with ([`Self::seed`]) on `handle`'s shell once the
@@ -490,16 +489,17 @@ impl Personal {
     /// of the shell's own goes to from then on, when it is another; `None` while it waits, and
     /// when it was founded as theirs.
     pub(crate) fn settle_seed(
-        &self,
+        &mut self,
         handle: &DesktopHandle,
         (first, name): (WorkspaceId, &str),
         held: bool,
     ) -> Option<(WorkspaceId, WorkspaceId)> {
-        let seed = self.seed.get()?;
+        let seed = self.seed?;
         if !held {
             return None;
         }
-        self.seed.set(None);
+        self.seed = None;
+        self.seed_shown.set(None);
         if first == seed {
             tracing::info!(target: JOIN_FLOW_TARGET, %seed, "the person had no workspace: the one this shell started with was founded as their first");
             return None;
@@ -576,7 +576,7 @@ impl Personal {
         let mut writes = Vec::new();
         for (workspace, name) in &now {
             let id = *workspace;
-            if id.is_nil() || self.seed.get() == Some(id) || self.is_own(id) {
+            if id.is_nil() || self.seed == Some(id) || self.is_own(id) {
                 continue;
             }
             let held_host = self.hosts.get(&id).copied();
@@ -1457,7 +1457,7 @@ impl crate::Shared {
                 // here, never on this device's writes to their list: one that stays on its way
                 // must not keep the shell on a workspace of its own.
                 tracing::debug!(target: JOIN_FLOW_TARGET, "the person's list waits for this device's writes to it");
-                self.settle_seed(&personal, view);
+                self.settle_seed(&mut personal, view);
                 return;
             };
             (adoption, personal.refused_choices())
@@ -1510,7 +1510,7 @@ impl crate::Shared {
         }
         let moved = {
             let mut personal = personal.borrow_mut();
-            self.settle_seed(&personal, view);
+            self.settle_seed(&mut personal, view);
             personal.passed(&self.handle);
             personal.moved()
         };
@@ -1538,7 +1538,7 @@ impl crate::Shared {
     /// the shell's own workspace waited for the answer, and go to the person's once it stands.
     fn settle_seed(
         &self,
-        personal: &Personal,
+        personal: &mut Personal,
         view: Option<&crate::workspace_view::WorkspaceView>,
     ) {
         let (Some(seed), Some(view)) = (personal.seed(), view) else {
@@ -1874,7 +1874,7 @@ mod tests {
         let [seed] = on_shell(&shell)
             .try_into()
             .expect("a fresh shell shows one workspace");
-        let personal = Personal::open(identity(1, 0x21, "The laptop"));
+        let mut personal = Personal::open(identity(1, 0x21, "The laptop"));
         personal.hold_seed(seed);
         let theirs = WorkspaceId::new();
 
@@ -1996,7 +1996,7 @@ mod tests {
         let [seed] = on_shell(&shell)
             .try_into()
             .expect("a fresh shell shows one workspace");
-        let personal = Personal::open(identity(1, 0x21, "The laptop"));
+        let mut personal = Personal::open(identity(1, 0x21, "The laptop"));
         personal.hold_seed(seed);
         assert_eq!(personal.settle_seed(&shell, (seed, "Home"), false), None);
         assert_eq!(
