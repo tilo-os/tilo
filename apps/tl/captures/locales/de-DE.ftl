@@ -161,7 +161,7 @@ d-xxh343uu-width = Breite
 d-xxh343uu-points = Punkte
 
 d-oly2kjr5 = Bildworte
-    .w-original-pixels = { $picture_width } × { $picture_height } · Originalpixel
+    .w-original-pixels = { $picture_width } × { $picture_height } Originalpixel
 
 d-cnckb273 = Zoomworte
-    .w-wheel-zoom-middle-drag = { $zoomed_percent } % · Rad zoomt · mittlere Taste verschiebt
+    .w-wheel-zoom-middle-drag = { $zoomed_percent } %: Rad zoomt, mittlere Taste verschiebt

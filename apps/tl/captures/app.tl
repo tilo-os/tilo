@@ -685,14 +685,14 @@ fn picture_address(c: session.Captures) -> Text {
 
 /// What the header says the picture is.
 fn picture_words(c: session.Captures) -> Text {
-    "{picture_width(c)} × {picture_height(c)} · original pixels"
+    "{picture_width(c)} × {picture_height(c)} original pixels"
 }
 
 /// What the header says the zoom is, and how to work it: the gestures are said where there is
 /// room for them, and the number alone on a phone.
 fn zoom_words(c: session.Captures, zoom: Float) -> Text {
     if dimension(c, 2) >= 620.0 {
-        "{zoomed_percent(c, zoom)}% · wheel zoom · middle-drag"
+        "{zoomed_percent(c, zoom)}%: wheel zoom, middle-drag"
     } else { "{zoomed_percent(c, zoom)}%" }
 }
 
