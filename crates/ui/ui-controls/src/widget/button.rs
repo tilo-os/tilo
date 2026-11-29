@@ -972,7 +972,7 @@ fn lifts_under_label<const N: usize>(
 /// | `Destructive` | deletes, removes or revokes something | the secondary face in a wash of the danger hue, lettered in danger ink; filled solid only inside the confirmation step |
 /// | `Plain` | inline text actions, toolbar glyphs, close buttons | nothing at rest, a lift of its ground under the pointer; a labelled one's ink sits on its layout edge and its lift and hit area reach outward |
 /// | `Key` | a keypad or keyboard key (a calculator digit, an on-screen key, a one-letter toggle) | a faint lift of its ground at rest, its label in `Title` |
-/// | `Bar` | a control of the shell's top bar or a window's bar | the bar control ([`crate::widget::BarControlFace`]): nothing at rest, half a lift under the pointer, a whole lift while pressed or on, its icon in secondary ink until then |
+/// | `Bar` | a control of the shell's top bar or a window's bar | the bar control ([`crate::widget::BarControlFace`]): nothing at rest, half a lift under the pointer, a whole lift while pressed or on, its icon in primary ink on the bar's ground |
 ///
 /// Every role has the control radius (`radii.control`): buttons are not pills.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
@@ -1130,12 +1130,15 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             } else {
                 rest
             };
-            // High contrast raises nothing off its black ground, so the face keeps its boundary
-            // as the theme's hairline (`chrome::panel_border`), as every panel does.
-            let edge = colors
-                .palette
-                .high_contrast
-                .then(|| tilo_ui_base::chrome::panel_border(theme));
+            // A secondary face's fill sits a surface step off its ground, and a quiet dark
+            // palette's step is under the 3:1 a control's rest boundary needs, so the face
+            // states a boundary measured on the ground it stands on, as a card's does.
+            let edge = if colors.palette.high_contrast {
+                // High contrast keeps the theme's hairline (`chrome::panel_border`).
+                Some(tilo_ui_base::chrome::panel_border(theme))
+            } else {
+                Some(tilo_ui_base::surface::edge_on_ground(rest, ground))
+            };
             (fill, edge, ink)
         }
         ButtonRole::Key => {
@@ -1823,20 +1826,21 @@ impl FacePaint<'_> {
         if painted.is_some() {
             ctx.scene.append(&container, None);
         }
-        // A painted container draws its own edge; a border stands in for
-        // the rest edge.
+        // A painted container draws its own fill; a boundary the role states still stands over
+        // it (a secondary face measures its edge on the ground), and only where the role names
+        // none does the toolkit's own hairline stand in for the rest edge.
         let bordered = painted.is_some()
             || tilo_ui_base::surface::control_face(ctx.scene, ctx.transform, &shape, fill, theme);
         // A button showing a choice (a day, a person, a case) is a field that opens a list: it
         // wears the edge a dropdown wears, so the choosers of one form read as one kind.
-        let edge = if bordered {
+        let edge = if edge.is_some() {
+            edge
+        } else if bordered {
             None
         } else if self.field && self.role == ButtonRole::Secondary {
-            edge.or_else(|| {
-                Some(tilo_ui_base::surface::edge_on(
-                    theme.tokens.colors.surfaces.raised,
-                ))
-            })
+            Some(tilo_ui_base::surface::edge_on(
+                theme.tokens.colors.surfaces.raised,
+            ))
         } else {
             edge
         };

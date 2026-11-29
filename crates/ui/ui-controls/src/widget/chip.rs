@@ -115,19 +115,25 @@ impl ChipStyle {
                     // 1:1 against the chips beside it.
                     (fill, Some(tinted_edge(theme, ground, accent)))
                 } else if hovered {
+                    let fill = colors.lift_on(raised, 0.5);
+                    // The pill's boundary is measured on its ground, as a tinted chip's is.
                     (
-                        colors.lift_on(raised, 0.5),
-                        Some(tilo_ui_base::surface::edge_on(raised)),
+                        fill,
+                        Some(tilo_ui_base::surface::edge_on_ground(fill, ground)),
                     )
                 } else {
-                    (raised, Some(tilo_ui_base::surface::edge_on(raised)))
+                    (
+                        raised,
+                        Some(tilo_ui_base::surface::edge_on_ground(raised, ground)),
+                    )
                 };
                 let ink = colors.ink_on_any(&[fill], colors.text_primary, SMALL_TEXT_MIN_CONTRAST);
                 ChipColors {
                     fill,
                     edge,
                     ink,
-                    lead: colors.ink_on_any(&[fill], colors.text_dim, NON_TEXT_MIN_CONTRAST),
+                    // The glyph reads in the label's own ink pair, as a tinted chip's words do.
+                    lead: ink,
                 }
             }
             Self::Tinted(tone) => {
@@ -1674,6 +1680,23 @@ mod tests {
                 assert!(tilo_ui_base::a11y::contrast_ratio(picked.ink, picked.fill) >= ON_FILL_MIN_CONTRAST);
                 let neutral = ChipStyle::Neutral.colors(&theme, ground, false, false);
                 assert_eq!(neutral.fill, theme.tokens.colors.surfaces.raised);
+                // The pill's boundary and its glyph read on the ground it stands on: a raised
+                // tier that barely parts from a dark ground still leaves a pill a person sees.
+                let edge = neutral.edge.expect("a neutral chip is closed by its edge");
+                let reads = tilo_ui_base::a11y::contrast_ratio(
+                    tilo_ui_base::tokens::colors::composite(edge, ground),
+                    ground,
+                );
+                assert!(
+                    reads >= NON_TEXT_MIN_CONTRAST,
+                    "{}: a neutral chip's edge reads on its ground: {reads:.2}:1",
+                    theme.name
+                );
+                assert_eq!(
+                    neutral.lead, neutral.ink,
+                    "{}: a neutral chip's glyph reads in its label's ink",
+                    theme.name
+                );
                 let chosen = ChipStyle::Neutral.colors(&theme, ground, true, false);
                 assert_ne!(chosen.fill, neutral.fill, "a selected chip is tinted");
                 assert!(chosen.edge.is_some() && chosen.edge != neutral.edge);

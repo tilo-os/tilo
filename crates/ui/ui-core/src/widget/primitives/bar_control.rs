@@ -162,13 +162,8 @@ impl<'a> BarControlFace<'a> {
             );
         }
         let under = fill.unwrap_or(ground);
-        let lit = self.open || self.hovered || self.pressed;
         let label_ink = colors.ink_on(under, colors.text_primary, 4.5);
-        let icon_ink = if lit {
-            label_ink
-        } else {
-            colors.ink_on(under, colors.text_dim, 3.0)
-        };
+        let icon_ink = bar_glyph_ink(colors, under);
         let icon = Self::icon_size(theme);
         let gap = f64::from(theme.tokens.metrics.icon_label_gap);
         let cy = rect.center().y;
@@ -271,6 +266,17 @@ impl<'a> BarControlFace<'a> {
     }
 }
 
+/// The ink of a bar control's glyph on `under`: the primary ink its words use, held to the
+/// non-text floor. The dim tier is a surface's quiet text, not a control's glyph: on a dark bar
+/// it sinks into the ground while the window's own controls beside it stay legible.
+fn bar_glyph_ink(colors: &tilo_ui_base::tokens::Colors, under: Color) -> Color {
+    colors.ink_on(
+        under,
+        colors.text_primary,
+        tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+    )
+}
+
 /// The square icon button. Each constructor requires the accessible name,
 /// which is also the tooltip; there is no way to make an unnamed one.
 pub struct IconButton;
@@ -320,6 +326,29 @@ mod tests {
             let button = IconButton::small("close", Icon::X, "Close window");
             let node = button.accessibility().expect("a button is accessible");
             assert_eq!(node.name.as_deref(), Some("Close window"));
+        }
+    }
+
+    /// A bar control's glyph reads on its bar in either theme, in the primary ink its words use:
+    /// never the dim tier, which sinks into a dark bar while the window's controls beside it stay
+    /// legible.
+    #[test]
+    fn a_bar_glyph_reads_in_the_primary_ink_on_its_bar() {
+        for theme in [tilo_ui_base::Theme::dark(), tilo_ui_base::Theme::light()] {
+            let colors = &theme.tokens.colors;
+            let ground = tilo_ui_base::chrome::strip_ground(&theme);
+            let ink = bar_glyph_ink(colors, ground);
+            let ratio = tilo_ui_base::a11y::contrast_ratio(ink, ground);
+            assert!(
+                ratio >= tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+                "{}: a bar glyph reads {ratio:.2}:1 on its bar",
+                theme.name
+            );
+            assert_eq!(
+                ink, colors.text_primary,
+                "{}: the glyph takes the primary ink its words use",
+                theme.name
+            );
         }
     }
 }

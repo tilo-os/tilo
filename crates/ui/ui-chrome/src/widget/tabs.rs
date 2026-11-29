@@ -1851,7 +1851,8 @@ impl TabBar {
             return;
         }
         let chip_tint = chip_hover_tint(self.ground(theme), ACTION_HOVER_TINT_ALPHA);
-        let icon_idle = self.idle_ink(theme);
+        // The strip's own controls (maximize, search, history) are controls, not idle titles:
+        // they take the primary ink the window's own controls beside them use.
         let icon_active = theme.tokens.colors.text_primary;
 
         let max_rect_target = self.max_rects.get(i).copied().unwrap_or(Rect::ZERO);
@@ -1870,7 +1871,7 @@ impl TabBar {
                     &chip,
                 );
             }
-            let outline_color = if max_hover { icon_active } else { icon_idle };
+            let outline_color = icon_active;
             icons::draw_icon(
                 scene,
                 transform,
@@ -1897,7 +1898,7 @@ impl TabBar {
                     &chip,
                 );
             }
-            let icon_color = if search_hover { icon_active } else { icon_idle };
+            let icon_color = icon_active;
             icons::draw_icon(
                 scene,
                 transform,
@@ -1929,11 +1930,7 @@ impl TabBar {
                     &chip,
                 );
             }
-            let icon_color = if history_hover || open {
-                icon_active
-            } else {
-                icon_idle
-            };
+            let icon_color = icon_active;
             icons::draw_icon(
                 scene,
                 transform,

@@ -191,7 +191,16 @@ tilo_test_env::scenario! {
                 let edge = edge.expect("a high-contrast face keeps its boundary");
                 assert!(contrast_ratio(edge, fill) >= 3.0, "{}", theme.name);
             } else {
-                assert_eq!(edge, None, "{}", theme.name);
+                // Every other face states its boundary on the ground it stands on, so a fill
+                // only a surface step off a dark ground still reads as a control.
+                let edge = edge.expect("a secondary face states its boundary");
+                let painted = tilo_ui_base::tokens::colors::composite(edge, ground);
+                assert!(
+                    contrast_ratio(painted, ground)
+                        >= tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+                    "{}: a secondary face's boundary reads on its ground",
+                    theme.name
+                );
             }
             assert!(contrast_ratio(ink, fill) >= ON_FILL_MIN_CONTRAST);
             // Hover and press each step further off the ground, under the same label.
