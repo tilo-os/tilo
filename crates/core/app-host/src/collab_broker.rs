@@ -232,7 +232,13 @@ impl FanoutState {
 
     pub(crate) fn request_shutdown(&self) {
         self.stopped.store(true, Ordering::Release);
-        let state = self.app_broker.lock().ok().and_then(|state| state.clone());
+        // The slot is the part's, and the part that served on this state ends with it: let go of
+        // the state here, or the state is kept by what it served.
+        let state = self
+            .app_broker
+            .lock()
+            .ok()
+            .and_then(|mut state| state.take());
         if let Some(state) = state {
             state.request_stop();
             // What the part that served on this state installed and reaches it back is let go
