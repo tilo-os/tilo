@@ -3379,7 +3379,7 @@ view editor(d: Draft) {
         // as its formatted alternative beside the words themselves. A message written as plain
         // text keeps its words alone: its formatting controls stand away until it is formatted
         // again.
-        row(gap: .tight, align: .center) {
+        row(gap: .tight, align: .center, wrap: true) {
             ui.Button(
                 "Plain text",
                 icon: .file_text,
