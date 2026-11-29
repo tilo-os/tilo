@@ -132,7 +132,7 @@ echo "bootctl $*" >>"$FIXTURE/log"
 rm -f "$FIXTURE"/efivars/LoaderEntryDefault-*
 STUB
 chmod +x "$work/bin"/*
-echo dev >"$work/flavour"
+echo dev >"$work/build"
 
 reset() {  # FAILED-ENTRY-FILE QUEUED
   rm -rf "$work/esp" "$work/reports" "$work/pstore" "$work/log" "$work/plan" "$work/plans" "$work/efivars"
@@ -149,7 +149,7 @@ run() {  # ARGS...
     FIXTURE_ROLLBACK_FAILS="${FIXTURE_ROLLBACK_FAILS:-}" \
     LOGGED_BOOT="$logged_boot" SILENT_BOOT="$silent_boot" CURRENT_BOOT="$current_boot" \
     TILO_ESP="$work/esp" TILO_EFIVARS="$work/efivars" TILO_ESP_CANDIDATES="$work/nowhere" \
-    TILO_IMAGE_FLAVOUR_FILE="$work/flavour" TILO_ESP_PLAN_DIR="$work/plan" \
+    TILO_IMAGE_BUILD_FILE="$work/build" TILO_ESP_PLAN_DIR="$work/plan" \
     TILO_ESP_WRITE_CMD=record-esp-plan TILO_FALLBACK_DIR="$work/reports" TILO_PSTORE_ARCHIVE="$work/pstore" \
     bash "$deployment" "$@" 2>&1)"
   status=$?

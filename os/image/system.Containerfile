@@ -422,6 +422,12 @@ COPY os/usr/lib/udev/rules.d/90-tilo-backlight.rules os/usr/lib/udev/rules.d/60-
 COPY os/usr/lib/systemd/system/systemd-growfs-root.service.d/10-tilo-composefs.conf /usr/lib/systemd/system/systemd-growfs-root.service.d/10-tilo-composefs.conf
 # The live installer keeps the partition it was staged on (see the drop-in).
 COPY os/usr/lib/systemd/system/bootc-generic-growpart.service.d/10-tilo-live-installer.conf /usr/lib/systemd/system/bootc-generic-growpart.service.d/10-tilo-live-installer.conf
+# What this image is for and how it was built. A server's definition
+# (os/Containerfile.host) writes its own role; os/scripts/finalize-dev-image.py
+# turns the build to `dev` for a development image.
+RUN install -d -m 0755 /usr/lib/tilo \
+    && echo desktop > /usr/lib/tilo/image-role \
+    && echo release > /usr/lib/tilo/image-build
 # The ESP random seed refresh runs only where /boot is writable; Tilo's is not.
 COPY os/usr/lib/systemd/system/systemd-boot-random-seed.service.d/10-tilo-read-only-boot.conf /usr/lib/systemd/system/systemd-boot-random-seed.service.d/10-tilo-read-only-boot.conf
 

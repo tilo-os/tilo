@@ -416,7 +416,7 @@ pub fn fixture_probe(fixture: &dyn Fixture) -> Result<Value> {
 }
 
 pub fn cached_target(fixture: &dyn Fixture) -> Result<Value> {
-    let flavour = fs::read("/usr/lib/tilo/image-flavour").unwrap_or_default();
+    let build = fs::read("/usr/lib/tilo/image-build").unwrap_or_default();
     let cmdline = fs::read_to_string("/proc/cmdline").unwrap_or_default();
     let port = |name: &str| {
         fs::metadata(format!("/dev/virtio-ports/{name}"))
@@ -425,7 +425,7 @@ pub fn cached_target(fixture: &dyn Fixture) -> Result<Value> {
     require(
         rustix::process::geteuid().is_root()
             && Path::new("/usr/share/tilo/unverified-vm-install").is_file()
-            && flavour == b"dev\n"
+            && build == b"dev\n"
             && port("org.tilo.installer-code")
             && port("org.tilo.vm-install-proof")
             && cmdline

@@ -1946,7 +1946,7 @@ fn update_available_providers(
 
 /// `tilo os upgrade`; see [`os`].
 fn os_upgrade(to: Option<&str>, yes: bool, reboot: bool, check: bool) -> Result<ExitCode> {
-    let facts = os::Facts::read_image(std::path::Path::new("/"));
+    let facts = os::Facts::read_image(std::path::Path::new("/"))?;
     if !facts.development {
         os::plan(&facts, to)?;
         if check {

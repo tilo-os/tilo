@@ -808,7 +808,7 @@ fn validate_dmi(data: &Map<String, Value>) -> Result<()> {
 }
 
 /// `validate_target_imgref(value, root=root)`: a development image's bound origin, a
-/// tilo-vm image under its dev flavour and repository policy, or a
+/// tilo-vm image under its dev build and repository policy, or a
 /// signature-required release repository.
 pub fn validate_target_imgref(value: &Value, root: &Root) -> Result<()> {
     if let Some(bound) = development_origin(root)? {
@@ -819,24 +819,23 @@ pub fn validate_target_imgref(value: &Value, root: &Root) -> Result<()> {
         return Ok(());
     }
     if as_str(value).is_some_and(|v| TILO_VM_REF.is_match(v)) {
-        let flavour = root.trusted_path("usr/lib/tilo/image-flavour", true)?;
+        let build = root.trusted_path("usr/lib/tilo/image-build", true)?;
         let policy = root.trusted_path("etc/containers/policy.json", true)?;
-        let flavour_size = fs::metadata(&flavour)
-            .map_err(|e| Error::os(&e, &flavour))?
+        let build_size = fs::metadata(&build)
+            .map_err(|e| Error::os(&e, &build))?
             .len();
-        let flavour_bytes = if flavour_size > 16 {
+        let build_bytes = if build_size > 16 {
             Vec::new()
         } else {
-            fs::read(&flavour).map_err(|e| Error::os(&e, &flavour))?
+            fs::read(&build).map_err(|e| Error::os(&e, &build))?
         };
-        // The development server image keeps the server's flavour (os/Containerfile.host-dev)
-        // and follows the channel only under the signed policy below.
-        let dev = flavour_size <= 16 && flavour_bytes == b"dev\n";
-        let server = flavour_size <= 16 && flavour_bytes == b"server\n";
         require(
-            dev || server,
-            "tilo-vm update origin requires the immutable dev flavour",
+            build_size <= 16 && build_bytes == b"dev\n",
+            "tilo-vm update origin requires the immutable dev build",
         )?;
+        let role = root.trusted_path("usr/lib/tilo/image-role", true)?;
+        let server = fs::metadata(&role).map_err(|e| Error::os(&e, &role))?.len() <= 16
+            && fs::read(&role).map_err(|e| Error::os(&e, &role))? == b"server\n";
         let policy_size = fs::metadata(&policy)
             .map_err(|e| Error::os(&e, &policy))?
             .len();
@@ -851,8 +850,9 @@ pub fn validate_target_imgref(value: &Value, root: &Root) -> Result<()> {
         let admission = get(docker, "registry.tilo.so/tilo/tilo-vm")?;
         // A dev image admits the dev channel signed with the development key
         // (os/scripts/finalize-dev-image.py); opt-in signed boards tighten that
-        // scope to the existing OS key; older dev images admitted it unsigned.
-        if dev && admission == Some(&json!([{"type": "insecureAcceptAnything"}])) {
+        // scope to the existing OS key; older dev desktops admitted it unsigned, and a
+        // development server never does.
+        if !server && admission == Some(&json!([{"type": "insecureAcceptAnything"}])) {
             return Ok(());
         }
         for key in ["usr/share/tilo/cosign-dev.pub", "usr/share/tilo/cosign.pub"] {

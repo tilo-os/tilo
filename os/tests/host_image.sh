@@ -275,8 +275,16 @@ grep -q '^ExecStartPost=-/usr/libexec/tilo-deployment entries' \
   "$root/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/10-tilo-boot-entries.conf" \
   || die 'a staged update gets no try counter before its reboot'
 
-# `server`, not `dev`, so nothing treats it as a development image.
-[[ $(cat "$root/usr/lib/tilo/image-flavour") == server ]] || die 'the image does not say it is a server'
+# A server; a release build unless it is the development server, so nothing else treats it as a
+# development image.
+[[ $(cat "$root/usr/lib/tilo/image-role") == server ]] || die 'the image does not say it is a server'
+build=release
+(( ! dev )) || build=dev
+[[ $(cat "$root/usr/lib/tilo/image-build") == "$build" ]] || die "the image does not say it is a $build build"
+if (( dev )); then
+  [[ $(inside /usr/libexec/tilo-update-channel list) == $'dev\nstable' ]] \
+    || die "the development server does not follow the dev channel: $(inside /usr/libexec/tilo-update-channel list)"
+fi
 
 # The image is sealed: one UKI under /boot carries the kernel, the initramfs and
 # the command line, and the rootfs keeps neither of the first two, so nothing

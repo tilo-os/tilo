@@ -292,7 +292,7 @@ A_DIGEST="$(booted_digest)"
 [[ "$A_DIGEST" =~ ^[[:xdigit:]]{128}$ ]] || fail "no composefs= identity on the kernel command line; this is not a bootc composefs boot"
 A_ENTRY="$(current_entry)"
 [ -n "$A_ENTRY" ] || fail "the boot loader did not report the booted entry (no LoaderEntrySelected); this check cannot see which deployment boots"
-FLAVOUR="$(guest 'cat /usr/lib/tilo/image-flavour 2>/dev/null' | tr -d '\r\n')"
+BUILD="$(guest 'cat /usr/lib/tilo/image-build' | tr -d '\r\n')"
 # Where the ESP is mounted on this layout: /boot on a sealed or dev disk,
 # /boot/efi beside an installed system's separate /boot. Every boot tool looks
 # only there, so an ESP they cannot find leaves each update without a try
@@ -303,7 +303,7 @@ as_root 'for m in /boot /boot/efi /efi; do ls "$m" >/dev/null 2>&1 || true
 ESP_PATH="$(as_root 'bootctl --print-esp-path 2>/dev/null' | tr -d '\r\n')"
 [ -n "$ESP_PATH" ] || fail "systemd finds no mounted ESP (bootctl --print-esp-path), so no boot here can be blessed; see $OUT/00-esp.txt"
 ok "the ESP is mounted at $ESP_PATH"
-ok "booted ${A_ENTRY} (composefs ${A_DIGEST:0:16}, image flavour ${FLAVOUR:-sealed})"
+ok "booted ${A_ENTRY} (composefs ${A_DIGEST:0:16}, ${BUILD} build)"
 # A boot still on trial is blessed (or not) by its own health check first; the
 # booted entry has to be a settled one before another is staged beside it.
 verdict="$(health_verdict)"

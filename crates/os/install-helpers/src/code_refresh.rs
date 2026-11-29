@@ -346,12 +346,12 @@ pub trait Guest {
         };
         let char_device =
             |path: &str| fs::metadata(path).is_ok_and(|m| m.file_type().is_char_device());
-        let flavour = "/usr/lib/tilo/image-flavour";
+        let build = "/usr/lib/tilo/image-build";
         require(
             rustix::process::geteuid().is_root()
                 && regular("/usr/share/tilo/unverified-vm-install")
-                && regular(flavour)
-                && fs::read(flavour)? == b"dev\n"
+                && regular(build)
+                && fs::read(build)? == b"dev\n"
                 && char_device("/dev/virtio-ports/org.tilo.installer-code")
                 && char_device("/dev/virtio-ports/org.tilo.vm-install-proof")
                 && crate::py::split(&String::from_utf8_lossy(&fs::read("/proc/cmdline")?))

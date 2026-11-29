@@ -255,10 +255,11 @@ tilo_stage_script "$wrapper" "$test_wrapper" \
   SYSTEMCTL="$fake_systemctl" \
   DBUS_UPDATE="$fake_dbus_update" \
   COMPOSITOR_BIN="$fake_native" \
-  IMAGE_FLAVOUR="$tmp/image-flavour" \
+  IMAGE_BUILD="$tmp/image-build" \
   FLIGHT_RECORDER="$TILO_FLIGHT_RECORDER" \
   RESTART_HOLD_S=2
-printf 'dev\n' >"$tmp/image-flavour"
+printf 'dev\n' >"$tmp/image-build"
+printf 'release\n' >"$tmp/release-build"
 grep -Fqx "readonly SYSTEMCTL=$fake_systemctl" "$test_wrapper"
 grep -Fqx "readonly COMPOSITOR_BIN=$fake_native" "$test_wrapper"
 
@@ -298,7 +299,7 @@ tilo_stage_script "$wrapper" "$missing_wrapper" \
   SYSTEMCTL="$fake_systemctl" \
   DBUS_UPDATE="$fake_dbus_update" \
   COMPOSITOR_BIN="$tmp/no-native-session" \
-  IMAGE_FLAVOUR="$tmp/no-image-flavour" \
+  IMAGE_BUILD="$tmp/release-build" \
   FLIGHT_RECORDER="$TILO_FLIGHT_RECORDER"
 set +e
 XDG_STATE_HOME="$tmp/native-state" XDG_RUNTIME_DIR="$runtime_dir" \
@@ -369,7 +370,7 @@ tilo_stage_script "$wrapper" "$slow_wrapper" \
   SYSTEMCTL="$fake_systemctl" \
   DBUS_UPDATE="$fake_dbus_update" \
   COMPOSITOR_BIN="$fake_native" \
-  IMAGE_FLAVOUR="$tmp/no-image-flavour" \
+  IMAGE_BUILD="$tmp/release-build" \
   FLIGHT_RECORDER="$slow_recorder"
 slow_dir="$tmp/slow-state/tilo/session-logs"
 set +e
@@ -426,7 +427,7 @@ tilo_stage_script "$wrapper" "$late_ready_wrapper" \
   SYSTEMCTL="$fake_systemctl" \
   DBUS_UPDATE="$fake_dbus_update" \
   COMPOSITOR_BIN="$fake_native" \
-  IMAGE_FLAVOUR="$tmp/no-image-flavour" \
+  IMAGE_BUILD="$tmp/release-build" \
   FLIGHT_RECORDER="$late_ready_recorder"
 set +e
 XDG_STATE_HOME="$tmp/late-ready-state" XDG_RUNTIME_DIR="$runtime_dir" \
@@ -577,7 +578,7 @@ tilo_stage_script "$wrapper" "$short_stop_wrapper" \
   SYSTEMCTL="$fake_systemctl" \
   DBUS_UPDATE="$fake_dbus_update" \
   COMPOSITOR_BIN="$fake_native" \
-  IMAGE_FLAVOUR="$tmp/no-image-flavour" \
+  IMAGE_BUILD="$tmp/release-build" \
   FLIGHT_RECORDER="$TILO_FLIGHT_RECORDER" \
   EXIT_WAIT_TENTHS=10
 XDG_RUNTIME_DIR="$runtime_dir" TILO_SESSION_TEST_LOG="$log" TILO_SESSION_IGNORE_TERM=1 \

@@ -76,11 +76,11 @@ promote_target_uki() {\n''' + body + '\n}\npromote_target_uki "$FIXTURE_ESP"\n'
             self.assertIn("takes no --user", SOURCE)
             self.assertIn("takes no --full-name", SOURCE)
         with self.subTest(phase="the_installed_image_must_be_the_server_image"):
-            guard = ('elif [ "$INSTALLED_FLAVOUR" = server ]; then\n'
+            guard = ('elif [ "$INSTALLED_ROLE" = server ]; then\n'
                      '  die "the Tilo Server image has no login account; select the server destination to install it"')
             self.assertIn(guard, SOURCE)
-            self.assertIn('/usr/lib/tilo/image-flavour', SOURCE)
-            self.assertLess(SOURCE.index('INSTALLED_FLAVOUR="$(cat'),
+            self.assertIn('/usr/lib/tilo/image-role', SOURCE)
+            self.assertLess(SOURCE.index('INSTALLED_ROLE="$(cat'),
                             SOURCE.index('stage_installed_firstboot_runtime / '),
                             'the image decides before anything account-shaped is written')
         with self.subTest(phase="no_credential_seed_or_login_session_is_written"):
@@ -103,8 +103,8 @@ promote_target_uki() {\n''' + body + '\n}\npromote_target_uki "$FIXTURE_ESP"\n'
             self.assertIn('$SERVER_DESTINATION" -eq 0 ] && [ "$PASSWORD_IS_HASH" -eq 0 ]',
                           SOURCE)
         with self.subTest(phase="firstboot_refuses_a_seed_on_the_server_image"):
-            self.assertIn('if [ "$(cat "${TILO_IMAGE_FLAVOUR_FILE:-/usr/lib/tilo/image-flavour}" 2>/dev/null || true)" = server ]; then',
-                          firstboot)
+            self.assertIn('ROLE_FILE="${TILO_IMAGE_ROLE_FILE:-/usr/lib/tilo/image-role}"', firstboot)
+            self.assertIn('if [ "$ROLE" = server ]; then', firstboot)
             self.assertIn('the Tilo Server image has no login account; refusing $CONF', firstboot)
             self.assertLess(
                 firstboot.index('= server ]; then'),

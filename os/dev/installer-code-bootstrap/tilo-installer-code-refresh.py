@@ -20,7 +20,7 @@ ROOT = Path('/')
 PORT = Path('/dev/virtio-ports/org.tilo.installer-code')
 PROOF_PORT = Path('/dev/virtio-ports/org.tilo.vm-install-proof')
 MARKER = Path('/usr/share/tilo/unverified-vm-install')
-FLAVOUR = Path('/usr/lib/tilo/image-flavour')
+BUILD = Path('/usr/lib/tilo/image-build')
 MODULE = Path(__file__).with_name('tilo-installer-code-protocol.py')
 spec = importlib.util.spec_from_file_location('installer_code_protocol', MODULE)
 protocol = importlib.util.module_from_spec(spec)
@@ -39,7 +39,7 @@ def command(*argv):
 
 def check():
     require(os.geteuid() == 0 and MARKER.is_file() and not MARKER.is_symlink()
-            and FLAVOUR.is_file() and not FLAVOUR.is_symlink() and FLAVOUR.read_bytes() == b'dev\n'
+            and BUILD.is_file() and not BUILD.is_symlink() and BUILD.read_bytes() == b'dev\n'
             and PORT.is_char_device() and PROOF_PORT.is_char_device()
             and 'tilo.install' in Path('/proc/cmdline').read_text().split(),
             'installer code refresh requires the opted-in development scenario VM')

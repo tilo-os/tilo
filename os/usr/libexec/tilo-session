@@ -55,7 +55,7 @@ readonly DATE=/usr/bin/date
 readonly SLEEP=/usr/bin/sleep
 readonly FLIGHT_RECORDER=/usr/libexec/tilo-flight-recorder
 readonly SESSION_TARGET=tilo-graphical-session.target
-readonly IMAGE_FLAVOUR=/usr/lib/tilo/image-flavour
+readonly IMAGE_BUILD=/usr/lib/tilo/image-build
 # How long a compositor that was asked to stop gets before this wrapper ends it
 # for it, in tenths of a second. A compositor that finds its own loop hung ends it
 # within its watchdog's bound (about 30 s, the record of the hang included), and an
@@ -355,13 +355,19 @@ export TILO_FRAME_TRACE
 export TILO_LOOP_TIMING=1
 flight_pipe="$logout_request_dir/flight-record.pipe"
 
+# How the image was built: a dev build's session differs from a release one's
+# in the two ways below.
+image_build="$(<"$IMAGE_BUILD")" || {
+  printf 'tilo-session: the image does not say how it was built (%s)\n' "$IMAGE_BUILD" >&2
+  exit 1
+}
+
 # A dev image's compositor (a dev-overrides build) takes the control socket
 # tilo-vm drives it through, at the path the board session gives it. Release
 # builds ignore the variable, so other images do not set it. This is still a
 # person's login, not a harness's session: a first login without an identity
 # goes through identity setup as on any image.
-if [ -z "${TILO_TEST_CONTROL:-}" ] && [ -r "$IMAGE_FLAVOUR" ] \
-   && [ "$(<"$IMAGE_FLAVOUR")" = dev ]; then
+if [ -z "${TILO_TEST_CONTROL:-}" ] && [ "$image_build" = dev ]; then
   export TILO_TEST_CONTROL="$runtime_dir/tilo-session/test-control.sock"
   export TILO_TEST_CONTROL_FIRST_USE=keep
 fi
@@ -369,7 +375,7 @@ fi
 # A dev image measures every app it opens: each writes its startup timeline
 # and logs its APP-STARTUP line, which the installed-desktop check and the VM
 # checks hold to the apps' budgets. Release images measure nothing.
-if [ -r "$IMAGE_FLAVOUR" ] && [ "$(<"$IMAGE_FLAVOUR")" = dev ]; then
+if [ "$image_build" = dev ]; then
   export TILO_STARTUP_TIMELINE=1
 fi
 

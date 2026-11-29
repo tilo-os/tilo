@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the dev image's identity: base.json, update policy and flavour marker.
+"""Write the dev image's identity: base.json, update policy and `dev` build.
 
     finalize-dev-image.py --base-image REF [--base-digest sha256:...] \
         --cargo-lock Cargo.lock [--root /]
@@ -22,12 +22,13 @@ Run by os/Containerfile.dev as its last content step:
   sign with it. Production policy rejects that repository outright
   (os/etc/containers/policy.json), so this rewrites exactly those scopes and
   nothing else; the signed production repository keeps its sigstore requirement.
-* /usr/lib/tilo/image-flavour holds `dev`, so tools and humans can tell a dev
-  deployment from a production one, and a dev image cannot be a dev base.
+* /usr/lib/tilo/image-build holds `dev` instead of `release`, so tools and humans can tell a
+  dev deployment from a production one, and a dev image cannot be a dev base. What the image
+  is for (/usr/lib/tilo/image-role, `desktop` or `server`) stays as its definition wrote it.
 
 With --base-only (os/Containerfile.host-dev, the development server image) it
-writes base.json and the same container policy: the server stays a server, its
-flavour included, and follows main's development server image, which t's
+writes base.json, the same container policy and the same `dev` build: the server stays a
+server, its role included, and follows main's development server image, which t's
 publish-host-dev check publishes into the dev repository signed with the
 development key (tilo-update-channel). Its binaries were compiled outside the
 image, by t's check image (tools/ci/publish/server-binaries.sh), which carries
@@ -192,7 +193,6 @@ def main(argv: list[str] | None = None) -> int:
         fail("--base-only and --built-binary go together")
 
     target = root / "usr/share/tilo-vm/base.json"
-    flavour = root / "usr/lib/tilo/image-flavour"
     if args.base_only:
         if target.exists():
             fail(f"the base already carries {target}; build from the server image")
@@ -203,23 +203,33 @@ def main(argv: list[str] | None = None) -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(info, indent=2) + "\n")
         write_dev_policy(root)
+        mark_dev_build(root)
         print(json.dumps(info, indent=2))
         return 0
 
-    if flavour.exists():
-        fail(f"the base already carries {flavour} ({flavour.read_text().strip()}); build from the "
-             "production image")
-
+    release_build(root)
     info = base_info(args.base_image, args.base_digest, args.cargo_lock, args.base_created)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(info, indent=2) + "\n")
 
     write_dev_policy(root)
-
-    flavour.parent.mkdir(parents=True, exist_ok=True)
-    flavour.write_text("dev\n")
+    mark_dev_build(root)
     print(json.dumps(info, indent=2))
     return 0
+
+
+def release_build(root: Path) -> Path:
+    """The base's build file, which a production image writes `release`."""
+    build = root / "usr/lib/tilo/image-build"
+    if not build.is_file():
+        fail(f"the base has no {build}; build from a Tilo production image")
+    if build.read_text() != "release\n":
+        fail(f"the base is a {build.read_text().strip()} build; build from the production image")
+    return build
+
+
+def mark_dev_build(root: Path) -> None:
+    release_build(root).write_text("dev\n")
 
 
 if __name__ == "__main__":

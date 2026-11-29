@@ -40,20 +40,30 @@ pub struct Facts {
 }
 
 impl Facts {
-    pub fn read_image(root: &Path) -> Self {
-        let development = std::fs::read_to_string(root.join("usr/lib/tilo/image-flavour"))
-            .is_ok_and(|flavour| flavour.trim() == "dev");
+    /// What the image at `root` says about itself; an image that does not say how it was built
+    /// is an error.
+    pub fn read_image(root: &Path) -> Result<Self> {
+        let build_file = root.join("usr/lib/tilo/image-build");
+        let development = std::fs::read_to_string(&build_file)
+            .with_context(|| {
+                format!(
+                    "the image does not say how it was built ({})",
+                    build_file.display()
+                )
+            })?
+            .trim()
+            == "dev";
         let board = std::fs::read(root.join("usr/lib/tilo/hardware-profile.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .and_then(|profile| profile.get("id")?.as_str().map(str::to_owned))
             .filter(|id| !id.is_empty());
-        Self {
+        Ok(Self {
             development,
             board,
             follows: None,
             booted: None,
-        }
+        })
     }
 
     /// Add what `bootc status --json` says.
@@ -685,13 +695,13 @@ mod tests {
         {
             let root = std::env::temp_dir().join(format!("tilo-os-facts-{}", std::process::id()));
             std::fs::create_dir_all(root.join("usr/lib/tilo")).unwrap();
-            std::fs::write(root.join("usr/lib/tilo/image-flavour"), "dev\n").unwrap();
+            std::fs::write(root.join("usr/lib/tilo/image-build"), "dev\n").unwrap();
             std::fs::write(
                 root.join("usr/lib/tilo/hardware-profile.json"),
                 r#"{"schema_version":1,"id":"lenovo-83ed"}"#,
             )
             .unwrap();
-            let facts = Facts::read_image(&root).with_bootc_status(
+            let facts = Facts::read_image(&root).unwrap().with_bootc_status(
                 r#"{"spec":{"image":{"image":"registry.tilo.so/tilo/tilo-vm:lenovo-83ed-ci","transport":"registry"}},
                 "status":{"booted":{"image":{"image":{"image":"registry.tilo.so/tilo/tilo-vm:pr-1-abc-lenovo-83ed"}}}}}"#,
             );
@@ -705,7 +715,11 @@ mod tests {
                     "registry.tilo.so/tilo/tilo-vm:lenovo-83ed-ci".to_owned()
                 ))
             );
-            assert!(!Facts::read_image(Path::new("/nonexistent")).development);
+            let missing = Facts::read_image(Path::new("/nonexistent")).unwrap_err();
+            assert!(
+                format!("{missing:#}").contains("does not say how it was built"),
+                "{missing:#}"
+            );
         }
 
         phase restart_and_root_decisions;

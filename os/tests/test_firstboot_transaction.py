@@ -192,10 +192,13 @@ fail('seeds-after')
             self.assertIn(old, s)
             s = s.replace(old, new)
         (r / 'firstboot').write_text(s)
+        # A desktop image: a server's has no first-boot account.
+        (r / 'image-role').write_text('desktop\n')
 
     def run_boot(self, fail='', terminate=False):
         env = dict(os.environ, FIXTURE_ROOT=str(self.root), FAIL_STAGE=fail,
-                   TERMINATE=str(int(terminate)), PATH=f"{self.root}/bin:{os.environ['PATH']}")
+                   TERMINATE=str(int(terminate)), PATH=f"{self.root}/bin:{os.environ['PATH']}",
+                   TILO_IMAGE_ROLE_FILE=str(self.root / 'image-role'))
         # A boot spawns two dozen tool stand-ins and fsyncs its intent; on a
         # loaded runner that took longer than a 10 s guess. The bound
         # only catches a hang: a timed-out boot leaves the fixture between

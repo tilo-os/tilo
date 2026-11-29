@@ -104,8 +104,8 @@ pub trait Host {
         PathBuf::from("/usr/share/tilo/unverified-vm-install")
     }
 
-    fn flavour(&self) -> PathBuf {
-        PathBuf::from("/usr/lib/tilo/image-flavour")
+    fn build(&self) -> PathBuf {
+        PathBuf::from("/usr/lib/tilo/image-build")
     }
 
     fn proof_port(&self) -> bool {
@@ -271,12 +271,9 @@ impl Inputs {
 /// hardware profile, or a sealed or transported UKI that differs from the image
 /// is refused.
 pub fn image_inputs(host: &dyn Host, root: &Path) -> Result<Inputs> {
-    // The development server image keeps the server's flavour (os/Containerfile.host-dev); it
-    // reaches here only when the medium's development key verified it (`check`).
-    let flavour = read(&regular(root, "usr/lib/tilo/image-flavour")?)?;
     require(
-        flavour == b"dev\n" || flavour == b"server\n",
-        "target is not development flavour",
+        read(&regular(root, "usr/lib/tilo/image-build")?)? == b"dev\n",
+        "target is not a development build",
     )?;
     let modules = root.join("usr/lib/modules");
     let mut versions = Vec::new();
@@ -529,14 +526,14 @@ pub fn check(host: &dyn Host) -> Result<Selected> {
         return Ok(selected);
     }
     let marker = host.marker();
-    let flavour = host.flavour();
+    let build = host.build();
     require(
         host.is_root()
             && marker.is_file()
             && !is_symlink(&marker)
-            && flavour.is_file()
-            && !is_symlink(&flavour)
-            && fs::read(&flavour).is_ok_and(|bytes| bytes == b"dev\n")
+            && build.is_file()
+            && !is_symlink(&build)
+            && fs::read(&build).is_ok_and(|bytes| bytes == b"dev\n")
             && host.proof_port(),
         "unsigned target UKI requires the development installer VM",
     )?;

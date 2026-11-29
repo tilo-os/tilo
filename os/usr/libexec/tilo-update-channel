@@ -4,7 +4,7 @@
 #
 #   tilo-update-channel list          the channels this device can follow, one per line
 #   tilo-update-channel current       the one it follows: the update policy's choice, else its
-#                                     image's own (dev for a dev image or a development server,
+#                                     image's own (dev for a dev build, desktop or server,
 #                                     stable otherwise)
 #   tilo-update-channel ref [NAME]    the reference channel NAME (default: current) follows here;
 #                                     nothing when the image follows the origin it was installed
@@ -25,7 +25,7 @@
 # key, which only a dev image's own policy accepts (os/scripts/finalize-dev-image.py), so a
 # release image follows stable only. <target> is the board of a board image (its hardware
 # profile), else the architecture. A development server (the server image with the device's
-# steps, os/Containerfile.host-dev, marked by /usr/share/tilo-vm/base.json) follows main's
+# steps, os/Containerfile.host-dev: role `server`, build `dev`) follows main's
 # development server image, registry.tilo.so/tilo/tilo-vm:server-<target>-ci, signed with the
 # same key, and its stable is the server's releases, registry.tilo.so/tilo/tilo-host:latest.
 #
@@ -48,16 +48,13 @@ policy() {  # $1 = key
   [ -r "$POLICY" ] || return 0
   sed -n "s/^$1=//p" "$POLICY" | tail -n 1
 }
-flavour() { cat "$ROOT/usr/lib/tilo/image-flavour" 2>/dev/null || echo release; }
-# A dev image, or a development server: the server image keeps its flavour, and its development
-# build is told by the base its device's steps check layers against.
-development() {
-  case "$(flavour)" in
-    dev) return 0 ;;
-    server) [ -e "$ROOT/usr/share/tilo-vm/base.json" ] ;;
-    *) return 1 ;;
-  esac
-}
+# What the image is for (desktop or server) and how it was built (dev or release), as its own
+# definition wrote them.
+ROLE="$(cat "$ROOT/usr/lib/tilo/image-role")" \
+  || die "the image does not say what it is for ($ROOT/usr/lib/tilo/image-role)"
+BUILD="$(cat "$ROOT/usr/lib/tilo/image-build")" \
+  || die "the image does not say how it was built ($ROOT/usr/lib/tilo/image-build)"
+development() { [ "$BUILD" = dev ]; }
 board() {
   local profile="$ROOT/usr/lib/tilo/hardware-profile.json"
   [ -r "$profile" ] || return 0
@@ -90,19 +87,19 @@ current() {
 }
 ref() {  # $1 = channel
   follows "$1" || die "this device cannot follow $1"
-  case "$1:$(flavour)" in
-    dev:server) printf '%s:server-%s-ci\n' "$DEV_REPOSITORY" "$(target)" ;;
+  case "$1:$BUILD:$ROLE" in
+    dev:*:server) printf '%s:server-%s-ci\n' "$DEV_REPOSITORY" "$(target)" ;;
     dev:*) printf '%s:%s-ci\n' "$DEV_REPOSITORY" "$(target)" ;;
     # A release image keeps the origin it was installed with; a board's successor is chosen by
     # tilo-board-successor from there. So does a release server: its image is the server's own
-    # repository's, and the desktop's release series below is not a server. A development
-    # server's stable is the server's releases; the release image it installs follows its own
-    # origin from then on.
-    stable:release) ;;
-    stable:server) if development; then echo registry.tilo.so/tilo/tilo-host:latest; fi ;;
+    # repository's, and the desktop's release series below is not a server.
+    stable:release:*) ;;
+    # A development server's stable is the server's releases; the release image it installs
+    # follows its own origin from then on.
+    stable:dev:server) echo registry.tilo.so/tilo/tilo-host:latest ;;
     # From a dev image, the release series of the same device; the release image it installs
     # follows its own origin from then on.
-    stable:*)
+    stable:dev:*)
       if [ -n "$(board)" ]; then
         printf 'code.tilo.so/tilo/tilo:%s-latest\n' "$(board)"
       else

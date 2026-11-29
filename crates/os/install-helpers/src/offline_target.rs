@@ -70,8 +70,8 @@ pub trait Host {
         PathBuf::from("/usr/share/tilo/unverified-vm-install")
     }
 
-    fn dev_flavour(&self) -> PathBuf {
-        PathBuf::from("/usr/lib/tilo/image-flavour")
+    fn dev_build(&self) -> PathBuf {
+        PathBuf::from("/usr/lib/tilo/image-build")
     }
 
     fn proof_port(&self) -> bool {
@@ -143,13 +143,13 @@ fn as_map<'a>(value: &'a Value, what: &str) -> Result<&'a Map<String, Value>> {
 /// The development target behind the VM-only check.
 fn development_target(host: &dyn Host, root: &Path) -> Result<Map<String, Value>> {
     let marker = host.dev_vm_marker();
-    let flavour = host.dev_flavour();
+    let build = host.dev_build();
     require(
         marker.is_file()
             && !marker.is_symlink()
-            && flavour.is_file()
-            && !flavour.is_symlink()
-            && fs::read(&flavour).is_ok_and(|bytes| bytes == b"dev\n")
+            && build.is_file()
+            && !build.is_symlink()
+            && fs::read(&build).is_ok_and(|bytes| bytes == b"dev\n")
             && host.proof_port(),
         "unsigned development target requires the development VM installer",
     )?;
@@ -843,7 +843,7 @@ fn copy_to_storage(
     Ok(())
 }
 
-/// A development image carries a dev flavour, OpenSSH and its kernel modules,
+/// A development image carries a dev build, OpenSSH and its kernel modules,
 /// and its boot layout validates, without changing the image.
 fn check_development_image(host: &dyn Host, image_id: &str) -> Result<()> {
     host.run(
@@ -858,7 +858,7 @@ fn check_development_image(host: &dyn Host, image_id: &str) -> Result<()> {
             "/bin/sh",
             image_id,
             "-ec",
-            "test \"$(cat /usr/lib/tilo/image-flavour)\" = dev; \
+            "test \"$(cat /usr/lib/tilo/image-build)\" = dev; \
              test -x /usr/sbin/sshd; test -f /usr/lib/systemd/system/sshd.service; \
              test -d /usr/lib/modules",
         ],

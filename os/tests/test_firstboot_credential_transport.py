@@ -83,11 +83,11 @@ class CredentialTransportTests(unittest.TestCase):
             home.mkdir(parents=True)
         (root / "home").mkdir(exist_ok=True)
         seeds = root / "home-seeds"
-        flavour = root / "image-flavour"
-        flavour.write_text("server\n" if server_image else "release\n")
+        role = root / "image-role"
+        role.write_text("server\n" if server_image else "desktop\n")
         source = SOURCE.read_text()
         replacements = {
-            '${TILO_IMAGE_FLAVOUR_FILE:-/usr/lib/tilo/image-flavour}': str(flavour),
+            '${TILO_IMAGE_ROLE_FILE:-/usr/lib/tilo/image-role}': str(role),
             "CONF=/etc/tilo/install-user.conf": f"CONF={credential}",
             "FULL_NAME_CONF=/etc/tilo/install-user-full-name": f"FULL_NAME_CONF={name}",
             "TRANSACTION=/etc/tilo/install-user.transaction": f"TRANSACTION={root}/install-user.transaction",

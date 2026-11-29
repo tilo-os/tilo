@@ -278,8 +278,11 @@ impl Transaction {
             self.path("bin").display(),
             std::env::var("PATH").unwrap()
         );
+        // A desktop image: a server's has no first-boot account.
+        fs::write(self.path("image-role"), "desktop\n").unwrap();
         let output = Command::new("bash")
             .arg(self.path("firstboot"))
+            .env("TILO_IMAGE_ROLE_FILE", self.path("image-role"))
             .env("FIXTURE_ROOT", &self.root)
             .env("FIXTURE_HASH", hash())
             .env("FAIL_STAGE", fail)
@@ -614,8 +617,10 @@ fn run_transport(root: &Path, full_name: bool, seeded_home: bool, fail_password:
     for (tool, body) in TRANSPORT_TOOLS {
         write_tool(&tools, tool, body);
     }
+    fs::write(root.join("image-role"), "desktop\n").unwrap();
     let output = Command::new("bash")
         .arg(root.join("firstboot"))
+        .env("TILO_IMAGE_ROLE_FILE", root.join("image-role"))
         .env(
             "PATH",
             format!("{}:{}", tools.display(), std::env::var("PATH").unwrap()),

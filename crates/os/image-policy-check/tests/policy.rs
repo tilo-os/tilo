@@ -625,8 +625,8 @@ tilo_test_env::scenario! {
         ));
         assert!(audit.contains(r#"if ! report="$("$image_policy_check" "$policy" 2>&1)"; then"#));
         // A dev image is the one deliberate exception, read from the image's own
-        // flavour file, and the developer form is asked for only there.
-        assert!(audit.contains(r#"[ "$(cat "$image_flavour_file" 2>/dev/null || true)" = dev ]"#));
+        // build file, and the developer form is asked for only there.
+        assert!(audit.contains(r#"[ "$build" = dev ] && developer=1"#));
         assert!(audit.contains(r#"report="$("$image_policy_check" --developer "$policy" 2>&1)""#));
     }
 }

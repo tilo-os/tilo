@@ -35,7 +35,7 @@ CMDLINE_BYTES = 2047
 ADAPTER = "os/Containerfile.dev-installer-base"
 RPMS_REF = re.compile(r"registry\.tilo\.so/tilo/rpms@sha256:[0-9a-f]{64}\Z")
 LAYOUT_PROBE = r"""
-test "$(cat /usr/lib/tilo/image-flavour)" = dev
+test "$(cat /usr/lib/tilo/image-build)" = dev
 if [ -e /boot/tilo-target ]; then echo bundle; exit 0; fi
 set -- /boot/EFI/Linux/*.efi
 if [ "$#" = 1 ] && [ "$1" = "/boot/EFI/Linux/*.efi" ] && [ ! -e "$1" ]; then
@@ -133,8 +133,8 @@ def kernel_inputs(root):
 
 def construct(root, output):
     """Inside the uki-tools container: ukify over the pristine mounted target."""
-    if (root / "usr/lib/tilo/image-flavour").read_bytes() != b"dev\n":
-        raise ValueError("target is not development flavour")
+    if (root / "usr/lib/tilo/image-build").read_bytes() != b"dev\n":
+        raise ValueError("target is not a development build")
     version, kernel, initrd = kernel_inputs(root)
     dtb = run(["python3", "/usr/local/bin/uki-hardware-profile.py", root, version, "aarch64"],
               capture_output=True, text=True).stdout.strip()

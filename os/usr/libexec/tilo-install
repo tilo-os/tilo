@@ -362,7 +362,7 @@ fi
 if { [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --cached-target ]; }; } && [ "$1" = --dev-code-refresh-probe ]; then
   [ "${TILO_INSTALL_TRANSIENT:-}" = 1 ] && [ "$(id -u)" = 0 ] \
     && [ -f /usr/share/tilo/unverified-vm-install ] \
-    && [ "$(cat /usr/lib/tilo/image-flavour)" = dev ] \
+    && [ "$(cat /usr/lib/tilo/image-build)" = dev ] \
     && [ -c /dev/virtio-ports/org.tilo.installer-code ] \
     && [ -c /dev/virtio-ports/org.tilo.vm-install-proof ] \
     && grep -qw tilo.install /proc/cmdline \
@@ -640,7 +640,7 @@ esac
 
 # A Tilo Server is managed from the person's other devices and has no local
 # login: its identity comes from enrollment. The installed image declares
-# itself one (`/usr/lib/tilo/image-flavour` = server), and this destination
+# itself one (`/usr/lib/tilo/image-role` = server), and this destination
 # must agree with that image below.
 SERVER_DESTINATION=0
 if [ "$PURPOSE_VAL" = server ]; then
@@ -1641,20 +1641,21 @@ fi
 # with it. A server image boots a headless, always-on server with no login, and
 # a desktop image boots a graphical session for the account seeded below.
 # A composefs deployment keeps /usr in the image, not beside its /etc: read it from the image.
-INSTALLED_FLAVOUR_FILE="$(dirname "$DEPLOY_ETC")/usr/lib/tilo/image-flavour"
-if [ -f "$INSTALLED_FLAVOUR_FILE" ]; then
-  INSTALLED_FLAVOUR="$(cat "$INSTALLED_FLAVOUR_FILE")"
+INSTALLED_ROLE_FILE="$(dirname "$DEPLOY_ETC")/usr/lib/tilo/image-role"
+if [ -f "$INSTALLED_ROLE_FILE" ]; then
+  INSTALLED_ROLE="$(cat "$INSTALLED_ROLE_FILE")"
 elif [ -n "$ENC_MNT" ] && [ -d "$ENC_MNT/composefs" ]; then
   mount_installed_image
-  INSTALLED_FLAVOUR="$(cat "$INSTALLED_IMAGE_ROOT/usr/lib/tilo/image-flavour" 2>/dev/null || true)"
+  INSTALLED_ROLE="$(cat "$INSTALLED_IMAGE_ROOT/usr/lib/tilo/image-role" 2>/dev/null || true)"
   unmount_installed_image || die "could not unmount the installed image"
 else
-  INSTALLED_FLAVOUR=""
+  INSTALLED_ROLE=""
 fi
+[ -n "$INSTALLED_ROLE" ] || die "the image being installed does not say what it is for (/usr/lib/tilo/image-role)"
 if [ "$SERVER_DESTINATION" -eq 1 ]; then
-  [ "$INSTALLED_FLAVOUR" = server ] \
-    || die "the image being installed is not a Tilo Server image (flavour '${INSTALLED_FLAVOUR:-none}'); refusing to install it without a login account"
-elif [ "$INSTALLED_FLAVOUR" = server ]; then
+  [ "$INSTALLED_ROLE" = server ] \
+    || die "the image being installed is not a Tilo Server image (role '$INSTALLED_ROLE'); refusing to install it without a login account"
+elif [ "$INSTALLED_ROLE" = server ]; then
   die "the Tilo Server image has no login account; select the server destination to install it"
 fi
 
@@ -2141,7 +2142,7 @@ if [ -d /run/tilo-installer/setup-handoff ]; then
     # A separately selected dev target was checked before disk mutation and
     # again during import. A production target never admits this handoff.
     { [ "$OFFLINE_TARGET" -eq 0 ] || [ "$OFFLINE_TARGET" -eq 2 ]; } \
-      && [ "$(cat /usr/lib/tilo/image-flavour 2>/dev/null || true)" = dev ] \
+      && [ "$(cat /usr/lib/tilo/image-build)" = dev ] \
       && [ -x /usr/sbin/sshd ] \
       && [ -f /usr/lib/systemd/system/sshd.service ] \
       || die "bring-up SSH requires a verified development target with OpenSSH"

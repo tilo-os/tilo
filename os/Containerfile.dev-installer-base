@@ -13,7 +13,7 @@ FROM ${BASE_IMAGE} AS kernel
 RUN mkdir -p /kernel && bootc container split-kernel-and-rootfs --rootfs / --output /kernel
 
 FROM ${BASE_IMAGE} AS split
-RUN test "$(cat /usr/lib/tilo/image-flavour)" = dev \
+RUN test "$(cat /usr/lib/tilo/image-build)" = dev \
     && test -x /usr/libexec/tilo/tilo-installer \
     && test ! -e /usr/lib/tilo/hardware-profile.json \
     && mkdir -p /kernel \

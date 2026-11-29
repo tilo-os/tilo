@@ -87,8 +87,7 @@ on every attempt, and when it reaches zero it stops offering that entry first.
 running now, which it recognises by the `composefs=` identity of the running root.
 On the sealed image every entry has to name a UKI under `EFI/Linux/bootc/`, and the
 identity is read from that UKI's sealed command line; any other entry fails the
-pass. Only an unsealed image (`/usr/lib/tilo/image-flavour` reads `dev` for the
-dev image, `server` for the server image) also accepts bootc's split
+pass. Only an unsealed dev build (`/usr/lib/tilo/image-build` reads `dev`) also accepts bootc's split
 kernel/initrd entries: `linux` and `initrd` from one
 `EFI/Linux/bootc_composefs-<id>/` directory and exactly one `composefs=` on the
 `options` line. Such a deployment counts and rolls back the same way; it gets no

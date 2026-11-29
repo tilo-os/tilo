@@ -102,17 +102,15 @@ def validate_target_imgref(value, *, root=None):
             # key (os/scripts/finalize-dev-image.py); opt-in signed boards
             # tighten that scope to the existing OS key; older dev images
             # admitted it unsigned.
-            # Both immutable flavour and the repository's actual
+            # Both the immutable dev build and the repository's actual
             # policy must agree; a live medium or environment variable alone
             # cannot enable this origin for a production target.
-            flavour = trusted_path(root, Path("usr/lib/tilo/image-flavour"), regular=True)
+            build = trusted_path(root, Path("usr/lib/tilo/image-build"), regular=True)
             policy = trusted_path(root, Path("etc/containers/policy.json"), regular=True)
-            # The development server image keeps the server's flavour
-            # (os/Containerfile.host-dev) and follows the channel only under
-            # the signed policy below.
-            kind = flavour.read_bytes() if flavour.stat().st_size <= 16 else b""
-            if kind not in (b"dev\n", b"server\n"):
-                raise ValueError("tilo-vm update origin requires the immutable dev flavour")
+            if build.stat().st_size > 16 or build.read_bytes() != b"dev\n":
+                raise ValueError("tilo-vm update origin requires the immutable dev build")
+            role = trusted_path(root, Path("usr/lib/tilo/image-role"), regular=True)
+            server = role.stat().st_size <= 16 and role.read_bytes() == b"server\n"
             if policy.stat().st_size > 65536:
                 raise ValueError("development container policy is too large")
             admission = json.loads(policy.read_bytes()).get("transports", {}).get("docker", {}).get(
@@ -121,7 +119,7 @@ def validate_target_imgref(value, *, root=None):
                 return [{"type": "sigstoreSigned", "keyPath": "/" + key,
                          "signedIdentity": {"type": "matchRepository"}}]
             keys = ("usr/share/tilo/cosign-dev.pub", "usr/share/tilo/cosign.pub")
-            if kind == b"dev\n" and admission == [{"type": "insecureAcceptAnything"}]:
+            if not server and admission == [{"type": "insecureAcceptAnything"}]:
                 return value
             for key in keys:
                 if admission == signed(key):

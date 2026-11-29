@@ -378,7 +378,7 @@ revision. Prepare that transport with
 `TILO_UNVERIFIED_VM_INSTALL=1` when building the installer. Normal transports
 continue to require signed release targets. The unsigned path requires a dev
 live image, the explicit VM marker, a VM proof port, and detected virtualization;
-the target must contain the dev or server flavour and OpenSSH. A separate target may
+the target must be a dev build (/usr/lib/tilo/image-build) with OpenSSH. A separate target may
 provide the installed-target bundle, a sealed board UKI, or one split kernel
 and initramfs. For the latter two forms, the installer projects an unsigned
 installed UKI from the exact selected CI kernel, initramfs and pinned hardware

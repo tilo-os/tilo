@@ -546,24 +546,25 @@ tilo_test_env::scenario! {
     /// Development images and the trust inputs that bind them.
     fn a_development_origin_is_bound_and_never_applicable;
 
-    phase a_tilo_vm_origin_needs_the_dev_flavour_and_its_repository_policy;
+    phase a_tilo_vm_origin_needs_the_dev_build_and_its_repository_policy;
     {
         let target = "registry.tilo.so/tilo/tilo-vm:latest";
         let insecure = json!({"transports": {"docker": {"registry.tilo.so/tilo/tilo-vm": [{"type": "insecureAcceptAnything"}]}}});
         let signed = json!({"transports": {"docker": {"registry.tilo.so/tilo/tilo-vm": [{"type": "sigstoreSigned",
             "keyPath": "/usr/share/tilo/cosign.pub", "signedIdentity": {"type": "matchRepository"}}]}}});
         let image = Image::lenovo(target);
-        assert!(read_profile(&image.root).is_err(), "no flavour, no policy");
-        image.write("usr/lib/tilo/image-flavour", b"dev\n");
+        assert!(read_profile(&image.root).is_err(), "no build, no policy");
+        image.write("usr/lib/tilo/image-build", b"dev\n");
+        image.write("usr/lib/tilo/image-role", b"desktop\n");
         image.json("etc/containers/policy.json", &insecure);
         assert!(read_profile(&image.root).unwrap().is_some());
         assert!(
             installed_profile(&image.root).is_err(),
             "a tilo-vm origin is not an official release"
         );
-        image.write("usr/lib/tilo/image-flavour", b"release\n");
-        assert!(read_profile(&image.root).is_err(), "the release flavour");
-        image.write("usr/lib/tilo/image-flavour", b"dev\n");
+        image.write("usr/lib/tilo/image-build", b"release\n");
+        assert!(read_profile(&image.root).is_err(), "the release build");
+        image.write("usr/lib/tilo/image-build", b"dev\n");
         image.json("etc/containers/policy.json", &signed);
         assert!(
             read_profile(&image.root).is_err(),
@@ -582,16 +583,16 @@ tilo_test_env::scenario! {
         );
         image.write("usr/share/tilo/cosign-dev.pub", b"dev key\n");
         assert!(read_profile(&image.root).unwrap().is_some());
-        // The development server image keeps the server's flavour (os/Containerfile.host-dev):
-        // it follows the channel under the development key, never unsigned.
-        image.write("usr/lib/tilo/image-flavour", b"server\n");
+        // The development server image, a dev build of the server (os/Containerfile.host-dev),
+        // follows the channel under the development key, never unsigned.
+        image.write("usr/lib/tilo/image-role", b"server\n");
         assert!(read_profile(&image.root).unwrap().is_some());
         image.json("etc/containers/policy.json", &insecure);
         assert!(
             read_profile(&image.root).is_err(),
             "a server image never follows the channel unsigned"
         );
-        image.write("usr/lib/tilo/image-flavour", b"dev\n");
+        image.write("usr/lib/tilo/image-role", b"desktop\n");
         image.json(
             "etc/containers/policy.json",
             &json!({"transports": {"docker": {}}}),

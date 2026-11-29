@@ -68,6 +68,8 @@ impl Fixture {
         let plan_dir = plans.join("boot-entries");
         fs::create_dir_all(&plan_dir).unwrap();
         fs::set_permissions(&plan_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        // A release build, as every image's definition writes it, unless a case changes it.
+        fs::write(root.join("image-build"), "release\n").unwrap();
         Self {
             _tmp: tmp,
             root,
@@ -173,10 +175,10 @@ impl Fixture {
         .unwrap();
     }
 
-    /// What `/usr/lib/tilo/image-flavour` says. Absent, as on the sealed
+    /// What `/usr/lib/tilo/image-build` says: `release`, as on the sealed
     /// image, unless a case sets it.
-    fn set_flavour(&self, flavour: &str) {
-        fs::write(self.root.join("image-flavour"), format!("{flavour}\n")).unwrap();
+    fn set_build(&self, build: &str) {
+        fs::write(self.root.join("image-build"), format!("{build}\n")).unwrap();
     }
 
     /// The loader entries under `directory`, sorted.
@@ -236,14 +238,14 @@ cmd_entries
             std::os::unix::fs::symlink(helper(), &uki_cmdline).unwrap();
         }
         let plan_dir = self.plan_dir.display().to_string();
-        let flavour = self.root.join("image-flavour").display().to_string();
+        let build = self.root.join("image-build").display().to_string();
         self.command(
             "bash",
             &[
                 ("TILO_ESP_PLAN_DIR", &plan_dir),
                 ("TILO_ESP_WRITE_CMD", &writer),
                 ("UKI_CMDLINE", uki_cmdline.to_str().unwrap()),
-                ("IMAGE_FLAVOUR_FILE", &flavour),
+                ("IMAGE_BUILD_FILE", &build),
                 ("BOOT_TRIES", "3"),
                 ("FIXTURE_ROOT_SOURCE", &root_source),
             ],
@@ -518,10 +520,11 @@ tilo_test_env::scenario! {
     phase sealed_image_refuses_kernel_initrd_entries;
     {
         let booted = "a".repeat(128);
-        for flavour in [None, Some(""), Some("release"), Some("dev-but-not")] {
+        for build in [None, Some(""), Some("release"), Some("dev-but-not")] {
             let f = Fixture::new();
-            if let Some(flavour) = flavour {
-                f.set_flavour(flavour);
+            match build {
+                Some(build) => f.set_build(build),
+                None => fs::remove_file(f.root.join("image-build")).unwrap(),
             }
             f.type1_entry(
                 "entries",
@@ -535,7 +538,12 @@ tilo_test_env::scenario! {
                 &booted,
                 &format!("composefs={}", "b".repeat(128)),
             );
-            assert_refused(&f.entries_pass(None, false), "not a managed UKI entry");
+            let refusal = if build.is_none() {
+                "does not say how it was built"
+            } else {
+                "not a managed UKI entry"
+            };
+            assert_refused(&f.entries_pass(None, false), refusal);
             assert_eq!(f.entries_in("entries.staged"), ["bootc_fedora-44-1.conf"]);
         }
     }
@@ -543,7 +551,7 @@ tilo_test_env::scenario! {
     phase repair_entry_skips_a_deployment_without_a_uki;
     {
         let f = Fixture::new();
-        f.set_flavour("dev");
+        f.set_build("dev");
         let booted = "a".repeat(128);
         f.type1_entry(
             "entries",
@@ -597,7 +605,7 @@ fn counter_writer_failure_is_fatal() {
 fn the_boot_menu_editor_is_turned_off() {
     let f = Fixture::new();
     // The dev image keeps kernel/initrd entries; the server boots only signed UKIs.
-    f.set_flavour("dev");
+    f.set_build("dev");
     let booted = "a".repeat(128);
     f.type1_entry(
         "entries",
@@ -633,7 +641,7 @@ fn non_composefs_keeps_bootloader_selected_entry() {
 #[test]
 fn dev_kernel_initrd_entries_are_counted_by_their_composefs_identity() {
     let f = Fixture::new();
-    f.set_flavour("dev");
+    f.set_build("dev");
     let (booted, staged) = ("a".repeat(128), "b".repeat(128));
     f.type1_entry(
         "entries",
@@ -675,7 +683,7 @@ fn dev_kernel_initrd_entries_are_counted_by_their_composefs_identity() {
 #[test]
 fn dev_kernel_initrd_entry_for_another_deployment_cannot_prove_the_boot() {
     let f = Fixture::new();
-    f.set_flavour("dev");
+    f.set_build("dev");
     let other = "b".repeat(128);
     f.type1_entry(
         "entries",
@@ -704,7 +712,7 @@ fn malformed_dev_kernel_initrd_entries_are_refused() {
     ];
     for options in cases {
         let f = Fixture::new();
-        f.set_flavour("dev");
+        f.set_build("dev");
         f.type1_entry("entries", "bootc_fedora-44-1.conf", &booted, &options);
         assert_refused(
             &f.entries_pass(None, false),
@@ -728,7 +736,7 @@ fn malformed_dev_kernel_initrd_entries_are_refused() {
     ];
     for body in shapes {
         let f = Fixture::new();
-        f.set_flavour("dev");
+        f.set_build("dev");
         let path = f.esp.join("loader/entries/bootc_fedora-44-1.conf");
         fs::write(&path, entry(&body)).unwrap();
         assert_refused(
@@ -742,7 +750,7 @@ fn malformed_dev_kernel_initrd_entries_are_refused() {
 #[test]
 fn dev_image_keeps_the_managed_uki_checks() {
     let f = Fixture::new();
-    f.set_flavour("dev");
+    f.set_build("dev");
     f.make_uki("old.efi", &"a".repeat(128));
     f.make_uki("new.efi", &"b".repeat(128));
     f.bootc_entry("entries", "bootc_fedora-44-1.conf", "old.efi");
@@ -752,7 +760,7 @@ fn dev_image_keeps_the_managed_uki_checks() {
     // A uki line outside bootc's directory is still refused, not read as a
     // kernel/initrd entry.
     let f = Fixture::new();
-    f.set_flavour("dev");
+    f.set_build("dev");
     fs::write(
         f.esp.join("loader/entries/bootc_fedora-44-1.conf"),
         "title Tilo\nuki /EFI/tilo/x.efi\n",

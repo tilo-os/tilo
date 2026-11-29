@@ -74,13 +74,19 @@ else
   ok "systemd-coredump collector is absent and disabled"
 fi
 
-image_flavour="$(cat /usr/lib/tilo/image-flavour 2>/dev/null || true)"
+# How this image was built: a dev build (os/scripts/finalize-dev-image.py) carries
+# a few things on purpose that a release build must not.
+image_build_file="${TILO_AUDIT_IMAGE_BUILD:-/usr/lib/tilo/image-build}"
+if ! image_build="$(cat "$image_build_file" 2>/dev/null)"; then
+  warn "the image does not say how it was built ($image_build_file)"
+  image_build=release
+fi
 avoidable_crypto_consumers=""
 for package in pesign nss-tools git git-core openvpn NetworkManager-openvpn openssh-server; do
   if installed "$package"; then
     # A dev image (os/Containerfile.dev) adds these on purpose: tilo-vm reaches
     # it over SSH, and it builds components from git checkouts.
-    case "$image_flavour:$package" in
+    case "$image_build:$package" in
       dev:git|dev:git-core|dev:openssh-server) note "dev image: $package installed for tilo-vm"; continue ;;
     esac
     avoidable_crypto_consumers="$avoidable_crypto_consumers $package"
@@ -154,11 +160,11 @@ done
 if has_karg init_on_free=1; then
   note "karg init_on_free=1 is set locally: freed memory is scrubbed, boot zeroes all RAM first"
 fi
-# A dev image (os/Containerfile.dev, /usr/lib/tilo/image-flavour = dev) drops
+# A dev image (os/Containerfile.dev, /usr/lib/tilo/image-build = dev) drops
 # this karg on purpose: tilo-vm hands the VM its SSH key as a credential.
 if has_karg systemd.import_credentials=no; then
   ok "karg systemd.import_credentials=no"
-elif [ "$image_flavour" = dev ]; then
+elif [ "$image_build" = dev ]; then
   note "dev image: system credentials are imported (tilo-vm's SSH key)"
 else
   warn "karg systemd.import_credentials=no MISSING"
@@ -637,7 +643,8 @@ esac
 # unreadable or malformed policy fails rather than passes.
 #
 # A dev image is the one deliberate exception, and it is read from the image
-# itself (/usr/lib/tilo/image-flavour, which only os/Containerfile.dev writes)
+# itself (/usr/lib/tilo/image-build, which only os/scripts/finalize-dev-image.py
+# turns to `dev`)
 # rather than from anything a running machine can set.
 policy=/etc/containers/policy.json
 image_policy_check=/usr/libexec/tilo-image-policy-check
@@ -675,7 +682,6 @@ done
 # reading this, can run the decision on a fixture rather than on the machine.
 policy="${TILO_AUDIT_POLICY:-/etc/containers/policy.json}"
 image_policy_check="${TILO_AUDIT_POLICY_CHECK:-/usr/libexec/tilo-image-policy-check}"
-image_flavour_file="${TILO_AUDIT_IMAGE_FLAVOUR:-/usr/lib/tilo/image-flavour}"
 release_dir="${TILO_AUDIT_RELEASE_DIR:-/usr/share/tilo/release}"
 pinned_key="${TILO_AUDIT_PINNED_KEY:-/usr/share/tilo/cosign.pub}"
 dev_key="${TILO_AUDIT_DEV_KEY:-/usr/share/tilo/cosign-dev.pub}"
@@ -691,7 +697,10 @@ dev_key="${TILO_AUDIT_DEV_KEY:-/usr/share/tilo/cosign-dev.pub}"
 #   1  anything else: an invariant is inactive, and the caller counts it.
 check_image_policy() {
   local developer=0 report
-  [ "$(cat "$image_flavour_file" 2>/dev/null || true)" = dev ] && developer=1
+  local build
+  build="$(cat "$image_build_file" 2>/dev/null)" \
+    || { printf 'the image does not say how it was built (%s)\n' "$image_build_file"; return 1; }
+  [ "$build" = dev ] && developer=1
   if ! report="$("$image_policy_check" "$policy" 2>&1)"; then
     [ "$developer" -eq 1 ] || { printf '%s\n' "$report"; return 1; }
     report="$("$image_policy_check" --developer "$policy" 2>&1)" \

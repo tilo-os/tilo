@@ -143,7 +143,7 @@ impl Fixture {
             (kdir.join("vmlinuz"), KERNEL),
             (kdir.join("initramfs.img"), INITRD),
             (kdir.join("dtb/qcom/board.dtb"), &dtb()[..]),
-            (image.join("usr/lib/tilo/image-flavour"), b"dev\n"),
+            (image.join("usr/lib/tilo/image-build"), b"dev\n"),
             (image.join("usr/lib/os-release"), b"ID=tilo\n"),
             (
                 image.join("usr/lib/systemd/boot/efi/linuxaa64.efi.stub"),
@@ -727,15 +727,14 @@ fn the_dev_target_uki_refuses_before_it_changes_anything() {
     }
 
     {
-        // The development server image keeps the server's flavour; a release flavour is refused.
+        // A development build, desktop or server, is one; a release build is refused.
         let fixture = Fixture::new();
-        let flavour = fixture.image.join("usr/lib/tilo/image-flavour");
-        fs::write(&flavour, b"server\n").unwrap();
+        let build = fixture.image.join("usr/lib/tilo/image-build");
         image_inputs(&fixture, &fixture.image).unwrap();
-        fs::write(&flavour, b"release\n").unwrap();
+        fs::write(&build, b"release\n").unwrap();
         refused(
             image_inputs(&fixture, &fixture.image),
-            "not development flavour",
+            "not a development build",
         );
     }
 
@@ -796,8 +795,8 @@ impl Host for Guard {
         self.dir.path().join("no-marker")
     }
 
-    fn flavour(&self) -> PathBuf {
-        self.dir.path().join("no-flavour")
+    fn build(&self) -> PathBuf {
+        self.dir.path().join("no-build")
     }
 
     fn proof_port(&self) -> bool {

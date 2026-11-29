@@ -345,7 +345,7 @@ fn the_backends_helper_commands() {
             + backend[ssh_check..]
                 .find("/usr/libexec/tilo-install-dev-ssh --etc")
                 .unwrap();
-        assert!(backend[ssh_check..ssh_apply].contains("/usr/lib/tilo/image-flavour"));
+        assert!(backend[ssh_check..ssh_apply].contains("/usr/lib/tilo/image-build"));
         assert!(backend[ssh_check..ssh_apply].contains("/usr/sbin/sshd"));
         assert!(
             backend

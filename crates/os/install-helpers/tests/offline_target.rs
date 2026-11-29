@@ -87,8 +87,8 @@ impl Host for Fixture {
         self.dir.join("vm-marker")
     }
 
-    fn dev_flavour(&self) -> PathBuf {
-        self.dir.join("flavour")
+    fn dev_build(&self) -> PathBuf {
+        self.dir.join("build")
     }
 
     fn proof_port(&self) -> bool {
@@ -643,7 +643,7 @@ fn the_development_transport_requires_the_vm_check() {
     let error = read_target(&host, &target.root).unwrap_err();
     assert!(error.0.contains("development VM installer"), "{error}");
     fs::write(dir.path().join("vm-marker"), "VM-only").unwrap();
-    fs::write(dir.path().join("flavour"), "dev\n").unwrap();
+    fs::write(dir.path().join("build"), "dev\n").unwrap();
     let mut host = Fixture::new(dir.path());
     host.proof_port = true;
     host.respond = Box::new(|_| Ok(String::new()));
@@ -653,14 +653,14 @@ fn the_development_transport_requires_the_vm_check() {
         *host.calls.borrow(),
         [vec!["systemd-detect-virt", "--vm", "--quiet"]]
     );
-    fs::write(dir.path().join("flavour"), "production\n").unwrap();
+    fs::write(dir.path().join("build"), "production\n").unwrap();
     let error = read_target(&host, &target.root).unwrap_err();
     assert!(error.0.contains("development VM installer"), "{error}");
 
     // A server image names no commit; a development image must name its own.
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("vm-marker"), "VM-only").unwrap();
-    fs::write(dir.path().join("flavour"), "dev\n").unwrap();
+    fs::write(dir.path().join("build"), "dev\n").unwrap();
     let mut installer = Fixture::new(dir.path());
     installer.proof_port = true;
     installer.respond = Box::new(|_| Ok(String::new()));
@@ -685,7 +685,7 @@ fn development_import_validates_boot_layout_without_changing_image() {
     let mut target = fixture(dir.path());
     development_transport(dir.path(), &mut target);
     fs::write(dir.path().join("vm-marker"), "VM-only").unwrap();
-    fs::write(dir.path().join("flavour"), "dev\n").unwrap();
+    fs::write(dir.path().join("build"), "dev\n").unwrap();
     fs::create_dir(dir.path().join("run")).unwrap();
     let mounted = dir.path().join("mounted");
     fs::create_dir(&mounted).unwrap();

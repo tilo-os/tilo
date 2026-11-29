@@ -174,9 +174,8 @@ FROM dev-packages AS dev-toolchain
 # A production Tilo image, and not already a dev image.
 RUN test -s /usr/lib/tilo/generation \
       || { echo "BASE_IMAGE is not a Tilo production image: it has no /usr/lib/tilo/generation" >&2; exit 1; } \
-    && if [ -e /usr/lib/tilo/image-flavour ]; then \
-         echo "BASE_IMAGE is already a $(cat /usr/lib/tilo/image-flavour) image; build from the production image" >&2; exit 1; \
-       fi
+    && { [ "$(cat /usr/lib/tilo/image-build)" = release ] \
+         || { echo "BASE_IMAGE is a $(cat /usr/lib/tilo/image-build) build; build from the production image" >&2; exit 1; }; }
 
 # Unseal before anything of the image's own changes: what follows changes the rootfs the UKI's
 # digest describes.
@@ -299,7 +298,7 @@ RUN --network=none \
     fi
 
 # base.json for the device's layer checks, the dev-only update policy and the
-# flavour marker; then proof that every piece above is really in place.
+# `dev` build; then proof that every piece above is really in place.
 #
 # The session this image ships is the one it built: a release dev-overrides
 # build, which stamps the dev image's marker (crates/desktop/session). The

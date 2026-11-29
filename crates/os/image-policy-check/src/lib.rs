@@ -441,7 +441,7 @@ fn effective_rule<'a>(
 pub const DEV_KEY: &str = "/usr/share/tilo/cosign-dev.pub";
 /// The repositories whose scope a dev image rewrites to that key: the dev
 /// channel's image of this device, and a branch's own build. Only these, and
-/// only on an image whose own `/usr/lib/tilo/image-flavour` says `dev`.
+/// only on an image whose own `/usr/lib/tilo/image-build` says `dev`.
 pub const DEV_REPOSITORIES: [&str; 2] = [
     "registry.tilo.so/tilo/tilo-vm",
     "registry.tilo.so/tilo/tilo-vm-ref",

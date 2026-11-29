@@ -98,7 +98,7 @@ cat >"$work/bin/record-finalize" <<'STUB'
 echo finalize >>"$FIXTURE/order"
 STUB
 chmod +x "$work/bin"/*
-echo dev >"$work/flavour"
+echo dev >"$work/build"
 
 reset() {  # STAGED-DIGEST-OR-EMPTY  PLAN-DIGEST-OR-EMPTY  (the running entry is always there)
   rm -rf "$work/esp" "$work/plans" "$work/order" "$work/plan" "$work/merges"
@@ -120,7 +120,7 @@ run() {  # ARGS...
     FIXTURE_STAGED="$fixture_staged" FIXTURE_FINALIZE_FAILS="$fixture_fails" \
     FIXTURE_NOOP="$fixture_noop" \
     TILO_ESP="$work/esp" TILO_ESP_CANDIDATES="$work/nowhere" \
-    TILO_IMAGE_FLAVOUR_FILE="$work/flavour" TILO_ESP_PLAN_DIR="$work/plan" \
+    TILO_IMAGE_BUILD_FILE="$work/build" TILO_ESP_PLAN_DIR="$work/plan" \
     TILO_ESP_WRITE_CMD=record-esp-plan TILO_FINALIZE_CMD=record-finalize \
     bash "$deployment" "$@" 2>&1)"
   status=$?

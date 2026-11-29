@@ -78,10 +78,10 @@ REPAIR_EFI_NAME="tilo-repair.efi"
 # somewhere else — and a hard-coded path makes that impossible without a rebuild.
 UKI_CMDLINE="${TILO_UKI_CMDLINE:-/usr/libexec/tilo-uki-cmdline}"
 
-# Which image this is. Only a dev image (os/Containerfile.dev writes `dev` here)
-# boots composefs through split kernel/initrd entries; the sealed image boots
-# UKIs only, and on it anything else stays refused.
-IMAGE_FLAVOUR_FILE="${TILO_IMAGE_FLAVOUR_FILE:-/usr/lib/tilo/image-flavour}"
+# How this image was built. Only a dev build (os/scripts/finalize-dev-image.py
+# writes `dev` here) boots composefs through split kernel/initrd entries; a
+# release build boots UKIs only, and on it anything else stays refused.
+IMAGE_BUILD_FILE="${TILO_IMAGE_BUILD_FILE:-/usr/lib/tilo/image-build}"
 
 # --- the ESP -----------------------------------------------------------------
 # The ESP is the one the boot loader started from, which it names in
@@ -1024,9 +1024,10 @@ cmd_entries() {
   esac
 
   local f name id changed=0 directory uki_rel cmd digest proven=0 split_entries=0
-  # An unsealed image's boot layout: the dev image's, and only it.
-  if [ -n "$booted_digest" ] && [ -r "$IMAGE_FLAVOUR_FILE" ] \
-    && [ "$(cat "$IMAGE_FLAVOUR_FILE")" = dev ]; then
+  # An unsealed image's boot layout: a dev build's, and only it.
+  local build
+  build="$(cat "$IMAGE_BUILD_FILE")" || die "the image does not say how it was built ($IMAGE_BUILD_FILE)"
+  if [ -n "$booted_digest" ] && [ "$build" = dev ]; then
     split_entries=1
   fi
   esp_plan_reset

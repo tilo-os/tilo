@@ -55,8 +55,8 @@ printf 'TILO_RELEASE_EPOCH=3\nTILO_RELEASE_ISSUER_PREFIX=https://signing.example
 printf 'REKOR\n' > "$fixtures/release/rekor.pub"
 printf 'KEY\n' > "$fixtures/cosign.pub"
 printf 'DEVKEY\n' > "$fixtures/cosign-dev.pub"
-printf 'dev\n' > "$fixtures/flavour-dev"
-: > "$fixtures/flavour-release"
+printf 'dev\n' > "$fixtures/build-dev"
+printf 'release\n' > "$fixtures/build-release"
 
 # The stub answers as tilo-image-policy-check does: the live binary would be
 # needed otherwise, and this test is about the audit's decision, not the
@@ -95,13 +95,13 @@ printf '{"transports":{"docker":{}}}\n' > "$policy_release"
 policy_weakened="$fixtures/policy-weakened.json"
 printf '{"transports":{"docker":{"registry.tilo.so/tilo/tilo-vm":{"keyPath": "/usr/share/tilo/cosign-dev.pub"},"registry.tilo.so/tilo/tilo":{"keyPath": "/etc/pki/other.pub"}}}}\n' > "$policy_weakened"
 
-# decide POLICY FLAVOUR-FILE PINNED-KEY: prints "<status> <verdict>".
+# decide POLICY BUILD-FILE PINNED-KEY: prints "<status> <verdict>".
 decide() {
   (
     set +eu
     # shellcheck disable=SC1091
     . "$work/policy.sh"
-    policy="$1" image_flavour_file="$2" pinned_key="$3" \
+    policy="$1" image_build_file="$2" pinned_key="$3" \
       release_dir="$fixtures/release" dev_key="$fixtures/cosign-dev.pub" \
       image_policy_check="$fixtures/bin/check"
     if verdict="$(check_image_policy)"; then
@@ -112,27 +112,27 @@ decide() {
   )
 }
 
-status_and_report="$(decide "$policy_release" "$fixtures/flavour-release" "$fixtures/cosign.pub")"
+status_and_report="$(decide "$policy_release" "$fixtures/build-release" "$fixtures/cosign.pub")"
 case "$status_and_report" in
   0*"the /usr/share/tilo/cosign.pub sigstore signature"*) ok_release=1 ;;
   *) ok_release=0 ;;
 esac
 
-status_and_report="$(decide "$policy_dev" "$fixtures/flavour-dev" "$fixtures/cosign.pub")"
+status_and_report="$(decide "$policy_dev" "$fixtures/build-dev" "$fixtures/cosign.pub")"
 case "$status_and_report" in
   2*"development key"*) ok_dev_note=1 ;;
   *) ok_dev_note=0 ;;
 esac
 
 # The same policy on a release image is still a failure.
-status_and_report="$(decide "$policy_dev" "$fixtures/flavour-release" "$fixtures/cosign.pub")"
+status_and_report="$(decide "$policy_dev" "$fixtures/build-release" "$fixtures/cosign.pub")"
 case "$status_and_report" in
   1*) ok_release_fails=1 ;;
   *) ok_release_fails=0 ;;
 esac
 
 # A dev image cannot smuggle a weakened release scope through the dev key.
-status_and_report="$(decide "$policy_weakened" "$fixtures/flavour-dev" "$fixtures/cosign.pub")"
+status_and_report="$(decide "$policy_weakened" "$fixtures/build-dev" "$fixtures/cosign.pub")"
 case "$status_and_report" in
   1*) ok_dev_weakened=1 ;;
   *) ok_dev_weakened=0 ;;
@@ -144,7 +144,7 @@ status_and_report="$( (
   set +eu
   # shellcheck disable=SC1091
   . "$work/policy.sh"
-  policy="$policy_dev" image_flavour_file="$fixtures/flavour-dev" pinned_key="$fixtures/cosign.pub" \
+  policy="$policy_dev" image_build_file="$fixtures/build-dev" pinned_key="$fixtures/cosign.pub" \
     release_dir="$fixtures/release" dev_key="$fixtures/missing-dev.pub" \
     image_policy_check="$fixtures/bin/check"
   if verdict="$(check_image_policy)"; then
@@ -158,12 +158,19 @@ case "$status_and_report" in
   *) ok_dev_key_missing=0 ;;
 esac
 
+# An image that does not say how it was built is neither: the release policy fails on it too.
+status_and_report="$(decide "$policy_release" "$fixtures/no-build" "$fixtures/cosign.pub")"
+case "$status_and_report" in
+  1*"does not say how it was built"*) ok_no_build=1 ;;
+  *) ok_no_build=0 ;;
+esac
+
 if [ "${ok_release:-0}" = 1 ] && [ "$ok_release_fails" = 1 ] && [ "$ok_dev_note" = 1 ] \
-   && [ "$ok_dev_weakened" = 1 ] && [ "$ok_dev_key_missing" = 1 ]; then
+   && [ "$ok_dev_weakened" = 1 ] && [ "$ok_dev_key_missing" = 1 ] && [ "$ok_no_build" = 1 ]; then
   echo 'security audit image signature decision: ok'
 else
-  printf 'security audit image signature decision: FAIL (release=%s release-fails=%s dev-note=%s dev-weakened=%s dev-key=%s)\n' \
-    "$ok_release" "$ok_release_fails" "$ok_dev_note" "$ok_dev_weakened" "$ok_dev_key_missing" >&2
+  printf 'security audit image signature decision: FAIL (release=%s release-fails=%s dev-note=%s dev-weakened=%s dev-key=%s no-build=%s)\n' \
+    "$ok_release" "$ok_release_fails" "$ok_dev_note" "$ok_dev_weakened" "$ok_dev_key_missing" "$ok_no_build" >&2
   exit 1
 fi
 echo 'security audit kernel option checks: ok'

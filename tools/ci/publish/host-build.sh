@@ -13,7 +13,7 @@
 # With --dev it builds the development server image instead (t's image-host-dev), on the same base
 # and with the same stages, then the additions of os/Containerfile.host-dev on their last one
 # (t's image-host-dev programs, server-binaries.sh `host host-dev`, are built without LTO): the
-# server image's own programs, units, flavour and update policy with the runtime that runs the
+# server image's own programs, units, role, dev build and update policy with the runtime that runs the
 # device's steps and the dev-VM CLI, the device's boot units, a base.json naming how the programs were built, and systemd-sysext
 # merging layers at boot. It is never a release; seal-host-dev seals it as seal-host seals the
 # server image. A commit that changes a server program therefore costs its no-LTO compile and this

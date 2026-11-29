@@ -67,7 +67,19 @@ expect() {  # $1 = expected output, $2... = command
   [ "$got" = "$want" ] || { printf 'tilo-update-channel %s: %s, expected %s\n' "$*" "$got" "$want" >&2; exit 1; }
 }
 
+# An image that does not say what it is for and how it was built follows nothing.
+if run list 2>/dev/null; then
+  echo 'an image with no role or build named a channel' >&2
+  exit 1
+fi
+echo desktop >"$work/root/usr/lib/tilo/image-role"
+if run list 2>/dev/null; then
+  echo 'an image with no build named a channel' >&2
+  exit 1
+fi
+
 # A release image follows stable only, from the origin it was installed with.
+echo release >"$work/root/usr/lib/tilo/image-build"
 expect stable list
 expect stable current
 expect '' ref
@@ -78,7 +90,7 @@ fi
 expect registry installed
 
 # A server follows stable from the origin it was installed with, never the desktop's series.
-echo server >"$work/root/usr/lib/tilo/image-flavour"
+echo server >"$work/root/usr/lib/tilo/image-role"
 expect stable list
 expect stable current
 expect '' ref
@@ -91,11 +103,10 @@ expect stable current
 expect '' next
 rm "$work/policy"
 
-# A development server (the server image with the device's steps, marked by the base they check
-# layers against) follows main's development server image by default, and the server's releases
-# on stable; never the desktop's dev image or release series.
-mkdir -p "$work/root/usr/share/tilo-vm"
-echo '{}' >"$work/root/usr/share/tilo-vm/base.json"
+# A development server (the server image with the device's steps, a server role and a dev build)
+# follows main's development server image by default, and the server's releases on stable; never
+# the desktop's dev image or release series.
+echo dev >"$work/root/usr/lib/tilo/image-build"
 expect $'dev\nstable' list
 expect dev current
 expect registry.tilo.so/tilo/tilo-vm:server-x86_64-ci ref
@@ -104,10 +115,10 @@ expect registry.tilo.so/tilo/tilo-vm:server-x86_64-ci next
 printf 'schedule=system\nchannel=stable\n' >"$work/policy"
 expect stable current
 expect registry.tilo.so/tilo/tilo-host:latest next
-rm -r "$work/policy" "$work/root/usr/share/tilo-vm"
+rm "$work/policy"
 
 # A dev image follows dev by default, main's dev image of its architecture or board.
-echo dev >"$work/root/usr/lib/tilo/image-flavour"
+echo desktop >"$work/root/usr/lib/tilo/image-role"
 expect $'dev\nstable' list
 expect dev current
 expect registry.tilo.so/tilo/tilo-vm:x86_64-ci ref

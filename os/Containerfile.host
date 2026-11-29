@@ -287,11 +287,14 @@ RUN systemd-sysusers /usr/lib/sysusers.d/tilo-identity.conf /usr/lib/sysusers.d/
 
 COPY docs/recovery.md docs/app-model/environments.md /usr/share/doc/tilo/
 
-# Which image this is: a first boot and the installer tell a server from a
-# desktop by it. `server` and not `dev`: everything that treats `dev` as a
-# development image — split boot entries, the development signing key, dev-only
-# paths — treats this one as a release image.
-RUN install -d -m 0755 /usr/lib/tilo && echo server > /usr/lib/tilo/image-flavour
+# What this image is for and how it was built: a first boot and the installer
+# tell a server from a desktop by its role, and everything that treats a `dev`
+# build as a development image (split boot entries, the development signing key,
+# dev-only paths) reads its build, which os/scripts/finalize-dev-image.py turns
+# to `dev` for the development server.
+RUN install -d -m 0755 /usr/lib/tilo \
+    && echo server > /usr/lib/tilo/image-role \
+    && echo release > /usr/lib/tilo/image-build
 
 # Default server config: the workspaces this machine keeps, its own web
 # listener, and the relay it shows its code at, so a data-centre server behind

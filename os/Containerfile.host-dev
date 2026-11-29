@@ -67,8 +67,8 @@ RUN --network=none \
 FROM final AS dev-server
 
 # A server image, and not already a development one.
-RUN test "$(cat /usr/lib/tilo/image-flavour)" = server \
-      || { echo "the image is not the server image: its flavour is $(cat /usr/lib/tilo/image-flavour)" >&2; exit 1; } \
+RUN test "$(cat /usr/lib/tilo/image-role)" = server \
+      || { echo "the image is not the server image: its role is $(cat /usr/lib/tilo/image-role)" >&2; exit 1; } \
     && if [ -e /usr/share/tilo-vm/base.json ]; then \
          echo "the image is already a development server image" >&2; exit 1; \
        fi
@@ -112,8 +112,8 @@ RUN --network=none \
     && systemd-sysext --version >/dev/null \
     && bootc container lint
 
-# The flavour stays the server's: the installer admits a preloaded server target
-# by it, and what the image does is the server's. This label says it is the
-# development one.
+# The image's flavour label stays the server's: the installer admits a preloaded
+# server target by it, and what the image does is the server's. This label says
+# it is the development one.
 LABEL sh.tilo.image.development="true" \
       org.opencontainers.image.title="Tilo development server (not for release)"
