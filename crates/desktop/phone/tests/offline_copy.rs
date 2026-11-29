@@ -1,6 +1,8 @@
 //! A phone that keeps its workspace starts and lists it while the device keeping it does not
 //! answer, joins its own window to it on the copy, and takes the person's list up again seconds
-//! after that device answers.
+//! after that device answers. Signed into a further workspace whose copy has not arrived, it goes
+//! on listing the copies it keeps while that login's enter runs, and names the new one once it is
+//! in.
 //!
 //! The phone's own window reads the copy the phone keeps: the person's part starts on it, and
 //! what changes there is synced once the host is back. Nothing on that path waits for the host,
@@ -28,6 +30,11 @@ use tilo_server_protocol::workspaces::IDENTITY_LIST;
 use tilo_workspace_service::workspaces::{person_list, person_workspace};
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one phone's whole story: it lists, opens, reads, and is signed into a further \
+              workspace, each checked where it happens"
+)]
 fn a_phone_kept_copy_lists_and_opens_before_its_host_and_joins_it_again_soon() {
     let (_home, server) = server::for_phone();
     let Joined { laptop, phone, .. } = server::joined(&server);
@@ -130,6 +137,61 @@ fn a_phone_kept_copy_lists_and_opens_before_its_host_and_joins_it_again_soon() {
         listed < std::time::Duration::from_secs(5),
         "the phone took {listed:?} to take the list up again"
     );
+
+    // The person signs the phone into a further workspace of theirs, which it holds no copy of
+    // yet: the login names it, beside the copy this phone keeps, and the enter that takes it in
+    // runs next to the part while the device keeping it answers nothing.
+    let place = tilo_device_identity::login::Place::here(tilo_api::calls::device_keys())
+        .expect("the phone's login place");
+    let mut login = tilo_device_identity::login::filed_entry(&place)
+        .expect("the login the phone's ticket wrote");
+    phone.stop().expect("the phone's daemon stops");
+    let further = server.host.create("Further");
+    let on_the_list = person_list::listing(&further, "Further", None);
+    let writing =
+        person_workspace::apply_actions_on(&workspaces, &own, IDENTITY_LIST, on_the_list, None);
+    server.runtime.block_on(writing).unwrap();
+    login.workspace.clone_from(&further);
+    login.workspace_name = Some("Further".to_owned());
+    tilo_device_identity::login::file_entry(&place, &login)
+        .expect("the phone's login names the further workspace");
+    let paused = server.host.pause();
+    let phone = tilo_runtime::in_process::Device::start(&support::profile())
+        .expect("the phone's daemon starts without its host");
+    // The first reading may wait for the part to start, which opens the copies kept here: never
+    // for the host, and never for the enter its login runs.
+    let asked = std::time::Instant::now();
+    let devices = phone.devices().expect("the phone lists the copy it keeps");
+    let first = asked.elapsed();
+    assert!(
+        devices
+            .workspaces
+            .iter()
+            .any(|held| held.key == server.workspace),
+        "the phone lists the workspace it keeps while its login's enter runs: {devices:?}"
+    );
+    assert!(
+        first < std::time::Duration::from_secs(3),
+        "the list waited {first:?} on the host or the enter"
+    );
+    let asked = std::time::Instant::now();
+    phone.devices().expect("the phone lists what it keeps");
+    let again = asked.elapsed();
+    assert!(
+        again < std::time::Duration::from_millis(250),
+        "a reading of what the phone keeps took {again:?} while the enter runs"
+    );
+
+    // The host answers: the enter takes the workspace the login named in, and the phone's window
+    // joins it, which only a copy kept here lets it do.
+    drop(paused);
+    support::until("the phone takes in the workspace its login named", || {
+        let connection = phone
+            .window_connection("so.tilo.phone", &further)
+            .map_err(|error| format!("{error:#}"))?;
+        drop(connection);
+        Ok(())
+    });
 
     phone.stop().expect("the phone's daemon stops");
     drop(laptop);

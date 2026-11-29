@@ -16,7 +16,6 @@ use crate::daemon::Running;
 use anyhow::{Context as _, Result};
 use serde_json::Value;
 use tilo_actions::remote::ReceiptStatus;
-use tilo_api::calls::{Calls, Reach};
 use tilo_device_identity::login::Place;
 use tilo_device_identity::persist;
 use tilo_local_identity as identity;
@@ -28,10 +27,6 @@ use tilo_resource::Effect as _;
 /// none: the daemon starts it on its own thread, and the view asks again. A part that has started
 /// answers from its copies already, before the rest of its start runs.
 const SERVICES_STARTING: Duration = Duration::from_secs(2);
-
-/// How long listing the person's workspaces waits for their services to start, where the device
-/// keeps none of them: its only list is their server's, which those services read.
-const PERSON_STARTING: Duration = Duration::from_secs(30);
 
 /// How long one of the person's own actions is waited for: each is answered at once, off a store
 /// this device reaches, and a longer wait is a host that is not answering.
@@ -166,17 +161,16 @@ impl Device {
         })
     }
 
-    /// This computer's daemon, as `tilo`'s commands call it: at its native endpoint.
-    async fn calls() -> Result<Calls> {
-        Calls::open(Reach::default()).await
-    }
-
     fn login_place() -> Result<Place> {
         Place::here(tilo_api::calls::device_keys())
     }
 
-    /// Whether a person's identity has this device, and their workspaces. A device no one
-    /// signed in to has none, and its daemon serves no API to ask.
+    /// Whether a person's identity has this device, and their workspaces: the copies this device
+    /// keeps, which the person's part answers from as it starts and for as long as it serves.
+    /// Their list names here the workspaces no copy holds yet, which are taken in by themselves.
+    ///
+    /// Nothing on this path asks a host: a device whose workspaces are kept elsewhere answers
+    /// what its copies hold, and reads again on the view's next frame as the enter brings them.
     ///
     /// # Errors
     /// The daemon answered with a refusal.
@@ -188,78 +182,56 @@ impl Device {
             .running
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("the daemon is stopped"))?;
-        // The person's services answer their list, its server's list among it, which names the
-        // workspaces this device keeps no copy of yet.
-        if running.services(Duration::ZERO).is_ok() {
-            return self.listed_by();
-        }
-        // The part's copies are open before its services answer: a device that keeps
-        // workspaces lists them from there at once, never waiting on a host that is away for a
-        // part that has the copies already.
-        if let Some(starting) = running.starting_services(SERVICES_STARTING) {
-            let kept = Self::kept_here(&starting)?;
-            if !kept.workspaces.is_empty() {
-                return Ok(kept);
-            }
-        }
-        // A device that keeps none of them has only the server's list: it is waited for as long
-        // as the person's services take.
-        running
-            .services(PERSON_STARTING)
-            .context("the person's services did not start")?;
-        self.listed_by()
-    }
-
-    /// What this device lists of the person's workspaces, as their services answer it.
-    fn listed_by(&self) -> Result<Devices> {
-        let listed = self
-            .runtime
-            .block_on(async { Self::calls().await?.workspaces().await })?;
-        let workspaces = listed
-            .workspaces
-            .into_iter()
-            .map(|workspace| {
-                let key = workspace.id;
-                let name = if workspace.name.is_empty() {
-                    key.clone()
-                } else {
-                    workspace.name
-                };
-                Workspace { key, name }
-            })
-            .collect();
+        // The part's copies are open before its services answer, and stay the answer after: one
+        // read of them, whether the part is still starting or serving already.
+        let part = match running.services(Duration::ZERO) {
+            Ok(services) => Some(services),
+            Err(_) => running.starting_services(SERVICES_STARTING),
+        };
         let own = Self::own_workspace()?;
-        Ok(Devices {
-            signed_in: true,
-            workspaces,
-            own_refused: crate::device::home::refusal(&own),
-            own: Some(own),
-        })
+        let Some(part) = part else {
+            // No part has started yet: nothing is kept here to list, and what a login's enter
+            // brings shows on the reading after it starts.
+            return Ok(Devices {
+                signed_in: true,
+                workspaces: Vec::new(),
+                own_refused: crate::device::home::refusal(&own),
+                own: Some(own),
+            });
+        };
+        Self::kept_here(&part, &own)
     }
 
-    /// What this device keeps, read from the person's part as it starts: their workspaces' ids
-    /// and names, which its copies hold already.
-    fn kept_here(starting: &crate::device::services::Daemon) -> Result<Devices> {
+    /// What this device keeps, read from the person's part: their workspaces' ids and names,
+    /// which its copies hold, and the ones their list shows here that it holds no copy of yet.
+    fn kept_here(part: &crate::device::services::Daemon, own: &str) -> Result<Devices> {
         let cert = Self::own_cert()?;
-        let workspaces: Vec<Workspace> = tilo_api::session::Here::workspaces(starting, &cert)
+        let mut workspaces: Vec<Workspace> = Vec::new();
+        for listed in tilo_api::session::Here::workspaces(part, &cert)
             .into_iter()
-            .filter(|workspace| !workspace.id.is_empty())
-            .map(|workspace| {
-                let key = workspace.id;
-                let name = if workspace.name.is_empty() {
-                    key.clone()
-                } else {
-                    workspace.name
-                };
-                Workspace { key, name }
-            })
-            .collect();
-        let own = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
+            .chain(tilo_api::session::Here::not_here(part, &cert))
+        {
+            if listed.id.is_empty() {
+                continue;
+            }
+            let key = listed.id;
+            // A workspace their list names and this device holds is listed once: the first
+            // reading of it, which is the copy's.
+            if workspaces.iter().any(|held| held.key == key) {
+                continue;
+            }
+            let name = if listed.name.is_empty() {
+                key.clone()
+            } else {
+                listed.name
+            };
+            workspaces.push(Workspace { key, name });
+        }
         Ok(Devices {
             signed_in: true,
             workspaces,
-            own_refused: crate::device::home::refusal(&own),
-            own: Some(own),
+            own_refused: crate::device::home::refusal(own),
+            own: Some(own.to_owned()),
         })
     }
 

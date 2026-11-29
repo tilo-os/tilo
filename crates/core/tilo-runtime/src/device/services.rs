@@ -654,6 +654,12 @@ const PERSONS_WORKSPACE_FIRST_PAUSE: std::time::Duration = std::time::Duration::
 /// still in flight when it answers is the only one that waits longer.
 const PERSONS_WORKSPACE_LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long one attempt at entering the workspace a login named waits for it to be kept: a device
+/// keeping it hands the copy over with its answer, so an attempt that waits longer waits on a
+/// device that is away. It is a few of the pauses between attempts, never a call's deadline: the
+/// enter gives up and asks again, and a device that answers again is reached within seconds.
+pub(crate) const ENTER_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The people whose root this process just made, until the start of their services that follows
 /// founds their own workspace: the one step that founds it, on the device that made the root.
 /// A deployment handed its owner's root ([`adopt_owner_root`]) is that root's device, and makes it
@@ -2994,7 +3000,7 @@ impl Daemon {
                         let entering =
                             super::home::entered_while_running(&entering_with, &cert, &login);
                         let answered = tokio::select! {
-                            answered = tokio::time::timeout(crate::daemon::WAITED_WITHIN, entering) => answered,
+                            answered = tokio::time::timeout(ENTER_WITHIN, entering) => answered,
                             _ = stops.changed() => return,
                         };
                         match answered {
@@ -3007,7 +3013,7 @@ impl Daemon {
                                 workspace = %login.workspace,
                                 "the workspace this login named is not here yet: the device \
                                  keeping it did not answer within {} seconds",
-                                crate::daemon::WAITED_WITHIN.as_secs()
+                                ENTER_WITHIN.as_secs()
                             ),
                         }
                     }

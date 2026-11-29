@@ -30,6 +30,12 @@ const ENTER_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
 /// comes over the link the admission named, never from entering again.
 const KEPT_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How long one attempt at entering the workspace a login named waits for its copy, once its host
+/// has answered: a host that answers hands the copy over with its answer, so an attempt that
+/// waits longer waits on a host that is away. The enter gives up within it and asks again, so a
+/// host that answers again is reached within seconds rather than a call's deadline.
+const ENTER_WITHIN: std::time::Duration = super::services::ENTER_WITHIN;
+
 /// The server this device enters its person's workspaces through, once it knows one.
 pub(crate) struct Home {
     workspaces: Arc<ServiceWorkspaces>,
@@ -272,7 +278,7 @@ pub(crate) async fn entered_while_running(
     let workspace = WorkspaceId::parse(&device.workspace)
         .ok_or_else(|| format!("the login names no workspace: {}", device.workspace))?;
     let kept = workspaces.entered();
-    let deadline = std::time::Instant::now().checked_add(crate::daemon::WAITED_WITHIN);
+    let deadline = std::time::Instant::now().checked_add(ENTER_WITHIN);
     loop {
         let heard = kept.notified();
         tokio::pin!(heard);
@@ -280,7 +286,7 @@ pub(crate) async fn entered_while_running(
         if workspaces.keeps_now(workspace) {
             break;
         }
-        let left = deadline.map_or(crate::daemon::WAITED_WITHIN, |deadline| {
+        let left = deadline.map_or(ENTER_WITHIN, |deadline| {
             deadline.saturating_duration_since(std::time::Instant::now())
         });
         if left.is_zero() || tokio::time::timeout(left, heard).await.is_err() {
@@ -288,7 +294,7 @@ pub(crate) async fn entered_while_running(
             return Err(format!(
                 "the workspace {workspace} this computer logged into is not kept here yet: the \
                  device keeping it did not answer within {} seconds",
-                crate::daemon::WAITED_WITHIN.as_secs()
+                ENTER_WITHIN.as_secs()
             ));
         }
     }
