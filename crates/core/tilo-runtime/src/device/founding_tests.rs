@@ -1508,6 +1508,9 @@ fn a_move_to_the_persons_server_keeps_their_part_and_its_calls() {
         .expect("the person's services run");
     wait_for_the_person_part(&socket);
     let first = Arc::downgrade(&running.services(Duration::from_secs(120)).unwrap());
+    // A server of the person's, running before anything names it: the move is the call that
+    // names it, and the watch spans that call, not the server's start.
+    let (serving, _state, server, line) = the_persons_server(0x6c);
 
     // An agent's watch of this computer's location that runs past the move, on one connection:
     // each call is held until something changes or its wait runs out, and the next goes on from
@@ -1567,8 +1570,7 @@ fn a_move_to_the_persons_server_keeps_their_part_and_its_calls() {
         (asked.elapsed(), answers)
     });
 
-    // A server of the person's keeps their own workspace from now on.
-    let (serving, _state, server, line) = the_persons_server(0x6c);
+    // The person's server keeps their own workspace once the call below names it.
     let person = tilo_identity::store::load_from_path(
         tilo_identity::store::resolve_active_identity(
             &tilo_identity::store::account_identity_dir_from_env().unwrap(),
