@@ -136,6 +136,9 @@ pub struct PartRow {
     new_tab_pressed: bool,
     window_actions: Vec<WindowAction>,
     last_ground_press: Option<tilo_process_services::time::Instant>,
+    /// The row's parts were measured again under this frame's theme: the room they need changed
+    /// without the window's frame changing, so the row is presented again from what it measured.
+    measure_changed: bool,
 }
 
 /// The widest the notice strip stands, logical pixels: a line a person reads at a glance,
@@ -175,6 +178,7 @@ impl PartRow {
             new_tab_pressed: false,
             window_actions: Vec::new(),
             last_ground_press: None,
+            measure_changed: false,
         }
     }
 
@@ -367,8 +371,13 @@ impl PartRow {
             (width - place.right - inset).max(place.left + inset),
             place.top + TOOLBAR_ROW_HEIGHT,
         );
-        if self.shown.as_ref() != Some(&(toolbar.clone(), rect)) {
-            self.row.set_compact(true);
+        if self.shown.as_ref() != Some(&(toolbar.clone(), rect)) || self.measure_changed {
+            // Present the row as the room it gets holds it: what the toolbar declares in the
+            // row, the notice inline in the location's place, every action and view where it
+            // was asked for. Only a row whose parts do not all fit folds to its compact
+            // presentation, the notice in a strip under the row and one reaction pill, so a
+            // window with room keeps its parts unfolded whatever its own width is.
+            self.row.set_compact(false);
             self.row.show(
                 WINDOW,
                 Some(&toolbar),
@@ -379,6 +388,18 @@ impl PartRow {
                 .set_popup_area(Rect::new(0.0, 0.0, width, window_height));
             let spare = self.place_controls(rect);
             self.row.lay_out(spare);
+            let _ = self.row.measure_views(theme);
+            if self.row.folds() {
+                self.row.set_compact(true);
+                self.row.show(
+                    WINDOW,
+                    Some(&toolbar),
+                    theme.motion(),
+                    tilo_ui_base::motion::frame_now(),
+                );
+                self.row.lay_out(spare);
+                let _ = self.row.measure_views(theme);
+            }
             self.place_search(rect, spare);
             self.shown = Some((toolbar, rect));
             self.repaint = true;
@@ -395,7 +416,9 @@ impl PartRow {
             Rect::ZERO
         });
         self.search.set_app_name(place.app_name);
-        self.repaint |= self.row.measure_views(theme);
+        let measured = self.row.measure_views(theme);
+        self.repaint |= measured;
+        self.measure_changed = measured;
         TOOLBAR_ROW_HEIGHT
     }
 
@@ -405,14 +428,9 @@ impl PartRow {
         } else {
             WindowControls::default()
         };
-        // A row the app draws and no window's furniture shares ends at its own edge: the band it
-        // is given is already inset from the window's frame, so the trailing cap's inset is taken
-        // only where the window's controls stand before it.
-        let limit = if self.controls.iter().next().is_some() {
-            self.controls.content_limit(rect)
-        } else {
-            rect.x1
-        };
+        // The row's content stops an edge inset before the cap that ends it — the window's
+        // controls' pill, or the bar's own cap where no controls stand before it.
+        let limit = self.controls.content_limit(rect);
         search_area(rect, limit)
     }
 
@@ -1195,6 +1213,65 @@ mod tests {
             "the search ends the row's content, one inset before the bar's cap: {:?} in {band:?}",
             row.search.anchor()
         );
+    }
+
+    /// A row folds only where the room it gets cannot hold what its toolbar declares: a window
+    /// with room stands every action in its bar, and only one too narrow for them folds them
+    /// into its overflow menu and takes the compact presentation. The window's own width alone
+    /// never folds it.
+    #[test]
+    fn a_row_folds_only_where_its_parts_do_not_fit_the_room_it_gets() {
+        let toolbar = tilo_ui::window_toolbar::WindowToolbar {
+            location: Some(tilo_ui::window_toolbar::ToolbarLocation {
+                editable: true,
+                ..Default::default()
+            }),
+            actions: (1..=3)
+                .map(|n| {
+                    ToolbarAction::new(format!("action-{n}"), "refresh", format!("Action {n}"))
+                })
+                .collect(),
+            ..tilo_ui::window_toolbar::WindowToolbar::default()
+        };
+        tilo_ui::window_toolbar::declare(Some(toolbar));
+        for (window_width, folded) in [(1200.0, false), (160.0, true)] {
+            let mut row = PartRow::new();
+            row.refresh(
+                &Theme::dark(),
+                Some(RowPlace {
+                    window: (window_width, 600.0),
+                    ..placed()
+                }),
+                None,
+            );
+            let parts = row.toolbar_row().parts();
+            if folded {
+                assert!(
+                    parts.actions.len() < 3,
+                    "{window_width} px: the actions the row has no room for fold: {parts:?}"
+                );
+                assert!(
+                    parts.overflow.area() > 0.0,
+                    "{window_width} px: the folded actions wait in the row's menu: {parts:?}"
+                );
+            } else {
+                assert_eq!(
+                    parts.actions.len(),
+                    3,
+                    "{window_width} px: every action the toolbar declares stands in the row"
+                );
+                assert!(
+                    parts.overflow.area() <= 0.0,
+                    "{window_width} px: nothing goes into the row's menu: {parts:?}"
+                );
+            }
+            assert_eq!(
+                row.toolbar_row().is_compact(),
+                folded,
+                "{window_width} px: only a row that folds takes its compact presentation"
+            );
+        }
+        tilo_ui::window_toolbar::declare(None);
     }
 
     #[test]

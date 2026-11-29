@@ -573,6 +573,27 @@ impl ToolbarRow {
         cut || self.parts.leading.iter().any(|rect| rect.area() <= 0.0)
     }
 
+    /// Whether the row, laid out across the room it was given, folds what its toolbar declares:
+    /// an action, a leading action or a view in the overflow menu, or the location cut short of
+    /// the form it names itself in. A row that folds nothing stands what the toolbar asked for
+    /// where it was asked for.
+    pub(crate) fn folds(&self) -> bool {
+        let Some(toolbar) = self.toolbar() else {
+            return false;
+        };
+        !self.parts.folds_nothing(toolbar)
+            || (toolbar.location.is_some()
+                && (self.parts.location.area() <= 0.0 || self.parts_yield()))
+    }
+
+    /// Whether the row stands in its compact presentation, the one a window too narrow for its
+    /// bar takes ([`crate::part_row::PartRow::refresh`]): a notice in a strip under the row, one
+    /// reaction pill.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_compact(&self) -> bool {
+        self.compact
+    }
+
     pub(crate) fn take_measured(&mut self) -> bool {
         std::mem::take(&mut self.measured)
     }
