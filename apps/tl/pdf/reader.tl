@@ -447,7 +447,7 @@ view page_sheet(
             } else {
                 ui.Image(
                     shown,
-                    alt: "Page {p.source_page}",
+                    alt: page_alt(p),
                     aspect: p.width / p.height,
                     fit: .contain,
                     max: width,

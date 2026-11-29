@@ -1093,7 +1093,6 @@ d-ibtlwzis = Betrachter
     .w-dismiss = Verwerfen
     .w-links = Links
     .w-page-3 = Seite { $to }
-    .w-page-4 = Seite { $page }
     .w-tools = Werkzeuge
     .w-select = Auswählen
     .w-highlight = Markieren
@@ -1254,3 +1253,7 @@ d-fpwdcfk7-end = Ende
 d-2uq5pptz-stroke = Strich
 
 d-hyvoem6y = In einem PDF suchen~present
+
+d-dsx3mgdz = Seitenbeschreibung
+    .w-page = Seite { $source_page }
+

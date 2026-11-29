@@ -515,6 +515,7 @@ say "starting the device daemon (log: $log)"
 env "${person_env[@]}" TILO_APPS_DATA_DIR="$user_store" TILO_APPS_SYSTEM_DIR="$store" \
     TILO_RUNTIME_BUNDLE_DIR="$runtimes" TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE="$trust" \
     TILO_LAUNCHER_BIN="$bin/tilo-launcher" TILO_COMMUNITY_CONFIG="$community_file" \
+    TILO_FS_BLOB_SOCKET="$media_socket" \
     bash -c '. "$1" && start_device_daemon "$2" "$3" && echo "$device_daemon_pid"' _ \
     "$repo_root/dist/dev/device-daemon.sh" "$bin" "$log" > "$scratch/device-daemon.pid" \
     || die "the device daemon did not start (see $log)"

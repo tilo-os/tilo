@@ -447,7 +447,7 @@ impl Handing {
         )
         .inspect_err(|error| tracing::warn!(app_id, %error, "the identity service is unavailable"))
         .ok();
-        let blobs = launcher::services::connect_blobs(&sockets.blobs, app_id, workspace)
+        let blobs = launcher::services::connect_blobs(&sockets.content(), app_id, workspace)
             .inspect_err(|error| tracing::warn!(app_id, %error, "document media is unavailable"))
             .ok()
             .flatten();
@@ -659,7 +659,7 @@ fn command(
     .map_err(|error| format!("refusing to launch {}: its grants: {error}", app.app_id))?;
     command
         .env("XDG_RUNTIME_DIR", &runtime_dir)
-        .env(launcher::services::BLOB_SOCKET_ENV, &sockets.blobs)
+        .env(launcher::services::BLOB_SOCKET_ENV, sockets.content())
         // The launcher keeps the profile out of every grant it binds.
         .env(tilo_machine::DAEMON_PROFILE_VAR, &apps.root)
         // What the workspace trusts, as this device holds it: the launcher verifies the app's

@@ -645,13 +645,9 @@ struct HostPlatform {
     builds: BuildsSlot,
     /// The device content store of the app in its workspace, which the session opened for this
     /// instance: what a chosen file's bytes are kept in and its document's pictures are read
-    /// from. `None` on a session that hands none, and then this window keeps what it is given
-    /// in [`Self::kept`] instead.
+    /// from. `None` on a session that handed none, and then this window keeps no content: a
+    /// store it kept itself would be a second one, which nothing else of the device reads.
     content: Option<tilo_content::ContentStore>,
-    /// Where a file a person chooses is kept when the session handed no store: this window's
-    /// own, in memory. It lasts as long as the window, which is what a device that keeps no
-    /// store can promise; the person is still asked, and the file still opens.
-    own_content: tilo_content::ContentStore,
     /// The person's own chooser, which the session opened for this instance.
     chooser: Option<std::sync::Arc<dyn tilo_dialogs::FilePicker>>,
     /// The person's clipboard, which the session opened for this instance.
@@ -696,10 +692,12 @@ struct VaultWatch {
 
 impl HostPlatform {
     /// The content store this window keeps files in: the device's for the app in its workspace,
-    /// which the session opened for it, else the one the window keeps itself, so a file a person
-    /// chooses still opens where no store was handed.
-    fn store(&self) -> &tilo_content::ContentStore {
-        self.content.as_ref().unwrap_or(&self.own_content)
+    /// which the session opened for it. A window the session handed none keeps none: a store of
+    /// its own would be a second one, which nothing else of the device reads.
+    fn store(&self) -> Result<&tilo_content::ContentStore, String> {
+        self.content
+            .as_ref()
+            .ok_or_else(|| "this computer keeps no content for the app".to_owned())
     }
 
     /// The person's chooser, through which the app reaches the files and folders they chose for
@@ -923,13 +921,18 @@ impl HostPlatform {
     /// the store this instance was handed, so a job it runs keeps its file there as it ends.
     #[cfg(feature = "app-launch")]
     fn register_content_engines(&self) {
+        let Ok(store) = self.store() else {
+            // A window the session handed no store keeps nothing: the engines that would keep
+            // what they make are not registered, rather than keeping it where nothing reads it.
+            return;
+        };
         #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
-        crate::print_centre_engine::register(self.store());
-        crate::photos_engine::register(self.store(), self.previews());
+        crate::print_centre_engine::register(store);
+        crate::photos_engine::register(store, self.previews());
         // A terminal's pictures and transcripts are kept in this app's store, as its window's
         // own content; what wakes the window when the grid changed is the toolbox's, set when
         // the session is handed to it.
-        tilo_terminal::ops::configure(self.store().clone(), None);
+        tilo_terminal::ops::configure(store.clone(), None);
     }
 }
 
@@ -1068,11 +1071,11 @@ impl Platform for HostPlatform {
     }
 
     fn read_content(&self, hash: &str) -> Option<Vec<u8>> {
-        crate::files::read(self.store(), hash)
+        crate::files::read(self.store().ok()?, hash)
     }
 
     fn read_content_range(&self, hash: &str, from: u64, length: u64) -> Option<Vec<u8>> {
-        crate::files::read_range(self.store(), hash, from, length)
+        crate::files::read_range(self.store().ok()?, hash, from, length)
     }
     /// The device's PDF engine: the one reader crate over the one PDF engine, answering every
     /// `pdf.*` call from the bytes the runtime read out of the content store.
@@ -1187,7 +1190,7 @@ impl Platform for HostPlatform {
         }
         if loaded {
             let answer = crate::engines::start_loaded(&caller, op, input, |job, moved| {
-                crate::loaded_engines::start(self.store(), app, job, op, input, moved)
+                crate::loaded_engines::start(self.store()?, app, job, op, input, moved)
             });
             if answer.is_ok()
                 && let Some(invocation) = answered
@@ -1332,12 +1335,12 @@ impl Platform for HostPlatform {
         &self,
         request: &tilolang_tilo::runtime::blob::FileRequest,
     ) -> Result<Vec<tilolang_tilo::runtime::blob::FileValue>, String> {
-        // The person is asked whether or not this session handed the app a store: a session that
-        // serves no store still serves the chooser, and the file it is given opens here.
+        // The person is asked whether or not this session handed the app a store, and the file
+        // they choose is kept in the device's store, which is the only one.
         let Some(chooser) = self.chooser.as_deref() else {
             return Err(self.no_chooser.clone());
         };
-        crate::files::choose(self.store(), chooser, request)
+        crate::files::choose(self.store()?, chooser, request)
     }
 
     fn choose_folder(
@@ -1379,7 +1382,7 @@ impl Platform for HostPlatform {
         media: &str,
         bytes: &[u8],
     ) -> Result<tilolang_tilo::runtime::blob::FileValue, String> {
-        crate::files::keep(self.store(), name, media, bytes)
+        crate::files::keep(self.store()?, name, media, bytes)
     }
 
     /// `File.thumbnail(size)`: a preview no larger than `size` pixels a side, from the device's
@@ -1392,7 +1395,7 @@ impl Platform for HostPlatform {
         let Some(thumbnails) = self.previews() else {
             return Err("this host keeps no previews".to_owned());
         };
-        crate::files::thumbnail(self.store(), &thumbnails, file, size)
+        crate::files::thumbnail(self.store()?, &thumbnails, file, size)
     }
 
     /// `File.preview(path, size)`: a preview of the device file at `path`, no larger than `size`
@@ -1411,7 +1414,7 @@ impl Platform for HostPlatform {
                     .unwrap_or_else(|_| thumbnail::ThumbnailService::ephemeral(1)),
             )
         });
-        crate::files::preview(self.store(), thumbnails, std::path::Path::new(path), size)
+        crate::files::preview(self.store()?, thumbnails, std::path::Path::new(path), size)
     }
 
     /// `clipboard.copy` and `clipboard.copy_image`: the person's copy, offered on the selection
@@ -2389,7 +2392,6 @@ fn open_instance(
         surface: Rc::clone(&surface),
         builds: Rc::clone(&builds),
         content: kept.content.clone(),
-        own_content: memory_content(),
         chooser: kept.chooser.clone(),
         clipboard: kept.clipboard.clone(),
         thumbnails: kept.thumbnails.clone(),

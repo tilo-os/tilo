@@ -3638,7 +3638,7 @@ impl Daemon {
         // own: one copy each on this daemon's dispatch.
         super::capabilities::register(&super::capabilities::Mounting {
             providers: &workspaces.copies().providers(),
-            blob_socket: &sockets.blobs,
+            blob_socket: &sockets.content(),
             search: search
                 .search()
                 .map(|search| search as Arc<dyn tilo_workspace_records::search::Answers>),
@@ -3944,7 +3944,7 @@ impl Daemon {
             actor,
             #[cfg(unix)]
             identity_socket,
-            blob_socket: sockets.blobs,
+            blob_socket: sockets.content(),
             replicas,
             _media: media,
             _endpoint_router: endpoint_router,

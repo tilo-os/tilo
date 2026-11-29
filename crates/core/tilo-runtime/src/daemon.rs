@@ -68,6 +68,29 @@ impl Sockets {
         }
     }
 
+    /// The device's content store: the one an app's files and document media are kept in and
+    /// read from, whichever process starts the app. It is the filesystem daemon's, served on the
+    /// socket every session and the apps it starts reach; a host with no filesystem daemon is its
+    /// own file provider, and serves it at [`Self::blobs`].
+    #[must_use]
+    #[cfg_attr(
+        target_os = "linux",
+        expect(
+            clippy::unused_self,
+            reason = "on Linux the store is the filesystem daemon's, not a socket of the daemon's own"
+        )
+    )]
+    pub(crate) fn content(&self) -> PathBuf {
+        #[cfg(target_os = "linux")]
+        {
+            launcher::services::blob_socket()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.blobs.clone()
+        }
+    }
+
     fn all(&self) -> [&Path; 4] {
         [&self.native, &self.collab, &self.identity, &self.blobs]
     }

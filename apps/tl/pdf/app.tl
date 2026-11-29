@@ -1100,6 +1100,13 @@ fn page_words(p: Page) -> Text {
     }
 }
 
+/// What a page is called where a person reads with a screen reader: what it says, once its
+/// words are read, since the page itself is drawn as a picture; its number until then.
+fn page_alt(p: Page) -> Text {
+    let said = page_words(p).trim()
+    if said == "" { "Page {p.source_page}" } else { said }
+}
+
 /// How often `query` stands in the runs `p` shows, the case of its letters aside.
 fn hits_on(p: Page, query: Text) -> Int {
     let said = query.trim().lower()

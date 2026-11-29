@@ -396,7 +396,7 @@ impl Instances {
             collab: sockets.collab.clone(),
             identity: sockets.identity.clone(),
             #[cfg(unix)]
-            blobs: sockets.blobs.clone(),
+            blobs: sockets.content(),
             launcher,
             launched: started,
             processes: OnceLock::new(),
