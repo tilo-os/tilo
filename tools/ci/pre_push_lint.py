@@ -50,10 +50,13 @@ onto commits that reach none of what a package reads, the push is answered in
 seconds, and a package main's new commits did reach, through a dependency too,
 is linted again. Without t, or with `$CARGO` naming a cargo - any cargo drop-in,
 which may build on another machine - that cargo runs Clippy itself, with the
-same unified features. The packages are named by the cargo `$CARGO` names, else
-the `cargo` on PATH, else t's (`t cargo metadata`). Formatting is checked by the
-`rustfmt` on PATH, which must be the version the toolchain pins, or by t's `fmt`
-check where there is none.
+same unified features. The tilolang app and surface checks stand for no cargo
+package, so where t is installed they run through t either way: a host-kept
+package's change type-checks each app whose sources `use` it, and an app's own
+change type-checks that app. The packages are named by the cargo `$CARGO` names,
+else the `cargo` on PATH, else t's (`t cargo metadata`). Formatting is checked by
+the `rustfmt` on PATH, which must be the version the toolchain pins, or by t's
+`fmt` check where there is none.
 
 A failure is not the push's own when main has it at the push's base. t compares each failed
 check's findings and tests one by one against the base's verdict of the same key, so a check
@@ -234,9 +237,16 @@ def cargo_command() -> list[str]:
     return ["cargo"]
 
 
+def t_installed() -> bool:
+    """Whether t is here, which runs its tilolang checks whatever `$CARGO` names."""
+    return shutil.which(T_CARGO[0]) is not None
+
+
 def lints_through_t() -> bool:
-    """Whether t's own checks lint the push: t is installed and no `$CARGO` names a cargo to use."""
-    return not os.environ.get("CARGO", "").strip() and shutil.which(T_CARGO[0]) is not None
+    """Whether t's own checks lint the push's packages: t is installed and no `$CARGO` names a
+    cargo to use. Its app and surface checks are tilolang checks, so they run where t is even
+    when `$CARGO` names the cargo that lints the packages."""
+    return not os.environ.get("CARGO", "").strip() and t_installed()
 
 
 def cargo_metadata(root: Path) -> dict:
@@ -742,26 +752,32 @@ def t_checks(root: Path, selected: Iterable[str], members: set[str]) -> tuple[li
 
 
 def lint_runs(root: Path, selection: Selection, formatting: list[str],
-              checks: list[str] | None) -> list[Lint]:
+              checks: list[str] | None, extras: Iterable[str] = ()) -> list[Lint]:
     """The runs the check makes: the pinned rustfmt, formatting, the host lint of the changed
     packages and the compile of their dependants.
 
     With `checks`, the changed packages' lint is t's checks of those names; without, the cargo
-    lints them. The dependants are compiled in one cargo check either way, through t's cargo with
-    `checks`, without `-D warnings`: a dependant's warnings are not the push's, and one build of
-    them all shares the crates they build on. Asked as t's per-package checks, each dependant was a
-    job of its own building those crates again: a push changing a shared crate queued about 100
-    (`check/*`, 106 for one push on t.tilo.so, 2026-11-24). Each command is also the line a failure
-    prints to rerun it.
+    lints them. `extras` are t's checks that no cargo stands for - the tilolang apps and surfaces
+    the push reaches - and run through t either way, in the same batch as `checks` when there
+    are any. The dependants are compiled in one cargo check, through t's cargo with `checks`,
+    without `-D warnings`: a dependant's warnings are not the push's, and one build of them all
+    shares the crates they build on. Asked as t's per-package checks, each dependant was a job of
+    its own building those crates again: a push changing a shared crate queued about 100
+    (`check/*`, 106 for one push on t.tilo.so, 2026-11-24). Each command is also the line a
+    failure prints to rerun it.
     """
     runs = [Lint("rustfmt pinned", ["bash", str(TOOLS / "ci/check-rustfmt-pin.sh")])]
     if formatting:
         runs.append(Lint("rustfmt" if formatting[0] != "t" else "fmt (t)", formatting))
     if checks is not None:
-        if checks:
-            runs.append(Lint("clippy (t)", [T_CARGO[0], "test", *checks, "--json"], True))
+        asked = [*checks, *(name for name in extras if name not in checks)]
+        if asked:
+            runs.append(Lint("clippy (t)", [T_CARGO[0], "test", *asked, "--json"], True))
         cargo, where = T_CARGO, "t"
     else:
+        asked = list(extras)
+        if asked:
+            runs.append(Lint("apps (t)", [T_CARGO[0], "test", *asked, "--json"], True))
         cargo, where = cargo_command(), "native"
     for label, tool, names, trailing in (
             (f"clippy ({where})", "clippy", [] if checks is not None else selection.linted,
@@ -935,23 +951,86 @@ def shell_checks(push: Push) -> list[str]:
     return []
 
 
-# What the Lounge's tilolang apps are compiled from: their packages. The published-surface checks
-# read an app's declarations, not its bodies, so a package whose view calls a field its type no
-# longer has passes them and fails only where the apps are compiled and packed.
+# What the tilolang apps are compiled from: their packages. The published-surface checks read an
+# app's declarations, not its bodies, so a package whose view calls a field its type no longer has
+# passes them and fails only where the app is type-checked. The per-app check is that type-check;
+# a Lounge build compiles and packs every app, which is the idle gate rather than a push's.
 APP_PACKAGE_INPUTS = ("apps/tl/",)
+APP_LINT_CHECK = "app-lints/tl/{app}"
+# What a workspace's host keeps for a person as the packages its apps compile against: changing
+# one changes what every app that `use`s it compiles against, with no app of its own changed.
+HOST_KEPT_INPUTS = ("crates/core/workspace-records/",)
+HOST_KEPT_SUFFIXES = ("-surface.json", "-package.json")
+# What those files are named as where code compiles against them (`use tilo.accounts as
+# accounts`): a file named for its package (`accounts-surface.json`), in the host's namespace.
+HOST_KEPT_NAMESPACE = "tilo."
 
 
-def app_checks(push: Push) -> list[str]:
-    """t's `lounge-check-apps` when the push changes a tilolang app's package.
+def host_kept_change(files: set[str]) -> bool:
+    """Whether the push changes a package the workspace's host keeps for a person."""
+    return any(path.startswith(HOST_KEPT_INPUTS) and path.endswith(HOST_KEPT_SUFFIXES)
+               for path in files)
 
-    It compiles and packs every app of apps/tl the way the Lounge and the local stack get them,
-    so an app that no longer compiles refuses its push here instead of failing every Lounge
-    publish and every check of the stack after it lands. t keys it by the packages and the
-    programs it packs them with, so a rebase that changes none of them reuses the pass.
+
+def host_kept_packages(files: set[str]) -> set[str]:
+    """The package each host-kept file a push changes publishes: the file is named for it
+    (`accounts-surface.json` is `tilo.accounts`, `vault-package.json` is `tilo.vault`)."""
+    packages = set()
+    for path in files:
+        if not path.startswith(HOST_KEPT_INPUTS):
+            continue
+        name = Path(path).name
+        for suffix in HOST_KEPT_SUFFIXES:
+            if name.endswith(suffix):
+                packages.add(HOST_KEPT_NAMESPACE + name[:-len(suffix)])
+                break
+    return packages
+
+
+def app_lints_matrix(root: Path) -> set[str]:
+    """The apps t.toml's `app-lints` check has a matrix entry for, one check each."""
+    try:
+        configured = tomllib.loads((root / T_TOML).read_text()).get("check", [])
+    except (OSError, ValueError):
+        return set()
+    for check in configured:
+        if check.get("name") == APP_LINT_CHECK:
+            return set(check.get("matrix", {}).get("app", ()))
+    return set()
+
+
+def apps_using(root: Path, apps: Iterable[str], package: str) -> set[str]:
+    """The apps among `apps` whose sources `use` `package` (`tilo.accounts`): what a change to
+    that package's surface or body reaches. The whole name is matched, so an app using another
+    namespace's package of the same last name (`so.tilo.vault`) is not one of them."""
+    use = re.compile(rf"^\s*use\s+{re.escape(package)}(?:\s|$)", re.MULTILINE)
+    found = set()
+    for app in apps:
+        for source in (root / "apps/tl" / app).rglob("*.tl"):
+            try:
+                if use.search(source.read_text()):
+                    found.add(app)
+                    break
+            except OSError:
+                continue
+    return found
+
+
+def app_checks(root: Path, push: Push) -> list[str]:
+    """t's per-app type-checks for the tilolang apps the push can break.
+
+    A push that changes an app's package type-checks that app; one that changes a package the
+    workspace's host keeps (`crates/core/workspace-records/*-surface.json`,
+    `*-package.json`) type-checks every app whose sources `use` it. Each is one app's
+    type-check, not a Lounge build, so a push names the app it broke and stays quick. t keys each
+    by what that app reads, so a rebase that changes none of it reuses the pass.
     """
-    if any(path.startswith(APP_PACKAGE_INPUTS) for path in push.files):
-        return ["lounge-check-apps"]
-    return []
+    covered = app_lints_matrix(root)
+    selected = {path.split("/")[2] for path in push.files
+                if path.startswith(APP_PACKAGE_INPUTS) and len(path.split("/")) > 2}
+    for package in host_kept_packages(push.files):
+        selected |= apps_using(root, covered, package)
+    return [APP_LINT_CHECK.format(app=app) for app in sorted(selected & covered)]
 
 
 # The check that judges the fluent catalogues a change leaves behind.
@@ -2026,14 +2105,18 @@ def earlier_pass(root: Path, push: Push, selection: Selection, runs: list[Lint],
 
 def surface_only(root: Path, push: Push, options: argparse.Namespace,
                  tree: PushedTree | None = None) -> int:
-    """Lint a push that changes an app's published surface and nothing Rust or Cargo.
+    """Lint a push that changes what an app compiles against and nothing Rust or Cargo.
 
-    An app's sources and surface file move its committed catalogue entry without a crate of
-    the workspace changing, so the lint has no package to lint and would
-    otherwise say there is nothing to do. The checks that judge the generated files are t's; without t there
-    is none to run, as no other check of this lint runs without a cargo.
+    An app's sources and surface file move its committed catalogue entry, and a package the
+    workspace's host keeps changes what every app that `use`s it compiles against, without a
+    crate of the workspace changing: the lint has no package to lint and would otherwise say
+    there is nothing to do. The checks that judge those are t's; without t there is none to run,
+    as no other check of this lint runs without a cargo.
     """
-    checks = [*surface_checks(push, scoped_checks(root, push)), *app_checks(push)]
+    # Which apps `use` a changed package is read from the pushed commit, as the lint builds it.
+    work = tree.where() if tree is not None else root
+    checks = [*surface_checks(push, scoped_checks(root, push)), *shell_checks(push),
+              *app_checks(work, push)]
     if options.plan:
         catalogue_plan(push)
         if checks:
@@ -2042,9 +2125,10 @@ def surface_only(root: Path, push: Push, options: argparse.Namespace,
     if not checks:
         say("pre-push: t names no check for what this push changes; nothing to lint")
         return 0
-    say(f"pre-push: linting the app surface's generated files through t ({' '.join(checks)})")
+    say(f"pre-push: linting what the push reaches that no package compiles through t "
+        f"({' '.join(checks)})")
     formatting = formatting_run(root, push) if rustfmt_available() else ["t", "test", "fmt"]
-    runs = lint_runs(root, Selection([], {}), formatting, checks)
+    runs = lint_runs(root, Selection([], {}), formatting, [], checks)
     key, reused = earlier_pass(root, push, Selection([], {}), runs, options, "surface")
     if reused:
         return 0
@@ -2096,7 +2180,9 @@ def main(argv: list[str]) -> int:
         return 1
     files = rust_changes(push.files)
     if not files:
-        if surface_change(push.files) and lints_through_t():
+        # What an app publishes and what the workspace's host keeps are tilolang packages no
+        # cargo package of the workspace owns; t's checks over them are all this push has.
+        if (surface_change(push.files) or host_kept_change(push.files)) and t_installed():
             if tip := unchecked_tree(root, push):
                 say(f"pre-push: {tip[:12]} is not the commit checked out here, and the lint reads "
                     "the files on disk: check it out and push again")
@@ -2144,9 +2230,9 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
             say("pre-push: none of the packages asked for is one this range reaches; nothing to lint")
             return 0
     if not selection.native:
-        # Running the surface checks needs no package of the workspace, and a .tl source can
-        # belong to none while still moving a committed catalogue entry.
-        if surface_change(push.files) and lints_through_t():
+        # Running the surface and app checks needs no package of the workspace, and a .tl source
+        # can belong to none while still moving a committed catalogue entry.
+        if (surface_change(push.files) or host_kept_change(push.files)) and t_installed():
             return surface_only(root, push, options, tree)
         say("pre-push: the changed Rust files belong to no workspace package; CI builds them outside it")
         return 0
@@ -2154,17 +2240,22 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
         print(f"native: {' '.join(selection.native)}")
         if selection.dependants:
             print(f"dependants: {' '.join(selection.dependants)}")
-        if lints_through_t():
-            members = set(package_maps(selection.metadata, work)[0])
-            named = t_checks(work, selection.linted, members)[0]
+        if t_installed():
             scoped = scoped_checks(work, push)
-            extra = [*surface_checks(push, scoped), *catalogue_checks(push), *shell_checks(push), *app_checks(push),
-                     *policy_checks(work, push, scoped)]
+            named = t_checks(work, selection.linted,
+                             set(package_maps(selection.metadata, work)[0]))[0] \
+                if lints_through_t() else []
+            extra = [*surface_checks(push, scoped), *shell_checks(push),
+                     *app_checks(tree.where(), push)]
+            if lints_through_t():
+                extra += [*catalogue_checks(push), *policy_checks(work, push, scoped)]
             named += [name for name in extra if name not in named]
-            print(f"t: {' '.join(named)}")
+            if named:
+                print(f"t: {' '.join(named)}")
         catalogue_plan(push)
         return 0
     checks = None
+    extras: list[str] = []
     # A machine without rustfmt of its own formats through t, whose `fmt` check runs the
     # pinned toolchain; one with a rustfmt must hold the pinned version (the run below).
     formatting = formatting_run(work, push) if rustfmt_available() else ["t", "test", "fmt"]
@@ -2179,34 +2270,39 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
         # run, never the checks scope adds, and scope waits on the server's planning of the pushed
         # tree, minutes on a busy one. The remote's old value is fixed before this hook runs, so
         # every second here is one main can move in, and a push standing on its pass loses to it.
+        # The extras below merge into the same `clippy (t)` run when there are any, so they do
+        # not change the kinds the key names.
         if checks:
             _, reused = earlier_pass(work, push, selection,
                                      lint_runs(work, selection, formatting, checks), options, "clippy")
             if reused:
                 return 0
-        try:
-            scoped = scoped_checks(work, push)
-            extra = [*surface_checks(push, scoped), *catalogue_checks(push), *shell_checks(push), *app_checks(push),
-                     *policy_checks(work, push, scoped)]
-            checks += [name for name in extra if name not in checks]
-        except (OSError, ValueError, KeyError) as error:
-            say(f"pre-push: cannot read which of t's checks lint these packages from {T_TOML}: {error}")
-            return 1
+        scoped = scoped_checks(work, push)
+        extras = [*surface_checks(push, scoped), *catalogue_checks(push), *shell_checks(push),
+                  *app_checks(tree.where(), push), *policy_checks(work, push, scoped)]
+        extras = [name for name in extras if name not in checks]
         if uncovered:
             say(f"pre-push: no clippy family of t's lints {', '.join(uncovered)}, so neither does "
                 "this check")
     elif shutil.which(cargo_command()[0]) is None:
         say(f"pre-push: there is no cargo to lint with ({cargo_command()[0]}); the lint cannot run")
         return 1
-    runs = lint_runs(work, selection, formatting, checks)
+    elif t_installed():
+        # The cargo named by `$CARGO` lints the packages; t's tilolang checks are no cargo's and
+        # run all the same, so an app a package change no longer compiles refuses the push here.
+        scoped = scoped_checks(work, push)
+        extras = [*surface_checks(push, scoped), *shell_checks(push),
+                  *app_checks(tree.where(), push)]
+    runs = lint_runs(work, selection, formatting, checks, extras)
     # A lint of files that are not the pushed commit's speaks for no change to stand on later.
     key, reused = earlier_pass(work, push, selection, runs, options, "clippy")
     if reused:
         return 0
+    through_t = [*(checks or []), *extras]
     say(f"pre-push: linting {packages(len(selection.linted))}"
         + (f" and compiling {len(selection.dependants)} direct dependant(s) of what changed"
            if selection.dependants else "")
-        + (f" through t ({' '.join(checks)})" if checks else ""))
+        + (f" through t ({' '.join(through_t)})" if through_t else ""))
     checked = (f"{'clippy and rustfmt' if formatting else 'clippy (no rustfmt on PATH)'} "
                f"for {packages(len(selection.linted))}"
                + (f", a compile of {packages(len(selection.dependants))} built on them"

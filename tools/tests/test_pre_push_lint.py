@@ -240,10 +240,17 @@ unify = "workspace-unify"
 name = "app-surfaces"
 run = "fixture"
 fix = "fixture"
+
+# One type-check per tilolang app, as t.toml's matrix gives them.
+[[check]]
+name = "app-lints/tl/{app}"
+run = "fixture"
+[check.matrix]
+app = ["fixture"]
 """
-# The check that compiles and packs every tilolang app: a push that changes apps/tl runs it
-# beside the surface checks, and it passes wherever the app compiles.
-APP_COMPILES = "lounge-check-apps"
+# The check that type-checks one tilolang app: a push that changes apps/tl, or a package its
+# sources `use`, runs it beside the surface checks, and it passes wherever the app compiles.
+APP_LINT = "app-lints/tl/fixture"
 ARCH = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
 # The toolchain's installed targets, which say whether the page build can be linted here.
 RUSTFMT_STUB = """#!/bin/sh
@@ -819,8 +826,8 @@ class PrePushLintTests(unittest.TestCase):
         self.commit("feat: an app's surface file")
         result = self.push(t_scope="app-surfaces sdk-policy", t_scope_status=0)
         self.assertEqual(result.returncode, 0, result.stderr)
-        # A tilolang app's package also asks for the check that compiles its bodies.
-        self.assertEqual(self.calls(), ["t test app-surfaces sdk-policy lounge-check-apps --json"])
+        # A tilolang app's package also asks for the check that type-checks its body.
+        self.assertEqual(self.calls(), ["t test app-surfaces sdk-policy app-lints/tl/fixture --json"])
 
     def test_a_crate_change_does_not_run_the_surfaces_gate(self):
         # The surfaces' gate builds a compiler and an app collection; a crate change reaches the
@@ -864,7 +871,7 @@ class PrePushLintTests(unittest.TestCase):
         self.fix_patch(head, generated_patch("sdk/a.py", "a0", "A"))
         stale = "not current: sdk/a.py"
         result = self.push(t_scope="app-surfaces", t_scope_status=0, t_outcome="fail",
-                           t_excerpt=stale, t_pass=APP_COMPILES,
+                           t_excerpt=stale, t_pass=APP_LINT,
                            t_board=self.board(self.base, check="app-surfaces", owner="someone"),
                            t_log=stale)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -926,7 +933,7 @@ class PrePushLintTests(unittest.TestCase):
         self.commit("feat: an app's surface file")
         stale = "not current: sdk/a.py"
         result = self.push(t_scope="sdk-policy", t_scope_status=0, t_outcome="fail",
-                           t_excerpt=stale, t_pass=APP_COMPILES,
+                           t_excerpt=stale, t_pass=APP_LINT,
                            t_board=self.board(self.base, check="sdk-policy", owner="someone"),
                            t_log=stale)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -940,7 +947,7 @@ class PrePushLintTests(unittest.TestCase):
         self.commit("feat: an app's surface file")
         stale = "not current: sdk/a.py"
         result = self.push(t_scope="app-surfaces", t_scope_status=0, t_outcome="fail",
-                           t_excerpt=stale, t_pass=APP_COMPILES,
+                           t_excerpt=stale, t_pass=APP_LINT,
                            t_board=self.board(self.base, check="app-surfaces", owner="someone"),
                            t_log=stale, t_fix_status=2,
                            t_fix_error="the server failed: no such check")
@@ -959,7 +966,7 @@ class PrePushLintTests(unittest.TestCase):
         first = self.commit("feat: an app's surface file")
         self.fix_patch(first, generated_patch("sdk/a.py", "a0", "A"))
         result = self.push(t_scope="app-surfaces", t_scope_status=0, t_outcome="fail",
-                           t_excerpt=stale, t_pass=APP_COMPILES, t_board=board, t_log=stale)
+                           t_excerpt=stale, t_pass=APP_LINT, t_board=board, t_log=stale)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([call for call in self.calls() if call.startswith("t fix")],
                          [f"t fix --rev {self.base} app-surfaces",
@@ -968,7 +975,7 @@ class PrePushLintTests(unittest.TestCase):
         second = self.commit("feat: the app's entry says more")
         self.fix_patch(second, generated_patch("sdk/a.py", "a0", "A"))
         result = self.push(t_scope="app-surfaces", t_scope_status=0, t_outcome="fail",
-                           t_excerpt=stale, t_pass=APP_COMPILES, t_board=board, t_log=stale)
+                           t_excerpt=stale, t_pass=APP_LINT, t_board=board, t_log=stale)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([call for call in self.calls() if call.startswith("t fix")],
                          [f"t fix --rev {second} app-surfaces"])
@@ -1288,6 +1295,44 @@ class PrePushLintTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls("dropin"), [NATIVE_CLIPPY])
         self.assertEqual(self.calls(), [], "t must not be asked")
+
+    def test_a_drop_in_still_runs_the_tilolang_app_and_surface_checks(self):
+        # `$CARGO` names the cargo that lints the packages; the app and surface checks are t's
+        # tilolang checks, which no cargo runs, so an app that stops compiling still refuses the
+        # push on a machine lit by a drop-in.
+        self.with_t()
+        self.write("apps/tl/fixture/app.ids", 'id "so.tilo.fixture"\n')
+        self.write("native/src/lib.rs", LIB.format(answer=41))
+        self.commit("feat: an app and the host crate")
+        result = self.push(drop_in=True, t_scope="app-surfaces", t_scope_status=0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("dropin"), [NATIVE_CLIPPY])
+        self.assertEqual(self.calls(), ["t test app-surfaces app-lints/tl/fixture --json"])
+
+    def test_a_drop_in_still_runs_the_shell_check(self):
+        # The shell's compile is t's tilolang check too, so a drop-in does not skip it.
+        self.with_t()
+        self.write("apps/tl/shell/app.ids", 'id "so.tilo.shell"\n')
+        self.write("native/src/lib.rs", LIB.format(answer=42))
+        self.commit("feat: the shell's ids and the host crate")
+        result = self.push(drop_in=True, t_scope="app-surfaces", t_scope_status=0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), ["t test app-surfaces shell-compiles --json"])
+
+    def test_a_host_kept_package_change_type_checks_the_apps_that_use_it(self):
+        # A host-kept package is no Rust file of the workspace: only the apps that `use` it can
+        # catch its change before it lands, so the push type-checks them.
+        self.with_t()
+        self.write("apps/tl/fixture/app.tl",
+                   'app so.tilo.fixture "Fixture" (icon: .star, category: .office)\n\n'
+                   "use tilo.accounts as accounts\n")
+        self.base = self.commit("feat: an app that uses the accounts")
+        self.write("crates/core/workspace-records/accounts-surface.json",
+                   '{"resources":[]}\n')
+        self.commit("fix: the accounts' surface")
+        result = self.push()  # t scope cannot answer: the package alone must select the app.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), ["t test app-lints/tl/fixture --json"])
 
     def test_formatting_is_checked_here_when_the_drop_in_only_builds(self):
         self.write("web/src/lib.rs", LIB.format(answer=14))
@@ -1675,21 +1720,44 @@ class ShellGateTests(unittest.TestCase):
 
 
 class AppGateTests(unittest.TestCase):
-    """A push that changes a tilolang app's package names t's lounge-check-apps."""
+    """A push that changes what a tilolang app compiles against names that app's type-check."""
 
     def names(self, *files: str) -> list[str]:
         module = pre_push_lint()
-        return module.app_checks(module.Push(set(files), [], [], []))
+        return module.app_checks(ROOT, module.Push(set(files), [], [], []))
 
-    def test_an_apps_source_names_the_apps_compile(self):
-        self.assertEqual(self.names("apps/tl/settings/workspace.tl"), ["lounge-check-apps"])
+    def test_an_apps_source_names_its_check(self):
+        self.assertEqual(self.names("apps/tl/settings/workspace.tl"), ["app-lints/tl/settings"])
 
     def test_an_apps_ids_and_words_name_it(self):
         self.assertEqual(self.names("apps/tl/settings/app.ids", "apps/tl/settings/locales/de-DE.ftl"),
-                         ["lounge-check-apps"])
+                         ["app-lints/tl/settings"])
 
     def test_a_rust_app_or_a_crate_names_nothing(self):
         self.assertEqual(self.names("apps/discord/surface.json", "crates/core/tilo-actions/src/lib.rs"), [])
+
+    def test_a_host_kept_package_names_the_apps_that_use_it(self):
+        # The file is named for the package it publishes, and an app's `use` line is what says
+        # it compiles against it.
+        self.assertEqual(self.names("crates/core/workspace-records/vault-package.json"),
+                         ["app-lints/tl/passwords"])
+        self.assertEqual(
+            self.names("crates/core/workspace-records/accounts-surface.json"),
+            [f"app-lints/tl/{app}" for app in
+             ("backups", "files", "mail", "messages", "migrate", "settings")])
+
+    def test_a_host_kept_package_no_app_uses_names_nothing(self):
+        self.assertEqual(self.names("crates/core/workspace-records/search-surface.json"), [])
+
+    def test_every_tilolang_app_has_an_app_lints_entry(self):
+        # A push selects an app's check from its matrix entry, so an app missing one would
+        # never be type-checked before it lands.
+        module = pre_push_lint()
+        covered = module.app_lints_matrix(ROOT)
+        apps = {path.parent.name for path in (ROOT / "apps/tl").glob("*/app.tl")}
+        self.assertTrue(apps)
+        self.assertEqual(sorted(apps - covered), [],
+                         "apps/tl apps with no app-lints/tl/{app} matrix entry")
 
 
 class CatalogueGateTests(unittest.TestCase):
