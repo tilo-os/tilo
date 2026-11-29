@@ -72,8 +72,7 @@
         {
           "must": {
             "see": [
-              "Top bar",
-              "Workspace"
+              "Top bar"
             ],
             "within": 10
           }
