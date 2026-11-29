@@ -34,6 +34,12 @@ impl QuickFS {
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn presented_to(&self, req: &Request, mut attr: FileAttr) -> FileAttr {
+        attr.ino = crate::node::INodeNo(self.layout.kernel_ino(attr.ino.0));
+        self.owned_by(req, attr)
+    }
+    /// `attr` owned by whom the mount presents its files as owned by.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn owned_by(&self, req: &Request, mut attr: FileAttr) -> FileAttr {
         let (uid, gid) = self.owner.unwrap_or_else(|| (req.uid(), req.gid()));
         attr.uid = uid;
         attr.gid = gid;

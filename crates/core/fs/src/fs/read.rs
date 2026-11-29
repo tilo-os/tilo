@@ -83,7 +83,7 @@ impl QuickFS {
                 .as_ref()
                 .map(|handle| handle.opened_path.as_str())
         }
-        .and_then(|path| self.hydrator.scoped_workspace(path));
+        .and_then(|path| self.scoped_workspace(path));
         if let Some(stage) = self.stage(ino) {
             if stage.lock().workspace() != workspace {
                 return ReadPlan::Error(ENOENT);

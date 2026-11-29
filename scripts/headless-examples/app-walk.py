@@ -760,7 +760,7 @@ class MachineDaemon:
         the daemon install apps into: a device's user store, which the shell and the daemon that
         serves it share, so a style the person installs in their session is one the daemon
         publishes in their workspace without a restart."""
-        return {"TILO_SESSION_MACHINE_DAEMON": "1", **self.store_env}
+        return {"TILO_SESSION_MACHINE_DAEMON": "1", **OFFLINE, **self.store_env}
 
     def failure(self) -> str | None:
         return self.trouble
@@ -1432,7 +1432,8 @@ def session_env(state: Path) -> dict:
     person's app secrets are kept, so an app's engine that holds a key (the App
     Publisher's, a mail account's) reaches the walk's file-backed store instead
     of asking a keyring no walk runs."""
-    return {"TILO_PROJECTOR_RUNTIME_DIR": str(state / "projector"),
+    return {**OFFLINE,
+            "TILO_PROJECTOR_RUNTIME_DIR": str(state / "projector"),
             "TILO_SECRETS_DIR": str(state / "secrets"),
             # Each open's timings, which the walk holds to the open bar (`Walk.opens`).
             "RUST_LOG": f"{os.environ.get('RUST_LOG') or 'warn'},tilo::launch_latency=info"}

@@ -418,7 +418,7 @@ impl PinnedPassInputs {
     fn capture(
         namespace: &Arc<Mutex<Namespace>>,
         registry: &Arc<Mutex<AvailabilityRegistry>>,
-        enforcement: Option<&(AclHandle, crate::acl::IdentityKey)>,
+        enforcement: Option<&Enforcement>,
     ) -> Self {
         let namespace = namespace.lock_recover().change_token();
         let availability = registry.lock_recover().hydration_generation();
@@ -502,20 +502,27 @@ pub mod activity;
 mod attributes;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod fuse;
+pub mod layout;
 mod listing;
 pub mod native_ops;
 mod read;
 mod recovery;
 mod unavailable;
 mod write_stage;
+use layout::{LaidOutAcl, Layout, Node};
 use listing::{OpTimer, ReaddirCache, note_request};
 use read::ReadPlan;
 use tilo_lock::MutexRecover as _;
 use write_stage::{MissingRanges, SharedStage, StagedRead};
 pub use write_stage::{Stage, WriteStage};
 
+/// The access list a mount enforces, and the identity it is evaluated as.
+type Enforcement = (LaidOutAcl, crate::acl::IdentityKey);
+
 pub struct QuickFS {
     pub namespace: Arc<Mutex<Namespace>>,
+    /// Where the device shows the tree ([`layout`]).
+    layout: Layout,
     pub hydrator: Arc<Hydrator>,
     pub heuristics: Arc<Heuristics>,
     /// Which files this mount opened when: what prediction learns from. Local to this
@@ -565,7 +572,7 @@ pub struct QuickFS {
     /// The workspace ACL and the identity it is evaluated as. `None` keeps
     /// Unix-veneer-only behaviour. A handle rather than the ACL, so the policy can be
     /// replaced while the mount is up ([`crate::CapabilityFile`]).
-    enforcement: Option<(AclHandle, crate::acl::IdentityKey)>,
+    enforcement: Option<Enforcement>,
     /// Host-side thumbnails, when the mount has a cache directory; `None` leaves the
     /// mount thumbnail-less.
     thumbs: Option<crate::thumbs::ThumbProvider>,
@@ -625,6 +632,7 @@ impl QuickFS {
     ) -> Self {
         Self {
             namespace,
+            layout: Layout::default(),
             hydrator,
             heuristics,
             access_history: Arc::new(Mutex::new(AccessHistory::new())),
@@ -1021,7 +1029,7 @@ impl QuickFS {
                 .map_or(0, |attr| attr.size);
             (base, len, ns.path_for(ino))
         };
-        let workspace = path.and_then(|path| self.hydrator.scoped_workspace(&path));
+        let workspace = path.and_then(|path| self.scoped_workspace(&path));
         let stage = WriteStage::over(
             base,
             base_len,
@@ -1769,7 +1777,7 @@ impl QuickFS {
     fn start_document_index_refresh_worker(
         &self,
         mut generations: tokio::sync::watch::Receiver<u64>,
-        enforcement: (AclHandle, crate::acl::IdentityKey),
+        enforcement: Enforcement,
     ) {
         let namespace = Arc::clone(&self.namespace);
         let retained = Arc::downgrade(&self.acl_visible_document_index);
@@ -2159,7 +2167,7 @@ impl QuickFS {
     /// previous view did not judge.
     fn refresh_acl_visible_record_index_into(
         namespace: &Arc<Mutex<Namespace>>,
-        enforcement: Option<&(AclHandle, crate::acl::IdentityKey)>,
+        enforcement: Option<&Enforcement>,
         retained: &Arc<Mutex<Option<Arc<AclVisibleDocumentIndex>>>>,
     ) {
         let acl_revision = enforcement.map_or(0, |(acl, _)| acl.revision());
@@ -2869,7 +2877,7 @@ impl QuickFS {
         acl: impl Into<AclHandle>,
         identity: crate::acl::IdentityKey,
     ) -> Self {
-        self.enforcement = Some((acl.into(), identity));
+        self.enforcement = Some((LaidOutAcl::new(acl.into(), self.layout.clone()), identity));
         // Subscribe before the initial snapshot, so a live ACL or sync mutation in between has a
         // receiver to wake instead of becoming a watch value no `.changed()` can observe.
         self.start_document_index_acl_worker();
@@ -3162,7 +3170,7 @@ impl QuickFS {
     fn inode_workspace(&self, ino: u64) -> Option<collab_types::WorkspaceId> {
         self.ns()
             .path_for(ino)
-            .and_then(|path| self.hydrator.scoped_workspace(&path))
+            .and_then(|path| self.scoped_workspace(&path))
     }
 
     /// Stores one version's content, answering its content id and length (`None` when empty)
@@ -3283,7 +3291,7 @@ impl QuickFS {
     ) -> io::Result<()> {
         let current = ns
             .path_for(ino)
-            .and_then(|path| self.hydrator.scoped_workspace(&path));
+            .and_then(|path| self.scoped_workspace(&path));
         if current != workspace {
             return Err(crate::errno::error(libc::EXDEV));
         }
@@ -3474,7 +3482,7 @@ impl QuickFS {
             let from = child_path(&source, name);
             let to = child_path(&target, new_name);
             self.check_movable_path(&to)?;
-            if self.hydrator.scoped_workspace(&from) != self.hydrator.scoped_workspace(&to) {
+            if self.scoped_workspace(&from) != self.scoped_workspace(&to) {
                 return Err(libc::EXDEV);
             }
         }
@@ -3535,7 +3543,7 @@ fn update_retry_state(
 /// async runtime's workers.
 fn pinned_candidates(
     namespace: &Arc<Mutex<Namespace>>,
-    enforcement: Option<&(AclHandle, crate::acl::IdentityKey)>,
+    enforcement: Option<&Enforcement>,
 ) -> Vec<PinnedCandidate> {
     let mut candidates = Vec::new();
     {
@@ -3863,7 +3871,7 @@ async fn reconcile_pinned_hydration(
     namespace: &Arc<Mutex<Namespace>>,
     hydrator: Arc<Hydrator>,
     registry: Arc<Mutex<AvailabilityRegistry>>,
-    enforcement: Option<&(AclHandle, crate::acl::IdentityKey)>,
+    enforcement: Option<&Enforcement>,
     wakes: tokio::sync::watch::Receiver<u64>,
 ) -> PinnedPassOutcome {
     let has_pinned_policy = registry.lock_recover().has_pinned_policy();

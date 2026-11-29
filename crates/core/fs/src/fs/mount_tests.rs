@@ -334,3 +334,73 @@ fn a_desktop_editor_saves_with_its_person_s_access() {
         }
     }
 }
+
+/// A device's mount shows the workspace it serves at `.workspaces/<id>`, as the device lays
+/// workspaces out, while the tree holds the workspace's files at its root: a file written at
+/// `.workspaces/<id>/a.md` is the tree's `a.md`. The root and `.workspaces` are the device's,
+/// read-only, and another workspace's folder is not there.
+#[test]
+fn the_tree_is_shown_at_its_workspace_folder() {
+    use std::os::unix::fs::MetadataExt as _;
+    const ID: &str = "207953f8-1cd4-47a9-9b7e-c0c49d69934d";
+    require_fuse!();
+    let tmp = tempfile::tempdir().unwrap();
+    let at = tmp.path().join("mnt");
+    std::fs::create_dir(&at).unwrap();
+    let (fs, runtime) = mounted(tmp.path());
+    let layout = layout::Layout::default();
+    layout.serve(ID).unwrap();
+    let namespace = Arc::clone(&fs.namespace);
+    let session = mount(fs.with_layout(layout), &at);
+
+    let names = |dir: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let trees = at.join(".workspaces");
+    let folder = trees.join(ID);
+    assert_eq!(names(&at), [".workspaces"]);
+    assert_eq!(names(&trees), [ID]);
+    assert!(folder.is_dir());
+    assert_eq!(
+        std::fs::metadata(trees.join("another"))
+            .unwrap_err()
+            .raw_os_error(),
+        Some(ENOENT),
+        "another workspace's folder is not there"
+    );
+
+    std::fs::write(folder.join("a.md"), b"# a").unwrap();
+    std::fs::create_dir(folder.join("brief")).unwrap();
+    assert_eq!(std::fs::read(folder.join("a.md")).unwrap(), b"# a");
+    assert_eq!(names(&folder), ["a.md", "brief"]);
+    let held = |path: &str| namespace.lock().unwrap().entry_at(path).is_some();
+    assert!(held("a.md"), "the tree holds a.md at its root");
+    assert!(held("brief"));
+    assert!(!held(".workspaces"), "the tree holds no device folder");
+    // `..` of the workspace's folder is `.workspaces`, and of that the mount's root.
+    assert_eq!(
+        std::fs::metadata(folder.join("..")).unwrap().ino(),
+        std::fs::metadata(&trees).unwrap().ino()
+    );
+    assert_eq!(
+        std::fs::metadata(trees.join("..")).unwrap().ino(),
+        std::fs::metadata(&at).unwrap().ino()
+    );
+    // The device's folders are no one's to write.
+    for refused in [
+        std::fs::write(at.join("b.md"), b"b").unwrap_err(),
+        std::fs::create_dir(trees.join("another")).unwrap_err(),
+        std::fs::remove_dir(&folder).unwrap_err(),
+        std::fs::rename(folder.join("a.md"), at.join("a.md")).unwrap_err(),
+    ] {
+        assert_eq!(refused.raw_os_error(), Some(EROFS), "{refused}");
+    }
+
+    unmount(session, &at);
+    drop(runtime);
+}

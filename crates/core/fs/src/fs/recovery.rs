@@ -30,7 +30,7 @@ impl QuickFS {
             let workspace = entry
                 .path
                 .as_deref()
-                .and_then(|path| self.hydrator.scoped_workspace(path));
+                .and_then(|path| self.scoped_workspace(path));
             let target = self.recovery_target(entry.document_id, workspace);
             if let Some(ino) = target
                 && self.ns().hash_for(ino) == entry.base()
@@ -126,7 +126,7 @@ impl QuickFS {
             ns.getattr(ino)?;
             (ino, ns.path_for(ino))
         };
-        let scope = path.and_then(|path| self.hydrator.scoped_workspace(&path));
+        let scope = path.and_then(|path| self.scoped_workspace(&path));
         (scope == workspace).then_some(ino)
     }
 

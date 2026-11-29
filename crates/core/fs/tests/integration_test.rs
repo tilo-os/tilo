@@ -1568,7 +1568,14 @@ async fn start_signal(mount: &SignalledMount) -> tilo_fs::change_signal::ChangeS
     );
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
-        signal.start(namespace, Some(availability), &path, notifier, &runtime)
+        signal.start(
+            namespace,
+            Some(availability),
+            tilo_fs::fs::layout::Layout::default(),
+            &path,
+            notifier,
+            &runtime,
+        )
     })
     .await
     .unwrap()

@@ -119,7 +119,7 @@ impl QuickFS {
 
     /// Applies a locally captured directory with mode bits `attrs`.
     pub fn apply_local_dir_as(&self, rel: &Path, attrs: PosixAttrs) -> Result<(), i32> {
-        let components = path_components(rel)?;
+        let components = self.tree_components(rel)?;
         if components.is_empty() {
             return Ok(());
         }
@@ -219,7 +219,7 @@ impl QuickFS {
         fence: Option<VersionFence>,
     ) -> std::io::Result<()> {
         let code = crate::errno::error;
-        let components = path_components(rel).map_err(code)?;
+        let components = self.tree_components(rel).map_err(code)?;
         let Some((name, parents)) = components.split_last() else {
             return Err(code(EISDIR));
         };
@@ -286,7 +286,7 @@ impl QuickFS {
     /// Applies a locally captured removal. Removing a path that is already gone succeeds: the change it
     /// describes holds.
     pub fn apply_local_remove(&self, rel: &Path) -> Result<(), i32> {
-        let components = path_components(rel)?;
+        let components = self.tree_components(rel)?;
         let Some((name, parents)) = components.split_last() else {
             return Err(libc::EBUSY);
         };
@@ -318,8 +318,8 @@ impl QuickFS {
     /// `ENOENT` when `from` is not a record here. The caller falls back to a removal and a creation,
     /// which loses identity but never content.
     pub fn apply_local_move(&self, from: &Path, to: &Path) -> Result<(), i32> {
-        let source = path_components(from)?;
-        let target = path_components(to)?;
+        let source = self.tree_components(from)?;
+        let target = self.tree_components(to)?;
         let (Some((name, parents)), Some((new_name, new_parents))) =
             (source.split_last(), target.split_last())
         else {
@@ -501,7 +501,7 @@ impl QuickFS {
         let wanted: Vec<Hash> = paths
             .into_iter()
             .filter_map(|rel| {
-                let ino = self.ino_at(&path_components(rel).ok()?)?;
+                let ino = self.ino_at(&self.tree_components(rel).ok()?)?;
                 self.check_access(ino, Access::Read).ok()?;
                 if self.stage(ino).is_some() {
                     return None;
@@ -528,7 +528,8 @@ impl QuickFS {
     /// Makes every new version of the file at `rel` fail with `errno`, or none when `None`.
     #[cfg(test)]
     pub(crate) fn fail_versions_at(&self, rel: &Path, errno: Option<i32>) {
-        let ino = path_components(rel)
+        let ino = self
+            .tree_components(rel)
             .ok()
             .and_then(|components| self.ino_at(&components))
             .expect("the file is in the tree");
@@ -549,7 +550,7 @@ impl QuickFS {
 
     /// The record protocol's current state of one path.
     pub fn entry_at(&self, rel: &Path) -> Option<TreeEntry> {
-        let components = path_components(rel).ok()?;
+        let components = self.tree_components(rel).ok()?;
         let ino = self.ino_at(&components)?;
         if !self.ino_in_view(ino) {
             return None;
@@ -579,7 +580,7 @@ impl QuickFS {
     /// The whole file at `rel` as a reader of the mount sees it, hydrated first when it is not
     /// local.
     pub fn read_path(&self, rel: &Path) -> Result<Vec<u8>, i32> {
-        let components = path_components(rel)?;
+        let components = self.tree_components(rel)?;
         let ino = self.ino_at(&components).ok_or(ENOENT)?;
         self.check_access(ino, Access::Read)?;
         let attr = self.ns().getattr(ino);
@@ -592,7 +593,7 @@ impl QuickFS {
     /// Up to `len` bytes of the file at `rel` from `offset`, as [`Self::read_path`] reads it; only that
     /// range is hydrated.
     pub fn read_path_range(&self, rel: &Path, offset: u64, len: u64) -> Result<Vec<u8>, i32> {
-        let components = path_components(rel)?;
+        let components = self.tree_components(rel)?;
         let ino = self.ino_at(&components).ok_or(ENOENT)?;
         // One namespace lock for the inode's kind and content.
         let view = self.inode_view(ino, false).ok_or(ENOENT)?;
@@ -619,7 +620,7 @@ impl QuickFS {
     /// The entries of the directory at `rel`, as [`Self::tree_snapshot`]
     /// describes them.
     pub fn list_path(&self, rel: &Path) -> Result<Vec<TreeEntry>, i32> {
-        let components = path_components(rel)?;
+        let components = self.tree_components(rel)?;
         let ino = self.ino_at(&components).ok_or(ENOENT)?;
         if !self.ino_in_view(ino) {
             return Err(ENOENT);
@@ -659,7 +660,7 @@ impl QuickFS {
     }
 
     pub fn write_lease_at(&self, rel: &Path) -> Option<WriteLease> {
-        let components = path_components(rel).ok()?;
+        let components = self.tree_components(rel).ok()?;
         let ino = self.ino_at(&components)?;
         let ns = self.ns();
         ns.write_lease(ns.document_id_for(ino)?)
@@ -697,7 +698,7 @@ impl QuickFS {
         ttl: std::time::Duration,
         wait: std::time::Duration,
     ) -> Result<(WriteLease, LeaseSource), Option<WriteLease>> {
-        let components = path_components(rel).map_err(|_| None)?;
+        let components = self.tree_components(rel).map_err(|_| None)?;
         let ino = self.ino_at(&components).ok_or(None)?;
         let (record, current, authority) = {
             let ns = self.ns();
@@ -840,7 +841,7 @@ impl QuickFS {
         me: [u8; 32],
         ttl: std::time::Duration,
     ) -> Result<WriteLease, Option<WriteLease>> {
-        let components = path_components(rel).map_err(|_| None)?;
+        let components = self.tree_components(rel).map_err(|_| None)?;
         let ino = self.ino_at(&components).ok_or(None)?;
         let ttl_ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX);
         let taken = {
@@ -865,7 +866,7 @@ impl QuickFS {
     /// Releases `me`'s lease of `rel`: it keeps its holder and epoch and lapses now, so the next writer
     /// takes it with a new epoch.
     pub fn release_write_lease(&self, rel: &Path, me: [u8; 32], now: u64) {
-        let Ok(components) = path_components(rel) else {
+        let Ok(components) = self.tree_components(rel) else {
             return;
         };
         let Some(ino) = self.ino_at(&components) else {

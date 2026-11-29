@@ -161,6 +161,22 @@ struct Mount {
 }
 
 async fn mount(laptop: &Laptop, dir: &Path, workspace: &str) -> Mount {
+    mount_laid_out(
+        laptop,
+        dir,
+        workspace,
+        tilo_fs::fs::layout::Layout::default(),
+    )
+    .await
+}
+
+/// [`mount`], showing the tree where `layout` lays it out, as a device's files mount does.
+async fn mount_laid_out(
+    laptop: &Laptop,
+    dir: &Path,
+    workspace: &str,
+    layout: tilo_fs::fs::layout::Layout,
+) -> Mount {
     std::fs::create_dir_all(dir).unwrap();
     let content = Arc::new(
         tilo_fs::ContentStore::open(dir.join("content"))
@@ -201,6 +217,7 @@ async fn mount(laptop: &Laptop, dir: &Path, workspace: &str) -> Mount {
     let hydrator = Arc::new(tilo_fs::Hydrator::new(Arc::clone(&content)));
     let heuristics = Arc::new(tilo_fs::Heuristics::new(Arc::clone(&hydrator)));
     let fs = tilo_fs::QuickFS::new(Arc::clone(&tree.namespace), hydrator, heuristics)
+        .with_layout(layout)
         .with_acl(caps.handle(), laptop.person)
         .with_written_content(service.written());
     Mount {
@@ -1094,4 +1111,116 @@ async fn a_linked_mount_is_told_the_workspace_the_session_shows() {
         .await
         .expect("the mount's tree opens");
     drop(tree);
+}
+
+/// A file written through a device's mount at `.workspaces/<id>/walk.md` is the tree's
+/// `walk.md`, at the root of the workspace's files: the folder reading Files follows for the
+/// workspace's own folder lists it, as a person opening Files sees it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_a_mount_writes_is_in_the_workspace_folder_reading() {
+    let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
+    let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server = crate::device::keep::server::KeptServer::start(
+        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+        state.path().join("server"),
+        crate::device::keep::server::ServerIdentity {
+            user_public_key: ada.verifying_key().to_bytes(),
+            device_signing_key: server_key,
+            device_cert: server_cert.clone(),
+            revocations: RevocationList::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let hosted = server
+        .workspaces()
+        .expect("the server has workspaces")
+        .clone();
+    let workspace = hosted.create("Studio").await.unwrap().workspace;
+    hosted
+        .enter(&workspace, (&ada_cert, &ada_key))
+        .await
+        .expect("Ada's laptop lists itself in the workspace");
+    let site = Site {
+        server,
+        cert: server_cert.clone(),
+        workspace: workspace.clone(),
+    };
+    let laptop = laptop(&state.path().join("ada"), (&ada_key, &ada_cert), &site).await;
+    let layout = tilo_fs::fs::layout::Layout::default();
+    layout.serve(&workspace).unwrap();
+    let mount = mount_laid_out(&laptop, &state.path().join("ada-mount"), &workspace, layout).await;
+    // Ada's role reaches the mount: the workspace's folder is hers to write.
+    let shown_at = format!("{}/walk.md", tree_of(&workspace));
+    tilo_test_env::within("the mount takes Ada's write", async {
+        loop {
+            let snapshot = state.path().join("walk.md");
+            std::fs::write(&snapshot, b"# walk").unwrap();
+            let (fs, rel) = (Arc::clone(&mount.fs), PathBuf::from(&shown_at));
+            let written =
+                tokio::task::spawn_blocking(move || fs.write_path(&rel, &snapshot, 1_000))
+                    .await
+                    .unwrap();
+            if written.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(
+        mount.holds("walk.md"),
+        "the tree holds the file at its root"
+    );
+    assert!(
+        !mount.holds(tilo_paths::WORKSPACE_TREES_DIR),
+        "the tree holds no device folder"
+    );
+    // The reading Files follows for the workspace's own folder, as a person at their window
+    // reads it.
+    let folders: Arc<dyn super::local_files::Folders> = laptop.own.clone();
+    let readings = super::files_readings::published(&folders);
+    let caller = tilo_app_host::services::Caller {
+        app_id: "so.tilo.file-explorer".to_owned(),
+        workspace: workspace.clone(),
+        opened_for: Some(
+            tilo_actions::remote::Caller::local_person(hex::encode(laptop.person))
+                .in_workspace(&workspace),
+        ),
+    };
+    let listed =
+        tilo_test_env::within("the folder reading shows the file the mount wrote", async {
+            loop {
+                let reading = readings
+                    .snapshot(&caller, "files/folder~")
+                    .await
+                    .expect("the reading answers");
+                if let Ok((_, Some(bytes))) = reading {
+                    let value: serde_json::Value =
+                        serde_json::from_slice(&bytes).expect("the reading is JSON");
+                    let names: Vec<String> = value
+                        .get("entries")
+                        .and_then(serde_json::Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|entry| entry.get("path").and_then(|path| path.as_str()))
+                        .map(str::to_owned)
+                        .collect();
+                    if names.iter().any(|path| path.ends_with("walk.md")) {
+                        return names;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+    assert!(
+        listed
+            .iter()
+            .all(|path| !path.contains(tilo_paths::WORKSPACE_TREES_DIR)),
+        "the workspace's own folder lists its files, not the device's: {listed:?}"
+    );
+    drop(mount);
 }

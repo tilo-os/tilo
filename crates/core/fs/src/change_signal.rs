@@ -102,6 +102,7 @@ mod worker {
 
     use super::ChangeSignal;
     use crate::availability::AvailabilityRegistry;
+    use crate::fs::layout::Layout;
     use crate::namespace::{Namespace, ROOT_INO};
 
     /// A burst of changes (one peer's sync, a folder copied in) is signalled
@@ -132,7 +133,8 @@ mod worker {
         /// Raise signals for `namespace`, and for the records of
         /// `availability` when the mount has one, mounted at `mount_point`,
         /// whose session `notifier` belongs to, on `runtime`. A first signal
-        /// on the root must go through before the mount says it signals.
+        /// on the root must go through before the mount says it signals. The tree's folders are
+        /// signalled where `layout` shows them.
         ///
         /// # Errors
         ///
@@ -142,6 +144,7 @@ mod worker {
             self: &Arc<Self>,
             namespace: Arc<Mutex<Namespace>>,
             availability: Option<Arc<Mutex<AvailabilityRegistry>>>,
+            layout: Layout,
             mount_point: &Path,
             notifier: Notifier,
             runtime: &tokio::runtime::Handle,
@@ -187,6 +190,7 @@ mod worker {
                         signal: Arc::clone(&signal),
                         namespace: Arc::clone(&namespace),
                         availability: availability.clone(),
+                        layout: layout.clone(),
                         mount_point: mount_point.clone(),
                         notifier: notifier.clone(),
                     };
@@ -235,6 +239,7 @@ mod worker {
         signal: Arc<ChangeSignal>,
         namespace: Arc<Mutex<Namespace>>,
         availability: Option<Arc<Mutex<AvailabilityRegistry>>>,
+        layout: Layout,
         mount_point: PathBuf,
         notifier: Notifier,
     }
@@ -276,7 +281,9 @@ mod worker {
                 }
                 let directories: Vec<(u64, PathBuf)> = directories
                     .into_iter()
-                    .filter_map(|ino| Some((ino, ns.kernel_path_for(ino)?)))
+                    .filter_map(|ino| {
+                        Some((ino, self.layout.device_relative(&ns.kernel_path_for(ino)?)))
+                    })
                     .collect();
                 drop(ns);
                 (changes.nodes, directories, next)
@@ -284,7 +291,9 @@ mod worker {
             // The kernel's cached attributes and pages go first, so whoever
             // the signal wakes reads what is there now.
             for ino in nodes {
-                let _ = self.notifier.inval_inode(INodeNo(ino), 0, 0);
+                let _ = self
+                    .notifier
+                    .inval_inode(INodeNo(self.layout.kernel_ino(ino)), 0, 0);
             }
             for (ino, path) in directories {
                 match self.signal.raise(&self.mount_point, &path) {

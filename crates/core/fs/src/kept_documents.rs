@@ -145,6 +145,23 @@ impl KeptDocuments {
         Ok(documents)
     }
 
+    /// Let go of everything kept here: the documents, their journals and where each record stood.
+    /// A namespace opened next starts new.
+    ///
+    /// # Errors
+    /// A file cannot be removed.
+    pub fn forget(&self) -> io::Result<()> {
+        let _keeping = self.keep.lock_recover();
+        *self.heads.lock_recover() = Heads::default();
+        for entry in std::fs::read_dir(&self.dir)? {
+            let path = entry?.path();
+            if path.is_file() {
+                std::fs::remove_file(&path)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Where each document of the tree stood at the workspace when this device last merged it:
     /// its record's heads, as [`Self::keep_records`] wrote them. A restarted process asks each
     /// record only what changed since those heads, instead of reading what the workspace holds

@@ -51,6 +51,8 @@ pub(super) type KeptSlot = Arc<Mutex<Option<Arc<KeptTree>>>>;
 
 pub(super) struct MountServices {
     pub(super) namespace: Arc<Mutex<Namespace>>,
+    /// Where the device shows the tree: at `.workspaces/<id>` once the workspace is named.
+    pub(super) layout: tilo_fs::fs::layout::Layout,
     pub(super) hydrator: Arc<Hydrator>,
     pub(super) acl: Option<(AclHandle, IdentityKey)>,
     pub(super) availability: Option<Arc<Mutex<tilo_fs::AvailabilityRegistry>>>,
@@ -82,6 +84,7 @@ pub(super) async fn run_mount(
     } = config;
     let MountServices {
         namespace,
+        layout,
         hydrator,
         acl,
         availability,
@@ -133,7 +136,9 @@ pub(super) async fn run_mount(
     // The watcher that turns a folder's own changes into signals reads the tree too.
     #[cfg(target_os = "linux")]
     let signalled_namespace = Arc::clone(&namespace);
-    let fs = QuickFS::new(namespace, hydrator, heuristics);
+    #[cfg(target_os = "linux")]
+    let signalled_layout = layout.clone();
+    let fs = QuickFS::new(namespace, hydrator, heuristics).with_layout(layout);
     let fs = match availability {
         Some(registry) => fs.with_availability(registry),
         None => fs,
@@ -409,6 +414,7 @@ pub(super) async fn run_mount(
                 .start(
                     signalled_namespace,
                     signalled_availability,
+                    signalled_layout,
                     &mp,
                     session.notifier(),
                     &tokio::runtime::Handle::current(),

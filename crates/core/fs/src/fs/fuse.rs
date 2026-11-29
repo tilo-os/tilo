@@ -35,9 +35,14 @@ impl Filesystem for QuickFS {
     fn lookup(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
         let _answering = self.activity.begin();
         note_request("lookup");
-        match self.lookup_entry(parent.0, name.as_bytes()) {
+        let entry = match self.layout.node(parent.0) {
+            Node::Tree(parent) => self
+                .lookup_entry(parent, name.as_bytes())
+                .map(|(attr, ttl)| (self.presented_to(req, attr), ttl)),
+            folder => self.device_entry(req, folder, name.as_bytes()),
+        };
+        match entry {
             Some((attr, ttl)) => {
-                let attr = self.presented_to(req, attr);
                 reply.entry_with_ttls(&self.attr_ttl(ttl), &ttl, &attr, Generation(0));
             }
             None => reply.error(to_errno(ENOENT)),
@@ -47,8 +52,14 @@ impl Filesystem for QuickFS {
     fn getattr(&self, req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
         let _answering = self.activity.begin();
         note_request("getattr");
-        match self.attr_for_request(ino.0, fh.map(|fh| fh.0)) {
-            Ok(attr) => reply.attr(&self.attr_ttl(TTL), &self.presented_to(req, attr)),
+        let attr = match self.layout.node(ino.0) {
+            Node::Tree(ino) => self
+                .attr_for_request(ino, fh.map(|fh| fh.0))
+                .map(|attr| self.presented_to(req, attr)),
+            _ => Ok(self.device_folder_attr(req, ino.0)),
+        };
+        match attr {
+            Ok(attr) => reply.attr(&self.attr_ttl(TTL), &attr),
             Err(e) => reply.error(to_errno(e)),
         }
     }
@@ -63,15 +74,21 @@ impl Filesystem for QuickFS {
     ) {
         let _answering = self.activity.begin();
         note_request("readdir");
-        // Entries outside the view simply aren't in the directory; offsets
-        // below index what the app can see, so paging never has a gap.
-        if !self.ino_in_view(ino.0) {
-            reply.error(to_errno(ENOENT));
-            return;
-        }
-        let Some(entries) = self.listing_page(ino.0, offset) else {
-            reply.error(to_errno(ENOTDIR));
-            return;
+        let (entries, listed) = match self.layout.node(ino.0) {
+            Node::Tree(dir) => {
+                // Entries outside the view simply aren't in the directory; offsets
+                // below index what the app can see, so paging never has a gap.
+                if !self.ino_in_view(dir) {
+                    reply.error(to_errno(ENOENT));
+                    return;
+                }
+                let Some(entries) = self.listing_page(dir, offset) else {
+                    reply.error(to_errno(ENOTDIR));
+                    return;
+                };
+                (self.kernel_listing(dir, entries), Some(dir))
+            }
+            folder => (self.device_listing(folder), None),
         };
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         for (i, (e_ino, kind, name)) in entries.into_iter().enumerate().skip(skip) {
@@ -86,10 +103,12 @@ impl Filesystem for QuickFS {
             }
         }
         reply.ok();
-        if let Some(signal) = &self.change_signal {
-            signal.note_listed(ino.0);
+        if let Some(dir) = listed {
+            if let Some(signal) = &self.change_signal {
+                signal.note_listed(dir);
+            }
+            self.heuristics.on_readdir(dir);
         }
-        self.heuristics.on_readdir(ino.0);
     }
 
     /// `readdir` plus each entry's attributes, exactly as `lookup` would
@@ -104,6 +123,13 @@ impl Filesystem for QuickFS {
     ) {
         let _answering = self.activity.begin();
         note_request("readdirplus");
+        let ino = match self.layout.node(ino.0) {
+            Node::Tree(dir) => INodeNo(dir),
+            folder => {
+                self.device_listing_plus(req, folder, offset, reply);
+                return;
+            }
+        };
         if !self.ino_in_view(ino.0) {
             reply.error(to_errno(ENOENT));
             return;
@@ -132,8 +158,19 @@ impl Filesystem for QuickFS {
                 let Some(attr) = attr else {
                     continue;
                 };
-                let attr = self.live_attr(attr, self.staged_len(e_ino));
-                let attr = self.presented_to(req, attr);
+                // The tree's root is the workspace's folder: what is above it is the device's.
+                let above_tree = ino.0 == crate::namespace::ROOT_INO
+                    && name == ".."
+                    && self.layout.served().is_some();
+                let (e_ino, attr) = if above_tree {
+                    (
+                        layout::TREES_INO,
+                        self.device_folder_attr(req, layout::TREES_INO),
+                    )
+                } else {
+                    let attr = self.live_attr(attr, self.staged_len(e_ino));
+                    (self.layout.kernel_ino(e_ino), self.presented_to(req, attr))
+                };
                 let ttl = self.attr_ttl(TTL);
                 let next_offset = u64::try_from(i).unwrap_or(u64::MAX).saturating_add(1);
                 if reply.add(
@@ -158,6 +195,11 @@ impl Filesystem for QuickFS {
     fn open(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
         let _answering = self.activity.begin();
         note_request("open");
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.error(to_errno(EISDIR));
+            return;
+        };
+        let ino = INodeNo(ino);
         let _writer = if matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
             None
         } else {
@@ -241,6 +283,11 @@ impl Filesystem for QuickFS {
         let _answering = self.activity.begin();
         note_request("read");
         let _timing = OpTimer::new("read");
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.error(to_errno(EISDIR));
+            return;
+        };
+        let ino = INodeNo(ino);
         match self.plan_read(ino.0, fh.0, offset, size) {
             ReadPlan::Error(e) => reply.error(to_errno(e)),
             ReadPlan::Buffered(buffered) => self.reply_buffered(ino.0, buffered, reply),
@@ -273,6 +320,11 @@ impl Filesystem for QuickFS {
         let _answering = self.activity.begin();
         note_request("create");
         let _timing = OpTimer::new("create");
+        let Node::Tree(parent) = self.layout.node(parent.0) else {
+            reply.error(to_errno(EROFS));
+            return;
+        };
+        let parent = INodeNo(parent);
         let writer =
             match self.admit_writer(req.pid(), None, fs_protocol::file_action::verbs::NEW_FILE) {
                 Ok(writer) => writer,
@@ -337,6 +389,11 @@ impl Filesystem for QuickFS {
         let _answering = self.activity.begin();
         note_request("write");
         let _timing = OpTimer::new("write");
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.error(to_errno(EISDIR));
+            return;
+        };
+        let ino = INodeNo(ino);
         if let Err(e) = self.check_open_handle_access(ino.0, fh, Access::Write) {
             reply.error(to_errno(e));
             return;
@@ -358,6 +415,11 @@ impl Filesystem for QuickFS {
         let _answering = self.activity.begin();
         note_request("flush");
         let _timing = OpTimer::new("flush");
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.ok();
+            return;
+        };
+        let ino = INodeNo(ino);
         let _writer = self.note_writer(req.pid());
         match self.flush_inode(ino.0) {
             Ok(()) => reply.ok(),
@@ -374,6 +436,11 @@ impl Filesystem for QuickFS {
         reply: ReplyEmpty,
     ) {
         let _answering = self.activity.begin();
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.ok();
+            return;
+        };
+        let ino = INodeNo(ino);
         let _writer = self.note_writer(req.pid());
         match self.fsync_inode(ino.0) {
             Ok(()) => reply.ok(),
@@ -393,6 +460,11 @@ impl Filesystem for QuickFS {
         reply: ReplyEmpty,
     ) {
         let _answering = self.activity.begin();
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.ok();
+            return;
+        };
+        let ino = INodeNo(ino);
         if !self.ino_in_view(ino.0) {
             reply.error(to_errno(ENOENT));
             return;
@@ -416,6 +488,11 @@ impl Filesystem for QuickFS {
         let _answering = self.activity.begin();
         note_request("release");
         let _timing = OpTimer::new("release");
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.ok();
+            return;
+        };
+        let ino = INodeNo(ino);
         if let Some(passthrough) = &self.passthrough {
             passthrough.release(fh.0);
         }
@@ -452,6 +529,11 @@ impl Filesystem for QuickFS {
         reply: ReplyAttr,
     ) {
         let _answering = self.activity.begin();
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.error(to_errno(EROFS));
+            return;
+        };
+        let ino = INodeNo(ino);
         let _writer = if size.is_some() || mode.is_some() {
             match self.admit_writer(
                 req.pid(),
@@ -514,6 +596,11 @@ impl Filesystem for QuickFS {
         let _answering = self.activity.begin();
         note_request("mkdir");
         let _timing = OpTimer::new("mkdir");
+        let Node::Tree(parent) = self.layout.node(parent.0) else {
+            reply.error(to_errno(EROFS));
+            return;
+        };
+        let parent = INodeNo(parent);
         let _writer =
             match self.admit_writer(req.pid(), None, fs_protocol::file_action::verbs::NEW_FOLDER) {
                 Ok(writer) => writer,
@@ -555,6 +642,11 @@ impl Filesystem for QuickFS {
 
     fn unlink(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         let _answering = self.activity.begin();
+        let Node::Tree(parent) = self.layout.node(parent.0) else {
+            reply.error(to_errno(EROFS));
+            return;
+        };
+        let parent = INodeNo(parent);
         let _writer = match self.admit_named(
             req.pid(),
             parent.0,
@@ -572,6 +664,11 @@ impl Filesystem for QuickFS {
 
     fn rmdir(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         let _answering = self.activity.begin();
+        let Node::Tree(parent) = self.layout.node(parent.0) else {
+            reply.error(to_errno(EROFS));
+            return;
+        };
+        let parent = INodeNo(parent);
         let _writer = match self.admit_named(
             req.pid(),
             parent.0,
@@ -598,6 +695,13 @@ impl Filesystem for QuickFS {
         reply: ReplyEmpty,
     ) {
         let _answering = self.activity.begin();
+        let (Node::Tree(parent), Node::Tree(newparent)) =
+            (self.layout.node(parent.0), self.layout.node(newparent.0))
+        else {
+            reply.error(to_errno(EROFS));
+            return;
+        };
+        let (parent, newparent) = (INodeNo(parent), INodeNo(newparent));
         let _writer = match self.admit_named(
             req.pid(),
             parent.0,
@@ -669,6 +773,11 @@ impl Filesystem for QuickFS {
             }
             return;
         }
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.error(to_errno(libc::ENOTSUP));
+            return;
+        };
+        let ino = INodeNo(ino);
         if name.to_str() == Some(fs_protocol::AVAILABILITY_CONTROL_XATTR) {
             let result = match value {
                 b"retry" => self.retry_transfer(ino.0),
@@ -713,6 +822,25 @@ impl Filesystem for QuickFS {
     )]
     fn getxattr(&self, _req: &Request, ino: INodeNo, name: &OsStr, size: u32, reply: ReplyXattr) {
         let _answering = self.activity.begin();
+        let ino = match self.layout.node(ino.0) {
+            Node::Tree(ino) => INodeNo(ino),
+            // The device's folders carry the change signal alone.
+            _ if name.to_str() == Some(tilo_files::native::CHANGE_SIGNAL_XATTR) => {
+                match self
+                    .change_signal
+                    .as_ref()
+                    .and_then(|signal| signal.answer())
+                {
+                    Some(live) => reply_xattr_bytes(reply, live, size),
+                    None => reply.error(to_errno(libc::ENODATA)),
+                }
+                return;
+            }
+            _ => {
+                reply.error(to_errno(libc::ENODATA));
+                return;
+            }
+        };
         // Outside the view the inode doesn't exist — checked before the
         // attribute name, so the sync state never reports on a hidden file.
         if !self.ino_in_view(ino.0) {
@@ -892,6 +1020,16 @@ impl Filesystem for QuickFS {
     /// `getfattr` and `listxattr` discover it.
     fn listxattr(&self, _req: &Request, ino: INodeNo, size: u32, reply: ReplyXattr) {
         let _answering = self.activity.begin();
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            // The device's folders list nothing: the change signal is the daemon's alone.
+            if size == 0 {
+                reply.size(0);
+            } else {
+                reply.data(&[]);
+            }
+            return;
+        };
+        let ino = INodeNo(ino);
         if !self.ino_in_view(ino.0) {
             reply.error(to_errno(ENOENT));
             return;
@@ -953,6 +1091,65 @@ impl Filesystem for QuickFS {
             reply.error(to_errno(libc::ERANGE));
         } else {
             reply.data(&buf);
+        }
+    }
+}
+
+impl QuickFS {
+    /// `readdirplus` of the device's folder `folder`: its entries, each with the attributes
+    /// `lookup` answers for it.
+    fn device_listing_plus(
+        &self,
+        req: &Request,
+        folder: Node,
+        offset: u64,
+        mut reply: ReplyDirectoryPlus,
+    ) {
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let ttl = self.attr_ttl(TTL);
+        for (i, (kernel, _, name)) in self
+            .device_listing(folder)
+            .into_iter()
+            .enumerate()
+            .skip(skip)
+        {
+            let attr = match self.layout.node(kernel) {
+                Node::Tree(tree) => self
+                    .presented_attr(tree)
+                    .map(|(attr, _)| self.presented_to(req, attr)),
+                _ => Some(self.device_folder_attr(req, kernel)),
+            };
+            let Some(attr) = attr else {
+                continue;
+            };
+            let next_offset = u64::try_from(i).unwrap_or(u64::MAX).saturating_add(1);
+            if reply.add(
+                INodeNo(kernel),
+                next_offset,
+                OsStr::from_bytes(name.as_bytes()),
+                &ttl,
+                &attr,
+                Generation(0),
+            ) {
+                break;
+            }
+        }
+        reply.ok();
+    }
+
+    /// What `lookup` answers for `name` in the device's folder `folder`.
+    fn device_entry(
+        &self,
+        req: &Request,
+        folder: Node,
+        name: &[u8],
+    ) -> Option<(FileAttr, Duration)> {
+        let child = self.device_child(folder, name)?;
+        match self.layout.node(child) {
+            Node::Tree(tree) => self
+                .presented_attr(tree)
+                .map(|(attr, ttl)| (self.presented_to(req, attr), ttl)),
+            _ => Some((self.device_folder_attr(req, child), TTL)),
         }
     }
 }

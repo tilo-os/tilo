@@ -534,6 +534,18 @@ impl TreeSync {
                 (Arc::new(kept), documents)
             };
             let (opened, read) = open_namespace(&mount, &kept, documents)?;
+            // A tree kept while the device's layout was a folder of the tree itself
+            // (`.workspaces/<id>` under its root) holds no files at the workspace's root: it is
+            // let go, and the workspace's tree starts new here.
+            let (opened, read) = if opened.entry_at(tilo_paths::WORKSPACE_TREES_DIR).is_some() {
+                tracing::warn!(
+                    "the kept tree is laid out under the device's folders; it starts new"
+                );
+                kept.forget()?;
+                open_namespace(&mount, &kept, Vec::new())?
+            } else {
+                (opened, read)
+            };
             let namespace = match fill {
                 Some(fill) => {
                     *fill.lock_recover() = opened;
@@ -2219,6 +2231,53 @@ mod tests {
             sync.namespace.lock_recover().entry_at("a.txt").is_none(),
             "nothing was changed before the workspace's tree was read"
         );
+    }
+
+    /// A tree kept while the device's folders were part of the tree (`.workspaces/<id>` under its
+    /// root) is let go when it opens, and the workspace's tree starts new; a tree rooted at the
+    /// workspace's files opens as it was kept.
+    #[tokio::test(start_paused = true)]
+    async fn a_tree_kept_under_the_device_folders_starts_new() {
+        async fn started(kept_at: std::path::PathBuf) -> TreeSync {
+            let (_tell, wakes) = tokio::sync::mpsc::unbounded_channel();
+            let workspace = Arc::new(Silent);
+            TreeSync::start(Config {
+                workspace: "studio".to_owned(),
+                device: [1; 32],
+                person: [2; 32],
+                kept_at,
+                documents: Arc::clone(&workspace) as Arc<dyn Records>,
+                writer: Box::new(Unanswered(Arc::new(std::sync::atomic::AtomicUsize::new(0)))),
+                peer: workspace,
+                content: None,
+                wakes,
+                kept: None,
+                fill: None,
+            })
+            .await
+            .unwrap()
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for (folders, kept_whole) in [(&[][..], true), (&[".workspaces", "studio"][..], false)] {
+            let kept_at = dir.path().join(format!("tree-{}", folders.len()));
+            let sync = started(kept_at.clone()).await;
+            {
+                let mut namespace = sync.namespace.lock_recover();
+                let mut parent = crate::namespace::ROOT_INO;
+                for folder in folders {
+                    parent = namespace.create_dir(parent, folder, 1).unwrap();
+                }
+                namespace.create_file(parent, "a.md", None, 0, 1).unwrap();
+            }
+            sync.kept().keep(&sync.namespace).unwrap();
+            sync.stop(Duration::from_secs(1)).await;
+
+            let again = started(kept_at).await;
+            let path = [folders, &["a.md"]].concat().join("/");
+            let held = |path: &str| again.namespace.lock_recover().entry_at(path).is_some();
+            assert_eq!(held(&path), kept_whole, "{path}");
+            assert!(!held(".workspaces"));
+        }
     }
 
     /// A write that never ends holds the folder no longer than its bound: it counts as refused,

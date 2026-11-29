@@ -664,8 +664,9 @@ async fn serve(
     // This mount's tree, as the Files resources of one workspace, synced through this device's
     // workspace service, which the device daemon serves the trees of. Which workspace that is,
     // is the one this device's session shows, as the daemon keeps it: the mount opens its tree
-    // once the session says, and serves an empty root until then. The workspace's files are the
-    // tree under its id (`.workspaces/<id>`); the mount's root holds no one's files.
+    // once the session says, and serves an empty root until then. The tree is the workspace's
+    // files, which the mount shows at `.workspaces/<id>` as the device lays each workspace out;
+    // the mount's root holds no one's files.
     // A kept tree replaces this namespace's contents when the session names its workspace; a
     // mount with nowhere to keep a tree serves the person's own for this run alone.
     let mount_author = match &kept_root {
@@ -720,8 +721,10 @@ async fn serve(
     // Nothing keeps a tree on this run: the mount serves one in memory. A kept tree waits for
     // the workspace the session shows, and opens into the mount's own namespace, so the mount
     // and the sync serve one tree.
+    let layout = tilo_fs::fs::layout::Layout::default();
     let (shutdown_tree, attach) = if let (Some(service), Some(slot)) = (&service, kept.clone()) {
         let (stop, stopped) = tokio::sync::oneshot::channel();
+        let layout = layout.clone();
         let service = (*service).clone();
         let namespace = Arc::clone(&namespace);
         let trees = kept_root
@@ -748,6 +751,10 @@ async fn serve(
                     }
                 }
             };
+            if let Err(error) = layout.serve(&workspace) {
+                eprintln!("the workspace's folder: {error}");
+                return;
+            }
             // Each workspace keeps its own tree on this computer: one workspace's files are
             // never opened as another's.
             let kept_at = trees.join(&workspace);
@@ -781,21 +788,11 @@ async fn serve(
             };
             // The mount's changes are journaled into the tree from now on.
             *slot.lock_recover() = Some(Arc::clone(&kept));
-            let _home = keep_workspace_home(
-                Some(tree.status_changes()),
-                Arc::clone(&namespace),
-                workspace.clone(),
-            );
             if fresh && let Some(seed) = seed {
-                match workspace_home(&namespace, &workspace) {
-                    Ok(home) => {
-                        if let Err(error) = seed_from_dir(&namespace, &store, home, &seed).await {
-                            eprintln!("the workspace's seed: {error:#}");
-                        } else {
-                            println!("Seeded workspace from {}", seed.display());
-                        }
-                    }
-                    Err(error) => eprintln!("the workspace's folder: {error:#}"),
+                if let Err(error) = seed_from_dir(&namespace, &store, ROOT_INO, &seed).await {
+                    eprintln!("the workspace's seed: {error:#}");
+                } else {
+                    println!("Seeded workspace from {}", seed.display());
                 }
             }
             let keeper = spawn_keeper(Arc::clone(&namespace), Arc::clone(&kept));
@@ -808,7 +805,7 @@ async fn serve(
         (Some(stop), Some(attach))
     } else {
         // No tree to wait for: the mount serves this run's own empty folder.
-        workspace_home(&namespace, &own)?;
+        layout.serve(&own).map_err(anyhow::Error::msg)?;
         (None, None)
     };
 
@@ -843,6 +840,7 @@ async fn serve(
         },
         MountServices {
             namespace,
+            layout,
             hydrator,
             acl,
             availability,
@@ -1113,55 +1111,6 @@ impl StopSignals {
             _ = self.hangup.recv() => "Hung up",
         }
     }
-}
-
-/// The folder of `workspace`'s own files in the mount's tree, `.workspaces/<id>`, made where the
-/// tree has none: where a person's files of that workspace go. The mount's root is no one's.
-fn workspace_home(namespace: &Arc<Mutex<Namespace>>, workspace: &str) -> Result<u64> {
-    anyhow::ensure!(
-        tilo_paths::is_workspace_tree_id(workspace),
-        "{workspace:?} names no workspace's folder"
-    );
-    home_in(&mut namespace.lock_recover(), workspace)
-}
-
-/// [`workspace_home`] in `namespace`.
-fn home_in(namespace: &mut Namespace, workspace: &str) -> Result<u64> {
-    let mut parent = ROOT_INO;
-    let mut walked = String::new();
-    for folder in [tilo_paths::WORKSPACE_TREES_DIR, workspace] {
-        if !walked.is_empty() {
-            walked.push('/');
-        }
-        walked.push_str(folder);
-        parent = match namespace.resolve_path_ino(&walked) {
-            Some(ino) => ino,
-            None => namespace
-                .create_dir(parent, folder, unix_now_ms())
-                .with_context(|| format!("make the workspace's folder {walked}"))?,
-        };
-    }
-    Ok(parent)
-}
-
-/// Make `workspace`'s folder once the tree holds what the workspace has (`status` says the host
-/// answered for it), so a folder another device made already is the one used; a tree synced
-/// with nothing makes it now.
-fn keep_workspace_home(
-    status: Option<tokio::sync::watch::Receiver<tilo_fs::tree_sync::Status>>,
-    namespace: Arc<Mutex<Namespace>>,
-    workspace: String,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        if let Some(mut status) = status
-            && status.wait_for(|status| status.opened).await.is_err()
-        {
-            return;
-        }
-        if let Err(error) = workspace_home(&namespace, &workspace) {
-            eprintln!("the workspace's folder: {error:#}");
-        }
-    })
 }
 
 async fn seed_from_dir(
