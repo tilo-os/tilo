@@ -1953,13 +1953,29 @@ fn answered_json(answer: &Value) -> Value {
 
 const STOPPED_PART_TEST: &str = "device::founding_tests::stopping_a_part_frees_what_it_served";
 
-/// Stopping the part frees everything it was: its workspaces are closed with the service, the
-/// port it was reached at binds again, and no task it started still runs.
+/// Stopping the part frees everything it was by the time the stop returns: its workspaces are
+/// closed with the service, the port it was reached at binds again, no task it started still
+/// runs, and nothing it ran panicked on the way out.
 #[test]
 fn stopping_a_part_frees_what_it_served() {
     let Some(profile) = isolated_root(STOPPED_PART_TEST) else {
         return;
     };
+    // This child runs this test alone, so the process's panics are this part's.
+    let panicked: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let earlier = std::panic::take_hook();
+    let heard = Arc::clone(&panicked);
+    std::panic::set_hook(Box::new(move |panic| {
+        let thread = std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .to_owned();
+        heard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(format!("{thread}: {panic}"));
+        earlier(panic);
+    }));
     let port = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
         .unwrap()
         .local_addr()
@@ -1990,18 +2006,36 @@ fn stopping_a_part_frees_what_it_served() {
         "the part that serves bound {:?}, not the port {port} this computer names",
         endpoint.bound_sockets()
     );
+    // A thread working for the part outside its runtime, as host search's does: it keeps the
+    // workspaces, hears the part end, and finishes the call into the part it was making then,
+    // on the part's runtime, before it lets go.
+    let serving = Arc::clone(services.serving());
+    let parts_runtime = tilo_rt::part().handle().clone();
+    let mut ended = Box::pin(tilo_rt::part_ended());
+    let working = std::thread::spawn(move || {
+        tilo_rt::app().block_on(ended.as_mut()).unwrap();
+        parts_runtime.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
+        drop(serving);
+        drop(ended);
+    });
     drop(services);
     running.stop().unwrap();
-    // What a part lets go of is let go of by tasks: give the last of them a moment.
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    while workspaces.strong_count() != 0 && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-    }
     let alive = workspaces.strong_count();
     assert_eq!(
         alive, 0,
-        "the stopped part's workspaces are still alive: {alive} references"
+        "the stop returned while the part's workspaces were still alive: {alive} references"
     );
+    let panics = panicked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert!(
+        panics.is_empty(),
+        "what the part ran panicked as it stopped: {panics:#?}"
+    );
+    working
+        .join()
+        .expect("the thread working for the part finished its call, not panicked");
     assert_eq!(
         tilo_rt::last_part_tasks(),
         0,
