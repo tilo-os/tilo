@@ -1051,6 +1051,8 @@ heavy = true
 name = "member-write-cost"
 run = "cargo test --locked --profile fast -p tilo-workspace-service --features device-keys,test-support --lib -- --ignored --exact --nocapture workspaces::tests::write_cost::a_member_write_costs_the_same_at_four_thousand_as_at_five_hundred\n"
 timeout_secs = 1800
+needs = ["font-seed", "test-assets"]
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
 
 # Pictures of a window filling the room the shell's bar and dock leave, on the foot and up the
 # leading edge, in both themes: the captures of the session tests that hold the front window's
