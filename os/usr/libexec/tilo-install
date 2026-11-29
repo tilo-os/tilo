@@ -2014,10 +2014,17 @@ if [ "$INTERNAL_MODE" -eq 1 ]; then
   chcon --reference=/var/lib "${TARGET_VARS[0]}/lib/tilo" "${TARGET_VARS[0]}/lib/tilo/staging-reclaim.json" 2>/dev/null || true
 fi
 
+# The imager stages the plan's ticket and layers at the top of the live root's
+# partition. A live root booted from a composefs image runs a deployment under
+# /state, whose /etc is not that top; the partition's top is /sysroot there.
+STAGED_TOP=""
+[ -d /sysroot/composefs ] && [ -d /sysroot/etc/tilo ] && STAGED_TOP=/sysroot
+STAGED_TICKET="${TILO_TICKET:-$STAGED_TOP/etc/tilo/ticket}"
+
 # A development machine's retried install carries its prebuilt layers beside
 # the plan. They reach the installed system's own first-boot input, and never
 # a release target: a release installs only signed components.
-DEVELOPMENT_LAYERS=/etc/tilo/development-layers
+DEVELOPMENT_LAYERS="$STAGED_TOP/etc/tilo/development-layers"
 if [ -d "$DEVELOPMENT_LAYERS" ] \
     && [ -n "$(find "$DEVELOPMENT_LAYERS" -mindepth 1 -maxdepth 1 -type f -print -quit)" ]; then
   [ "$OFFLINE_TARGET" -eq 2 ] \
@@ -2237,7 +2244,7 @@ enrol_planned_server() {
   # the person's root signs for it, so it boots as the device that joined.
   systemctl start tilo-runtime.service \
     || die "this computer's Tilo daemon did not start, so the machine cannot join your devices"
-  "$TILO_BIN" login - --label "$HOSTNAME_VAL" < "${TILO_TICKET:-/etc/tilo/ticket}" 2>&1 \
+  "$TILO_BIN" login - --label "$HOSTNAME_VAL" < "$STAGED_TICKET" 2>&1 \
     || die "this machine did not join your devices; its disk would need the recovery key at every boot"
   # This machine keeps no copy of its disk's recovery key: the vault of the person's Servers
   # workspace keeps it, handed over as this machine, now one of their devices. Without it the
@@ -2332,7 +2339,7 @@ hand_over_planned_server() {
 }
 
 if [ "$INSTALL_PLAN" -eq 1 ]; then
-  [ -s "${TILO_TICKET:-/etc/tilo/ticket}" ] \
+  [ -s "$STAGED_TICKET" ] \
     || die "the staged plan carried no ticket"
   [ -n "$DEPLOY_ETC" ] && [ -d "$DEPLOY_ETC/tilo" ] \
     || die "the installed system's /etc was not found for the enrollment token"
@@ -2343,7 +2350,10 @@ if [ "$INSTALL_PLAN" -eq 1 ]; then
   phase sibling
   enrol_planned_sibling
   hand_over_planned_server
-  rm -f "${TILO_TICKET:-/etc/tilo/ticket}"
+  # The ticket is spent. A composefs live root keeps its partition's top
+  # read-only; the staging reclaim removes that partition, and the ticket with it.
+  rm -f "$STAGED_TICKET" 2>/dev/null || [ -n "$STAGED_TOP" ] \
+    || die "could not remove the spent ticket"
   # The key reached the person's devices as the machine joined them: this machine
   # keeps none, and its disk opens with their consent.
   [ -z "${PLAN_RECOVERY_KEY_FILE:-}" ] \

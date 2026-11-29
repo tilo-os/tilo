@@ -637,7 +637,7 @@ fi
 # standard input.
 if grep -Fq -- '--install-plan) INSTALL_PLAN=1' "$backend" \
    && grep -Fq 'the staged plan carried no ticket' "$backend" \
-   && grep -Fq 'login - --label "$HOSTNAME_VAL" < "${TILO_TICKET:-/etc/tilo/ticket}"' "$backend" \
+   && grep -Fq 'login - --label "$HOSTNAME_VAL" < "$STAGED_TICKET"' "$backend" \
    && ! grep -Eq 'login "\$\(' "$backend" \
    && grep -Fq 'enrol_planned_server' "$backend" \
    && grep -Fq 'enrol_planned_sibling' "$backend" \
