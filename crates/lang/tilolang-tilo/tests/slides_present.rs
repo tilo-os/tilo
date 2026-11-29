@@ -323,3 +323,82 @@ fn the_rooms_window_shows_the_slide_being_presented() {
         "the room sees an empty text box as the slide's own colour: drawn at {written:?}"
     );
 }
+
+/// The bounds `harness` draws the control named `name` in.
+fn drawn_at(harness: &::ui::headless::Driver, name: &str) -> tilo_ui_base::kurbo::Rect {
+    let at = harness
+        .a11y_node_named(name)
+        .and_then(|id| {
+            harness
+                .a11y_nodes()
+                .into_iter()
+                .find(|(node, _)| *node == id)
+                .and_then(|(_, node)| node.bounds())
+        })
+        .unwrap_or_else(|| panic!("the window draws {name}"));
+    tilo_ui_base::kurbo::Rect::new(at.x0, at.y0, at.x1, at.y1)
+}
+
+/// The speaker's view of a written deck shows the slide coming next as it is: its words, not an
+/// empty page.
+#[test]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "pixel coordinates inside the rendered frame"
+)]
+fn the_speaker_sees_the_next_slide_with_its_words() {
+    use tilo_ui_base::widget::AudiencePresentationProvider;
+
+    let (mut instance, mut harness) = drawn_window();
+    let host = instance.host().expect("the host");
+    let deck = host.root_of(APP).expect("the deck");
+    call(
+        &host,
+        "add_slides",
+        vec![
+            Value::resource(&deck),
+            Value::text(
+                r#"[{"title": "Quarterly review", "body": "Where the team stands"},
+                    {"title": "What we shipped", "body": "Presenting on two screens"}]"#,
+            ),
+            Value::Opt(None),
+        ],
+    );
+    exchange(&mut instance, &mut harness);
+    let present = drawn_at(&harness, "Present");
+    harness.click_at(
+        present.x0.midpoint(present.x1),
+        present.y0.midpoint(present.y1),
+    );
+    exchange(&mut instance, &mut harness);
+    app_window(&mut harness).on_audience_presentation_changed(true);
+    exchange(&mut instance, &mut harness);
+
+    let frame = harness.render_rgba();
+    if let Some(dir) = std::env::var_os("TL_SHELL_SHOTS") {
+        harness.render_png(&std::path::Path::new(&dir).join("speaker-view.png"));
+    }
+    let next = drawn_at(&harness, "Next slide").inset(-4.0);
+    // The slide's place in whole pixels, a few inside its edge.
+    let (left, top, right, bottom) = (
+        next.x0.ceil() as usize,
+        next.y0.ceil() as usize,
+        next.x1.floor() as usize,
+        next.y1.floor() as usize,
+    );
+    let at = |x: usize, y: usize| {
+        let index = (y * 1440 + x) * 4;
+        [frame[index], frame[index + 1], frame[index + 2]]
+    };
+    let ground = at(left, bottom - 1);
+    let written = (top..bottom)
+        .flat_map(|y| (left..right).map(move |x| (x, y)))
+        .filter(|&(x, y)| at(x, y) != ground)
+        .count();
+    assert!(
+        written > 200,
+        "the next slide shows its words: {written} pixels apart from its ground {ground:?} in \
+         {next:?}"
+    );
+}

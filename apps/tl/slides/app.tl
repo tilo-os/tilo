@@ -1768,6 +1768,7 @@ view slide_rail(d: Deck, current: State<Text>, chosen: State<Text>) {
                             canvas: [1280, 720],
                             background: slide_ground(d, s),
                             name: "Slide {index + 1}",
+                            framed: true,
                         ) {
                             for e in s.elements {
                                 ui.StagePin(
@@ -1822,6 +1823,7 @@ view slide_stage(
             name: "Slide",
             canvas: [1280, 720],
             background: slide_ground(d, s),
+            framed: true,
             chosen: chosen_key(s, chosen),
             zoom: if zoom > 0.0 { .some(zoom) } else { .none },
             pan: .some(pan),
@@ -2205,7 +2207,9 @@ view present_view(
 ) {
     stack(fill) {
         if presenter and blanked == "" {
-            presenter_view(d, shown, current)
+            stack(padding: .section, fill) {
+                presenter_view(d, shown, current)
+            }
         } else {
             slide_on_screen(d, shown, blanked)
             if notes_shown and blanked == "" {
@@ -2216,79 +2220,83 @@ view present_view(
                 }
             }
         }
-        row(gap: .tight, align: .center, wrap: true) {
-            ui.Button("Previous", icon: .chevron_left, key: "Left") {
-                on press: set(
-                    current,
-                    if let p = previous_slide(d, current) { p.id() } else { current },
-                )
+        // The speaker's controls, docked under the view in their groups: moving through the
+        // deck, the clock, what the screens show, and the way out set apart at the far end.
+        row(gap: .section, align: .center, wrap: true, padding: .section) {
+            row(gap: .tight, align: .center) {
+                ui.Button("Previous", icon: .chevron_left, key: "Left") {
+                    on press: set(
+                        current,
+                        if let p = previous_slide(d, current) { p.id() } else { current },
+                    )
+                }
+                ui.Button("Next", icon: .chevron_right, key: "Right", keys: ["Space"]) {
+                    on press: set(
+                        current,
+                        if let n = next_slide(d, current) { n.id() } else { current },
+                    )
+                }
+                ui.Button("First", icon: .skip_back, key: "Home") {
+                    on press: set(
+                        current,
+                        if let first = d.slides.at(0) { first.id() } else { current },
+                    )
+                }
+                ui.Button("Last", icon: .skip_forward, key: "End") {
+                    on press: set(
+                        current,
+                        if let last = d.slides.at(d.slides.len() - 1) {
+                            last.id()
+                        } else { current },
+                    )
+                }
             }
-            ui.Button("Next", icon: .chevron_right, key: "Right", keys: ["Space"]) {
-                on press: set(
-                    current,
-                    if let n = next_slide(d, current) { n.id() } else { current },
-                )
+            row(gap: .tight, align: .center) {
+                if d.clock_paused {
+                    ui.Text(clock_text(d.clock_held), role: .subheading, numeric: true)
+                } else if let since = d.presenting_since {
+                    ui.Countdown(at: since, label: "Elapsed", size: .small)
+                }
+                ui.Button(
+                    if d.clock_paused { "Resume the clock" } else { "Pause the clock" },
+                    icon: if d.clock_paused { .play } else { .pause },
+                    icon_only: true,
+                    toggled: d.clock_paused,
+                    key: "k",
+                ) {
+                    on press: if d.clock_paused { resume_clock(d) } else { pause_clock(d) }
+                }
+                ui.Button("Reset the clock", icon: .rotate_ccw, icon_only: true, key: "0") {
+                    on press: begin_presenting(d)
+                }
             }
-            ui.Button("First", icon: .skip_back, key: "Home") {
-                on press: set(
-                    current,
-                    if let first = d.slides.at(0) { first.id() } else { current },
-                )
+            row(gap: .tight, align: .center) {
+                ui.Button("Notes", icon: .notebook, toggled: notes_shown, key: "s") {
+                    on press: set(notes_shown, not notes_shown)
+                }
+                ui.Button("Presenter", icon: .panel_right, toggled: presenter, key: "p") {
+                    on press: set(presenter, not presenter)
+                }
+                // The button's own name says what it picks: the screen someone plugged in,
+                // rather than the largest external one.
+                ui.Button(
+                    "External screen",
+                    icon: .monitor,
+                    icon_only: true,
+                    toggled: audience_screen,
+                ) {
+                    on press: set(audience_screen, not audience_screen)
+                }
+                ui.Button("Black", icon: .moon, toggled: blanked == "black", key: "b") {
+                    on press: set(blanked, if blanked == "black" { "" } else { "black" })
+                }
+                ui.Button("White", icon: .sun, toggled: blanked == "white", key: "w") {
+                    on press: set(blanked, if blanked == "white" { "" } else { "white" })
+                }
             }
-            ui.Button("Last", icon: .skip_forward, key: "End") {
-                on press: set(
-                    current,
-                    if let last = d.slides.at(d.slides.len() - 1) { last.id() } else { current },
-                )
-            }
-            if d.clock_paused {
-                ui.Text(clock_text(d.clock_held), role: .caption, numeric: true)
-            } else if let since = d.presenting_since {
-                ui.Countdown(at: since, size: .small)
-            }
-            ui.Button(
-                "Pause the clock",
-                icon: .pause,
-                icon_only: true,
-                toggled: d.clock_paused,
-                key: "k",
-            ) {
-                on press: if d.clock_paused { resume_clock(d) } else { pause_clock(d) }
-            }
-            ui.Button("Reset the clock", icon: .rotate_ccw, key: "0") {
-                on press: begin_presenting(d)
-            }
-            ui.Button("Notes", icon: .notebook, toggled: notes_shown, key: "s") {
-                on press: set(notes_shown, not notes_shown)
-            }
-            ui.Button("Presenter", icon: .panel_right, toggled: presenter, key: "p") {
-                on press: set(presenter, not presenter)
-            }
-            // The button's own name says what it picks: the screen someone plugged in, rather
-            // than the largest external one.
-            ui.Button(
-                "External screen",
-                icon: .monitor,
-                icon_only: true,
-                toggled: audience_screen,
-            ) {
-                on press: set(audience_screen, not audience_screen)
-            }
-            ui.Button("Black", icon: .moon, key: "b") {
-                on press: set(blanked, if blanked == "black" { "" } else { "black" })
-            }
-            ui.Button("White", icon: .sun, key: "w") {
-                on press: set(blanked, if blanked == "white" { "" } else { "white" })
-            }
+            spacer()
             ui.Button("End", icon: .square, role: .primary, key: "Escape") {
                 on press: end_presenting(d).then(set(blanked, ""))
-            }
-            for n in [1, 2, 3, 4, 5, 6, 7, 8, 9] {
-                if let target = d.slides.at(n - 1) {
-                    ui.Button("{n}", role: .plain, key: "{n}") {
-                        on press: set(current, target.id())
-                    }
-                }
             }
         }
     }
@@ -2342,47 +2350,38 @@ fn clock_text(seconds: Int) -> Text {
     if rest < 10 { "{minutes}:0{rest}" } else { "{minutes}:{rest}" }
 }
 
-/// The presenter's view: the slide being shown, large and first, then the next one and what the
-/// speaker says, clear of the screen's edges.
+/// The presenter's view: the slide being shown, large and first, with what the speaker says
+/// under it, and the slide that comes next beside it.
 view presenter_view(d: Deck, shown: Option<Slide>, current: State<Text>) {
-    stack(padding: .section, fill) {
-        split(side: .leading, ratio: 0.62, collapse: .stack) {
-            primary(min: 24rem) {
-                stack(gap: .related) {
-                    if let s = shown {
-                        ui.Text(
-                            "Slide {(d.slides.index_of(s) ?? 0) + 1} of {d.slides.len()}",
-                            role: .subheading,
-                        )
-                        slide_picture(d, s, "Current")
-                    }
-                }
-            }
-            secondary(min: 16rem) {
-                stack(gap: .related) {
-                    if let next = following_slide(d, current) {
-                        ui.Text("Next", role: .subheading)
-                        slide_picture(d, next, "Next slide")
-                    } else {
-                        ui.Text("End of the presentation", role: .body, secondary: true)
-                    }
+    split(side: .leading, ratio: 0.64, collapse: .stack, fill) {
+        primary(min: 24rem) {
+            stack(gap: .related, fill) {
+                if let s = shown {
+                    ui.Text(
+                        "Slide {(d.slides.index_of(s) ?? 0) + 1} / {d.slides.len()}",
+                        role: .subheading,
+                        numeric: true,
+                    )
+                    slide_picture(d, s, "Current")
                     ui.Text("Speaker notes", role: .subheading)
-                    if let s = shown {
+                    scroll(fill) {
                         if s.notes.is_empty() {
                             ui.Text("No notes for this slide.", role: .body, secondary: true)
                         } else {
                             ui.BlockEditor(s.notes)
                         }
                     }
-                    if d.clock_paused {
-                        ui.Text(
-                            "Paused at {clock_text(d.clock_held)}",
-                            role: .caption,
-                            secondary: true,
-                        )
-                    } else if let since = d.presenting_since {
-                        ui.Countdown(at: since, label: "Elapsed", size: .small)
-                    }
+                }
+            }
+        }
+        secondary(min: 16rem) {
+            stack(gap: .related) {
+                if let next = following_slide(d, current) {
+                    ui.Text("Next", role: .subheading)
+                    slide_picture(d, next, "Next slide")
+                } else {
+                    ui.Text("Next", role: .subheading)
+                    ui.Text("End of the presentation", role: .body, secondary: true)
                 }
             }
         }
@@ -2393,7 +2392,7 @@ view presenter_view(d: Deck, shown: Option<Slide>, current: State<Text>) {
 /// stands in a box the slide's own shape sets, so it is drawn however wide the window gives it.
 view slide_picture(d: Deck, s: Slide, name: Text) {
     layers(fill, aspect: 16.0 / 9.0) {
-        ui.Stage(name: name, canvas: [1280, 720], background: slide_ground(d, s)) {
+        ui.Stage(name: name, canvas: [1280, 720], background: slide_ground(d, s), framed: true) {
             for e in s.elements {
                 ui.StagePin(
                     name: element_label(e),

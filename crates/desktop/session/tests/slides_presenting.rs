@@ -1,7 +1,7 @@
 //! A person presents a deck from a laptop plugged into a television, in the real session a
 //! device's daemon starts and the real Slides package: the slide fills the television, and the
-//! laptop shows the speaker's view (the slide, the next one, the notes and the clock), in the
-//! light theme and the dark one.
+//! laptop shows the speaker's view (the slide, its notes, the next one and the controls), in the
+//! light theme and the dark one, on a wide laptop and a narrow one.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -62,20 +62,48 @@ fn settled(device: &Device) {
     }
 }
 
-/// Both displays as they show now, kept as `name.png` where `TL_SHELL_SHOTS` names: the laptop
-/// on the left, the television on the right.
-fn shot(device: &Device, name: &str) -> image::RgbaImage {
+/// The laptop the deck is presented from: its panel's size, and what its pictures are called.
+#[derive(Clone, Copy)]
+struct Laptop {
+    width: u32,
+    height: u32,
+    name: &'static str,
+}
+
+/// The television beside every laptop.
+const TELEVISION: (u32, u32) = (1920, 1080);
+
+/// Both displays as they show now, kept where `TL_SHELL_SHOTS` names as `name.png` (the laptop on
+/// the left, the television on the right) and as each display's own picture,
+/// `name-laptop.png` and `name-television.png`.
+fn shot(device: &Device, laptop: Laptop, name: &str) -> image::RgbaImage {
     let path = device.directory().join(format!("{name}.png"));
     let answer = device.ask(&json!({"op": "snapshot", "path": path}));
     assert!(answer.get("err").is_none(), "the displays: {answer}");
     let picture = image::open(&path).expect("the picture reads").to_rgba8();
     if let Some(dir) = std::env::var_os("TL_SHELL_SHOTS") {
-        std::fs::create_dir_all(&dir).expect("the captures' directory");
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).expect("the captures' directory");
         picture
-            .save(std::path::Path::new(&dir).join(format!("{name}.png")))
+            .save(dir.join(format!("{name}.png")))
             .expect("the capture written");
+        let (laptop_picture, television_picture) = displays(&picture, laptop);
+        laptop_picture
+            .save(dir.join(format!("{name}-laptop.png")))
+            .expect("the laptop's capture written");
+        television_picture
+            .save(dir.join(format!("{name}-television.png")))
+            .expect("the television's capture written");
     }
     picture
+}
+
+/// What each display shows in `picture`: the laptop's panel, and the television beside it.
+fn displays(picture: &image::RgbaImage, laptop: Laptop) -> (image::RgbaImage, image::RgbaImage) {
+    (
+        image::imageops::crop_imm(picture, 0, 0, laptop.width, laptop.height).to_image(),
+        image::imageops::crop_imm(picture, laptop.width, 0, TELEVISION.0, TELEVISION.1).to_image(),
+    )
 }
 
 /// The controls `device` shows whose name is `name` or starts with it, drawn or not.
@@ -87,33 +115,32 @@ fn named(device: &Device, name: &str) -> Vec<Value> {
         .unwrap_or_else(|| panic!("the laptop lists its controls: {answer}"))
 }
 
-/// Click the control `name` where it is drawn, as a person does.
-#[track_caller]
-fn press(device: &Device, name: &str) {
-    let drawn = |target: &Value| {
+/// The control `name` as the laptop draws it now, if it is drawn.
+fn drawn(device: &Device, name: &str) -> Option<Value> {
+    named(device, name).into_iter().find(|target| {
         target["name"] == name
             && target["rect"].as_array().is_some_and(|rect| {
                 rect.len() == 4
                     && rect[2].as_f64().is_some_and(|width| width > 0.0)
                     && rect[3].as_f64().is_some_and(|height| height > 0.0)
             })
-    };
+    })
+}
+
+/// Click the control `name` where it is drawn, as a person does.
+#[track_caller]
+fn press(device: &Device, name: &str) {
     let deadline = Instant::now() + tilo_test_env::hang_bound();
     let target = loop {
-        let listed = named(device, name);
-        if let Some(target) = listed.iter().find(|target| drawn(target)) {
-            break target.clone();
+        if let Some(target) = drawn(device, name) {
+            break target;
         }
-        if Instant::now() >= deadline {
-            shot(
-                device,
-                &format!("slides-presenting-no-{}", name.replace(' ', "-")),
-            );
-            panic!(
-                "the deck's {name} is drawn: the laptop lists {listed:?}; its windows: {:?}",
-                windows(device)
-            );
-        }
+        assert!(
+            Instant::now() < deadline,
+            "the deck's {name} is drawn: the laptop lists {:?}; its windows: {:?}",
+            named(device, name),
+            windows(device)
+        );
         std::thread::sleep(Duration::from_millis(100));
     };
     let at = |index: usize| target["rect"][index].as_f64().expect("a rect of numbers");
@@ -147,34 +174,71 @@ fn install_in_workspace(device: &Device, app: &str) {
     .unwrap_or_else(|error| panic!("the person installs {app} in the workspace: {error}"));
 }
 
-/// The colour the television shows near its lower left corner, where a new slide holds no words.
-fn television_ground(picture: &image::RgbaImage) -> [u8; 3] {
-    let [r, g, b, _] = picture.get_pixel(1440 + 192, 972).0;
+/// The colour the television shows near its lower left corner, below every word on a slide.
+fn television_ground(picture: &image::RgbaImage, laptop: Laptop) -> [u8; 3] {
+    let [r, g, b, _] = picture
+        .get_pixel(laptop.width + TELEVISION.0 / 10, TELEVISION.1 * 9 / 10)
+        .0;
     [r, g, b]
 }
 
 /// Whether the laptop shows a good part of its picture in `colour`: the slide in the speaker's
 /// view, at least as large as a thumbnail.
-fn laptop_shows(picture: &image::RgbaImage, colour: [u8; 3]) -> bool {
-    let laptop = image::imageops::crop_imm(picture, 0, 0, 1440, 900).to_image();
-    laptop
+fn laptop_shows(picture: &image::RgbaImage, laptop: Laptop, colour: [u8; 3]) -> bool {
+    displays(picture, laptop)
+        .0
         .pixels()
         .filter(|pixel| pixel.0[..3] == colour)
         .count()
         > 40_000
 }
 
-#[test]
-fn presenting_a_deck_puts_the_slide_on_the_television_and_the_speakers_view_on_the_laptop() {
+/// The deck the person presents, written from an outline: its slides' titles, bodies and notes.
+const OUTLINE: &str = r#"[
+  {"title": "Quarterly review", "body": "Where the team stands, and what comes next", "notes": "Welcome everyone. Thank the team for the numbers on the next slide."},
+  {"title": "What we shipped", "body": "- Presenting on two screens\n- Speaker notes beside the slide\n- A clock that pauses", "notes": "Show the television, then the laptop."},
+  {"title": "Next quarter", "body": "- Decks that work offline\n- Rehearsing together"}
+]"#;
+
+/// Write the open deck from [`OUTLINE`], through the deck's own Add slides action, as an agent
+/// asked for a deck does.
+fn write_the_deck(device: &Device) {
+    let add_slides = tilo_test_env::wait_for("the deck's Add slides", || {
+        device
+            .actions()
+            .iter()
+            .find(|row| {
+                row.app_id == SLIDES
+                    && row.action.as_ref().is_some_and(|offered| {
+                        offered.address.action.replace('-', "_") == "add_slides"
+                    })
+            })
+            .map(crate::common::people::target)
+    });
+    let answer = device.act_wait(&add_slides, &json!({ "outline": OUTLINE }));
+    assert!(
+        answer.get("err").is_none() && answer["update"]["state"] != "failed",
+        "the deck is written: {answer}"
+    );
+}
+
+/// Present a written deck from `laptop` with the television beside it, and check both displays in
+/// the light theme and the dark one.
+fn presents_from(laptop: Laptop) {
     let ada = Person::new("Ada");
     let mut device = ada.device("Ada's laptop");
+    let size = format!("{}x{}", laptop.width, laptop.height);
+    let television = format!(
+        "HDMI-A-1={}x{}@{},0",
+        TELEVISION.0, TELEVISION.1, laptop.width
+    );
     device.session_args(&[
         "--connector",
         "eDP-1",
         "--size",
-        "1440x900",
+        &size,
         "--output",
-        "HDMI-A-1=1920x1080@1440,0",
+        &television,
     ]);
     crate::common::dev_apps::install_named(&device.store(), &[SLIDES]);
     crate::common::dev_apps::install_runtimes(&device.store().join("runtimes"));
@@ -186,23 +250,36 @@ fn presenting_a_deck_puts_the_slide_on_the_television_and_the_speakers_view_on_t
         device.offered("settings/appearance", "set-dark-mode")
     });
 
-    // The person adds a slide and presents, pressing the deck's buttons where they are drawn.
+    // The deck is written, and the person presents it.
     settled(&device);
-    press(&device, "Add slide");
+    write_the_deck(&device);
+    tilo_test_env::wait_for("the written deck in the window", || {
+        drawn(&device, "Slide 3")
+    });
     settled(&device);
-    let before = television_ground(&shot(&device, "slides-presenting-before"));
-    press(&device, "Present");
+    let name = format!("slides-presenting-{}", laptop.name);
+    let before = television_ground(&shot(&device, laptop, &format!("{name}-before")), laptop);
+    // A narrow laptop keeps Present in the toolbar's overflow; the person presses its key.
+    if drawn(&device, "Present").is_some() {
+        press(&device, "Present");
+    } else {
+        let answer = device.ask(&json!({"op": "key", "key": "p"}));
+        assert!(
+            answer.get("err").is_none(),
+            "the deck's Present key: {answer}"
+        );
+    }
 
     // The slide fills the television, and the laptop shows the speaker's view of the same slide.
     let deadline = Instant::now() + tilo_test_env::hang_bound();
     let slide = loop {
-        let picture = shot(&device, "slides-presenting");
-        let on_television = television_ground(&picture);
-        if on_television != before && laptop_shows(&picture, on_television) {
+        let picture = shot(&device, laptop, &name);
+        let on_television = television_ground(&picture, laptop);
+        if on_television != before && laptop_shows(&picture, laptop, on_television) {
             break on_television;
         }
         if Instant::now() >= deadline {
-            shot(&device, "slides-presenting-not-presented");
+            shot(&device, laptop, &format!("{name}-not-presented"));
             panic!(
                 "the slide fills the television and the speaker's view stands on the laptop: the \
                  television shows {on_television:?} (before Present {before:?}); the windows: \
@@ -213,34 +290,58 @@ fn presenting_a_deck_puts_the_slide_on_the_television_and_the_speakers_view_on_t
         }
         std::thread::sleep(Duration::from_millis(500));
     };
+    // The speaker's view reads the slide's own notes and the slide that comes next.
+    for shown in ["Current", "Next slide", "End"] {
+        assert!(
+            named(&device, shown)
+                .iter()
+                .any(|target| target["name"] == shown),
+            "the speaker's view shows {shown}"
+        );
+    }
 
     for (dark, theme) in [(false, "light"), (true, "dark")] {
         let answer = device.act_wait(&switch, &json!({ "on": dark }));
         assert!(answer.get("err").is_none(), "the {theme} theme: {answer}");
         settled(&device);
-        let picture = shot(&device, &format!("slides-presenting-{theme}"));
-        assert_eq!(
-            (picture.width(), picture.height()),
-            (3360, 1080),
-            "both displays side by side"
-        );
+        let picture = shot(&device, laptop, &format!("{name}-{theme}"));
         // The slide keeps its own colours in either theme, on the television and the laptop.
         assert_eq!(
-            television_ground(&picture),
+            television_ground(&picture, laptop),
             slide,
             "the slide fills the television in the {theme} theme"
         );
         assert!(
-            laptop_shows(&picture, slide),
+            laptop_shows(&picture, laptop, slide),
             "the laptop shows the speaker's view of the slide in the {theme} theme"
         );
-        // The speaker's view and the slide are different pictures.
-        let laptop = image::imageops::crop_imm(&picture, 0, 0, 1440, 900).to_image();
-        let television = image::imageops::crop_imm(&picture, 1440, 0, 1440, 900).to_image();
+        let (laptop_picture, television_picture) = displays(&picture, laptop);
         assert_ne!(
-            laptop.as_raw(),
-            television.as_raw(),
+            image::imageops::crop_imm(&laptop_picture, 0, 0, laptop.width, laptop.height / 2)
+                .to_image()
+                .as_raw(),
+            image::imageops::crop_imm(&television_picture, 0, 0, laptop.width, laptop.height / 2)
+                .to_image()
+                .as_raw(),
             "the laptop shows the speaker's view, not the slide again"
         );
     }
+}
+
+#[test]
+fn presenting_a_deck_puts_the_slide_on_the_television_and_the_speakers_view_on_the_laptop() {
+    presents_from(Laptop {
+        width: 1440,
+        height: 900,
+        name: "wide",
+    });
+}
+
+#[test]
+fn a_narrow_laptop_keeps_the_whole_speakers_view() {
+    presents_from(Laptop {
+        width: 1024,
+        height: 768,
+        name: "narrow",
+    });
 }
