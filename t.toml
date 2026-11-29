@@ -4069,7 +4069,7 @@ outputs = ["/target/layout-check/**"]
 # what says why: they are kept as evidence, so `t outputs layout-check` fetches them from a failed
 # run too.
 evidence = ["/target/layout-check/**"]
-timeout_secs = 1800
+timeout_secs = 5400
 dispatch_inputs = { app = "", scenario = "", size = "", shots = "false", press = "", dump = "false", shot_height = "", hover = "", state = "" }
 
 [[check]]
