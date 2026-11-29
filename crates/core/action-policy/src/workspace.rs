@@ -55,6 +55,23 @@ pub struct WorkspacePolicy {
     /// host of the workspace reads, whoever's device it is.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub excluded_from_work: BTreeMap<String, BTreeSet<String>>,
+    /// The connections whose program acts for the person who holds them, each through its app
+    /// ([`Change::SetDelegation`]): the holder's own say, recorded as they connect it and gone
+    /// when it is taken back, the connection ends or they leave the workspace.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub delegations: BTreeSet<Delegation>,
+}
+
+/// A person's connection, run for them by an app's program ([`Change::SetDelegation`]): the
+/// program acts as `holder` through `app`, reaching no more than both of them may.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Delegation {
+    /// The person who holds the connection, by person id.
+    pub holder: String,
+    /// The app whose program keeps the connection.
+    pub app: String,
+    /// The connection, as the app names it.
+    pub connection: String,
 }
 
 /// A [`WorkspacePolicy`] as written, before its built-in roles are brought to
@@ -75,6 +92,8 @@ struct StoredWorkspacePolicy {
     assigned_roles: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     excluded_from_work: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    delegations: BTreeSet<Delegation>,
 }
 
 /// A member's roles as written: one role over the whole workspace, as policies were written
@@ -105,6 +124,7 @@ impl From<StoredWorkspacePolicy> for WorkspacePolicy {
             custom_roles: stored.custom_roles,
             assigned_roles: stored.assigned_roles,
             excluded_from_work: stored.excluded_from_work,
+            delegations: stored.delegations,
         }
         .with_current_roles()
     }
@@ -192,6 +212,16 @@ pub enum Change {
         device: String,
         runs: bool,
     },
+    /// Let `app`'s program keep `holder`'s connection `connection` for them (`live`), acting as
+    /// them through the app, or stop it. The holder alone records one, of their own connection;
+    /// they, or whoever may revoke in the workspace, take it back
+    /// ([`WorkspacePolicy::delegation`]).
+    SetDelegation {
+        holder: String,
+        app: String,
+        connection: String,
+        live: bool,
+    },
 }
 
 impl Change {
@@ -217,6 +247,7 @@ impl Change {
             Self::SetRole { .. } => governance::SET_ROLE,
             Self::TransferOwnership { .. } => governance::TRANSFER_OWNERSHIP,
             Self::SetDeviceWork { .. } => governance::SET_DEVICE_WORK,
+            Self::SetDelegation { live: true, .. } => governance::DELEGATE,
             Self::Grant(_)
             | Self::DefineRole { .. }
             | Self::RetiredSetMemberRoles { .. }
@@ -225,6 +256,7 @@ impl Change {
             Self::Revoke(_)
             | Self::RemoveRole { .. }
             | Self::SetScopedRole { role: None, .. }
+            | Self::SetDelegation { live: false, .. }
             | Self::SetMemberCustomRole {
                 assigned: false, ..
             } => governance::REVOKE,
@@ -245,6 +277,7 @@ impl Change {
             | Self::RetiredSetMemberRoles { person, .. }
             | Self::SetMemberCustomRole { person, .. }
             | Self::SetDeviceWork { person, .. }
+            | Self::SetDelegation { holder: person, .. }
             | Self::TransferOwnership { person } => Some(person),
             Self::SetScopedRole { grantee, .. } => grantee.person_id(),
             Self::Grant(_)
@@ -427,6 +460,7 @@ impl WorkspacePolicy {
             custom_roles: BTreeMap::new(),
             assigned_roles: BTreeMap::new(),
             excluded_from_work: BTreeMap::new(),
+            delegations: BTreeSet::new(),
         }
     }
 
@@ -445,6 +479,7 @@ impl WorkspacePolicy {
             custom_roles: BTreeMap::new(),
             assigned_roles: BTreeMap::new(),
             excluded_from_work: BTreeMap::new(),
+            delegations: BTreeSet::new(),
         }
     }
 
@@ -660,6 +695,46 @@ impl WorkspacePolicy {
                 .or_default()
                 .insert(device);
         }
+    }
+
+    /// Record or stop a person's connection run for them by an app ([`Change::SetDelegation`];
+    /// `apply` hands it nothing else).
+    fn set_delegation(&mut self, delegation: Change) {
+        let Change::SetDelegation {
+            holder,
+            app,
+            connection,
+            live,
+        } = delegation
+        else {
+            return;
+        };
+        let delegation = Delegation {
+            holder,
+            app,
+            connection,
+        };
+        if live {
+            self.delegations.insert(delegation);
+        } else {
+            self.delegations.remove(&delegation);
+        }
+    }
+
+    /// The connections the workspace's people let apps' programs keep for them, live now.
+    pub fn delegations(&self) -> impl Iterator<Item = &Delegation> {
+        self.delegations.iter()
+    }
+
+    /// The live delegation of `holder`'s connection `connection` to `app`, when they recorded
+    /// one and it was not taken back since ([`Change::SetDelegation`]).
+    #[must_use]
+    pub fn delegation(&self, holder: &str, app: &str, connection: &str) -> Option<&Delegation> {
+        self.delegations.iter().find(|delegation| {
+            delegation.holder == holder
+                && delegation.app == app
+                && delegation.connection == connection
+        })
     }
 
     /// Whether `person` runs none of their own work on the device whose key is `device`, as they
@@ -1209,6 +1284,24 @@ impl WorkspacePolicy {
                 )))
             };
         }
+        // A connection is its holder's to hand to an app's program, and nobody else's; taking
+        // it back is theirs too, or the workspace's `revoke`.
+        if let Change::SetDelegation { holder, live, .. } = change {
+            return match (holder == actor_person, live) {
+                (true, true) if self.is_member(holder) => {
+                    self.check_not_held_off(actor, cx)?;
+                    Ok(Vec::new())
+                }
+                (true, true) => Err(Refusal::NotPermitted(
+                    "only a member hands their connection to an app".to_owned(),
+                )),
+                (true, false) => Ok(Vec::new()),
+                (false, true) => Err(Refusal::NotPermitted(format!(
+                    "only {holder} hands their connection to an app"
+                ))),
+                (false, false) => self.admit_action(actor, governance::REVOKE, cx, approved),
+            };
+        }
         // A person may always write what their own agent may do, and what it
         // may not, in a workspace they take part in: their say over their own
         // agent needs no governance there, so a stop
@@ -1458,6 +1551,7 @@ impl WorkspacePolicy {
             // Refused by `check_change` before it is reached.
             Change::RetiredSetMemberRoles { .. } => {}
             work @ Change::SetDeviceWork { .. } => self.set_work(work),
+            delegation @ Change::SetDelegation { .. } => self.set_delegation(delegation),
             Change::SetMemberCustomRole {
                 person,
                 role,
@@ -1579,6 +1673,8 @@ impl WorkspacePolicy {
 
     /// The member and every grant naming them leave the workspace.
     fn drop_member(&mut self, person: &str) {
+        self.delegations
+            .retain(|delegation| delegation.holder != person);
         self.members.remove(person);
         self.joined.remove(person);
         self.assigned_roles.remove(person);
@@ -1671,6 +1767,9 @@ impl WorkspacePolicy {
                 role,
             } => self.check_scoped_role(actor, grantee, scope, *role, cx),
             Change::SetDeviceWork { device, .. } => Self::check_device_key(device),
+            Change::SetDelegation {
+                app, connection, ..
+            } => Self::check_delegation(app, connection),
         }
     }
 
@@ -1878,6 +1977,16 @@ impl WorkspacePolicy {
                 "{device} is no device's key"
             )))
         }
+    }
+
+    /// A delegation names the app whose program keeps the connection, and the connection.
+    fn check_delegation(app: &str, connection: &str) -> Result<(), Refusal> {
+        if app.trim().is_empty() || connection.trim().is_empty() {
+            return Err(Refusal::NotPermitted(
+                "a delegation names its app and its connection".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     fn check_administration_change(

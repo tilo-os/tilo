@@ -188,6 +188,15 @@ tilo_test_env::scenario! {
                 Change::SetDeviceWork { person: p(), device: "d".into(), runs: true },
                 vec![0x0f, 0x01, b'p', 0x01, b'd', 0x01],
             ),
+            (
+                Change::SetDelegation {
+                    holder: p(),
+                    app: "a".into(),
+                    connection: "c".into(),
+                    live: true,
+                },
+                vec![0x10, 0x01, b'p', 0x01, b'a', 0x01, b'c', 0x01],
+            ),
 
         ];
         for (change, golden) in &cases {
@@ -207,7 +216,8 @@ tilo_test_env::scenario! {
                 | Change::SetMemberCustomRole { .. }
                 | Change::TransferOwnership { .. }
                 | Change::SetScopedRole { .. }
-                | Change::SetDeviceWork { .. } => stored_as!(change, golden),
+                | Change::SetDeviceWork { .. }
+                | Change::SetDelegation { .. } => stored_as!(change, golden),
             }
         }
         let grant = Grant::new(

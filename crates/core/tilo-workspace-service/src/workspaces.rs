@@ -80,6 +80,8 @@ pub mod terminal;
 #[cfg(all(test, feature = "agents"))]
 mod terminal_tests;
 pub use content::{ContentHeld, ContentKeeper, ContentRefusal, WholeDocuments, WorkspaceContent};
+#[cfg(test)]
+mod delegation_tests;
 pub(crate) mod device_actions;
 mod follow;
 mod founding;

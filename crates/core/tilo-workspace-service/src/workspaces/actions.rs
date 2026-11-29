@@ -219,7 +219,7 @@ pub struct Verb {
 }
 
 /// What the workspaces serve, in catalogue order.
-const VERBS: [Verb; 57] = [
+const VERBS: [Verb; 58] = [
     Verb {
         id: WORKSPACE_INVITE,
         label: "Invite",
@@ -382,6 +382,16 @@ const VERBS: [Verb; 57] = [
         check: "",
         kind: roles::GOVERNANCE_KIND,
         params: device_work_params,
+    },
+    Verb {
+        id: governance::DELEGATE,
+        label: "Let an app keep your connection",
+        // Nothing checks it here: a connection is its holder's to hand to an app, as every host
+        // replaying the change decides it. Whoever asks says it of their own connection, or takes
+        // back another's as the workspace's `revoke` allows, or is refused.
+        check: "",
+        kind: roles::GOVERNANCE_KIND,
+        params: delegation_params,
     },
     Verb {
         id: governance::UNBAN,
@@ -769,6 +779,27 @@ fn name_params() -> Vec<ActionParam> {
         ParamType::Text,
         "How the workspace shows you from now on, in its member list and on the invitations you make.",
     )]
+}
+
+fn delegation_params() -> Vec<ActionParam> {
+    vec![
+        ActionParam::required(
+            "person",
+            ParamType::Text,
+            "Who holds the connection, by person id: you, unless you are taking another's back.",
+        ),
+        ActionParam::required("app", ParamType::Text, "The app whose program keeps it."),
+        ActionParam::required(
+            "connection",
+            ParamType::Text,
+            "The connection, as the app names it.",
+        ),
+        ActionParam::optional(
+            "live",
+            ParamType::Boolean,
+            "Whether the app's program keeps it for them from now on; false takes it back.",
+        ),
+    ]
 }
 
 fn device_work_params() -> Vec<ActionParam> {
@@ -2488,7 +2519,7 @@ impl Workspaces {
                 .await
                 .map_err(ActionCallError::refused)?
                 .into()),
-            governance::BAN | governance::UNBAN => Ok(generation()),
+            governance::BAN | governance::UNBAN | governance::DELEGATE => Ok(generation()),
             governance::RENAME => {
                 let renamed = self
                     .workspace(call.workspace)
@@ -3098,7 +3129,11 @@ impl Workspaces {
             // shows them.
             return matches!(
                 verb.id,
-                NAME | SET_DEVICE_WORK | TRUSTED_ATTESTORS | REVOKED_PUBLISHERS | REGISTRIES
+                NAME | SET_DEVICE_WORK
+                    | governance::DELEGATE
+                    | TRUSTED_ATTESTORS
+                    | REVOKED_PUBLISHERS
+                    | REGISTRIES
             ) && caller.acting().is_person();
         }
         if grants

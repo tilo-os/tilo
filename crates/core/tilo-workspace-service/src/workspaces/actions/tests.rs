@@ -172,13 +172,14 @@ const INVITE_FAMILY: [&str; 6] = [
     MAIL_INVITATION,
 ];
 
-/// Leaving, naming themselves, saying where their own work runs, and reading what their
-/// workspace trusts and where it fetches from: what every person is offered in a workspace they
-/// are in and no grant gives them.
-const OWN: [&str; 6] = [
+/// Leaving, naming themselves, saying where their own work runs, handing their connections to
+/// apps, and reading what their workspace trusts and where it fetches from: what every person is
+/// offered in a workspace they are in and no grant gives them.
+const OWN: [&str; 7] = [
     governance::REMOVE_MEMBER,
     NAME,
     governance::SET_DEVICE_WORK,
+    governance::DELEGATE,
     TRUSTED_ATTESTORS,
     REVOKED_PUBLISHERS,
     REGISTRIES,
@@ -267,6 +268,7 @@ async fn the_catalogue_offers_what_the_workspaces_governance_lets_each_caller_do
             governance::RENAME,
             NAME,
             governance::SET_DEVICE_WORK,
+            governance::DELEGATE,
             governance::UNBAN,
             TRUSTED_ATTESTORS,
             REVOKED_PUBLISHERS,

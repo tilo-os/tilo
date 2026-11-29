@@ -211,6 +211,10 @@ pub mod governance {
     /// agents' turns, the calls their other devices offload). Each person says it of their own
     /// work, and nobody of anyone else's: nobody is granted it, so it is not among [`ALL`].
     pub const SET_DEVICE_WORK: &str = "set-device-work";
+    /// Let an app's program keep one of the person's own connections for them, acting as them
+    /// through the app. Each person hands over their own connections, and nobody anyone else's:
+    /// nobody is granted it, so it is not among [`ALL`].
+    pub const DELEGATE: &str = "delegate-connection";
 
     pub const ALL: [&str; 15] = [
         ADD_MEMBER,

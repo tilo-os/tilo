@@ -85,4 +85,4 @@ pub use policy_edit::{PolicyEdit, PresetMutationError, sort_presets, until_secs}
 pub use readers::ReaderRule;
 pub use roles::{Preset, PresetError, Rule};
 pub use scoped::{RoleAssignment, ScopedRole};
-pub use workspace::{Change, PersonGrants, Refusal, WorkspacePolicy};
+pub use workspace::{Change, Delegation, PersonGrants, Refusal, WorkspacePolicy};

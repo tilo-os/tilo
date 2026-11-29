@@ -903,10 +903,15 @@ impl PeerGovernanceMut<'_> {
         if !change.is_custom_role_change()
             && !matches!(
                 change,
-                Change::SetScopedRole { .. } | Change::SetDeviceWork { .. }
+                Change::SetScopedRole { .. }
+                    | Change::SetDeviceWork { .. }
+                    | Change::SetDelegation { .. }
             )
         {
-            return Err("expected a custom role change, a share or where one's work runs".into());
+            return Err(
+                "expected a custom role change, a share, where one's work runs or a delegation"
+                    .into(),
+            );
         }
         self.peer.require_member_writer(key, now)?;
         let document = self
