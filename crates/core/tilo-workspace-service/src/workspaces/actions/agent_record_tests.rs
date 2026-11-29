@@ -145,9 +145,58 @@ async fn the_agents_record_changes_only_through_admitted_actions() {
     server.shutdown().await;
 }
 
+/// An agent made is admitted to the workspace: the members' resource its views read names it
+/// beside the people, by the name its person gave it, so Chat's conversation with it and every
+/// roster that asks who works here find it.
+#[tokio::test]
+async fn a_made_agent_is_a_member_the_workspace_serves() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let workspace = workspaces.create("Studio").await.unwrap().workspace;
+    let made = ask(
+        workspaces,
+        &workspace,
+        &owner,
+        (WORKSPACE_AGENT_CREATE, json!({ "name": "Assistant" })),
+    )
+    .await
+    .expect("the owner makes an agent");
+    let assistant = made["agent"].as_str().expect("the agent's id").to_owned();
+
+    let reader = hex::encode(owner.user_public_key);
+    let reply = workspaces
+        .resource_read(
+            &workspace,
+            &reader,
+            &collab_types::store::wire::Command::Content {
+                kind: tilo_resource_store::WORKSPACE_MEMBERS_KIND.to_owned(),
+                id: tilo_resource_store::WORKSPACE_MEMBERS_ID.to_owned(),
+            },
+        )
+        .await
+        .expect("the members read");
+    let collab_types::store::wire::Reply::Content(Some(reading)) = reply else {
+        panic!("the members read as content: {reply:?}");
+    };
+    let me = collab_types::MemberId::person(reader.as_str());
+    let members = collab_types::Member::members_of(&reading, &me);
+    let row = members
+        .iter()
+        .find(|row| row.id.agent_id() == Some(assistant.as_str()))
+        .unwrap_or_else(|| panic!("the members name the agent: {members:?}"));
+    assert_eq!(row.name, "Assistant", "by the name its person gave it");
+    assert_eq!(
+        row.id.agent_person().map(ToString::to_string).as_deref(),
+        Some(reader.as_str()),
+        "as the agent of the person who made it"
+    );
+    server.shutdown().await;
+}
+
 /// How long the roster and grants checks of a change of the workspace's agents may take.
 const AGENTS_ADMIT_BUDGET: std::time::Duration = std::time::Duration::from_millis(20);
-
 /// The roster and grants checks of a change of the workspace's agents read the workspace as it
 /// stands, never waiting on its lock: while a writer holds it, with the owner's rename in flight
 /// behind it, a viewer's rename is refused by the record's grants within [`AGENTS_ADMIT_BUDGET`],

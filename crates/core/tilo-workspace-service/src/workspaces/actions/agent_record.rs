@@ -301,6 +301,11 @@ impl Workspaces {
         let invoke = declared(WorkspaceAgents::CREATE_AGENT.id)?.with_arguments(arguments);
         self.act_on_agents((workspace, acting, Some(request)), invoke)
             .await?;
+        // The agent is admitted to the workspace as its person's: the grant on the workspace
+        // node names it among the members every view, roster and search reads, so the
+        // conversations and people a workspace offers reach it from its first turn.
+        #[cfg(feature = "apps")]
+        self.admit_agent(workspace, acting, &id).await;
         // The agent's triggers are saved where it is made, once: whoever asks, and whichever
         // device of theirs it is, the person who keeps it has them from its first turn.
         // A service built without agents runs no triggers and saves none.
@@ -313,6 +318,51 @@ impl Workspaces {
             }
         }
         Ok(id)
+    }
+
+    /// Admit `agent` to `workspace` as `acting`'s, the grant on the workspace node naming it
+    /// among the members: written as this device's own person, so only their own agent's
+    /// admission is theirs to give — another person's agent is admitted on their own device. A
+    /// refusal leaves the record's agent unadmitted, which the log says.
+    #[cfg(feature = "apps")]
+    async fn admit_agent(&self, workspace: &str, acting: &Acting, agent: &str) {
+        let own = self.signing_device().cert.user_public_key;
+        let Some(person) = acting.person_id().filter(|person| {
+            tilo_member_types::PersonId::parse(person)
+                .is_ok_and(|person| person.root() == Some(own))
+        }) else {
+            return;
+        };
+        // An agent the workspace's grants already admit is named by them: a record made for an
+        // admission that came before it (a member's tab settling the list) adds no second grant.
+        let me = collab_types::MemberId::person(person);
+        let admitted = self.members(workspace).await.is_ok_and(|rows| {
+            collab_types::Member::members_of(&serde_json::json!({ "people": rows }), &me)
+                .iter()
+                .any(|row| row.id.agent_id() == Some(agent))
+        });
+        if admitted {
+            return;
+        }
+        let grant = tilo_action_policy::Grant::new(
+            format!("agent-member:{agent}"),
+            tilo_action_policy::Grantee::agent(agent, person.to_owned()),
+            TreePath::workspace(workspace),
+            tilo_action_types::KindSet::READ_UNDOABLE,
+            Answer::Allow,
+            tilo_action_policy::Grantee::person(person.to_owned()),
+        );
+        let change = tilo_action_policy::Change::Grant(grant);
+        let command =
+            tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Member { change };
+        if let Err(error) = self.commit_own_change(workspace, command, None).await {
+            tracing::warn!(
+                %workspace,
+                %agent,
+                %error,
+                "a made agent was not admitted to the workspace"
+            );
+        }
     }
 
     /// Save the triggers a new agent answers first (`crate::agent_shortcuts::triggers`) as `acting`'s person's,
