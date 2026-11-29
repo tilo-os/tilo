@@ -1033,7 +1033,10 @@ fn a_device_founds_its_person_only_when_its_own_account_asks() {
         .unwrap();
     // The person's certificate names the device now, so the daemon starts their services; the
     // device's own actions stand in for them here.
-    let frames = crate::device::local::Frames::of_the_device(answers.clone());
+    let frames = crate::device::local::Frames::of_the_device(
+        answers.clone(),
+        tilo_actions::remote::Caller::local_system(),
+    );
     native.serve_the_person(super::Endpoint {
         session_factory: std::sync::Arc::new(move |_| {
             Ok(tilo_mcp::McpServer::for_agent(
@@ -1214,7 +1217,10 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     let admission: &'static Admission = Box::leak(Box::new(Admission::new(DAEMON, true)));
     let native = std::sync::Arc::new(super::Native::new(answers.clone(), test_peer, admission));
     // The person's services run, answering as the workspace `home`.
-    let frames = crate::device::local::Frames::of_the_device(answers.clone());
+    let frames = crate::device::local::Frames::of_the_device(
+        answers.clone(),
+        tilo_actions::remote::Caller::local_system(),
+    );
     native.serve_the_person(super::Endpoint {
         session_factory: std::sync::Arc::new(move |_| {
             Ok(tilo_mcp::McpServer::for_agent(
@@ -1584,7 +1590,10 @@ fn a_second_person_on_the_computer_acts_as_their_own_certified_key() {
     let native = std::sync::Arc::new(super::Native::new(answers.clone(), test_peer, admission));
     // The device's person's services run, answering as the workspace `home`.
     let own = answers.clone();
-    let frames = crate::device::local::Frames::of_the_device(answers.clone());
+    let frames = crate::device::local::Frames::of_the_device(
+        answers.clone(),
+        tilo_actions::remote::Caller::local_system(),
+    );
     native.serve_the_person(super::Endpoint {
         session_factory: std::sync::Arc::new(move |_| {
             Ok(tilo_mcp::McpServer::for_agent(
@@ -1645,7 +1654,10 @@ fn a_second_person_on_the_computer_acts_as_their_own_certified_key() {
                 media: None,
                 other_devices: None,
                 agents: None,
-                frames: crate::device::local::Frames::of_the_device(answers),
+                frames: crate::device::local::Frames::of_the_device(
+                    answers,
+                    tilo_actions::remote::Caller::local_system(),
+                ),
                 to_agents: None,
                 launch: None,
                 connections: None,
@@ -2024,7 +2036,10 @@ fn the_persons_own_daemon_starts_their_shell_when_their_account_asks() {
         tilo_device_identity::login::Place::at(dir.path().join("login"), keys),
     );
     let admission: &'static Admission = Box::leak(Box::new(Admission::new(DAEMON, false)));
-    let frames = crate::device::local::Frames::of_the_device(answers.clone());
+    let frames = crate::device::local::Frames::of_the_device(
+        answers.clone(),
+        tilo_actions::remote::Caller::local_system(),
+    );
     let native = std::sync::Arc::new(super::Native::new(answers, test_peer, admission));
     // The person's endpoint founds their workspace as a connection is admitted to it.
     let founded = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2622,7 +2637,10 @@ fn root_reaches_the_person_in_their_own_daemon_and_the_device_under_the_system_u
         let admission: &'static Admission = Box::leak(Box::new(Admission::new(ROOT, system)));
         let native = std::sync::Arc::new(super::Native::new(answers.clone(), root_peer, admission));
         // The person's services run, answering as the workspace `home`.
-        let frames = crate::device::local::Frames::of_the_device(answers.clone());
+        let frames = crate::device::local::Frames::of_the_device(
+            answers.clone(),
+            tilo_actions::remote::Caller::local_system(),
+        );
         native.serve_the_person(super::Endpoint {
             session_factory: std::sync::Arc::new(move |_| {
                 Ok(tilo_mcp::McpServer::for_agent(
@@ -2824,7 +2842,10 @@ fn person_served_as_the_kernel_says(
     let admission: &'static Admission = Box::leak(Box::new(Admission::new(own, false)));
     let native = std::sync::Arc::new(super::Native::new(answers.clone(), kernel_peer, admission));
     // The person's services run, answering as the workspace `home`.
-    let frames = crate::device::local::Frames::of_the_device(answers.clone());
+    let frames = crate::device::local::Frames::of_the_device(
+        answers.clone(),
+        tilo_actions::remote::Caller::local_system(),
+    );
     native.serve_the_person(super::Endpoint {
         session_factory: std::sync::Arc::new(move |_| {
             Ok(tilo_mcp::McpServer::for_agent(
@@ -3361,7 +3382,10 @@ fn an_unclaimed_system_daemon_answers_roots_sign_in_then_has_a_person() {
     let (failed, said) = std::thread::scope(|scope| {
         let founding = scope.spawn(|| call(ADA, "devices#found", json!({})));
         // The person's services run, as the daemon starts them behind the founding call.
-        let frames = crate::device::local::Frames::of_the_device(answers.clone());
+        let frames = crate::device::local::Frames::of_the_device(
+            answers.clone(),
+            tilo_actions::remote::Caller::local_system(),
+        );
         native.serve_the_person(super::Endpoint {
             session_factory: std::sync::Arc::new(move |_| {
                 Ok(tilo_mcp::McpServer::for_agent(

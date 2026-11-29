@@ -1858,7 +1858,25 @@ impl Native {
     /// Serve `stream` the device's own actions, as the account `seated` asks them.
     fn device_only(&self, stream: Stream, slot: ConnectionSlot, seated: Seated) -> io::Result<()> {
         let answers = self.answers.seated(seated.clone());
-        let frames = Frames::of_the_device(answers.clone());
+        // The device answers its own actions for the account that asks them. On this computer's
+        // daemon that account is the person's, and a program of theirs is answered as the seat it
+        // dialled from, as its other calls are: the device's own endpoint is where a build asks
+        // for the id it runs under, and who asked is that program. Every other account, and the
+        // computer's daemon, is answered as the device.
+        let personal = !tilo_api::daemon::admission::installed().is_some_and(Admission::system);
+        let person = crate::device::services::device_person();
+        let caller = match (
+            personal,
+            crate::seats::seat_of_a_program(&seated.seat),
+            person,
+        ) {
+            (true, Some(seat), Some(person)) => {
+                tilo_actions::remote::Caller::local_person(hex::encode(person))
+                    .handed_by_seat(seat, crate::device::local::program_of(seated.seat.pid))
+            }
+            _ => tilo_actions::remote::Caller::local_system(),
+        };
+        let frames = Frames::of_the_device(answers.clone(), caller);
         Endpoint {
             session_factory: Arc::new(move |_| {
                 // The device's own actions are the calls a person's first command, a

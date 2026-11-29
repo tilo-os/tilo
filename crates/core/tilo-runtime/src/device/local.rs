@@ -113,10 +113,7 @@ impl Frames {
         // The program's path, the kernel's " (deleted)" kept, names it on a card: never an
         // authority, only what the person reads. The image it runs identifies it to a grant.
         let image = pid.and_then(image_of);
-        let program = image.as_ref().map_or_else(
-            || crate::i18n::t("asked-by-a-program"),
-            |(exe, _)| crate::i18n::t_args("asked-by-program", &[("path", exe.clone().into())]),
-        );
+        let program = program_of(pid);
         Some({
             let mut frames = Self::new(move |workspace| {
                 let daemon = daemon
@@ -140,10 +137,12 @@ impl Frames {
 
     /// The device's own actions alone ([`DeviceOnly`]): what an account the daemon serves no
     /// person for reaches, and every account before the person's services run. It is in no
-    /// workspace, so a workspace a frame names reaches the same actions.
-    pub(crate) fn of_the_device(answers: DeviceOnly) -> Self {
+    /// workspace, so a workspace a frame names reaches the same actions. `caller` is who its
+    /// frames are answered as: the device itself, or the seat of the person's own program the
+    /// device's endpoint answers for.
+    pub(crate) fn of_the_device(answers: DeviceOnly, caller: Caller) -> Self {
         let mut frames =
-            Self::new(move |_| Ok((Arc::new(answers.clone()) as Tree, Caller::local_system())));
+            Self::new(move |_| Ok((Arc::new(answers.clone()) as Tree, caller.clone())));
         frames.carrying = super::carry::Carrying::Refused(super::carry::DEVICE_ONLY);
         frames
     }
@@ -656,6 +655,15 @@ pub(crate) fn refuse(mut stream: Stream, why: &str) {
 #[cfg(test)]
 #[path = "local_tests.rs"]
 pub(crate) mod tests;
+
+/// The name a program is read by, at the image it runs: the path the kernel gives it, its
+/// " (deleted)" kept, on a card the person reads, never an authority.
+pub(crate) fn program_of(pid: Option<u32>) -> String {
+    pid.and_then(image_of).map_or_else(
+        || crate::i18n::t("asked-by-a-program"),
+        |(exe, _)| crate::i18n::t_args("asked-by-program", &[("path", exe.into())]),
+    )
+}
 
 /// The image process `pid` runs: the path the kernel gives it (`/proc/<pid>/exe`, its
 /// " (deleted)" kept) and the SHA-256 of the bytes running there, cached by the identity the
