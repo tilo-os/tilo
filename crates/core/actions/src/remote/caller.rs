@@ -136,6 +136,10 @@ pub struct Caller {
     // program is matched on, never a name the program says about itself. Set only by the daemon
     // that took the connection.
     program_image: Option<(String, [u8; 32])>,
+    // What the device that started this caller's program attests it ran, where the program keeps
+    // a person's connection for them (`Self::attested`): set only by the daemon that started it,
+    // and checked by the host on every call it makes.
+    launch: Option<Box<super::launch_attestation::SignedLaunch>>,
 }
 
 /// The key one of a person's calls came in on, beside the person it acts as
@@ -235,6 +239,7 @@ impl Caller {
             shortcut_grant: None,
             program: None,
             program_image: None,
+            launch: None,
         }
     }
 
@@ -519,6 +524,21 @@ impl Caller {
             launched_app: Some(tilo_member_types::AppId::new(app.clone())),
             ..Self::local_app(app)
         }
+    }
+
+    /// This caller, a program this device's daemon started for the person who holds the app's
+    /// connection, with what the daemon attests it ran ([`super::launch_attestation`]): the host
+    /// takes its calls as that person through the app only while the attestation holds.
+    #[must_use]
+    pub fn attested(mut self, launch: super::launch_attestation::SignedLaunch) -> Self {
+        self.launch = Some(Box::new(launch));
+        self
+    }
+
+    /// What the daemon that started this caller's program attests it ran ([`Self::attested`]).
+    #[must_use]
+    pub fn launch_attestation(&self) -> Option<&super::launch_attestation::SignedLaunch> {
+        self.launch.as_deref()
     }
 
     /// The app this device's daemon launched this caller's process as ([`Self::launched`]).
@@ -1372,6 +1392,8 @@ impl KeptCaller {
             shortcut_grant,
             program: self.program,
             program_image: None,
+            // A kept call is no launch's: only the daemon that started a program attests it.
+            launch: None,
         }
     }
 }

@@ -208,7 +208,10 @@ fn a_connections_program_is_decided_as_the_person_who_holds_it() {
         }
     };
 
-    let held = held_by(crate::seats::ActsFor::Holder(holder.clone()));
+    let held = held_by(crate::seats::ActsFor::Holder(
+        holder.clone(),
+        crate::apps::attested::unsigned_for(&holder),
+    ));
     let caller = daemon
         .app_caller(&held)
         .expect("a held connection has a caller");
@@ -228,7 +231,10 @@ fn a_connections_program_is_decided_as_the_person_who_holds_it() {
         "its holder owns the workspace that keeps the record"
     );
 
-    let held_by_stranger = held_by(crate::seats::ActsFor::Holder(stranger.clone()));
+    let held_by_stranger = held_by(crate::seats::ActsFor::Holder(
+        stranger.clone(),
+        crate::apps::attested::unsigned_for(&stranger),
+    ));
     assert_eq!(
         daemon
             .app_caller(&held_by_stranger)

@@ -1479,6 +1479,7 @@ fn a_held_connection_runs_at_the_app_host() {
         .ordering_of_the_seat()
         .hosting_connections_at(socket);
     let lines = own_lines_made(&apps);
+    apps.sign_launches_with(super::attested::unsigned_launches());
 
     connection_started(&apps, WORKSPACE, BRIDGE).expect("its connection starts at the app host");
     assert!(
@@ -1495,11 +1496,30 @@ fn a_held_connection_runs_at_the_app_host() {
         }),
         "a connection from it is admitted as the app's held connection"
     );
+    let crate::seats::ActsFor::Holder(holder, launch) = apps.acts_for(pid, BRIDGE, WORKSPACE)
+    else {
+        panic!("its native line acts for the person who holds the connection");
+    };
+    assert_eq!(holder, HOLDER, "as its launch recorded");
+    let attested = launch.statement();
     assert_eq!(
-        apps.acts_for(pid, BRIDGE, WORKSPACE),
-        crate::seats::ActsFor::Holder(HOLDER.to_owned()),
-        "its native line acts for the person who holds the connection, as its launch recorded"
+        (
+            attested.app.as_str(),
+            attested.workspace.as_str(),
+            attested.holder.as_str()
+        ),
+        (BRIDGE, WORKSPACE, HOLDER),
+        "the device attests the program it started for the holder"
     );
+    assert_eq!(
+        attested.entry, "probe",
+        "the program is the package's own file"
+    );
+    assert_eq!(
+        attested.runtime, None,
+        "a native program runs under no interpreter"
+    );
+    assert_eq!(attested.connection, format!("connection/{BRIDGE}"));
     assert_eq!(
         *lines.lock().unwrap(),
         [(pid, BRIDGE.to_owned(), WORKSPACE.to_owned())],
@@ -2074,14 +2094,14 @@ tilo_test_env::scenario! {
             ours,
             (VIEWER, WORKSPACE, Shows::Connection, None),
             1,
-            crate::seats::ActsFor::Holder(ada.clone()),
+            crate::seats::ActsFor::Holder(ada.clone(), super::attested::unsigned_for(&ada)),
         ));
         assert_eq!(
             apps.connected_as(ours),
             Some((
                 VIEWER.to_owned(),
                 WORKSPACE.to_owned(),
-                crate::seats::ActsFor::Holder(ada.clone()),
+                crate::seats::ActsFor::Holder(ada.clone(), super::attested::unsigned_for(&ada)),
             )),
             "the connection's program acts for its holder"
         );
@@ -2091,7 +2111,7 @@ tilo_test_env::scenario! {
             .unwrap();
         assert_eq!(
             apps.connected_as(below.id()).map(|(_, _, acts_for)| acts_for),
-            Some(crate::seats::ActsFor::Holder(ada)),
+            Some(crate::seats::ActsFor::Holder(ada.clone(), super::attested::unsigned_for(&ada))),
             "a process below the connection's launch acts for its holder too"
         );
         below.kill().unwrap();

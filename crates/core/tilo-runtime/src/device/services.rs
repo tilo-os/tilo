@@ -2341,7 +2341,9 @@ impl Daemon {
         let launched = Caller::launched(app);
         let caller = match &at.acts_for {
             crate::seats::ActsFor::App => launched,
-            crate::seats::ActsFor::Holder(holder) => launched.acting_for(holder.as_str()),
+            crate::seats::ActsFor::Holder(holder, launch) => launched
+                .acting_for(holder.as_str())
+                .attested((**launch).clone()),
             crate::seats::ActsFor::Nobody => {
                 return Err(io::Error::other(crate::seats::NOBODY_HOLDS));
             }
@@ -2353,7 +2355,7 @@ impl Daemon {
         // Given by the person it acts for: the holder of its connection, or this device's person
         // for the app by itself.
         let giver = match &at.acts_for {
-            crate::seats::ActsFor::Holder(holder) => holder.clone(),
+            crate::seats::ActsFor::Holder(holder, _) => holder.clone(),
             _ => self.person_id(),
         };
         Ok(caller.granting(vec![tilo_action_policy::Grant::new(
@@ -3141,6 +3143,8 @@ impl Daemon {
         // The windows the daemon opens itself sign the person's presses as a session's do.
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         apps.sign_presses_with(press_signer(&workspaces));
+        // What it attests about each connection program it starts for its holder, too.
+        apps.sign_launches_with(launch_signer(&workspaces));
         // The member an app's code that shows nothing runs as, here: the device's own.
         apps.keep_person(&actor);
         // Its apps' processes, with windows or none, start from a spare kept ready, once the
@@ -4962,6 +4966,23 @@ fn press_signer(workspaces: &Arc<ServiceWorkspaces>) -> Arc<apps::presses::Signs
             serde_json::to_vec(&call).map_err(|error| error.to_string())?,
             collab_types::Stamp::by(&tilo_member_types::Actor::member(person)),
         ))
+    })
+}
+
+/// What signs, as this device, what it attests about a connection program it starts
+/// ([`apps::attested`]).
+fn launch_signer(workspaces: &Arc<ServiceWorkspaces>) -> Arc<apps::attested::SignsLaunches> {
+    let signing = Arc::downgrade(workspaces);
+    Arc::new(move |statement| {
+        let signing = signing
+            .upgrade()
+            .ok_or_else(|| "this device stopped, so it attests no program".to_owned())?;
+        tilo_server_protocol::launch::sign_launch_now(
+            statement,
+            &signing.device_cert(),
+            signing.signer().as_ref(),
+        )
+        .map_err(|error| error.to_string())
     })
 }
 

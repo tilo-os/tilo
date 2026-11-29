@@ -66,7 +66,8 @@ pub(crate) use verified::verify_package;
 mod windows;
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) use verified::{installed_runtime, verified_tilolang};
-#[cfg(target_os = "linux")]
+/// What this device attests about a connection program it starts for the connection's holder.
+pub(crate) mod attested;
 mod original;
 /// A view the daemon opened for a caller: the descriptors its page window is started with
 /// (`Processes::show_page`), and the device's end of that window's page link.
@@ -183,6 +184,10 @@ pub struct Apps {
     /// service whose device certificate it signs with is open.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     signs_presses: OnceLock<Arc<presses::SignsPresses>>,
+    /// What signs, as this device, what it attests about each connection program it starts for
+    /// the connection's holder ([`attested`]), once the service whose device certificate it
+    /// signs with is open.
+    signs_launches: OnceLock<Arc<attested::SignsLaunches>>,
     /// The origin connectors this device runs for its tilolang apps' instances.
     connectors: connectors::Connectors,
     /// Why each app's long-lived connection is not running here, and when this device tries it
@@ -327,6 +332,7 @@ impl Apps {
             instances: instances::Instances::new(&sockets, finds_launcher, Arc::clone(&launched)),
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             signs_presses: OnceLock::new(),
+            signs_launches: OnceLock::new(),
             catalog,
             #[cfg(unix)]
             root: profile.to_path_buf(),
@@ -1296,6 +1302,17 @@ impl Apps {
         if let Some(reason) = self.needs_runtime(app_id) {
             return Err(reason);
         }
+        // A held connection's launch acts for the person who holds it, with what this device
+        // attests it runs, and for nobody when no one does; any other launch is the app by
+        // itself. What it attests is read before the program starts, from the installed package.
+        let acts_for = match (shows, &runs.holder) {
+            (Shows::Connection, Some(holder)) => ActsFor::Holder(
+                holder.clone(),
+                Box::new(self.attest_holder_launch(&app, workspace, holder)?),
+            ),
+            (Shows::Connection, None) => ActsFor::Nobody,
+            _ => ActsFor::App,
+        };
         // The record the app is asked to open, as a window of the session asks for one.
         let open_uri = open.map(open_uri).transpose()?;
         self.run_with_signed_surface(&app);
@@ -1342,13 +1359,6 @@ impl Apps {
         // call *with* a capture — no instance is offered, and it ends by itself — but a connection
         // refused here leaves the app's own platform readings (its journal, its sound, its
         // settings) unread, and a capture that joins its workspace unreachable.
-        // A held connection's launch acts for the person who holds it, and for nobody when no
-        // one does; any other launch is the app by itself.
-        let acts_for = match (shows, &runs.holder) {
-            (Shows::Connection, Some(holder)) => ActsFor::Holder(holder.clone()),
-            (Shows::Connection, None) => ActsFor::Nobody,
-            _ => ActsFor::App,
-        };
         match self.go_on(
             &mut launch,
             (&app.app_id, workspace, shows, open),

@@ -796,11 +796,18 @@ fn runtime_lookup(raw: &str) -> Result<(&str, Vec<PathBuf>), LaunchError> {
 /// Whether the runtime `raw` names is installed where a launch looks for it.
 #[must_use]
 pub fn runtime_installed(raw: &str) -> bool {
-    runtime_lookup(raw).is_ok_and(|(_, candidates)| {
-        candidates
-            .iter()
-            .any(|cand| cand.join(runtime_bundle::BUNDLE_MANIFEST_FILENAME).exists())
-    })
+    runtime_bundle_dir(raw).is_some()
+}
+
+/// The bundle of the runtime `raw` names that a launch runs: the first place it looks that holds
+/// one. `None` when it is installed nowhere a launch looks, or `raw` is malformed.
+#[must_use]
+pub fn runtime_bundle_dir(raw: &str) -> Option<PathBuf> {
+    runtime_lookup(raw)
+        .ok()?
+        .1
+        .into_iter()
+        .find(|cand| cand.join(runtime_bundle::BUNDLE_MANIFEST_FILENAME).exists())
 }
 
 /// The standard library the tilolang runtime `raw` (`tilolang/<version>`) carries

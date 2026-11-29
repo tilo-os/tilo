@@ -208,10 +208,12 @@ impl Apps {
                      (`[entrypoint] origins`) to keep it to"
                 ));
             }
+            let launch = self.attest_holder_launch(&self.installed_app(app)?, workspace, holder)?;
             let origin = self.origin_connection(app, workspace)?;
             let held = tilo_actions::remote::Caller::launched(app)
                 .acting_for(holder)
-                .in_workspace(workspace);
+                .in_workspace(workspace)
+                .attested(launch);
             return self
                 .instances
                 .start_with_no_view(app, workspace, origin, Some(&held))

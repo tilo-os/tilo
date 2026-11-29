@@ -301,9 +301,13 @@ pub(crate) enum ActsFor {
     /// The app by itself, with only the grants that name it: a launch for a window, a call, an
     /// origin's connector or a shell.
     App,
-    /// The person who holds the app's long-lived connection this launch runs: it acts on their
-    /// behalf, decided by what they may and the app's grants together.
-    Holder(String),
+    /// The person who holds the app's long-lived connection this launch runs, and what this
+    /// device attests it started for them: it acts on their behalf, decided by what they may and
+    /// the app's grants together, while the attestation holds.
+    Holder(
+        String,
+        Box<tilo_actions::remote::launch_attestation::SignedLaunch>,
+    ),
     /// The app's long-lived connection, which nobody holds: it acts for nobody, and every call
     /// it makes is refused ([`NOBODY_HOLDS`]).
     Nobody,
