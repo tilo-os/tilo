@@ -250,14 +250,14 @@ fn every_command_of_a_tasks_menu_acts_by_its_name() {
 }
 
 /// The commands of the menu the window shows now, as a tool and a screen reader read them: the
-/// rows of the menus that are open, never those the window holds shut.
+/// rows of the menus that are open, never those a shut menu offers by name alone, drawn nowhere.
 fn menu_commands(session: &mut Session) -> Vec<String> {
     session
         .window
         .a11y()
         .into_iter()
         .filter(|(_, node)| node.role() == ui::accesskit::Role::MenuItem)
-        .filter(|(_, node)| !node.is_hidden())
+        .filter(|(_, node)| node.bounds().is_some())
         .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
         .collect()
 }
