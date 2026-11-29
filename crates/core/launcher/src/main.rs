@@ -1751,7 +1751,7 @@ mod host_launch_tests {
             "--app-runtime",
             "tilo-runtime/2026.07",
             "--storage",
-            "/var/home/ada/.local/share/tilo/tilolang-spares/ws/tilolang/1/tilo-runtime/2026.07",
+            "/var/home/you/.local/share/tilo/tilolang-spares/ws/tilolang/1/tilo-runtime/2026.07",
         ])
         .expect("the session's launch of a spare host parses");
         let Cmd::TilolangProcess { storage, .. } = parsed.cmd else {
@@ -1760,7 +1760,7 @@ mod host_launch_tests {
         assert_eq!(
             storage.as_deref(),
             Some(Path::new(
-                "/var/home/ada/.local/share/tilo/tilolang-spares/ws/tilolang/1/tilo-runtime/2026.07"
+                "/var/home/you/.local/share/tilo/tilolang-spares/ws/tilolang/1/tilo-runtime/2026.07"
             ))
         );
     }
