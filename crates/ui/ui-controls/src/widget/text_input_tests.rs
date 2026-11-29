@@ -149,6 +149,33 @@ mod pointer;
 tilo_test_env::scenario! {
     fn a_field_asks_names_and_shows_what_it_holds;
 
+    phase a_press_at_the_field_takes_the_keyboard_there;
+    // A session presses a control by what it does, never by where it stands: a press at a field
+    // is typing into it, and the keyboard goes where the press landed.
+    {
+        let mut field = TextInput::local()
+            .with_placeholder("Connection name")
+            .with_id("connection-name");
+        assert_eq!(field.take_focus_request(), None, "nothing asks yet");
+        let target = "connection-name".to_owned();
+        let mut doc = AutoCommit::new();
+        assert!(
+            Widget::perform_semantic_action(
+                &mut field,
+                &target,
+                &tilo_ui_base::a11y::Action::Activate,
+                &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+                &automerge::ROOT,
+            ),
+            "the field takes the press"
+        );
+        assert_eq!(
+            field.take_focus_request(),
+            Some(field.test_id().unwrap_or_default().to_owned()),
+            "the keyboard goes to the field the press landed in"
+        );
+    }
+
     phase a_field_asks_for_the_keyboard_once_and_names_a_page_by_its_title;
     // The field a command opens takes the keyboard once, and never asks again: a person who
     // points elsewhere keeps the keyboard where they put it. A large-title field is the page's

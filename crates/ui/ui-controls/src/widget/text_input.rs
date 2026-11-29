@@ -5912,6 +5912,13 @@ impl Widget for TextInput {
             self.focus_wanted = true;
         }
         match action {
+            // A press at the field takes the keyboard there, as a pointer click does: a session
+            // presses a control by what it does, and a press at a field is typing into it.
+            Action::Activate => {
+                self.focus_wanted = true;
+                self.repaint = true;
+                true
+            }
             Action::SetValue(value) => {
                 let cleaned = if self.multiline && !self.title {
                     value
