@@ -157,7 +157,8 @@ mapfile -t app_binaries < <(
     jq -r --arg root "$thin_app_dir" \
         '.catalog[] | select(.kind == "native") | $root + "/" + .binary' "$plan"
 )
-"$repo_root/os/scripts/verify-elf-hardening.sh" "${app_binaries[@]}"
+# A selection of tilolang apps alone (`--input apps=tl-chat`) compiles no native app binary.
+(( ${#app_binaries[@]} == 0 )) || "$repo_root/os/scripts/verify-elf-hardening.sh" "${app_binaries[@]}"
 # Compiling needs no publisher identity; a caller can build here and sign in a
 # second invocation, whose Cargo builds are then already fresh.
 [[ ${TILO_APP_COMPILE_ONLY:-} != 1 ]] || exit 0
