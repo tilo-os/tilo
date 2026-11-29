@@ -1167,3 +1167,77 @@ fn a_workspace_whose_app_release_runtime_is_gone_moves_to_the_stores_current_rel
         "a release that no longer runs here moves to the store's current one"
     );
 }
+
+// USER REQUIREMENT: a device that starts behind the store catches up then, not an hour later.
+// The updater's first check runs once the device answers its person, with no failure or
+// schedule to wake it.
+#[test]
+fn a_device_that_starts_checks_the_store_once_it_answers_its_person() {
+    const APP: &str = "so.tilo.checked-at-start";
+    let (_dir, cache, _env) = device();
+    let old = author(APP, "0.1.0");
+    let current = author(APP, "0.2.0");
+    let registry = Registry::start(APP, "0.2.0", &current, current.clone()).listed();
+    let id = tilo_desktop_model::WorkspaceId::new();
+    let (workspaces, _directory, _key, _cert, _lock) = tilo_rt::app()
+        .block_on(crate::device::workspaces::ServiceWorkspaces::test_hosting_person(id))
+        .unwrap();
+    let workspace = id.to_string();
+    let local = &registry.registries[0];
+    ask_completes(
+        &workspaces,
+        &workspace,
+        "registry.add",
+        serde_json::json!({
+            "name": local.name,
+            "url": local.base_url,
+            "owner_key": local.owner_pubkey_hex,
+        }),
+    );
+    let release = release_of(APP, "0.1.0", &old);
+    ask_completes(
+        &workspaces,
+        &workspace,
+        tilo_action_policy::roles::governance::INSTALL_APP,
+        serde_json::json!({
+            "app": release.app,
+            "version": release.version,
+            "surface": release.surface,
+            "package": release.package,
+            "publisher": release.publisher,
+        }),
+    );
+    let runs = || {
+        tilo_rt::app()
+            .block_on(workspaces.copies().app_versions(&workspace))
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|installed| installed.release)
+            .find(|release| release.app == APP)
+            .expect("the workspace runs the app")
+            .version
+    };
+    let (serves, answered) = tokio::sync::watch::channel(false);
+    crate::device::app_updates::follow_store(
+        Arc::clone(&workspaces),
+        Arc::new(cache),
+        Arc::new(crate::apps::Failures::default()),
+        answered,
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(
+        runs(),
+        "0.1.0",
+        "nothing is checked before the device answers its person"
+    );
+    serves.send_replace(true);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while runs() != "0.2.0" {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the start's check moves the workspace to the store's newest release"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}

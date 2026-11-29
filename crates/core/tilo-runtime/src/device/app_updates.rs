@@ -3,8 +3,8 @@
 //! The version of an app a device runs is the one its workspace records, and an update is the
 //! workspace's change. So the daemon that keeps workspaces for its person keeps each of them
 //! current: it moves every app a workspace runs to the newest release the workspace's
-//! repositories offer this device, every hour from when the device starts (the start itself asks
-//! no store), and at once when an app here fails at start every time or the runtime its release
+//! repositories offer this device, once it answers its person after it starts, every hour after,
+//! and at once when an app here fails at start every time or the runtime its release
 //! runs on is offered by no repository any more.
 //! This is the one updater of a device's apps, for every workspace it keeps alike.
 //!
@@ -22,6 +22,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use tracing::Instrument as _;
+
 use tilo_actions::remote::{ActionCallError, ReceiptStatus};
 use tilo_peer_state::workspace_membership::{AppPayload, AppRelease};
 
@@ -34,18 +36,19 @@ const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 /// Whether the release a workspace runs of an app does not run on this device.
 pub(crate) type Stuck = dyn Fn(&str, &AppRelease) -> bool + Send + Sync;
 
-/// Move the apps of every workspace this device keeps to the store's newest releases: every
-/// [`CHECK_EVERY`], and whenever `failures` stops an app here or `cache` finds a release it
-/// cannot run.
+/// Move the apps of every workspace this device keeps to the store's newest releases: once this
+/// part answers its person after the device starts, every [`CHECK_EVERY`] after, and whenever
+/// `failures` stops an app here or `cache` finds a release it cannot run.
 ///
-/// The first check is the schedule's, never the device's start: a session that has just come up
-/// asks the store nothing, since a registry a device cannot reach then would answer every start
-/// with a lookup and a wait. What the person holds at start is in that first check, which lists
-/// every workspace afresh.
+/// The first check waits for `serves`, as the installs of what the workspaces run do: a start
+/// founds the person's workspace and answers their sign-in first. A registry this device cannot
+/// reach then costs that check its [`LISTING`] bound and nothing else, since every step of a
+/// check is bounded ([`bounded`]).
 pub(crate) fn follow_store(
     workspaces: Arc<ServiceWorkspaces>,
     cache: Arc<super::packages::PackageCache>,
     failures: Arc<crate::apps::Failures>,
+    mut serves: tokio::sync::watch::Receiver<bool>,
 ) {
     tilo_rt::part().spawn(async move {
         let mut stopped = failures.watch();
@@ -54,17 +57,18 @@ pub(crate) fn follow_store(
             failures.stopped(workspace, &release.app) || cache.cannot_run(&release.package)
         });
         tokio::select! {
+            answered = serves.wait_for(|serves| *serves) => if answered.is_err() { return; },
             () = tilo_rt::sleep(CHECK_EVERY) => {}
-            moved = stopped.changed() => if moved.is_err() { return; },
-            moved = cannot_run.changed() => if moved.is_err() { return; },
         }
         // From the first check on, a workspace's apps changing is a reason to check too: the
-        // check that just ran listed what the person had at start, so what changed since is
-        // what wakes the next one.
+        // check that just ran listed what the person had, so what changed since is what wakes
+        // the next one.
         let mut holds = workspaces.copies().holds_changed();
         loop {
             for summary in workspaces.copies().list().await {
-                follow_store_in(&workspaces, &summary.workspace, &stuck).await;
+                follow_store_in(&workspaces, &summary.workspace, &stuck)
+                    .instrument(tracing::info_span!("store check", workspace = %summary.workspace))
+                    .await;
             }
             tokio::select! {
                 () = tilo_rt::sleep(CHECK_EVERY) => {}
@@ -76,14 +80,50 @@ pub(crate) fn follow_store(
     });
 }
 
+/// How long a read of a workspace's records may wait for the workspace.
+const READ: Duration = Duration::from_secs(30);
+/// How long the repositories' listing may take.
+const LISTING: Duration = Duration::from_secs(120);
+/// How long one app's move may take: the workspace's install action, which waits up to a minute
+/// for its answer, and whatever the call does before it hands one back.
+const MOVE: Duration = Duration::from_secs(90);
+
+/// `step` of a check, within `limit`: `None`, said once, when it takes longer, so the check goes
+/// on without it. A step on a blocking thread keeps that thread until it ends; the check does not
+/// wait for it.
+async fn bounded<T>(
+    step: &'static str,
+    limit: Duration,
+    work: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let work = work.instrument(tracing::debug_span!("store check step", step));
+    if let Ok(done) = tokio::time::timeout(limit, work).await {
+        Some(done)
+    } else {
+        tracing::warn!(
+            step,
+            limit_s = limit.as_secs(),
+            "a step of the store check did not end in time, so the check goes on without it"
+        );
+        None
+    }
+}
+
 /// Move each app `workspace` runs to the newest release its repositories offer this device, as
-/// its person, where [`next_release`] says it moves.
+/// its person, where [`next_release`] says it moves. Every step is [`bounded`], and an app whose
+/// step does not end is passed over until the next check, so it holds up no other app.
 pub(crate) async fn follow_store_in(
     workspaces: &Arc<ServiceWorkspaces>,
     workspace: &str,
     stuck: &Arc<Stuck>,
 ) {
-    let Ok(installed) = workspaces.copies().app_versions(workspace).await else {
+    let Some(Ok(installed)) = bounded(
+        "read the apps",
+        READ,
+        workspaces.copies().app_versions(workspace),
+    )
+    .await
+    else {
         return;
     };
     let running: Vec<AppRelease> = installed
@@ -96,66 +136,96 @@ pub(crate) async fn follow_store_in(
     if running.is_empty() {
         return;
     }
-    let registries = app_cli::config::registries_from_rows(&serde_json::json!({
-        "registries": workspaces.copies().registries(workspace).await.unwrap_or_default(),
-    }))
-    .unwrap_or_default();
-    let Ok(listing) = tokio::task::spawn_blocking(move || {
-        app_cli::config::with_registries(registries, app_cli::all_offers)
-    })
+    let Some(registries) = bounded(
+        "read the repositories",
+        READ,
+        workspaces.copies().registries(workspace),
+    )
     .await
     else {
         return;
     };
+    let registries = app_cli::config::registries_from_rows(&serde_json::json!({
+        "registries": registries.unwrap_or_default(),
+    }))
+    .unwrap_or_default();
+    let listed = tokio::task::spawn_blocking(move || {
+        app_cli::config::with_registries(registries, app_cli::all_offers)
+    });
+    let Some(Ok(listing)) = bounded("list the repositories", LISTING, listed).await else {
+        return;
+    };
     for release in running {
-        let earlier = workspaces
+        let span = tracing::info_span!("store check app", app = %release.app);
+        move_app(workspaces, workspace, stuck, &listing.apps, release)
+            .instrument(span)
+            .await;
+    }
+}
+
+/// Move `release`'s app in `workspace` to the newest of `offers`, where it moves.
+async fn move_app(
+    workspaces: &Arc<ServiceWorkspaces>,
+    workspace: &str,
+    stuck: &Arc<Stuck>,
+    offers: &[app_cli::CatalogueApp],
+    release: AppRelease,
+) {
+    let Some(earlier) = bounded(
+        "read the earlier releases",
+        READ,
+        workspaces
             .copies()
-            .earlier_app_versions_of(workspace, &release.app)
-            .await
-            .unwrap_or_default();
-        let Some(newest) = next_release(
-            &release,
-            &listing.apps,
-            &earlier,
-            stuck(workspace, &release),
-        ) else {
-            continue;
-        };
-        let from = release.version.clone();
-        let to = newest.version.clone();
-        let asked = {
-            let workspaces = Arc::clone(workspaces);
-            let workspace = workspace.to_owned();
-            tokio::task::spawn_blocking(move || {
-                ask_as_person(
-                    &workspaces,
-                    &workspace,
-                    tilo_action_policy::roles::governance::INSTALL_APP,
-                    app_cli::device::release_of(&newest),
-                )
-            })
-            .await
-        };
-        let app = &release.app;
-        match asked {
-            Ok(Ok(ReceiptStatus::Completed { .. })) => {
-                tracing::info!(%workspace, app, %from, %to, "a workspace's app moved to the store's newest release");
-            }
-            // A workspace that does not let this person change its apps is its owners' to update.
-            Ok(Err(Unasked::Refused(
-                ActionCallError::UnknownAction | ActionCallError::NotPermitted,
-            ))) => {
-                tracing::debug!(%workspace, app, %to, "this person may not change the workspace's apps");
-            }
-            Ok(Err(Unasked::Refused(refused))) => {
-                tracing::warn!(%workspace, app, %to, error = %refused.said(), "the workspace refused moving an app to the store's newest release");
-            }
-            Ok(Ok(status)) => {
-                tracing::warn!(%workspace, app, %to, ?status, "moving a workspace's app to the store's newest release did not complete");
-            }
-            Ok(Err(Unasked::NoWorkspace | Unasked::Unanswered)) | Err(_) => {
-                tracing::warn!(%workspace, app, %to, "the workspace did not answer moving an app to the store's newest release");
-            }
+            .earlier_app_versions_of(workspace, &release.app),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(newest) = next_release(
+        &release,
+        offers,
+        &earlier.unwrap_or_default(),
+        stuck(workspace, &release),
+    ) else {
+        return;
+    };
+    let from = release.version.clone();
+    let to = newest.version.clone();
+    let asked = {
+        let workspaces = Arc::clone(workspaces);
+        let workspace = workspace.to_owned();
+        tokio::task::spawn_blocking(move || {
+            ask_as_person(
+                &workspaces,
+                &workspace,
+                tilo_action_policy::roles::governance::INSTALL_APP,
+                app_cli::device::release_of(&newest),
+            )
+        })
+    };
+    let Some(asked) = bounded("move the app", MOVE, asked).await else {
+        return;
+    };
+    let app = &release.app;
+    match asked {
+        Ok(Ok(ReceiptStatus::Completed { .. })) => {
+            tracing::info!(%workspace, app, %from, %to, "a workspace's app moved to the store's newest release");
+        }
+        // A workspace that does not let this person change its apps is its owners' to update.
+        Ok(Err(Unasked::Refused(
+            ActionCallError::UnknownAction | ActionCallError::NotPermitted,
+        ))) => {
+            tracing::debug!(%workspace, app, %to, "this person may not change the workspace's apps");
+        }
+        Ok(Err(Unasked::Refused(refused))) => {
+            tracing::warn!(%workspace, app, %to, error = %refused.said(), "the workspace refused moving an app to the store's newest release");
+        }
+        Ok(Ok(status)) => {
+            tracing::warn!(%workspace, app, %to, ?status, "moving a workspace's app to the store's newest release did not complete");
+        }
+        Ok(Err(Unasked::NoWorkspace | Unasked::Unanswered)) | Err(_) => {
+            tracing::warn!(%workspace, app, %to, "the workspace did not answer moving an app to the store's newest release");
         }
     }
 }

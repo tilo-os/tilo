@@ -3870,6 +3870,7 @@ impl Daemon {
                     Arc::clone(&workspaces),
                     Arc::clone(&cache),
                     apps.failures(),
+                    serves.subscribe(),
                 );
                 // Builds installed while this start ran are installed in the workspace on a
                 // thread of their own.
