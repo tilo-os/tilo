@@ -2121,29 +2121,20 @@ fn second_account() -> Servers {
     servers
 }
 
-// USER REQUIREMENT: the reading pane says nothing is open, not a blank space, until a
-// conversation is opened in it.
+// USER REQUIREMENT: with nothing opened the list has the window, not a pane saying nothing is
+// open; a conversation opened from it brings the reading pane.
 #[test]
-fn the_reading_pane_says_no_message_is_selected_until_a_conversation_is() {
+fn the_list_has_the_window_until_a_conversation_is_opened() {
     let servers = servers();
     let (_connector, mut session) = window_of(account(&servers));
     synced(&mut session);
     let texts = session.shown();
-    for said in [
-        "No message selected",
-        "Choose a conversation from the list to read it here.",
-    ] {
-        assert!(
-            texts.iter().any(|text| text == said),
-            "the pane says {said}: {texts:#?}"
-        );
-    }
+    assert!(
+        !texts.iter().any(|text| text == "No message selected"),
+        "the list has the window, with no pane saying nothing is chosen: {texts:#?}"
+    );
     let plan = session.thread("Launch plan");
     let opened = session.conversation(&plan);
-    assert!(
-        !opened.iter().any(|text| text == "No message selected"),
-        "the conversation takes the pane: {opened:#?}"
-    );
     assert!(
         opened.iter().any(|text| text == "Launch plan"),
         "what opened stands there: {opened:#?}"
