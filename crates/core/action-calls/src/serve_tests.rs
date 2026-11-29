@@ -997,3 +997,87 @@ fn a_reservation_holds_the_id_until_the_start_completes() {
         "an abandoned start ran nothing and may be admitted again"
     );
 }
+
+/// A provider that decides what a window shows, so the serve layer asking it is observable.
+#[derive(Clone)]
+struct DecidesShown;
+
+impl ActionProvider for DecidesShown {
+    fn query(
+        &self,
+        _caller: &Caller,
+        _query: CatalogueQuery,
+    ) -> Pending<Result<CataloguePage, ActionCallError>> {
+        Pending::ready(Ok(CataloguePage::default()))
+    }
+
+    fn invoke(
+        &self,
+        _caller: &Caller,
+        _request: InvokeRequest,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        Pending::ready(Err(ActionCallError::UnknownAction))
+    }
+
+    fn observe(&self, _caller: &Caller, _id: &InvocationId) -> Option<InvocationState> {
+        None
+    }
+
+    fn cancel(&self, _caller: &Caller, _id: &InvocationId) -> Pending<Result<(), ActionCallError>> {
+        Pending::ready(Err(ActionCallError::UnknownInvocation))
+    }
+
+    fn shown_actions(
+        &self,
+        _caller: &Caller,
+        ask: tilo_actions::shown::ShownAsk,
+    ) -> Pending<Result<Vec<tilo_actions::shown::ActionDecision>, ActionCallError>> {
+        Pending::ready(Ok(ask
+            .actions
+            .iter()
+            .map(|action| tilo_actions::shown::ActionDecision {
+                action: action.clone(),
+                verdict: tilo_actions::shown::ActionVerdict::Allowed,
+            })
+            .collect()))
+    }
+}
+
+/// A window's ask for what it shows reaches the provider that decides it and comes back with its
+/// answer: a provider on the window's path that inherits the trait's refusal instead of deciding
+/// is what turned every window's actions off.
+#[test]
+fn a_shown_actions_request_is_answered_by_the_provider_that_decides_them() {
+    let need = tilo_actions::ActionNeed::of(tilo_actions::ActionKind::Undoable);
+    let shown = tilo_actions::shown::ShownAction::new(
+        Some("8d7ca15b-e538-4e47-b195-d2e6166e5c41"),
+        "so.tilo.notes",
+        ("test.playback", "person:test.playback", "mute"),
+        &need,
+    );
+    let asked = RemoteActionMessage::ShownActionsRequest {
+        correlation: 7,
+        actions: vec![shown.clone()],
+        after: None,
+        wait_ms: None,
+    };
+    let answer = serve(&DecidesShown, &alice(), asked)
+        .expect("a window's ask is answered")
+        .wait();
+    let Some(RemoteActionMessage::ShownActionsResponse {
+        correlation,
+        result,
+    }) = answer
+    else {
+        panic!("a window's ask is answered with its decisions: {answer:?}");
+    };
+    assert_eq!(correlation, 7);
+    let decisions = result.expect("the provider decides them");
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions[0].action, shown);
+    assert_eq!(
+        decisions[0].verdict,
+        tilo_actions::shown::ActionVerdict::Allowed,
+        "the provider's own answer, not the trait's refusal"
+    );
+}

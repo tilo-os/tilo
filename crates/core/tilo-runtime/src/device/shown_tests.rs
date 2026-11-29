@@ -88,3 +88,48 @@ fn a_window_reads_what_its_device_says_of_each_action_it_shows() {
         "a workspace this device does not keep is refused in words the person reads"
     );
 }
+
+/// The tree an app's connection is answered by answers its window's ask itself, with no
+/// action-line in between: the connection's provider chain decides shown actions, so a refusal
+/// seen at a window's ask is the connection's, never the chain's.
+#[test]
+fn the_apps_tree_answers_what_its_window_shows() {
+    const TEST: &str = "device::shown_tests::the_apps_tree_answers_what_its_window_shows";
+    let Some(root) = isolated_root(TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the person's workspace");
+    let (tree, caller) = daemon
+        .app_tree("so.tilo.notes", &workspace)
+        .expect("the app's tree");
+    let need = ActionNeed::of(ActionKind::Undoable);
+    let here = ShownAction::new(
+        Some(&workspace),
+        "so.tilo.notes",
+        ("test.playback", "person:test.playback", "mute"),
+        &need,
+    );
+    let ask = ShownAsk {
+        actions: vec![here.clone()],
+        after: None,
+        wait_ms: None,
+    };
+    let answer = tree
+        .shown_actions(&caller, ask)
+        .wait_timeout(Duration::from_secs(20))
+        .ok()
+        .flatten();
+    let decisions = answer
+        .expect("the app's tree answers its window's ask")
+        .expect("the app's tree decides the actions");
+    let said = decisions
+        .iter()
+        .find(|decision| decision.action == here)
+        .map(|decision| decision.verdict.clone());
+    assert_eq!(
+        said,
+        Some(ActionVerdict::Allowed),
+        "the app's tree decides the record's own action: {decisions:?}"
+    );
+}

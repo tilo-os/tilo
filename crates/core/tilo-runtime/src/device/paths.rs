@@ -168,6 +168,14 @@ impl ActionProvider for Paths {
         self.inner.change_feed()
     }
 
+    fn shown_actions(
+        &self,
+        caller: &Caller,
+        ask: tilo_actions::shown::ShownAsk,
+    ) -> Pending<Result<Vec<tilo_actions::shown::ActionDecision>, ActionCallError>> {
+        self.inner.shown_actions(caller, ask)
+    }
+
     fn installed_surface(&self, app_id: &str) -> Pending<Option<Vec<u8>>> {
         self.inner.installed_surface(app_id)
     }
