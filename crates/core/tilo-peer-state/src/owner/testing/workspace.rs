@@ -34,6 +34,9 @@ pub struct TestWorkspace {
     invitations: Vec<Vec<u8>>,
     challenges: Vec<(JoinChallenge, DeviceCert)>,
     completions: BTreeMap<[u8; 32], JoinBootstrap>,
+    /// Each device this host admitted, with the changes that device signed for its own admission:
+    /// what the host carries to every other device of the workspace, as a live host does.
+    admissions: Vec<([u8; 32], Vec<Vec<u8>>)>,
     /// The instant the fixture treats as now, once a test pins it; otherwise it
     /// follows the wall clock.
     clock: Option<SystemTime>,
@@ -144,6 +147,7 @@ impl TestWorkspace {
             invitations: Vec::new(),
             challenges: Vec::new(),
             completions: BTreeMap::new(),
+            admissions: Vec::new(),
             clock: None,
         }
     }
@@ -194,6 +198,7 @@ impl TestWorkspace {
             invitations: Vec::new(),
             challenges: Vec::new(),
             completions: BTreeMap::new(),
+            admissions: Vec::new(),
             clock: None,
         })
     }
@@ -270,6 +275,14 @@ impl TestWorkspace {
     /// workspace as it stands and a checkpoint of each record, encoded.
     pub fn outgoing(&self) -> std::vec::IntoIter<(Vec<u8>, Retention)> {
         self.changes()
+    }
+
+    /// Each device this host admitted, with the changes the device signed for its own admission:
+    /// what a live host carries to the workspace's other devices as the workspace's sync, in the
+    /// order it admitted them.
+    #[must_use]
+    pub fn admissions(&self) -> Vec<([u8; 32], Vec<Vec<u8>>)> {
+        self.admissions.clone()
     }
 
     /// The same messages, as what a device that has some of the workspace lacks.
@@ -475,6 +488,10 @@ impl TestWorkspace {
         // as that device's and writes nothing of its own.
         self.peer
             .admit_own_redemption(&redemption, request.admission.clone(), now)?;
+        // What this host carries to the workspace's other devices: the device signed its own
+        // admission, as it would over the workspace's sync.
+        self.admissions
+            .push((cert.device_public_key, request.admission.clone()));
         self.advance();
         let bootstrap = JoinBootstrap {
             version: 1,

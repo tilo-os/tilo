@@ -174,18 +174,26 @@ fn the_owner_admitted_ada() -> TwoSessions {
         .expect("her owner opens");
     admitting = testing::enroll_into(admitting, &hers, &her_key, &her)
         .expect("the workspace admits her device");
-    let admitted: Vec<neighbour_wire::NeighbourMsg> = admitting
-        .outgoing()
-        .map(|(bytes, _)| postcard::from_bytes(&bytes).expect("a workspace change"))
-        .collect();
-    for engine in [&a_engine, &b_engine] {
-        for message in &admitted {
+    // Each device already holds the workspace as it stood when it joined. What the host carries
+    // after that is each later device's own signed admission, relayed as the workspace's sync
+    // relays it: the device's change and its row together, which is what every receiver judges.
+    for (engine, own) in [
+        (&a_engine, a_cert.device_public_key),
+        (&b_engine, b_cert.device_public_key),
+    ] {
+        for (device, changes) in admitting.admissions() {
+            if device == own {
+                continue;
+            }
             engine
                 .owner()
                 .receive(
                     workspace_id,
                     tilo_peer_state::TransportOrigin::RetainedServerDelta(a_cert.device_public_key),
-                    message.clone(),
+                    neighbour_wire::NeighbourMsg::SyncResp {
+                        changes,
+                        workspace: WORKSPACE.to_owned(),
+                    },
                     now,
                 )
                 .expect("a device takes the workspace as its host has it");
