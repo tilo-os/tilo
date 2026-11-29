@@ -333,6 +333,11 @@ enum Cmd {
         /// connection and page link handed over as descriptors 3 and 4.
         #[arg(long)]
         page: bool,
+        /// The storage a session starts a spare host with, as the directory it made for it: the
+        /// session's own process names a directory where a daemon hands a described fd over the
+        /// launch's release, and this process, as the person, opens it.
+        #[arg(long)]
+        storage: Option<std::path::PathBuf>,
     },
     /// Serve the device daemon's order on standard input, as the device's app host
     /// (`tilo-app-host@.service`): start the app's own `run` as this unprivileged account, held
@@ -650,7 +655,8 @@ fn dispatch_command(command: Cmd) -> ExitCode {
             runtime,
             app_runtime,
             page,
-        } => tilolang_process(runtime, app_runtime, page),
+            storage,
+        } => tilolang_process(runtime, app_runtime, page, storage),
         Cmd::Host => app_host(),
         Cmd::Build => {
             println!("{}", launcher::BUILD);
@@ -697,7 +703,12 @@ fn tilolang_window(
 
 /// Run the tilolang host the session or the device's app host started, on the link it handed
 /// over, with the storage and page connections it handed over beside it.
-fn tilolang_process(runtime: String, app_runtime: String, page: bool) -> ExitCode {
+fn tilolang_process(
+    runtime: String,
+    app_runtime: String,
+    page: bool,
+    named_storage: Option<std::path::PathBuf>,
+) -> ExitCode {
     use launcher::run::tilolang_process::{ProcessLaunch, launch_tilolang_process};
     // A launch a session holds hands its link with the release; one a daemon orders as its own,
     // on its standard input. Where the device's app host starts it, the release carries its link
@@ -713,11 +724,21 @@ fn tilolang_process(runtime: String, app_runtime: String, page: bool) -> ExitCod
     };
     // Its storage follows its link where the app host released it; a launch kept by a session or
     // the daemon itself inherits it by number.
+    // A spare host is the session's own process, started before the workspace's daemon knows it:
+    // it names the storage directory the session made rather than inheriting one, and this
+    // process, as the person, is what opens it.
     #[cfg(target_os = "linux")]
-    let storage = launcher::launch_hold::take_window_link().map_or_else(
-        || take_directory(runtime_portal::process_link::STORAGE_FD),
-        Ok,
-    );
+    let storage = match named_storage {
+        Some(path) => std::fs::File::open(&path)
+            .map(std::os::fd::OwnedFd::from)
+            .map_err(|error| {
+                std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            }),
+        None => launcher::launch_hold::take_window_link().map_or_else(
+            || take_directory(runtime_portal::process_link::STORAGE_FD),
+            Ok,
+        ),
+    };
     #[cfg(not(target_os = "linux"))]
     let storage: std::io::Result<std::os::fd::OwnedFd> = Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -1704,6 +1725,33 @@ mod host_launch_tests {
         assert_eq!(
             args.keeper.as_deref(),
             Some(Path::new("/usr/libexec/tilo-app-keeper"))
+        );
+    }
+
+    /// The session starts a spare tilolang host as `tilo-launcher tilolang-process …` with the
+    /// storage directory it made for it (`tilo_app_launch::plan`): a launcher that takes no such
+    /// argument starts no spare, and every window kept for one opens nowhere.
+    #[test]
+    fn the_sessions_spare_tilolang_host_parses_with_its_storage() {
+        let parsed = Cli::try_parse_from([
+            "tilo-launcher",
+            "tilolang-process",
+            "--runtime",
+            "tilolang/1",
+            "--app-runtime",
+            "tilo-runtime/2026.07",
+            "--storage",
+            "/var/home/ada/.local/share/tilo/tilolang-spares/ws/tilolang/1/tilo-runtime/2026.07",
+        ])
+        .expect("the session's launch of a spare host parses");
+        let Cmd::TilolangProcess { storage, .. } = parsed.cmd else {
+            panic!("a spare host's launch is not tilolang-process");
+        };
+        assert_eq!(
+            storage.as_deref(),
+            Some(Path::new(
+                "/var/home/ada/.local/share/tilo/tilolang-spares/ws/tilolang/1/tilo-runtime/2026.07"
+            ))
         );
     }
 
