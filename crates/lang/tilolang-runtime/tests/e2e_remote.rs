@@ -755,6 +755,58 @@ mod cases {
             );
         }
 
+        phase a_tilo_device_is_picked_from_the_persons_devices;
+        {
+            let desk = Desk::new();
+            // This laptop, a desktop that is on, and one that is away, as the session says them.
+            let devices = ResourceRef::parse_id("session:devices", "so.tilo.device#Devices")
+                .expect("the devices' address");
+            desk.rt
+                .set_reading(
+                    &devices,
+                    r#"{"devices":[
+                        {"id":"laptop.local","label":"Laptop","online":true,"nearby":true,"local":true,"display":true,"wakeable":false,"audio_output":true,"seen_ms":0,"storage":[]},
+                        {"id":"studio.local","label":"Studio","online":true,"nearby":true,"local":false,"display":true,"wakeable":false,"audio_output":false,"seen_ms":0,"storage":[]},
+                        {"id":"cabin.remote","label":"Cabin","online":false,"nearby":false,"local":false,"display":true,"wakeable":true,"audio_output":false,"seen_ms":0,"storage":[]}
+                    ]}"#,
+                )
+                .expect("the person's devices read");
+            desk.add(&[("name", Value::text("Build box")), ("host", Value::text("build.lan"))]);
+            let mut window = desk.window();
+            let new = node(window.tree(), "ui.Button", "label", "New connection").key.clone();
+            window.fire(&new, "press").unwrap();
+            window.poll_patches().unwrap();
+            let protocol = node(window.tree(), "ui.ToggleGroup", "label", "Protocol").key.clone();
+            window.fire_with(&protocol, "change", Some(&Value::Int(3))).unwrap();
+            window.poll_patches().unwrap();
+            // The other devices are offered, each saying where it is; this one is not.
+            let offered: Vec<String> = of_kind(window.tree(), "ui.ListRow")
+                .into_iter()
+                .filter_map(|row| match row.props.get("title") {
+                    Some(Value::Text(title)) => Some(title.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(offered, ["Studio", "Cabin"], "{}", dump(window.tree()));
+            assert!(shows(&window, "On your network"), "{}", dump(window.tree()));
+            assert!(shows(&window, "Away"), "an away device says so: {}", dump(window.tree()));
+            // Picking one names the connection by its endpoint id, and by its name when none was
+            // typed; Save keeps it.
+            let studio = node(window.tree(), "ui.ListRow", "title", "Studio").key.clone();
+            window.fire(&studio, "activate").unwrap();
+            window.poll_patches().unwrap();
+            let save = node(window.tree(), "ui.Button", "label", "Save").key.clone();
+            window.fire(&save, "press").unwrap();
+            window.poll_patches().unwrap();
+            let saved = desk
+                .items(&desk.root, "connections")
+                .into_iter()
+                .find(|c| desk.field(c, "host") == Value::text("studio.local"))
+                .unwrap_or_else(|| panic!("the picked device is saved: {}", dump(window.tree())));
+            assert_eq!(desk.field(&saved, "name"), Value::text("Studio"));
+            assert_eq!(desk.field(&saved, "kind"), desk.case("ConnectionKind", "tilo"));
+        }
+
         phase a_connection_opens_on_its_own_as_a_search_hit_does;
         {
             let desk = Desk::new();

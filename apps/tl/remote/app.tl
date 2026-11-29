@@ -1110,6 +1110,33 @@ view connection_row(
     }
 }
 
+/// The person's other devices, to fill a Tilo device's connection from: picking one names it by
+/// its endpoint id, and gives the connection its name when none was typed.
+view device_picker(name: State<Text>, host: State<Text>) {
+    let others = device.devices.devices.filter(d -> not d.local)
+    if not others.is_empty() {
+        stack(gap: .tight) {
+            ui.Text("Your devices", role: .caption, secondary: true)
+            for d in others {
+                ui.ListRow(
+                    d.label,
+                    icon: .monitor_smartphone,
+                    secondary: if d.online {
+                        if d.nearby { "On your network" } else { "Over the internet" }
+                    } else { "Away" },
+                    selected: host == d.id,
+                    tone: if d.online { .success } else { .neutral },
+                ) {
+                    on activate: set(host, d.id)
+                        .then(
+                            set(name, if name.trim() == "" { d.label } else { name }),
+                        )
+                }
+            }
+        }
+    }
+}
+
 /// The add and edit form. Save is the window bar's; problems show beside their fields once Save
 /// was pressed, and follow each edit after.
 view connection_form(
@@ -1159,6 +1186,7 @@ view connection_form(
                         )
                     }
                     if kind == .tilo {
+                        device_picker(name, host)
                         field("Device") {
                             ui.TextInput(
                                 bind: host,
