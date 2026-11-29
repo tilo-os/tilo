@@ -36,16 +36,17 @@ impl Served {
 impl Service for Served {
     fn resources(&self) -> Vec<ResourceSpec> {
         vec![offer::<SpareAction>(
-            tilo_resource::LiveRow::typed::<SpareRoot>(
-                RESOURCE,
-                crate::i18n::t("session-spares"),
-            )
-            .into_resource(),
+            tilo_resource::LiveRow::typed::<SpareRoot>(RESOURCE, crate::i18n::t("session-spares"))
+                .into_resource(),
         )]
     }
 
     fn read(&self, resource: &str) -> Option<Value> {
-        (resource == RESOURCE).then(|| reading(&SpareView { keeping: Self::keeping() }))
+        (resource == RESOURCE).then(|| {
+            reading(&SpareView {
+                keeping: Self::keeping(),
+            })
+        })
     }
 
     fn invoke(

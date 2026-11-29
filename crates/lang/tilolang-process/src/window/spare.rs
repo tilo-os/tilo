@@ -73,6 +73,9 @@ pub fn run() -> std::process::ExitCode {
         window,
         ..
     } = *binding;
+    // Where a bound window's time goes, said on the launch timing's own line: the module read,
+    // the surface's registration, the bind, and the window's connection, before its first frame.
+    let bound_at = std::time::Instant::now();
     let bound = match read_module(&app, module) {
         Ok(bound) => bound,
         Err(error) => {
@@ -80,22 +83,38 @@ pub fn run() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
+    let module_took = bound_at.elapsed();
+    let surface_at = std::time::Instant::now();
     if let (Some(surface), Some(hash)) = (surface, surface_hash.as_deref())
         && let Err(error) = register_surface(&app, surface, hash)
     {
         eprintln!("tilolang: {app}'s surface: {error}");
         return std::process::ExitCode::from(2);
     }
+    let surface_took = surface_at.elapsed();
+    let bind_at = std::time::Instant::now();
     if let Err(error) = super::bind(bound) {
         eprintln!("tilolang: {error}");
         return std::process::ExitCode::from(2);
     }
+    let bind_took = bind_at.elapsed();
     // A window bound with no shell beside it is one the daemon opened on a desktop that is not
     // Tilo's: no compositor of ours says when its first frame was shown, so it says so itself.
     if shell_ui.is_none() {
         tilo_startup_metrics::presents_itself(&app);
     }
+    let adopt_at = std::time::Instant::now();
     ui::window_link::adopt(link, window, shell_ui);
+    let adopt_took = adopt_at.elapsed();
+    tracing::info!(
+        target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+        app = %app,
+        module_us = module_took.as_micros() as u64,
+        surface_us = surface_took.as_micros() as u64,
+        bind_us = bind_took.as_micros() as u64,
+        adopt_us = adopt_took.as_micros() as u64,
+        "a spare window took its app"
+    );
     ui::launch::run_or_exit(&super::launch_spec());
     std::process::ExitCode::SUCCESS
 }
