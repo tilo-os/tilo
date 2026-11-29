@@ -54,7 +54,7 @@ image() {
     rm /tmp/cmdline-tools.zip
     yes | $sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=$sdk --licenses >/dev/null
     $sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=$sdk emulator platform-tools \
-      system-images;$api;google_apis;x86_64
+      'system-images;$api;google_apis;x86_64'
   "
   podman commit "$container-sdk" "$image" >/dev/null
   podman rm "$container-sdk" >/dev/null
