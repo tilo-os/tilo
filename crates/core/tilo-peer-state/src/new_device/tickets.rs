@@ -19,7 +19,8 @@
 //!   for that key ([`Tab::certificate`]); the tab reads it, and the certificate of the device it
 //!   enters through, when it follows its ticket. A tab that named its person is listed to that
 //!   person's devices without a ticket in hand ([`PENDING`] with no secret), so a page holding
-//!   their root approves it where it is.
+//!   their root approves it where it is. A device of theirs that keeps no root approves nothing:
+//!   it is answered `{signed: false}`, and the ticket waits for one of their devices that does.
 //!
 //! A page asks for its tickets and follows them with these same actions, over the link it reaches
 //! its host's actions on, in [`SCOPE`]: a tab that is signing in holds no certificate yet, so the
@@ -585,15 +586,23 @@ impl Tickets {
                         .map_err(|_| ActionCallError::refused(Refusal::Malformed.message()))
                 }),
             (_, Some(secret)) => {
-                let cert: DeviceCert = argument
-                    .get("cert")
-                    .cloned()
-                    .and_then(|cert| serde_json::from_value(cert).ok())
-                    .ok_or_else(|| {
-                        ActionCallError::refused(
-                            "signing a key in takes the certificate the person's root signed for it",
-                        )
-                    })?;
+                // A device of the person's that keeps no root signs nothing here: the
+                // ticket stays waiting for one of their devices that does, which the page
+                // following it asks, and the caller is told it was handed on.
+                let sign_in = self
+                    .sign_in(secret)
+                    .map_err(|why| ActionCallError::refused(why.message()))?;
+                sign_in
+                    .bind(person)
+                    .map_err(|why| ActionCallError::refused(why.message()))?;
+                let Some(cert) = argument.get("cert").filter(|cert| !cert.is_null()) else {
+                    return Ok(json!({"signed": false}));
+                };
+                let cert: DeviceCert = serde_json::from_value(cert.clone()).map_err(|_| {
+                    ActionCallError::refused(
+                        "signing a key in takes the certificate the person's root signed for it",
+                    )
+                })?;
                 let by = argument.get("label").and_then(Value::as_str);
                 self.approve(person, secret, cert, by)
                     .map_err(ActionCallError::refused)
