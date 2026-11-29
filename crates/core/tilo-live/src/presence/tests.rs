@@ -380,6 +380,21 @@ tilo_test_env::scenario! {
         assert!(board.hear([1; 32], &wave(1), 0.0));
         assert!(!board.hear([1; 32], &wave(1), 1.0), "the same wave again");
         assert!(board.hear([1; 32], &wave(2), 2.0), "a new wave");
+        // A wave from a build that stamps when it waved keeps that time on the member the bar
+        // reads, so a greeting still arriving late is told from one waved now.
+        let timed = said(Payload::WaveAt {
+            seq: 3,
+            target: "ada".into(),
+            sent_ms: 1_700_000_000_000,
+        });
+        assert!(board.hear([1; 32], &timed, 4.0), "a wave that knows when");
+        assert_eq!(
+            board
+                .present([1; 32])
+                .and_then(|member| member.wave.as_ref())
+                .map(|wave| wave.sent_ms),
+            Some(1_700_000_000_000)
+        );
         let key = PresenceKey::Tab { id: "draft".into() };
         let draft = Presence {
             app: "notes".into(),

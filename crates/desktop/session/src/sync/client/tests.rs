@@ -768,14 +768,31 @@ tilo_test_env::scenario! {
         let target = device(1).to_string();
         sync.wave(&target);
         sync.wave(&target);
-        let waves: Vec<(u32, String)> = payloads(&sync)
+        let waves: Vec<(u32, String, u64)> = payloads(&sync)
             .into_iter()
             .filter_map(|payload| match payload {
-                Payload::Wave { seq, target } => Some((seq, target)),
+                Payload::WaveAt {
+                    seq,
+                    target,
+                    sent_ms,
+                } => Some((seq, target, sent_ms)),
+                Payload::Wave { seq, target } => Some((seq, target, 0)),
                 _ => None,
             })
             .collect();
-        assert_eq!(waves, vec![(1, target.clone()), (2, target)]);
+        assert_eq!(
+            waves
+                .iter()
+                .map(|(seq, target, _)| (*seq, target.clone()))
+                .collect::<Vec<_>>(),
+            vec![(1, target.clone()), (2, target)]
+        );
+        // Every wave carries when it was waved, so the person it reaches can tell a frame that
+        // crossed a slow network from one waved long ago.
+        assert!(
+            waves.iter().all(|(_, _, sent_ms)| *sent_ms > 0),
+            "a wave keeps the time it was waved: {waves:?}"
+        );
         assert_eq!(
             sync.own_here().wave.map(|wave| wave.seq),
             Some(2),

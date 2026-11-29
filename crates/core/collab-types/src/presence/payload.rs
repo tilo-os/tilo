@@ -169,6 +169,7 @@ impl PresencePayload {
             | Payload::Chat { .. }
             | Payload::Reaction { .. }
             | Payload::Wave { .. }
+            | Payload::WaveAt { .. }
             | Payload::Following { .. }
             | Payload::Person { .. }
             | Payload::Profile { .. }

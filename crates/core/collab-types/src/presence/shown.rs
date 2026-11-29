@@ -27,6 +27,11 @@ pub struct ShownWave {
     pub seq: u32,
     /// The member it is for, by their publisher.
     pub target: String,
+    /// When the sender waved, in milliseconds since the Unix epoch. `0` where the frame that
+    /// carried it had no time (a greeting from a build before it): old, and never news on first
+    /// hearing.
+    #[serde(default)]
+    pub sent_ms: u64,
 }
 
 /// Where a member's pointer is over a tile, and how long ago they said it.

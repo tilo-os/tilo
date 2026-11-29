@@ -51,7 +51,8 @@ impl Part {
             collab_types::presence::Payload::Availability { .. } => Self::Availability,
             collab_types::presence::Payload::Status { .. } => Self::Status,
             collab_types::presence::Payload::Following { .. } => Self::Following,
-            collab_types::presence::Payload::Wave { seq, .. } => Self::Wave(*seq),
+            collab_types::presence::Payload::Wave { seq, .. }
+            | collab_types::presence::Payload::WaveAt { seq, .. } => Self::Wave(*seq),
             collab_types::presence::Payload::Pointer { .. }
             | collab_types::presence::Payload::Left
                 if matches!(frame.key, PresenceKey::Pointer { .. }) =>

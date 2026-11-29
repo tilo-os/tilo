@@ -170,6 +170,18 @@ pub enum PeerPresencePayload {
         wide: f32,
         tall: f32,
     },
+    /// The sender waved at `target` at `sent_ms` (milliseconds since the Unix epoch): a wave is
+    /// news where it reaches the person within the moment the bar shows it, however late the frame
+    /// that first carries it, and a wave already old when it arrives is not news at all. The same
+    /// `seq` restated is the same wave.
+    ///
+    /// Appended so new decoders continue to read every older postcard frame; an older peer rejects
+    /// only the wave, which it cannot read a time for.
+    WaveAt {
+        seq: u32,
+        target: String,
+        sent_ms: u64,
+    },
 }
 
 #[cfg(test)]

@@ -831,9 +831,10 @@ impl Board {
         {
             self.schedule.push(Presence::desktop(
                 workspace.clone(),
-                Payload::Wave {
+                Payload::WaveAt {
                     seq: wave.seq,
                     target: wave.target.clone(),
+                    sent_ms: wave.sent_ms,
                 },
             ));
         }
@@ -1128,6 +1129,23 @@ impl Board {
         self.listened_ms = Some(self.listened_ms.map_or(now_ms, |last| last.max(now_ms)));
     }
 
+    /// A wave said by `from` at `sent_ms` (`0` from a build before the wave carried its time).
+    fn heard_wave(&mut self, from: Device, seq: u32, target: &str, sent_ms: u64) -> bool {
+        self.touch(from, |member| {
+            // A repeat of a wave said before is the same wave, never
+            // a newer one arriving late.
+            if member.wave.as_ref().is_some_and(|held| held.seq >= seq) {
+                return false;
+            }
+            member.wave = Some(Wave {
+                seq,
+                target: target.to_owned(),
+                sent_ms,
+            });
+            true
+        })
+    }
+
     /// Take one member's frame into what is known of them.
     fn take(&mut self, from: Device, frame: &Presence, now_ms: f64) -> bool {
         if frame.app != DESKTOP_APP {
@@ -1195,18 +1213,14 @@ impl Board {
                 Payload::Following { target } => self.touch(from, |member| {
                     std::mem::replace(&mut member.following, target.clone()) != member.following
                 }),
-                Payload::Wave { seq, target } => self.touch(from, |member| {
-                    // A repeat of a wave said before is the same wave, never
-                    // a newer one arriving late.
-                    if member.wave.as_ref().is_some_and(|held| held.seq >= *seq) {
-                        return false;
-                    }
-                    member.wave = Some(Wave {
-                        seq: *seq,
-                        target: target.clone(),
-                    });
-                    true
-                }),
+                Payload::WaveAt {
+                    seq,
+                    target,
+                    sent_ms,
+                } => self.heard_wave(from, *seq, target, *sent_ms),
+                // A greeting from a build before the wave carried its time: it shows where it
+                // is heard and re-stated, and never counts as happening now on first hearing.
+                Payload::Wave { seq, target } => self.heard_wave(from, *seq, target, 0),
                 // The person's own name for themselves: what everyone here
                 // calls them, on whichever device they say it.
                 Payload::Person { name } => self.touch(from, |member| {

@@ -683,6 +683,7 @@ impl Presence {
         let wave = self.sent_wave.borrow().as_ref().map(|wave| presence::Wave {
             seq: wave.seq,
             target: wave.target.clone(),
+            sent_ms: wave.sent_ms,
         });
         let mut word = self.own.borrow().word(&self.device, wave);
         let says = self.says.borrow();
@@ -763,6 +764,9 @@ impl Presence {
         *self.sent_wave.borrow_mut() = Some(presence::Wave {
             seq,
             target: target.to_owned(),
+            // The wave's own time: the bar shows it where it reaches the person within the moment
+            // it shows one, however late the frame carrying it, and never once it is old.
+            sent_ms: tilo_clock::unix_now_ms(),
         });
         self.say_own();
     }

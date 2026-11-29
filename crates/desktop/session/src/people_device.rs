@@ -35,7 +35,8 @@ pub(crate) const RESOURCE: &str = "session:people";
 pub(crate) const SELF: &str = "self";
 
 /// How long the bar says who waved at the person: the waver's face bounces meanwhile.
-pub(crate) const WAVE_SHOWN: ui::time::Duration = ui::time::Duration::from_secs(6);
+pub(crate) const WAVE_SHOWN: ui::time::Duration =
+    ui::time::Duration::from_millis(tilo_session_core::desktop::here::WAVE_SHOWN_MS);
 /// How long the wave this person sent shows as sent on the row it went to.
 pub(crate) const WAVE_SENT_SHOWN: ui::time::Duration = ui::time::Duration::from_millis(2400);
 /// How long the bar says who arrived where the person is.

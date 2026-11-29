@@ -18,6 +18,10 @@ use super::{HereState, LiveMember};
 /// and waving at them again waits.
 pub const WAVE_AGAIN_MS: u64 = 60_000;
 
+/// How long the bar shows a wave it hears: the window in which a wave is news, counted from when
+/// its sender waved, however late the frame that first carries it arrives.
+pub const WAVE_SHOWN_MS: u64 = 6_000;
+
 /// A wave as a member's presence carries it.
 pub use collab_types::presence::ShownWave as Wave;
 
@@ -40,17 +44,28 @@ pub struct WaveEar {
 impl WaveEar {
     /// Whether `publisher` 's presence, carrying `wave` , brings a new wave at the person listening
     /// (`for_me` says whether a publisher is one of their devices). Called with every presence
-    /// heard, wave or not: the first one heard from a publisher only sets where its count stands.
+    /// heard, wave or not: a wave whose time is within the window the bar shows one is news the
+    /// first time its count is heard, however late the frame that carries it; one from a build
+    /// before the wave carried its time is news only where its count moved since it was heard.
     pub fn hear(
         &mut self,
         publisher: &str,
         wave: Option<&Wave>,
+        now_ms: u64,
         for_me: impl Fn(&str) -> bool,
     ) -> bool {
         let seq = wave.map(|wave| wave.seq);
         let previous = self.seen.insert(publisher.to_owned(), seq);
         wave.is_some_and(|wave| {
-            previous.is_some_and(|previous| previous != seq) && for_me(&wave.target)
+            // A wave is news while it is one: waved within the window the bar shows one, however
+            // late the frame that first carries it arrives. A greeting from a build before the
+            // wave carried its time has none, and is news only where its count moved here.
+            let news = if wave.sent_ms == 0 {
+                previous.is_some_and(|previous| previous != seq)
+            } else {
+                previous != Some(seq) && now_ms.saturating_sub(wave.sent_ms) <= WAVE_SHOWN_MS
+            };
+            news && for_me(&wave.target)
         })
     }
 }
@@ -77,6 +92,7 @@ impl WaveOut {
         let wave = Wave {
             seq,
             target: target.to_owned(),
+            sent_ms: now_ms,
         };
         self.sent = Some(wave.clone());
         self.waved_at.insert(target.to_owned(), now_ms);
@@ -122,8 +138,9 @@ impl HereState {
     pub(super) fn hear_waves(&mut self, members: &[LiveMember]) {
         let mut heard = Vec::new();
         let mut ear = std::mem::take(&mut self.waves.ear);
+        let now_ms = tilo_clock::unix_now_ms();
         for member in members {
-            let new = ear.hear(&member.publisher, member.wave.as_ref(), |target| {
+            let new = ear.hear(&member.publisher, member.wave.as_ref(), now_ms, |target| {
                 self.is_own_person(target)
             });
             if !new || member.kind == "agent" {
@@ -176,17 +193,37 @@ mod tests {
     use super::super::LiveMember;
     use super::*;
 
+    /// A member carrying a wave waved just now.
     fn member(publisher: &str, label: &str, wave: Option<(u32, &str)>) -> LiveMember {
+        match wave {
+            Some((seq, target)) => waved(publisher, label, seq, target, tilo_clock::unix_now_ms()),
+            None => LiveMember {
+                publisher: publisher.into(),
+                kind: "person".into(),
+                label: label.into(),
+                ..LiveMember::default()
+            },
+        }
+    }
+
+    fn waved(publisher: &str, label: &str, seq: u32, target: &str, sent_ms: u64) -> LiveMember {
         LiveMember {
             publisher: publisher.into(),
             kind: "person".into(),
             label: label.into(),
-            wave: wave.map(|(seq, target)| Wave {
+            wave: Some(Wave {
                 seq,
                 target: target.into(),
+                sent_ms,
             }),
             ..LiveMember::default()
         }
+    }
+
+    /// A wave waved `ago_ms` ago, and carried in the frame that reaches this page now.
+    fn waved_ago(publisher: &str, label: &str, seq: u32, target: &str, ago_ms: u64) -> LiveMember {
+        let now = tilo_clock::unix_now_ms();
+        waved(publisher, label, seq, target, now.saturating_sub(ago_ms))
     }
 
     fn here() -> HereState {
@@ -205,8 +242,18 @@ mod tests {
         // A wave already there when the page arrived is not news; a new one at this person shows once,
         // however often the frame is restated, and a wave at someone else shows nothing here.
         {
-            let mut here = here();
-            assert!(here.take_waves().is_empty(), "already there on arrival");
+            let mut here = HereState::default();
+            here.set_members(
+                Some(member("me", "Kim", None)),
+                Some(vec![waved_ago(
+                    "ada",
+                    "Ada",
+                    4,
+                    "me",
+                    WAVE_SHOWN_MS + 5_000,
+                )]),
+            );
+            assert!(here.take_waves().is_empty(), "waved long ago on arrival");
             here.set_members(
                 Some(member("me", "Kim", None)),
                 Some(vec![member("ada", "Ada", Some((5, "me")))]),
@@ -244,6 +291,34 @@ mod tests {
             assert_eq!(here.take_waves().len(), 1);
         }
 
+        phase a_late_arrival_with_an_old_wave_hears_nothing;
+        // Joining after a wave was waved: the frame carries it, and it is no longer news.
+        {
+            let mut here = HereState::default();
+            here.set_members(
+                Some(member("me", "Kim", None)),
+                Some(vec![waved_ago("ada", "Ada", 7, "me", WAVE_SHOWN_MS + 1)]),
+            );
+            assert!(here.take_waves().is_empty(), "an old wave on arrival");
+            // Waving again, now, is news all the same.
+            here.set_members(
+                Some(member("me", "Kim", None)),
+                Some(vec![member("ada", "Ada", Some((8, "me")))]),
+            );
+            assert_eq!(here.take_waves().len(), 1);
+        }
+
+        phase a_late_arrival_waving_now_hears_it;
+        // Joining while the wave is still within the window the bar shows one: it shows.
+        {
+            let mut here = HereState::default();
+            here.set_members(
+                Some(member("me", "Kim", None)),
+                Some(vec![waved_ago("ada", "Ada", 3, "me", WAVE_SHOWN_MS - 1_000)]),
+            );
+            assert_eq!(here.take_waves().len(), 1);
+        }
+
         phase a_wave_at_another_device_of_this_person_reaches_them;
         {
             let mut here = HereState::default();
@@ -272,7 +347,8 @@ mod tests {
                 here.sent_wave(),
                 Some(&Wave {
                     seq: 1,
-                    target: "ada".into()
+                    target: "ada".into(),
+                    sent_ms: 1_000,
                 })
             );
             assert!(!here.wave_at("ada", 2_000), "not again so soon");

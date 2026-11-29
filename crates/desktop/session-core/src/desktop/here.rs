@@ -30,7 +30,7 @@ pub use collab_types::presence::{
     ShownFocus as Focus, ShownLayout as MemberLayout, ShownWindow as MemberWindow,
 };
 pub use screen::{Screen, ScreenWindow};
-pub use waves::{WAVE_AGAIN_MS, Wave, WaveEar, WaveFrom, WaveOut};
+pub use waves::{WAVE_AGAIN_MS, WAVE_SHOWN_MS, Wave, WaveEar, WaveFrom, WaveOut};
 
 /// The most bytes of a person's own words, as their live presence carries them (a member's
 /// activity line).
