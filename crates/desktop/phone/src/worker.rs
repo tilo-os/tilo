@@ -345,6 +345,16 @@ fn tell(
     }
 }
 
+/// What a failed sign-in or start says, kept for the view's banner and said in the log too: a
+/// person reads the banner, and whoever reads the device's log reads the same why.
+fn said_refusal(result: anyhow::Result<()>, what: &str) -> Option<String> {
+    result.err().map(|error| {
+        let why = format!("{error:#}");
+        tracing::warn!(refused = %why, "{what}");
+        why
+    })
+}
+
 fn serve(
     mut device: Device,
     asked: &Receiver<Ask>,
@@ -448,12 +458,14 @@ fn serve(
         }
         match asked.recv_timeout(READ_AGAIN) {
             Ok(Ask::LogIn(ticket)) => {
-                told = device
-                    .log_in(&ticket, &label())
-                    .err()
-                    .map(|error| format!("{error:#}"));
+                told = said_refusal(
+                    device.log_in(&ticket, &label()),
+                    "the phone's sign-in was refused",
+                );
             }
-            Ok(Ask::Found) => told = device.found().err().map(|error| format!("{error:#}")),
+            Ok(Ask::Found) => {
+                told = said_refusal(device.found(), "the phone could not start its person");
+            }
             Ok(Ask::Workspace(chosen)) => picked = Some(chosen),
             // A file provider's ask is answered here and changes nothing the view shows.
             Ok(Ask::Files(work)) => work(&mut device),
