@@ -2507,17 +2507,32 @@ class Walk:
         return {"pressed": target.get("identity") or target["name"],
                 "pressed_ms_after_launch": pressed, "rect": target["rect"]}
 
+    #: How long `press_any` waits for one of its controls to be offered: a press
+    #: just before it may have made the control — a tab's content, a page a
+    #: button opened — and a person presses it once they see it, not before.
+    PRESS_ANY_WITHIN = 5.0
+
     def op_press_any(self, value) -> dict:
         """Press the first of `selectors` the version offers, and say which: a
-        step whose control one version draws and the other does not. Finding
-        none is the finding, and the walk goes on."""
+        step whose control one version draws and the other does not. A control
+        the press before it made is waited for as a person waits to see it.
+        Finding none is the finding, and the walk goes on."""
         offered = [s for s in map(lambda o: alternative(o, self.variant), value) if s]
-        listed = targets_of(self.session, offered)
-        for selector in offered:
-            if named_in(listed, selector) is not None:
-                press(self.session, selector)
-                return {"pressed": selector}
-        return {"pressed": None, "offered_none": offered}
+
+        def first_offered():
+            listed = targets_of(self.session, offered)
+            for selector in offered:
+                if named_in(listed, selector) is not None:
+                    return selector
+            return None
+
+        try:
+            selector = until_shown(f"a control of {offered}", first_offered,
+                                   self.PRESS_ANY_WITHIN, 0.05)
+        except Failed:
+            return {"pressed": None, "offered_none": offered}
+        press(self.session, selector)
+        return {"pressed": selector}
 
     def op_offered(self, value) -> dict:
         """Which of `selectors` the version offers now, without pressing one."""

@@ -783,16 +783,18 @@ view key_word(s: session.Setup, at: Int) {
 template view key_answer(s: session.Setup, i: Int, typed: State<Text>) {
     stack(gap: .tight, fill: 1.0) {
         ui.Text("Word {check_at(s, i)}", role: .label)
-        ui.TextInput(
-            bind: typed,
-            verbatim: true,
-            mistakes: if s.key_wrong.at(i) == .some(true) { [0, typed.len()] } else { [] },
-        ) {
-            on changed(answer): session.enter_secret(
-                s,
-                field: "recovery-key-word-{i + 1}",
-                value: answer,
-            )
+        ui.Labelled("Word {check_at(s, i)}") {
+            ui.TextInput(
+                bind: typed,
+                verbatim: true,
+                mistakes: if s.key_wrong.at(i) == .some(true) { [0, typed.len()] } else { [] },
+            ) {
+                on changed(answer): session.enter_secret(
+                    s,
+                    field: "recovery-key-word-{i + 1}",
+                    value: answer,
+                )
+            }
         }
     }
 }

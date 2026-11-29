@@ -223,7 +223,7 @@ view talk(t: Talk) {
         text("{n} more")
         button("Toggle", on: set(open, not open))
         button("More", on: set(n, n + 1))
-        input(bind: draft)
+        input(bind: draft, placeholder: "Say something")
         button("Send", on: set_said(t, "{draft}!"))
     }
 }

@@ -386,6 +386,9 @@ pub(crate) struct Checker<'a> {
     /// The `key:` a control just read, with where it stands: what its block's press, lowered after
     /// its arguments, is matched to ([`Self::key_presses`]).
     last_shortcut: Option<(String, Span)>,
+    /// How many `ui.Labelled` captions the control being checked stands in: the caption names a
+    /// field that has no name of its own (E152).
+    labelled: u32,
 }
 
 /// The functions of `module` whose body is one expression, by name: what a predicate reads in
@@ -492,6 +495,7 @@ fn lower(
         ops: std::collections::HashMap::new(),
         control_keys: Vec::new(),
         last_shortcut: None,
+        labelled: 0,
     };
     for item in &module.items {
         if let Item::Op(op) = item {
@@ -787,6 +791,7 @@ pub fn check_block_expr(env: &Env, e: &ast::Expr, diags: &mut Vec<Diagnostic>) -
         ops: std::collections::HashMap::new(),
         control_keys: Vec::new(),
         last_shortcut: None,
+        labelled: 0,
     };
     c.begin(Ctx::Block, &[], Ty::Unit, "b_main");
     c.st.proposes = true;
@@ -853,6 +858,7 @@ pub fn check_block_ui(env: &Env, body: &[ast::UiStmt], diags: &mut Vec<Diagnosti
         ops: std::collections::HashMap::new(),
         control_keys: Vec::new(),
         last_shortcut: None,
+        labelled: 0,
     };
     c.begin(Ctx::Block, &[], Ty::View, "block");
     c.view_body(body);

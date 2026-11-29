@@ -382,7 +382,7 @@ tilo_test_env::scenario! {
     // `set(name, value)` usable in `on:`."
     {
         let c = crate::common::compile_body(
-            "enum Order {\n    recent\n    title\n}\nview v() {\n    state order: Order = .recent\n    state query: Text\n    state open: Bool = false\n    stack {\n        input(bind: query)\n        checkbox(\"Open\", bind: open)\n        button(\"By title\", on: set(order, .title))\n        if order == .title {\n            text(query)\n        }\n    }\n}",
+            "enum Order {\n    recent\n    title\n}\nview v() {\n    state order: Order = .recent\n    state query: Text\n    state open: Bool = false\n    stack {\n        input(bind: query, placeholder: \"Query\")\n        checkbox(\"Open\", bind: open)\n        button(\"By title\", on: set(order, .title))\n        if order == .title {\n            text(query)\n        }\n    }\n}",
         );
         crate::common::validate(&c.wasm);
         let state = &c.meta.views[0].state;

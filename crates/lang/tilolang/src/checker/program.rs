@@ -64,6 +64,7 @@ pub fn check_program(
         ops: std::collections::HashMap::new(),
         control_keys: Vec::new(),
         last_shortcut: None,
+        labelled: 0,
     };
     c.begin(Ctx::Program, params, Ty::Unit, export);
     c.st.written = Written::Program;

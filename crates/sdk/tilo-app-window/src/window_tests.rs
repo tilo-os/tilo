@@ -2026,6 +2026,47 @@ fn a_fields_select_all_stays_in_the_field() {
     assert!(fired(&mut app).is_empty(), "the keys ran no action");
 }
 
+/// A caption a view places beside a field names it: the name the field found for itself — the
+/// word of the record's field it edits, or the words it shows to type — is what a caption names
+/// over, so a person reaches the field by the words they read beside it.
+#[test]
+fn a_caption_beside_a_field_names_it() {
+    let mut field = UiNode::empty("ui.TextInput", "field");
+    field.binding = Some(crate::Binding {
+        field: Some(("doc/notes:a".to_owned(), "key".to_owned())),
+        kind: Some("api-tester.Row".to_owned()),
+        name: "Key".to_owned(),
+    });
+    field.props.insert("bind".to_owned(), Value::text("value"));
+    field
+        .props
+        .insert("placeholder".to_owned(), Value::text("Header name"));
+    let mut label = UiNode::empty("ui.Labelled", "label");
+    label
+        .props
+        .insert("label".to_owned(), Value::text("Header name"));
+    label.children.push(field);
+    let mut page = UiNode::empty("stack", "page");
+    page.children.push(label);
+    let page = vec![
+        ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree: page,
+            front: None,
+            capture_protected: false,
+        },
+        ToUi::Bound {
+            level: Level::Root,
+            key: "field".to_owned(),
+            value: Value::text(""),
+            acked: 0,
+        },
+    ];
+    let (_app, harness) = drawn(&page);
+    node_named(&harness, "Header name");
+}
+
 fn bound_page(kind: &str, props: &[(&str, Value)], value: Value) -> Vec<ToUi> {
     bound_page_to(kind, props, value, "doc/notes:a")
 }

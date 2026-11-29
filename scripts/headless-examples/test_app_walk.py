@@ -737,6 +737,46 @@ class AskingOnlyForTheControlsAStepNames(unittest.TestCase):
         self.assertEqual(session.asks[0]["identities"], ["root\x1fedit"])
 
 
+class APressOfAControlTheStepBeforeRevealed(unittest.TestCase):
+    """A control the press before it made — a tab's content, a sheet a button opened — is
+    offered a frame or more after that press: the walk waits to see it, as a person does, and
+    presses it then, never pressing before it stands."""
+
+    class Session:
+        def __init__(self, offered_after):
+            self.offered_after = offered_after
+            self.looks = 0
+            self.pressed = []
+
+        def targets(self, names=(), identities=(), prefixes=(), doing=None):
+            self.looks += 1
+            if self.looks <= self.offered_after:
+                return []
+            return [{"name": "Add header", "rect": [0, 0, 10, 10]}]
+
+        def click_named(self, name, verb="activate"):
+            self.pressed.append(name)
+            return {"ok": {}}
+
+    def walked(self, session):
+        walked = walk.Walk({"tl": {"id": "so.tilo.api-tester"}, "steps": []}, "tl",
+                           Path("/nonexistent"), Path("/nonexistent"), session=session)
+        walked.PRESS_ANY_WITHIN = 0.2
+        return walked
+
+    def test_it_waits_for_the_control_to_be_offered_and_presses_it(self):
+        session = self.Session(offered_after=2)
+        found = self.walked(session).op({"press_any": ["Add header"]})
+        self.assertEqual(found, {"pressed": "Add header"})
+        self.assertEqual(session.pressed, ["Add header"])
+
+    def test_a_control_never_offered_is_the_finding(self):
+        session = self.Session(offered_after=10_000)
+        found = self.walked(session).op({"press_any": ["Add header"]})
+        self.assertEqual(found, {"pressed": None, "offered_none": ["Add header"]})
+        self.assertEqual(session.pressed, [])
+
+
 class AStepThatListedItsControls(unittest.TestCase):
     """A step whose last op lists every control hands that look to the step's own end: the
     blank-window check and the controls it records read it instead of asking again."""

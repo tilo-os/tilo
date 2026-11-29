@@ -272,11 +272,11 @@ view v(nb: Notebook) {
         ));
         validate(&c.wasm);
         let (code, _) = one_error(&with_note(
-            "view v(n: Note) {\n    ui.TextInput(bind: n.done)\n}",
+            "view v(n: Note) {\n    ui.TextInput(bind: n.done, placeholder: \"Done\")\n}",
         ));
         assert_eq!(code, "E062");
         let (code, _) = one_error(&with_note(
-            "view v(n: Note) {\n    ui.TextInput(bind: \"fixed\")\n}",
+            "view v(n: Note) {\n    ui.TextInput(bind: \"fixed\", placeholder: \"Fixed\")\n}",
         ));
         assert_eq!(code, "E062");
     }
@@ -286,10 +286,10 @@ view v(nb: Notebook) {
     // is no argument, and the error says what to write.
     {
         for src in [
-            "view v(n: Note) {\n    ui.TextInput(value: n.title)\n}",
+            "view v(n: Note) {\n    ui.TextInput(value: n.title, placeholder: \"Title\")\n}",
             "view v(n: Note) {\n    ui.Checkbox(value: n.done)\n}",
             "view v(n: Note) {\n    checkbox(value: n.done)\n}",
-            "view v() {\n    state query: Text\n    input(value: query)\n}",
+            "view v() {\n    state query: Text\n    input(value: query, placeholder: \"Query\")\n}",
         ] {
             let (code, message) = one_error(&with_note(src));
             assert_eq!(code, "E063", "{src}");
@@ -1111,5 +1111,66 @@ tilo_test_env::scenario! {
         )
         .unwrap_or_else(|d| panic!("the caller compiles: {d:#?}"));
         validate(&caller.wasm);
+    }
+}
+
+tilo_test_env::scenario! {
+    /// A text field nobody can name is a field a screen reader and an agent cannot reach (E152):
+    /// a caption names it, or the record's field it binds, or the words it says to type.
+    fn a_field_nobody_can_name_is_refused;
+
+    phase a_field_bound_to_view_state_alone_is_refused;
+    {
+        let (code, message) = one_error(&with_note(
+            r"view search() {
+    state query: Text
+    ui.TextInput(bind: query)
+}",
+        ));
+        assert_eq!(code, "E152", "{message}");
+        assert!(message.contains("nobody can name"), "{message}");
+        assert!(
+            message.contains("ui.Labelled"),
+            "the message says how to name it: {message}"
+        );
+    }
+
+    phase a_caption_or_a_placeholder_names_it;
+    {
+        for named in [
+            r#"view search() {
+    state query: Text
+    ui.Labelled("Search") {
+        ui.TextInput(bind: query)
+    }
+}"#,
+            r#"view search() {
+    state query: Text
+    ui.TextInput(bind: query, placeholder: "Search the notes")
+}"#,
+        ] {
+            assert!(errors(&with_note(named)).is_empty(), "{named}");
+        }
+    }
+
+    phase a_record_field_names_the_control_that_edits_it;
+    {
+        assert!(
+            errors(&with_note(
+                r"view title_of(n: Note) {
+    ui.TextInput(bind: n.title)
+}",
+            ))
+            .is_empty()
+        );
+        // A field that shows text it only reads names itself by it.
+        assert!(
+            errors(&with_note(
+                r#"view shown() {
+    ui.TextInput(text: "read only")
+}"#,
+            ))
+            .is_empty()
+        );
     }
 }

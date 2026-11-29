@@ -423,6 +423,7 @@ d-vsaswu4a = Seitenansicht
     .w-address-and-search = Adresse und Suche
     .w-questions = Fragen
     .w-page = Seite
+    .w-your-answer = Deine Antwort
     .w-history = Verlauf
     .w-bookmarks = Lesezeichen
     .w-print = Drucken

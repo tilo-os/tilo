@@ -3663,7 +3663,9 @@ view page_view(p: Page) {
                             body: {
                                 ui.Text(ask.message)
                                 if ask.kind == "prompt" {
-                                    ui.TextInput(bind: answer_text, autofocus: true) {
+                                    ui.Labelled("Your answer") {
+                                        ui.TextInput(bind: answer_text, autofocus: true) {
+                                        }
                                     }
                                 }
                             }

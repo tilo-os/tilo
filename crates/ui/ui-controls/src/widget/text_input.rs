@@ -459,6 +459,10 @@ pub struct TextInput {
     context_menu: Box<ContextMenu>,
     context_actions: Vec<Option<CtxAction>>,
     accessible_name: String,
+    /// The name is one the field found for itself (the word of the field it edits, or the words
+    /// it shows to type) rather than words a view gave it: a caption placed beside it
+    /// ([`crate::widget::Labelled`]) names it instead.
+    accessible_name_found: bool,
     placeholder: String,
     /// A sentence under the field: what is wrong with it, or a hint. It stands on the field's
     /// own text inset, and the line it takes is reserved, so showing it never moves the field:
@@ -817,6 +821,7 @@ impl TextInput {
             context_menu: Box::new(ContextMenu::new()),
             context_actions: Vec::new(),
             accessible_name: String::new(),
+            accessible_name_found: false,
             placeholder: String::new(),
             message: None,
             message_tone: MessageTone::Neutral,
@@ -3882,12 +3887,30 @@ impl TextInput {
     #[must_use]
     pub fn with_accessible_name(mut self, name: impl Into<String>) -> Self {
         self.accessible_name = name.into();
+        self.accessible_name_found = false;
+        self
+    }
+
+    /// [`Self::with_accessible_name`] for a name the field found for itself rather than words a
+    /// view gave it: a caption the view places beside it names it over this one.
+    #[must_use]
+    pub fn with_found_accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.accessible_name = name.into();
+        self.accessible_name_found = true;
         self
     }
 
     pub fn set_accessible_name(&mut self, name: impl Into<String>) {
         self.repaint = true;
         self.accessible_name = name.into();
+        self.accessible_name_found = false;
+    }
+
+    /// [`Self::set_accessible_name`] for a name the field found for itself.
+    pub fn set_found_accessible_name(&mut self, name: impl Into<String>) {
+        self.repaint = true;
+        self.accessible_name = name.into();
+        self.accessible_name_found = true;
     }
 
     pub fn set_placeholder(&mut self, hint: &str) {
@@ -6015,14 +6038,19 @@ impl Widget for TextInput {
             node = node.with_text_selection(self.core.anchor(), self.core.caret());
         }
         if !self.accessible_name.is_empty() {
-            node = node.with_name(widget_text(&self.accessible_name));
+            let name = widget_text(&self.accessible_name);
+            node = if self.accessible_name_found {
+                node.with_found_name(name)
+            } else {
+                node.with_name(name)
+            };
             // An empty field shows its placeholder where the text goes (a note's heading shows
             // what the note is called until it is given a title): a reader is told it as well.
             if self.text.is_empty() && !self.placeholder.is_empty() {
                 node = node.with_description(widget_text(&self.placeholder));
             }
         } else if !self.placeholder.is_empty() {
-            node = node.with_name(widget_text(&self.placeholder));
+            node = node.with_found_name(widget_text(&self.placeholder));
         }
         // What the field says of itself under it is its description: a refusal, or the hint.
         if let Some(message) = self.message.as_deref().filter(|it| !it.trim().is_empty()) {

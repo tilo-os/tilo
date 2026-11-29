@@ -269,8 +269,17 @@ impl Checker<'_> {
         if d.name == "RichInput" && !given.contains("people") {
             self.drawer_props(n, span);
         }
+        if d.name == "TextInput" && self.labelled == 0 {
+            self.field_is_named(d, args, span);
+        }
         if let Some(block) = &c.block {
+            if d.name == "Labelled" {
+                self.labelled = self.labelled.saturating_add(1);
+            }
             self.component_block(n, d, block, span);
+            if d.name == "Labelled" {
+                self.labelled = self.labelled.saturating_sub(1);
+            }
         }
         // The key this control declares is no conflict when its press runs the very action that
         // answers it, as a menu row for an action shows the action's own key.
@@ -278,6 +287,37 @@ impl Checker<'_> {
             self.key_presses(&key, at, answered);
         }
         n
+    }
+
+    /// A text field nobody can name is a field a screen reader and an agent cannot reach (E152):
+    /// it must stand under a caption (`ui.Labelled`), bind a record's field (whose word names it),
+    /// show `text:` it only reads, or say what to type (`placeholder:`). A field bound to view
+    /// state alone, with none of those, has no name at all.
+    fn field_is_named(&mut self, d: &Description, args: &[ast::Arg], span: Span) {
+        let named = args.iter().any(|a| {
+            match a.name.as_ref().map(|id| id.name.as_str()) {
+                // A record's field names the control that edits it.
+                Some("bind") => self.bound_place(&a.value).is_some(),
+                // Words the view wrote: what to type, or text the field only reads.
+                Some("placeholder" | "text") => true,
+                // A document's title edits the words it shows, and the type's field names it.
+                Some("title") => matches!(a.value.kind, ast::ExprKind::Bool(true)),
+                _ => false,
+            }
+        });
+        if !named {
+            self.err(
+                "E152",
+                span,
+                format!(
+                    "{} is a field nobody can name: a screen reader and an agent cannot reach it. \
+                     Name it with a caption — `ui.Labelled(\"Header name\") {{ {}(...) }}` — bind it \
+                     to a record's field, which names it, or say what to type (`placeholder:`)",
+                    shown(d),
+                    crate::toolkit::kind(&d.name)
+                ),
+            );
+        }
     }
 
     /// The cases a field bound to the enum `enum_key` offers: the enum's own, each as the enum

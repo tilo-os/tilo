@@ -224,6 +224,8 @@ impl Described for TextInput {
             (by, note)
         });
         let placeholder = placeholder.unwrap_or_default();
+        // A name the field found for itself — the word of the field it edits, else the words it
+        // shows to type — which a caption the view places beside it (`ui.Labelled`) names over.
         let name = if value.name.is_empty() {
             placeholder.clone()
         } else {
@@ -234,7 +236,7 @@ impl Described for TextInput {
             .with_id(key)
             .with_presence_path(value.path.clone())
             .on_change(move |text| edits.edited(Value::Text(text.to_owned())))
-            .with_accessible_name(&name)
+            .with_found_accessible_name(&name)
             .with_placeholder(&placeholder)
             .with_change(change)
             .disabled(!enabled)
@@ -342,12 +344,14 @@ impl Described for TextInput {
         let edits = value.clone();
         self.set_on_change(move |text| edits.edited(Value::Text(text.to_owned())));
         let placeholder = placeholder.unwrap_or_default();
+        // A name the field found for itself — the word of the field it edits, else the words it
+        // shows to type — which a caption the view places beside it (`ui.Labelled`) names over.
         let name = if value.name.is_empty() {
             placeholder.clone()
         } else {
             value.name.clone()
         };
-        self.set_accessible_name(name);
+        self.set_found_accessible_name(name);
         self.set_placeholder(&placeholder);
         self.set_disabled(!enabled);
         if autofocus {

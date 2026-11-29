@@ -613,7 +613,7 @@ tilo_test_env::scenario! {
     {
         let form = |state: &str, bind: &str| {
             format!(
-                "type Desk {{\n    name: Text\n}}\n\nview form(d: Desk) {{\n    state typed: {state}\n    ui.TextInput(bind: {bind})\n}}\n"
+                "type Desk {{\n    name: Text\n}}\n\nview form(d: Desk) {{\n    state typed: {state}\n    ui.TextInput(bind: {bind}, placeholder: \"Value\")\n}}\n"
             )
         };
         expect("E062", &form("List<Int> = []", "typed.at(0)"));

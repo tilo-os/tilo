@@ -540,7 +540,9 @@ view source_start(g: Migration) {
                     }
                 }
                 field("Password or key", help: "Kept in this computer's vault.") {
-                    ui.TextInput(bind: secret, secret: true)
+                    ui.Labelled("Password or key") {
+                        ui.TextInput(bind: secret, secret: true)
+                    }
                 }
             }
             ui.Button("Connect", icon: .link) {

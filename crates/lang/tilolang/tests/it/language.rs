@@ -242,7 +242,7 @@ tilo_test_env::scenario! {
     phase typing_in_a_composer_is_personal;
     {
         let ok_src = format!(
-            "app t.x \"X\"\n{TALK}view talk(t: Talk) {{\n    state draft: Text\n    std.transcript(t, t.lines, row: line) {{\n        composer: {{\n            row {{\n                input(bind: draft, fill)\n                button(send(t, draft).then(set(draft, \"\")), icon_only: true)\n            }}\n        }}\n    }}\n}}\n"
+            "app t.x \"X\"\n{TALK}view talk(t: Talk) {{\n    state draft: Text\n    std.transcript(t, t.lines, row: line) {{\n        composer: {{\n            row {{\n                input(bind: draft, placeholder: \"Write\", fill)\n                button(send(t, draft).then(set(draft, \"\")), icon_only: true)\n            }}\n        }}\n    }}\n}}\n"
         );
         let compiled = crate::common::compile_with(&ok_src, &[]).unwrap_or_else(|d| panic!("{d:#?}"));
         validate(&compiled.wasm);
@@ -271,7 +271,7 @@ tilo_test_env::scenario! {
     {
         // The row sees the item and the view's state; the composer beside it sees the state only.
         let src = format!(
-            "app t.x \"X\"\n{TALK}view said(t: Talk, l: Line, draft: State<Text>) {{\n    text(l.said)\n}}\nview talk(t: Talk) {{\n    state draft: Text\n    std.transcript(t, t.lines) {{ l ->\n        said(t, l, draft)\n        composer: {{\n            input(bind: draft, fill)\n        }}\n    }}\n}}\n"
+            "app t.x \"X\"\n{TALK}view said(t: Talk, l: Line, draft: State<Text>) {{\n    text(l.said)\n}}\nview talk(t: Talk) {{\n    state draft: Text\n    std.transcript(t, t.lines) {{ l ->\n        said(t, l, draft)\n        composer: {{\n            input(bind: draft, placeholder: \"Write\", fill)\n        }}\n    }}\n}}\n"
         );
         let compiled = crate::common::compile_with(&src, &[]).unwrap_or_else(|d| panic!("{d:#?}"));
         validate(&compiled.wasm);
@@ -317,14 +317,14 @@ tilo_test_env::scenario! {
     {
         // Given as itself, view state is read when the event fires.
         let pressed = format!(
-            "app t.x \"X\"\n{TALK}view talk(t: Talk) {{\n    state draft: Text\n    state n: Int = 1\n    stack {{\n        input(bind: draft)\n        button(send(t, draft).then(set(draft, \"\")))\n        button(\"More\", on: set(n, n))\n    }}\n}}"
+            "app t.x \"X\"\n{TALK}view talk(t: Talk) {{\n    state draft: Text\n    state n: Int = 1\n    stack {{\n        input(bind: draft, placeholder: \"Write\")\n        button(send(t, draft).then(set(draft, \"\")))\n        button(\"More\", on: set(n, n))\n    }}\n}}"
         );
         let compiled = crate::common::compile_with(&pressed, &[]).unwrap_or_else(|d| panic!("{d:#?}"));
         validate(&compiled.wasm);
         // An argument computed from view state is a function of the module, run at the press on the view
         // state as it is then.
         let computed = format!(
-            "app t.x \"X\"\n{TALK}view talk(t: Talk) {{\n    state draft: Text\n    state open: Bool = false\n    state n: Int = 1\n    stack {{\n        input(bind: draft)\n        button(send(t, \"{{draft}}!\"))\n        button(\"Toggle\", on: set(open, not open))\n        button(\"More\", on: set(n, n + 1))\n    }}\n}}"
+            "app t.x \"X\"\n{TALK}view talk(t: Talk) {{\n    state draft: Text\n    state open: Bool = false\n    state n: Int = 1\n    stack {{\n        input(bind: draft, placeholder: \"Write\")\n        button(send(t, \"{{draft}}!\"))\n        button(\"Toggle\", on: set(open, not open))\n        button(\"More\", on: set(n, n + 1))\n    }}\n}}"
         );
         let compiled = crate::common::compile_with(&computed, &[]).unwrap_or_else(|d| panic!("{d:#?}"));
         validate(&compiled.wasm);

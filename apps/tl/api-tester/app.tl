@@ -1456,7 +1456,9 @@ view request_menu(
 view url_bar(w: Workspace) {
     row(gap: .related, align: .center) {
         ui.EnumField(bind: w.builder.method, label: "Method")
-        ui.TextInput(bind: w.builder.url, placeholder: "Enter a URL", fill)
+        ui.Labelled("Request URL") {
+            ui.TextInput(bind: w.builder.url, placeholder: "Enter a URL", fill)
+        }
     }
 }
 
@@ -1505,8 +1507,12 @@ view request_panel(w: Workspace, tab: State<Int>) {
 view parameter_row(r: Request, entry: Row) {
     row(gap: .related, align: .center, wrap: true) {
         ui.Checkbox(bind: entry.enabled, label: "Use this parameter")
-        ui.TextInput(bind: entry.key, placeholder: "Key", fill)
-        ui.TextInput(bind: entry.value, placeholder: "Value", fill)
+        ui.Labelled("Parameter name") {
+            ui.TextInput(bind: entry.key, placeholder: "Key", fill)
+        }
+        ui.Labelled("Parameter value") {
+            ui.TextInput(bind: entry.value, placeholder: "Value", fill)
+        }
         ui.Button("Delete parameter", icon: .x, icon_only: true, role: .plain) {
             on press: delete_param(r, entry)
         }
@@ -1517,8 +1523,12 @@ view parameter_row(r: Request, entry: Row) {
 view header_row(r: Request, entry: Row) {
     row(gap: .related, align: .center, wrap: true) {
         ui.Checkbox(bind: entry.enabled, label: "Use this header")
-        ui.TextInput(bind: entry.key, placeholder: "Header name", fill)
-        ui.TextInput(bind: entry.value, placeholder: "Value", fill)
+        ui.Labelled("Header name") {
+            ui.TextInput(bind: entry.key, placeholder: "Header name", fill)
+        }
+        ui.Labelled("Header value") {
+            ui.TextInput(bind: entry.value, placeholder: "Value", fill)
+        }
         ui.Button("Delete header", icon: .x, icon_only: true, role: .plain) {
             on press: delete_header(r, entry)
         }
@@ -1529,8 +1539,12 @@ view header_row(r: Request, entry: Row) {
 view form_row(r: Request, entry: Row) {
     row(gap: .related, align: .center, wrap: true) {
         ui.Checkbox(bind: entry.enabled, label: "Use this field")
-        ui.TextInput(bind: entry.key, placeholder: "Key", fill)
-        ui.TextInput(bind: entry.value, placeholder: "Value", fill)
+        ui.Labelled("Field name") {
+            ui.TextInput(bind: entry.key, placeholder: "Key", fill)
+        }
+        ui.Labelled("Field value") {
+            ui.TextInput(bind: entry.value, placeholder: "Value", fill)
+        }
         ui.Button("Delete field", icon: .x, icon_only: true, role: .plain) {
             on press: delete_form_field(r, entry)
         }
@@ -1565,10 +1579,14 @@ view auth_panel(w: Workspace) {
             ui.Text("No sign-in is kept on this device yet.", role: .caption, secondary: true)
         }
         if w.builder.auth.scheme == .basic {
-            ui.TextInput(bind: w.builder.auth.username, placeholder: "Username")
+            ui.Labelled("Username") {
+                ui.TextInput(bind: w.builder.auth.username, placeholder: "Username")
+            }
         }
         if w.builder.auth.scheme == .api_key {
-            ui.TextInput(bind: w.builder.auth.header, placeholder: "Header name")
+            ui.Labelled("Header name") {
+                ui.TextInput(bind: w.builder.auth.header, placeholder: "Header name")
+            }
         }
         if w.builder.auth.scheme != .none {
             row(gap: .related) {
@@ -1590,12 +1608,14 @@ view auth_panel(w: Workspace) {
         secondary: "Cancel",
     ) {
         body: {
-            ui.TextInput(
-                bind: typed,
-                placeholder: credential_field(w.builder.auth.scheme),
-                secret: true,
-                autofocus: true,
-            )
+            ui.Labelled("The sign-in") {
+                ui.TextInput(
+                    bind: typed,
+                    placeholder: credential_field(w.builder.auth.scheme),
+                    secret: true,
+                    autofocus: true,
+                )
+            }
         }
         on act_primary: keep_credential(w, typed).then(set(sheet, "")).then(set(typed, ""))
         on act_secondary: set(sheet, "")
@@ -1811,7 +1831,9 @@ view sheets(
         secondary: "Cancel",
     ) {
         body: {
-            ui.TextInput(bind: typed_name, placeholder: "Collection name", autofocus: true)
+            ui.Labelled("Collection name") {
+                ui.TextInput(bind: typed_name, placeholder: "Collection name", autofocus: true)
+            }
         }
         on act_primary: new_collection(w, typed_name).then(set(sheet, "")).then(set(typed_name, ""))
         on act_secondary: set(sheet, "")
@@ -1824,7 +1846,9 @@ view sheets(
         secondary: "Cancel",
     ) {
         body: {
-            ui.TextInput(bind: typed_name, placeholder: "Collection name", autofocus: true)
+            ui.Labelled("Collection name") {
+                ui.TextInput(bind: typed_name, placeholder: "Collection name", autofocus: true)
+            }
         }
         on act_primary: match target_collection {
             .some(c) => rename_collection(c, typed_name)
@@ -1859,7 +1883,9 @@ view sheets(
         secondary: "Cancel",
     ) {
         body: {
-            ui.TextInput(bind: typed_name, placeholder: "Environment name", autofocus: true)
+            ui.Labelled("Environment name") {
+                ui.TextInput(bind: typed_name, placeholder: "Environment name", autofocus: true)
+            }
         }
         on act_primary: new_environment(w, typed_name)
             .then(set(sheet, ""))
@@ -1874,7 +1900,9 @@ view sheets(
         secondary: "Cancel",
     ) {
         body: {
-            ui.TextInput(bind: typed_name, placeholder: "Environment name", autofocus: true)
+            ui.Labelled("Environment name") {
+                ui.TextInput(bind: typed_name, placeholder: "Environment name", autofocus: true)
+            }
         }
         on act_primary: if let e = w.active_environment {
             rename_environment(e, typed_name).then(set(sheet, "")).then(set(typed_name, ""))
@@ -1903,7 +1931,9 @@ view sheets(
         secondary: "Cancel",
     ) {
         body: {
-            ui.TextInput(bind: typed_name, placeholder: "Request name", autofocus: true)
+            ui.Labelled("Request name") {
+                ui.TextInput(bind: typed_name, placeholder: "Request name", autofocus: true)
+            }
         }
         on act_primary: rename_draft(w, typed_name).then(set(sheet, "")).then(set(typed_name, ""))
         on act_secondary: set(sheet, "")
@@ -1930,7 +1960,9 @@ view sheets(
         secondary: "Cancel",
     ) {
         body: {
-            ui.TextInput(bind: typed_key, placeholder: "Variable key", autofocus: true)
+            ui.Labelled("Variable key") {
+                ui.TextInput(bind: typed_key, placeholder: "Variable key", autofocus: true)
+            }
             ui.Checkbox(bind: form_secret, label: "Its value is a credential kept on each device")
         }
         on act_primary: if let e = w.active_environment {
@@ -1966,7 +1998,14 @@ view sheets(
         secondary: "Cancel",
     ) {
         body: {
-            ui.TextInput(bind: typed_secret, placeholder: "Value", secret: true, autofocus: true)
+            ui.Labelled("Variable value") {
+                ui.TextInput(
+                    bind: typed_secret,
+                    placeholder: "Value",
+                    secret: true,
+                    autofocus: true,
+                )
+            }
         }
         on act_primary: match target_variable {
             .some(v) => keep_variable(v, typed_secret)
@@ -1990,7 +2029,9 @@ view variable_row(
 ) {
     row(gap: .related, align: .center) {
         ui.Checkbox(bind: v.enabled, label: "Use this variable")
-        ui.TextInput(bind: v.key, placeholder: "Variable key", fill)
+        ui.Labelled("Variable key") {
+            ui.TextInput(bind: v.key, placeholder: "Variable key", fill)
+        }
         if v.secret {
             ui.Text(
                 if v.reference == "" { "No value kept" } else { "Kept on this device" },
@@ -2003,7 +2044,9 @@ view variable_row(
                     .then(set(sheet, "secret-value"))
             }
         } else {
-            ui.TextInput(bind: v.value, placeholder: "Variable value", fill)
+            ui.Labelled("Variable value") {
+                ui.TextInput(bind: v.value, placeholder: "Variable value", fill)
+            }
         }
         ui.Button("Delete variable", icon: .x, icon_only: true, role: .plain) {
             on press: delete_variable(e, v)
