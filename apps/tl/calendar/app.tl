@@ -315,7 +315,7 @@ primary action new_event(
 /// that said when are the line's alone; everything else is the title. A line that names no day
 /// lands on the day the window is looking at, and one that names no time starts on the next
 /// quarter hour, a hour long.
-action quick_add(c: Calendars, line: Text) -> Event uses time (icon: .plus, label: "Quick add") {
+action quick_add(c: Calendars, line: Text) -> Event uses time (icon: .text_cursor, label: "Quick add") {
     let anchor = quick_anchor(c, now)
     let parts = quick_parts(line, now, anchor)
     let title = parts.at(0) ?? ""
@@ -2689,7 +2689,7 @@ view window(c: Calendars) {
                     on press: next_week(c)
                 }
             }
-            ui.Button("Quick add", icon: .plus, key: "Shift+N") {
+            ui.Button("Quick add", icon: .text_cursor, key: "Shift+N") {
                 on press: set(quick, "").then(set(quick_open, true))
             }
             ui.Button(
