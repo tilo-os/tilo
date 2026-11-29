@@ -2195,7 +2195,7 @@ tilo_test_env::scenario! {
             tilo_actions::remote::InvokeArgument::None,
             "a resource's `open` is bound to the resource it opens"
         );
-        // The root the window opens holds the pane the call chose: a read of it says so.
+        // The root the window opens holds the pane the call chose: a read of the root says so.
         let read = host
             .instances()
             .next()
@@ -2217,7 +2217,7 @@ tilo_test_env::scenario! {
             argument: Some(format!(
                 "{}{}",
                 tilo_actions::ARGUMENTS_JSON_PREFIX,
-                serde_json::json!({ "item": open_pane.resource })
+                serde_json::json!({ "item": root })
             )),
             actor: tilo_actions::MemberId::person("ada").into(),
             context: None,
