@@ -1666,7 +1666,7 @@ view deck(d: Deck) {
         // the speaker's: the slide, the next one, the notes and the clock, on the screen the
         // speaker looks at.
         audience: {
-            slide_on_screen(d, shown, blanked)
+            slide_on_screen(d, shown, blanked, fill)
         }
     }
 }

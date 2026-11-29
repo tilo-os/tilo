@@ -168,3 +168,148 @@ fn present_asked_for_by_its_action_presents_the_deck() {
         "the window is told to show the presentation: {kinds:#?}"
     );
 }
+
+/// How many times the window and its instance may answer each other before the frames are taken
+/// as they are.
+const EXCHANGES: usize = 12;
+
+/// Ada's Slides window as the host draws it on her laptop.
+fn drawn_window() -> (Instance, ::ui::headless::Driver) {
+    let (app_end, window_end) = pair();
+    let mut instance = Instance::new(
+        Config {
+            app: APP.to_owned(),
+            me: "ada".into(),
+            mode: Mode::Live,
+            device: None,
+            store: tilolang_tilo::resources::ResourceStore::in_memory(),
+            root: RootView::default(),
+            sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
+            link_home: None,
+        },
+        Rc::new(Slides),
+        Rc::new(Alone),
+        Box::new(app_end),
+    );
+    instance.sync();
+    let window = tilo_app_window::AppWindow::new(Box::new(window_end), Vec::new());
+    let mut theme = tilo_ui_base::Theme::dark();
+    theme.reduce_motion = true;
+    let mut harness = ::ui::headless::Driver::new_with_theme(
+        ::ui::State::new(),
+        Box::new(window),
+        (1440, 900),
+        theme,
+    );
+    exchange(&mut instance, &mut harness);
+    (instance, harness)
+}
+
+/// The window the harness draws.
+fn app_window(harness: &mut ::ui::headless::Driver) -> &mut tilo_app_window::AppWindow {
+    harness
+        .root_widget_mut()
+        .as_any_mut()
+        .and_then(|widget| widget.downcast_mut::<tilo_app_window::AppWindow>())
+        .expect("the app's window")
+}
+
+/// Let the window and its instance answer each other until neither has more to say.
+fn exchange(instance: &mut Instance, harness: &mut ::ui::headless::Driver) {
+    for _ in 0..EXCHANGES {
+        instance.settle_pending();
+        let (moved, received, owing) = {
+            let window = app_window(harness);
+            window.flush();
+            let received = window.receive();
+            let moved = instance.update();
+            (moved, received, window.owes() || instance.pending())
+        };
+        harness.relayout();
+        if !moved && !received && !owing {
+            break;
+        }
+    }
+    harness.relayout();
+}
+
+/// Presented where a television stands beside the laptop, the room's window shows the slide: its
+/// own colour fills the television, not an empty window.
+#[test]
+fn the_rooms_window_shows_the_slide_being_presented() {
+    use tilo_ui_base::widget::AudiencePresentationProvider;
+
+    let (mut instance, mut harness) = drawn_window();
+    let host = instance.host().expect("the host");
+    let deck = host.root_of(APP).expect("the deck");
+    call(&host, "add_slide", vec![Value::resource(&deck)]);
+    exchange(&mut instance, &mut harness);
+    let present = harness
+        .a11y_node_named("Present")
+        .and_then(|id| {
+            harness
+                .a11y_nodes()
+                .into_iter()
+                .find(|(node, _)| *node == id)
+                .and_then(|(_, node)| node.bounds())
+        })
+        .expect("the deck draws Present");
+    harness.click_at(
+        present.x0.midpoint(present.x1),
+        present.y0.midpoint(present.y1),
+    );
+    exchange(&mut instance, &mut harness);
+
+    // With no second screen, the window itself shows the slide, filling it.
+    let frame = harness.render_rgba();
+    let (laptop_width, laptop_height) = (1440_u32, 900_u32);
+    let index = (((laptop_height / 2) * laptop_width + laptop_width / 2) * 4) as usize;
+    let slide = [frame[index], frame[index + 1], frame[index + 2]];
+    let ground = tilo_ui_base::Theme::dark()
+        .tokens
+        .colors
+        .surfaces
+        .content
+        .to_rgba8();
+    assert_ne!(
+        slide,
+        [ground.r, ground.g, ground.b],
+        "the slide fills the window presenting it"
+    );
+
+    let window = app_window(&mut harness);
+    assert!(
+        window.audience_presentation_request().is_some(),
+        "the presented deck asks for the room's window"
+    );
+    window.on_audience_presentation_changed(true);
+    exchange(&mut instance, &mut harness);
+
+    let theme = tilo_ui_base::Theme::dark();
+    let (width, height) = (1920_u32, 1080_u32);
+    let rect = tilo_ui_base::kurbo::Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+    let mut scene = tilo_ui_base::widget::Scene::new();
+    let window = app_window(&mut harness);
+    let drawn = tilo_ui_base::text_render::with_layout_renderer(&theme, |text| {
+        window.draw_audience_presentation(
+            &mut scene,
+            tilo_ui_base::kurbo::Affine::IDENTITY,
+            text,
+            &theme,
+            rect,
+        )
+    });
+    assert!(drawn, "the room's window is drawn");
+    let black = tilo_ui_base::peniko::Color::from_rgba8(0, 0, 0, 255);
+    let picture = tilo_ui_base::offscreen::render_picture(&scene, width, height, black)
+        .expect("the room's window renders");
+    let at = |x: u32, y: u32| {
+        let index = ((y * width + x) * 4) as usize;
+        [picture[index], picture[index + 1], picture[index + 2]]
+    };
+    assert_eq!(
+        at(width / 2, height / 2),
+        slide,
+        "the slide fills the room's window"
+    );
+}
