@@ -71,6 +71,10 @@ impl Host for Fixture {
         self.dir.join("cosign.pub")
     }
 
+    fn dev_key(&self) -> PathBuf {
+        self.dir.join("cosign-dev.pub")
+    }
+
     fn cosign(&self) -> PathBuf {
         self.dir.join("cosign")
     }
@@ -372,6 +376,110 @@ fn an_offline_target_is_authenticated() {
     fs::write(&config_path, config.to_string()).unwrap();
     let error = read_target(&Fixture::new(dir.path()), &target.root).unwrap_err();
     assert!(error.0.contains("config differs"), "{error}");
+}
+
+/// A target from the development server channel, signed only with the development key.
+fn dev_channel(dir: &Path) -> Target {
+    let mut target = fixture(dir);
+    let repository = "registry.tilo.so/tilo/tilo-vm";
+    target
+        .metadata
+        .insert("repository".into(), json!(repository));
+    target
+        .metadata
+        .insert("hardware_profile".into(), json!("generic"));
+    target.metadata.insert(
+        "update_origin".into(),
+        json!(format!("{repository}:server-x86_64-ci")),
+    );
+    write_metadata(&target.root, &target.metadata);
+    target.signature = json!([{"critical": {
+        "identity": {"docker-reference": repository},
+        "image": {"docker-manifest-digest": digest_of(&target.metadata)}}}])
+    .to_string();
+    target
+}
+
+// A server development medium installs the development channel's image, which only the
+// development key signs. A release medium carries no such key and refuses it before
+// anything runs; a development medium still checks release images with the release key.
+#[test]
+fn only_a_development_medium_accepts_a_development_signed_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dev_channel(dir.path());
+    fs::write(dir.path().join("cosign.pub"), "release public key").unwrap();
+    fs::write(dir.path().join("cosign"), "test").unwrap();
+    let release_medium = Fixture::new(dir.path());
+    let error = verify(&release_medium).unwrap_err();
+    assert!(error.0.contains("accepts only release images"), "{error}");
+    assert!(release_medium.calls.borrow().is_empty());
+    assert!(!release_medium.receipt().exists());
+
+    fs::write(dir.path().join("cosign-dev.pub"), "development public key").unwrap();
+    let dev_medium = Fixture {
+        queue: RefCell::new([target.signature.clone()].into()),
+        ..Fixture::new(dir.path())
+    };
+    let result = verify(&dev_medium).unwrap();
+    assert_eq!(result["target_digest"], target.metadata["target_digest"]);
+    assert_eq!(result["update_origin"], target.metadata["update_origin"]);
+    assert_eq!(
+        result["verifier_key_sha256"],
+        sha256(b"development public key")
+    );
+    assert_eq!(result["provenance"]["signer"], "development");
+    let calls = dev_medium.calls.borrow();
+    assert_eq!(
+        calls.len(),
+        1,
+        "no SLSA attestation is asked of the dev channel"
+    );
+    let key = dir.path().join("cosign-dev.pub");
+    assert_eq!(
+        calls[0][1..5],
+        ["verify", "--offline", "--key", key.to_str().unwrap()]
+    );
+    assert_eq!(calls[0].last().unwrap(), "--insecure-ignore-tlog=true");
+    assert_eq!(
+        receipt_facts(&dev_medium).unwrap(),
+        "UPDATE_ORIGIN=registry.tilo.so/tilo/tilo-vm:server-x86_64-ci\nDEVELOPMENT=0"
+    );
+    drop(calls);
+
+    // A signature by the development key over another image binds nothing.
+    let dir = tempfile::tempdir().unwrap();
+    dev_channel(dir.path());
+    fs::write(dir.path().join("cosign-dev.pub"), "development public key").unwrap();
+    fs::write(dir.path().join("cosign"), "test").unwrap();
+    let wrong = json!([{"critical": {
+        "identity": {"docker-reference": "registry.tilo.so/tilo/tilo-vm"},
+        "image": {"docker-manifest-digest": format!("sha256:{}", "f".repeat(64))}}}])
+    .to_string();
+    let host = Fixture {
+        queue: RefCell::new([wrong].into()),
+        ..Fixture::new(dir.path())
+    };
+    let error = verify(&host).unwrap_err();
+    assert!(error.0.contains("signature does not bind"), "{error}");
+    assert!(!host.receipt().exists());
+
+    // A release image on a development medium keeps the release key and its provenance.
+    let dir = tempfile::tempdir().unwrap();
+    let target = fixture(dir.path());
+    fs::write(dir.path().join("cosign.pub"), "release public key").unwrap();
+    fs::write(dir.path().join("cosign-dev.pub"), "development public key").unwrap();
+    fs::write(dir.path().join("cosign"), "test").unwrap();
+    let host = Fixture {
+        queue: RefCell::new([target.signature, target.attestation].into()),
+        ..Fixture::new(dir.path())
+    };
+    let result = verify(&host).unwrap();
+    assert_eq!(result["verifier_key_sha256"], sha256(b"release public key"));
+    assert_eq!(result["provenance"]["source_revision"], SOURCE);
+    let key = dir.path().join("cosign.pub");
+    let calls = host.calls.borrow();
+    assert_eq!(calls[0][4], key.to_str().unwrap());
+    assert!(!calls[0].iter().any(|word| word.contains("ignore-tlog")));
 }
 
 // The import a person's installer runs: a verified target is copied without

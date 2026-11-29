@@ -28,6 +28,10 @@ use crate::{Error, Result, require};
 
 const OFFLINE_SCHEMA: &str = "tilo.installer-offline-target.v1";
 const DEV_SCHEMA: &str = "tilo.installer-dev-target.v1";
+/// The development server channel. Its images carry a signature by the development key
+/// (keys/cosign-dev.pub) and no SLSA provenance; only a medium built to install it carries
+/// that key, so a release medium refuses them.
+const DEV_CHANNEL: &str = "registry.tilo.so/tilo/tilo-vm";
 const IMAGE: [&str; 2] = [
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
@@ -47,6 +51,11 @@ pub trait Host {
 
     fn key(&self) -> PathBuf {
         PathBuf::from("/usr/share/tilo/cosign.pub")
+    }
+
+    /// The development key, present only on a development medium.
+    fn dev_key(&self) -> PathBuf {
+        PathBuf::from("/usr/share/tilo/cosign-dev.pub")
     }
 
     fn cosign(&self) -> PathBuf {
@@ -574,7 +583,17 @@ pub fn verify(host: &dyn Host) -> Result<Value> {
         import_image(host)?;
         return Ok(result);
     }
-    let (key, cosign) = (host.key(), host.cosign());
+    let development = text(&metadata, "repository") == DEV_CHANNEL;
+    let (key, cosign) = if development {
+        let key = host.dev_key();
+        require(
+            key.is_file() && !key.is_symlink(),
+            "this installer accepts only release images, and the target is a development image",
+        )?;
+        (key, host.cosign())
+    } else {
+        (host.key(), host.cosign())
+    };
     require(
         key.is_file() && cosign.is_file() && host.executable(&cosign),
         "immutable Cosign verifier or public key is missing",
@@ -584,18 +603,21 @@ pub fn verify(host: &dyn Host) -> Result<Value> {
         cosign.to_string_lossy().into_owned(),
         layout.to_string_lossy().into_owned(),
     );
-    let signature = wrappers(&host.run(
-        &[
-            &cosign_text,
-            "verify",
-            "--offline",
-            "--key",
-            &key_text,
-            "--local-image",
-            &layout_text,
-        ],
-        seconds(300),
-    )?)?;
+    let mut argv = vec![
+        cosign_text.as_str(),
+        "verify",
+        "--offline",
+        "--key",
+        &key_text,
+        "--local-image",
+        &layout_text,
+    ];
+    if development {
+        // The development key signs without a transparency-log entry, as the image's own
+        // update policy for the channel expects.
+        argv.push("--insecure-ignore-tlog=true");
+    }
+    let signature = wrappers(&host.run(&argv, seconds(300))?)?;
     let mut bound = false;
     for row in &signature {
         if signature_binds(row, &metadata)? {
@@ -607,23 +629,29 @@ pub fn verify(host: &dyn Host) -> Result<Value> {
         bound,
         "offline Cosign signature does not bind the selected target",
     )?;
-    let provenance = checked_provenance(
-        &host.run(
-            &[
-                &cosign_text,
-                "verify-attestation",
-                "--offline",
-                "--key",
-                &key_text,
-                "--type",
-                "slsaprovenance1",
-                "--local-image",
-                &layout_text,
-            ],
-            seconds(300),
-        )?,
-        &metadata,
-    )?;
+    // The development key signs the channel's digest and name, and nothing about how it was
+    // built: the signature is the whole proof.
+    let provenance = if development {
+        json!({"signer": "development"})
+    } else {
+        checked_provenance(
+            &host.run(
+                &[
+                    &cosign_text,
+                    "verify-attestation",
+                    "--offline",
+                    "--key",
+                    &key_text,
+                    "--type",
+                    "slsaprovenance1",
+                    "--local-image",
+                    &layout_text,
+                ],
+                seconds(300),
+            )?,
+            &metadata,
+        )?
+    };
     let mut result = metadata;
     result.insert("provenance".into(), provenance);
     result.insert(
