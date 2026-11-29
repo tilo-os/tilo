@@ -76,6 +76,11 @@ use tilo_workspace_service::workspaces::person_workspace;
 use tilo_workspace_service::workspaces::person_workspace::devices::{self, Devices};
 use uuid::Uuid;
 
+/// How long a daemon runs before it keeps its first spare tilolang process
+/// (`apps::Apps::keep_spares`).
+#[cfg(target_os = "linux")]
+const FIRST_SPARE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// What a client presenting an agent key its person took back is told.
 const AGENT_KEY_REVOKED: &str =
     "the person revoked this agent key; start the session with a new one to let an agent in again";
@@ -3127,6 +3132,24 @@ impl Daemon {
         apps.keep_launch_grants(Arc::clone(&workspaces) as Arc<dyn apps::LaunchGrantsSource>);
         // The member an app's code that shows nothing runs as, here: the device's own.
         apps.keep_person(&actor);
+        // Its apps' processes, with windows or none, start from a spare kept ready, once the
+        // daemon has run for a while: one that lives briefly (a command's, a test's) or a device
+        // still starting up spends nothing on a spare.
+        #[cfg(target_os = "linux")]
+        {
+            let apps = Arc::downgrade(&apps);
+            let kept = std::thread::Builder::new()
+                .name("tilolang-first-spare".into())
+                .spawn(move || {
+                    std::thread::sleep(FIRST_SPARE_AFTER);
+                    if let Some(apps) = apps.upgrade() {
+                        apps.keep_spares();
+                    }
+                });
+            if let Err(error) = kept {
+                tracing::warn!(%error, "no thread to keep a spare process on");
+            }
+        }
         // The person's formats and zone, as their region keeps them, reach every instance this
         // device hosts for them: read now, and again whenever they change it.
         follow_region(&apps, workspaces.copies(), identity.cert.user_public_key);

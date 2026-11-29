@@ -447,6 +447,30 @@ impl Instances {
         let _ = self.person.set(person);
     }
 
+    /// Keep a spare process ready from now on, one ready now on the runtimes the apps installed
+    /// here run on: the first app started here, with a window or with none, enters no sandbox on
+    /// its path ([`Processes::keep_spare`]). Read off the caller's thread, which this never holds.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn keep_spares(&self) {
+        let processes = match self.processes() {
+            Ok(processes) => Arc::clone(processes),
+            Err(error) => {
+                tracing::warn!(%error, "no spare process: this device starts none");
+                return;
+            }
+        };
+        processes.keep_spares();
+        let spawned = std::thread::Builder::new()
+            .name("tilolang-spare-runtimes".into())
+            .spawn(move || match crate::device::package_runs::task_runtimes() {
+                Ok(runtimes) => processes.keep_spare(&runtimes, std::time::Duration::ZERO),
+                Err(error) => tracing::info!(%error, "no spare process yet"),
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "no thread to start a spare process on");
+        }
+    }
+
     /// The person's formats, language and zone, as this device resolved them, from now on: what
     /// every instance started here is handed. The processes already running are told separately
     /// ([`Self::locale_changed`]).
@@ -770,8 +794,6 @@ impl Instances {
                 open: None,
                 locale: self.locale.lock_recover().clone(),
                 link_home: self.link_home(workspace),
-                // A process this daemon starts: no spare waits for this instance.
-                host: None,
             })
             .map(|_| instance)
             .map_err(|error| {

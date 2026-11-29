@@ -165,24 +165,6 @@ pub struct HandedFds {
     /// Its connection to the session's tools service, made for this app in its workspace.
     #[serde(with = "crate::packet::optional_fd")]
     pub tools: Option<Descriptor>,
-    /// The spare process the session started ahead of this launch, which runs the instance
-    /// instead of a process the daemon starts, if the app names its runtimes.
-    #[serde(default)]
-    pub host: Option<HandedHost>,
-}
-
-/// A spare process the session started ahead of a launch, which the launch claims.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct HandedHost {
-    /// The session's end of its link, on which the daemon hands it the instance.
-    #[serde(with = "crate::packet::fd")]
-    pub link: Descriptor,
-    /// The process's id, as the session started it.
-    pub pid: u32,
-    /// The tilolang runtime it runs on, `tilolang/<version>`.
-    pub runtime: String,
-    /// The Tilo runtime it runs on, `tilo-runtime/<version>`.
-    pub app_runtime: String,
 }
 
 /// What opens one connection to the device's processes, for one ask.

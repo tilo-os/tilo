@@ -165,9 +165,6 @@ pub struct OrderedPackage<'a> {
 /// What a spare window's launch is named by, in the log and to the spawner: no app's.
 pub const SPARE_WINDOW: &str = "tilolang-window";
 
-/// What a spare tilolang host's launch is named by, in the log and to the spawner: no app's.
-pub const SPARE_HOST: &str = "tilolang-host";
-
 /// Whether the session serves its services where a launch with `env` looks for them
 /// (`$XDG_RUNTIME_DIR/tilo/services`).
 fn serves_services(env: &BTreeMap<String, String>) -> bool {
@@ -476,18 +473,13 @@ impl Planned {
         args
     }
 
-    /// A spare in `workspace` on the tilolang runtime and the Tilo runtime `runtimes` name: a
-    /// window process of no app yet, which the session binds to the app whose window is asked for
-    /// (`launcher::run::tilolang_window`), or a tilolang host, which a launch claims
-    /// (`launcher::run::tilolang_process`). A host keeps an empty storage of its own: the session
-    /// opens the directory and hands it the directory's descriptor beside its link.
+    /// A spare window in `workspace` on `runtimes`: a window of no app yet.
     ///
     /// # Errors
     /// There is no launcher.
     pub fn spare(
         workspace: &str,
         (runtime, app_runtime): (&str, &str),
-        host: bool,
         context: &PlanContext<'_>,
     ) -> Result<Self, PlanError> {
         let launcher = context.launcher.clone().ok_or(PlanError::NoLauncher)?;
@@ -496,13 +488,8 @@ impl Planned {
             &mut env,
             tilo_ui_base::i18n::preferred_language().as_deref(),
         );
-        let (app, subcommand) = if host {
-            (SPARE_HOST, launcher::run::tilolang_process::SUBCOMMAND)
-        } else {
-            (SPARE_WINDOW, launcher::run::tilolang_window::SUBCOMMAND)
-        };
         let mut args = [
-            subcommand,
+            launcher::run::tilolang_window::SUBCOMMAND,
             "--runtime",
             runtime,
             "--app-runtime",
@@ -510,14 +497,12 @@ impl Planned {
         ]
         .map(str::to_owned)
         .to_vec();
-        if !host {
-            args.extend(["--workspace-id".to_owned(), workspace.to_owned()]);
-            if !serves_services(&env) {
-                args.push("--no-services".to_owned());
-            }
+        args.extend(["--workspace-id".to_owned(), workspace.to_owned()]);
+        if !serves_services(&env) {
+            args.push("--no-services".to_owned());
         }
         Ok(Self {
-            app: app.to_owned(),
+            app: SPARE_WINDOW.to_owned(),
             title: String::new(),
             kind: Kind::Package,
             program: launcher,

@@ -101,7 +101,7 @@ pub const MAX_PACKET: usize = 96 * 1024;
 /// higher version, and a side of another build answers the mismatch by name instead of reading
 /// the bytes as its own message. The messages' layout is pinned under this number
 /// (`tools/policy/stored_layouts.toml`, "process link"): a change to one fails until it is raised.
-pub const VERSION: u8 = 3;
+pub const VERSION: u8 = 4;
 
 /// The link [`VERSION`] and the first runtime interface version whose apps speak it. An app
 /// runs on the tilolang runtime it was built with, and that runtime's process is the other side

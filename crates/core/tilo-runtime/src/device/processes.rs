@@ -33,8 +33,13 @@
 //! socket, and ends when nothing called it for [`IDLE`]: a person who closes an app and opens it
 //! again finds it running.
 //!
-//! A session may start a spare process ahead of a launch, holding nothing of any app's, which the
-//! launch claims with its instance ([`Processes::claim`]).
+//! On Linux the daemon keeps one spare process ready for each pair of runtimes it started a
+//! process on ([`Processes::keep_spare`]): started through the same launcher into the same sandbox,
+//! its runtime loaded, holding nothing of any app's and no connection but its link. The next start
+//! of a process on those runtimes, a window's or a call's that shows nothing, takes it instead of
+//! starting one: it is recorded as that app's in that workspace then, and handed its line and its
+//! instance as a process started for it would be. Starting a process and entering its sandbox is
+//! most of what opening an app costs, and it is paid ahead, off any open's path.
 //!
 //! In a development session (`TILO_LAUNCHER_LIVE_MODULES`), a reinstall of an app a process runs is
 //! verified as a launch verifies it and handed to the process on its socket ([`Processes::reinstalled`]):
@@ -51,7 +56,7 @@ use std::time::Instant;
 
 #[cfg(target_os = "linux")]
 use runtime_portal::device_processes::{FromDevice, HandedFds, HandedInstance, ToDevice};
-use runtime_portal::device_processes::{HandedHost, MediaChange, Running};
+use runtime_portal::device_processes::{MediaChange, Running};
 use runtime_portal::process_link::{
     AppBuild, Descriptor, FromProcess, InstanceFds, InstanceRequest, MediaCommand, MediaView,
     OpenRequest, Packet as _, TaskFds, TaskRequest, ToProcess,
@@ -77,7 +82,7 @@ fn send_instance(
 }
 
 /// The resident memory of the process `pid` in KiB, as the kernel counts it: what a spare costs
-/// while it waits to be claimed.
+/// while it waits to be taken.
 fn resident_kib(pid: u32) -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
@@ -133,6 +138,32 @@ const TASK_STORAGE: &str = ".tasks";
 /// What the windows a workspace's views show on web pages are granted to write: nothing an app
 /// or a task keeps.
 const PAGE_STORAGE: &str = ".pages";
+
+// Where each spare process keeps what it keeps, beside the workspaces' processes: a directory of
+// its own, which no other process is handed and which goes when it ends. No workspace id starts
+// with a dot.
+#[cfg(target_os = "linux")]
+use launcher::run::tilolang_process::SPARE_STORAGE;
+
+/// How long after a start a spare is started for the next one: the start opens its app in this
+/// time, and a spare entering its sandbox and loading its runtime at once would take the cores
+/// that open runs on.
+#[cfg(target_os = "linux")]
+const SPARE_AFTER_START: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A process started ahead of the start that takes it ([`Processes::keep_spare`]): in its
+/// sandbox, its runtime loaded, waiting on its link, of no app and no workspace yet.
+#[cfg(target_os = "linux")]
+struct Spare {
+    /// The daemon's end of its link.
+    socket: Descriptor,
+    /// As it started, already let go by the app host that holds it: it was handed nothing to hold.
+    started: Started,
+    said: Said,
+    /// Its storage, its alone, which the daemon removes once it ends; none where the app host
+    /// started it, whose launcher removes it in its own account.
+    storage: Option<PathBuf>,
+}
 
 /// A process that runs no app's instances: an agent task's host, or the window of a view shown on
 /// a web page.
@@ -239,8 +270,6 @@ pub struct Instance {
     /// the instance's host mints a resource's `share-link` under
     /// ([`runtime_portal::process_link::InstanceRequest::link_home`]).
     pub link_home: Option<String>,
-    /// The spare the session started ahead of this launch.
-    pub host: Option<HandedHost>,
 }
 
 #[cfg(target_os = "linux")]
@@ -265,7 +294,6 @@ impl Instance {
             open: instance.open,
             locale: instance.locale,
             link_home: instance.link_home,
-            host: fds.host,
         }
     }
 }
@@ -406,6 +434,21 @@ pub struct Processes {
     /// device's ([`crate::apps::Apps::from_env`]).
     #[cfg(target_os = "linux")]
     app_host: OnceLock<PathBuf>,
+    /// The spare process ready on each pair of runtimes, the tilolang runtime's and the Tilo
+    /// runtime's, and the pairs one is being started on.
+    #[cfg(target_os = "linux")]
+    spares: Mutex<Spares>,
+    /// Whether this device keeps spares, once its daemon says so ([`Self::keep_spares`]).
+    #[cfg(target_os = "linux")]
+    keeps_spares: AtomicBool,
+}
+
+/// The spares of a device ([`Processes::keep_spare`]).
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct Spares {
+    ready: HashMap<(String, String), Spare>,
+    starting: std::collections::HashSet<(String, String)>,
 }
 
 impl Processes {
@@ -458,6 +501,10 @@ impl Processes {
             compiler: OnceLock::new(),
             #[cfg(target_os = "linux")]
             app_host: OnceLock::new(),
+            #[cfg(target_os = "linux")]
+            spares: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            keeps_spares: AtomicBool::new(false),
         })
     }
 
@@ -953,7 +1000,7 @@ impl Processes {
     ///
     /// # Errors
     /// The app does not verify, its module cannot be sealed, or no process takes the instance.
-    pub fn hand_over_now(self: &Arc<Self>, mut instance: Instance) -> std::io::Result<bool> {
+    pub fn hand_over_now(self: &Arc<Self>, instance: Instance) -> std::io::Result<bool> {
         let refused =
             |what: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, what);
         let began = std::time::Instant::now();
@@ -968,12 +1015,6 @@ impl Processes {
             runtime: verified.runtime,
             app_runtime: verified.app_runtime,
         };
-        // The spare the session started runs the instance from here, once the app verified.
-        if let Some(host) = instance.host.take()
-            && let Err(error) = self.claim(&key, host)
-        {
-            tracing::warn!(%error, app = %instance.app, "a launch's spare process was not claimed");
-        }
         let mut module = self.module_for(&instance.app, verified.module, &key);
         // The machine code this device runs it as, as the installs compiled it.
         let (parts, cached) = self.compile(&mut module);
@@ -1371,74 +1412,6 @@ impl Processes {
             .join(key.storage_name())
     }
 
-    /// Claim the spare process `host`, the session's, for the process `key` names: from the
-    /// instance handed over next it is that app's in that workspace, and its connections are the
-    /// app's on every endpoint this daemon serves. A claim no instance is handed to ends after
-    /// [`IDLE`], and the instance handed over takes the wait away.
-    ///
-    /// # Errors
-    /// The spare runs on other runtimes than `key` names, a process of the app runs here already,
-    /// or the process cannot be followed.
-    fn claim(self: &Arc<Self>, key: &HostKey, host: HandedHost) -> Result<(), String> {
-        if (key.runtime.as_str(), key.app_runtime.as_str())
-            != (host.runtime.as_str(), host.app_runtime.as_str())
-        {
-            return Err(format!(
-                "{} runs on {} and {}, and the spare on {} and {}",
-                key.app, key.runtime, key.app_runtime, host.runtime, host.app_runtime
-            ));
-        }
-        let mut processes = self.running();
-        if processes.contains_key(key) {
-            return Err(format!("a process of {} runs here already", key.app));
-        }
-        let (pid, link, key) = (host.pid, host.link, key.clone());
-        let generation = self.generations.fetch_add(1, Ordering::Relaxed);
-        let socket = Arc::new(link);
-        // The session started it and holds its end of its life: it ends cleanly as this daemon sees.
-        #[cfg(unix)]
-        let wait: Wait = Box::new(|| Ok(std::os::unix::process::ExitStatusExt::from_raw(0)));
-        #[cfg(windows)]
-        let wait: Wait = Box::new(|| Ok(std::os::windows::process::ExitStatusExt::from_raw(0)));
-        // The session started it: nothing of its output is this daemon's to keep, and it holds
-        // no launch of the app host's to release.
-        let started = Started {
-            pid,
-            stderr: None,
-            wait,
-            #[cfg(target_os = "linux")]
-            pin: None,
-            #[cfg(target_os = "linux")]
-            release: None,
-        };
-        self.admit(&key, &socket, generation, started, None)
-            .map_err(|error| format!("the process cannot be followed: {error}"))?;
-        processes.insert(
-            key.clone(),
-            Host {
-                socket,
-                instances: HashMap::new(),
-                generation,
-                builds: HashMap::new(),
-                // The instance is handed to it at this claim's end: a claim no instance is handed
-                // to ends [`IDLE`] from now, as a process that ran its last call does.
-                idle_since: Some(Instant::now()),
-            },
-        );
-        drop(processes);
-        self.follow_reinstalls();
-        self.idle_later();
-        tracing::info!(
-            target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
-            workspace = %key.workspace,
-            app = %key.app,
-            pid,
-            rss_kib = resident_kib(pid),
-            "a spare process was claimed"
-        );
-        Ok(())
-    }
-
     /// Admit the process `pid` behind `socket` as `key`'s: a connection from it is the app it
     /// runs, and the app's own process alone is handed its daemon line.
     fn admit(
@@ -1446,8 +1419,8 @@ impl Processes {
         key: &HostKey,
         socket: &Arc<Descriptor>,
         generation: u64,
-        mut started: Started,
-        said: Said,
+        (mut started, said): (Started, Said),
+        storage_alone: Option<PathBuf>,
     ) -> std::io::Result<()> {
         let pid = started.pid;
         self.tell_jobs_under(key, socket);
@@ -1498,6 +1471,9 @@ impl Processes {
             .name("tilolang-process".into())
             .spawn(move || {
                 processes.follow(&key, generation, pid, &followed, started.wait, said);
+                if let Some(storage) = storage_alone {
+                    remove_storage(&storage);
+                }
             })?;
         Ok(())
     }
@@ -1510,6 +1486,27 @@ impl Processes {
         key: &HostKey,
         page: Option<(Descriptor, Descriptor)>,
     ) -> std::io::Result<Host> {
+        // An app's process is the spare ready on its runtimes, when one is: the next start there
+        // finds another, started off its path.
+        #[cfg(target_os = "linux")]
+        let spares = page.is_none() && key.alone.is_none();
+        #[cfg(target_os = "linux")]
+        if spares
+            && let Some(spare) = self.take_spare(&(key.runtime.clone(), key.app_runtime.clone()))
+        {
+            match self.take_up(key, spare) {
+                Ok(host) => {
+                    self.keep_spare(
+                        &(key.runtime.clone(), key.app_runtime.clone()),
+                        SPARE_AFTER_START,
+                    );
+                    return Ok(host);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, workspace = %key.workspace, app = %key.app, "a spare process was not taken up: one is started");
+                }
+            }
+        }
         let storage = self.storage(key);
         let revoked = self.revoked(&key.workspace);
         #[cfg(target_os = "linux")]
@@ -1532,12 +1529,195 @@ impl Processes {
         let generation = self.generations.fetch_add(1, Ordering::Relaxed);
         let socket = Arc::new(ours);
         let pid = started.pid;
-        self.admit(key, &socket, generation, started, said)?;
+        self.admit(key, &socket, generation, (started, said), None)?;
         tracing::info!(
             workspace = %key.workspace,
             app = %key.app,
             %pid,
             "tilolang process started"
+        );
+        // It started on these runtimes: the next start on them finds a spare.
+        #[cfg(target_os = "linux")]
+        if spares {
+            self.keep_spare(
+                &(key.runtime.clone(), key.app_runtime.clone()),
+                SPARE_AFTER_START,
+            );
+        }
+        Ok(Host {
+            socket,
+            instances: HashMap::new(),
+            generation,
+            builds: HashMap::new(),
+            idle_since: None,
+        })
+    }
+
+    /// Keep a spare process ready from now on, as the device's daemon does: each start of an
+    /// app's process takes one where it is ready ([`Self::keep_spare`]).
+    #[cfg(target_os = "linux")]
+    pub(crate) fn keep_spares(&self) {
+        self.keeps_spares.store(true, Ordering::Relaxed);
+    }
+
+    /// Have a spare process ready on `runtimes`, the tilolang runtime and the Tilo runtime, unless
+    /// one is ready or starting, or the person turned spares off (`launch.spare_processes`): it is
+    /// started on a thread of its own, `after` from now, never on the path of the start that asked.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn keep_spare(
+        self: &Arc<Self>,
+        runtimes: &(String, String),
+        after: std::time::Duration,
+    ) {
+        if !self.keeps_spares.load(Ordering::Relaxed) {
+            return;
+        }
+        if !settings_store::launch::SPARE_PROCESSES.get() {
+            let ready: Vec<Spare> = std::mem::take(&mut self.spares.lock_recover().ready)
+                .into_values()
+                .collect();
+            ready.into_iter().for_each(let_go);
+            return;
+        }
+        {
+            let mut spares = self.spares.lock_recover();
+            if spares.ready.contains_key(runtimes) || !spares.starting.insert(runtimes.clone()) {
+                return;
+            }
+        }
+        let processes = Arc::clone(self);
+        let starting = runtimes.clone();
+        let spawned = std::thread::Builder::new()
+            .name("tilolang-spare".into())
+            .spawn(move || {
+                std::thread::sleep(after);
+                let started = if settings_store::launch::SPARE_PROCESSES.get() {
+                    processes.start_spare(&starting)
+                } else {
+                    Err(std::io::Error::other("spare processes were turned off"))
+                };
+                let mut spares = processes.spares.lock_recover();
+                spares.starting.remove(&starting);
+                match started {
+                    Ok(spare) => {
+                        if let Some(replaced) = spares.ready.insert(starting, spare) {
+                            drop(spares);
+                            let_go(replaced);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, runtime = %starting.0, app_runtime = %starting.1, "no spare process");
+                    }
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "no thread to start a spare process on");
+            self.spares.lock_recover().starting.remove(runtimes);
+        }
+    }
+
+    /// Start a spare on `runtimes`: as every process is started ([`spawn_host`]), with storage of
+    /// its own, and let go at once by the app host that holds it, since nothing is handed to it
+    /// before a start takes it ([`Self::take_up`]). Its storage is named afresh, so no spare is
+    /// ever handed what another kept; the daemon removes it when the process ends, and where the
+    /// app host started it, in an account the daemon cannot reach, its launcher does.
+    #[cfg(target_os = "linux")]
+    fn start_spare(&self, (runtime, app_runtime): &(String, String)) -> std::io::Result<Spare> {
+        let key = HostKey {
+            workspace: SPARE_STORAGE.to_owned(),
+            app: uuid::Uuid::new_v4().simple().to_string(),
+            alone: None,
+            runtime: runtime.clone(),
+            app_runtime: app_runtime.clone(),
+        };
+        let path = self.storage(&key);
+        let started_host = self.app_host.get().map(PathBuf::as_path);
+        let storage = if started_host.is_some() {
+            None
+        } else {
+            std::fs::create_dir_all(&path)?;
+            Some(path.clone())
+        };
+        // A spare runs no app: no workspace's refusals apply to it until a start takes it, and
+        // the start that does checked its app against them.
+        let spawned = spawn_host(
+            &self.launcher,
+            started_host,
+            &key,
+            &path,
+            None,
+            &tilo_app_package::RevocationList::default(),
+        );
+        let (socket, mut started) = match spawned {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                if let Some(storage) = &storage {
+                    remove_storage(storage);
+                }
+                return Err(error);
+            }
+        };
+        if let Err(error) = started.release() {
+            if let Some(storage) = &storage {
+                remove_storage(storage);
+            }
+            return Err(error);
+        }
+        let said = started.stderr.take().map(|stderr| {
+            std::thread::Builder::new()
+                .name("tilolang-process-err".into())
+                .spawn(move || last_lines(stderr, "spare"))
+        });
+        tracing::info!(
+            pid = started.pid,
+            runtime,
+            app_runtime,
+            "a spare tilolang process started"
+        );
+        Ok(Spare {
+            socket,
+            started,
+            said,
+            storage,
+        })
+    }
+
+    /// The spare ready on `runtimes`, if one is and it still runs.
+    #[cfg(target_os = "linux")]
+    fn take_spare(&self, runtimes: &(String, String)) -> Option<Spare> {
+        let spare = self.spares.lock_recover().ready.remove(runtimes)?;
+        if runtime_portal::process_link::hung_up(&spare.socket) {
+            tracing::warn!(
+                pid = spare.started.pid,
+                "a spare process ended before a start took it"
+            );
+            let_go(spare);
+            return None;
+        }
+        Some(spare)
+    }
+
+    /// Make `spare` the process `key` names: recorded as that app's in that workspace, handed its
+    /// own line and followed, exactly as a process started for it ([`Self::start`]).
+    #[cfg(target_os = "linux")]
+    fn take_up(self: &Arc<Self>, key: &HostKey, spare: Spare) -> std::io::Result<Host> {
+        let generation = self.generations.fetch_add(1, Ordering::Relaxed);
+        let socket = Arc::new(spare.socket);
+        let pid = spare.started.pid;
+        self.admit(
+            key,
+            &socket,
+            generation,
+            (spare.started, spare.said),
+            spare.storage,
+        )?;
+        tracing::info!(
+            target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+            workspace = %key.workspace,
+            app = %key.app,
+            pid,
+            rss_kib = resident_kib(pid),
+            "a spare process was taken up"
         );
         Ok(Host {
             socket,
@@ -2038,6 +2218,39 @@ fn spawn_host(
     ))
 }
 
+/// Let a spare no start took go: its link closes, which ends it, and it is waited for and its
+/// storage removed off the caller's thread.
+#[cfg(target_os = "linux")]
+fn let_go(spare: Spare) {
+    let Spare {
+        socket,
+        started,
+        storage,
+        ..
+    } = spare;
+    drop(socket);
+    let ending = std::thread::Builder::new()
+        .name("tilolang-spare-end".into())
+        .spawn(move || {
+            let _ = (started.wait)();
+            if let Some(storage) = &storage {
+                remove_storage(storage);
+            }
+        });
+    if let Err(error) = ending {
+        tracing::warn!(%error, "a spare that ended is not waited for");
+    }
+}
+
+/// Remove the storage of a process that kept it alone, once it ended.
+fn remove_storage(storage: &Path) {
+    if let Err(error) = std::fs::remove_dir_all(storage)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, storage = %storage.display(), "a spare's storage stays");
+    }
+}
+
 /// The hash of an encoded module: whether a process runs that build already.
 fn hash(module: &[u8]) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
@@ -2188,7 +2401,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     mod launched {
         use super::*;
-        use tilo_test_env::SpawnUnderEnvLock as _;
 
         /// The variable that makes this test binary the process the test launcher starts, and the
         /// pipe it says what it was handed on.
@@ -2381,23 +2593,6 @@ mod tests {
                 }
             }
 
-            /// Start the spare a session starts ahead of a launch: this test binary as the
-            /// process, handed its link and nothing else, waiting for a launch to claim it. The
-            /// session's end of its link, and its process.
-            fn start_spare(&self) -> (OwnedFd, std::process::Child) {
-                let (ours, theirs) = runtime_portal::process_link::pair().unwrap();
-                let child = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", LAUNCHED_TEST, "--nocapture", "--quiet"])
-                    .env(LAUNCHED_ENV, self.dir.path().join("says"))
-                    .env("TILO_TEST_LAUNCHER_ARGS", "spare")
-                    .stdin(theirs)
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn_locked()
-                    .expect("the spare starts");
-                (ours, child)
-            }
-
             /// What the process its launcher started says it was handed, once it says it.
             fn handed(&self) -> Handed {
                 let says = self.dir.path().join("says");
@@ -2505,7 +2700,6 @@ mod tests {
                 chooser: None,
                 clipboard: None,
                 tools: None,
-                host: None,
             };
             (
                 instance,
@@ -2761,7 +2955,6 @@ mod tests {
                     open: None,
                     locale: runtime_portal::process_link::Locale::default(),
                     link_home: None,
-                    host: None,
                 })
                 .unwrap();
             assert!(started, "the daemon starts the process itself");
@@ -2806,77 +2999,119 @@ mod tests {
             assert!(daemon.running().unwrap().is_empty(), "nothing started");
         }
 
-        /// Claim the spare whose link is `link`, process `pid`, for a launch of `NOTES` that
-        /// carried `content` when it did: what the spare says it was handed.
-        fn claim(device: &Device, link: OwnedFd, pid: u32, content: bool) -> Handed {
+        /// The runtimes the test's apps run on.
+        fn runtimes() -> (String, String) {
+            ("tilolang@1".to_owned(), "tilo@1".to_owned())
+        }
+
+        /// The process of the spare `device` keeps ready on [`runtimes`], once one is.
+        fn ready_spare(device: &Device) -> u32 {
+            let until = Instant::now()
+                .checked_add(std::time::Duration::from_secs(60))
+                .expect("a minute from now is a time");
+            loop {
+                if let Some(spare) = device
+                    .processes
+                    .spares
+                    .lock()
+                    .unwrap()
+                    .ready
+                    .get(&runtimes())
+                {
+                    return spare.started.pid;
+                }
+                assert!(Instant::now() < until, "a spare is kept ready");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+
+        /// Hand a window of `NOTES` over as the shell does, carrying the content grant or not:
+        /// what the process that runs its instance says it was handed.
+        fn open_notes(device: &Device, content: bool) -> Handed {
             let (instance, mut fds, _peers) = handed(NOTES, WORKSPACE);
             if !content {
                 fds.content = None;
             }
-            fds.host = Some(runtime_portal::device_processes::HandedHost {
-                link,
-                pid,
-                runtime: "tilolang@1".to_owned(),
-                app_runtime: "tilo@1".to_owned(),
-            });
-            assert!(
-                !device.shell().hand_over(instance, fds).unwrap(),
-                "the launch starts no process: the spare it claimed runs its instance"
-            );
+            device.shell().hand_over(instance, fds).unwrap();
             device.handed()
         }
 
         tilo_test_env::scenario! {
-            fn a_spare_is_no_apps_until_a_launch_claims_it;
+            fn a_spare_is_no_apps_until_a_start_takes_it;
 
-            // A spare holds nothing of any app's; claimed with its instance, the same process is
-            // the app's, handed the launch's connections, and no process is started.
-            phase a_spares_read_of_an_apps_resource_is_refused_until_a_launch_claims_it;
+            // A spare holds nothing of any app's and is recorded as none; the next start on its
+            // runtimes takes it, with the start's connections and the app's own line, it is
+            // recorded as that app's then, and another is kept ready. As it is where the app host
+            // starts the processes, as an account of their own.
+            phase a_start_takes_the_spare_kept_ready_and_another_is_kept;
             {
-                use std::os::fd::AsRawFd as _;
-                let device = Device::new();
-                let (link, mut spare) = device.start_spare();
-                let mut waiting = libc::pollfd {
-                    fd: link.as_raw_fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                };
-                // SAFETY: one `pollfd` this test owns; a timeout, so it waits for nothing else.
-                assert!(
-                    unsafe { libc::poll(&raw mut waiting, 1, 100) } == 0,
-                    "nothing of any app's reached the unclaimed spare"
-                );
-                let handed = claim(&device, link, spare.id(), true);
-                assert_eq!(handed.args, "spare", "the session's spare runs the instance");
-                assert_eq!(
-                    (handed.request.app.as_str(), handed.request.instance),
-                    (NOTES, 7),
-                    "the claimed spare runs the launch's instance"
-                );
-                assert!(
-                    handed.window && handed.content && handed.daemon_line,
-                    "the launch's connections and its own line reach the claimed spare"
-                );
-                let _ = spare.kill();
-                let _ = spare.wait();
+                let devices = [(Device::new(), false), (Device::hosted(), true)];
+                for (device, hosted) in devices {
+                    device.processes.keep_spares();
+                    device.processes.keep_spare(&runtimes(), std::time::Duration::ZERO);
+                    let spare = ready_spare(&device);
+                    assert_eq!(
+                        device.launched.process_of(spare),
+                        None,
+                        "a spare is no app's: nothing it says is the app's"
+                    );
+                    let handed = open_notes(&device, true);
+                    // Where the app host starts it, the storage is named within that account's
+                    // own data, as a spare's and nobody else's.
+                    let spares = if hosted {
+                        format!("{SPARE_STORAGE}/")
+                    } else {
+                        let data = device.dir.path().join("data/tilo/tilolang-processes");
+                        format!("{}/", data.join(SPARE_STORAGE).display())
+                    };
+                    assert!(
+                        handed.storage.starts_with(&spares)
+                            && handed.storage.len() > spares.len(),
+                        "the spare runs the window's instance, in storage of its own: {}",
+                        handed.storage
+                    );
+                    assert_eq!(
+                        (handed.request.app.as_str(), handed.request.instance),
+                        (NOTES, 7),
+                        "the spare runs the start's instance"
+                    );
+                    assert!(
+                        handed.window && handed.content && handed.daemon_line,
+                        "the start's connections and the app's own line reach the spare"
+                    );
+                    assert_eq!(
+                        device.launched.process_of(spare),
+                        Some(crate::apps::ProcessOf::Started {
+                            app: NOTES.to_owned(),
+                            workspace: WORKSPACE.to_owned(),
+                            own: true,
+                        }),
+                        "taken, the spare is the app's in its workspace"
+                    );
+                    assert_ne!(
+                        ready_spare(&device),
+                        spare,
+                        "the next start on the same runtimes finds another ready"
+                    );
+                }
             }
 
-            // The claim hands the spare exactly the connections the launch carried, and no other.
-            phase a_claim_hands_the_spare_exactly_the_launchs_grants;
+            // The start hands the spare exactly the connections it carried, and no other.
+            phase a_taken_spare_holds_exactly_the_starts_grants;
             {
                 let device = Device::new();
-                let (link, mut spare) = device.start_spare();
-                let handed = claim(&device, link, spare.id(), false);
+                device.processes.keep_spares();
+                device.processes.keep_spare(&runtimes(), std::time::Duration::ZERO);
+                ready_spare(&device);
+                let handed = open_notes(&device, false);
                 assert!(
                     handed.window && handed.daemon_line,
-                    "the connections the launch carried reach the spare"
+                    "the connections the start carried reach the spare"
                 );
                 assert!(
                     !handed.content,
-                    "the content grant the launch did not carry reaches it no more after the claim"
+                    "the content grant the start did not carry reaches it no more for being a spare"
                 );
-                let _ = spare.kill();
-                let _ = spare.wait();
             }
         }
 

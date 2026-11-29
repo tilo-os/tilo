@@ -790,13 +790,20 @@ fn tilolang_process(
         runtime,
         app_runtime,
     };
-    match launch_tilolang_process(
+    let ended = launch_tilolang_process(
         &launch,
         socket,
         storage,
         page.as_ref(),
         &launcher::run::LaunchOptions::default(),
-    ) {
+    );
+    #[cfg(target_os = "linux")]
+    if let Some(named) = own_storage
+        && let Err(error) = launcher::run::tilolang_process::forget_spare_storage(named)
+    {
+        eprintln!("tilo-launcher: a spare's storage stays: {error}");
+    }
+    match ended {
         Ok(status) => ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1)),
         Err(error) => {
             eprintln!("tilo-launcher: the tilolang host did not start: {error}");

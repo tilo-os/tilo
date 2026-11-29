@@ -24,17 +24,13 @@ pub const STORAGE_MOUNT: &str = "/run/tilolang-process/storage";
 /// own data, `<workspace>/<name>` ([`own_storage`]).
 pub const OWN_STORAGE_FLAG: &str = "--own-storage";
 
-/// The storage `named` (`<workspace>/<name>`) in the data of the account this launcher runs as,
-/// made if it is not there yet and opened as the directory the host is handed.
-///
-/// The device's app host starts a process as an account of its own, which can neither write to
-/// nor reach a directory of the daemon's: bwrap mounts a directory only by a path it resolves,
-/// one handed over as a descriptor too. So what such a process keeps is that account's own.
-///
-/// # Errors
-/// A name that is not two plain path components, no data directory, or one that cannot be made.
-pub fn own_storage(named: &str) -> std::io::Result<OwnedFd> {
-    use std::os::unix::fs::DirBuilderExt as _;
+/// The workspace part of a spare's storage: a spare runs no app of any workspace, and keeps
+/// storage of its own until the start that takes it ends ([`forget_spare_storage`]).
+pub const SPARE_STORAGE: &str = ".spares";
+
+/// Where the storage `named` (`<workspace>/<name>`) is in the data of the account this launcher
+/// runs as.
+fn own_storage_dir(named: &str) -> std::io::Result<std::path::PathBuf> {
     let plain =
         |part: &str| !part.is_empty() && part != "." && part != ".." && !part.contains(['/', '\0']);
     let Some((workspace, name)) = named
@@ -52,11 +48,25 @@ pub fn own_storage(named: &str) -> std::io::Result<OwnedFd> {
             "this account has no data directory: neither XDG_DATA_HOME nor HOME is set",
         )
     })?;
-    let dir = data
+    Ok(data
         .join("tilo")
         .join("tilolang-processes")
         .join(workspace)
-        .join(name);
+        .join(name))
+}
+
+/// The storage `named` (`<workspace>/<name>`) in the data of the account this launcher runs as,
+/// made if it is not there yet and opened as the directory the host is handed.
+///
+/// The device's app host starts a process as an account of its own, which can neither write to
+/// nor reach a directory of the daemon's: bwrap mounts a directory only by a path it resolves,
+/// one handed over as a descriptor too. So what such a process keeps is that account's own.
+///
+/// # Errors
+/// A name that is not two plain path components, no data directory, or one that cannot be made.
+pub fn own_storage(named: &str) -> std::io::Result<OwnedFd> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let dir = own_storage_dir(named)?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -69,6 +79,22 @@ pub fn own_storage(named: &str) -> std::io::Result<OwnedFd> {
         )));
     }
     Ok(OwnedFd::from(opened))
+}
+
+/// Remove the storage `named` once its host ended, when it is a spare's ([`SPARE_STORAGE`]): the
+/// daemon that started the spare cannot reach this account's data, and no later start is handed
+/// that storage again.
+///
+/// # Errors
+/// A spare's storage that is there and cannot be removed.
+pub fn forget_spare_storage(named: &str) -> std::io::Result<()> {
+    if named.split_once('/').map(|(workspace, _)| workspace) != Some(SPARE_STORAGE) {
+        return Ok(());
+    }
+    match std::fs::remove_dir_all(own_storage_dir(named)?) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
 }
 
 /// The zone database and the device's zone, which the host's clock reads the person's day by.

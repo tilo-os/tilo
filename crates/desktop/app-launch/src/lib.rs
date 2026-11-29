@@ -55,8 +55,8 @@ pub use env::SessionEnvironment;
 pub use instance::{Answer, Instance, Shown, Windows, package_identities};
 pub use launch::{Launch, Open};
 pub use links::{
-    Connects, ContentOpen, HeldLink, HostSpare, HostedWindow, Links, Opens, Reservation, Routed,
-    Spare, StartAlone,
+    Connects, ContentOpen, HeldLink, HostedWindow, Links, Opens, Reservation, Routed, Spare,
+    StartAlone,
 };
 pub use plan::{Kind, PlanContext, PlanError, Planned};
 #[cfg(target_os = "linux")]

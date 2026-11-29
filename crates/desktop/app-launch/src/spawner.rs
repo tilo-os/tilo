@@ -604,15 +604,8 @@ impl Spawner {
         if let Some(hold) = hold {
             // The launch is written down: the app may connect.
             let served = link.as_mut().and_then(|link| link.serve(started.pid));
-            let beside = link.as_mut().map(super::links::HeldLink::beside);
             let released = match &served {
-                Some(theirs) => {
-                    let mut handed = vec![theirs.as_fd()];
-                    if let Some(beside) = &beside {
-                        handed.extend(beside.iter().map(std::os::fd::AsFd::as_fd));
-                    }
-                    hold.release_with_links(&handed)
-                }
+                Some(theirs) => hold.release_with_window_link(theirs.as_fd()),
                 None => hold.release(),
             };
             if let Err(error) = released {

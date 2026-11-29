@@ -74,18 +74,6 @@ pub struct HostedWindow {
     pub collaboration: OwnedFd,
     /// What the window was asked to show, which its instance opens on.
     pub opens: Opens,
-    /// The spare host the session started ahead of this launch, which its instance runs in.
-    pub host: Option<HostSpare>,
-}
-
-/// A spare host the session started ahead of a launch, which the launch claims.
-pub struct HostSpare {
-    /// The session's end of its link, which its instance is handed on.
-    pub link: OwnedFd,
-    /// The process's id, as the session started it.
-    pub pid: u32,
-    /// The tilolang runtime and the Tilo runtime it runs on, which its app must name.
-    pub runtimes: (String, String),
 }
 
 /// What a window is asked to show: the record a launch named, the item the window opens on, and
@@ -287,7 +275,6 @@ impl Links {
             key,
             generation: link.generation,
             theirs: Some(theirs),
-            beside: Vec::new(),
         })
     }
 
@@ -530,15 +517,13 @@ impl Reservation {
     /// takes the reservation's place as the app's process there, a tilolang app's whose instances
     /// a tilolang host runs, and opens the app's later windows there. The window's patch
     /// connection and then its binding (the app's verified `module`, and its `surface`, the file
-    /// with its hash) go to the spare; the window's instance goes to its host, the spare host
-    /// `host` when one was started ahead of the launch.
+    /// with its hash) go to the spare; the window's instance goes to its host.
     ///
     /// # Errors
     /// The reservation is gone, or the spare's link is closed: the spare is not bound.
     pub fn bind_spare(
         self,
         spare: Spare,
-        mut host: Option<HostSpare>,
         instance: u64,
         opens: &Opens,
         module: OwnedFd,
@@ -558,8 +543,7 @@ impl Reservation {
                     link.launcher_pid = Some(spare.launcher_pid);
                     link.serves = Serves::Yes;
                     link.hosted = true;
-                    let hosted =
-                        hosted_window(&links, link, app, workspace, instance, opens, host.take())?;
+                    let hosted = hosted_window(&links, link, app, workspace, instance, opens)?;
                     let (surface, surface_hash) = surface.unzip();
                     ToProcess::Bind {
                         binding: Box::new(Binding {
@@ -610,7 +594,6 @@ impl Reservation {
             key,
             generation,
             theirs: None,
-            beside: Vec::new(),
         })
     }
 }
@@ -644,9 +627,6 @@ pub struct HeldLink {
     key: Key,
     generation: u64,
     theirs: Option<OwnedFd>,
-    /// The descriptors the launch is released with after its link, in order: what the launcher
-    /// takes beside it (`launch_hold::take_window_link`), as a spare host's storage is.
-    beside: Vec<OwnedFd>,
 }
 
 impl HeldLink {
@@ -659,25 +639,11 @@ impl HeldLink {
             key: Key::default(),
             generation: 0,
             theirs: Some(theirs),
-            beside: Vec::new(),
-        }
-    }
-
-    /// [`Self::unrouted`] with `beside` released after the link, in that order: what the
-    /// launcher takes by number once it has its link.
-    #[must_use]
-    pub fn unrouted_with(theirs: OwnedFd, beside: Vec<OwnedFd>) -> Self {
-        Self {
-            links: None,
-            key: Key::default(),
-            generation: 0,
-            theirs: Some(theirs),
-            beside,
         }
     }
 
     /// The launcher `launcher_pid` serves the link: hand it its end, which it takes with its
-    /// release, and [`Self::beside`] what rides after it.
+    /// release.
     pub fn serve(&mut self, launcher_pid: u32) -> Option<OwnedFd> {
         if let Some(links) = &self.links
             && let Some(link) = links
@@ -688,11 +654,6 @@ impl HeldLink {
             link.launcher_pid = Some(launcher_pid);
         }
         self.theirs.take()
-    }
-
-    /// What the launch takes after its link with its release, in order; taken once.
-    pub fn beside(&mut self) -> Vec<OwnedFd> {
-        std::mem::take(&mut self.beside)
     }
 }
 
@@ -739,7 +700,6 @@ fn hosted_window(
     workspace: &str,
     instance: u64,
     opens: &Opens,
-    host: Option<HostSpare>,
 ) -> std::io::Result<HostedWindow> {
     let launcher_pid = entry.launcher_pid.ok_or(std::io::ErrorKind::NotConnected)?;
     let collaboration = link
@@ -760,7 +720,6 @@ fn hosted_window(
         patch,
         collaboration,
         opens: opens.clone(),
-        host,
     })
 }
 
@@ -780,7 +739,7 @@ fn send_window(
     // connection, and the instance the window's collaboration connection.
     let hosted = entry
         .hosted
-        .then(|| hosted_window(link, entry, app, workspace, instance, opens, None))
+        .then(|| hosted_window(link, entry, app, workspace, instance, opens))
         .transpose()?;
     let collaboration = if hosted.is_some() {
         None
@@ -1289,7 +1248,6 @@ mod tests {
                         link: session_end,
                         launcher_pid: 4_100_008,
                     },
-                    None,
                     5,
                     &first_opens,
                     std::fs::File::open("/dev/null").unwrap().into(),

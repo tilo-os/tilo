@@ -13,9 +13,9 @@
 //! (`tilo_app_launch::links`), and never another app. A new spare starts on the next pass, off the
 //! open's path. With no spare ready, the open starts one and binds it, the same way.
 //!
-//! A launch runs no process of its own either: the session keeps one spare tilolang host per
-//! workspace and runtime pair, which the launch's instance is handed to and the daemon claims. A
-//! host no launch claimed within the daemon's idle wait ends, and the next pass starts another.
+//! A launch runs no process of its own either: the window's instance is handed to the device's
+//! daemon, whose next process on the app's runtimes is the spare it keeps ready
+//! (`tilo_runtime::device::processes`), for a window's instance and a call's alike.
 //!
 //! What the shell shows of a spare's windows is what its connection was bound to: never what the
 //! process says of itself, and never its process id, which the system may give another process.
@@ -54,45 +54,17 @@ pub(super) struct Spares {
     /// there again until a window is asked for, so a spare that cannot run does not start on
     /// every pass.
     ended: std::collections::BTreeMap<String, u32>,
-    /// What the person set for spare hosts, as last read.
-    spare_processes: settings_store::SettingsFollower,
-    spare_processes_value: bool,
 }
 
 /// How many spares in a row may end unbound in a workspace before none is started there again
 /// until a window is asked for.
 const ENDED_IN_A_ROW: u32 = 3;
 
-impl Spares {
-    /// Whether this device keeps a spare host, as the settings last said.
-    fn spare_processes(&mut self) -> bool {
-        if self.spare_processes.changed(settings_store::stamp()) {
-            self.spare_processes_value = settings_store::launch::SPARE_PROCESSES.get();
-        }
-        self.spare_processes_value
-    }
-}
-
 /// How long a spare runs before its end counts as a new one rather than one more in a row: the
 /// system may stop a spare that waited long, which says nothing about the next one.
 const LIVED: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The empty storage a spare host of `workspace` on `runtimes` keeps, opened: a directory of the
-/// device's own spares, made here and handed to the process as its storage.
-fn spare_storage(workspace: &str, (runtime, app_runtime): &Runtimes) -> Result<OwnedFd, String> {
-    let dir = tilo_paths::xdg::data_home()
-        .ok_or("this device has no data directory")?
-        .join("tilo/tilolang-spares")
-        .join(workspace)
-        .join(runtime)
-        .join(app_runtime);
-    std::fs::create_dir_all(&dir).map_err(|error| format!("a spare's storage: {error}"))?;
-    Ok(std::fs::File::open(&dir)
-        .map_err(|error| format!("a spare's storage: {error}"))?
-        .into())
-}
-
-/// A spare process, started ahead of a launch: a tilolang window, or a host, of no app yet.
+/// A spare window process, started ahead of a launch: a tilolang window of no app yet.
 struct Spare {
     workspace: String,
     runtimes: Runtimes,
@@ -103,28 +75,18 @@ struct Spare {
     pid: u32,
     /// The session's end of its link.
     link: OwnedFd,
-    /// Its Wayland connection, which the session binds to the app with it: `None` for a host.
-    connection: Option<tilo_compositor::SpareConnection>,
+    /// Its Wayland connection, which the session binds to the app with it.
+    connection: tilo_compositor::SpareConnection,
     /// What it keeps of the process's output, which takes the bound app's name and file.
     output: std::sync::Arc<tilo_app_launch::output::AppOutput>,
 }
 
 impl Spare {
-    /// Whether this spare can serve an app of `workspace` on `runtimes`, of `window`'s kind.
-    fn serves(&self, workspace: &str, runtimes: &Runtimes, window: bool) -> bool {
+    /// Whether this spare can serve an app of `workspace` on `runtimes`.
+    fn serves(&self, workspace: &str, runtimes: &Runtimes) -> bool {
         self.workspace == workspace
             && self.runtimes == *runtimes
-            && self.connection.is_some() == window
             && !runtime_portal::process_link::hung_up(&self.link)
-    }
-
-    /// What the launch that claims it hands the daemon.
-    fn claimed(self) -> tilo_app_launch::HostSpare {
-        tilo_app_launch::HostSpare {
-            link: self.link,
-            pid: self.pid,
-            runtimes: self.runtimes,
-        }
     }
 }
 
@@ -223,8 +185,8 @@ impl Apps {
         self.state.borrow_mut().spares.connector = Some(connector);
     }
 
-    /// Keep a spare window and a spare host ready in the workspace in front, and in every
-    /// workspace a spare was bound in: once per pass, off any open's path.
+    /// Keep a spare window ready in the workspace in front, and in every workspace a spare was
+    /// bound in: once per pass, off any open's path.
     pub(super) fn keep_spares(&self) {
         if self.state.borrow().spares.connector.is_none()
             || self.state.borrow().launcher.is_none()
@@ -232,7 +194,6 @@ impl Apps {
         {
             return;
         }
-        self.end_idle_hosts();
         let front = self.active_workspace().id;
         let mut wanted: Vec<(String, Option<Runtimes>)> = {
             let state = self.state.borrow();
@@ -250,75 +211,27 @@ impl Apps {
             let Some(runtimes) = runtimes.or_else(|| self.installed_runtimes()) else {
                 continue;
             };
-            for window in [true, false] {
-                if !window && !self.spare_processes() {
-                    continue;
-                }
-                let missing = {
-                    let state = self.state.borrow();
-                    state.spares.ended.get(&workspace).copied().unwrap_or(0) < ENDED_IN_A_ROW
-                        && !state.spares.ready.iter().any(|spare| {
-                            spare.workspace == workspace && spare.connection.is_some() == window
-                        })
-                };
-                if !missing {
-                    continue;
-                }
-                match self.start_spare(&workspace, runtimes.clone(), window) {
-                    Ok(spare) => self.state.borrow_mut().spares.ready.push(spare),
-                    Err(error) => {
-                        tracing::warn!(%workspace, %error, window, "no spare");
-                        let mut state = self.state.borrow_mut();
-                        let in_a_row = state.spares.ended.entry(workspace.clone()).or_default();
-                        *in_a_row = in_a_row.saturating_add(1);
-                    }
+            let missing = {
+                let state = self.state.borrow();
+                state.spares.ended.get(&workspace).copied().unwrap_or(0) < ENDED_IN_A_ROW
+                    && !state
+                        .spares
+                        .ready
+                        .iter()
+                        .any(|spare| spare.workspace == workspace)
+            };
+            if !missing {
+                continue;
+            }
+            match self.start_spare(&workspace, runtimes) {
+                Ok(spare) => self.state.borrow_mut().spares.ready.push(spare),
+                Err(error) => {
+                    tracing::warn!(%workspace, %error, "no spare window");
+                    let mut state = self.state.borrow_mut();
+                    let in_a_row = state.spares.ended.entry(workspace.clone()).or_default();
+                    *in_a_row = in_a_row.saturating_add(1);
                 }
             }
-        }
-    }
-
-    /// Whether the device keeps a spare host: one where it costs too much turns it off, and a
-    /// spare already waiting ends.
-    fn spare_processes(&self) -> bool {
-        let on = {
-            let mut state = self.state.borrow_mut();
-            state.spares.spare_processes()
-        };
-        if !on {
-            self.end_ready_hosts();
-        }
-        on
-    }
-
-    /// Let go every spare host waiting to be claimed: the device keeps none.
-    fn end_ready_hosts(&self) {
-        let hosts: Vec<Spare> = {
-            let mut state = self.state.borrow_mut();
-            let (hosts, ready) = std::mem::take(&mut state.spares.ready)
-                .into_iter()
-                .partition(|spare| spare.connection.is_none());
-            state.spares.ready = ready;
-            hosts
-        };
-        for spare in hosts {
-            self.end_by_pid(spare.pid);
-        }
-    }
-
-    /// Let go every spare host no launch claimed within the daemon's idle wait.
-    fn end_idle_hosts(&self) {
-        let let_go: Vec<Spare> = {
-            let mut state = self.state.borrow_mut();
-            let (let_go, waiting) = std::mem::take(&mut state.spares.ready)
-                .into_iter()
-                .partition(|spare| {
-                    spare.connection.is_none() && spare.started.elapsed() >= tilo_runtime::IDLE
-                });
-            state.spares.ready = waiting;
-            let_go
-        };
-        for spare in let_go {
-            self.end_by_pid(spare.pid);
         }
     }
 
@@ -331,50 +244,33 @@ impl Apps {
             .clone()
     }
 
-    /// Start a spare in `workspace` on `runtimes`: a window's connection sent, or a waiting host.
-    fn start_spare(
-        &self,
-        workspace: &str,
-        runtimes: Runtimes,
-        window: bool,
-    ) -> Result<Spare, String> {
+    /// Start a spare window in `workspace` on `runtimes`, its display connection sent.
+    fn start_spare(&self, workspace: &str, runtimes: Runtimes) -> Result<Spare, String> {
         let (link, theirs) =
             runtime_portal::process_link::pair().map_err(|error| format!("its link: {error}"))?;
-        // A host is handed an empty storage of its own beside its link: no app's data directory,
-        // and nothing any app kept.
-        let storage = if window {
-            None
-        } else {
-            Some(spare_storage(workspace, &runtimes)?)
-        };
-        let connection = if window {
-            let connector = self
-                .state
-                .borrow()
-                .spares
-                .connector
-                .clone()
-                .ok_or("this session makes no display connection for a window")?;
-            let (wayland, connection) = connector
-                .connect_spare()
-                .map_err(|error| format!("its display connection: {error}"))?;
-            // Waits on the link until the process reads it.
-            ToProcess::Display {
-                wayland: OwnedFd::from(wayland),
-            }
-            .send(&link)
-            .map_err(|error| format!("its display: {error}"))?;
-            Some(connection)
-        } else {
-            None
-        };
+        let connector = self
+            .state
+            .borrow()
+            .spares
+            .connector
+            .clone()
+            .ok_or("this session makes no display connection for a window")?;
+        let (wayland, connection) = connector
+            .connect_spare()
+            .map_err(|error| format!("its display connection: {error}"))?;
+        // Waits on the link until the process reads it.
+        ToProcess::Display {
+            wayland: OwnedFd::from(wayland),
+        }
+        .send(&link)
+        .map_err(|error| format!("its display: {error}"))?;
         let planned = self
             .with_plan_context(
                 None,
                 &self.workspace_named(workspace),
                 false,
                 None,
-                |context| Planned::spare(workspace, (&runtimes.0, &runtimes.1), !window, context),
+                |context| Planned::spare(workspace, (&runtimes.0, &runtimes.1), context),
             )
             .map_err(|error| error.to_string())?;
         let (started, _) = self
@@ -383,19 +279,14 @@ impl Apps {
             .spawner
             .start_with(
                 &planned,
-                Some(match storage {
-                    Some(storage) => HeldLink::unrouted_with(theirs, vec![storage]),
-                    None => HeldLink::unrouted(theirs),
-                }),
+                Some(HeldLink::unrouted(theirs)),
                 &|_| {},
                 workspace,
                 None,
             )
             .map_err(|error| error.to_string())?;
-        if let Some(connection) = &connection {
-            connection.started(started.pid);
-        }
-        tracing::info!(%workspace, pid = started.pid, window, "a spare started");
+        connection.started(started.pid);
+        tracing::info!(%workspace, pid = started.pid, "a spare window started");
         Ok(Spare {
             workspace: workspace.to_owned(),
             runtimes,
@@ -408,33 +299,16 @@ impl Apps {
         })
     }
 
-    /// The spare of `window`'s kind ready in `workspace`, if one waits.
-    fn take_spare(&self, workspace: &str, runtimes: &Runtimes, window: bool) -> Option<Spare> {
+    /// The spare window ready in `workspace`, if one waits.
+    fn take_spare(&self, workspace: &str, runtimes: &Runtimes) -> Option<Spare> {
         let mut state = self.state.borrow_mut();
         state.spares.ended.remove(workspace);
         let at = state
             .spares
             .ready
             .iter()
-            .position(|spare| spare.serves(workspace, runtimes, window));
+            .position(|spare| spare.serves(workspace, runtimes));
         at.map(|at| state.spares.ready.remove(at))
-    }
-
-    /// The spare host this launch's instance runs in, ready or started now.
-    fn claimable_host(
-        &self,
-        workspace: &str,
-        runtimes: &Runtimes,
-    ) -> Option<tilo_app_launch::HostSpare> {
-        if !self.spare_processes() {
-            return None;
-        }
-        let host = self.take_spare(workspace, runtimes, false).or_else(|| {
-            self.start_spare(workspace, runtimes.clone(), false)
-                .inspect_err(|error| tracing::warn!(%error, "no spare host"))
-                .ok()
-        })?;
-        Some(host.claimed())
     }
 
     /// The launch `id` that ended was a spare's that was never bound: it is let go, and the pass
@@ -616,9 +490,9 @@ impl Apps {
             Some(Decision::Ordered(order)) => Some(order.ticket),
             None => None,
         };
-        let spare = match self.take_spare(&workspace.id, &package.runtimes, true) {
+        let spare = match self.take_spare(&workspace.id, &package.runtimes) {
             Some(spare) => spare,
-            None => match self.start_spare(&workspace.id, package.runtimes.clone(), true) {
+            None => match self.start_spare(&workspace.id, package.runtimes.clone()) {
                 Ok(spare) => spare,
                 Err(error) => {
                     self.launch_never_started(ticket, &error);
@@ -628,10 +502,7 @@ impl Apps {
         };
         // The compositor names the spare's windows by what its connection is bound to: it is
         // bound before the spare is told, so no window of it is ever shown as anything else.
-        let bound = spare
-            .connection
-            .as_ref()
-            .is_some_and(|connection| connection.bind(app, &workspace.id));
+        let bound = spare.connection.bind(app, &workspace.id);
         if !bound {
             self.launch_never_started(ticket, "the window was already bound to an app");
             return Err("the spare window was bound already".to_owned());
@@ -646,9 +517,6 @@ impl Apps {
                 launches.started_as(ticket, spare.pid);
             }
         }
-        // The instance runs in the host the session started ahead of this launch, which the daemon
-        // claims as the app's: the launch pays neither its start nor its sandbox.
-        let host = self.claimable_host(&workspace.id, &package.runtimes);
         let (module, surface) = match package.handed() {
             Ok(handed) => handed,
             Err(error) => {
@@ -661,7 +529,6 @@ impl Apps {
                 link: spare.link,
                 launcher_pid: spare.pid,
             },
-            host,
             instance,
             opens,
             module,

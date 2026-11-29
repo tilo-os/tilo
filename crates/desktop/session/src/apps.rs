@@ -884,15 +884,6 @@ impl Apps {
             }
         };
         let link_home = self.link_home(&workspace);
-        // The spare host the session started runs the instance; the daemon claims it with it.
-        let host = hosted
-            .host
-            .map(|host| runtime_portal::device_processes::HandedHost {
-                link: host.link,
-                pid: host.pid,
-                runtime: host.runtimes.0,
-                app_runtime: host.runtimes.1,
-            });
         let fds = HandedFds {
             patch: Some(hosted.patch),
             collaboration: hosted.collaboration,
@@ -901,7 +892,6 @@ impl Apps {
             chooser: resources.chooser,
             clipboard: resources.clipboard,
             tools: resources.tools,
-            host,
         };
         let handed = HandedInstance {
             // What the person may do in the app is the device's to decide when the action reaches
@@ -2597,7 +2587,6 @@ impl Apps {
                     chooser: resources.chooser,
                     clipboard: resources.clipboard,
                     tools: resources.tools,
-                    host: None,
                 },
             )
             .map_err(|error| ApiError::Failed(error.to_string()))?;

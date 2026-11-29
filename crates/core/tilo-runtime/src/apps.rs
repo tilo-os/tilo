@@ -523,6 +523,13 @@ impl Apps {
         self.instances.keep_person(person.to_owned());
     }
 
+    /// Keep a spare tilolang process ready from now on, which the next start of an app's process
+    /// takes instead of starting one ([`crate::device::processes::Processes::keep_spare`]).
+    #[cfg(target_os = "linux")]
+    pub(crate) fn keep_spares(&self) {
+        self.instances.keep_spares();
+    }
+
     /// The person's formats, language or zone changed: handed with every instance started after,
     /// and told to every process running here.
     pub(crate) fn locale_changed(&self, locale: &runtime_portal::process_link::Locale) {
