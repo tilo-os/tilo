@@ -514,6 +514,68 @@ impl Planned {
         })
     }
 
+    /// A window opened for an app in `workspace`, on `runtimes`, running in the app's own
+    /// sandbox: the launcher reads `manifest` and gives it the app's seccomp profile, its declared
+    /// network and the `/proc` rule its engine needs. `payload_root` is the root the manifest is
+    /// verified against.
+    ///
+    /// # Errors
+    /// There is no launcher, or the app's grants cannot be written.
+    pub fn window(
+        workspace: &str,
+        (runtime, app_runtime): (&str, &str),
+        (manifest, payload_root, app): (&Path, &Path, &str),
+        context: &PlanContext<'_>,
+    ) -> Result<Self, PlanError> {
+        let launcher = context.launcher.clone().ok_or(PlanError::NoLauncher)?;
+        let capabilities =
+            context
+                .workspace
+                .write_grants(app)
+                .map_err(|source| PlanError::Grants {
+                    app: app.to_owned(),
+                    source,
+                })?;
+        let mut env = context.environment.variables();
+        crate::env::speak(
+            &mut env,
+            tilo_ui_base::i18n::preferred_language().as_deref(),
+        );
+        let mut args = [
+            launcher::run::tilolang_window::SUBCOMMAND,
+            "--runtime",
+            runtime,
+            "--app-runtime",
+            app_runtime,
+            "--workspace-id",
+            workspace,
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        args.push("--manifest".to_owned());
+        args.push(manifest.display().to_string());
+        args.push("--payload-root".to_owned());
+        args.push(payload_root.display().to_string());
+        if let Some(path) = &capabilities {
+            args.push("--capabilities".to_owned());
+            args.push(path.display().to_string());
+        }
+        if !serves_services(&env) {
+            args.push("--no-services".to_owned());
+        }
+        Ok(Self {
+            // The session names it by the app it is bound to; until then it is no app's.
+            app: SPARE_WINDOW.to_owned(),
+            title: String::new(),
+            kind: Kind::Package,
+            program: launcher,
+            args,
+            env,
+            window_identities: Vec::new(),
+            ticket: None,
+        })
+    }
+
     /// One of the machine's own applications, from its desktop entry.
     ///
     /// # Errors

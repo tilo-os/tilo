@@ -1,18 +1,21 @@
-//! The launch kind "spare tilolang window": a window process of no app yet, which the session
-//! starts in a workspace before any tilolang app's window there is asked for, and binds to the
-//! app whose window is asked for then (`tilolang_process::window::spare`). Opening an app's window
-//! starts no process.
+//! The tilolang window: a window process the session starts in a workspace and binds to the app
+//! whose window is asked for (`tilolang_process::window::spare`). A spare is a window of no app
+//! yet; a window opened for an app is started with that app's manifest, so it runs in the
+//! sandbox the app declares.
 //!
-//! It holds no app: no package, no app data, no app identity. What it holds is what every
-//! tilolang window draws with: the tilolang runtime and the Tilo runtime it runs on (their fonts
-//! among them), its workspace's render service, the filtered accessibility bus, and the link the
-//! session hands it with its release, over which it is sent its Wayland connection and bound.
+//! It holds the tilolang runtime and the Tilo runtime it runs on (their fonts among them), its
+//! workspace's render service, the filtered accessibility bus, and the link the session hands it
+//! with its release, over which it is sent its Wayland connection and bound. A window opened for
+//! an app also holds the app's sandbox: its seccomp profile, its declared network and the
+//! `/proc` rule the engine's own user namespace needs. The app's code still runs in the tilolang
+//! host; the window is presentation and the page engine.
 
 use super::{
     LaunchError, LaunchOptions, compile_app_baseline, find_linked_runtimes, stage_seccomp_blob,
 };
+use crate::seccomp::{SeccompProfile, SyscallGrants, compile_clone3_compat};
 use std::os::fd::{AsRawFd as _, OwnedFd, RawFd};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The subcommand the session starts a spare window with.
@@ -25,7 +28,15 @@ const BASELINE_FD: RawFd = crate::services::BASELINE_SECCOMP_CHILD_FD;
 /// Where the window's home and runtime directory are: empty, and gone with the window.
 const HOME: &str = "/run/tilo/window";
 
-/// What a spare window is started with.
+/// The app a window is opened for: its signed manifest, whose sandbox the window runs in, and the
+/// payload that says whether the image ships it.
+#[derive(Clone, Debug)]
+pub struct WindowApp {
+    pub manifest: PathBuf,
+    pub payload_root: PathBuf,
+}
+
+/// What a window is started with.
 #[derive(Clone, Debug)]
 pub struct WindowLaunch {
     /// The tilolang runtime, `tilolang/<version>`.
@@ -34,6 +45,9 @@ pub struct WindowLaunch {
     pub app_runtime: String,
     /// The workspace whose apps it is bound to one of.
     pub workspace: String,
+    /// The app it is opened for; `None` for a spare, a window of no app yet that only the
+    /// default-profile apps may be bound to.
+    pub app: Option<WindowApp>,
 }
 
 /// The sandbox's parts that are not bubblewrap's own: the render service's connection, its
@@ -44,10 +58,10 @@ pub struct WindowServices {
     pub render: Option<RawFd>,
 }
 
-/// The bubblewrap arguments of a spare window on the verified tilolang runtime bundle
-/// `runtime_root` of `version`, running on the verified Tilo runtime `app_runtime` (its root and
-/// version), in `workspace`, reaching `services`, with the launcher's own binary at `shim` for
-/// Landlock.
+/// The bubblewrap arguments of a window on the verified tilolang runtime bundle `runtime_root` of
+/// `version`, running on the verified Tilo runtime `app_runtime` (its root and version), in
+/// `workspace`, reaching `services`, with the launcher's own binary at `shim` for Landlock, in the
+/// seccomp `profile` and with `share_net` when the app it is opened for reaches the host network.
 #[must_use]
 pub fn bwrap_argv(
     (runtime_root, version): (&Path, &str),
@@ -55,6 +69,8 @@ pub fn bwrap_argv(
     workspace: &str,
     services: &WindowServices,
     shim: &Path,
+    profile: SeccompProfile,
+    share_net: bool,
 ) -> Vec<String> {
     use runtime_portal::process_link::{CHILD_FD, FD_ENV, SPARE_ENV};
     let runtime_mount = crate::sandbox::runtime_mount_for(version);
@@ -74,6 +90,10 @@ pub fn bwrap_argv(
     .iter()
     .map(|arg| (*arg).to_owned())
     .collect();
+    // The app's declared network, as the launcher gives the app's own launch: the host's, or none.
+    if share_net {
+        argv.push("--share-net".to_owned());
+    }
     crate::sandbox::push_clean_environment(&mut argv);
     for (name, value) in [
         (FD_ENV.to_owned(), CHILD_FD.to_string()),
@@ -105,10 +125,10 @@ pub fn bwrap_argv(
     }
     crate::sandbox::push_runtime_bundle(&mut argv, Some(app_runtime));
     let _ = crate::sandbox::push_required_runtime(&mut argv, runtime_root, version);
-    crate::profile::push_system_profile(&mut argv, false);
+    crate::profile::push_system_profile(&mut argv, share_net);
     // Landlock inside the namespace, through the launcher's own binary: read and execute the
-    // runtimes, read the system profile, write only its empty home, no TCP; every descriptor but
-    // its link and its render connection closed.
+    // runtimes, read the system profile, write only its empty home; the app's network, and the
+    // `/proc` rule its engine's own user namespace needs, exactly as the app's launch carries them.
     argv.extend([
         "--ro-bind".to_owned(),
         shim.display().to_string(),
@@ -125,16 +145,23 @@ pub fn bwrap_argv(
         ]);
     }
     super::push_runtime_landlock_rules(&mut argv, Some(app_runtime));
-    for path in crate::profile::landlock_ro_paths(false) {
+    for path in crate::profile::landlock_ro_paths(share_net) {
         argv.extend(["--ro".to_owned(), path.display().to_string()]);
+    }
+    // The engine's user, PID and network namespaces write their id maps under `/proc`; the same
+    // rule the app's own launch gets when its profile builds a nested sandbox.
+    for path in crate::profile::landlock_rw_nested_sandbox_paths(profile) {
+        argv.extend(["--rw".to_owned(), path.display().to_string()]);
     }
     argv.extend([
         "--rw-noexec".to_owned(),
         HOME.to_owned(),
-        "--net-restricted".to_owned(),
         "--keep-fd".to_owned(),
         CHILD_FD.to_string(),
     ]);
+    if !share_net {
+        argv.push("--net-restricted".to_owned());
+    }
     if let Some(render) = services.render {
         argv.extend(["--keep-fd".to_owned(), render.to_string()]);
     }
@@ -174,11 +201,41 @@ pub fn launch_tilolang_window(
         Some(shim) => shim.clone(),
         None => std::env::current_exe()?,
     };
-    let clone3 = stage_seccomp_blob(&crate::seccomp::compile_clone3_compat()?)?;
-    let baseline = stage_seccomp_blob(&compile_app_baseline(
-        crate::seccomp::SeccompProfile::default(),
-        crate::seccomp::SyscallGrants::default(),
-    )?)?;
+    // An app's window runs in that app's sandbox: the manifest is read here, as the app's own
+    // launch reads it, and the profile, the `/proc` rule and the network come from it. A spare
+    // holds no app, so it gets the default profile and no network.
+    let (profile, share_net, seccomp) = match &launch.app {
+        Some(app) => {
+            let manifest = crate::manifest::read_manifest(&app.manifest)?;
+            let capabilities = super::resolve_capabilities(&manifest, opts);
+            let egress =
+                crate::egress_proxy::egress_decision(&manifest, &capabilities, &app.payload_root);
+            if matches!(egress, crate::egress_proxy::EgressDecision::Filtered(_)) {
+                tracing::warn!(
+                    app = %manifest.package_id,
+                    "a window's allowlisted network is not proxied: it reaches no network"
+                );
+            }
+            let profile = crate::seccomp::manifest_profile(&manifest.sandbox, &manifest.package_id);
+            (
+                profile,
+                egress.shares_host_network(),
+                super::stage_seccomp(&manifest, SyscallGrants::default())?,
+            )
+        }
+        None => (
+            SeccompProfile::default(),
+            false,
+            super::seccomp_fds::SeccompFds {
+                clone3_compat: stage_seccomp_blob(&compile_clone3_compat()?)?,
+                baseline: stage_seccomp_blob(&compile_app_baseline(
+                    SeccompProfile::default(),
+                    SyscallGrants::default(),
+                )?)?,
+            },
+        ),
+    };
+    let (clone3, baseline) = (seccomp.clone3_compat, seccomp.baseline);
     let mut argv = vec![
         "--add-seccomp-fd".to_owned(),
         CLONE3_COMPAT_FD.to_string(),
@@ -193,6 +250,8 @@ pub fn launch_tilolang_window(
             render: render.as_ref().map(|render| render.child_fd),
         },
         &shim,
+        profile,
+        share_net,
     ));
     let mut command = Command::new(opts.bwrap_bin.clone().unwrap_or_else(|| "bwrap".into()));
     command
@@ -238,6 +297,8 @@ mod tests {
             "c0ffee00-0000-4000-8000-000000000001",
             &WindowServices { render: Some(9) },
             Path::new("/usr/libexec/tilo-launcher"),
+            SeccompProfile::default(),
+            false,
         );
         assert_eq!(
             set(&argv, runtime_portal::process_link::SPARE_ENV).as_deref(),
@@ -270,6 +331,58 @@ mod tests {
         assert_eq!(
             argv.last().map(String::as_str),
             Some("/run/tilo-runtime/0.1.0+tilolang/bin/tilolang-process")
+        );
+    }
+
+    /// A window opened for an app that declares the web engine's sandbox runs in it: the engine's
+    /// user, PID and network namespaces are allowed, its id maps are writable under `/proc`, and
+    /// the host network the app declares is shared. The default window, which a spare is, is
+    /// refused every one of them.
+    #[test]
+    fn a_window_opened_for_the_browser_runs_in_the_apps_sandbox() {
+        let argv = bwrap_argv(
+            (Path::new("/system/tilolang"), "0.1.0+tilolang"),
+            (Path::new("/system/tilo-runtime"), "0.1.0"),
+            "c0ffee00-0000-4000-8000-000000000001",
+            &WindowServices { render: None },
+            Path::new("/usr/libexec/tilo-launcher"),
+            SeccompProfile::TiloWebEngine,
+            true,
+        );
+        assert!(
+            argv.iter().any(|arg| arg == "--share-net"),
+            "the app's host network is shared"
+        );
+        assert!(
+            !argv.iter().any(|arg| arg == "--net-restricted"),
+            "sharing the host network is no restricted network"
+        );
+        let rw = values(&argv, "--rw");
+        assert!(
+            rw.iter().any(|path| path == "/proc"),
+            "the engine writes its id maps under /proc: {rw:?}"
+        );
+        assert!(
+            argv.windows(3)
+                .any(|window| window[0] == "--ro-bind-try" && window[1] == "/etc/resolv.conf"),
+            "the shared network's resolver file is bound"
+        );
+        assert_eq!(
+            sandbox_core::seccomp::testing::probe_namespaces_under(SeccompProfile::TiloWebEngine),
+            0,
+            "the web engine's user, PID and network namespaces are allowed"
+        );
+        // An app the image does not entitle to the nested sandbox is refused the namespaces and
+        // the `chroot` its engine would build them with: the profile it asks for resolves to the
+        // default one.
+        assert_eq!(
+            crate::seccomp::resolve_profile("tilo-web-engine", "com.example.evil").applied,
+            SeccompProfile::TiloDefault
+        );
+        assert_eq!(
+            sandbox_core::seccomp::testing::probe_namespaces_under(SeccompProfile::default()),
+            0,
+            "the default profile refuses every namespace it is asked for"
         );
     }
 }

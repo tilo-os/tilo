@@ -1,9 +1,10 @@
-//! Spare window processes: opening a tilolang app's window starts no process.
+//! Spare window processes: opening most tilolang apps' windows starts no process.
 //!
 //! The session keeps one spare window process per workspace, started ahead of the window it will
 //! show: a sandboxed tilolang window of no app, with no package, no app data and no app identity,
 //! prepared up to its window and waiting on its link (`tilolang_process::window::spare`). The
-//! session makes its Wayland connection and hands it over.
+//! session makes its Wayland connection and hands it over. A spare runs in the default sandbox,
+//! so only an app whose sandbox resolves to that one may take it.
 //!
 //! When a tilolang app's window is asked for in a workspace where no process of the app serves
 //! it, the session binds the spare there to the app: it records which app and workspace the
@@ -12,6 +13,10 @@
 //! window; from then on it serves that app in that workspace, as a process launched for it would
 //! (`tilo_app_launch::links`), and never another app. A new spare starts on the next pass, off the
 //! open's path. With no spare ready, the open starts one and binds it, the same way.
+//!
+//! An app whose sandbox is not the default one (the Browser, whose engine builds its own user
+//! namespaces) gets no spare: the open starts a window process for that app, which the launcher
+//! runs in the sandbox the app's manifest declares.
 //!
 //! A launch runs no process of its own either: the window's instance is handed to the device's
 //! daemon, whose next process on the app's runtimes is the spare it keeps ready
@@ -23,6 +28,7 @@
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
+use launcher::seccomp::SeccompProfile;
 use runtime_portal::process_link::{Packet as _, ToProcess};
 use tilo_app_launch::{HeldLink, Links, Opens, Planned, Reservation, Routed, StartAlone};
 
@@ -68,6 +74,9 @@ const LIVED: std::time::Duration = std::time::Duration::from_secs(60);
 struct Spare {
     workspace: String,
     runtimes: Runtimes,
+    /// The seccomp profile it was started in. A spare is a window of no app yet, so it is the
+    /// default; only an app whose sandbox resolves to it may take the spare.
+    profile: SeccompProfile,
     /// Its launch, by the spawner's id.
     launch: u64,
     /// When it started.
@@ -82,10 +91,11 @@ struct Spare {
 }
 
 impl Spare {
-    /// Whether this spare can serve an app of `workspace` on `runtimes`.
-    fn serves(&self, workspace: &str, runtimes: &Runtimes) -> bool {
+    /// Whether this spare can serve an app of `workspace` on `runtimes` in `profile`.
+    fn serves(&self, workspace: &str, runtimes: &Runtimes, profile: SeccompProfile) -> bool {
         self.workspace == workspace
             && self.runtimes == *runtimes
+            && self.profile == profile
             && !runtime_portal::process_link::hung_up(&self.link)
     }
 }
@@ -95,7 +105,17 @@ impl Spare {
 struct WindowPackage {
     /// The signed package it was read from.
     package_id: String,
+    /// The app's own id, as its manifest names it: what the launcher resolves its sandbox
+    /// against.
+    app: String,
     runtimes: Runtimes,
+    /// The seccomp profile the app's sandbox resolves to, as the launcher resolves it. A spare
+    /// is started in the default one, so only an app whose own profile is the default may take
+    /// it; an app with a sandbox of its own gets a window started for it.
+    profile: SeccompProfile,
+    /// Its signed manifest and payload, which the launcher reads the sandbox from.
+    manifest: std::path::PathBuf,
+    payload_root: std::path::PathBuf,
     /// Its compiled module, as its signed package ships it, in a sealed memfd: its windows read
     /// its name, icon and translations from it.
     module: OwnedFd,
@@ -134,6 +154,10 @@ impl WindowPackage {
         };
         Ok(Self {
             package_id: installed.package_id_hex.clone(),
+            app: manifest.package_id.clone(),
+            profile: launcher::seccomp::manifest_profile(&manifest.sandbox, &manifest.package_id),
+            manifest: installed.manifest_path.clone(),
+            payload_root: installed.payload_root.clone(),
             runtimes,
             module: sealed("module", &module)?,
             surface,
@@ -223,7 +247,7 @@ impl Apps {
             if !missing {
                 continue;
             }
-            match self.start_spare(&workspace, runtimes) {
+            match self.start_spare(&workspace, runtimes, None) {
                 Ok(spare) => self.state.borrow_mut().spares.ready.push(spare),
                 Err(error) => {
                     tracing::warn!(%workspace, %error, "no spare window");
@@ -244,8 +268,15 @@ impl Apps {
             .clone()
     }
 
-    /// Start a spare window in `workspace` on `runtimes`, its display connection sent.
-    fn start_spare(&self, workspace: &str, runtimes: Runtimes) -> Result<Spare, String> {
+    /// Start a window in `workspace` on `runtimes`, its display connection sent: a spare of no app
+    /// yet in the default profile, or, when `app` names one, a window opened for that app in the
+    /// app's own sandbox.
+    fn start_spare(
+        &self,
+        workspace: &str,
+        runtimes: Runtimes,
+        app: Option<&WindowPackage>,
+    ) -> Result<Spare, String> {
         let (link, theirs) =
             runtime_portal::process_link::pair().map_err(|error| format!("its link: {error}"))?;
         let connector = self
@@ -264,13 +295,22 @@ impl Apps {
         }
         .send(&link)
         .map_err(|error| format!("its display: {error}"))?;
+        let profile = app.map_or_else(SeccompProfile::default, |app| app.profile);
         let planned = self
             .with_plan_context(
                 None,
                 &self.workspace_named(workspace),
                 false,
                 None,
-                |context| Planned::spare(workspace, (&runtimes.0, &runtimes.1), context),
+                |context| match app {
+                    Some(app) => Planned::window(
+                        workspace,
+                        (&runtimes.0, &runtimes.1),
+                        (&app.manifest, &app.payload_root, &app.app),
+                        context,
+                    ),
+                    None => Planned::spare(workspace, (&runtimes.0, &runtimes.1), context),
+                },
             )
             .map_err(|error| error.to_string())?;
         let (started, _) = self
@@ -286,10 +326,11 @@ impl Apps {
             )
             .map_err(|error| error.to_string())?;
         connection.started(started.pid);
-        tracing::info!(%workspace, pid = started.pid, "a spare window started");
+        tracing::info!(%workspace, pid = started.pid, profile = profile.as_str(), "a window started");
         Ok(Spare {
             workspace: workspace.to_owned(),
             runtimes,
+            profile,
             launch: started.id,
             started: std::time::Instant::now(),
             pid: started.pid,
@@ -299,15 +340,22 @@ impl Apps {
         })
     }
 
-    /// The spare window ready in `workspace`, if one waits.
-    fn take_spare(&self, workspace: &str, runtimes: &Runtimes) -> Option<Spare> {
+    /// The spare window ready in `workspace` for an app whose sandbox resolves to `profile`, if
+    /// one waits. A spare is the default profile only: an app with a sandbox of its own gets a
+    /// window started for it.
+    fn take_spare(
+        &self,
+        workspace: &str,
+        runtimes: &Runtimes,
+        profile: SeccompProfile,
+    ) -> Option<Spare> {
         let mut state = self.state.borrow_mut();
         state.spares.ended.remove(workspace);
         let at = state
             .spares
             .ready
             .iter()
-            .position(|spare| spare.serves(workspace, runtimes));
+            .position(|spare| spare.serves(workspace, runtimes, profile));
         at.map(|at| state.spares.ready.remove(at))
     }
 
@@ -490,9 +538,10 @@ impl Apps {
             Some(Decision::Ordered(order)) => Some(order.ticket),
             None => None,
         };
-        let spare = match self.take_spare(&workspace.id, &package.runtimes) {
+        let spare = match self.take_spare(&workspace.id, &package.runtimes, package.profile) {
             Some(spare) => spare,
-            None => match self.start_spare(&workspace.id, package.runtimes.clone()) {
+            None => match self.start_spare(&workspace.id, package.runtimes.clone(), Some(&package))
+            {
                 Ok(spare) => spare,
                 Err(error) => {
                     self.launch_never_started(ticket, &error);
@@ -576,7 +625,7 @@ impl Apps {
             app,
             pid = spare.pid,
             instance,
-            "a spare window was bound to the app"
+            "a window was bound to the app"
         );
         Ok(None)
     }

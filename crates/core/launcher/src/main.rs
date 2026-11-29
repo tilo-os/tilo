@@ -299,8 +299,8 @@ enum Cmd {
         #[arg(long, conflicts_with_all = ["registry", "runtime_root"])]
         user: bool,
     },
-    /// Run a spare tilolang window: a window process of no app yet, which the session binds to the
-    /// app whose window is asked for (`launcher::run::tilolang_window`). Its link comes with its
+    /// Run a tilolang window: a window process the session binds to the app whose window is asked
+    /// for, or a spare of no app yet (`launcher::run::tilolang_window`). Its link comes with its
     /// release.
     #[command(name = "tilolang-window", hide = true)]
     TilolangWindow {
@@ -313,6 +313,18 @@ enum Cmd {
         /// The workspace whose apps the window is bound to one of.
         #[arg(long)]
         workspace_id: String,
+        /// The manifest of the app the window is opened for: the sandbox it runs in is that
+        /// app's. Absent for a spare, a window of no app yet.
+        #[arg(long, requires = "payload_root")]
+        manifest: Option<PathBuf>,
+        /// The payload of that app: the root its manifest is verified against, and what says
+        /// whether the image ships it.
+        #[arg(long, requires = "manifest")]
+        payload_root: Option<PathBuf>,
+        /// JSON file holding the capabilities (`Vec<CapOverride>`) the person granted the app,
+        /// as the app's own launch is given them.
+        #[arg(long, requires = "manifest")]
+        capabilities: Option<PathBuf>,
         /// Start without the session's services: no render service.
         #[arg(long)]
         no_services: bool,
@@ -570,6 +582,7 @@ const fn starts_an_app(command: &Cmd) -> bool {
     )
 }
 
+#[allow(clippy::too_many_lines, reason = "one dispatch arm per subcommand")]
 fn dispatch_command(command: Cmd) -> ExitCode {
     // Whatever runs an app, or is about to start one, leaves the session's protection from the OOM
     // killer, which it may have inherited from the compositor: an app is always a candidate.
@@ -647,15 +660,25 @@ fn dispatch_command(command: Cmd) -> ExitCode {
             runtime,
             app_runtime,
             workspace_id,
+            manifest,
+            payload_root,
+            capabilities,
             no_services,
-        } => tilolang_window(
-            &launcher::run::tilolang_window::WindowLaunch {
+        } => {
+            let app = manifest.zip(payload_root).map(|(manifest, payload_root)| {
+                launcher::run::tilolang_window::WindowApp {
+                    manifest,
+                    payload_root,
+                }
+            });
+            let launch = launcher::run::tilolang_window::WindowLaunch {
                 runtime,
                 app_runtime,
                 workspace: workspace_id,
-            },
-            no_services,
-        ),
+                app,
+            };
+            tilolang_window(&launch, capabilities, no_services)
+        }
         Cmd::TilolangProcess {
             runtime,
             app_runtime,
@@ -684,24 +707,26 @@ fn app_host() -> ExitCode {
     }
 }
 
-/// Run the spare window the session started, on the link it released it with.
+/// Run the tilolang window the session started, on the link it released it with.
 fn tilolang_window(
     launch: &launcher::run::tilolang_window::WindowLaunch,
+    capabilities: Option<PathBuf>,
     no_services: bool,
 ) -> ExitCode {
     let Some(link) = launcher::launch_hold::take_window_link() else {
-        eprintln!("tilo-launcher: the spare window was released with no link");
+        eprintln!("tilo-launcher: the window was released with no link");
         return ExitCode::FAILURE;
     };
     let opts = launcher::run::LaunchOptions {
         no_services,
+        capabilities_path: capabilities,
         workspace_id: Some(launch.workspace.clone()),
         ..launcher::run::LaunchOptions::default()
     };
     match launcher::run::tilolang_window::launch_tilolang_window(launch, link, &opts) {
         Ok(status) => ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1)),
         Err(error) => {
-            eprintln!("tilo-launcher: the spare window did not start: {error}");
+            eprintln!("tilo-launcher: the window did not start: {error}");
             ExitCode::FAILURE
         }
     }
