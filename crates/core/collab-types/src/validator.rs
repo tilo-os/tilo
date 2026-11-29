@@ -269,6 +269,20 @@ impl InboundState {
         Ok(before.saturating_sub(self.op_log.len()))
     }
 
+    /// Whether this log holds `op` exactly, signature included: admitted
+    /// here before, whether it is still in the log as it arrived or was
+    /// redacted since. A write reaches a device more than once (a host's
+    /// catch-up and the live link, a second link, a reconnect), and a copy
+    /// of one already held is that write again, never a replay of it.
+    #[must_use]
+    pub fn holds(&self, op: &SignedOp) -> bool {
+        self.op_log.iter().any(|held| held == op)
+            || self
+                .original_envelopes
+                .get(&OpId::from_op(op))
+                .is_some_and(|original| **original == *op)
+    }
+
     /// Is this op-id in `redacted_ops`? Consulted by the broker before
     /// fanning a freshly-arrived op out, and by the validator to rewrite a
     /// late-arriving op's payload to the redacted marker.

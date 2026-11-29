@@ -228,12 +228,17 @@ fn deliver_at(
             Delivery::Done
         }
         (Ok(_), Err(ValidationError::ReplaySeq { .. }))
-            if replayed && validated_before(channels, &document.envelope) =>
+            if validated_before(channels, &document.envelope) =>
         {
-            // A host replay of an op this broker already admitted, for a
-            // local app that joined after it arrived: deliver it again, byte
-            // for byte; the app's CRDT drops what it holds.
-            fanout.record_changed(&route);
+            // An op this broker already admitted, byte for byte: the same
+            // write reaches a device over more than one path (a host's
+            // catch-up and the live link, a reconnect), and is held already.
+            // A host's replay of it is for a local app that joined after it
+            // arrived: deliver it again, and the app's CRDT drops what it
+            // holds. A live copy tells nobody anything new.
+            if replayed {
+                fanout.record_changed(&route);
+            }
             Delivery::Done
         }
         (_, Err(reason)) => refuse(channels, document, reason, now),
@@ -318,12 +323,9 @@ fn accept(
 
 /// Whether this exact op, signature included, passed validation here.
 fn validated_before(channels: &Arc<Mutex<BrokerChannels>>, envelope: &SignedOp) -> bool {
-    channels.lock().is_ok_and(|mut ch| {
-        ch.state_for(envelope.artifact)
-            .op_log
-            .iter()
-            .any(|op| op == envelope)
-    })
+    channels
+        .lock()
+        .is_ok_and(|mut ch| ch.state_for(envelope.artifact).holds(envelope))
 }
 
 /// Tell a window open on the app that a peer wrote a record of one of its trees (a chain's next
@@ -421,19 +423,30 @@ mod tests {
 
     impl Window {
         fn open(fanout: &FanoutState) -> Self {
+            Self::open_on(fanout, &["record"]).remove(0)
+        }
+
+        /// A window open on each of `records` of the fixtures' app, on this
+        /// device's one broker.
+        fn open_on(fanout: &FanoutState, records: &[&str]) -> Vec<Self> {
             let broker = crate::collab_app_broker::AppBrokerState::test_state_only(
                 None,
                 crate::services::ProcessServices::default(),
             );
             fanout.attach_app_broker(Arc::clone(&broker));
-            let channel = CrdtRoute::record("notes", WORKSPACE, "record").channel_key();
-            broker.ensure_channel(&channel);
-            let updates = broker.watch_context(&channel, 1);
-            Self {
-                _broker: broker,
-                updates: std::cell::RefCell::new(updates),
-                told: std::cell::Cell::new(0),
-            }
+            (1..)
+                .zip(records.iter().copied())
+                .map(|(peer, record)| {
+                    let channel = CrdtRoute::record("notes", WORKSPACE, record).channel_key();
+                    broker.ensure_channel(&channel);
+                    let updates = broker.watch_context(&channel, peer);
+                    Self {
+                        _broker: Arc::clone(&broker),
+                        updates: std::cell::RefCell::new(updates),
+                        told: std::cell::Cell::new(0),
+                    }
+                })
+                .collect()
         }
 
         /// How often the window was told the record changed, so far.
@@ -574,6 +587,156 @@ mod tests {
             drop(fanout);
             assert_eq!(count(), 2, "another op under a used sequence is refused");
         }
+    }
+
+    /// `key`'s edit of `record` of the fixtures' app, numbered `seq` by
+    /// its record and sealed under the record's content key.
+    fn sealed_edit(
+        key: &ed25519_dalek::SigningKey,
+        record: &str,
+        seq: u64,
+        title: &str,
+    ) -> SignedOp {
+        let (mutation, _) =
+            collab_types::field_edit_mutation("note", "title", title, &EDITOR).unwrap();
+        let mut op = SignedOp::new_unsigned_with_encryption(
+            mutation.encode().unwrap(),
+            document_artifact_id("notes", WORKSPACE, record),
+            collab_types::Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes()),
+            document_attestation_id("notes", WORKSPACE, record),
+            OpKind::Change,
+            tilo_clock::wall(),
+            seq,
+            collab_types::EncryptionMetadata::content_key(1, collab_types::ContentRetention::Delta),
+        );
+        collab_types::sign_op(&mut op, key).unwrap();
+        op
+    }
+
+    /// `envelope` as the workspace hands it on for `record`: a host's
+    /// replay of what it held, or a write its link just landed.
+    fn of_record(record: &str, envelope: &SignedOp, replayed: bool) -> RemoteDocument {
+        RemoteDocument {
+            app_id: "notes".into(),
+            cluster_id: WORKSPACE.into(),
+            document_id: record.into(),
+            author: editor(),
+            replayed,
+            envelope: envelope.clone(),
+        }
+    }
+
+    /// A device that joins catches up on an author's writes to several
+    /// records, each numbered from 1 by its own record, and hears them again
+    /// live and after a reconnect: it takes every write once, tells each
+    /// record's window of each, and refuses none of them. A write forged
+    /// under a number the author already used for another write is still
+    /// refused, and recorded as refused.
+    #[test]
+    fn a_device_catching_up_takes_every_write_once_and_refuses_a_reused_number() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+        let write = |record: &str, seq: u64, title: &str| sealed_edit(&key, record, seq, title);
+        let records = ["groceries", "trips", "recipes"];
+        let history: Vec<(&str, SignedOp)> = records
+            .iter()
+            .flat_map(|record| (1..=3).map(move |seq| (*record, seq)))
+            .map(|(record, seq)| (record, write(record, seq, &format!("{record} {seq}"))))
+            .collect();
+        let channels = Arc::new(Mutex::new(BrokerChannels::default()));
+        channels.lock().unwrap().register_seal_check(
+            collab_types::WorkspaceId::parse(WORKSPACE).unwrap(),
+            check(),
+        );
+        let fanout = FanoutState::new();
+        let windows = Window::open_on(&fanout, &records);
+        let deliver_as = |record: &str, envelope: &SignedOp, replayed: bool| {
+            deliver(&channels, &fanout, of_record(record, envelope, replayed))
+        };
+        let refused = || {
+            records
+                .iter()
+                .map(|record| {
+                    channels
+                        .lock()
+                        .unwrap()
+                        .audit
+                        .for_artifact(document_artifact_id("notes", WORKSPACE, record))
+                })
+                .collect::<Vec<_>>()
+        };
+        let told = || windows.iter().map(Window::told).collect::<Vec<_>>();
+
+        // The host's catch-up of what the workspace held, then each write
+        // again as the live link lands it.
+        for (record, op) in &history {
+            assert_eq!(deliver_as(record, op, true), Delivery::Done);
+        }
+        assert_eq!(
+            told(),
+            [3, 3, 3],
+            "each record's window is told of each write"
+        );
+        for (record, op) in &history {
+            assert_eq!(deliver_as(record, op, false), Delivery::Done);
+        }
+        assert_eq!(
+            told(),
+            [3, 3, 3],
+            "a write heard again live is held already"
+        );
+
+        // A reconnect: the host replays everything again, and the author
+        // writes on.
+        for (record, op) in &history {
+            assert_eq!(deliver_as(record, op, true), Delivery::Done);
+        }
+        let next = write("groceries", 4, "groceries 4");
+        assert_eq!(deliver_as("groceries", &next, false), Delivery::Done);
+        assert_eq!(deliver_as("groceries", &next, false), Delivery::Done);
+        assert_eq!(
+            told(),
+            [7, 6, 6],
+            "a replay reaches each window, and the next write once"
+        );
+        assert!(
+            refused().iter().all(Vec::is_empty),
+            "no write the device holds is refused: {:?}",
+            refused()
+        );
+        for record in records {
+            let held: Vec<u64> = channels
+                .lock()
+                .unwrap()
+                .state_for(document_artifact_id("notes", WORKSPACE, record))
+                .op_log
+                .iter()
+                .map(|op| op.seq)
+                .collect();
+            let expected: Vec<u64> = if record == "groceries" {
+                vec![1, 2, 3, 4]
+            } else {
+                vec![1, 2, 3]
+            };
+            assert_eq!(held, expected, "{record} holds each write once");
+        }
+
+        // A write forged under a number the author gave another write of
+        // the record, live or as a replay, is refused and recorded so.
+        for replayed in [false, true] {
+            let forged = write("trips", 3, "forged");
+            assert_eq!(deliver_as("trips", &forged, replayed), Delivery::Done);
+        }
+        assert_eq!(told(), [7, 6, 6], "a forged write reaches no window");
+        let trips = &refused()[1];
+        assert_eq!(trips.len(), 2, "both forged writes are recorded as refused");
+        assert!(trips.iter().all(|entry| matches!(
+            entry.rejection,
+            Some(ValidationError::ReplaySeq {
+                seen: 3,
+                incoming: 3
+            })
+        )));
+        drop(fanout);
     }
 
     /// A writer's two edits to a sealed note: the first sealed under the
