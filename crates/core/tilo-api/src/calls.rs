@@ -1107,6 +1107,41 @@ impl Calls {
         self.follow(workspace, answer).await
     }
 
+    /// Run the action `target` in `workspace` (the account with none) as a program of the
+    /// person's: its answer once it settled, or its refusal. The call names the resource's
+    /// provider and action outright instead of walking an app's tree — the call a session makes
+    /// for a record of the person's own workspace, whose provider keeps it under an address no
+    /// listing of the workspace names.
+    ///
+    /// # Errors
+    /// The action was refused, or this is no program's connection to this computer's daemon.
+    pub async fn act_on(
+        &self,
+        workspace: Option<&str>,
+        target: &tilo_actions::remote::RemoteActionTarget,
+        args: &Value,
+    ) -> Result<Value, Value> {
+        let (provider, caller) = self.on_daemon(
+            workspace,
+            "an action addressed to a resource is run only on a program's connection to this \
+             computer's daemon",
+        )?;
+        let arguments = match args {
+            Value::Object(arguments) => arguments.clone(),
+            Value::Null => serde_json::Map::new(),
+            other => {
+                return Err(ApiError::new(
+                    "invalid_argument",
+                    format!("an action's arguments are an object, not {other}"),
+                )
+                .json());
+            }
+        };
+        settled(&provider, caller, target.clone(), arguments)
+            .await
+            .map_err(|refused| refused.json())
+    }
+
     /// Run `action` on `resource` in `workspace` (the account with none), titled `title` in
     /// History, waited for a while only: its answer, `pending` while it runs on, which
     /// [`Self::follow`] follows.
