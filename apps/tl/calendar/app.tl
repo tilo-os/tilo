@@ -2811,7 +2811,7 @@ view window(c: Calendars) {
             if place == "accounts" {
                 // The accounts' own pane, scoped to the calendars they feed: the same one
                 // Settings shows, standing where a person adds or repairs a calendar account.
-                stack(gap: .related, fill: true) {
+                stack(padding: .group, gap: .related, fill: true) {
                     settings.accounts_pane(kind: .some(.calendar))
                 }
             } else if place == "agenda" {
