@@ -166,7 +166,9 @@ impl Checker<'_> {
                 // `notes.notebook`: a named root of an imported package.
                 if let Some(path) = dotted(base)
                     && self.names_import(base)
-                    && let Some(import) = self.env.find_import(&path.join("."))
+                    && let Some(import) = self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), &path.join("."))
                     && let Some((_, ty_id)) =
                         import.named_roots.iter().find(|(n, _)| *n == name.name)
                     && let Some(info) = self
@@ -304,13 +306,16 @@ impl Checker<'_> {
         ex
     }
 
-    /// Whether `e` is a dotted path naming an imported package (and not a variable).
+    /// Whether `e` is a dotted path naming an imported package (and not a variable), read in the
+    /// scope the code stands in: a `template view` of another package reads its own `use`s.
     pub(super) fn names_import(&self, e: &ast::Expr) -> bool {
         let Some(path) = dotted(e) else { return false };
         if path.first().is_some_and(|f| self.lookup(f).is_some()) {
             return false;
         }
-        self.env.find_import(&path.join(".")).is_some()
+        self.env
+            .find_import_for(self.st.ns.as_deref(), &path.join("."))
+            .is_some()
     }
 
     fn ident(&mut self, name: &str, span: Span, exp: Option<&Ty>) -> Ex {
@@ -445,11 +450,24 @@ impl Checker<'_> {
                 span,
                 format!("`{name}` is a type; construct a value with `{name}(field: value)`"),
             );
-        } else if self.env.find_import(name).is_some() {
+        } else if self
+            .env
+            .find_import_for(self.st.ns.as_deref(), name)
+            .is_some()
+        {
             self.err(
                 "E026",
                 span,
                 format!("`{name}` is an imported package; use `{name}.<name>`"),
+            );
+        } else if let Some(app) = self.env.missing_template_dep(self.st.ns.as_deref(), name) {
+            let ns = self.st.ns.clone().unwrap_or_default();
+            self.err(
+                "E014",
+                span,
+                format!(
+                    "`{name}` is `{app}` as `{ns}` names it, and this build was given no `{app}`: a `template view` reads its own package's `use`s wherever it expands, so `{app}` compiles beside `{ns}`"
+                ),
             );
         } else {
             let known = self.locals_in_scope();
@@ -679,13 +697,15 @@ impl Checker<'_> {
                     .filter(|info| env.roots.contains(&info.key)),
                 // `root notes.Notebook`: an imported package's root, which a scenario may fill through that
                 // package's actions.
-                [alias, name] => env.find_import(&alias.name).and_then(|import| {
-                    env.types.iter().find(|info| {
-                        info.key.app == import.app
-                            && info.key.name == name.name
-                            && import.roots.contains(&info.id)
-                    })
-                }),
+                [alias, name] => env
+                    .find_import_for(self.st.ns.as_deref(), &alias.name)
+                    .and_then(|import| {
+                        env.types.iter().find(|info| {
+                            info.key.app == import.app
+                                && info.key.name == name.name
+                                && import.roots.contains(&info.id)
+                        })
+                    }),
                 _ => None,
             },
             _ => None,
@@ -773,7 +793,7 @@ impl Checker<'_> {
         if let Some(foreign) = self.foreign_ref(r) {
             return foreign;
         }
-        let Some(info) = env.resolve_ref(&r.app, &r.ty) else {
+        let Some(info) = env.resolve_ref_in(self.st.ns.as_deref(), &r.app, &r.ty) else {
             let known: Vec<String> = env
                 .types
                 .iter()
@@ -1278,7 +1298,7 @@ impl Checker<'_> {
     /// program has, and a name the package does not declare is told apart from those it does.
     fn not_a_value_of_import(&mut self, alias: &str, name: &str, span: Span) {
         let env = self.env;
-        let Some(import) = env.find_import(alias) else {
+        let Some(import) = env.find_import_for(self.st.ns.as_deref(), alias) else {
             return;
         };
         let app = import.app.clone();

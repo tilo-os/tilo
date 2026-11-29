@@ -205,6 +205,8 @@ mod rich_text;
 mod runs;
 #[path = "save_outcome.rs"]
 mod save_outcome;
+#[path = "scoped_views.rs"]
+mod scoped_views;
 #[path = "seeded_ids.rs"]
 mod seeded_ids;
 #[path = "shown_state.rs"]

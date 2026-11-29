@@ -167,7 +167,9 @@ impl Checker<'_> {
         match path.as_slice() {
             [one] => self.env.own_enum(one).map(|e| e.key.clone()),
             [prefix @ .., last] => {
-                let import = self.env.find_import(&prefix.join("."))?;
+                let import = self
+                    .env
+                    .find_import_for(self.st.ns.as_deref(), &prefix.join("."))?;
                 let key = TypeKey {
                     app: import.app.clone(),
                     name: last.clone(),

@@ -62,7 +62,12 @@ impl Checker<'_> {
                 ok = false;
                 continue;
             };
-            let pty = crate::resolve::resolve_type_expr(self.env, te, self.diags);
+            let pty = crate::resolve::resolve_type_expr_in(
+                self.env,
+                self.st.ns.as_deref(),
+                te,
+                self.diags,
+            );
             let Ty::Record(key) = pty else {
                 ok = false;
                 continue;

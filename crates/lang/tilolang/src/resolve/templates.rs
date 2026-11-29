@@ -3,10 +3,15 @@
 //!
 //! A template's body is source in the defining package's namespace: it calls that package's helpers
 //! (`shell_lists`), reads its roots (`shell`) and names its types (`Layout`). When another package
-//! registers the template at import, every such unqualified reference is rewritten to the qualified
-//! `alias.item` the importer's resolver reads, marked [`ast::Ident::from_template_of`] so the resolver
-//! still admits the package's unoffered helpers. Names bound inside the template stand as they are, and
-//! so do `std`'s and the built-ins: the caller's block is not in this AST, so it keeps its own scope.
+//! registers the template at import, every such unqualified reference is rewritten to the package's
+//! own id, `so.tilo.shell.shell_lists`, which the importer's resolver reads by the id it imports the
+//! package under (`so.tilo.shell`) and marks [`ast::Ident::from_template_of`] so the resolver still
+//! admits the package's unoffered helpers. Names bound inside the template stand as they are, and so
+//! do `std`'s and the built-ins: the caller's block is not in this AST, so it keeps its own scope.
+//!
+//! The defining package's own `use` names (`accounts.AccountKind`) stand as they are too: the
+//! resolver reads them in that package's scope wherever the view expands, by the imports the
+//! package carries (`PackageMeta::uses_as`).
 
 use std::collections::HashSet;
 
@@ -52,8 +57,9 @@ impl PackageNames {
 }
 
 /// Rewrite `view`'s body so every unqualified reference to one of `names` — a top-level item of the
-/// package it came from — is qualified with `alias`, marked [`ast::Ident::from_template_of`] with
-/// `package`. A name bound inside the template is left as written, as are built-ins and `std`'s names.
+/// package it came from — is qualified with the package's id `package`, marked
+/// [`ast::Ident::from_template_of`] with `package`. A name bound inside the template is left as
+/// written, as are built-ins and `std`'s names.
 pub fn qualify(view: &mut ast::ViewDecl, alias: &str, package: &str, names: &PackageNames) {
     let mut scope = Scope::new();
     // The parameters are the template's own names, before its body reads any of them.

@@ -45,6 +45,11 @@ pub struct TemplateSource {
 pub struct Import {
     pub alias: String,
     pub app: String,
+    /// The package whose `template view`s read this one by `alias` (`Some("so.tilo.settings")` for
+    /// `tilo.accounts`): a view expands in the scope of the package that declared it, so its names
+    /// resolve there, and the package that shows it reaches nothing new by it. `None` for the
+    /// module's own `use`s, the only ones its code reads.
+    pub template_of: Option<String>,
     /// The ids of the package's root types: what a scenario may reach with `root alias.T`.
     pub roots: Vec<String>,
     /// The ids among them each device keeps its own: its app's to read, never another package's.
@@ -77,6 +82,15 @@ pub struct Env {
     /// finds its own by this and never by its name.
     pub actions: HashMap<ast::NodeId, usize>,
     pub imports: Vec<Import>,
+    /// The `use`s of this package's source, `(alias, app)`, each resolving the id the package has
+    /// now: what a package that expands one of its views reads its names by.
+    pub uses: Vec<(String, String)>,
+    /// The `use`s of each imported package, by its app id: the scope its `template view`s see
+    /// wherever they expand.
+    pub package_uses: HashMap<String, Vec<(String, String)>>,
+    /// The packages whose declarations are here only for their templates to resolve: what an
+    /// expanded view names that the module's own code does not `use`.
+    pub template_deps: Vec<String>,
     /// The ids of every package this compile was given, named with `use` or not: the packages a
     /// raw action address could name, which one it does not `use` is a call nothing reaches.
     pub known_packages: BTreeSet<String>,
@@ -281,6 +295,7 @@ impl Env {
             self.imports.push(Import {
                 alias: crate::stdlib::NS.to_string(),
                 app: self.app.clone(),
+                template_of: None,
                 roots: Vec::new(),
                 device_roots: Vec::new(),
                 named_roots: Vec::new(),
@@ -359,27 +374,92 @@ impl Env {
             .find(|c| !c.own && c.app == app && c.name == name && c.callable_by(from_template_of))
     }
 
-    /// An import named by alias or by full app id.
+    /// An import named by alias or by full app id: one the module's own code `use`s, never one
+    /// brought in for a `template view` of another package ([`Self::find_import_for`]).
     pub fn find_import(&self, path: &str) -> Option<&Import> {
         self.imports
             .iter()
+            .filter(|i| i.template_of.is_none())
             .find(|i| i.alias == path)
-            .or_else(|| self.imports.iter().find(|i| i.app == path))
             .or_else(|| {
                 self.imports
                     .iter()
+                    .filter(|i| i.template_of.is_none())
+                    .find(|i| i.app == path)
+            })
+            .or_else(|| {
+                self.imports
+                    .iter()
+                    .filter(|i| i.template_of.is_none())
                     .find(|i| i.previously.iter().any(|old| old == path))
             })
     }
 
+    /// The import `path` names where code sees the names of the package `ns` — the package whose
+    /// `template view` is expanding, `None` for the module's own: its `use`s are the ones read
+    /// (`accounts.X` in a `so.tilo.settings` template is `tilo.accounts.X`, whether the module
+    /// showing it imports that package, names `accounts` for another, or neither). A name the
+    /// package does not import is the module's own, as anywhere else.
+    #[must_use]
+    pub fn find_import_for(&self, ns: Option<&str>, path: &str) -> Option<&Import> {
+        if let Some(ns) = ns {
+            if let Some(app) = self
+                .package_uses
+                .get(ns)
+                .and_then(|uses| uses.iter().find(|(alias, _)| alias == path))
+                .map(|(_, app)| app)
+            {
+                return self.import_by_app(app);
+            }
+            if let Some(import) = self
+                .imports
+                .iter()
+                .filter(|i| i.template_of.as_deref() == Some(ns))
+                .find(|i| i.alias == path || i.app == path)
+            {
+                return Some(import);
+            }
+        }
+        self.find_import(path)
+    }
+
+    /// The import of `app`, by its id or one it was published under before, whichever scope it
+    /// was added for.
+    fn import_by_app(&self, app: &str) -> Option<&Import> {
+        self.imports
+            .iter()
+            .find(|i| i.app == app || i.previously.iter().any(|old| old == app))
+    }
+
+    /// The package `path` names in the scope of `ns` — `accounts` is `tilo.accounts` in a
+    /// `so.tilo.settings` view — where this build holds no package of it: what a caller is told
+    /// instead of an unknown name, since nothing it writes makes the view resolve.
+    #[must_use]
+    pub fn missing_template_dep(&self, ns: Option<&str>, path: &str) -> Option<&str> {
+        let ns = ns?;
+        let app = self
+            .package_uses
+            .get(ns)?
+            .iter()
+            .find(|(alias, _)| alias == path)
+            .map(|(_, app)| app.as_str())?;
+        self.import_by_app(app).is_none().then_some(app)
+    }
+
     /// Resolves the app part of a reference literal and its type name.
     pub fn resolve_ref(&self, app: &str, ty: &str) -> Option<&TypeInfo> {
+        self.resolve_ref_in(None, app, ty)
+    }
+
+    /// [`Self::resolve_ref`], where the reference stands in the code of the package `ns`
+    /// ([`Self::find_import_for`]).
+    pub fn resolve_ref_in(&self, ns: Option<&str>, app: &str, ty: &str) -> Option<&TypeInfo> {
         let want_app: Option<&str> = if app.is_empty() {
             None
         } else if app == self.app {
             Some(self.app.as_str())
         } else {
-            self.find_import(app).map(|i| i.app.as_str())
+            self.find_import_for(ns, app).map(|i| i.app.as_str())
         };
         if !app.is_empty() && want_app.is_none() {
             return None;
@@ -410,6 +490,7 @@ impl Env {
         self.imports.push(Import {
             alias: crate::toolkit::UI_ALIAS.to_string(),
             app: crate::toolkit::UI_APP.to_string(),
+            template_of: None,
             roots: Vec::new(),
             device_roots: Vec::new(),
             named_roots: Vec::new(),
@@ -441,13 +522,23 @@ impl Env {
     }
 
     pub fn add_import(&mut self, alias: &str, meta: &PackageMeta) {
+        self.add_import_of(alias, meta, None);
+    }
+
+    /// [`Self::add_import`], for a package only a `template view` of `template_of` reads by
+    /// `alias`: the module's own code reaches nothing by it.
+    pub fn add_import_of(&mut self, alias: &str, meta: &PackageMeta, template_of: Option<&str>) {
         // A package written outside tilolang carries no module: nothing was compiled for it.
         if meta.module_hash.is_empty() {
             self.native.insert(meta.app.clone());
         }
+        self.package_uses
+            .entry(meta.app.clone())
+            .or_insert_with(|| meta.uses_as.clone());
         self.imports.push(Import {
             alias: alias.to_string(),
             app: meta.app.clone(),
+            template_of: template_of.map(str::to_owned),
             roots: meta.roots.clone(),
             device_roots: meta.device_roots.clone(),
             named_roots: meta
@@ -459,10 +550,11 @@ impl Env {
             previously: meta.previously.clone(),
         });
         // The package's `template view`s: a caller elsewhere writes `alias.name(...)` with a block,
-        // and the template expands there. Every unqualified name in its body is rewritten to
-        // `alias.item` before it is registered (`templates::qualify`); the caller's block keeps the
-        // caller's scope. One that does not parse is left out, and a call of it reads as a view the
-        // package does not declare.
+        // and the template expands there. Every unqualified name in its body is rewritten to the
+        // package's own id before it is registered (`templates::qualify`), and its own `use` names
+        // resolve in its scope (`Self::find_import_for`); the caller's block keeps the caller's
+        // scope. One that does not parse is left out, and a call of it reads as a view the package
+        // does not declare.
         let names = templates::PackageNames::of(meta);
         for template in &meta.templates {
             // The library's templates sit where they are in its source, which `add_std` placed;
@@ -501,7 +593,7 @@ impl Env {
                     if !crate::checker::is_template(&view) {
                         continue;
                     }
-                    templates::qualify(&mut view, alias, &meta.app, &names);
+                    templates::qualify(&mut view, &meta.app, &meta.app, &names);
                     self.templates.push(Template {
                         ns: Some(meta.app.clone()),
                         decl: view,
@@ -726,6 +818,46 @@ impl Env {
             );
         }
     }
+
+    /// Adds the packages `of`'s `template view`s read by their own `use` names, and what those
+    /// read in turn, each as a package only those templates reach: the view resolves its names
+    /// wherever it expands, and the module's own code gains none of them.
+    pub fn add_template_deps(&mut self, of: &str, available: &[PackageMeta]) {
+        let mut pending = vec![of.to_owned()];
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(app) = pending.pop() {
+            if !seen.insert(app.clone()) {
+                continue;
+            }
+            let uses = self.package_uses.get(&app).cloned().unwrap_or_default();
+            for (alias, dep) in uses {
+                if dep == self.app
+                    || self.imports.iter().any(|i| {
+                        i.template_of.is_none() && (i.app == dep || i.previously.contains(&dep))
+                    })
+                    || self
+                        .imports
+                        .iter()
+                        .any(|i| i.template_of.as_deref() == Some(dep.as_str()))
+                {
+                    continue;
+                }
+                let Some(meta) = available
+                    .iter()
+                    .find(|m| m.app == dep || m.previously.contains(&dep))
+                else {
+                    continue;
+                };
+                // The package's views are the names its own templates call it by, whichever
+                // alias the package importing it gives it.
+                self.add_import_of(&alias, meta, Some(&meta.app));
+                if !self.template_deps.contains(&meta.app) {
+                    self.template_deps.push(meta.app.clone());
+                }
+                pending.push(meta.app.clone());
+            }
+        }
+    }
 }
 
 pub fn default_alias(app: &str) -> String {
@@ -735,6 +867,9 @@ pub fn default_alias(app: &str) -> String {
 struct Resolver<'a> {
     env: Env,
     diags: &'a mut Vec<Diagnostic>,
+    /// The package whose names the types resolved here see ([`Env::find_import_for`]): the one
+    /// whose `template view` is expanding, `None` for the module's own.
+    ns: Option<String>,
     own_types: HashSet<String>,
     own_enums: HashSet<String>,
     /// `type Name = T` of a type that is not a container: resolved where it is named.
@@ -764,6 +899,7 @@ pub fn resolve(
     let mut r = Resolver {
         env,
         diags,
+        ns: None,
         own_types: HashSet::new(),
         own_enums: HashSet::new(),
         own_aliases: HashMap::new(),
@@ -922,6 +1058,21 @@ impl Resolver<'_> {
             }
             self.env.add_import(&alias, meta);
             self.env.named_imports.insert(meta.app.clone());
+            self.env.uses.push((alias, meta.app.clone()));
+        }
+        // The names the imported packages' `template view`s read: their own `use`s, which resolve
+        // in their scope wherever the view expands.
+        let imported: Vec<String> = self
+            .env
+            .imports
+            .iter()
+            .filter(|i| i.template_of.is_none())
+            .map(|i| i.app.clone())
+            .collect();
+        for app in imported {
+            if app != self.env.app {
+                self.env.add_template_deps(&app, available);
+            }
         }
     }
 
@@ -1814,7 +1965,12 @@ impl Resolver<'_> {
         let (prefix, name) = dotted.split_at(dotted.len().saturating_sub(1));
         let prefix = prefix.join(".");
         let name = name.first().copied().unwrap_or("");
-        let Some(import) = self.env.find_import(&prefix) else {
+        let Some(import) = self.env.find_import_for(self.ns.as_deref(), &prefix) else {
+            if let Some(app) = self.env.missing_template_dep(self.ns.as_deref(), &prefix) {
+                let ns = self.ns.clone().unwrap_or_default();
+                self.err("E013", span, format!("`{prefix}` is `{app}` as `{ns}` names it, and this build was given no `{app}`: a `template view` reads its own package's `use`s wherever it expands, so `{app}` compiles beside `{ns}`"));
+                return Ty::Error;
+            }
             self.err("E013", span, format!("unknown type `{}`: `{prefix}` is not an imported package; add `use <app id> as {prefix}`", dotted.join(".")));
             return Ty::Error;
         };
@@ -3715,6 +3871,7 @@ pub fn resolve_type_expr_in(
     let mut r = Resolver {
         env: env.clone(),
         diags,
+        ns: ns.map(str::to_owned),
         own_types,
         own_enums,
         own_aliases: HashMap::new(),

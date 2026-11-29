@@ -768,6 +768,15 @@ fn build_meta(
             _ => None,
         })
         .collect();
+    meta.uses_as.clone_from(&env.uses);
+    // A `template view` of a package it uses brings that package's own names with it: the code
+    // expanded here calls them, so the module uses them too, though it writes none of their
+    // aliases.
+    for dep in &env.template_deps {
+        if !meta.uses.contains(dep) {
+            meta.uses.push(dep.clone());
+        }
+    }
     // Every module is compiled with the standard library, so its code may call into it: a bundle is
     // handed the library as the package it uses.
     if env.app != crate::stdlib::APP {
@@ -1192,6 +1201,16 @@ fn agent_env(app: &str, host: &PackageMeta, visible: &[PackageMeta]) -> Env {
             alias
         };
         env.add_import(&alias, m);
+    }
+    // A view a program shows of a visible app reads that app's own `use`s, as it does an app's.
+    let imported: Vec<String> = env
+        .imports
+        .iter()
+        .filter(|i| i.template_of.is_none())
+        .map(|i| i.app.clone())
+        .collect();
+    for app in imported {
+        env.add_template_deps(&app, visible);
     }
     env
 }

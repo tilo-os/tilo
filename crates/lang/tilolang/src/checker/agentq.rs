@@ -55,7 +55,9 @@ impl Checker<'_> {
         if self.lookup(&path).is_some() {
             return false;
         }
-        self.env.find_import(&path).is_some_and(|i| i.app == app)
+        self.env
+            .find_import_for(self.st.ns.as_deref(), &path)
+            .is_some_and(|i| i.app == app)
     }
 
     /// The apps code may name as sources, each by the name it calls it and its id: the packages it imports,

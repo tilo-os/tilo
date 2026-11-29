@@ -175,6 +175,11 @@ pub struct PackageMeta {
     /// The packages it uses (`use app.id`), by their current app ids, and `tilo.std`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
+    /// The name each `use` gives its package, `(alias, app)`: `("notes", "so.tilo.notes")`. A
+    /// `template view` reads its package's imports by that name, and the package that expands the
+    /// view resolves them in the scope it was declared in, so the names travel with the package.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses_as: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named_roots: Vec<NamedRootMeta>,
     /// The ids of the root types each device keeps its own (`device root readings: Readings`):

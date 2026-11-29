@@ -730,7 +730,7 @@ impl Checker<'_> {
             ExprKind::Field { base, name } if self.names_import(base) => {
                 let path = dotted(base).unwrap_or_default().join(".");
                 let found = env
-                    .find_import(&path)
+                    .find_import_for(self.st.ns.as_deref(), &path)
                     .and_then(|i| {
                         env.foreign_callable_marked(
                             &i.app,

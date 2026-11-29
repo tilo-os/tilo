@@ -36,6 +36,7 @@ mod screen;
 mod search;
 mod semantics;
 mod shadowing;
+mod template_scope;
 mod text_math;
 mod titles;
 mod triggers;

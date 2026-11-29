@@ -196,7 +196,7 @@ impl Checker<'_> {
         if self.lookup(&path).is_some() {
             return None;
         }
-        let import = self.env.find_import(&path)?;
+        let import = self.env.find_import_for(self.st.ns.as_deref(), &path)?;
         let ns = if import.app == self.env.app {
             None
         } else {
@@ -206,14 +206,26 @@ impl Checker<'_> {
     }
 
     /// The type a written type of a template names, with its type parameters as `types` binds them
-    /// (an unbound one is an error type).
+    /// (an unbound one is an error type), read in the scope the code stands in.
     pub(crate) fn type_in(&mut self, te: &TypeExpr, types: &HashMap<String, Ty>) -> Ty {
+        let ns = self.st.ns.clone();
+        self.type_in_at(ns.as_deref(), te, types)
+    }
+
+    /// [`Self::type_in`], read in the scope of the package `ns` (`None` for the module's own): a
+    /// template's parameter types are its own, read where a call fills them in the caller's code.
+    pub(crate) fn type_in_at(
+        &mut self,
+        ns: Option<&str>,
+        te: &TypeExpr,
+        types: &HashMap<String, Ty>,
+    ) -> Ty {
         match &te.kind {
             TypeExprKind::Named(path) if path.len() == 1 && types.contains_key(&path[0].name) => {
                 types.get(&path[0].name).cloned().unwrap_or(Ty::Error)
             }
             TypeExprKind::Generic(name, args) if args.len() == 1 => {
-                let inner = Box::new(self.type_in(&args[0], types));
+                let inner = Box::new(self.type_in_at(ns, &args[0], types));
                 match name.name.as_str() {
                     "List" => Ty::List(inner),
                     "Option" => Ty::Option(inner),
@@ -253,12 +265,16 @@ impl Checker<'_> {
                     _ => Ty::Error,
                 }
             }
-            TypeExprKind::Tuple(items) if !items.is_empty() => {
-                Ty::Tuple(items.iter().map(|t| self.type_in(t, types)).collect())
-            }
+            TypeExprKind::Tuple(items) if !items.is_empty() => Ty::Tuple(
+                items
+                    .iter()
+                    .map(|t| self.type_in_at(ns, t, types))
+                    .collect(),
+            ),
             TypeExprKind::Fn(..) => Ty::Error,
             _ => {
-                let resolved = crate::resolve::resolve_type_expr(self.env, te, &mut Vec::new());
+                let resolved =
+                    crate::resolve::resolve_type_expr_in(self.env, ns, te, &mut Vec::new());
                 if resolved.is_error() {
                     self.err(
                         "E013",
@@ -427,7 +443,7 @@ impl Checker<'_> {
                 let ExprKind::Ident(alias) = &base.kind else {
                     return None;
                 };
-                let app = &self.env.find_import(alias)?.app;
+                let app = &self.env.find_import_for(t.ns.as_deref(), alias)?.app;
                 let ns = (*app != self.env.app).then_some(app.as_str());
                 self.env.template(ns, &name.name)
             }
@@ -592,7 +608,8 @@ impl Checker<'_> {
             match kind_of(&p.ty) {
                 Kind::Value(te) => {
                     let Some(a) = given[i] else { continue };
-                    let want = self.type_in(te, &types);
+                    // The parameter's type is the template's, read where its call stands.
+                    let want = self.type_in_at(t.ns.as_deref(), te, &types);
                     // A text parameter is words the view shows: the literal given to it is this view's
                     // message (i18n.md §2).
                     if self.st.ctx == Ctx::View
@@ -1368,7 +1385,9 @@ impl Checker<'_> {
             return None;
         }
         let (prefix, name) = path.split_at(path.len().saturating_sub(1));
-        let import = self.env.find_import(&prefix.join("."))?;
+        let import = self
+            .env
+            .find_import_for(self.st.ns.as_deref(), &prefix.join("."))?;
         let key = crate::types::TypeKey {
             app: import.app.clone(),
             name: name.first()?.clone(),

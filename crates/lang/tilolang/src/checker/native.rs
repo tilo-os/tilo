@@ -976,7 +976,10 @@ impl Checker<'_> {
         if let ExprKind::Field { base, name } = &callee.kind
             && matches!(&base.kind, ExprKind::Ident(ns) if ns == "file")
             && self.lookup("file").is_none()
-            && self.env.find_import("file").is_none()
+            && self
+                .env
+                .find_import_for(self.st.ns.as_deref(), "file")
+                .is_none()
             && matches!(name.name.as_str(), "choose" | "choose_folder" | "save")
         {
             return args
@@ -988,7 +991,7 @@ impl Checker<'_> {
             ExprKind::Ident(name) if self.lookup(name).is_none() => self.own_callable(name),
             ExprKind::Field { base, name } if self.names_import(base) => {
                 let path = dotted(base)?.join(".");
-                let import = self.env.find_import(&path)?;
+                let import = self.env.find_import_for(self.st.ns.as_deref(), &path)?;
                 self.env.foreign_callable_marked(
                     &import.app,
                     &name.name,

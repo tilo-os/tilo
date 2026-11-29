@@ -35,7 +35,7 @@ use crate::abi::Imp;
 use crate::ast::{self, Item, StmtKind};
 use crate::diag::{Diagnostic, Span};
 use crate::ir::{self, Conv, Ek, Facts, ForList, ForRange, FuncKind, LocalId, Stmt};
-use crate::resolve::{Access, CKind, Callable, Env, ParamInfo, resolve_type_expr};
+use crate::resolve::{Access, CKind, Callable, Env, ParamInfo, resolve_type_expr_in};
 use crate::types::{MergeKind, Ty, TypeKey};
 use std::collections::{BTreeSet, HashMap};
 
@@ -1752,7 +1752,8 @@ impl Checker<'_> {
     }
 
     fn let_stmt(&mut self, name: &str, ann: Option<&ast::TypeExpr>, value: &ast::Expr) {
-        let want = ann.map(|t| resolve_type_expr(self.env, t, self.diags));
+        let want =
+            ann.map(|t| resolve_type_expr_in(self.env, self.st.ns.as_deref(), t, self.diags));
         let ex = match &want {
             Some(w) => self.expr_as(value, w),
             None => self.expr(value, None),

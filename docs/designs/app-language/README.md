@@ -711,6 +711,16 @@ Every view of `std` is one, so `std.list(...)` inside a view is that view's own 
 a template when it is written `template view`, or when it takes type parameters or takes view
 state, a function or a view (`template.rs`).
 
+A template's body is read in the package that declares it, wherever it expands: its own names
+and the names its `use`s give other packages — `accounts.AccountKind` in a Settings view that
+Calendar shows — resolve as that package's, though the package showing it imports neither, and a
+library's view that reads `mail.body` reads it in every app that shows it. The package showing
+the view gains no names by it: its own code cannot write the view's package's aliases, and the
+actions the view offers are the view's package's, invoked under the authority of the package
+whose window shows them. A package compiles with the packages its own views read, so a view
+whose package was built without one of its `use`s cannot expand; the error names the package
+read and the one that read it, since no `use` of the caller's fixes it.
+
 A package this runtime does not run — the platform's device, a native app — publishes views
 too: each is a template, declared beside the resources it publishes and expanded where an app
 calls it, so the view draws the package's resources, words and actions with no module of the

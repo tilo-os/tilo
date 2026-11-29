@@ -119,51 +119,75 @@ impl Checker<'_> {
                 }
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == RANDOM)
                     && self.lookup(RANDOM).is_none()
-                    && self.env.find_import(RANDOM).is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), RANDOM)
+                        .is_none()
                 {
                     return self.builtin_random(name, args, span);
                 }
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == "web")
                     && self.lookup("web").is_none()
-                    && self.env.find_import("web").is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), "web")
+                        .is_none()
                 {
                     return self.builtin_web(name, args, span);
                 }
                 // `page.call(request)`: the page the window shows, which only an action acts on.
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == PAGE)
                     && self.lookup(PAGE).is_none()
-                    && self.env.find_import(PAGE).is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), PAGE)
+                        .is_none()
                 {
                     return self.builtin_page(name, args, span);
                 }
                 // `json.parse`, `json.decode<T>`, `json.encode`: JSON text, which is no effect.
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == "json")
                     && self.lookup("json").is_none()
-                    && self.env.find_import("json").is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), "json")
+                        .is_none()
                 {
                     return self.builtin_json(name, types, args, span);
                 }
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == FILE)
                     && self.lookup(FILE).is_none()
-                    && self.env.find_import(FILE).is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), FILE)
+                        .is_none()
                 {
                     return self.builtin_file(name, args, span);
                 }
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == CLIPBOARD)
                     && self.lookup(CLIPBOARD).is_none()
-                    && self.env.find_import(CLIPBOARD).is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), CLIPBOARD)
+                        .is_none()
                 {
                     return self.builtin_clipboard(name, args, span);
                 }
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == PDF)
                     && self.lookup(PDF).is_none()
-                    && self.env.find_import(PDF).is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), PDF)
+                        .is_none()
                 {
                     return self.builtin_pdf(name, args, span);
                 }
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == CANVAS)
                     && self.lookup(CANVAS).is_none()
-                    && self.env.find_import(CANVAS).is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), CANVAS)
+                        .is_none()
                 {
                     return self.builtin_canvas(name, args, span);
                 }
@@ -174,13 +198,19 @@ impl Checker<'_> {
                 // tools, which an action asks and a view never does.
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == TOOL)
                     && self.lookup(TOOL).is_none()
-                    && self.env.find_import(TOOL).is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), TOOL)
+                        .is_none()
                 {
                     return self.builtin_tool(name, args, span);
                 }
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == ENGINE)
                     && self.lookup(ENGINE).is_none()
-                    && self.env.find_import(ENGINE).is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), ENGINE)
+                        .is_none()
                 {
                     return self.builtin_engine(name, args, span);
                 }
@@ -188,7 +218,10 @@ impl Checker<'_> {
                 // `connection.close`: the app's held connections.
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == CONNECTION)
                     && self.lookup(CONNECTION).is_none()
-                    && self.env.find_import(CONNECTION).is_none()
+                    && self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), CONNECTION)
+                        .is_none()
                 {
                     return self.builtin_connection(name, args, span);
                 }
@@ -201,7 +234,11 @@ impl Checker<'_> {
                 }
                 if self.names_import(base) {
                     let path = dotted(base).unwrap_or_default().join(".");
-                    if let Some(import) = self.env.find_import(&path).cloned() {
+                    if let Some(import) = self
+                        .env
+                        .find_import_for(self.st.ns.as_deref(), &path)
+                        .cloned()
+                    {
                         return self.call_foreign(&import, name, args, span);
                     }
                 }
@@ -2002,7 +2039,9 @@ impl Checker<'_> {
         let c = match path.as_slice() {
             [one] => self.own_callable(one)?,
             [prefix @ .., last] => {
-                let import = self.env.find_import(&prefix.join("."))?;
+                let import = self
+                    .env
+                    .find_import_for(self.st.ns.as_deref(), &prefix.join("."))?;
                 self.env.foreign_callable_marked(&import.app, last, None)?
             }
             [] => return None,
@@ -2531,7 +2570,12 @@ impl Checker<'_> {
             return Ex::error();
         };
         let mut diags = Vec::new();
-        let held = crate::resolve::resolve_type_expr(self.env, written, &mut diags);
+        let held = crate::resolve::resolve_type_expr_in(
+            self.env,
+            self.st.ns.as_deref(),
+            written,
+            &mut diags,
+        );
         for diagnostic in diags {
             self.err(&diagnostic.code, diagnostic.span, diagnostic.message);
         }
@@ -2883,7 +2927,12 @@ impl Checker<'_> {
                     return Ex::error();
                 };
                 let mut diags = Vec::new();
-                let held = crate::resolve::resolve_type_expr(self.env, written, &mut diags);
+                let held = crate::resolve::resolve_type_expr_in(
+                    self.env,
+                    self.st.ns.as_deref(),
+                    written,
+                    &mut diags,
+                );
                 for diagnostic in diags {
                     self.err(&diagnostic.code, diagnostic.span, diagnostic.message);
                 }

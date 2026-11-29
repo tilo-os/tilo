@@ -1182,7 +1182,9 @@ impl Checker<'_> {
                     .map(|c| c.id.clone()),
                 ast::ExprKind::Field { base, name } if self.names_import(base) => {
                     super::expr::dotted(base).and_then(|path| {
-                        let import = self.env.find_import(&path.join("."))?;
+                        let import = self
+                            .env
+                            .find_import_for(self.st.ns.as_deref(), &path.join("."))?;
                         self.env
                             .foreign_callable_marked(
                                 &import.app,

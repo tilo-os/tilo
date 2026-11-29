@@ -79,7 +79,10 @@ impl Checker<'_> {
     pub(super) fn names_toolkit(&self, base: &ast::Expr) -> bool {
         self.names_import(base)
             && super::expr::dotted(base)
-                .and_then(|path| self.env.find_import(&path.join(".")))
+                .and_then(|path| {
+                    self.env
+                        .find_import_for(self.st.ns.as_deref(), &path.join("."))
+                })
                 .is_some_and(|import| import.app == toolkit::UI_APP)
     }
 
