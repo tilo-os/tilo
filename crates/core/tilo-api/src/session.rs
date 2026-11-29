@@ -926,9 +926,10 @@ impl Session {
     ) -> Result<tilo_actions::tree::answers::Listing, ApiError> {
         self.touch();
         let path = ask.path.map(|path| json!({"path": path}));
-        let plain = || std::future::ready(None::<tilo_actions::tree::PlainForms>);
-        // The language goes with the call: the session's walk is shared by every key that
-        // reaches this grant.
+        // A listing names each type and action as the programs this API runs write them (a
+        // record is `tasks.Task`, never the `tl.so.tilo.tasks.Task` it is published as), so a
+        // name read off a row is the one a program and a path name it by. The language goes with
+        // the call: the session's walk is shared by every key that reaches this grant.
         let walked = if let Some(workspace) = self.reached(workspace, path.as_ref()).await? {
             let served = self.served(&workspace, None).await?;
             let walk = served
@@ -936,14 +937,14 @@ impl Session {
                 .walk()
                 .clone()
                 .in_language(language.map(str::to_owned));
-            Box::pin(walk.ls(ask, plain())).await
+            Box::pin(walk.ls(ask, served.server.program_forms())).await
         } else {
             let walk = self
                 .own
                 .walk()
                 .clone()
                 .in_language(language.map(str::to_owned));
-            Box::pin(walk.ls(ask, plain())).await
+            Box::pin(walk.ls(ask, self.own.program_forms())).await
         }
         .map_err(|why| listed_refusal(why.to_string()))?;
         walked

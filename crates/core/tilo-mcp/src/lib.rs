@@ -221,6 +221,7 @@ pub struct McpServer<H> {
     records_tools: bool,
 }
 
+pub use agent::ProgramForms;
 pub use agent::TaskHosts;
 pub use agent::{Go, TaskProgram};
 

@@ -227,7 +227,7 @@ fn literal_id(id: &str) -> bool {
 /// (`tasks.Task`), and [`Self::answers`] reads that same name back as its published kind, which
 /// is how a path walks to the resource a listing showed. One table serves both.
 #[derive(Clone, Default)]
-pub(crate) struct ProgramForms {
+pub struct ProgramForms {
     /// By action id, each app's action of that id.
     actions: BTreeMap<String, Vec<Declared>>,
     /// `(app, type name)` → `notes.Note`: a published kind's `tl.<app>.<Type>` as a program
@@ -1211,7 +1211,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// Read from the task's host once a session ([`Self::forget_forms`] when that host is
     /// replaced): the host's packages are the ones it started with, so every page of a listing
     /// names what it shows by the same forms, and no page waits for the catalogue again.
-    pub(super) async fn program_forms(&self) -> Option<ProgramForms> {
+    pub async fn program_forms(&self) -> Option<ProgramForms> {
         if !self.starts_programs() {
             return None;
         }

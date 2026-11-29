@@ -53,11 +53,12 @@ mod view;
 pub(super) mod watch;
 use answer::{answer_of, outcome, text_result};
 use render::{parse_read_cursor, read_answer};
+pub use tilo::ProgramForms;
+pub(super) use tilo::Programs;
 pub use tilo::TaskHosts;
 pub(super) use tilo::TaskLink;
 use tilo::actions_note;
 pub use tilo::{Go, TaskProgram};
-pub(super) use tilo::{ProgramForms, Programs};
 
 #[cfg(test)]
 use super::CatalogueRow;
