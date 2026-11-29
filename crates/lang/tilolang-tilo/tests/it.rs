@@ -172,6 +172,7 @@ mod slides_present;
 mod slides_search;
 mod spaces;
 mod staging;
+mod state_writes;
 mod suggest;
 mod surface;
 mod task;
