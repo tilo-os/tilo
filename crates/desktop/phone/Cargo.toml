@@ -11,9 +11,10 @@ name = "tilo_phone"
 path = "src/lib.rs"
 
 # The tilolang apps the APK carries: `tilolang build --platform android` compiles each and packs
-# its bundle into `assets/tilo/apps`.
+# its bundle into `assets/tilo/apps`. The shell is among them, so the phone's window runs the
+# shell compiled at build time rather than compiling it at every start.
 [package.metadata.tilo-app]
-tilolang = ["../../../apps/tl/notes", "../../../apps/tl/chat", "../../../apps/tl/files"]
+tilolang = ["../../../apps/tl/notes", "../../../apps/tl/chat", "../../../apps/tl/files", "../../../apps/tl/shell"]
 # The APK serves the person's workspace files to Android's own picker: its manifest carries the
 # documents provider whose native side this library exports.
 workspace-files = true

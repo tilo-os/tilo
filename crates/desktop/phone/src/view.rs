@@ -19,6 +19,7 @@ use tilolang_tilo::resources::{LocalPort, ResourceStore};
 use tilolang_tilo::runtime::ResourceRef;
 use tilolang_tilo::runtime::delegate::{Invocation, Invoked, Invoker};
 use tilolang_tilo::runtime::value::Value;
+use tilolang_tilo::tilolang::Compiled;
 use tilolang_window::Packages;
 use ui::widget::{AppModel, DrawChild as _, ModelPath, Widget};
 
@@ -56,18 +57,19 @@ pub struct PhoneView {
 }
 
 impl PhoneView {
-    /// The shell's `phone` view over `worker`'s device, opening the apps this device holds a
-    /// verified install of, and keeping their documents under `storage`.
+    /// The shell's `phone` view over `worker`'s device, run from the shell's packages
+    /// `compiled` ([`shell_packages`]), opening the apps this device holds a verified install of,
+    /// and keeping their documents under `storage`.
     ///
     /// # Errors
-    /// The shell does not compile, or its view does not start.
+    /// The shell's view does not start.
     pub fn new(
         worker: Worker,
         storage: Option<PathBuf>,
         waker: Waker,
         woken: crate::WindowWake,
+        compiled: Vec<Compiled>,
     ) -> Result<Self, String> {
-        let compiled = tilolang_tilo::shell::compile()?;
         let platform = tilolang_tilo::platform::platform_packages()?;
         let to_open = Rc::new(RefCell::new(None));
         let (app_end, window_end) = pair();
@@ -298,6 +300,185 @@ impl ui::widget::Decorator for PhoneView {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
+    }
+}
+
+/// The shell the phone's window runs: the installed `so.tilo.shell`, which the APK carries
+/// compiled and its first start installs, or this build's own copy, compiled here, where the
+/// device holds none (a developer's build, a test).
+///
+/// # Errors
+/// Neither the installed shell reads nor this build's copy compiles.
+pub fn shell_packages() -> Result<Vec<Compiled>, String> {
+    match bundle_of(tilolang_tilo::shell::SHELL_APP) {
+        Ok(bundle) => tilolang_tilo::shell::installed(&bundle),
+        Err(why) => {
+            tracing::info!(
+                why,
+                "this device holds no shell; this build's own is compiled"
+            );
+            tilolang_tilo::shell::compile()
+        }
+    }
+}
+
+/// The shell's packages, once they are read: one read for the process, on a thread of its own.
+static SHELL: std::sync::OnceLock<Result<Arc<Vec<Compiled>>, String>> = std::sync::OnceLock::new();
+
+/// Who waits for [`SHELL`]: each is called once it is read.
+static WAITING: std::sync::Mutex<Vec<Waker>> = std::sync::Mutex::new(Vec::new());
+
+/// Start reading the shell's packages off the window's thread, once for the process: the launch
+/// starts it before its window, so a window rarely waits for it.
+pub fn read_shell() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let reading = std::thread::Builder::new()
+            .name("tilo-phone-shell".into())
+            .spawn(|| {
+                // A read that panics still ends the wait: the window shows why, never a
+                // loading state that does not end.
+                let read = std::panic::catch_unwind(shell_packages).unwrap_or_else(|_| {
+                    Err("reading the shell stopped on an internal failure".to_owned())
+                });
+                let _ = SHELL.set(read.map(Arc::new));
+                let waiting = std::mem::take(
+                    &mut *WAITING
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
+                for wake in waiting {
+                    wake();
+                }
+            });
+        if let Err(error) = reading {
+            let _ = SHELL.set(Err(format!("the shell could not be read: {error}")));
+        }
+    });
+}
+
+/// The shell's packages if they are read; else `wake` is called once they are.
+fn shell_read(wake: &Waker) -> Option<Result<Arc<Vec<Compiled>>, String>> {
+    if let Some(read) = SHELL.get() {
+        return Some(read.clone());
+    }
+    read_shell();
+    WAITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(Arc::clone(wake));
+    // Read between the look above and the wait: nothing will call it.
+    SHELL.get().cloned()
+}
+
+/// The phone's window: the platform's loading state while the shell's packages are read, then
+/// the shell's view ([`PhoneView`]). The window's thread never waits for the read, so a first
+/// start that has to read a large shell draws and answers from its first frame.
+pub struct PhoneWindow {
+    shown: Shown,
+}
+
+enum Shown {
+    /// What the view is made with once the shell is read, and what stands in meanwhile.
+    Reading {
+        made: Option<(Worker, Option<PathBuf>, Waker, crate::WindowWake)>,
+        waiting: ui::widget::Element,
+    },
+    View(Box<PhoneView>),
+    /// The shell did not read or its view did not start: why, in words.
+    Failed(ui::widget::Element),
+}
+
+impl PhoneWindow {
+    /// The window over `worker`'s device: see [`PhoneView::new`] for the rest.
+    #[must_use]
+    pub fn new(
+        worker: Worker,
+        storage: Option<PathBuf>,
+        waker: Waker,
+        woken: crate::WindowWake,
+    ) -> Self {
+        let mut window = Self {
+            shown: Shown::Reading {
+                made: Some((worker, storage, waker, woken)),
+                waiting: Box::new(ui::widget::Spinner::new()),
+            },
+        };
+        window.show_read();
+        window
+    }
+
+    /// The shell's view, once the shell is read: `None` while it is read.
+    #[must_use]
+    pub fn view(&self) -> Option<&PhoneView> {
+        match &self.shown {
+            Shown::View(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    /// The shell's view, once the shell is read.
+    pub fn view_mut(&mut self) -> Option<&mut PhoneView> {
+        match &mut self.shown {
+            Shown::View(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    /// Show the shell's view if the shell is read.
+    fn show_read(&mut self) -> bool {
+        let Shown::Reading { made, .. } = &mut self.shown else {
+            return false;
+        };
+        let Some((_, _, waker, _)) = made.as_ref() else {
+            return false;
+        };
+        let Some(read) = shell_read(waker) else {
+            return false;
+        };
+        let Some((worker, storage, waker, woken)) = made.take() else {
+            return false;
+        };
+        let opened = read.and_then(|compiled| {
+            PhoneView::new(worker, storage, waker, woken, compiled.as_ref().clone())
+        });
+        self.shown = match opened {
+            Ok(view) => Shown::View(Box::new(view)),
+            Err(why) => {
+                tracing::error!(why, "the phone's view did not open");
+                Shown::Failed(Box::new(ui::widget::EmptyState::new(why)))
+            }
+        };
+        true
+    }
+}
+
+impl ui::widget::Decorator for PhoneWindow {
+    type Inner = dyn Widget;
+
+    fn inner(&self) -> &(dyn Widget + 'static) {
+        match &self.shown {
+            Shown::Reading { waiting, .. } => waiting.as_ref(),
+            Shown::View(view) => view.as_ref(),
+            Shown::Failed(why) => why.as_ref(),
+        }
+    }
+
+    fn inner_mut(&mut self) -> &mut (dyn Widget + 'static) {
+        match &mut self.shown {
+            Shown::Reading { waiting, .. } => waiting.as_mut(),
+            Shown::View(view) => view.as_mut(),
+            Shown::Failed(why) => why.as_mut(),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "PhoneWindow"
+    }
+
+    fn update(&mut self, state: &AppModel, path: &ModelPath) -> bool {
+        let shown = self.show_read();
+        self.inner_mut().update(state, path) || shown
     }
 }
 
@@ -544,6 +725,6 @@ impl Platform for PhonePlatform {
 
 /// The framework hosts the phone over a workspace resource it keeps nothing in: what the phone
 /// shows is the device's, read through its daemon.
-impl ui::framework::ResourceSurface<tilolang_process::window::resource::Workspace> for PhoneView {
+impl ui::framework::ResourceSurface<tilolang_process::window::resource::Workspace> for PhoneWindow {
     fn present(&mut self, _state: &Rc<tilolang_process::window::resource::WorkspaceState>) {}
 }

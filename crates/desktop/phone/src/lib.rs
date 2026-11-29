@@ -122,6 +122,8 @@ impl Drop for WindowWake {
 /// The daemon did not start: what the window shows in its place.
 pub fn start() -> Result<(), String> {
     static HANDED: OnceLock<()> = OnceLock::new();
+    // The shell is read beside the device's start, so the window rarely waits for it.
+    view::read_shell();
     let worker = worker()?;
     if HANDED.set(()).is_ok() {
         // The hand-over reads the person's workspaces, which a host that is away can hold: it
@@ -394,17 +396,17 @@ fn install_carried_packages() -> Result<(), String> {
     }
 }
 
-fn opened(_cx: &ViewCx<Workspace>) -> Result<view::PhoneView, String> {
+fn opened(_cx: &ViewCx<Workspace>) -> Result<view::PhoneWindow, String> {
     let worker = worker()?.clone();
     let storage = storage_dir();
     let wake = ui::wake::WakeHandle::new();
     let woken = WindowWake::take_place(wake.clone());
-    view::PhoneView::new(
+    Ok(view::PhoneWindow::new(
         worker,
         storage,
         std::sync::Arc::new(move || wake.wake()),
         woken,
-    )
+    ))
 }
 
 impl ResourceApp for Phone {
