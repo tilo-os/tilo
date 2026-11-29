@@ -1622,8 +1622,8 @@ action send_later(d: Draft, at: Time) uses time (icon: .clock, label: "Send late
             d.in_reply_to,
             d.references,
             d.invitation,
-            d.plain,
             d.attachments,
+            d.plain,
         ),
         at: at,
     )
@@ -1757,8 +1757,8 @@ action retry(d: Draft) uses time (icon: .refresh, label: "Try again") {
             d.in_reply_to,
             d.references,
             d.invitation,
-            d.plain,
             d.attachments,
+            d.plain,
         ),
     )
     d.send_at = now
@@ -1844,8 +1844,8 @@ primary action send(d: Draft) uses time (
             d.in_reply_to,
             d.references,
             d.invitation,
-            d.plain,
             d.attachments,
+            d.plain,
         ),
         at: at,
     )

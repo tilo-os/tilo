@@ -1647,8 +1647,9 @@ fn files(parts: &[Part]) -> Value {
 /// The files a send takes along, as the package hands them (`d.attachments`, each a `File` as
 /// it is stored): what each is called, its media type, its size and its reference.
 /// The message an `outside` payload carries: `(account, from, to, cc, bcc, subject, body, the
-/// Message-ID it answers, the References it continues, the calendar invitation, whether it goes
-/// as plain text[, files])`, what `smtp.send` and `imap.save_draft` take. The formatted
+/// Message-ID it answers, the References it continues, the calendar invitation[, files, whether
+/// it goes as plain text])`, what `smtp.send` and `imap.save_draft` take. A draft kept on the
+/// server names no files, so it says plain text where the files would stand. The formatted
 /// alternative is written from the words, as every mail keeps one beside them, unless the message
 /// asks for plain text.
 fn outgoing(payload: &Json) -> Outgoing {
@@ -1663,11 +1664,21 @@ fn outgoing(payload: &Json) -> Outgoing {
     // A message written as plain text goes as its words alone: no formatted alternative is
     // written beside them, as a person writing plain words asks. A page hands a flag as `true`
     // or as one, and either says so.
-    let plain = payload.get(10).is_some_and(|flag| match flag {
-        Json::Bool(on) => *on,
-        Json::Number(number) => number.as_i64().is_some_and(|on| on != 0),
-        _ => false,
-    });
+    let plain_flag = |flag: Option<&Json>| {
+        flag.is_some_and(|flag| match flag {
+            Json::Bool(on) => *on,
+            Json::Number(number) => number.as_i64().is_some_and(|on| on != 0),
+            _ => false,
+        })
+    };
+    // A send hands its files after the invitation, as it always has, and says whether it goes
+    // as plain text after them; a draft kept in the server's Drafts names no files and says it
+    // where the files would stand. A package that names neither is a message as it was written,
+    // and the place files have always stood still holds them.
+    let (files, plain) = match payload.get(10) {
+        Some(files @ Json::Array(_)) => (Some(files), plain_flag(payload.get(11))),
+        other => (None, plain_flag(other)),
+    };
     Outgoing {
         from: field(1),
         to: field(2),
@@ -1683,7 +1694,7 @@ fn outgoing(payload: &Json) -> Outgoing {
         in_reply_to: field(7),
         references: field(8),
         calendar_ics: field(9),
-        files: parts_of(payload.get(11)),
+        files: parts_of(files),
     }
 }
 
@@ -2062,5 +2073,73 @@ impl Origin for ImapOrigin {
                 Delivery::Offline(reason)
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod payload_tests {
+    use super::outgoing;
+    use serde_json::{Value, json};
+
+    fn message(rest: Vec<Value>) -> Value {
+        let mut fields = json!([
+            "me@example.org",
+            "",
+            "them@example.org",
+            "",
+            "",
+            "Subject",
+            "Words."
+        ]);
+        fields.as_array_mut().expect("a list").extend(rest);
+        fields
+    }
+
+    fn lease() -> Value {
+        json!([{
+            "name": "Lease 2026.pdf",
+            "media": "application/pdf",
+            "size": 16,
+            "hash": "tilo.content:abc",
+        }])
+    }
+
+    #[test]
+    fn a_send_keeps_its_files_where_they_stood_and_says_plain_text_after_them() {
+        // The eight fields every message has, the Message-ID it answers, its References and its
+        // invitation, empty; then the files, then whether it goes as plain text.
+        let sent = message(vec![json!(""), json!(""), json!(""), lease(), json!(false)]);
+        let outgoing = outgoing(&sent);
+        assert_eq!(outgoing.files.len(), 1, "the file goes along");
+        assert!(
+            outgoing.html_body.contains("Words."),
+            "a formatted message keeps the alternative written from its words: {}",
+            outgoing.html_body
+        );
+    }
+
+    #[test]
+    fn a_plain_send_keeps_its_files_and_writes_no_alternative() {
+        let sent = message(vec![json!(""), json!(""), json!(""), lease(), json!(true)]);
+        let outgoing = outgoing(&sent);
+        assert_eq!(outgoing.files.len(), 1, "the file goes along");
+        assert_eq!(outgoing.html_body, "", "plain words go alone");
+    }
+
+    #[test]
+    fn an_older_send_files_still_stand_where_they_always_have() {
+        // No word of plain text: the tenth place is the files, as an older package hands them.
+        let sent = message(vec![json!(""), json!(""), json!(""), lease()]);
+        let outgoing = outgoing(&sent);
+        assert_eq!(outgoing.files.len(), 1, "the file still goes along");
+        assert!(!outgoing.html_body.is_empty(), "the alternative is written");
+    }
+
+    #[test]
+    fn a_kept_draft_says_plain_text_where_files_would_stand() {
+        let draft = message(vec![json!(""), json!(""), json!(""), json!(true)]);
+        let outgoing = outgoing(&draft);
+        assert!(outgoing.files.is_empty(), "a kept draft names no files");
+        assert_eq!(outgoing.html_body, "", "plain words go alone");
     }
 }
