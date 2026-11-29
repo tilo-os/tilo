@@ -1518,8 +1518,9 @@ fn sealed_json<T: serde::de::DeserializeOwned>(
 }
 
 /// The bytes `what` the daemon sealed beside the instance in `fd`, `len` bytes of them: what a
-/// reading the daemon made is read as, before it is parsed.
-fn sealed_bytes(fd: &Descriptor, len: u64, what: &str) -> Result<Vec<u8>, AdmitError> {
+/// reading the daemon made is read as, before it is parsed. The host of an app's own process
+/// reads a workspace's content through it too, so it is public to the binary that runs the host.
+pub fn sealed_bytes(fd: &Descriptor, len: u64, what: &str) -> Result<Vec<u8>, AdmitError> {
     let error = |error: &dyn std::fmt::Display| AdmitError::Module(format!("{what}: {error}"));
     let len = usize::try_from(len).map_err(|e| error(&e))?;
     let mapping = tilo_shm::Mapping::map_sealed(fd, true, len, len).map_err(|e| error(&e))?;

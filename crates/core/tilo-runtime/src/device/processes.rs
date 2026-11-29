@@ -764,17 +764,9 @@ impl Processes {
             .get(workspace)
             .cloned()
             .unwrap_or_default();
-        if reading.is_empty() {
-            return Ok((0, None));
-        }
-        let sealed = runtime_portal::process_link::descriptor_of_buffer(
-            tilo_render_protocol::shm::sealed_blob("tilo-content", reading.as_bytes())?,
-        )?;
-        Ok((reading.len() as u64, Some(sealed)))
+        seal_text("tilo-content", &reading)
     }
 
-    /// The tilolang apps installed here, as an instance that uses packages is handed them: what
-    /// the tests say, else the app store's catalogue.
     /// What an instance is handed beside its request, sealed: the device's verdicts for its app,
     /// the apps installed here (when its app uses packages), the workspace's content and the
     /// providers' packages it uses.
@@ -832,9 +824,24 @@ impl Processes {
             contents.insert(workspace.to_owned(), reading.clone());
         }
         for (app, socket) in self.sockets(|key| key.workspace == workspace) {
+            // Each process reads the reading from a buffer of its own, so the whole of it travels
+            // beside the packet however much a limit refused.
+            let sealed = match seal_text("tilo-content", &reading) {
+                Ok(sealed) => sealed,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        workspace,
+                        app,
+                        "a workspace's content was sealed for no process"
+                    );
+                    continue;
+                }
+            };
             if let Err(error) = ToProcess::Content(runtime_portal::process_link::WorkspaceContent {
                 workspace: workspace.to_owned(),
-                content: reading.clone(),
+                content_len: sealed.0,
+                reading: sealed.1,
             })
             .send(&socket)
             {
@@ -2394,6 +2401,18 @@ fn hash(module: &[u8]) -> u64 {
     hasher.finish()
 }
 
+/// The reading `reading` sealed, with how long it is: what a workspace's content travels as
+/// beside a packet, as the module does. `None` where the reading is empty.
+fn seal_text(name: &str, reading: &str) -> std::io::Result<(u64, Option<Descriptor>)> {
+    if reading.is_empty() {
+        return Ok((0, None));
+    }
+    let sealed = runtime_portal::process_link::descriptor_of_buffer(
+        tilo_render_protocol::shm::sealed_blob(name, reading.as_bytes())?,
+    )?;
+    Ok((reading.len() as u64, Some(sealed)))
+}
+
 /// The tilolang apps installed here, as an instance is handed them: how long the JSON map is, and
 /// the map sealed (none where none is installed). A device with many apps installed lists more
 /// than a packet holds, so it travels beside it, as the module does.
@@ -2710,6 +2729,38 @@ mod tests {
             }
         }
 
+        /// `value` as the LEB128 the wasm binary form writes it in.
+        fn leb(out: &mut Vec<u8>, mut value: u32) {
+            loop {
+                let byte = (value & 0x7f) as u8;
+                value >>= 7;
+                if value == 0 {
+                    out.push(byte);
+                    return;
+                }
+                out.push(byte | 0x80);
+            }
+        }
+
+        /// A module whose `tilolang.meta` section names `uses`, the packages its app compiles
+        /// against, as the compiler writes it. The daemon reads it to decide which providers'
+        /// packages to hand the instance ([`Module::uses`]).
+        fn module_using(uses: &[String]) -> runtime_portal::process_link::Module {
+            let meta = serde_json::to_vec(&serde_json::json!({ "uses": uses })).unwrap();
+            let mut section = Vec::new();
+            leb(&mut section, u32::try_from(b"tilolang.meta".len()).unwrap());
+            section.extend_from_slice(b"tilolang.meta");
+            section.extend_from_slice(&meta);
+            let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+            wasm.push(0);
+            leb(&mut wasm, u32::try_from(section.len()).unwrap());
+            wasm.extend_from_slice(&section);
+            runtime_portal::process_link::Module {
+                wasm,
+                ..runtime_portal::process_link::Module::default()
+            }
+        }
+
         /// A device whose launcher starts this test binary as each process, which says on a pipe what
         /// it was handed, and that runs `NOTES` alone: any other app does not verify.
         struct Device {
@@ -2740,15 +2791,21 @@ mod tests {
             }
 
             fn under(hosting: bool) -> Self {
-                Self::configured(hosting, false)
+                Self::configured(hosting, false, Vec::new())
             }
 
             /// A device whose apps use packages, so an instance is handed the apps installed here.
             fn with_packages() -> Self {
-                Self::configured(false, true)
+                Self::configured(false, true, Vec::new())
             }
 
-            fn configured(hosting: bool, uses_packages: bool) -> Self {
+            /// A device whose app's module names `uses` the packages it compiles against, as the
+            /// compiler writes them, so an instance is handed the providers' packages it uses.
+            fn using(uses: Vec<String>) -> Self {
+                Self::configured(false, false, uses)
+            }
+
+            fn configured(hosting: bool, uses_packages: bool, uses: Vec<String>) -> Self {
                 let dir = tempfile::tempdir().unwrap();
                 let says = dir.path().join("says");
                 let pids = dir.path().join("pids");
@@ -2779,9 +2836,12 @@ mod tests {
                         if app != NOTES {
                             return Err(format!("{app} is not installed here"));
                         }
-                        // An app that uses a package carries its import; one that uses none is
-                        // handed no installed apps.
-                        let module = if uses_packages {
+                        // An app that uses a package carries its import; one that names the packages
+                        // it uses in its meta section is handed those providers' packages; one that
+                        // uses none is handed no installed apps.
+                        let module = if !uses.is_empty() {
+                            module_using(&uses)
+                        } else if uses_packages {
                             runtime_portal::process_link::Module {
                                 imports: vec![b"\0asm\x01\0\0\0".to_vec()],
                                 ..runtime_portal::process_link::Module::default()
@@ -3337,12 +3397,14 @@ mod tests {
         #[test]
         fn a_hand_over_carrying_many_providers_packages_opens() {
             use tilo_workspace_service::workspaces::providers::{Providers, Reach};
-            let device = Device::new();
             let providers = Providers::default();
             let mut apps: Vec<String> = (0..200).map(|n| format!("test.provider.p{n}")).collect();
             for app in &apps {
                 providers.provide(app, app, Reach::Devices, Arc::new(Publishes(app.clone())));
             }
+            // The app's module names every provider's package among the packages it uses, so the
+            // instance is handed each of them.
+            let device = Device::using(apps.clone());
             device.processes.read_provided_from(providers);
             let mut handed = open_notes(&device, true);
             assert!(

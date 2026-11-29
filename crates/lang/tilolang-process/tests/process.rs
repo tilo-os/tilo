@@ -2589,11 +2589,22 @@ tilo_test_env::scenario! {
             host_person: None,
         };
         let (session, api) = runtime_portal::process_link::pair().expect("an API");
+        // The reading travels sealed beside the message, as the module does: a refusal list has
+        // no cap, so it never rides inside the packet.
+        let sealed = |reading: &str| {
+            runtime_portal::process_link::descriptor_of_buffer(
+                tilo_render_protocol::shm::sealed_blob("test-content", reading.as_bytes())
+                    .expect("the reading seals"),
+            )
+            .expect("the sealed reading is a descriptor")
+        };
+        let refused_reading = serde_json::to_string(&refused).expect("a reading encodes");
         runtime_portal::process_link::Packet::send(
             &runtime_portal::process_link::ToProcess::Content(
                 runtime_portal::process_link::WorkspaceContent {
                     workspace: route.cluster_id.to_string(),
-                    content: serde_json::to_string(&refused).expect("a reading encodes"),
+                    content_len: refused_reading.len() as u64,
+                    reading: Some(sealed(&refused_reading)),
                 },
             ),
             &session,
@@ -2607,8 +2618,20 @@ tilo_test_env::scenario! {
         let Some(runtime_portal::process_link::ToProcess::Content(content)) = packet else {
             panic!("the API carries the workspace's content as content");
         };
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::fs::File::from(content.reading.expect("the reading travels sealed")),
+            &mut bytes,
+        )
+        .expect("the reading reads");
+        assert_eq!(
+            bytes.len() as u64,
+            content.content_len,
+            "the reading is the length it was told"
+        );
         let reading: tilolang_tilo::content::WorkspaceContent =
-            serde_json::from_str(&content.content).expect("the reading reads");
+            serde_json::from_slice(&bytes).expect("the reading reads");
+        assert_eq!(reading, refused, "the reading arrives whole");
         assert!(
             host.set_content(&content.workspace, Some(&reading)),
             "another reading is a change"
@@ -2631,6 +2654,76 @@ tilo_test_env::scenario! {
         assert!(
             cleared.contains("5000 bytes, 0 refused"),
             "the refusal goes with the limit that made it: {cleared}"
+        );
+
+        // The owners' limit refused far more files than a packet holds: the device seals the
+        // reading beside the message, so the whole of it still arrives and no warning stands in
+        // its place.
+        let many = tilolang_tilo::content::WorkspaceContent {
+            file_bytes: 1_000,
+            refusals: (0..1_500u64)
+                .map(|n| tilolang_tilo::content::RefusedContent {
+                    record: format!("so.tilo.chat/refused-{n:04}"),
+                    hash: "cd".repeat(32),
+                    bytes: 1_200,
+                    limit: "file".to_owned(),
+                    allowed: 1_000,
+                    member: "ada".to_owned(),
+                    at: 7,
+                    raise: "owners".to_owned(),
+                })
+                .collect(),
+            ..tilolang_tilo::content::WorkspaceContent::default()
+        };
+        let many_reading = serde_json::to_string(&many).expect("a reading encodes");
+        assert!(
+            many_reading.len() > runtime_portal::packet::MAX_PACKET,
+            "the reading is more than a packet holds: {} bytes",
+            many_reading.len()
+        );
+        let (session, api) = runtime_portal::process_link::pair().expect("an API");
+        runtime_portal::process_link::Packet::send(
+            &runtime_portal::process_link::ToProcess::Content(
+                runtime_portal::process_link::WorkspaceContent {
+                    workspace: route.cluster_id.to_string(),
+                    content_len: many_reading.len() as u64,
+                    reading: Some(sealed(&many_reading)),
+                },
+            ),
+            &session,
+        )
+        .expect("a reading larger than a packet crosses the API");
+        let packet =
+            <runtime_portal::process_link::ToProcess as runtime_portal::process_link::Packet>::receive(
+                &api,
+            )
+            .expect("the API carries it");
+        let Some(runtime_portal::process_link::ToProcess::Content(content)) = packet else {
+            panic!("the API carries the workspace's content as content");
+        };
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::fs::File::from(content.reading.expect("the reading travels sealed")),
+            &mut bytes,
+        )
+        .expect("the reading reads");
+        assert_eq!(
+            bytes.len() as u64,
+            content.content_len,
+            "the reading is the length it was told"
+        );
+        let arrived: tilolang_tilo::content::WorkspaceContent =
+            serde_json::from_slice(&bytes).expect("the reading reads");
+        assert_eq!(arrived, many, "the whole reading arrives");
+        assert!(
+            host.set_content(&content.workspace, Some(&arrived)),
+            "another reading is a change"
+        );
+        settle(&mut host, &mut window);
+        let many_shown = shown(&window);
+        assert!(
+            many_shown.contains("1000 bytes, 1500 refused"),
+            "the window shows every refusal: {many_shown}"
         );
     }
 }

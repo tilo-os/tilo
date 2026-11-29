@@ -460,14 +460,17 @@ pub struct RetiredAccess {
 
 /// The workspace's content as the device reads it, said again when it changes
 /// ([`ToProcess::Content`]): its owners' limits and the content a limit refused.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct WorkspaceContent {
     pub workspace: String,
-    /// The reading, as `tilolang_tilo::content::WorkspaceContent` JSON: empty where the device
-    /// reads none.
-    ///
-    /// Always written, as every field of a packet is.
-    pub content: String,
+    /// How long the reading in [`Self::reading`] is, in bytes. The content a limit refused has no
+    /// cap, so the reading travels beside the packet, as the module does.
+    pub content_len: u64,
+    /// The reading, as `tilolang_tilo::content::WorkspaceContent` JSON, sealed: its owners' limits
+    /// on what members post there and the content a limit refused. `None` where the device reads
+    /// nothing.
+    #[serde(with = "crate::packet::optional_fd")]
+    pub reading: Option<Descriptor>,
 }
 
 /// A file an instance was opened with: the hash its content has in the session's content store,

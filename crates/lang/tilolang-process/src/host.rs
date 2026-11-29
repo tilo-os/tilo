@@ -246,22 +246,42 @@ fn take(host: &mut TilolangProcess, open: &Descriptor, message: ToProcess) {
         }
         ToProcess::Content(content) => {
             // A limit moved, or a host refused content or kept it once its limit was raised: the
-            // windows reading `workspace.content` show the refusal or its going.
-            match serde_json::from_str::<tilolang_tilo::content::WorkspaceContent>(&content.content)
-            {
-                Ok(reading) => {
-                    if host.set_content(&content.workspace, Some(&reading)) {
-                        tracing::info!(
-                            workspace = content.workspace,
-                            "the workspace's content changed"
-                        );
-                    }
+            // windows reading `workspace.content` show the refusal or its going. The reading
+            // travels sealed beside the message, so one larger than a packet still arrives.
+            let Some(fd) = &content.reading else {
+                return;
+            };
+            let bytes = match tilolang_process::sealed_bytes(
+                fd,
+                content.content_len,
+                "the workspace's content",
+            ) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        workspace = content.workspace,
+                        "a reading the device sealed does not read"
+                    );
+                    return;
                 }
-                Err(error) => tracing::warn!(
-                    %error,
+            };
+            let reading = match serde_json::from_slice(&bytes) {
+                Ok(reading) => reading,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        workspace = content.workspace,
+                        "a reading the device named does not read"
+                    );
+                    return;
+                }
+            };
+            if host.set_content(&content.workspace, Some(&reading)) {
+                tracing::info!(
                     workspace = content.workspace,
-                    "a reading the device named does not read"
-                ),
+                    "the workspace's content changed"
+                );
             }
         }
         ToProcess::Build { build, module } => {

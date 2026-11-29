@@ -917,9 +917,9 @@ landlock = "strict"
 mode = "off"
 
 [sandbox.services]
-collab = "optional@67"
+collab = "optional@68"
 # The daemon the app asks for another instance of itself.
-native = "optional@67"
+native = "optional@68"
 
 [entrypoint]
 bin = "app"
