@@ -1534,16 +1534,33 @@ impl Workspaces {
         workspace: Option<&str>,
     ) -> Result<(WorkspaceSummary, Option<TransportHint>), ActionCallError> {
         let person = device.user_public_key;
-        match self.founding_here(&person).await {
+        let theirs = person == self.device_cert().user_public_key;
+        // Founding the person's own workspace is what names the device that founds theirs:
+        // nothing names one before it.
+        let first =
+            workspace == Some(tilo_server_protocol::servers::person_workspace_id(&person).as_str());
+        // A device of the person's own founds any other workspace of theirs only where their own
+        // workspace names it the founder, which it waits for where it holds none yet: any other
+        // device of theirs has the founding one make it ([`Self::found_at_their_root`]), however
+        // the make reached it, and founds nothing here.
+        let founding = if theirs && !first {
+            self.founding_here_once_known(&person).await
+        } else {
+            self.founding_here(&person).await
+        };
+        match founding {
             Ok(()) => self
                 .found(name, workspace)
                 .await
                 .map(|summary| (summary, None)),
             // Pages and hosted agents can't found on their own device yet; this path goes once
-            // they can.
+            // they can: a host that is no device of the person's founds theirs for them.
             // The host that makes the workspace lists it in the person's list, where it keeps
             // their own workspace for them ([`Workspaces::list_for`]).
-            Err(_) if caller.is_in_process() || persons_own((caller, device)) => {
+            Err(_)
+                if (first || !theirs)
+                    && (caller.is_in_process() || persons_own((caller, device))) =>
+            {
                 let made = self.create_for(name, workspace, person).await;
                 if let Ok(summary) = &made {
                     self.list_for(&person, &summary.workspace, &summary.name)

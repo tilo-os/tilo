@@ -3109,6 +3109,22 @@ impl Daemon {
                     .iter()
                     .find(|kept| kept.entry.is_some())
                     .map(|kept| kept.id.as_uuid().to_string());
+                // The deployment is its person's root device, and founds their own workspace
+                // first: its governance names this device as the one that founds theirs, which
+                // is what lets it found the workspaces it keeps.
+                let person = identity.cert.user_public_key;
+                if !confined
+                    && first.get().is_none()
+                    && ROOTS_MADE_HERE.lock_recover().contains(&person)
+                {
+                    stage("founding the person's workspace");
+                    let founding = Arc::clone(&first);
+                    block_on_owned(async move { founding.found().await })
+                        .map_err(io::Error::other)?;
+                    ROOTS_MADE_HERE
+                        .lock_recover()
+                        .retain(|made| *made != person);
+                }
                 stage("founding the workspaces this server keeps");
                 let handle = tilo_rt::part().handle().clone();
                 for kept in listed {

@@ -1180,7 +1180,7 @@ impl ServiceWorkspaces {
         })
         .await
         .unwrap();
-        workspaces.found(workspace, "Home").await.unwrap();
+        workspaces.found_with_own(workspace, "Home").await;
         (workspaces, directory)
     }
 
@@ -1199,8 +1199,25 @@ impl ServiceWorkspaces {
         tilo_device_identity::persist::DeviceKeyLock,
     ) {
         let opened = Self::test_of_person().await;
-        opened.0.found(workspace, "Home").await.unwrap();
+        opened.0.found_with_own(workspace, "Home").await;
         opened
+    }
+
+    /// Found `workspace`, called `name`, after the person's own workspace, which names this
+    /// device as the one that founds theirs: no device founds another workspace of its person's
+    /// before their own workspace says it is the one.
+    pub(crate) async fn found_with_own(&self, workspace: WorkspaceId, name: &str) {
+        let person = self.device_cert().user_public_key;
+        if workspace != super::first_workspace::own_workspace(&person) {
+            tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+                self.copies(),
+            )
+            .await
+            .expect("the person's own workspace is founded here");
+        }
+        self.found(workspace, name)
+            .await
+            .expect("the workspace is founded here");
     }
 
     /// [`Self::test_hosting_person`] before it founds anything.

@@ -48,12 +48,12 @@ impl Workspaces {
             return Ok(None);
         }
         let here = self.device_cert();
-        let as_here = persons_own((caller, device)) && here.user_public_key == person;
-        if caller.forwarder().is_some()
-            || !as_here
-            || caller.is_in_process()
-            || !self.let_in(&person, now).await
-        {
+        // A device of the person's own founds nothing their governance names another device to
+        // found, however the make reached it: this device's own code asking in process, a call
+        // another device forwarded, or their own device asking it.
+        let theirs =
+            caller.is_in_process() || caller.forwarder().is_some() || persons_own((caller, device));
+        if here.user_public_key != person || !theirs || !self.let_in(&person, now).await {
             return Ok(None);
         }
         if !self
@@ -176,11 +176,24 @@ impl Workspaces {
         match self.founder_known(person, REACHED_WITHIN).await {
             super::Founding::Here => Ok(false),
             super::Founding::Elsewhere(_) => Ok(true),
-            super::Founding::NotKnownYet => Err(ActionCallError::Unavailable {
-                reason: "this server doesn't hold your own workspace yet, which says which of \
-                         your devices makes your workspaces"
-                    .into(),
-            }),
+            super::Founding::NotKnownYet => Err(founder_not_known()),
+        }
+    }
+
+    /// Whether this host founds `person`'s workspaces, as [`Self::founding_here`], once their
+    /// own workspace has said so: where this host is theirs and holds no copy of it yet, it waits
+    /// for one to arrive.
+    ///
+    /// # Errors
+    /// Their own workspace names another device as the founder, or none reached this host in
+    /// time.
+    pub(super) async fn founding_here_once_known(
+        &self,
+        person: &[u8; 32],
+    ) -> Result<(), ActionCallError> {
+        match self.founder_known(person, REACHED_WITHIN).await {
+            super::Founding::NotKnownYet => Err(founder_not_known()),
+            _ => self.founding_here(person).await,
         }
     }
 
@@ -204,5 +217,15 @@ impl Workspaces {
                 .own_labelled_for(person, (name, None), labels, own)
                 .await
                 .is_some())
+    }
+}
+
+/// Why a host of the person's founds nothing while it holds no copy of their own workspace,
+/// which alone says which of their devices founds theirs.
+fn founder_not_known() -> ActionCallError {
+    ActionCallError::Unavailable {
+        reason: "this server doesn't hold your own workspace yet, which says which of your \
+                 devices makes your workspaces"
+            .into(),
     }
 }

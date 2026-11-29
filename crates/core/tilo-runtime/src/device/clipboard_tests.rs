@@ -164,19 +164,25 @@ pub(in crate::device) fn answers_at(
 }
 
 /// The clipboard continuity of `workspaces`, serving the person's devices record that lists
-/// each device of `known` with where its endpoint answers.
+/// each device of `known` with where its endpoint answers. The device that founded the person's
+/// workspace (`founding`) writes the record; another reads it once it arrives, as it does the
+/// person's other records.
 async fn clipboard(
     workspaces: &Arc<ServiceWorkspaces>,
     known: &[(DeviceCert, Vec<std::net::SocketAddr>)],
+    founding: bool,
 ) -> Arc<Clipboard> {
-    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
-        workspaces.copies(),
-    )
-    .await
-    .expect("the person's own workspace");
     let person = workspaces.device_cert().user_public_key;
     let workspace = tilo_server_protocol::servers::person_workspace_id(&person);
-    for (cert, addrs) in known {
+    // The founding device's fixture may have founded it already, before the workspace it hosts.
+    if founding && workspaces.copies().state(&workspace).await.is_none() {
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            workspaces.copies(),
+        )
+        .await
+        .expect("the person's own workspace");
+    }
+    for (cert, addrs) in known.iter().filter(|_| founding) {
         person_workspace::apply_on(
             workspaces.copies(),
             &workspace,
@@ -295,8 +301,8 @@ async fn a_copy_on_one_device_reaches_the_other_and_never_a_stranger() {
         (devices.first_cert.clone(), answers_at(&devices.first)),
         (devices.second_cert.clone(), answers_at(&devices.second)),
     ];
-    let first = clipboard(&devices.first, &known).await;
-    let second = clipboard(&devices.second, &known).await;
+    let first = clipboard(&devices.first, &known, true).await;
+    let second = clipboard(&devices.second, &known, false).await;
     let first_caller = Caller::authenticated(devices.person, devices.first_cert.device_public_key)
         .in_workspace(devices.workspace.clone());
     let second_caller =

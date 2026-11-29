@@ -700,16 +700,23 @@ async fn the_computer_that_made_the_root_founds_the_persons_workspace_once() {
     assert_eq!(started_again.get(), Some(founded.as_str()));
 }
 
-/// A computer that holds the person's root but not their workspace, and holds another workspace
-/// of its own, has none of the person's: every ask of theirs that needs it is refused in words
-/// that say how to add the computer, and nothing founds theirs beside the one their other devices
-/// hold. The workspace it does hold stays as it is.
+/// A computer that holds the person's root but not their workspace has none of the person's:
+/// every ask of theirs that needs it is refused in words that say how to add the computer, it
+/// founds no other workspace of theirs while their own workspace has not said which device
+/// founds theirs, and nothing founds theirs beside the one their other devices hold.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_computer_holding_the_root_alone_has_no_workspace_of_the_persons() {
     let (own, _directory, _, cert, _) = ServiceWorkspaces::test_of_person().await;
     let person = cert.user_public_key;
     let elsewhere = tilo_desktop_model::WorkspaceId::new();
-    own.found(elsewhere, "Plans").await.unwrap();
+    let unfounded = own
+        .found(elsewhere, "Plans")
+        .await
+        .expect_err("no workspace of theirs is founded before their own says where");
+    assert!(
+        unfounded.contains("doesn't hold your own workspace yet"),
+        "{unfounded}"
+    );
 
     let home = FirstWorkspace::open(Arc::clone(&own), None);
     assert_eq!(home.get(), None, "the other workspace is not the person's");
@@ -727,21 +734,12 @@ async fn a_computer_holding_the_root_alone_has_no_workspace_of_the_persons() {
         .unwrap()
         .expect_err("a call in the person's workspace finds none");
     assert!(refused.contains("tilo device add"), "{refused}");
-    let settling = Arc::clone(&home);
-    tokio::task::spawn_blocking(move || settling.settle_if_theirs(&elsewhere.to_string()))
-        .await
-        .unwrap()
-        .expect("a call in another workspace is left as it is");
     let held: Vec<_> = own
         .workspaces()
         .iter()
         .map(|listed| listed.id().to_string())
         .collect();
-    assert_eq!(
-        held,
-        [elsewhere.to_string()],
-        "nothing was founded beside it"
-    );
+    assert!(held.is_empty(), "nothing was founded: {held:?}");
     let started_again = FirstWorkspace::open(own, None);
     assert_eq!(started_again.get(), None);
 }
@@ -953,6 +951,10 @@ async fn a_kept_workspaces_entry_is_settled_once_and_the_owners_change_stays() {
 
     let _secrets = tilo_secrets::scope_thread(tilo_secrets::memory_backend());
     let (own, _directory, _key, cert, _) = ServiceWorkspaces::test_of_person().await;
+    // The deployment's own workspace names it the device that founds its person's.
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(own.copies())
+        .await
+        .expect("the person's own workspace is founded here");
     let workspace = tilo_server_protocol::WorkspaceId::new();
     let deployment = EntryPolicy {
         listing: Some(ListingPolicy {

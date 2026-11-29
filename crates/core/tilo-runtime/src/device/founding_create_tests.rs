@@ -418,6 +418,74 @@ async fn a_workspace_asked_for_on_a_device_that_founds_none_is_made_on_the_one_t
     studio.shutdown().await;
 }
 
+/// A make the desk's own code asks of its host in process is no make of the desk's either: the
+/// person's own workspace names the first device as the founder, so the desk has that device
+/// make it, and founds nothing itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_make_asked_in_process_on_a_device_that_founds_none_is_founded_on_the_one_that_does() {
+    let mut home = tilo_test_env::TestHome::new().expect("a home");
+    home.env().set(
+        tilo_identity::provisioning::TEST_PLATFORM_ENV,
+        tilo_identity::provisioning::TILO_OS_PLATFORM,
+    );
+    let devices = founding_and_desk().await;
+    let _root = serve_root(&devices);
+    let desk = devices.second.copies();
+    desk.offer_own_workspaces(tilo_workspace_service::workspaces::OwnWorkspaceOffer::free(
+        "tilo.test",
+    ))
+    .expect("the desk keeps its person's workspaces");
+    let host = tilo_workspace_service::workspaces::fixtures::host_dispatch(desk);
+    let caller = tilo_workspace_service::service::local_caller(&devices.second_cert);
+    let made = tilo_workspace_service::workspaces::fixtures::host_operation_on(
+        &host,
+        &devices.second_cert,
+        &caller,
+        tilo_workspace_service::workspaces::fixtures::own_request(json!({"name": "Work"})),
+    )
+    .await;
+    let founded = devices
+        .first
+        .copies()
+        .list()
+        .await
+        .into_iter()
+        .find(|summary| summary.name == "Work")
+        .unwrap_or_else(|| panic!("the founding device made it: {made:?}"));
+    let state = devices
+        .first
+        .copies()
+        .state(&founded.workspace)
+        .await
+        .expect("the founding device keeps it");
+    assert_eq!(
+        state.governance().founder(),
+        Some(devices.first_cert.device_public_key),
+        "the device the person's own workspace names founds it"
+    );
+    for summary in desk.list().await {
+        let desk_named = desk
+            .state(&summary.workspace)
+            .await
+            .and_then(|state| state.governance().founder());
+        assert_ne!(
+            desk_named,
+            Some(devices.second_cert.device_public_key),
+            "the desk founds nothing: {} ({made:?})",
+            summary.name
+        );
+    }
+    let ReceiptStatus::Completed { output } = made.expect("the make answers").status else {
+        panic!("the make completes once the founding device made it");
+    };
+    let answered: tilo_server_protocol::workspaces::CreatedWorkspace =
+        serde_json::from_value(output.value.unwrap()).unwrap();
+    assert_eq!(
+        answered.workspace.workspace, founded.workspace,
+        "the desk answers with what the founding device made"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_workspace_a_device_off_tilo_os_asks_for_waits_for_the_persons_yes_on_the_founding_device()
  {

@@ -171,6 +171,57 @@ async fn a_plain_ask_on_the_computer_that_founds_the_persons_workspace_answers_t
     server.shutdown().await;
 }
 
+/// A make this host's own code asks in process, before the host holds its person's own
+/// workspace, founds nothing while that workspace has not said which device founds theirs. Once
+/// it arrives and names this host, the make founds here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_in_process_make_founds_nothing_before_the_persons_workspace_names_its_founder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let host = super::super::tests::host_dispatch(workspaces);
+    assert!(
+        workspaces
+            .offer_own_workspaces(OwnWorkspaceOffer::free("tilo.test"))
+            .unwrap()
+    );
+    let in_process = crate::service::local_caller(&owner);
+    let making = on_host(
+        &host,
+        &owner,
+        &in_process,
+        own_request(json!({"name": "Work"})),
+    );
+    let founding = async {
+        // The make waits on the person's own workspace arriving, which nothing here brings
+        // about but the founding below: until then it has made nothing.
+        for _ in 0..20 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            let made = workspaces.list().await;
+            assert!(made.is_empty(), "nothing is founded before then: {made:?}");
+        }
+        crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces).await
+    };
+    let (made, founded) = tokio::join!(making, founding);
+    let own = founded.unwrap();
+    let ReceiptStatus::Completed { output } = made.unwrap().status else {
+        panic!("the make completes once the founder is known");
+    };
+    let created: CreatedWorkspace = serde_json::from_value(output.value.unwrap()).unwrap();
+    assert_ne!(created.workspace.workspace, own);
+    let state = workspaces
+        .state(&created.workspace.workspace)
+        .await
+        .unwrap();
+    assert_eq!(
+        (state.governance().founder(), state.owner()),
+        (Some(owner.device_public_key), owner.user_public_key),
+        "the host founds it as the device the person's own workspace names"
+    );
+    server.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_person_let_in_gets_a_workspace_of_their_own_and_administers_it() {
     let dir = tempfile::tempdir().unwrap();

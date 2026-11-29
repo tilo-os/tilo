@@ -1380,7 +1380,7 @@ async fn a_founding_issues_the_first_tickets_its_person_asked_for_as_their_own_a
     let workspace = tilo_desktop_model::WorkspaceId::new();
     let (issuer, state, issuer_key, issuer_cert, _daemon) =
         super::workspaces::ServiceWorkspaces::test_of_account_person(account).await;
-    issuer.found(workspace, "Home").await.unwrap();
+    issuer.found_with_own(workspace, "Home").await;
     let root = super::services::account_identity_dir(account).unwrap();
     let place = tilo_device_identity::login::Place::at(
         state.path().join("issuer"),
@@ -2952,7 +2952,7 @@ async fn a_revoke_on_a_device_without_the_root_is_answered_and_run_at_one_that_k
     let workspace = tilo_desktop_model::WorkspaceId::new();
     let (issuer, state, key, cert, _paths) =
         super::workspaces::ServiceWorkspaces::test_of_account_person(account).await;
-    issuer.found(workspace, "Home").await.unwrap();
+    issuer.found_with_own(workspace, "Home").await;
     let account_dir = super::services::account_identity_dir(account).unwrap();
     // The device without the root is another computer, whose identity store keeps no root of
     // theirs: this one's store, until the device that keeps it comes online.
