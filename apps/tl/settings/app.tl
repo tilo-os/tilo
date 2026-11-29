@@ -2734,8 +2734,9 @@ fn pane_of_setting(setting: Text) -> Text {
 
 /// Show the pane a search page names, as the search's own row runs it from outside the window. It
 /// answers the window's root, so a window that comes up for it shows the page it chose, and one
-/// already showing Settings is the window it shows it in.
-action open_pane(page: Text) -> Settings (label: "Show a settings page") {
+/// already showing Settings is the window it shows it in. A caller that names no page opens the
+/// window on the one it starts on, so the command asks for nothing and its row says what it does.
+action open_pane(page: Text = "appearance") -> Settings (label: "Show a settings page") {
     let s = root Settings
     s.pane = pane_of_page(page)
     s
