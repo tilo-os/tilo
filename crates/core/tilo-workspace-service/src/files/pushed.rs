@@ -127,9 +127,18 @@ async fn push(shared: Weak<Shared>, workspaces: Workspaces, workspace: Workspace
         // A version's manifest is read from the disk, or from the Files daemon that wrote it: on
         // a thread of its own.
         let pushed = tokio::task::spawn_blocking(move || {
-            due.into_iter()
-                .map(|(file, version)| (file, push_version(&copies, &at, &*kept, version)))
-                .collect::<Vec<_>>()
+            let pushed: Vec<(u64, Vec<String>)> = due
+                .into_iter()
+                .map(|(file, version)| (file, version_content(&at, &*kept, version)))
+                .collect();
+            // Every version due goes together: a checkout's thousands of small files share
+            // frames on the way.
+            let content: Vec<String> = pushed
+                .iter()
+                .flat_map(|(_, content)| content.iter().cloned())
+                .collect();
+            copies.push_contents(&at, FILES_APP, &content);
+            pushed
         })
         .await
         .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
@@ -140,17 +149,15 @@ async fn push(shared: Weak<Shared>, workspaces: Workspaces, workspace: Workspace
     }
 }
 
-/// Push `version`, a version this device wrote into the files of `workspace`, to the device
-/// serving the workspace: its manifest and every chunk it lists, each going until that device
-/// keeps it ([`Workspaces::push_content`]). The content pushed, by hash.
-fn push_version(
-    workspaces: &Workspaces,
+/// What `version`, a version this device wrote into the files of `workspace`, is made of, by
+/// hash: its manifest and every chunk it lists, which go to the device serving the workspace,
+/// each until that device keeps it ([`Workspaces::push_contents`]).
+fn version_content(
     workspace: &str,
     kept: &(dyn Fn(Hash) -> Option<Vec<u8>> + Send + Sync),
     version: Hash,
 ) -> Vec<String> {
     let manifest_hash = version.to_hex();
-    workspaces.push_content(workspace, FILES_APP, &manifest_hash);
     let mut pushed = vec![manifest_hash];
     let Some(manifest) = kept(version) else {
         return pushed;
@@ -162,11 +169,12 @@ fn push_version(
             return pushed;
         }
     };
-    for chunk in manifest.chunks() {
-        let hash = Hash::from(chunk.hash).to_hex();
-        workspaces.push_content(workspace, FILES_APP, &hash);
-        pushed.push(hash);
-    }
+    pushed.extend(
+        manifest
+            .chunks()
+            .iter()
+            .map(|chunk| Hash::from(chunk.hash).to_hex()),
+    );
     pushed
 }
 

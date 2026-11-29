@@ -1153,7 +1153,7 @@ const READS_AHEAD: usize = 16;
 /// What an answer to an ask reads ahead of the frame it is filling: each
 /// content the answer comes to that it has not read yet is read with the
 /// [`READS_AHEAD`] after it, at once, in the order the ask names them.
-struct ReadAhead {
+pub(super) struct ReadAhead {
     /// What the ask names, by app and lowercase hash, in its order.
     named: Vec<(String, String)>,
     /// Where in `named` the next read ahead starts.
@@ -1163,7 +1163,7 @@ struct ReadAhead {
 }
 
 impl ReadAhead {
-    fn new(wants: &[neighbour_wire::content::Wanted]) -> Self {
+    pub(super) fn new(wants: &[neighbour_wire::content::Wanted]) -> Self {
         Self {
             named: wants
                 .iter()
@@ -1178,7 +1178,7 @@ impl ReadAhead {
     /// read by `read` (given an app and hash) with the contents named after
     /// it; read alone when the ask names it nowhere ahead, as a second naming
     /// of content taken already.
-    fn read(
+    pub(super) fn read(
         &mut self,
         app_id: &str,
         hash: &str,

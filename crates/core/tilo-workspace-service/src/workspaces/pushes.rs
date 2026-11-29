@@ -76,6 +76,13 @@ impl Workspaces {
     /// it going until the host says it keeps it. A workspace this device
     /// hosts itself is its own host: nothing goes anywhere.
     pub fn push_content(&self, workspace: &str, app: &str, hash: &str) {
+        self.push_contents(workspace, app, &[hash.to_owned()]);
+    }
+
+    /// [`Self::push_content`] for each of `hashes` of `app`, together: their
+    /// pieces share frames, so a folder of small files goes as a few frames
+    /// rather than one for each file.
+    pub fn push_contents(&self, workspace: &str, app: &str, hashes: &[String]) {
         let Some(host) = WorkspaceId::parse(workspace)
             .filter(|id| self.member_link(*id).is_some())
             .and_then(|id| self.member_material(id))
@@ -83,37 +90,54 @@ impl Workspaces {
         else {
             return;
         };
-        self.push_to(workspace, host, app, hash);
+        let contents = hashes
+            .iter()
+            .map(|hash| (app.to_owned(), hash.clone()))
+            .collect();
+        self.push_to(workspace, host, contents);
     }
 
-    /// Push `hash` of `app` of `workspace` to the host `host`, and keep it
-    /// going until that host says it keeps it.
-    fn push_to(&self, workspace: &str, host: [u8; 32], app: &str, hash: &str) {
+    /// Push `contents` of `workspace`, each by its app and hash, to the host
+    /// `host`, and keep each going until that host says it keeps it.
+    fn push_to(&self, workspace: &str, host: [u8; 32], contents: Vec<(String, String)>) {
         let Some(id) = WorkspaceId::parse(workspace) else {
             return;
         };
-        let hash = hash.to_ascii_lowercase();
+        if contents.is_empty() {
+            return;
+        }
+        let contents: Vec<(String, String)> = contents
+            .into_iter()
+            .map(|(app, hash)| (app, hash.to_ascii_lowercase()))
+            .collect();
+        let now = tilo_clock::unix_now_ms();
         let mut state = self.inner.content.pushes.state.lock_recover();
-        state
-            .pushing_apps
-            .insert((workspace.to_owned(), app.to_owned()));
-        state.going.entry(workspace.to_owned()).or_default().insert(
-            hash.clone(),
-            Going {
-                app: app.to_owned(),
-                host,
-                pushed_ms: tilo_clock::unix_now_ms(),
-            },
-        );
+        for (app, hash) in &contents {
+            state
+                .pushing_apps
+                .insert((workspace.to_owned(), app.clone()));
+            state.going.entry(workspace.to_owned()).or_default().insert(
+                hash.clone(),
+                Going {
+                    app: app.clone(),
+                    host,
+                    pushed_ms: now,
+                },
+            );
+        }
         drop(state);
         self.going_moved(workspace);
-        self.send_push(id, host, app, &hash);
+        self.send_push(id, host, contents);
     }
 
-    /// Send every piece of `hash` of `app` to `host`, a host of `workspace`,
-    /// waiting for room on the link: the one serving this device's copy when
-    /// `host` serves it, and the workspace's own link otherwise.
-    fn send_push(&self, workspace: WorkspaceId, host: [u8; 32], app: &str, hash: &str) {
+    /// Send every piece of `contents`, each by its app and hash, to `host`, a
+    /// host of `workspace`, many to a frame, waiting for room on the link: the
+    /// one serving this device's copy when `host` serves it, and the
+    /// workspace's own link otherwise. The contents are read a few at once
+    /// ([`super::content::ReadAhead`]) and each frame goes once it is full, so
+    /// the first frames travel while the rest are read, and no more than a
+    /// couple of frames wait in memory however much goes.
+    fn send_push(&self, workspace: WorkspaceId, host: [u8; 32], contents: Vec<(String, String)>) {
         let serving = self
             .member_material(workspace)
             .is_some_and(|material| material.hint.host.device_public_key == host);
@@ -127,7 +151,7 @@ impl Workspaces {
         };
         let device = self.device_cert().device_public_key;
         let workspaces = self.downgrade();
-        let (cluster, app, hash) = (workspace.to_string(), app.to_owned(), hash.to_owned());
+        let cluster = workspace.to_string();
         // A write may run on a thread that is no runtime's: the service's writes thread carries
         // the push where its embedder named one, and with none the content stays going to be
         // pushed when a link starts, never holding up the write.
@@ -138,47 +162,69 @@ impl Workspaces {
             let Some(reading) = workspaces.upgrade() else {
                 return;
             };
+            let (frames, mut made) = tokio::sync::mpsc::channel::<NeighbourMsg>(2);
             // A file's bytes may be read from its Files daemon: on a thread of its own.
-            let (cluster_read, app_read, hash_read) = (cluster.clone(), app.clone(), hash.clone());
+            let read_cluster = cluster.clone();
             let read = tokio::task::spawn_blocking(move || {
-                reading.read_kept(&cluster_read, &app_read, &hash_read)
-            })
-            .await;
-            let Ok(Some(bytes)) = read else {
-                tracing::debug!(%cluster, %hash, "content to push is no longer kept here");
-                return;
-            };
-            let mut frames = Vec::new();
-            let mut packer = Packer::new(
-                peer_handle(&device),
-                peer_handle(&host),
-                &cluster,
-                |frame| {
-                    frames.push(frame);
-                },
-            );
-            let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-            let mut offset = 0_usize;
-            loop {
-                let end = offset.saturating_add(PIECE_BYTES).min(bytes.len());
-                packer.piece(Piece {
-                    app_id: app.clone(),
-                    hash: hash.clone(),
-                    total,
-                    offset: u64::try_from(offset).unwrap_or(u64::MAX),
-                    bytes: bytes.get(offset..end).unwrap_or_default().to_vec(),
-                });
-                offset = end;
-                if offset >= bytes.len() {
+                let wanted: Vec<neighbour_wire::content::Wanted> = contents
+                    .iter()
+                    .map(|(app_id, hash)| neighbour_wire::content::Wanted {
+                        app_id: app_id.clone(),
+                        hash: hash.clone(),
+                        have: Vec::new(),
+                    })
+                    .collect();
+                let mut ahead = super::content::ReadAhead::new(&wanted);
+                let gone = std::cell::Cell::new(false);
+                let mut packer = Packer::new(
+                    peer_handle(&device),
+                    peer_handle(&host),
+                    &read_cluster,
+                    |frame| {
+                        if frames.blocking_send(frame).is_err() {
+                            gone.set(true);
+                        }
+                    },
+                );
+                for (app, hash) in &contents {
+                    // The link ended: the rest has nowhere to go, and goes again on the next.
+                    if gone.get() {
+                        break;
+                    }
+                    let Some(bytes) = ahead.read(app, hash, |app, hash| {
+                        reading.read_kept(&read_cluster, app, hash)
+                    }) else {
+                        tracing::debug!(cluster = %read_cluster, %hash, "content to push is no longer kept here");
+                        continue;
+                    };
+                    let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                    let mut offset = 0_usize;
+                    loop {
+                        let end = offset.saturating_add(PIECE_BYTES).min(bytes.len());
+                        packer.piece(Piece {
+                            app_id: app.clone(),
+                            hash: hash.clone(),
+                            total,
+                            offset: u64::try_from(offset).unwrap_or(u64::MAX),
+                            bytes: bytes.get(offset..end).unwrap_or_default().to_vec(),
+                        });
+                        offset = end;
+                        if offset >= bytes.len() {
+                            break;
+                        }
+                    }
+                }
+                packer.finish();
+            });
+            while let Some(frame) = made.recv().await {
+                if let Err(error) = link.send_content(frame).await {
+                    tracing::debug!(%cluster, %error, "a push did not reach the host");
                     break;
                 }
             }
-            packer.finish();
-            for frame in frames {
-                if let Err(error) = link.send_content(frame).await {
-                    tracing::debug!(%cluster, %hash, %error, "a push did not reach the host");
-                    return;
-                }
+            drop(made);
+            if let Err(error) = read.await {
+                tracing::warn!(%cluster, %error, "reading what goes to the host ended early");
             }
         });
     }
@@ -210,8 +256,12 @@ impl Workspaces {
                 })
                 .unwrap_or_default()
         };
+        let mut by_host: BTreeMap<[u8; 32], Vec<(String, String)>> = BTreeMap::new();
         for (host, app, hash) in due {
-            self.send_push(id, host, &app, &hash);
+            by_host.entry(host).or_default().push((app, hash));
+        }
+        for (host, contents) in by_host {
+            self.send_push(id, host, contents);
         }
     }
 
@@ -337,11 +387,11 @@ impl Workspaces {
                 kept.insert((app.clone(), hash));
             }
         }
-        for (app, hash) in kept {
-            if self.read_kept(workspace, &app, &hash).is_some() {
-                self.push_to(workspace, server, &app, &hash);
-            }
-        }
+        let kept = kept
+            .into_iter()
+            .filter(|(app, hash)| self.read_kept(workspace, app, hash).is_some())
+            .collect();
+        self.push_to(workspace, server, kept);
         match self
             .content_delivered(workspace, super::hosts::CONTENT_SETTLES_WITHIN)
             .await
@@ -369,11 +419,12 @@ impl Workspaces {
             if host == own {
                 continue;
             }
-            for content in contents {
-                if !content.pushed_by.contains(&host) {
-                    self.push_to(workspace, host, &content.app, &content.hash);
-                }
-            }
+            let handed = contents
+                .iter()
+                .filter(|content| !content.pushed_by.contains(&host))
+                .map(|content| (content.app.clone(), content.hash.clone()))
+                .collect();
+            self.push_to(workspace, host, handed);
         }
     }
 
