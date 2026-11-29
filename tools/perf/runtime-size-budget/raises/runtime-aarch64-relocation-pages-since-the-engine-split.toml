@@ -1,0 +1,12 @@
+# The engine split that set the budgets in force (b982d832f96) measured a
+# runtime that dirtied 3,887,104 bytes of relocation pages in every aarch64 app
+# process. The code and data the runtime shares have grown since: t's
+# app-sizes-aarch64 measured 3,948,544 bytes (964 pages), 16,384 over the
+# 3,932,160-byte budget, while the runtime's file, 135,043,432 bytes, stays
+# within its own budget. The amount is that excess rounded up to one 64 KiB
+# step, with no headroom besides it.
+reason = "the runtime's shared code and data have grown since the engine split set the aarch64 budget: it now dirties 3,948,544 bytes of relocation pages per app process, where the budget allows 3,932,160"
+run = "ra2b6b53297"
+
+[runtime.aarch64]
+relocated_bytes = 65536
