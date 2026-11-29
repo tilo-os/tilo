@@ -37,6 +37,9 @@ mod cost;
 #[path = "hosted/delivered_call.rs"]
 mod delivered_call;
 
+#[path = "hosted/find.rs"]
+mod find;
+
 #[path = "hosted/readings.rs"]
 mod readings;
 

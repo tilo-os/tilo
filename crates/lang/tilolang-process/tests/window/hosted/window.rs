@@ -11,11 +11,10 @@ use tilolang_tilo::runtime::{ResourceRef, Value as RtValue};
 use ui::component::RowSource as _;
 use ui::component_lifecycle::WindowTitle as _;
 use ui::tilo_actions::ActionInvoker;
-use ui::widget::{FilterCount, FindOptions, InPlace, SearchDriver};
 
 use super::{
     CHAT, DISCUSSION, HANDMADE, NOTES, Session, TASKS, agent_session, find, note_row, place_at,
-    press_new_note,
+    press_new_note, root_id,
 };
 use crate::change_marks::action_id;
 
@@ -302,34 +301,46 @@ fn notice() -> Option<ui::window_toolbar::ToolbarNotice> {
     ui::window_toolbar::notice()
 }
 
-/// The window's own search, as its search key opens it: where it searches, and its driver.
-fn search(session: &mut Session) -> (SearchDriver, InPlace) {
-    let in_place = InPlace::of(session.window.root());
-    let mut driver = SearchDriver::default();
-    driver.open(in_place);
-    (driver, in_place)
+/// Deliver the window's own find on the app's resource `resource`, as the shell's bar calls the
+/// app's action: what it answered, read as its find state.
+fn find_in(session: &mut Session, app: &str, resource: &str, arguments: &Json) -> Json {
+    let address =
+        ui::tilo_actions::ActionAddress::new(format!("tl:{app}:{resource}"), "find").encode();
+    let answer = session.invoke_as(
+        &ui::tilo_actions::MemberId::person("ada").into(),
+        &address,
+        arguments,
+    );
+    let ui::tilo_actions::InvocationUpdate::Succeeded { output, .. } = answer else {
+        panic!("the find answered: {answer:?}");
+    };
+    let text = output
+        .value
+        .as_ref()
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    serde_json::from_str(text).unwrap_or_else(|error| panic!("the find's answer reads: {error}"))
 }
 
-/// The person types `text` into the window's search, or closes it (`close`).
-fn type_in_search(session: &mut Session, driver: &mut SearchDriver, text: &str, close: bool) {
-    driver.drive(
-        session.window.root(),
-        text,
-        FindOptions::default(),
-        None,
-        close,
+/// The replace-all verb the document's find answers to, delivered on `app`'s `resource`.
+fn replace_all_in(session: &mut Session, app: &str, resource: &str, with: &str) -> Json {
+    let address =
+        ui::tilo_actions::ActionAddress::new(format!("tl:{app}:{resource}"), "replace_all")
+            .encode();
+    let answer = session.invoke_as(
+        &ui::tilo_actions::MemberId::person("ada").into(),
+        &address,
+        &json!({ "with": with }),
     );
-    session.settle();
-    // The bar reads the count again once the app answered, as it does every frame it shows.
-    if !close {
-        driver.drive(
-            session.window.root(),
-            text,
-            FindOptions::default(),
-            None,
-            false,
-        );
-    }
+    let ui::tilo_actions::InvocationUpdate::Succeeded { output, .. } = answer else {
+        panic!("the replacement answered: {answer:?}");
+    };
+    let text = output
+        .value
+        .as_ref()
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    serde_json::from_str(text).unwrap_or_else(|error| panic!("the replacement reads: {error}"))
 }
 
 // ----- the notebook ------------------------------------------------------------------------
@@ -595,37 +606,39 @@ fn a_scenario_stages_exactly_its_data_however_many_frames_run() {
     );
 }
 
-/// The window's search narrows the tree to the notes it finds, with the notes they stand under,
-/// finds a note by the words of its body, and widens back to the tree as it was when it closes.
+/// The window's find narrows the tree to the notes it finds, with the notes they stand under,
+/// finds a note by the words of its body, and widens back to the tree as it was when it closes:
+/// the app's own search, run where the notebook is and counted from the rows it left.
 #[test]
-fn typing_in_the_window_s_search_narrows_a_tree_to_what_matches() {
+fn find_in_a_windows_list_narrows_it_in_place_and_counts_what_is_left() {
     let mut session = staged(NOTES, "a week of notes");
     let notebook = listed(&mut session);
     assert!(notebook.len() > 4, "the notebook's tree: {notebook:?}");
-    let (mut driver, in_place) = search(&mut session);
-    assert_eq!(
-        in_place,
-        InPlace::Query,
-        "the frame says where the search goes, so typing narrows the tree in place"
-    );
-    type_in_search(&mut session, &mut driver, "Monday", false);
+    let root = root_id(&session, NOTES);
+    let state = find_in(&mut session, NOTES, &root, &json!({ "query": "Monday" }));
+    assert_eq!(state["acts_on"], "list", "a list narrows in place: {state}");
     assert_eq!(
         listed(&mut session),
         ["Q3 plan", "Standups", "Monday"],
         "the note the words name, and the notes it stands under"
     );
     assert_eq!(
-        driver.count(),
-        Some(FilterCount::new(3, notebook.len())),
-        "the search says how many rows it left of how many the tree showed"
+        state["current"], 3,
+        "how many rows the search left: {state}"
     );
-    type_in_search(&mut session, &mut driver, "sync bug", false);
+    assert_eq!(
+        state["total"],
+        json!(notebook.len()),
+        "of how many the tree showed: {state}"
+    );
+    let state = find_in(&mut session, NOTES, &root, &json!({ "query": "sync bug" }));
     assert_eq!(
         listed(&mut session),
         ["Q3 plan", "Standups", "Monday"],
         "the note whose body says it, with the way to it"
     );
-    type_in_search(&mut session, &mut driver, "", true);
+    assert_eq!(state["current"], 3, "the notes and their way to them");
+    find_in(&mut session, NOTES, &root, &json!({ "query": "" }));
     assert_eq!(
         listed(&mut session),
         notebook,
@@ -634,7 +647,7 @@ fn typing_in_the_window_s_search_narrows_a_tree_to_what_matches() {
 }
 
 /// Find in an open note counts its matches and steps through them; replacing all of them is one
-/// change, one step to undo.
+/// change, one step to undo. The window's find is the app's own.
 #[test]
 fn find_in_an_open_note_counts_its_matches_and_replaces_them_all_in_one_change() {
     let mut session = Session::notes();
@@ -647,40 +660,47 @@ fn find_in_an_open_note_counts_its_matches_and_replaces_them_all_in_one_change()
         super::body_text(&mut session),
         "Ship the boat. Ship the crew. Ship the cargo."
     );
-    let (mut driver, _) = search(&mut session);
-    let mut find_step = |session: &mut Session, step| {
-        driver.drive(
-            session.window.root(),
-            "Ship",
-            FindOptions::default(),
-            step,
-            false,
-        );
-        session.settle();
-        driver.position()
+    let note = opened(&mut session).expect("the note is open beside the tree");
+    let found = find_in(&mut session, NOTES, &note, &json!({ "query": "Ship" }));
+    assert_eq!(
+        found["total"], 3,
+        "the note holds the words thrice: {found}"
+    );
+    assert_eq!(found["current"], 1, "the first is the one it stands on");
+    assert_eq!(
+        found["acts_on"], "document",
+        "a document's matches are stepped"
+    );
+    assert_eq!(
+        found["matches"][2]["snippet"], "Ship the cargo",
+        "every match with the words around it: {found}"
+    );
+    // The window steps to the next match, as Enter in the bar does.
+    let stepped_address =
+        ui::tilo_actions::ActionAddress::new(format!("tl:{NOTES}:{note}"), "find_step").encode();
+    let stepped = session.invoke_as(
+        &ui::tilo_actions::MemberId::person("ada").into(),
+        &stepped_address,
+        &json!({ "forward": true }),
+    );
+    let ui::tilo_actions::InvocationUpdate::Succeeded { output, .. } = stepped else {
+        panic!("the step answered: {stepped:?}");
     };
+    let state: Json = serde_json::from_str(
+        output
+            .value
+            .as_ref()
+            .and_then(|value| value.as_str())
+            .unwrap_or_default(),
+    )
+    .expect("the step's answer reads");
+    assert_eq!(state["current"], 2, "the next match: {state}");
+
+    let replaced = replace_all_in(&mut session, NOTES, &note, "Launch");
     assert_eq!(
-        find_step(&mut session, None),
-        Some((1, 3)),
-        "the note holds three, the first is current"
+        replaced["total"], 0,
+        "nothing of the words is left to find: {replaced}"
     );
-    assert_eq!(find_step(&mut session, Some(true)), Some((2, 3)), "next");
-    assert_eq!(
-        find_step(&mut session, Some(false)),
-        Some((1, 3)),
-        "previous"
-    );
-    assert!(
-        driver.replace(
-            session.window.root(),
-            "Ship",
-            FindOptions::default(),
-            "Launch",
-            true,
-        ),
-        "the replacement was taken"
-    );
-    session.settle();
     assert_eq!(
         super::body_text(&mut session),
         "Launch the boat. Launch the crew. Launch the cargo.",
@@ -762,29 +782,36 @@ fn a_note_that_left_with_the_note_it_stood_under_shows_nothing_of_it() {
 
 // ----- a list's search ---------------------------------------------------------------------
 
-/// The window's search narrows a project's tasks to the ones whose title or notes say the words,
-/// and widens back to the project's tasks when it closes.
+/// The window's find narrows a project's tasks to the ones whose title or notes say the words,
+/// and widens back to the project's tasks when it closes: the list is the project's own, so its
+/// app answers where the project is.
 #[test]
-fn typing_in_the_window_s_search_narrows_a_projects_tasks_to_what_matches() {
+fn find_in_a_projects_tasks_narrows_them_in_place() {
     let mut session = staged(TASKS, "a busy week");
     choose_place(&mut session, "Website launch");
     let before = listed(&mut session);
     assert!(before.len() > 3, "the project lists its tasks: {before:?}");
-    let (mut driver, in_place) = search(&mut session);
+    // What the list's find acts on is the window's list, whichever resource the window shows:
+    // the shell names the window's own, as it does for a document's find.
+    let shown = root_id(&session, TASKS);
+    let found = find_in(&mut session, TASKS, &shown, &json!({ "query": "pricing" }));
     assert_eq!(
-        in_place,
-        InPlace::Query,
-        "the window narrows its list in place"
+        found["acts_on"], "list",
+        "the project's list narrows: {found}"
     );
-    type_in_search(&mut session, &mut driver, "pricing", false);
-    let found = listed(&mut session);
-    assert_eq!(found.len(), 1, "one task says it: {found:?}");
-    assert!(found[0].contains("pricing"), "{found:?}");
-    type_in_search(&mut session, &mut driver, "offline", false);
-    let found = listed(&mut session);
-    assert_eq!(found.len(), 1, "the task whose notes say it: {found:?}");
-    assert!(found[0].contains("launch post"), "{found:?}");
-    type_in_search(&mut session, &mut driver, "", true);
+    let rows = listed(&mut session);
+    assert_eq!(rows.len(), 1, "one task says it: {rows:?}");
+    assert!(rows[0].contains("pricing"), "{rows:?}");
+    let found = find_in(&mut session, TASKS, &shown, &json!({ "query": "offline" }));
+    let rows = listed(&mut session);
+    assert_eq!(rows.len(), 1, "the task whose notes say it: {rows:?}");
+    assert!(rows[0].contains("launch post"), "{rows:?}");
+    assert_eq!(
+        found["total"],
+        json!(before.len()),
+        "of what the project listed"
+    );
+    find_in(&mut session, TASKS, &shown, &json!({ "query": "" }));
     assert_eq!(
         listed(&mut session),
         before,

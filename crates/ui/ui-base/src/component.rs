@@ -71,9 +71,9 @@ use crate::icons::Icon;
 use crate::widget::Element;
 
 pub use tilo_ui_graph::component::{
-    Accepts, Binding as BindingDescription, Catalogue, Description, EnumDescription,
-    Event as EventDescription, FORMAT_VERSION, File, Merge, Offered, Part, Picture, Prop,
-    Semantics, State as StateDescription, Type, Value,
+    Accepts, Action as ActionDescription, ActionOn, ActionParam, Binding as BindingDescription,
+    Catalogue, Description, EnumDescription, Event as EventDescription, FORMAT_VERSION, File,
+    Merge, Offered, Part, Picture, Prop, Semantics, State as StateDescription, Type, Value,
 };
 pub use tilo_ui_macros::{Component, not_a_component};
 

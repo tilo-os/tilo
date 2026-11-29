@@ -703,7 +703,47 @@ impl Checker<'_> {
             Imp::UiPropH,
             vec![node, Ex::str("bind"), Ex::str(&b.name)],
         ));
+        // What the component contributes to the record field it is bound to: a document editor's
+        // find and replace, published on every record that shows one.
+        if !d.actions.is_empty()
+            && let Some((ty, field)) = self.bound_place(value)
+        {
+            self.contributed.push(crate::ir::Contributed {
+                view: self.st.view_id.clone(),
+                ty,
+                field,
+                component: d.name.clone(),
+                actions: d.actions.clone(),
+            });
+        }
         Some(ty)
+    }
+
+    /// The declared type and the field `value` names, when it binds a record's field: what a
+    /// component's contributed actions are published on.
+    fn bound_place(&self, value: &ast::Expr) -> Option<(String, String)> {
+        let ExprKind::Field { base, name } = &value.kind else {
+            return None;
+        };
+        let Ty::Record(key) = self.place_type(base)? else {
+            return None;
+        };
+        let field = self.env.type_info(&key)?.field(&name.name)?;
+        Some((key.name.clone(), field.id.clone()))
+    }
+
+    /// What the place `e` holds, read from the locals and the types they name, without running it.
+    fn place_type(&self, e: &ast::Expr) -> Option<Ty> {
+        match &e.kind {
+            ExprKind::Ident(name) => self.lookup(name).map(|(_, ty)| ty),
+            ExprKind::Field { base, name } => {
+                let Ty::Record(key) = self.place_type(base)? else {
+                    return None;
+                };
+                Some(self.env.type_info(&key)?.field(&name.name)?.ty.clone())
+            }
+            _ => None,
+        }
     }
 
     /// Whether `value` names somewhere a control can be bound to: a field, or a piece of the view's
@@ -1143,6 +1183,21 @@ impl Checker<'_> {
             let _ = self.expr(action, None);
             return;
         };
+        // A component that frames the window's lists contributes the window's search to the
+        // record the view shows: its app answers `find` where the record is, narrowing the list
+        // it frames, so the search is the app's own and every window of the record offers it.
+        if event.name == "search"
+            && !d.actions.is_empty()
+            && let Some((_, Ty::Record(key))) = &self.st.target
+        {
+            self.contributed.push(crate::ir::Contributed {
+                view: self.st.view_id.clone(),
+                ty: key.name.clone(),
+                field: String::new(),
+                component: d.name.clone(),
+                actions: d.actions.clone(),
+            });
+        }
         let act = self.event_action(d, e, params, action);
         if !act.ty.is_error() {
             self.bind_begun(n, event, action, binds);

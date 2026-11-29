@@ -471,6 +471,46 @@ fn direct_edit_value(ty: ParamType) -> (FieldType, Json) {
     }
 }
 
+/// The verbs the actions a component contributes on a field of `declared` name, as a change of
+/// them is judged: find reads and writes nothing; a replacement writes the resource.
+fn contributed_verbs(meta: &Meta, declared: &TypeMeta) -> Vec<VerbSurface> {
+    meta.views
+        .iter()
+        .flat_map(|view| view.contributed.iter())
+        .filter(|made| made.ty == declared.name)
+        .flat_map(|made| made.actions.iter())
+        .filter(|action| action.on == tilo_ui_graph::component::ActionOn::Resource)
+        .map(|action| {
+            let reads = action.name == "find";
+            VerbSurface {
+                id: action.name.clone(),
+                name: String::new(),
+                label: action.label.clone(),
+                description: Some(tilo_ui_graph::component::first_line(&action.doc).to_owned()),
+                kind: if reads {
+                    ActionKind::Read
+                } else {
+                    ActionKind::Undoable
+                },
+                destructive: false,
+                incoming_message: false,
+                params: Vec::new(),
+                returns: None,
+                writes: if reads {
+                    Vec::new()
+                } else {
+                    vec![RESOURCE_UNIT.to_owned()]
+                },
+                field: None,
+                tags: Vec::new(),
+                outside: Vec::new(),
+                notice: false,
+                origin: None,
+            }
+        })
+        .collect()
+}
+
 /// The verbs a bound control's edit of a field names, and the one that creates the resource:
 /// [`DIRECT_EDITS`]', with the arguments a change of it carries. A text edit names the field
 /// alone — what a person typed is the change itself — and a caller may name the value it sets,
@@ -778,6 +818,7 @@ pub fn package_surfaces(meta: &Meta, words: &dyn Words) -> Vec<Surface> {
         }
         let mut types = TypeSet::new();
         let mut verbs = edit_verbs(ty);
+        verbs.extend(contributed_verbs(meta, ty));
         // A type an outside service keeps in step declares its origin (`imap.message`): the
         // surface's origin verb carries that kind, which every receiver judges an origin write
         // against.

@@ -51,6 +51,7 @@ pub fn check_program(
         words: Vec::new(),
         protected: BTreeSet::new(),
         view_edges: Vec::new(),
+        contributed: Vec::new(),
         offers: Vec::new(),
         last_writes: Vec::new(),
         at: None,
@@ -112,6 +113,7 @@ pub fn check_program(
             words: Vec::new(),
             capture_protected: Vec::new(),
             view_calls: Vec::new(),
+            contributed: Vec::new(),
         },
         lets,
     }

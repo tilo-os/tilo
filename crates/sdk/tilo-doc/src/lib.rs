@@ -12,6 +12,7 @@
 //! Automerge, `tilo-resource` and the actions that change a document. Setting text
 //! into a measure is `tilo-text-layout`'s.
 
+pub mod find;
 pub mod inline_time;
 pub mod table_source;
 

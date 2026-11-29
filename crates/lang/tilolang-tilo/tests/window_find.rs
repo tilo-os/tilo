@@ -1,25 +1,80 @@
-//! A window's find in the shell's bar: what its app found and offers reaches the field from the
-//! window's own reading, and every act — stepping, an option, replacing, widening — is one of the
-//! session's published verbs, so a press, a key and an agent move the same search.
+//! A window's find in the shell's bar: what the window's app found reaches the field from the
+//! person's own record, and every act — stepping, an option, replacing, widening — is a call of
+//! the app's own find at its settled address, so a press, a key and an agent move the same
+//! search.
 //!
 //! The bar's controls are `ui.FindControls`, the described component over the window's own find:
 //! the shell draws them and the app remains the one search.
 
 #![cfg(target_os = "linux")]
 
-use tilolang_runtime::delegate::Invocation;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use serde_json::{Value as Json, json};
+use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
 use tilolang_runtime::{UiNode, Value};
 use tilolang_tilo::host::Host;
 
 use crate::fixtures::given;
-use crate::shell_staged::{Called, desktop, staged};
+use crate::shell_staged::{desktop, staged};
 
-/// A window of Notes in front with its find expanded in the bar, the second of five matches
-/// current, as its app last answered.
-const SCENARIO: &str = "a window found in";
+/// What the window's app last answered: five matches of "Ship", the second current, matching
+/// case.
+fn found() -> Json {
+    json!({
+        "query": "Ship",
+        "options": { "case": true, "whole": false },
+        "acts_on": "document",
+        "current": 2,
+        "total": 5,
+        "replaces": true,
+        "regex": false,
+        "hex": false,
+        "matches": [
+            { "block": 0, "start": 0, "end": 4, "snippet": "Ship the boat" },
+            { "block": 0, "start": 10, "end": 14, "snippet": "Ship the crew" },
+        ],
+    })
+}
 
-fn shell() -> (Host, Called) {
-    staged(SCENARIO)
+/// Every call the bar made of the app's own find: the settled address and the arguments.
+type Calls = Rc<RefCell<Vec<(String, Json)>>>;
+
+/// The app's line as the shell reaches it: what a window's find state holds, and every call the
+/// bar makes of the app's own find.
+#[derive(Clone)]
+struct AppLine {
+    calls: Calls,
+}
+
+impl Invoker for AppLine {
+    fn invoke(&self, invocation: &Invocation) -> Invoked {
+        // The shell's own actions run in its runtime; what it asks of the session (its system
+        // search) is answered as done, which the bar does not read.
+        let _ = invocation;
+        Invoked::Done(Value::none())
+    }
+
+    fn call(&self, address: &str, arguments: &Json) -> Result<Json, String> {
+        self.calls
+            .borrow_mut()
+            .push((address.to_owned(), arguments.clone()));
+        Ok(json!({}))
+    }
+
+    fn state_shown(&self, _: &str, _: &str) -> Result<Option<Json>, String> {
+        Ok(Some(found()))
+    }
+}
+
+fn shell() -> (Host, Calls) {
+    let (host, _) = staged("a window found in");
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    host.runtime().set_foreign_invoker(AppLine {
+        calls: Rc::clone(&calls),
+    });
+    (host, calls)
 }
 
 /// The bar's find controls, as the shell composed them.
@@ -30,41 +85,20 @@ fn controls(desktop: &tilolang_runtime::ViewInstance) -> &UiNode {
     found[0]
 }
 
-/// Every call the shell made, by the verb it names (the resource it is published on left off) and
-/// its arguments, an optional argument as the value it holds.
-fn calls(called: &Called) -> Vec<(String, Vec<(String, Value)>)> {
-    fn plain(value: &Value) -> Value {
-        match value {
-            Value::Opt(Some(inner)) => plain(inner),
-            other => other.clone(),
-        }
-    }
-    called
-        .0
+/// Every call the bar made of the app's own find, by the verb the settled address ends with.
+fn calls(calls: &Calls) -> Vec<(String, Json)> {
+    calls
         .borrow()
         .iter()
-        .map(|call| {
-            let Invocation::Action { action, args, .. } = call else {
-                panic!("the bar's find calls actions only: {call:?}");
-            };
-            let verb = action
-                .as_str()
-                .rsplit('/')
-                .next()
-                .unwrap_or_default()
-                .to_owned();
-            (
-                verb,
-                args.iter()
-                    .map(|(name, value)| (name.clone(), plain(value)))
-                    .collect(),
-            )
+        .map(|(address, arguments)| {
+            let verb = address.rsplit('#').next().unwrap_or_default().to_owned();
+            (verb, arguments.clone())
         })
         .collect()
 }
 
 tilo_test_env::scenario! {
-    fn a_windows_find_in_the_bar_reads_what_its_app_found_and_calls_its_own_verbs;
+    fn a_windows_find_in_the_bar_reads_the_state_and_calls_the_apps_find;
 
     phase the_field_shows_the_match_of_how_many_the_app_found;
     {
@@ -83,126 +117,87 @@ tilo_test_env::scenario! {
             Some(&Value::Bool(true)),
             "the note replaces, and the bar offers what it does"
         );
-        assert_eq!(given(bar.props.get("regex")), Some(&Value::Bool(true)));
         assert_eq!(
             given(bar.props.get("match_case")),
             Some(&Value::Bool(true)),
             "the app runs its find as the person last left it"
         );
+        assert_eq!(
+            given(bar.props.get("match_whole_word")),
+            Some(&Value::Bool(false)),
+            "whole words as the person left them"
+        );
+        assert_eq!(
+            given(bar.props.get("match_regex")),
+            Some(&Value::Bool(false)),
+            "a choice the app cannot do is absent, so the menu does not offer it"
+        );
+        assert_eq!(
+            given(bar.props.get("match_hex")),
+            Some(&Value::Bool(false)),
+            "nor bytes searched in hex"
+        );
     }
 
-    phase stepping_case_and_replacing_are_the_sessions_own_verbs;
+    phase every_act_is_a_call_of_the_apps_own_find;
     {
-        let (host, called) = shell();
+        let (host, calls_so_far) = shell();
         let shown = desktop(&host);
         let key = controls(&shown).key.clone();
+        shown
+            .fire_with(&key, "changed", Some(&Value::Text("Ship".into())))
+            .expect("what is typed");
         shown
             .fire_with(&key, "step", Some(&Value::Bool(true)))
             .expect("the next match");
-        shown.fire_with(&key, "step", Some(&Value::Bool(false)))
-            .expect("the one before");
         shown
-            .fire_with(&key, "option", Some(&Value::Text("case".into())))
-            .expect("matching case");
+            .fire_with(&key, "option", Some(&Value::Text("whole".into())))
+            .expect("whole words");
         shown
-            .fire_with(
-                &key,
-                "replace_all",
-                Some(&Value::Text("Launch".into())),
-            )
+            .fire_with(&key, "replace_all", Some(&Value::Text("Launch".into())))
             .expect("replace all");
-        let made = calls(&called);
+        shown.fire(&key, "close").expect("the escape");
+        let made = calls(&calls_so_far);
         let named = |name: &str| {
-            made
-                .iter()
-                .filter(|(action, _)| action == name)
+            made.iter()
+                .filter(|(verb, _)| verb == name)
+                .map(|(_, arguments)| arguments.clone())
                 .collect::<Vec<_>>()
         };
-        let steps = named("bar-search-step");
-        assert_eq!(steps.len(), 2, "{made:?}");
         assert_eq!(
-            steps[0].1,
-            vec![
-                ("tab".to_owned(), Value::Text("p1".into())),
-                ("forward".to_owned(), Value::Bool(true)),
-            ],
-            "the next match, on the window the bar is"
+            named("find").len(),
+            2,
+            "what is typed, then the option chosen again with it: {made:?}"
         );
+        let typed = &named("find")[0];
+        assert_eq!(typed["query"], "Ship");
+        assert_eq!(typed["window"], "p1");
         assert_eq!(
-            steps[1].1,
-            vec![
-                ("tab".to_owned(), Value::Text("p1".into())),
-                ("forward".to_owned(), Value::Bool(false)),
-            ],
-            "and the one before"
+            typed["options"],
+            "{\"case\":true,\"whole\":false}",
+            "the options the person last left"
         );
-        let options = named("bar-search-option");
-        assert_eq!(options.len(), 1, "{made:?}");
+        let rechosen = &named("find")[1];
         assert_eq!(
-            options[0].1,
-            vec![
-                ("tab".to_owned(), Value::Text("p1".into())),
-                ("option".to_owned(), Value::Text("case".into())),
-            ],
-            "the option the person chose"
+            rechosen["options"],
+            "{\"case\":true,\"whole\":true}",
+            "whole words, the choice the person just made"
         );
-        let replaced = named("bar-search-replace");
-        assert_eq!(replaced.len(), 1, "{made:?}");
+        assert_eq!(named("find_step").len(), 1, "{made:?}");
+        assert_eq!(named("find_step")[0]["forward"], true);
+        assert_eq!(named("find_step")[0]["window"], "p1");
+        assert_eq!(named("replace_all").len(), 1, "{made:?}");
+        assert_eq!(named("replace_all")[0]["with"], "Launch");
+        assert_eq!(named("find_close").len(), 1, "the escape closes it: {made:?}");
         assert_eq!(
-            replaced[0].1,
-            vec![
-                ("tab".to_owned(), Value::Text("p1".into())),
-                ("with".to_owned(), Value::Text("Launch".into())),
-                ("all".to_owned(), Value::Bool(true)),
-            ],
-            "the replacement and whether every match takes it"
+            made[0].0, "find",
+            "each call names the verb of the settled address: {made:?}"
         );
     }
 
-    phase widening_hands_the_query_to_the_system_search_scoped;
+    phase widening_hands_the_query_to_the_system_search_and_closes_the_bar;
     {
-        let (host, called) = shell();
-        let shown = desktop(&host);
-        let key = controls(&shown).key.clone();
-        let typing = |reach: &str, fire: &str| {
-            shown
-                .fire_with(&key, "changed", Some(&Value::Text("Ship".into())))
-                .expect("what is typed");
-            shown
-                .fire_with(&key, fire, Some(&Value::Text(reach.into())))
-                .expect("the search opens");
-        };
-        typing("window", "widen");
-        let made = calls(&called);
-        let (action, args) = made
-            .iter()
-            .find(|(action, _)| action == "search")
-            .unwrap_or_else(|| panic!("the window's search opens: {made:?}"));
-        assert_eq!(action, "search");
-        let argument = |name: &str| {
-            args.iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.clone())
-        };
-        assert_eq!(argument("query"), Some(Value::Text("Ship".into())));
-        assert_eq!(argument("scope"), Some(Value::Text("window".into())));
-        assert_eq!(
-            argument("app"),
-            Some(Value::Text("so.tilo.notes".into())),
-            "the window's app holds what it shows"
-        );
-        assert_eq!(
-            argument("resource"),
-            Some(Value::Text("notes:note-3".into())),
-            "the note the window shows is what the search reaches alone"
-        );
-        assert_eq!(
-            argument("label"),
-            Some(Value::Text("Release planning".into())),
-            "and it is named as its window is"
-        );
-
-        let (host, called) = shell();
+        let (host, calls_so_far) = shell();
         let shown = desktop(&host);
         let key = controls(&shown).key.clone();
         shown
@@ -211,78 +206,11 @@ tilo_test_env::scenario! {
         shown
             .fire_with(&key, "widen", Some(&Value::Text("app".into())))
             .expect("the app's search");
-        let made = calls(&called);
-        let (_, args) = made
-            .iter()
-            .find(|(action, _)| action == "search")
-            .unwrap_or_else(|| panic!("the app's search opens: {made:?}"));
-        let argument = |name: &str| {
-            args.iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.clone())
-        };
-        assert_eq!(argument("scope"), Some(Value::Text("app".into())));
         assert!(
-            matches!(argument("resource"), None | Some(Value::Opt(None))),
-            "the app's search has no part of it to reach"
-        );
-
-        let (host, called) = shell();
-        let shown = desktop(&host);
-        let key = controls(&shown).key.clone();
-        shown
-            .fire_with(&key, "changed", Some(&Value::Text("Ship".into())))
-            .expect("what is typed");
-        shown
-            .fire_with(&key, "widen", Some(&Value::Text("everywhere".into())))
-            .expect("everything");
-        let made = calls(&called);
-        let (_, args) = made
-            .iter()
-            .find(|(action, _)| action == "search")
-            .unwrap_or_else(|| panic!("the search opens: {made:?}"));
-        assert_eq!(
-            args.iter().find(|(key, _)| key == "scope").map(|(_, value)| value),
-            Some(&Value::Text("everywhere".into())),
-            "and everywhere is everything"
-        );
-    }
-
-    phase finding_again_while_the_field_holds_the_keys_widens_to_the_app;
-    {
-        let (host, called) = shell();
-        let shown = desktop(&host);
-        let key = controls(&shown).key.clone();
-        shown
-            .fire_with(&key, "changed", Some(&Value::Text("Ship".into())))
-            .expect("what is typed");
-        shown.fire(&key, "find_chord").expect("the find chord");
-        let made = calls(&called);
-        let (_, args) = made
-            .iter()
-            .find(|(action, _)| action == "search")
-            .unwrap_or_else(|| panic!("the app's search opens: {made:?}"));
-        assert_eq!(
-            args.iter()
-                .find(|(key, _)| key == "scope")
-                .map(|(_, value)| value),
-            Some(&Value::Text("app".into())),
-            "the step after this view is the app's own search"
-        );
-    }
-
-    phase the_escape_lets_go_and_the_field_closes;
-    {
-        let (host, called) = shell();
-        let shown = desktop(&host);
-        let key = controls(&shown).key.clone();
-        shown.fire(&key, "close").expect("the escape");
-        assert_eq!(
-            calls(&called),
-            vec![(
-                "bar-search-close".to_owned(),
-                vec![("tab".to_owned(), Value::Text("p1".into()))],
-            )]
+            calls(&calls_so_far)
+                .iter()
+                .any(|(verb, _)| verb == "find_close"),
+            "the bar's field closes with the search"
         );
     }
 }

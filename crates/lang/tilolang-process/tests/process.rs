@@ -4080,3 +4080,114 @@ fn a_listings_first_reading_held_back_shows_no_unreadable_row() {
         shown(&window)
     );
 }
+
+/// A component's contributed find, answered by the app's own process: it answers its matches
+/// with no window showing the document, and refuses a step or a close it has none to keep.
+#[test]
+fn a_contributed_find_answers_without_a_window_and_refuses_a_step_it_has_none_for() {
+    let (app, bundle) = shipped(&shipped_dir().join("notes"));
+    let (mut host, sent, inbox, _workspace) = running_with_no_view("ada", &app, bundle);
+    settle_with_no_view(&mut host);
+    let new_note = published_as(&host, "New note");
+    // The notebook's one action, given a note whose body holds the words the find looks for.
+    let made = {
+        let arguments = serde_json::json!({
+            "title": "Cargo",
+            "body": "Ship the boat. Ship the crew.",
+        });
+        deliver_with(&inbox, 1, &new_note, &arguments, "ada");
+        settle_with_no_view(&mut host);
+        answered(&sent, 1).expect("the note was made")
+    };
+    let tilo_actions::InvocationUpdate::Succeeded { output, .. } = made else {
+        panic!("the note was made: {made:?}");
+    };
+    let value = output.value.expect("the note as data");
+    let id = value
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_else(|| panic!("the note's id: {value}"));
+    let note = tilo_actions::ActionAddress::new(format!("tl:{app}:{id}"), "find");
+
+    // Find with no window: what it found, how many, and the first of them current.
+    deliver_with(
+        &inbox,
+        2,
+        &note,
+        &serde_json::json!({ "query": "Ship" }),
+        "ada",
+    );
+    settle_with_no_view(&mut host);
+    let found = answered(&sent, 2).expect("the find answered");
+    let tilo_actions::InvocationUpdate::Succeeded { output, .. } = found else {
+        panic!("the find answered: {found:?}");
+    };
+    let state: serde_json::Value = serde_json::from_str(
+        output
+            .value
+            .as_ref()
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+    )
+    .unwrap_or_else(|error| panic!("the find's answer reads: {error}"));
+    assert_eq!(state["total"], 2, "the note holds the words twice: {state}");
+    assert_eq!(
+        state["current"], 1,
+        "the first match is the one it stands on"
+    );
+    assert_eq!(
+        state["acts_on"], "document",
+        "a document's matches are stepped"
+    );
+    assert_eq!(
+        state["matches"][1]["block"], 0,
+        "both matches stand in the note's one paragraph: {state}"
+    );
+
+    // Step and close belong to a window, and this app runs none: each is refused with a reason a
+    // person reads.
+    for (id, action, arguments) in [
+        (3, "find_step", serde_json::json!({ "forward": true })),
+        (4, "find_close", serde_json::json!({})),
+        (5, "replace_all", serde_json::json!({ "with": "Launch" })),
+    ] {
+        let address = tilo_actions::ActionAddress::new(note.resource.clone(), action);
+        deliver_with(&inbox, id, &address, &arguments, "ada");
+        settle_with_no_view(&mut host);
+        let answer = answered(&sent, id).unwrap_or_else(|| panic!("{action} answered"));
+        let said = format!("{answer:?}");
+        assert!(
+            matches!(answer, tilo_actions::InvocationUpdate::Failed { .. }),
+            "{action} is refused: {said}"
+        );
+        assert!(
+            said.contains("action_unavailable")
+                || said.contains("nothing is found")
+                || said.contains("no window"),
+            "{action} names why: {said}"
+        );
+    }
+}
+
+/// Deliver the call of `address` with `arguments` to the instance, as the broker does.
+fn deliver_with(
+    inbox: &Inbox,
+    id: u64,
+    address: &tilo_actions::ActionAddress,
+    arguments: &serde_json::Value,
+    person: &str,
+) {
+    inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
+        id,
+        invocation: tilo_actions::InvocationId::new(),
+        resource: address.resource.clone(),
+        action: address.action.clone(),
+        argument: Some(format!(
+            "{}{arguments}",
+            tilo_actions::ARGUMENTS_JSON_PREFIX
+        )),
+        actor: tilo_actions::MemberId::person(person).into(),
+        context: None,
+    });
+}

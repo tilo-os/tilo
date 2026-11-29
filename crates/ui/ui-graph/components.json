@@ -1,5 +1,5 @@
 {
-  "format": 10,
+  "format": 11,
   "toolkit": "0.1.0",
   "components": [
     {
@@ -6460,6 +6460,13 @@
           "type": {
             "option": "link"
           }
+        },
+        {
+          "name": "find",
+          "doc": "What the window's find found, as the app that hosts the document answered it: the words, how they match, and the match it stands on (`tilo_doc::find::FindState` as JSON). The editor paints every match and the one current; `None` closes the find and clears them.",
+          "type": {
+            "option": "text"
+          }
         }
       ],
       "events": [
@@ -6592,6 +6599,114 @@
           "type": {
             "option": "text"
           }
+        }
+      ],
+      "actions": [
+        {
+          "name": "find",
+          "label": "Find",
+          "doc": "Find `query` in the document: answers every match with the block it stands in, its span and a snippet, and shows its match and count in each window that shows the document.",
+          "on": "resource",
+          "params": [
+            {
+              "name": "query",
+              "doc": "The words to look for.",
+              "type": "text"
+            },
+            {
+              "name": "options",
+              "doc": "How to match, as JSON: `case`, `whole`, `regex` and `hex`, each a flag.",
+              "type": {
+                "option": "text"
+              }
+            },
+            {
+              "name": "window",
+              "doc": "The window that asked, as its tab's key: another window of the same document keeps its own find. None asks the one the person used last.",
+              "type": {
+                "option": "text"
+              }
+            }
+          ],
+          "answers": "text"
+        },
+        {
+          "name": "find_step",
+          "label": "Find next",
+          "doc": "Step to the next match (`forward`) or the one before, in the window that keeps the find.",
+          "on": "view",
+          "params": [
+            {
+              "name": "forward",
+              "doc": "The next match, or the one before.",
+              "type": "bool"
+            },
+            {
+              "name": "window",
+              "doc": "The window that asked, as its tab's key: another window of the same document keeps its own find. None asks the one the person used last.",
+              "type": {
+                "option": "text"
+              }
+            }
+          ],
+          "answers": "text"
+        },
+        {
+          "name": "find_close",
+          "label": "Close find",
+          "doc": "Close the find in the window, and clear what it found.",
+          "on": "view",
+          "params": [
+            {
+              "name": "window",
+              "doc": "The window that asked, as its tab's key: another window of the same document keeps its own find. None asks the one the person used last.",
+              "type": {
+                "option": "text"
+              }
+            }
+          ]
+        },
+        {
+          "name": "replace",
+          "label": "Replace",
+          "doc": "Replace the match the window stands on with `with`, as one change of the document.",
+          "on": "resource",
+          "params": [
+            {
+              "name": "with",
+              "doc": "The words a match takes.",
+              "type": "text"
+            },
+            {
+              "name": "window",
+              "doc": "The window that asked, as its tab's key: another window of the same document keeps its own find. None asks the one the person used last.",
+              "type": {
+                "option": "text"
+              }
+            }
+          ],
+          "answers": "text"
+        },
+        {
+          "name": "replace_all",
+          "label": "Replace all",
+          "doc": "Replace every match with `with`, as one change of the document, undone in one step.",
+          "on": "resource",
+          "params": [
+            {
+              "name": "with",
+              "doc": "The words a match takes.",
+              "type": "text"
+            },
+            {
+              "name": "window",
+              "doc": "The window that asked, as its tab's key: another window of the same document keeps its own find. None asks the one the person used last.",
+              "type": {
+                "option": "text"
+              }
+            }
+          ],
+          "answers": "text"
         }
       ],
       "semantics": {
@@ -8664,6 +8779,51 @@
               }
             }
           }
+        }
+      ],
+      "actions": [
+        {
+          "name": "find",
+          "label": "Find",
+          "doc": "Find `query` in what the window lists: the app narrows its lists to what matches in place, and answers how many rows are left of how many the window listed.",
+          "on": "resource",
+          "params": [
+            {
+              "name": "query",
+              "doc": "The words to look for.",
+              "type": "text"
+            },
+            {
+              "name": "options",
+              "doc": "How to match, as JSON: `case` and `whole`, each a flag.",
+              "type": {
+                "option": "text"
+              }
+            },
+            {
+              "name": "window",
+              "doc": "The window that asked, as its tab's key: another window of the same record keeps its own search. None asks the one the person used last.",
+              "type": {
+                "option": "text"
+              }
+            }
+          ],
+          "answers": "text"
+        },
+        {
+          "name": "find_close",
+          "label": "Close find",
+          "doc": "Close the find in the window whose lists it narrows, and show them all again.",
+          "on": "view",
+          "params": [
+            {
+              "name": "window",
+              "doc": "The window that asked, as its tab's key: another window of the same record keeps its own search. None asks the one the person used last.",
+              "type": {
+                "option": "text"
+              }
+            }
+          ]
         }
       ],
       "semantics": {

@@ -15,6 +15,11 @@ use tilolang_runtime::ids::{Actor, AppId};
 /// The registry type id every [`DynAction`] is encoded under.
 pub const ACTION_TYPE: &str = "tl.action";
 
+/// The registry type id an action a component contributes is encoded under: the app's own
+/// process answers it (a document editor's find, its step, its replacement), never a planned
+/// [`DynAction`]. The payload names the verb and the document it is called on.
+pub const CONTRIBUTED_ACTION_TYPE: &str = "tl.contributed";
+
 /// The facet naming the authorship chain of a change, so history can say "you, via Alex's
 /// view" (authority.md).
 pub const AUTHORSHIP_FACET: &str = "tl.via";

@@ -1112,6 +1112,23 @@ pub struct ViewMeta {
     /// out. A view showing this one, or a view it is a row of, says the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub capture_protected: bool,
+    /// The actions the components this view places contribute to the record fields they are
+    /// bound to: a document editor's find and replace, which every record showing one offers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contributed: Vec<ContributedMeta>,
+}
+
+/// What a component a view places contributes to the record field it is bound to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ContributedMeta {
+    /// The declared name of the type whose field it is bound to.
+    pub ty: String,
+    /// The id of that field.
+    pub field: String,
+    /// The component's name, as its description declares it.
+    pub component: String,
+    /// The actions it offers on records of the type, under the name each is called by.
+    pub actions: Vec<tilo_ui_graph::component::Action>,
 }
 
 /// What a view answers a request to show an item of a type with: the action it applies in its

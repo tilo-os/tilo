@@ -43,6 +43,7 @@ vello.workspace = true
 automerge.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 # A reading page sets its words in their script's direction, one run at a time.

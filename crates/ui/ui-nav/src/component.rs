@@ -11,7 +11,7 @@ use super::{Column, ContentKind, InspectorCollapse, NavPane, NavShell, SidebarCo
 /// A window's shell: a sidebar of places, an overview list, the content and an inspector side
 /// by side while they fit, and one at a time with Back when they do not.
 #[derive(Component, Default)]
-#[component(name = "NavShell", role = "Window", label = "title")]
+#[component(name = "NavShell", role = "Window", label = "title", actions = nav_shell_actions)]
 pub struct NavShellProps {
     /// What the content is, which sets the narrowest it still works at: `page` unless said.
     pub content_kind: ContentKind,
@@ -90,6 +90,60 @@ pub struct NavShellProps {
     /// What an app takes a dropped document with, wherever on it the person lets go.
     #[component(event(value = Vec<tilo_ui_base::component::File>))]
     pub drop: Event,
+}
+
+/// The actions a window's shell contributes to the record whose lists it shows: its search. The
+/// app answers it where the record is, narrowing the list it frames, and the window keeps what it
+/// found, so a list is searched in place by the app that lists it rather than by a search of the
+/// window's own.
+#[must_use]
+pub fn nav_shell_actions() -> Vec<tilo_ui_graph::component::Action> {
+    use tilo_ui_graph::component::{Action, ActionOn, ActionParam, Type};
+
+    let param = |name: &str, doc: &str, ty: Type, default: Option<String>| ActionParam {
+        name: name.to_owned(),
+        doc: doc.to_owned(),
+        ty,
+        default,
+    };
+    let window = || {
+        param(
+            "window",
+            "The window that asked, as its tab's key: another window of the same record keeps its own search. None asks the one the person used last.",
+            Type::Option(Box::new(Type::Text)),
+            None,
+        )
+    };
+    let options = || {
+        param(
+            "options",
+            "How to match, as JSON: `case` and `whole`, each a flag.",
+            Type::Option(Box::new(Type::Text)),
+            None,
+        )
+    };
+    vec![
+        Action {
+            name: "find".to_owned(),
+            label: "Find".to_owned(),
+            doc: "Find `query` in what the window lists: the app narrows its lists to what matches in place, and answers how many rows are left of how many the window listed.".to_owned(),
+            on: ActionOn::Resource,
+            params: vec![
+                param("query", "The words to look for.", Type::Text, None),
+                options(),
+                window(),
+            ],
+            answers: Some(Type::Text),
+        },
+        Action {
+            name: "find_close".to_owned(),
+            label: "Close find".to_owned(),
+            doc: "Close the find in the window whose lists it narrows, and show them all again.".to_owned(),
+            on: ActionOn::View,
+            params: vec![window()],
+            answers: None,
+        },
+    ]
 }
 
 impl PropType for NavPane {

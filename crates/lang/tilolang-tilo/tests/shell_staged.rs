@@ -143,12 +143,48 @@ const EXCHANGES: usize = 8;
 #[cfg(target_os = "linux")]
 struct Shell {
     called: Called,
+    /// What a window's app answered its find with, for a capture that stages one before the
+    /// shell first draws.
+    found: Option<StagedFind>,
+}
+
+/// What a window's app answered its find with: the state the shell's bar reads under the window's
+/// address starting with `only`.
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+struct StagedFind {
+    only: String,
+    state: serde_json::Value,
+}
+
+#[cfg(target_os = "linux")]
+impl tilolang_runtime::delegate::Invoker for StagedFind {
+    fn invoke(
+        &self,
+        _: &tilolang_runtime::delegate::Invocation,
+    ) -> tilolang_runtime::delegate::Invoked {
+        tilolang_runtime::delegate::Invoked::Done(tilolang_runtime::Value::none())
+    }
+
+    fn call(&self, _: &str, _: &serde_json::Value) -> Result<serde_json::Value, String> {
+        Ok(serde_json::json!({}))
+    }
+
+    fn state_shown(&self, address: &str, _: &str) -> Result<Option<serde_json::Value>, String> {
+        if address.starts_with(&self.only) {
+            return Ok(Some(self.state.clone()));
+        }
+        Ok(None)
+    }
 }
 
 #[cfg(target_os = "linux")]
 impl tilolang_tilo::instance::Platform for Shell {
     fn load(&self, host: &Host) -> u64 {
         load(host, &self.called);
+        if let Some(found) = &self.found {
+            host.runtime().set_foreign_invoker(found.clone());
+        }
         0
     }
 
@@ -170,6 +206,36 @@ impl StagedWindow {
     /// The shell staged as its scenario `scenario`, its desktop in a window of `viewport` in
     /// `theme`.
     pub(crate) fn staged(scenario: &str, viewport: (u32, u32), theme: tilo_ui_base::Theme) -> Self {
+        Self::staged_over(scenario, viewport, theme, None)
+    }
+
+    /// The shell staged as its scenario `scenario` with the window whose find address starts
+    /// with `only` answered with `state`, before it first draws: its bar shows what the app
+    /// found rather than the field a window with no find shows.
+    pub(crate) fn staged_found(
+        scenario: &str,
+        viewport: (u32, u32),
+        theme: tilo_ui_base::Theme,
+        only: &str,
+        state: serde_json::Value,
+    ) -> Self {
+        Self::staged_over(
+            scenario,
+            viewport,
+            theme,
+            Some(StagedFind {
+                only: only.to_owned(),
+                state,
+            }),
+        )
+    }
+
+    fn staged_over(
+        scenario: &str,
+        viewport: (u32, u32),
+        theme: tilo_ui_base::Theme,
+        found: Option<StagedFind>,
+    ) -> Self {
         use tilolang_tilo::host::RootView;
         use tilolang_tilo::instance::{Config, Instance, Mode};
         use tilolang_tilo::names::Installed;
@@ -193,6 +259,7 @@ impl StagedWindow {
             },
             Rc::new(Shell {
                 called: called.clone(),
+                found,
             }),
             names,
             Box::new(app_end),

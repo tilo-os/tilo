@@ -46,6 +46,8 @@ tilo-environment = { version = "0.1.0", path = "../../core/environment" }
 # The one link grammar a resource's `share-link` renders, which the page reads back.
 tilo-reference = { version = "0.1.0", path = "../../core/reference" }
 tilolang = { version = "0.1.0", path = "../tilolang" }
+# The component catalogue a contributed action's own description is read from.
+tilo-ui-graph = { version = "0.1.0", path = "../../ui/ui-graph" }
 # The wall clock, which also reads in a browser page, where std has none.
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 tilo-local-time = { version = "0.1.0", path = "../../platform/local-time" }

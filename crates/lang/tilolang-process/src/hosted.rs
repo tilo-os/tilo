@@ -65,8 +65,10 @@ use tilolang_tilo::runtime::{InvokeOutcome, RunOutcome, Value};
 use tilolang_tilo::used::UsedApp;
 use tilolang_tilo::{HostEffect, OpenEffect};
 
+mod contributed;
 mod presses;
 mod used;
+use contributed::PendingListFind;
 use presses::{PressLine, Presses};
 use tilolang_tilo::instance::PressCalls as _;
 use tilolang_tilo::platform_apps::Roots;
@@ -2024,6 +2026,15 @@ pub struct Hosted {
     stopping: RefCell<std::collections::HashSet<tilo_actions::InvocationId>>,
     /// Whether the runtime sends its calls of other apps' actions on this instance's connection.
     sending: bool,
+    /// The documents this window put an empty find for in the person's record, by published id,
+    /// so its bar draws the find before the person typed in it.
+    find_seeded: std::collections::BTreeSet<String>,
+    /// The list find a window asked for whose lists its app has not narrowed yet: what the next
+    /// frame counts once the views ran.
+    pending_list_find: Option<PendingListFind>,
+    /// The rows each window's list showed before its search, by `<resource>@<window>`: what a
+    /// narrowing counts of.
+    list_totals: BTreeMap<String, usize>,
     /// Whether the runs an earlier host over this store left waiting were ended.
     left_runs_ended: bool,
     platform: Rc<RefCell<Roots>>,
@@ -2558,6 +2569,9 @@ impl Hosted {
             awaited_jobs: RefCell::default(),
             jobs_told: RefCell::default(),
             sending: false,
+            find_seeded: std::collections::BTreeSet::new(),
+            pending_list_find: None,
+            list_totals: BTreeMap::new(),
             left_runs_ended: false,
             platform: platform_roots,
             identity: None,
@@ -3234,6 +3248,8 @@ impl Hosted {
             }
             self.sending = true;
         }
+        self.seed_find();
+        self.settle_list_find();
         self.follow_shown();
     }
 
@@ -5171,6 +5187,13 @@ impl Hosted {
                 "action_invalid_arguments",
                 String::from_utf8_lossy(&encoded.payload),
             ));
+        }
+        if encoded.type_id == tilolang_tilo::action::CONTRIBUTED_ACTION_TYPE {
+            // What a component the view places contributes: a document editor's find and
+            // replace, answered here where the document is.
+            return self
+                .run_contributed(&encoded.payload, &invoker.acting.by)
+                .map(Ran::Done);
         }
         if encoded.type_id == EDIT_TYPE {
             // A history verb, on the document as the invoker's own step.

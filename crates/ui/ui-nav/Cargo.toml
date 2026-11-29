@@ -23,6 +23,8 @@ tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = fals
 tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
 tilo-ui-chrome = { version = "0.1.0", path = "../ui-chrome", default-features = false }
 tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }
+# The component catalogue the shell's list and query views contribute their find actions through.
+tilo-ui-graph = { version = "0.1.0", path = "../ui-graph" }
 tilo-sort = { version = "0.1.0", path = "../../platform/tilo-sort" }
 settings-model = { package = "tilo-settings-model", version = "0.1.0", path = "../../sdk/settings-model", default-features = false }
 automerge.workspace = true

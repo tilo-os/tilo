@@ -56,53 +56,6 @@ pub enum LinkTarget {
     Resource(String),
 }
 
-/// Case-insensitive byte ranges without assuming that Unicode case folding
-/// preserves byte length (for example, dotted I and sharp S). Notes are small
-/// enough that checking character-boundary slices is preferable to returning
-/// an invalid caret offset from a lower-cased copy.
-fn case_folded_match_ranges(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let folded = needle.to_lowercase();
-    let boundaries = haystack
-        .char_indices()
-        .map(|(index, _)| index)
-        .chain(std::iter::once(haystack.len()))
-        .collect::<Vec<_>>();
-    let mut ranges = Vec::new();
-    let mut start_slot = 0usize;
-    while start_slot < boundaries.len().saturating_sub(1) {
-        let Some(&start) = boundaries.get(start_slot) else {
-            break;
-        };
-        let mut matched_end = None;
-        for &end in boundaries.iter().skip(start_slot.saturating_add(1)) {
-            let Some(candidate) = haystack.get(start..end) else {
-                continue;
-            };
-            let candidate_folded = candidate.to_lowercase();
-            if candidate_folded == folded {
-                matched_end = Some(end);
-                break;
-            }
-            if candidate_folded.len() > folded.len().saturating_add(4) {
-                break;
-            }
-        }
-        if let Some(end) = matched_end {
-            ranges.push((start, end));
-            start_slot = boundaries
-                .iter()
-                .position(|boundary| *boundary == end)
-                .unwrap_or_else(|| start_slot.saturating_add(1));
-        } else {
-            start_slot = start_slot.saturating_add(1);
-        }
-    }
-    ranges
-}
-
 fn colours_code(kind: TokenKind) -> bool {
     !matches!(
         kind,
@@ -876,14 +829,6 @@ pub struct BlockEditor {
 /// What a `reveal` that names a block by its place in the document starts with (`¶5:1`, counted
 /// from 0); a heading's place among the headings is the bare number.
 const BLOCK_PLACE: char = '¶';
-
-fn is_whole_word(text: &str, start: usize, end: usize) -> bool {
-    let apart = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
-    apart(
-        text.get(..start)
-            .and_then(|before| before.chars().next_back()),
-    ) && apart(text.get(end..).and_then(|after| after.chars().next()))
-}
 
 /// Structural command membership, invalidated until a local editing gesture.
 enum RetainedBlockSelection {
@@ -2183,22 +2128,17 @@ impl BlockEditor {
         if query.is_empty() {
             return found;
         }
+        let options = tilo_doc::find::FindOptions {
+            case: options.match_case,
+            whole: options.whole_word,
+        };
         for (block, item) in self.blocks.iter().enumerate() {
             if !item.kind.is_editable() {
                 continue;
             }
-            let text = item.text();
-            let ranges: Vec<(usize, usize)> = if options.match_case {
-                text.match_indices(query)
-                    .map(|(start, matched)| (start, start + matched.len()))
-                    .collect()
-            } else {
-                case_folded_match_ranges(text, query)
-            };
             found.extend(
-                ranges
+                tilo_doc::find::ranges(item.text(), query, options)
                     .into_iter()
-                    .filter(|&(start, end)| !options.whole_word || is_whole_word(text, start, end))
                     .map(|(start, end)| FindMatch { block, start, end }),
             );
         }
@@ -2232,6 +2172,33 @@ impl BlockEditor {
             }
         }
         spans
+    }
+
+    /// What the window's find found, as the app hosting this document answered it: the words,
+    /// how they match, and the match it stands on. `None` closes the find and clears what it
+    /// found, as the bar's Escape does.
+    pub fn set_find_state(&mut self, state: Option<&str>) -> bool {
+        let Some(state) = state else {
+            if !self.window_find && self.find_matches.is_empty() {
+                return false;
+            }
+            <Self as ui::widget::find_bar::Findable>::clear_find(self);
+            return true;
+        };
+        let Ok(state) = serde_json::from_str::<tilo_doc::find::FindState>(state) else {
+            return false;
+        };
+        let options = ui::widget::find_bar::FindOptions {
+            match_case: state.options.case,
+            whole_word: state.options.whole,
+            mode: ui::widget::find_bar::FindMode::Text,
+        };
+        self.window_find = !state.query.is_empty();
+        self.find_matches = self.find_ranges(&state.query, options);
+        self.find_revision = ui::widget::find_bar::Findable::content_revision(self);
+        self.find_active = state.current.checked_sub(1);
+        self.dirty = true;
+        true
     }
 
     pub fn set_find_replace_enabled(&mut self, enabled: bool) {

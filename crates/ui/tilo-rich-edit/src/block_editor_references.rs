@@ -23,11 +23,92 @@ use ui::widget::marks::{MentionColors, MentionPaint};
 
 pub const OPEN_REFERENCE: &str = "open_reference";
 
+/// The actions a document editor contributes to what it is bound to, so every document app has
+/// find and replace with nothing declared in its own package. `find`, `replace` and
+/// `replace_all` are the document's: find answers its matches with or without a window showing
+/// it, and a replacement is one change of the document. `step` and `close` are the window's
+/// view: what one window stands on, which another window of the same document does not share.
+/// Each takes the window that asked, so two windows of one document find independently.
+#[must_use]
+pub fn block_editor_actions() -> Vec<tilo_ui_graph::component::Action> {
+    use tilo_ui_graph::component::{Action, ActionOn, ActionParam, Type};
+
+    let param = |name: &str, doc: &str, ty: Type, default: Option<String>| ActionParam {
+        name: name.to_owned(),
+        doc: doc.to_owned(),
+        ty,
+        default,
+    };
+    let window = || {
+        param(
+            "window",
+            "The window that asked, as its tab's key: another window of the same document keeps its own find. None asks the one the person used last.",
+            Type::Option(Box::new(Type::Text)),
+            None,
+        )
+    };
+    let options = || {
+        param(
+            "options",
+            "How to match, as JSON: `case`, `whole`, `regex` and `hex`, each a flag.",
+            Type::Option(Box::new(Type::Text)),
+            None,
+        )
+    };
+    let with = || param("with", "The words a match takes.", Type::Text, None);
+    vec![
+        Action {
+            name: "find".to_owned(),
+            label: "Find".to_owned(),
+            doc: "Find `query` in the document: answers every match with the block it stands in, its span and a snippet, and shows its match and count in each window that shows the document.".to_owned(),
+            on: ActionOn::Resource,
+            params: vec![
+                param("query", "The words to look for.", Type::Text, None),
+                options(),
+                window(),
+            ],
+            answers: Some(Type::Text),
+        },
+        Action {
+            name: "find_step".to_owned(),
+            label: "Find next".to_owned(),
+            doc: "Step to the next match (`forward`) or the one before, in the window that keeps the find.".to_owned(),
+            on: ActionOn::View,
+            params: vec![param("forward", "The next match, or the one before.", Type::Bool, None), window()],
+            answers: Some(Type::Text),
+        },
+        Action {
+            name: "find_close".to_owned(),
+            label: "Close find".to_owned(),
+            doc: "Close the find in the window, and clear what it found.".to_owned(),
+            on: ActionOn::View,
+            params: vec![window()],
+            answers: None,
+        },
+        Action {
+            name: "replace".to_owned(),
+            label: "Replace".to_owned(),
+            doc: "Replace the match the window stands on with `with`, as one change of the document.".to_owned(),
+            on: ActionOn::Resource,
+            params: vec![with(), window()],
+            answers: Some(Type::Text),
+        },
+        Action {
+            name: "replace_all".to_owned(),
+            label: "Replace all".to_owned(),
+            doc: "Replace every match with `with`, as one change of the document, undone in one step.".to_owned(),
+            on: ActionOn::Resource,
+            params: vec![with(), window()],
+            answers: Some(Type::Text),
+        },
+    ]
+}
+
 /// A document: its paragraphs with their formatting, and each reference in it as the reader's own
 /// inline view of what it refers to (a person with their name, a channel, a task with its number),
 /// resolved under their permissions.
 #[derive(Component, Default)]
-#[component(name = "BlockEditor", role = "Document")]
+#[component(name = "BlockEditor", role = "Document", actions = block_editor_actions)]
 pub struct BlockEditorProps {
     /// The document it edits, as its paragraphs (a `RichText` field).
     #[component(bind(merge = "rich"))]
@@ -203,6 +284,10 @@ pub struct BlockEditorProps {
     /// on a paragraph opens the document.
     #[component(state)]
     pub reveal: Option<String>,
+    /// What the window's find found, as the app that hosts the document answered it: the words,
+    /// how they match, and the match it stands on (`tilo_doc::find::FindState` as JSON). The
+    /// editor paints every match and the one current; `None` closes the find and clears them.
+    pub find: Option<String>,
 }
 
 /// The editor's references: how each reads, where each was painted, and what activating one does.
@@ -548,6 +633,7 @@ impl Described for BlockEditor {
             link: _,
             link_to: _,
             reveal,
+            find,
         } = props;
         let editing = BodyBinding::bound(&rich, &markdown);
         let mut editor = if editing {
@@ -620,6 +706,7 @@ impl Described for BlockEditor {
         // A view opened with a heading asked for, of the note shown before, is just opened; a
         // block asked for by its place is shown.
         editor.reveal_opened(reveal);
+        editor.set_find_state(find.as_deref());
         editor
     }
 
@@ -668,6 +755,7 @@ impl Described for BlockEditor {
             link,
             link_to,
             reveal,
+            find,
         } = props;
         let editing = BodyBinding::bound(&rich, &markdown);
         if editing != self.body.is_some() {
@@ -716,6 +804,7 @@ impl Described for BlockEditor {
         // A view that asks for a heading again changes its count, so the same heading is shown
         // again rather than read as the ask it already answered.
         self.reveal_asked(reveal);
+        let found = self.set_find_state(find.as_deref());
         self.set_pages(pages_of(
             page.as_deref(),
             header.clone(),
@@ -735,7 +824,7 @@ impl Described for BlockEditor {
         let linked = self.link_asked(link, link_to);
         self.publish_headings();
         self.publish_changes();
-        rebound || formatted || inserted || linked || view_only
+        rebound || formatted || inserted || linked || found || view_only
     }
 }
 

@@ -18,11 +18,19 @@ tilo_test_env::scenario! {
     phase find_matches_unicode_safely_and_never_edits_or_moves_the_caret;
     {
         assert_eq!(
-            case_folded_match_ranges("İstanbul CAFÉ café", "i\u{307}"),
+            tilo_doc::find::ranges(
+                "İstanbul CAFÉ café",
+                "i\u{307}",
+                tilo_doc::find::FindOptions::default()
+            ),
             vec![(0, "İ".len())]
         );
         assert_eq!(
-            case_folded_match_ranges("İstanbul CAFÉ café", "CAFÉ"),
+            tilo_doc::find::ranges(
+                "İstanbul CAFÉ café",
+                "CAFÉ",
+                tilo_doc::find::FindOptions::default()
+            ),
             vec![(10, 15), (16, 21)]
         );
 

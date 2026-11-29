@@ -946,6 +946,45 @@ impl Instance {
         true
     }
 
+    /// Tell the editors of `field` of the document published as `resource` what the window's
+    /// find found (`state`, as `tilo_doc::find::FindState` wrote it), or that it closed (`None`).
+    /// Whether an editor was told; one the window does not draw yet is told again by the next
+    /// ask.
+    pub fn set_find(&mut self, resource: &str, field: &str, state: Option<&str>) -> bool {
+        let value =
+            state.map(|state| ui::Value::Opt(Some(Box::new(ui::Value::Text(state.to_owned())))));
+        let mut told = Vec::new();
+        for level in [Level::Root, Level::Detail] {
+            let Some(sent) = self.level_mut(level).and_then(|view| view.sent.as_mut()) else {
+                continue;
+            };
+            let mut editors = Vec::new();
+            field_editors_of(sent, resource, field, &mut Vec::new(), &mut editors);
+            let patches: Vec<ui::Patch> = editors
+                .into_iter()
+                .map(|path| ui::Patch::SetProp {
+                    path,
+                    name: FIND.to_owned(),
+                    value: value.clone(),
+                })
+                .collect();
+            if patches.is_empty() {
+                continue;
+            }
+            for patch in &patches {
+                if patch.clone().apply(sent).is_err() {
+                    tracing::debug!("a find did not apply to the tree sent");
+                }
+            }
+            told.push(ToUi::Patch { level, patches });
+        }
+        if told.is_empty() {
+            return false;
+        }
+        self.out.extend(told);
+        true
+    }
+
     /// The opens the views asked for.
     pub(super) fn follow_opens(&mut self) {
         let mut opens = Vec::new();
@@ -1370,6 +1409,32 @@ fn referred_items(host: &Host, item: &ResourceRef) -> Vec<ResourceRef> {
 
 /// The state or prop of an editor that names the place it shows.
 const REVEAL: &str = "reveal";
+
+/// The prop of a document editor that carries what the window's find found.
+pub const FIND: &str = "find";
+
+/// The editors under `node` (at `path` from the root) bound to `field` of the resource published
+/// as `resource`: each one's path.
+fn field_editors_of(
+    node: &ui::Node,
+    resource: &str,
+    field: &str,
+    path: &mut Vec<String>,
+    out: &mut Vec<Vec<String>>,
+) {
+    if let Some((target, bound)) = node.binding.as_ref().and_then(ui::Binding::field)
+        && target == resource
+        && bound == field
+        && ui::description(&node.kind).is_some_and(|described| described.prop(FIND).is_some())
+    {
+        out.push(path.clone());
+    }
+    for child in &node.children {
+        path.push(child.key.clone());
+        field_editors_of(child, resource, field, path, out);
+        path.pop();
+    }
+}
 
 /// What an editor's `reveal` that names a block by its place in the text starts with; a
 /// heading's place among the headings is the bare number, and a code editor's is `line:column`.

@@ -368,6 +368,8 @@ pub(crate) struct Checker<'a> {
     protected: BTreeSet<String>,
     /// (the view showing, the view it shows) for each view a view embeds.
     view_edges: Vec<(String, String)>,
+    /// The actions the components a view places contribute to the field they are bound to.
+    contributed: Vec<ir::Contributed>,
     /// The module's functions whose body is one expression, by name: their parameters and that
     /// expression, which a lambda the store answers reads in place of a call to one
     /// ([`crate::search::lambda_pred_with`]).
@@ -485,6 +487,7 @@ fn lower(
         showing_result: false,
         protected: BTreeSet::new(),
         view_edges: Vec::new(),
+        contributed: Vec::new(),
         answers: answers(module),
         ops: std::collections::HashMap::new(),
         control_keys: Vec::new(),
@@ -744,6 +747,7 @@ fn lower(
         words: c.words,
         capture_protected,
         view_calls,
+        contributed: c.contributed,
     };
     let shown = c.shown;
     // Every prop a view gives a described component is one that component declares.
@@ -769,6 +773,7 @@ pub fn check_block_expr(env: &Env, e: &ast::Expr, diags: &mut Vec<Diagnostic>) -
         words: Vec::new(),
         protected: BTreeSet::new(),
         view_edges: Vec::new(),
+        contributed: Vec::new(),
         offers: Vec::new(),
         last_writes: Vec::new(),
         at: None,
@@ -811,6 +816,7 @@ pub fn check_block_expr(env: &Env, e: &ast::Expr, diags: &mut Vec<Diagnostic>) -
             words: Vec::new(),
             capture_protected: Vec::new(),
             view_calls: Vec::new(),
+            contributed: Vec::new(),
         },
         ty,
         suggested: proposal,
@@ -833,6 +839,7 @@ pub fn check_block_ui(env: &Env, body: &[ast::UiStmt], diags: &mut Vec<Diagnosti
         words: Vec::new(),
         protected: BTreeSet::new(),
         view_edges: Vec::new(),
+        contributed: Vec::new(),
         offers: Vec::new(),
         last_writes: Vec::new(),
         at: None,
@@ -861,6 +868,7 @@ pub fn check_block_ui(env: &Env, body: &[ast::UiStmt], diags: &mut Vec<Diagnosti
             words: Vec::new(),
             capture_protected: Vec::new(),
             view_calls: Vec::new(),
+            contributed: Vec::new(),
         },
         ty: Ty::View,
         suggested: false,

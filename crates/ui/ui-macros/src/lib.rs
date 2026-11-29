@@ -113,6 +113,9 @@ struct Head {
     attaches: bool,
     /// Why the gallery cannot show it, when it cannot: `#[component(not_in_gallery = "…")]`.
     not_in_gallery: Option<String>,
+    /// The function answering the actions the component contributes to what it is bound to:
+    /// `#[component(actions = block_editor_actions)]`.
+    actions: Option<syn::Expr>,
 }
 
 /// What a field is.
@@ -199,9 +202,11 @@ fn head_of(attrs: &[Attribute]) -> syn::Result<Head> {
                     return Err(meta.error("say why the gallery cannot show it"));
                 }
                 head.not_in_gallery = Some(reason);
+            } else if meta.path.is_ident("actions") {
+                head.actions = Some(meta.value()?.parse::<syn::Expr>()?);
             } else {
                 return Err(meta.error(
-                    "a component takes `name = \"..\"`, `role = \"..\"`, `label = \"..\"`, `presents = \"..\"`, `attaches` and `not_in_gallery = \"..\"`",
+                    "a component takes `name = \"..\"`, `role = \"..\"`, `label = \"..\"`, `presents = \"..\"`, `attaches`, `not_in_gallery = \"..\"` and `actions = f`",
                 ));
             }
             Ok(())
@@ -415,6 +420,12 @@ fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
     let presents = option_tokens(head.presents.as_deref());
     let attaches = head.attaches;
     let not_in_gallery = option_tokens(head.not_in_gallery.as_deref());
+    // The actions it contributes to what it is bound to: a function of its own, so a component
+    // that contributes none writes none.
+    let actions = head
+        .actions
+        .as_ref()
+        .map_or_else(|| quote!(vec![]), |path| quote!((#path)()));
     // A component of no parts reads nothing into its props.
     let binding = if reads.is_empty() {
         quote!(let _ = source; let props)
@@ -435,6 +446,7 @@ fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
                     events: vec![#(#events),*],
                     bindings: vec![#(#bindings),*],
                     state: vec![#(#states),*],
+                    actions: #actions,
                     semantics: #k::Semantics {
                         role: #role.into(),
                         label: #label,

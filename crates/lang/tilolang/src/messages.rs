@@ -821,6 +821,7 @@ mod tests {
             shows: Vec::new(),
             places: Vec::new(),
             capture_protected: false,
+            contributed: Vec::new(),
         });
         meta
     }

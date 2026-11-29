@@ -184,6 +184,24 @@ pub struct Module {
     /// Each call of one view from another, the caller first: the nested views that stand in a
     /// view's frame.
     pub view_calls: Vec<(String, String)>,
+    /// The actions the components a view places contribute to the record field they are bound to,
+    /// in the order the view places them.
+    pub contributed: Vec<Contributed>,
+}
+
+/// The actions a described component contributes to a record field a view binds it to: what a
+/// document editor's find and replace are, published on every record that shows an editor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Contributed {
+    /// The view that places the component.
+    pub view: String,
+    /// The declared name of the type whose field it is bound to.
+    pub ty: String,
+    /// The field's id.
+    pub field: String,
+    /// The component's name, as its description declares it.
+    pub component: String,
+    pub actions: Vec<tilo_ui_graph::component::Action>,
 }
 
 /// An argument of an action a view applies that computes from view state (`set(open, not open)`),

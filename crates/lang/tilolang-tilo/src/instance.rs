@@ -1092,12 +1092,70 @@ impl Instance {
         reads
     }
 
+    /// The root and the view the window opens over, by name.
+    #[must_use]
+    pub fn root_view(&self) -> &RootView {
+        &self.root_view
+    }
+
+    /// The resources the window shows now: its root and, once one is open, the item beside it
+    /// or the page it opened.
+    #[must_use]
+    pub fn shown_targets(&self) -> Vec<ResourceRef> {
+        let mut out = Vec::new();
+        for shown in [self.root.as_ref(), self.detail.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            out.push(shown.target.clone());
+            out.extend(shown.in_place.clone());
+        }
+        out
+    }
+
     /// The root view's tree, as the runtime holds it.
     #[must_use]
     pub fn root_tree(&self) -> Option<UiNode> {
         self.root
             .as_ref()
             .map(|view| view.view.borrow().tree().clone())
+    }
+
+    /// Type `query` into the window's search: the frame hears its `search` event where it stands,
+    /// narrowing what it lists as the person typing there would. Whether a view took it.
+    pub fn fire_search(&mut self, query: &str) -> bool {
+        for level in [Level::Root, Level::Detail] {
+            let Some(key) = self
+                .level(level)
+                .and_then(|shown| search_node(shown.view.borrow().tree()))
+            else {
+                continue;
+            };
+            let value = ui::Value::Text(query.to_owned());
+            let mut ran = None;
+            let fired = self
+                .fire(level, &key, "search", Some(&value), None, &mut ran)
+                .is_ok();
+            // What the event changed of the view is shown now, so the list's rows are counted
+            // from what the app answered rather than from the frame before it.
+            self.poll_views();
+            return fired;
+        }
+        false
+    }
+
+    /// How many rows each list the `level` shows holds now, in the order the views list them: what
+    /// the window's search counts of before and after it narrows them.
+    #[must_use]
+    pub fn list_lengths(&self, level: Level) -> Vec<usize> {
+        let Some(shown) = self.level(level) else {
+            return Vec::new();
+        };
+        let lists = virtual_list_paths(shown.view.borrow().tree());
+        lists
+            .into_iter()
+            .filter_map(|(list, _)| shown.lists.get(&list).map(ListRows::len))
+            .collect()
     }
 
     /// The detail view's tree, as the runtime holds it.
@@ -3698,6 +3756,15 @@ fn announces_saving(message: &ToApp) -> bool {
         message,
         ToApp::Fire { .. } | ToApp::FormSubmit { .. } | ToApp::Undo | ToApp::Redo
     )
+}
+
+/// The key of the node in `tree` that hears the window's `search`, if any: the frame the view
+/// stands in, as the window's bar tells it what the person typed.
+fn search_node(tree: &UiNode) -> Option<String> {
+    if tree.events.contains_key("search") {
+        return Some(tree.key.clone());
+    }
+    tree.children.iter().find_map(search_node)
 }
 
 /// The resource an action returned, as itself or inside an optional: an action that may make

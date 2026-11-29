@@ -562,9 +562,39 @@ fn template_views(
                 shows: shows_of(shows, &id, &v.name.name, app),
                 places: Vec::new(),
                 capture_protected: false,
+                contributed: Vec::new(),
             })
         })
         .collect()
+}
+
+/// The actions the components `view` places contribute to the fields they are bound to: each
+/// field once, however many of the view's parts place an editor on it.
+fn contributed_of(ir: &crate::ir::Module, view: &str) -> Vec<crate::meta::ContributedMeta> {
+    let mut found: Vec<crate::meta::ContributedMeta> = Vec::new();
+    for component in ir.contributed.iter().filter(|made| made.view == view) {
+        let held = found.iter_mut().find(|meta| {
+            meta.ty == component.ty
+                && meta.field == component.field
+                && meta.component == component.component
+        });
+        match held {
+            Some(meta) => {
+                for action in &component.actions {
+                    if !meta.actions.iter().any(|have| have.name == action.name) {
+                        meta.actions.push(action.clone());
+                    }
+                }
+            }
+            None => found.push(crate::meta::ContributedMeta {
+                ty: component.ty.clone(),
+                field: component.field.clone(),
+                component: component.component.clone(),
+                actions: component.actions.clone(),
+            }),
+        }
+    }
+    found
 }
 
 /// The ids of the views `view` calls, in the order it calls them: the views that stand in its
@@ -613,6 +643,7 @@ fn row_views(
             shows: Vec::new(),
             places: Vec::new(),
             capture_protected: ir.capture_protected.contains(&v.id),
+            contributed: Vec::new(),
         })
         .collect()
 }
@@ -1027,6 +1058,7 @@ fn build_meta(
                         shows: Vec::new(),
                         places: Vec::new(),
                         capture_protected: ir.capture_protected.contains(&v.id),
+                        contributed: Vec::new(),
                     });
                 }
             }
@@ -1059,6 +1091,7 @@ fn build_meta(
                     shows: shows_of(shows, &c.id, &c.name, app),
                     places: places_of(&ir.places, c, app),
                     capture_protected: ir.capture_protected.contains(&c.id),
+                    contributed: contributed_of(ir, &c.id),
                 });
             }
             Item::Fn(f) => {

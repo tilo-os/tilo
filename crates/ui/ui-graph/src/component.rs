@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The version of the description format: a change to the shape of [`Description`] bumps it.
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 11;
 
 /// The prop a component carries when its block gives such a part: the row offers to open into its
 /// document, which comes once it is open.
@@ -149,6 +149,10 @@ pub struct Description {
     pub bindings: Vec<Binding>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub state: Vec<State>,
+    /// The actions the component contributes to what it is bound to, which people, agents, search
+    /// and the palette reach like an app's own: what a document editor's find and replace are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<Action>,
     pub semantics: Semantics,
 }
 
@@ -177,6 +181,11 @@ impl Description {
     #[must_use]
     pub fn binding(&self, name: &str) -> Option<&Binding> {
         self.bindings.iter().find(|b| b.name == name)
+    }
+
+    #[must_use]
+    pub fn action(&self, name: &str) -> Option<&Action> {
+        self.actions.iter().find(|a| a.name == name)
     }
 
     #[must_use]
@@ -364,6 +373,51 @@ pub enum Merge {
     Splice,
     /// Rich text: its paragraphs spliced and its marks set, never written over.
     Rich,
+}
+
+/// An action a component contributes to what it is bound to, declared once with the component so
+/// every app that places it has it: a document editor's find, step, close, replace and replace-all.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Action {
+    /// Its verb (`find`), the settled address's last part (`so.tilo.notes/notes/n1#find`).
+    pub name: String,
+    /// What people read it as, and what search finds it by: `Find`, `Replace all`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    pub doc: String,
+    /// What it acts on.
+    pub on: ActionOn,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<ActionParam>,
+    /// What it answers, when it answers a value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<Type>,
+}
+
+/// What a contributed action acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionOn {
+    /// The record whose field the component is bound to: its changes are the document's, in its
+    /// history and undo.
+    Resource,
+    /// The window's view of that record: what a person sees in one window, which another window
+    /// of the same record does not share and the record never keeps.
+    View,
+}
+
+/// A parameter a contributed action takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionParam {
+    pub name: String,
+    pub doc: String,
+    #[serde(rename = "type")]
+    pub ty: Type,
+    /// The value it takes when the caller gives none, as JSON text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
 }
 
 /// What a widget keeps between frames (scroll, selection, caret, expansion). It is lens state:

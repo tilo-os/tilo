@@ -2789,3 +2789,106 @@ d-vyjuo52r = Zeile einer Person
     .w-their-changes-for = Ihre Änderungen für { $name }
     .w-open-what-changed-lately = Öffnen, was { $name } zuletzt geändert hat
 
+
+d-d62hbser = Fensterfrage
+    .noun = { $count ->
+        [one] Fensterfrage
+       *[other] Fensterfragen
+    }
+
+d-a6ysojhb = Fenster
+
+d-iodxvgtf = Ersetzungsfrage
+    .noun = { $count ->
+        [one] Ersetzungsfrage
+       *[other] Ersetzungsfragen
+    }
+
+d-dscsabro = Ersetzen durch
+
+d-nh54f6od = Fenster
+
+d-o7vjltts-filter-forward = Vorwärts
+
+d-gf27gn4d = Suchoptionen
+    .doc = Die Optionen, unter denen eine Suche läuft, so wie die App sie liest.
+    .noun = { $count ->
+        [one] Suchoption
+       *[other] Suchoptionen
+    }
+
+d-h64x2pq4 = Groß- und Kleinschreibung
+
+d-f7fbvdf6 = Ganze Wörter
+
+d-gf27gn4d-filter-case = Groß- und Kleinschreibung
+
+d-gf27gn4d-filter-whole = Ganze Wörter
+
+d-yt6j7rov = Suche aufrufen
+    .doc = Sucht `query` im Dokument, das das Fenster zeigt, so wie `case` und `whole` es sagen, und legt die Antwort in der eigenen Suche des Fensters ab.
+
+d-yt6j7rov-w = Fenster
+
+d-yt6j7rov-query = Suchbegriff
+
+d-yt6j7rov-case = Groß- und Kleinschreibung
+
+d-yt6j7rov-whole = Ganze Wörter
+
+d-4rugc4hs = Suche einstellen
+    .doc = Stellt eine der Suchoptionen um, Groß- und Kleinschreibung oder ganze Wörter, und fragt die App erneut mit dem Suchbegriff der Person: die Antwort trägt die Optionen, die das Menü als gewählt zeigt.
+
+d-4rugc4hs-w = Fenster
+
+d-4rugc4hs-chosen = Gewählt
+
+d-4rugc4hs-query = Suchbegriff
+
+d-4rugc4hs-case = Groß- und Kleinschreibung
+
+d-4rugc4hs-whole = Ganze Wörter
+
+d-odecyts6 = Suche weiter
+    .doc = Geht in der Suche des Fensters zum nächsten Treffer oder zum vorigen.
+
+d-odecyts6-w = Fenster
+
+d-odecyts6-forward = Vorwärts
+
+d-miwvwf4m = Suche ersetzen
+    .doc = Ersetzt den Treffer, auf dem die Suche des Fensters steht, oder jeden Treffer, durch `with`.
+
+d-miwvwf4m-w = Fenster
+
+d-miwvwf4m-with = Ersetzen durch
+
+d-miwvwf4m-all = Alle
+
+d-5j4hszqg = Suche schließen
+    .doc = Schließt die Suche des Fensters und mit ihr das Feld der Leiste.
+
+d-5j4hszqg-w = Fenster
+
+d-b4kn5is2 = Suchanfrage
+    .doc = Die Argumente eines Suchaufrufs, so wie die eigene Aktion der App sie nimmt.
+    .noun = { $count ->
+        [one] Suchanfrage
+       *[other] Suchanfragen
+    }
+
+d-o7qndmky = Suchbegriff
+
+d-d2laqrfo = Optionen
+
+d-xy4laetb = Fenster
+
+d-o7vjltts = Schrittfrage
+    .noun = { $count ->
+        [one] Schrittfrage
+       *[other] Schrittfragen
+    }
+
+d-kk4alxga = Vorwärts
+
+d-3lu6wcs3 = Fenster

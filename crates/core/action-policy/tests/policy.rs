@@ -182,6 +182,43 @@ fn an_agent_reaches_workspace_mail_through_a_grant_scoped_to_mail() {
     );
 }
 
+/// A document editor's find searches the document it stands on, which is a read of that
+/// document: an agent its person admits is refused the find where the document is not shared
+/// with it, and reaches it through a grant on the document like any other read.
+#[test]
+fn an_agent_without_a_grant_is_refused_a_contributed_find_on_a_document() {
+    let note = TreePath::workspace("r")
+        .app("so.tilo.notes")
+        .resource("note");
+    let key = Grantee::member(tilo_member_types::MemberId::agent("key", ALICE));
+    let mut grants = roles::workspace_role_grants("r", &alice());
+    assert_eq!(
+        decide(
+            &grants,
+            std::slice::from_ref(&key),
+            &note,
+            ActionKind::Read,
+            &cx()
+        )
+        .answer,
+        Answer::Deny,
+        "find reads the note, and nothing of it is shared with the agent"
+    );
+    grants.push(Grant::new(
+        "key-note",
+        key.clone(),
+        note.clone(),
+        KindSet::READ,
+        Answer::Allow,
+        alice(),
+    ));
+    assert_eq!(
+        decide(&grants, &[key], &note, ActionKind::Read, &cx()).answer,
+        Answer::Allow,
+        "a grant on the note opens its find"
+    );
+}
+
 const ANSWERS: [Answer; 3] = [Answer::Deny, Answer::Ask, Answer::Allow];
 
 tilo_test_env::scenario! {

@@ -702,6 +702,15 @@ pub struct ActionTypes {
     outside_origin: bool,
 }
 
+/// An action a component contributes to a field of a type, as the app publishes it on each
+/// resource of the type.
+struct ContributedAction {
+    /// The verb it is called by (`find`), the settled address's last part.
+    action: tilo_ui_graph::component::Action,
+    /// The id of the field it acts on.
+    field: String,
+}
+
 /// The action types of the resources of one tilolang type.
 struct TypeActions {
     /// The direct edits ([`edit_types`]), which every document of the type offers, root and
@@ -709,6 +718,9 @@ struct TypeActions {
     edits: Vec<Arc<ActionType>>,
     /// The actions whose target is the type.
     actions: Vec<Arc<ActionType>>,
+    /// The actions the components bound to a field of the type contribute: a document editor's
+    /// find and replace, each published on every resource of the type.
+    contributed: Vec<ContributedAction>,
     /// The views that show a resource of the type, each with the action that opens it through
     /// that view, when that is not the resource's own `open` ([`views_of`]).
     views: Vec<(ResourceViewSpec, Option<Arc<ActionType>>)>,
@@ -752,11 +764,34 @@ impl ActionTypes {
                 })
                 .map(|action| action_type(meta, &kind, action, planner, words))
                 .collect();
+            let contributed = meta
+                .views
+                .iter()
+                .flat_map(|view| view.contributed.iter())
+                .filter(|made| made.ty == declared.name)
+                .flat_map(|made| {
+                    made.actions.iter().map(move |action| ContributedAction {
+                        action: action.clone(),
+                        field: made.field.clone(),
+                    })
+                })
+                // One verb, however many editors one view places: two windows of a note find
+                // with the document's one find.
+                .fold(Vec::new(), |mut kept: Vec<ContributedAction>, action| {
+                    if !kept
+                        .iter()
+                        .any(|have| have.action.name == action.action.name)
+                    {
+                        kept.push(action);
+                    }
+                    kept
+                });
             on_type.insert(
                 declared.name.clone(),
                 TypeActions {
                     edits: edit_types(meta, &declared.name, planner),
                     actions,
+                    contributed,
                     views: views_of(meta, &declared.name, words),
                     places: places_of(meta, declared, words),
                     named: ResourceType {
@@ -828,9 +863,10 @@ impl ActionTypes {
                 .tags
                 .push(tilo_actions::UNTRUSTED_CONTENT_TAG.to_owned());
         }
-        let mut resource = ResourceSpec::new(published, self.meta.kind_of(type_name), label)
-            .with_action(open)
-            .with_action(read);
+        let mut resource =
+            ResourceSpec::new(published.clone(), self.meta.kind_of(type_name), label)
+                .with_action(open)
+                .with_action(read);
         let Some(of_type) = self.on_type.get(type_name) else {
             return resource;
         };
@@ -860,7 +896,111 @@ impl ActionTypes {
         for ty in of_type.edits.iter().chain(&of_type.actions) {
             resource = resource.with_action(ty.bind(target.clone()));
         }
+        // What the components bound to a field of the type contribute, on every resource of it:
+        // a document editor's find and replace, addressed `<app>/<type>/<id>#<verb>`.
+        for contributed in &of_type.contributed {
+            resource = resource.with_action(contributed_spec(
+                &self.meta.app,
+                type_name,
+                &published,
+                contributed,
+            ));
+        }
         resource
+    }
+}
+
+/// The spec of an action a component contributes to a field of the resource `published`: called
+/// by its verb (`find`), it encodes what the app's own process answers
+/// ([`crate::action::CONTRIBUTED_ACTION_TYPE`]) — the verb, the field, the resource and the
+/// arguments the caller gave. A caller reaches it as any action, under
+/// `<app>/<type>/<id>#<verb>`.
+fn contributed_spec(
+    app: &str,
+    type_name: &str,
+    published: &str,
+    contributed: &ContributedAction,
+) -> ActionSpec {
+    let action = &contributed.action;
+    let label = if action.label.is_empty() {
+        tilolang::meta::in_words(&action.name)
+    } else {
+        action.label.clone()
+    };
+    let placeholder = if action.doc.is_empty() {
+        label.clone()
+    } else {
+        tilo_ui_graph::component::first_line(&action.doc).to_owned()
+    };
+    let params: Vec<ActionParam> = action
+        .params
+        .iter()
+        .map(|param| {
+            let (ty, required) = contributed_param_type(&param.ty);
+            if required {
+                ActionParam::required_owned(param.name.clone(), ty, param.doc.clone())
+            } else {
+                ActionParam::optional_owned(param.name.clone(), ty, param.doc.clone())
+            }
+        })
+        .collect();
+    let verb = action.name.clone();
+    let on = action.on;
+    let field = contributed.field.clone();
+    let (app, type_name, published) = (app.to_owned(), type_name.to_owned(), published.to_owned());
+
+    let build = move |_target: &Target, args: &ActionArgs| {
+        let payload = serde_json::json!({
+            "verb": verb,
+            "on": on,
+            "app": app,
+            "type": type_name,
+            "resource": published,
+            "field": field,
+            "arguments": args.to_json(),
+        });
+        EncodedAction {
+            type_id: crate::action::CONTRIBUTED_ACTION_TYPE.to_owned(),
+            payload: serde_json::to_vec(&payload).unwrap_or_default(),
+        }
+    };
+    let spec = ActionSpec::typed_on(
+        action.name.clone(),
+        label,
+        placeholder,
+        ExecutionLocus::ClientLocal,
+        params,
+        build,
+    );
+    if action.doc.is_empty() {
+        spec
+    } else {
+        spec.with_description(tilo_ui_graph::component::first_line(&action.doc).to_owned())
+    }
+}
+
+/// The kind of value a component's contributed action takes: text, a flag or a number, and
+/// whether the caller must give it (its type is not an option).
+fn contributed_param_type(ty: &tilo_ui_graph::component::Type) -> (ParamType, bool) {
+    use tilo_ui_graph::component::Type;
+    match ty {
+        Type::Text
+        | Type::Resource
+        | Type::Actor
+        | Type::Time
+        | Type::Icon
+        | Type::Picture
+        | Type::File
+        | Type::RichText
+        | Type::Enum => (ParamType::Text, true),
+        Type::Int => (ParamType::Integer, true),
+        Type::Float => (ParamType::Number, true),
+        Type::Bool => (ParamType::Boolean, true),
+        Type::Option(inner) => (contributed_param_type(inner).0, false),
+        Type::List(_) | Type::Set(_) => (ParamType::Array, true),
+        Type::Map { .. } | Type::Choice { .. } | Type::Cases { .. } | Type::Action | Type::Link => {
+            (ParamType::Object, true)
+        }
     }
 }
 
