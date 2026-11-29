@@ -284,6 +284,44 @@ impl Inner {
         page
     }
 
+    /// The search of `workspace_id` as `caller` finds `needle` there, saying `notice` over what
+    /// it found when there is one.
+    fn search_page(
+        &self,
+        workspace_id: WorkspaceId,
+        (dispatch, caller): (SessionHost, &Caller),
+        needle: &str,
+        notice: Option<String>,
+    ) -> OpenedPage {
+        let mut search = Search {
+            workspace_id,
+            dispatch,
+            caller: caller.clone(),
+            rows: Vec::new(),
+            notes: None,
+            notice: None,
+            copy: None,
+            asking: None,
+            pending: None,
+            signing: None,
+            waiting: None,
+            waiting_asked: None,
+            needle: String::new(),
+        };
+        search.find(needle);
+        search.notice = notice;
+        let body = search_body(needle, &search.results());
+        let page = self.hold(Held::Search(Box::new(search)));
+        OpenedPage {
+            page,
+            title: "Search".to_owned(),
+            css: page_css() + HOME_CSS + SEARCH_CSS,
+            body,
+            // A row's run is the search's own call, which signs nothing of the page.
+            app: String::new(),
+        }
+    }
+
     fn open_page(
         &self,
         workspace_id: WorkspaceId,
@@ -292,34 +330,34 @@ impl Inner {
     ) -> Result<OpenedPage, PageRefusal> {
         let (workspace, dispatch, caller) = self.run(workspace_id, reader)?;
         let caller = &caller;
+        // The app an app's page shows, among those its person may open. A page of one the
+        // workspace does not have for them says so, in the search they can find what they meant
+        // in, rather than refusing the page.
+        let names_app = address.app != SEARCH_APP && address.app != DESKTOP && !address.is_home();
+        let named = if names_app {
+            match app_named(&dispatch, caller, &address.app) {
+                Ok(app_id) => Some(app_id),
+                Err(PageRefusal::NoSuchApp) => None,
+                Err(refusal) => return Err(refusal),
+            }
+        } else {
+            None
+        };
         if address.app == SEARCH_APP {
-            let mut search = Search {
-                workspace_id,
-                dispatch,
-                caller: caller.clone(),
-                rows: Vec::new(),
-                notes: None,
-                notice: None,
-                copy: None,
-                asking: None,
-                pending: None,
-                signing: None,
-                waiting: None,
-                waiting_asked: None,
-                needle: String::new(),
-            };
             let needle = address.show.as_deref().unwrap_or_default();
-            search.find(needle);
-            let body = search_body(needle, &search.results());
-            let page = self.hold(Held::Search(Box::new(search)));
-            return Ok(OpenedPage {
-                page,
-                title: "Search".to_owned(),
-                css: page_css() + HOME_CSS + SEARCH_CSS,
-                body,
-                // A row's run is the search's own call, which signs nothing of the page.
-                app: String::new(),
-            });
+            return Ok(self.search_page(workspace_id, (dispatch, caller), needle, None));
+        }
+        if names_app && named.is_none() {
+            let notice = format!(
+                "{} could not be opened: this workspace doesn't have it",
+                field_title(page_app_name(&address.app))
+            );
+            return Ok(self.search_page(
+                workspace_id,
+                (dispatch, caller),
+                &address.app,
+                Some(notice),
+            ));
         }
         let views = self
             .views
@@ -361,11 +399,7 @@ impl Inner {
                 app: tilo_app_host::shell::SHELL_APP.to_owned(),
             });
         }
-        let app_id = if address.app == DESKTOP {
-            tilo_app_host::shell::SHELL_APP.to_owned()
-        } else {
-            app_named(&dispatch, caller, &address.app)?
-        };
+        let app_id = named.unwrap_or_else(|| tilo_app_host::shell::SHELL_APP.to_owned());
         let OpenedView {
             window,
             wells,

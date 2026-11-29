@@ -889,8 +889,8 @@ fn a_second_window_of_a_started_app_reaches_the_devices_engine() {
 }
 
 /// A page of an app this computer has, but the workspace was never told of, says the app could
-/// not be opened, rather than waiting for a window that never comes: the app's root is kept in
-/// the workspace, which refuses it where the app is not installed there.
+/// not be opened, rather than refusing the page or waiting for a window that never comes: a
+/// person on another device is offered only the apps the workspace runs.
 #[test]
 fn a_page_of_an_app_the_workspace_does_not_have_says_why() {
     host::run_with(&["migrate"], |host| async move {
