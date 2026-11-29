@@ -1415,6 +1415,9 @@ impl HostedWorkspace {
             .map(|write| (write.change.hash().0, self.resources.written_kinds(write)))
             .filter(|(_, kinds)| !kinds.is_empty())
             .collect();
+        // Signed once, where it is numbered: a drafted envelope is signed by nothing that
+        // reads it before [`Self::admit_resource_write`] numbers it, and numbering signs what
+        // the reserved sequence changed.
         envelopes
             .into_iter()
             .map(|mut envelope| {
@@ -1426,8 +1429,6 @@ impl HostedWorkspace {
                 if envelope.encryption.is_some() {
                     peer.name_record_kinds((app, &write.doc), &mut envelope, &kinds);
                 }
-                collab_types::sign_op(&mut envelope, &*device.signer)
-                    .map_err(|error| error.to_string())?;
                 Ok(envelope)
             })
             .collect()

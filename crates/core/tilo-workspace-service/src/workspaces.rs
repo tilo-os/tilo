@@ -2538,12 +2538,12 @@ impl Workspaces {
             floor,
             count,
         );
+        // Signed here, once: an envelope is drafted unsigned, and this is where it takes the
+        // number its signature names and is signed as this device's write of the record.
         for (drafted, envelope) in envelopes.iter_mut().enumerate() {
             let seq = start.saturating_add(u64::try_from(drafted).unwrap_or(u64::MAX));
-            if envelope.seq != seq {
-                envelope.seq = seq;
-                collab_types::sign_op(envelope, signer).map_err(|error| error.to_string())?;
-            }
+            envelope.seq = seq;
+            collab_types::sign_op(envelope, signer).map_err(|error| error.to_string())?;
         }
         Ok(())
     }
