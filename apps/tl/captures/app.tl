@@ -501,6 +501,9 @@ fn kind_at(c: session.Captures, x: Float, y: Float) -> Text {
         let on_right = (x - right).abs() <= reach
         let on_top = (y - top).abs() <= reach
         let on_bottom = (y - bottom).abs() <= reach
+        // An edge's handle stands on that edge alone, not on a line across the whole display.
+        let along_x = x >= left - reach and x <= right + reach
+        let along_y = y >= top - reach and y <= bottom + reach
         if on_left and on_top {
             "nw"
         } else if on_right and on_top {
@@ -509,13 +512,13 @@ fn kind_at(c: session.Captures, x: Float, y: Float) -> Text {
             "se"
         } else if on_left and on_bottom {
             "sw"
-        } else if on_left {
+        } else if on_left and along_y {
             "w"
-        } else if on_right {
+        } else if on_right and along_y {
             "e"
-        } else if on_top {
+        } else if on_top and along_x {
             "n"
-        } else if on_bottom {
+        } else if on_bottom and along_x {
             "s"
         } else if x > left and x < right and y > top and y < bottom { "move" } else { "new" }
     }

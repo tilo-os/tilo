@@ -950,6 +950,66 @@ fn selection(session: &Session) -> serde_json::Value {
         .map_or(serde_json::Value::Null, |read| read["selection"].clone())
 }
 
+/// Two areas drawn one after another are both the selection, and the app that asked for an
+/// area gets them side by side, as it got several from the bar this build drew itself.
+#[test]
+fn several_areas_drawn_are_one_picture_for_the_app() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let (mut session, capture) = asking_session(pictures.path(), directory.path());
+    settle(&mut session, 4);
+    let other = session.handle().displays()[1];
+    assert!(session.handle().focus_display(other));
+    let _client = mapped(&mut session, "org.example.Terminal");
+    settle(&mut session, 2);
+    let (_, (x, y, _, _)) = window(session.compositor(), "org.example.Terminal")
+        .expect("the compositor shows the window");
+
+    let shell = quiet_shell(&mut session, "HDMI-A-1");
+    let asking = ask_in_background(&capture, CaptureTarget::Area);
+    bar_up(&mut session, "HDMI-A-1", &shell);
+    let x = f64::from(x);
+    let y = f64::from(y);
+    draw(&mut session, (x + 40.0, y + 30.0), (x + 140.0, y + 130.0));
+    until(&mut session, "the first area is the selection", |session| {
+        selection(session)
+            .as_array()
+            .is_some_and(|numbers| numbers.len() == 4)
+    });
+    draw(&mut session, (x + 200.0, y + 30.0), (x + 300.0, y + 130.0));
+    until(&mut session, "both areas are the selection", |session| {
+        selection(session)
+            .as_array()
+            .is_some_and(|numbers| numbers.len() == 8)
+    });
+    let numbers: Vec<i64> = selection(&session)
+        .as_array()
+        .expect("the selection")
+        .iter()
+        .filter_map(serde_json::Value::as_i64)
+        .collect();
+    assert_eq!(&numbers[2..4], [100, 100], "the first area's size");
+    assert_eq!(&numbers[6..8], [100, 100], "the second area's size");
+    assert_eq!(numbers[1], numbers[5], "both stand at the same height");
+    assert_eq!(
+        numbers[4] - numbers[0],
+        160,
+        "the second is 160 pixels to the first's right"
+    );
+    tap(&mut session, super::keys::ENTER);
+
+    let shown = answered(&mut session, asking).expect("the picture the app asked for");
+    let picture = image::open(&shown).expect("a picture").to_rgba8();
+    assert_eq!(
+        picture.dimensions(),
+        (200, 100),
+        "the two areas side by side"
+    );
+    bar_down(&mut session, "HDMI-A-1", &shell);
+}
+
 /// The arrow keys move the area the person drew, a held Shift by ten pixels, and Backspace
 /// takes it away, as they did on the bar this build drew itself.
 #[test]
