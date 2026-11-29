@@ -588,6 +588,31 @@ impl ServiceWorkspaces {
         }
     }
 
+    /// What reads `workspace`'s policy together with the person its copy here knows `device` as:
+    /// whom the device's file actions there are made for and shown to. `None` while the copy is
+    /// not here, its policy does not read, or it names the device as no one's.
+    pub(crate) fn admitting(
+        &self,
+        workspace: WorkspaceId,
+        device: [u8; 32],
+    ) -> impl Fn() -> Option<(
+        tilo_action_policy::WorkspacePolicy,
+        tilo_member_types::MemberId,
+    )> + Send
+    + Sync
+    + 'static {
+        let copies = self.copies().clone();
+        move || {
+            let copy = copies.copy_now(workspace)?;
+            let person = copy.peer.person_of_device(&device)?;
+            let policy = copy.peer.governance().member_policy().ok()?;
+            Some((
+                policy,
+                tilo_member_types::MemberId::person(tilo_member_types::PersonId::from_root(person)),
+            ))
+        }
+    }
+
     /// `workspace`'s replica as this device holds it: its member copy, or the
     /// workspace the service hosts here.
     pub(crate) fn peer(&self, workspace: WorkspaceId) -> Option<Arc<StatePeer>> {

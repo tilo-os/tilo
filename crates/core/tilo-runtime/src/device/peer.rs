@@ -416,16 +416,13 @@ impl Peer {
         (folder_name, at): (&str, &Path),
     ) -> anyhow::Result<Held> {
         let workspace = entry.workspace;
-        // Every write is the workspace's to take, as its policy reads on this device's copy now: a
-        // role changed or a grant taken back answers at the next write, never at mount time.
-        let admission = Arc::new(
-            tilo_fs::admission::FileAdmission::new(
-                &hex::encode(own.device_cert().user_public_key),
-                Box::new(own.policy_of(workspace)),
-            )
-            .ok_or_else(|| anyhow::anyhow!("this device's person has no valid key"))?,
-        );
         let key = own.device_cert().device_public_key;
+        // Every write is the workspace's to take, as its policy reads on this device's copy now: a
+        // role changed or a grant taken back answers at the next write, never at mount time. It
+        // is taken for the person the workspace knows this device as.
+        let admission = Arc::new(tilo_fs::admission::FileAdmission::known_as(Box::new(
+            own.admitting(workspace, key),
+        )));
         let person = own.device_cert().user_public_key;
         let workspaces = own.copies();
         let routed = self.routed.get_or_init(|| {

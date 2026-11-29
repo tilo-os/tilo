@@ -2586,3 +2586,69 @@ mod shipped_access_tests {
         assert!(!restarted.permits(&ME, "/notes.md", Access::Write));
     }
 }
+
+/// A device certified for one person and admitted into a workspace as another shows that
+/// workspace's folder, and writes in it, as the person the workspace knows it as: the root
+/// answers, and the person at the device is named by that person's key. Shown as the person it
+/// was mounted for instead, the root would be no such file, as that person holds no role there.
+#[tokio::test]
+async fn a_folder_is_shown_and_written_as_the_person_its_workspace_knows_the_device_as() {
+    use crate::namespace::ROOT_INO;
+    use crate::store::ContentStore;
+    const ADMITTED: &str = "0303030303030303030303030303030303030303030303030303030303030303";
+    const CERTIFIED: [u8; 32] = [9; 32];
+    let policy = || {
+        let mut policy = tilo_action_policy::WorkspacePolicy::new("w", "11".repeat(32));
+        policy
+            .members
+            .insert(ADMITTED.to_owned(), tilo_action_policy::Role::Editor.into());
+        policy
+    };
+    let mounted = |admission: crate::admission::FileAdmission| {
+        QuickFS::over(
+            host(),
+            Arc::new(Hydrator::new(Arc::new(ContentStore::memory()))),
+        )
+        .with_actor(fs_protocol::FileActor {
+            person: collab_types::Ed25519PublicKey(CERTIFIED),
+            device: collab_types::Ed25519PublicKey([8; 32]),
+        })
+        .with_writers(Arc::new(crate::writer::WriterResolver::default()))
+        .with_admission(Arc::new(
+            admission.waiting_at_most(Duration::from_millis(200)),
+        ))
+    };
+    let as_certified = mounted(
+        crate::admission::FileAdmission::new(
+            &hex::encode(CERTIFIED),
+            Box::new(move || Some(policy())),
+        )
+        .expect("a person's key"),
+    );
+    assert_eq!(
+        as_certified.attr_for_request(ROOT_INO, None).err(),
+        Some(ENOENT)
+    );
+
+    let known = mounted(crate::admission::FileAdmission::known_as(Box::new(
+        move || {
+            Some((
+                policy(),
+                tilo_member_types::MemberId::parsed_person(ADMITTED)?,
+            ))
+        },
+    )));
+    assert!(
+        known.attr_for_request(ROOT_INO, None).is_ok(),
+        "the root answers"
+    );
+    let writing = known.writing(std::process::id());
+    assert_eq!(
+        writing
+            .invoker
+            .as_ref()
+            .and_then(|invoker| invoker.acting.person_id()),
+        Some(ADMITTED),
+        "the person at the device writes as the admitted person"
+    );
+}

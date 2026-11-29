@@ -319,17 +319,11 @@ impl Replicas {
             .workspaces
             .upgrade()
             .ok_or_else(|| io::Error::other("the workspace service closed"))?;
-        let workspaces = self.workspaces.clone();
-        let admission = tilo_fs::admission::FileAdmission::new(
-            &hex::encode(credentials.user_public_key()),
-            Box::new(move || {
-                workspaces
-                    .upgrade()?
-                    .workspace(id)
-                    .map(|workspace| workspace.policy)
-            }),
-        )
-        .ok_or_else(|| io::Error::other("invalid Files identity"))?;
+        // What the folder shows and takes is decided for the person the workspace knows this
+        // device as, as its copy here reads now.
+        let admission = tilo_fs::admission::FileAdmission::known_as(Box::new(
+            service.admitting(id, credentials.device_public_key()),
+        ));
         let state = self
             .host
             .profile

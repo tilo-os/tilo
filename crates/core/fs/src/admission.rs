@@ -40,22 +40,26 @@ const POLICY_POLL: Duration = Duration::from_millis(50);
 /// none.
 pub type PolicySource = dyn Fn() -> Option<WorkspacePolicy> + Send + Sync;
 
+/// The workspace's policy and the person it knows this device as, as this device holds the
+/// workspace now; `None` while it holds no policy, or names the device as no one's yet.
+pub type AdmittingSource = dyn Fn() -> Option<(WorkspacePolicy, MemberId)> + Send + Sync;
+
+/// A policy held, with the person at this device it answers for.
+type Held = (Arc<WorkspacePolicy>, Acting);
+
 /// The admission of the file actions one mount writes for one workspace.
 pub struct FileAdmission {
-    /// The device writing the changes, as receivers name their author: the person at it, on
-    /// their own device.
-    signer: Acting,
-    source: Box<PolicySource>,
-    held: Mutex<Option<(Instant, Arc<WorkspacePolicy>)>>,
+    /// The policy, and the device writing the changes as receivers name their author: the
+    /// person the workspace knows it as, on their own device.
+    source: Box<AdmittingSource>,
+    held: Mutex<Option<(Instant, Held)>>,
     /// How long a write waits for a first policy ([`POLICY_WAIT`]).
     wait: Duration,
 }
 
 impl std::fmt::Debug for FileAdmission {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FileAdmission")
-            .field("signer", &self.signer)
-            .finish_non_exhaustive()
+        f.debug_struct("FileAdmission").finish_non_exhaustive()
     }
 }
 
@@ -64,12 +68,22 @@ impl FileAdmission {
     /// the policy `source` reads. `None` for a person key that is none.
     #[must_use]
     pub fn new(person: &str, source: Box<PolicySource>) -> Option<Self> {
-        Some(Self {
-            signer: Acting::member(MemberId::parsed_person(person)?),
+        let person = MemberId::parsed_person(person)?;
+        Some(Self::known_as(Box::new(move || {
+            source().map(|policy| (policy, person.clone()))
+        })))
+    }
+
+    /// The admission of what this device writes for the person its workspace knows it as,
+    /// deciding by the policy: both as `source` reads them. A device certified for more than
+    /// one person acts in each workspace as the one it was admitted for there.
+    #[must_use]
+    pub fn known_as(source: Box<AdmittingSource>) -> Self {
+        Self {
             source,
             held: Mutex::new(None),
             wait: POLICY_WAIT,
-        })
+        }
     }
 
     /// The same admission, a write waiting at most `wait` for a first policy.
@@ -81,12 +95,12 @@ impl FileAdmission {
 
     /// The workspace's policy: the one read within [`POLICY_FRESH`], else the source's now,
     /// else the newest held. With none ever held, waits for the source to have one.
-    fn policy(&self) -> Option<Arc<WorkspacePolicy>> {
+    fn policy(&self) -> Option<Held> {
         let held = self.held.lock_recover().clone();
         if let Some((read, policy)) = &held
             && read.elapsed() < POLICY_FRESH
         {
-            return Some(Arc::clone(policy));
+            return Some(policy.clone());
         }
         if let Some(policy) = self.read() {
             return Some(policy);
@@ -105,17 +119,33 @@ impl FileAdmission {
     }
 
     /// The source's policy now, kept as the newest held.
-    fn read(&self) -> Option<Arc<WorkspacePolicy>> {
-        let policy = Arc::new((self.source)()?);
-        *self.held.lock_recover() = Some((Instant::now(), Arc::clone(&policy)));
+    fn read(&self) -> Option<Held> {
+        let (policy, person) = (self.source)()?;
+        let policy = (Arc::new(policy), Acting::member(person));
+        *self.held.lock_recover() = Some((Instant::now(), policy.clone()));
         Some(policy)
+    }
+
+    /// The person the workspace knows this device as (their id), as last read: whom a program
+    /// writing in the folder writes for. Never waits; `None` while nothing names them.
+    #[must_use]
+    pub fn person(&self) -> Option<String> {
+        let held = self.held.lock_recover().clone();
+        let fresh = held
+            .as_ref()
+            .filter(|(read, _)| read.elapsed() < POLICY_FRESH)
+            .map(|(_, held)| held.clone());
+        let (_, acting) = fresh
+            .or_else(|| self.read())
+            .or_else(|| held.map(|(_, held)| held))?;
+        acting.person_id().map(str::to_owned)
     }
 
     /// Whether the filesystem may show this workspace's files to the device.
     #[must_use]
     pub fn reads(&self) -> bool {
-        self.policy().is_some_and(|policy| {
-            let access = MemberAccess::new(policy, self.signer.clone());
+        self.policy().is_some_and(|(policy, signer)| {
+            let access = MemberAccess::new(policy, signer);
             let document = access.node(
                 &tilo_action_policy::TreePath::root()
                     .app(fs_protocol::tree::FILES_APP)
@@ -135,10 +165,10 @@ impl FileAdmission {
     /// ends without one: no receiver could decide it either.
     #[must_use]
     pub fn admits(&self, invoker: Option<&Acting>, node: Option<&str>, verb: &str) -> bool {
-        let Some(policy) = self.policy() else {
+        let Some((policy, signer)) = self.policy() else {
             return false;
         };
-        let access = MemberAccess::new(policy, self.signer.clone());
+        let access = MemberAccess::new(policy, signer);
         let access = match invoker {
             Some(invoker) => match access.invoked_by(invoker) {
                 Some(access) => access,
@@ -203,6 +233,30 @@ mod tests {
                 assert!(admission(EDITOR, Some(policy())).admits(None, Some("n1"), verb));
                 assert!(!admission(VIEWER, Some(policy())).admits(None, Some("n1"), verb));
             }
+        }
+
+        phase a_device_acts_as_the_person_its_workspace_knows_it_as;
+        {
+            // The device is certified for a person the workspace has no role for, and admitted
+            // into it as another: what it shows and writes is the admitted person's to decide.
+            const STRANGER: &str =
+                "4444444444444444444444444444444444444444444444444444444444444444";
+            assert!(!admission(STRANGER, Some(policy())).reads());
+            let known = |person: Option<&'static str>| {
+                FileAdmission::known_as(Box::new(move || {
+                    Some((policy(), MemberId::parsed_person(person?)?))
+                }))
+                .waiting_at_most(Duration::from_millis(200))
+            };
+            assert!(known(Some(EDITOR)).reads());
+            assert_eq!(known(Some(EDITOR)).person().as_deref(), Some(EDITOR));
+            assert!(known(Some(EDITOR)).admits(None, Some("n1"), verbs::WRITE));
+            assert!(known(Some(VIEWER)).reads());
+            assert!(!known(Some(VIEWER)).admits(None, Some("n1"), verbs::WRITE));
+            // A workspace that names the device as no one's yet shows and takes nothing.
+            assert!(!known(None).reads());
+            assert_eq!(known(None).person(), None);
+            assert!(!known(None).admits(None, Some("n1"), verbs::WRITE));
         }
 
         phase nothing_is_written_while_no_policy_is_held;

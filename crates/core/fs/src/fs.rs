@@ -1990,7 +1990,12 @@ impl QuickFS {
                 invoker: None,
             };
         };
-        let person = self.actor.as_ref().map(|actor| hex::encode(actor.person.0));
+        // A mount the workspace admits writes for the person it knows this device as; one it
+        // does not, for the person it was mounted for.
+        let person = match &self.admission {
+            Some(admission) => admission.person(),
+            None => self.actor.as_ref().map(|actor| hex::encode(actor.person.0)),
+        };
         Writing {
             resolved: true,
             invoker: writers.resolve(pid).invoker(person.as_deref()),
