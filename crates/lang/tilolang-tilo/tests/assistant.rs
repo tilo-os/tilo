@@ -1,0 +1,340 @@
+//! The Assistant app, as a person meets it: it asks for a model while the workspace has none,
+//! makes the workspace's assistant on its own, and then is the conversation with it, the direct
+//! conversation Chat keeps. An answer stands with the steps its turn took, read from the
+//! system's dispatch as the window reads them.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde_json::{Value as Json, json};
+use tilolang_runtime::rich::RichValue;
+use tilolang_runtime::{Actor, InvokeOutcome, Invoked, ResourceRef, UiNode, Value, ViewInstance};
+
+use crate::fixtures::{Replica, Sent, Workspace, drawn, nodes, rows, target};
+
+const CHAT_APP: &str = "so.tilo.chat";
+const ASSISTANT_APP: &str = "so.tilo.assistant";
+const CHAT: (&str, &str) = (
+    include_str!("../../../../apps/tl/chat/app.tl"),
+    include_str!("../../../../apps/tl/chat/app.ids"),
+);
+const ASSISTANT: (&str, &str) = (
+    include_str!("../../../../apps/tl/assistant/app.tl"),
+    include_str!("../../../../apps/tl/assistant/app.ids"),
+);
+
+/// A platform resource a window reads, as the session publishes it.
+fn reading(ada: &Replica, id: &str, ty: &str, value: &Json) {
+    ada.host
+        .runtime()
+        .set_reading(
+            &ResourceRef::parse_id(id, ty).expect("a resource id"),
+            &value.to_string(),
+        )
+        .expect("the reading takes");
+}
+
+/// The workspace's model providers: one offered to agents with its key kept, or none.
+fn models(ada: &Replica, configured: bool) {
+    let providers = if configured {
+        json!([{
+            "id": "fake", "name": "Fake", "protocol": "open-ai-compatible",
+            "endpoint": "http://127.0.0.1:1/v1", "configured": true, "enabled": true,
+            "signs_in": false, "account": null, "models": [], "default_model": "fake-model",
+            "reasoning": null, "headers": [],
+        }])
+    } else {
+        json!([])
+    };
+    reading(
+        ada,
+        "models",
+        "tilo.models#Models",
+        &json!({"providers": providers, "default_provider": null, "assignments": [], "presets": [], "local": null}),
+    );
+}
+
+/// The workspace's record of its agents, holding the assistant or nobody.
+fn agents(ada: &Replica, assistant: bool) {
+    let agents = if assistant {
+        json!([{
+            "id": "assistant", "name": "Assistant", "acts_for": "ada", "model": null,
+            "mcp_client": null, "spend_limit_micros": null, "spent": null, "state": "active",
+            "created_at": 1, "instruction": null, "sub": null, "sub_depth": null,
+            "sub_at_once": null,
+        }])
+    } else {
+        json!([])
+    };
+    reading(
+        ada,
+        "workspace:tilo.workspace.agent",
+        "tilo.workspace#WorkspaceAgent",
+        &json!({"agents": agents}),
+    );
+}
+
+/// Ada's assistant, as the workspace's members name it.
+fn assistant() -> Actor {
+    Actor::from(tilolang_tilo::runtime::ids::MemberId::agent(
+        "assistant",
+        "ada",
+    ))
+}
+
+/// Ada's workspace with Chat and Assistant, whose policy admits her assistant as a member that
+/// writes and tells people, as its answers do. The host decides as Ada, and as her assistant
+/// acting for her while `answering` holds.
+fn workspace(answering: Arc<AtomicBool>) -> Replica {
+    use tilo_action_policy::{Answer, Grant, Grantee, MemberAccess, TreePath, WorkspacePolicy};
+    use tilo_action_types::KindSet;
+    let mut policy = WorkspacePolicy::new("workspace", "ada");
+    policy.grants.push(Grant::new(
+        "agent-member:assistant",
+        Grantee::agent("assistant", "ada"),
+        TreePath::workspace("workspace"),
+        KindSet::ALL,
+        Answer::Allow,
+        Grantee::person("ada"),
+    ));
+    let policy = Arc::new(policy);
+    let (ada, _) = Replica::following("ada", Workspace::new(), &[CHAT, ASSISTANT], move || {
+        let ada = MemberAccess::person(policy.clone(), "ada");
+        Some(if answering.load(Ordering::Relaxed) {
+            ada.acting_as(assistant().into(), [])
+        } else {
+            ada
+        })
+    });
+    let metas = tilolang_tilo::platform::platform_packages().expect("the platform reads");
+    for app in ["tilo.workspace", "tilo.models"] {
+        let meta = metas
+            .iter()
+            .find(|meta| meta.app == app)
+            .unwrap_or_else(|| panic!("the platform's {app}"))
+            .clone();
+        let _ = ada.host.runtime().load_foreign(meta);
+    }
+    reading(
+        &ada,
+        "session:apps",
+        "so.tilo.device#Apps",
+        &json!({"installed": [{"key": "so.tilo.tasks", "name": "Tasks", "icon": "list-todo", "category": "work", "pending": ""}]}),
+    );
+    ada
+}
+
+/// The Assistant window, opened on its root.
+fn window(ada: &Replica) -> ViewInstance {
+    let all = ada.host.root_of(ASSISTANT_APP).expect("the app's root");
+    let view = ada
+        .host
+        .package(ASSISTANT_APP)
+        .expect("Assistant runs here")
+        .meta
+        .views
+        .iter()
+        .find(|view| view.name == "window")
+        .expect("the window view")
+        .id
+        .clone();
+    let mut open = ada
+        .host
+        .open_resource(&all, Some(&view))
+        .unwrap_or_else(|why| panic!("the window opens: {why}"));
+    open.poll_patches().expect("the window answers");
+    open
+}
+
+/// The window's tree and the rows its conversation's list draws.
+fn drawn_all(view: &mut ViewInstance) -> Vec<UiNode> {
+    let mut all = vec![view.tree().clone()];
+    if view.tree().first_of_kind("ui.VirtualList").is_some() {
+        all.extend(rows(view));
+    }
+    all
+}
+
+/// Every word the window shows, its list's rows included.
+fn shown(view: &mut ViewInstance) -> Vec<String> {
+    let all = drawn_all(view);
+    all.iter()
+        .flat_map(|tree| nodes(tree))
+        .flat_map(|node| {
+            ["value", "title", "secondary", "label", "message", "text"]
+                .into_iter()
+                .filter_map(|prop| node.props.get(prop))
+        })
+        .filter_map(|value| match value {
+            Value::Text(text) => Some(text.clone()),
+            Value::Rich(rich) => Some(rich.written_text()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[track_caller]
+fn assert_shows(view: &mut ViewInstance, wanted: &str) {
+    let said = shown(view);
+    assert!(
+        said.iter().any(|said| said.contains(wanted)),
+        "the window shows {wanted:?}: {said:?}\n{}",
+        drawn(view.tree())
+    );
+}
+
+/// The key of the first node of `kind` the window draws.
+fn key_of(view: &ViewInstance, kind: &str) -> String {
+    view.tree()
+        .first_of_kind(kind)
+        .unwrap_or_else(|| panic!("a {kind}:\n{}", drawn(view.tree())))
+        .key
+        .clone()
+}
+
+/// The direct conversation Chat keeps for Ada, the one her assistant answers in.
+fn conversation(ada: &Replica) -> ResourceRef {
+    let all = ada.host.root_of(CHAT_APP).expect("the conversations");
+    match ada.read(&all, "channels") {
+        Value::List(items) => items.first().map(target).expect("one conversation"),
+        other => panic!("the conversations list their channels: {other:?}"),
+    }
+}
+
+/// An invocation on the dispatch, as the window reads it.
+fn invoked(id: &str, state: &str, action: &str, title: &str, calls: &[&str]) -> Invoked {
+    Invoked {
+        workspace: "workspace".to_owned(),
+        id: id.to_owned(),
+        state: state.to_owned(),
+        action: action.to_owned(),
+        title: title.to_owned(),
+        summary: String::new(),
+        failure: String::new(),
+        calls: calls.iter().map(|call| (*call).to_owned()).collect(),
+        provider: String::new(),
+        model: String::new(),
+        cost: 0.0,
+    }
+}
+
+#[test]
+fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
+    let answering = Arc::new(AtomicBool::new(false));
+    let ada = workspace(answering.clone());
+    models(&ada, false);
+    agents(&ada, false);
+    let mut open = window(&ada);
+    assert_shows(&mut open, "Choose the AI your assistant uses");
+    assert_shows(&mut open, "Sign in with ChatGPT");
+
+    // A model kept in Settings' store: the window makes the assistant a moment later, with
+    // nothing to press.
+    models(&ada, true);
+    open.poll_patches().expect("the model reaches the window");
+    assert_shows(&mut open, "Setting up your assistant");
+    let sent = Sent::new();
+    ada.host.runtime().set_foreign_invoker(sent.clone());
+    let timer = key_of(&open, "ui.Timer");
+    open.fire(&timer, "tick").expect("the moment comes");
+    open.poll_patches().expect("the window asks");
+    let made = sent.last_args("create-agent");
+    assert!(
+        made.iter()
+            .any(|(key, value)| key == "name" && *value == Value::text("Assistant")),
+        "the workspace's record makes the assistant: {:?}",
+        sent.names()
+    );
+
+    // The record holds it: the window is the conversation, which starts with what to ask.
+    agents(&ada, true);
+    open.poll_patches()
+        .expect("the assistant reaches the window");
+    assert_shows(&mut open, "What can I do for you?");
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(&input, &Value::Rich(RichValue::from_text("Plan my week")))
+        .expect("the composer takes the words");
+    open.poll_patches().expect("the words stand");
+    open.fire(&input, "submit").expect("Enter sends");
+    open.poll_patches().expect("the message is sent");
+    assert_shows(&mut open, "Plan my week");
+    assert_shows(&mut open, "Thinking…");
+
+    // The assistant answers in Chat's conversation, through Chat's own send, with its turn.
+    let direct = conversation(&ada);
+    let send = ada
+        .host
+        .package(CHAT_APP)
+        .expect("Chat runs here")
+        .meta
+        .actions
+        .iter()
+        .find(|action| action.name == "send")
+        .expect("Chat's send")
+        .id
+        .clone();
+    answering.store(true, Ordering::Relaxed);
+    let answered = ada.host.runtime().invoke_action(
+        &assistant(),
+        (
+            send.as_str(),
+            vec![
+                Value::resource(&direct),
+                Value::Rich(RichValue::from_text("I added the task.")),
+                Value::none(),
+                Value::List(Vec::new()),
+                Value::text("turn-1"),
+            ],
+        ),
+    );
+    answering.store(false, Ordering::Relaxed);
+    assert!(
+        matches!(answered, Ok(InvokeOutcome::Done(_))),
+        "the assistant answers: {answered:?}"
+    );
+    let runtime = ada.host.runtime();
+    runtime.set_invoked(
+        "turn-1",
+        Some(&invoked(
+            "turn-1",
+            "ended",
+            "agents.agent:assistant#answer",
+            "",
+            &["step-1"],
+        )),
+    );
+    open.poll_patches().expect("the turn reaches the window");
+    runtime.set_invoked(
+        "step-1",
+        Some(&invoked(
+            "step-1",
+            "ended",
+            "so.tilo.tasks#new_task",
+            "Added Buy milk",
+            &[],
+        )),
+    );
+    open.poll_patches().expect("the step reaches the window");
+    assert_shows(&mut open, "I added the task.");
+    assert_shows(&mut open, "Added Buy milk");
+    // The step names the app it acted in, as a chip that opens it.
+    let all = drawn_all(&mut open);
+    let chip = all
+        .iter()
+        .flat_map(|tree| nodes(tree))
+        .find(|node| {
+            node.kind == "ui.Chip" && node.props.get("label") == Some(&Value::text("Tasks"))
+        })
+        .unwrap_or_else(|| panic!("the step's app: {all:#?}"))
+        .key
+        .clone();
+    open.fire(&chip, "press").expect("the chip is pressed");
+    open.poll_patches().expect("the press runs");
+    assert!(
+        sent.last_args("open-app")
+            .iter()
+            .any(|(_, value)| *value == Value::text("so.tilo.tasks")),
+        "the chip opens the app: {:?}",
+        sent.names()
+    );
+}
