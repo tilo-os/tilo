@@ -137,8 +137,11 @@ async fn a_held_read_wakes_when_the_job_moves() {
         readings["records"][0]["value"]["state"], "done",
         "the follow woke on the move and read the job's end"
     );
-    // The record keeps the daemon's own naming of whose job it is.
-    assert_eq!(readings["records"][0]["value"]["id"], "render-1");
+    // The record keeps the daemon's own naming of whose job it is, and the path that names it.
+    assert_eq!(
+        readings["records"][0]["value"]["id"],
+        device_job_path(&DEVICE, "render-1")
+    );
     assert_eq!(readings["records"][0]["value"]["app"], "so.tilo.video");
     assert_eq!(
         readings["records"][0]["value"]["workspace"],

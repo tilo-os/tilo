@@ -2797,8 +2797,12 @@ impl Instance {
             .zip(action.as_ref())
             .and_then(|(host, action)| target_title(&host, action));
         // The press runs as a call of its own, which its writes and the calls it makes continue.
-        let press = self.host().zip(action.as_ref()).and_then(|(host, aref)| {
-            press::begin(self.press_calls.as_deref(), &host, &self.app, aref)
+        let press = self.host().and_then(|host| {
+            // An event that chains more than one action (`add(d).then(set(open, false))`) runs
+            // them as one act of the person's: the call is the chained action's, so what that
+            // action starts answers it and its writes are the person's step.
+            let aref = action.as_ref()?;
+            press::begin(self.press_calls.as_deref(), &host, &self.app, aref.acting())
         });
         let fired = view
             .borrow()

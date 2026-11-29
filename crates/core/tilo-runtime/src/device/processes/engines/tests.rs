@@ -174,6 +174,7 @@ impl Device {
 
     /// The states job `id` was seen in after its first, once it reached `last`.
     fn until(&self, id: &str, last: &str) -> Vec<Value> {
+        let path = device_job_path(&DEVICE, id);
         let (moves, waited) = self
             .effects
             .moved
@@ -183,13 +184,13 @@ impl Device {
                 |moves| {
                     !moves
                         .iter()
-                        .any(|record| record["id"] == id && record["state"] == last)
+                        .any(|record| record["id"] == path && record["state"] == last)
                 },
             )
             .unwrap();
         let records: Vec<Value> = moves
             .iter()
-            .filter(|record| record["id"] == id)
+            .filter(|record| record["id"] == path)
             .cloned()
             .collect();
         drop(moves);

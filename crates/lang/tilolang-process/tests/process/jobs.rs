@@ -644,3 +644,186 @@ fn a_loaded_engines_job_reaches_its_done_after_its_window_closed() {
         "the clip is kept in the app's own store"
     );
 }
+
+const HELD: &str = "so.tilo.held";
+
+/// An app whose action starts work in its own process, with the action that runs once it ends.
+const HELD_SOURCE: &str = r#"app so.tilo.held "Held" (icon: .hash, category: .utility)
+
+op "work"
+
+type Kept {
+    job: Text = ""
+    said: Text = ""
+}
+
+root Kept
+
+default view bar for Kept
+
+/// What runs once the device's work ends: the detail it carried.
+action finished(k: Kept, j: host.Job) {
+    k.said = j.detail
+}
+
+/// Starts the device's work, naming what runs once it ends.
+action begin(k: Kept) (label: "Begin") {
+    match engine.start("work", "the input", done: j -> finished(k, j)) {
+        .ok(job) => {
+            k.job = job
+        }
+        .err(why) => {
+            k.said = why
+        }
+    }
+}
+
+view bar(k: Kept) {
+    std.page(k) {
+        section("Work") {
+            ui.Text(k.said)
+        }
+    }
+}
+"#;
+
+/// The held app's engine: its work needs what the app's own process keeps, so it runs there.
+struct HeldWork;
+
+impl tilolang_engine::Provider for HeldWork {
+    fn jobs(&self) -> &'static [tilolang_engine::JobOp] {
+        const JOBS: &[tilolang_engine::JobOp] = &[tilolang_engine::JobOp::new(
+            "work",
+            tilolang_engine::Needs::APP_STATE,
+        )];
+        JOBS
+    }
+
+    fn call(&self, op: &str, _input: &str) -> Result<String, String> {
+        Err(format!("no call `{op}`"))
+    }
+
+    fn start(
+        &self,
+        _job: &str,
+        _op: &str,
+        input: &str,
+        moved: tilolang_engine::JobSink,
+    ) -> Result<(), String> {
+        // It ends before the action that started it returns, the worst case there is.
+        moved.moved(tilolang_engine::State::Running, serde_json::json!({}));
+        moved.moved(
+            tilolang_engine::State::Done,
+            serde_json::json!({ "answer": input }),
+        );
+        Ok(())
+    }
+
+    fn cancel(&self, _job: &str) -> bool {
+        false
+    }
+}
+
+/// A call that starts a job in the app's own process stays open until the job ends: the app does
+/// not answer it, and the `done:` action its start named runs and keeps what the job carried.
+#[test]
+fn a_job_in_the_apps_process_answers_its_call_and_runs_its_done() {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
+    let device = device();
+    tilolang_engine::register(HELD, Arc::new(HeldWork));
+    let compiled = compile(HELD_SOURCE, &tilolang::IdsLock::new(), &[])
+        .unwrap_or_else(|diagnostics| panic!("the held app compiles: {diagnostics:?}"));
+    let bundle = Bundle::new(&compiled, []);
+    let bus = Rc::<Bus>::default();
+    let route = RouteSpec::app(HELD, uuid::Uuid::new_v4());
+
+    // A call reaches the app, which starts its work in its own process.
+    let mut process = TilolangProcess::new(wake());
+    let (mut window, sent, inbox) = instance_on(
+        &mut process,
+        spec(1, "ada", &route),
+        bundle,
+        &route,
+        Rc::default(),
+        &bus,
+    );
+    settle(&mut process, &mut window);
+    let begin = process
+        .instances()
+        .next()
+        .expect("the app runs")
+        .published()
+        .iter()
+        .find(|action| action.action_label == "Begin")
+        .unwrap_or_else(|| panic!("the app publishes Begin"))
+        .address
+        .clone();
+    let served = tilo_actions::InvocationId::new();
+    inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
+        id: 7,
+        invocation: served,
+        resource: begin.resource,
+        action: begin.action,
+        argument: None,
+        actor: tilo_actions::MemberId::person("ada").into(),
+        context: None,
+    });
+    settle(&mut process, &mut window);
+
+    // The device is told of the job, which runs in the app's own process and names its end.
+    let FromProcess::EngineStart(job) = said(&device) else {
+        panic!("the device is told of the work");
+    };
+    assert!(job.here, "the work runs in the app's own process");
+    assert_eq!(job.invocation, served.to_string());
+    let done = job.handlers["done"].clone();
+    assert!(done.is_object(), "the start named its end: {done}");
+    assert_eq!(root_text(&process, "job"), job.job);
+
+    // It ends at once, and the app answers nothing: the call stays open for the device, which
+    // runs the done action as its child and ends it with what that answers.
+    let ended = ended(&device);
+    assert_eq!(ended["state"], "done", "the work ran: {ended}");
+    // The tests share the process's one device link: it is let go as soon as this one is done
+    // hearing the job.
+    drop(device);
+    settle(&mut process, &mut window);
+    assert!(
+        answered(&sent, 7).is_none(),
+        "the app leaves the call to the device: {:?}",
+        sent.borrow()
+    );
+
+    // The done action runs, handed the job as the device hands it, and keeps what it carried.
+    let hosted = process.instances().next().expect("the app runs");
+    let running = hosted.instance().host().expect("the instance runs");
+    let root = running.root_of(&hosted.spec().app).expect("the app's root");
+    let finished = hosted
+        .bundle()
+        .meta
+        .actions
+        .iter()
+        .find(|action| action.name == "finished")
+        .expect("the app declares what runs once the work ends")
+        .id
+        .clone();
+    let actor =
+        tilolang_tilo::runtime::Actor::Member(tilolang_tilo::runtime::ids::MemberId::person("ada"));
+    let mut called = vec![Value::resource(&root)];
+    called.push(tilolang_runtime::host_work::job_value(&ended));
+    running
+        .runtime()
+        .invoke_action(&actor, (finished.as_str(), called))
+        .unwrap_or_else(|error| panic!("the done action runs: {error}"));
+    settle(&mut process, &mut window);
+    let said = root_text(&process, "said");
+    assert!(
+        said.contains("the input"),
+        "the done action kept what the job carried: {said}"
+    );
+    assert!(
+        answered(&sent, 7).is_none(),
+        "and the app still leaves the call to the device"
+    );
+}

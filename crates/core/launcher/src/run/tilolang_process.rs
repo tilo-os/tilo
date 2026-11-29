@@ -162,6 +162,17 @@ pub struct ProcessLaunch {
     pub app: Option<super::AppSandbox>,
 }
 
+/// The app's home in its sandbox: the storage it is handed, as a native app's is the directory it
+/// is bound. A file a person names with `~/`, and what a library keeps under it, is the app's own,
+/// and never a directory the sandbox cannot reach.
+fn push_home(argv: &mut Vec<String>) {
+    argv.extend([
+        "--setenv".to_owned(),
+        "HOME".to_owned(),
+        STORAGE_MOUNT.to_owned(),
+    ]);
+}
+
 /// The bubblewrap arguments of a process on the verified tilolang runtime bundle `runtime_root` of
 /// `version`, running on the verified Tilo runtime `app_runtime` (its root and version), holding
 /// `storage` — the directory fd it takes its storage open on, which sandbox setup mounts at
@@ -214,6 +225,10 @@ pub fn bwrap_argv(
     ] {
         argv.extend(["--setenv".to_owned(), name.to_owned(), value]);
     }
+    // The app's home is the storage it is handed, as a native app's is the directory it is bound:
+    // a file a person names with `~/`, and what a library keeps under it, is the app's own, and
+    // never a directory the sandbox cannot reach.
+    push_home(&mut argv);
     // The person's language and zone, as an app inherits them: `today` an instance writes and filters
     // by is the day their window heads its rows by.
     for &name in crate::sandbox::INHERITED_ENV {

@@ -90,6 +90,24 @@ thread_local! {
     /// The invocation the broker is serving on this thread, as the app's code runs for it: the
     /// calls that code makes are its children.
     static SERVING: RefCell<Option<Serving>> = const { RefCell::new(None) };
+    /// The invocations whose device job answers them: a call that starts one stays open until the
+    /// job ends, so the app answers none of them itself. The device runs the job's `done:` action
+    /// as a child of the call and ends the call with its outcome, or with the job's own.
+    static ANSWERED_BY_JOB: RefCell<HashSet<tilo_actions::InvocationId>> =
+        RefCell::new(HashSet::new());
+}
+
+/// The invocation `invocation`'s device job ends it: the app leaves the call to the device.
+#[cfg(feature = "app-launch")]
+fn answered_by_job(invocation: tilo_actions::InvocationId) {
+    ANSWERED_BY_JOB.with(|held| {
+        held.borrow_mut().insert(invocation);
+    });
+}
+
+/// Whether `invocation`'s device job ends it: the device answers the call, once the job has.
+fn a_job_answers(invocation: tilo_actions::InvocationId) -> bool {
+    ANSWERED_BY_JOB.with(|held| held.borrow().contains(&invocation))
 }
 
 /// The invocation the broker served, whose code runs on this thread: the calls it makes continue
@@ -1125,8 +1143,16 @@ impl Platform for HostPlatform {
             .as_ref()
             .is_some_and(|served| self.waits(app, &served.action));
         let by = served
-            .and_then(|served| served.person)
+            .as_ref()
+            .and_then(|served| served.person.clone())
             .unwrap_or_else(|| self.person.clone());
+        // A job the device records answers the call that started it: the app leaves that call
+        // open, and the device ends it with the job's `done:` action's outcome. A run that waits
+        // on its job answers the invocation itself instead, once the job ended.
+        let answered = served
+            .as_ref()
+            .filter(|_| !waited && crate::engines::recorded())
+            .map(|served| served.invocation);
         let mut handlers = self.published_handlers(app, handlers)?;
         if waited {
             if !handlers.is_object() {
@@ -1154,14 +1180,29 @@ impl Platform for HostPlatform {
             let recorded = recorded?;
             let path = recorded.path().to_owned();
             self.step_jobs.borrow_mut().insert(path.clone(), recorded);
+            if let Some(invocation) = answered {
+                answered_by_job(invocation);
+            }
             return Ok(path);
         }
         if loaded {
-            return crate::engines::start_loaded(&caller, op, input, |job, moved| {
+            let answer = crate::engines::start_loaded(&caller, op, input, |job, moved| {
                 crate::loaded_engines::start(self.store(), app, job, op, input, moved)
             });
+            if answer.is_ok()
+                && let Some(invocation) = answered
+            {
+                answered_by_job(invocation);
+            }
+            return answer;
         }
-        crate::engines::start(&caller, op, input)
+        let answer = crate::engines::start(&caller, op, input);
+        if answer.is_ok()
+            && let Some(invocation) = answered
+        {
+            answered_by_job(invocation);
+        }
+        answer
     }
 
     #[cfg(feature = "app-launch")]
@@ -5083,7 +5124,14 @@ impl Hosted {
     /// Hand the broker the outcome of the invocation `id`. An answer the connection does not
     /// take leaves its invoker waiting until the broker ends the invocation with the connection:
     /// that is said here.
+    ///
+    /// An invocation whose device job ends it is answered there, not here: the call stays open
+    /// until the job ends, and the device ends it with the job's `done:` action's outcome. The
+    /// app's own answer would end the call early and leave the handler nobody to run for.
     fn answer_invocation(&self, id: u64, update: InvocationUpdate) {
+        if update.is_terminal() && a_job_answers(update.invocation()) {
+            return;
+        }
         if let Err(error) = self
             .connection
             .manager()

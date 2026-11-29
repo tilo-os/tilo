@@ -30,7 +30,7 @@ use serde_json::{Map, Value};
 use tilo_actions::remote::{
     ActionCallError, Caller, DEVICE_JOBS, RESOURCE_READ_REFUSED, RESOURCE_READS_UNAVAILABLE,
     ReadingAnswer, ReadsAnswer, ResourceAddress, ResourceCopy, ResourceReadRequest, ResourceReads,
-    ResourceWake, device_record_space,
+    ResourceWake, device_job_path, device_record_space,
 };
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
@@ -210,9 +210,13 @@ impl DeviceJobs {
                 }
             }
             let mut record = fields;
-            // Whose job it is comes from the process that runs it, never from what it says of
-            // itself.
-            record.insert("id".to_owned(), Value::String(job.to_owned()));
+            // The job's path names it to whoever reads or stops it, as `engine.start` answered
+            // it. Its app and workspace come from the process that runs it, never from what it
+            // says of itself.
+            record.insert(
+                "id".to_owned(),
+                Value::String(device_job_path(&self.device, job)),
+            );
             record.insert("app".to_owned(), Value::String(app.to_owned()));
             record.insert("workspace".to_owned(), Value::String(workspace.to_owned()));
             let value = Value::Object(record);
