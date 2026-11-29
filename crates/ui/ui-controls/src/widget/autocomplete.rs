@@ -654,6 +654,10 @@ pub struct Autocomplete {
     /// The host's selection a frame owed the field but did not show yet: the row it names had not
     /// arrived, or stood where it could not be armed. Armed by the first frame that can.
     pending_selected: Option<String>,
+    /// The text the host last set the rows for: with rows the host computes
+    /// ([`Self::set_filter`] off), a keystroke since then leaves them answering an earlier query,
+    /// and Enter takes what was typed rather than the row that stood before it.
+    rows_for: String,
     /// The chip rectangles, as last drawn.
     chip_rects: Vec<Rect>,
     rect: Rect,
@@ -697,6 +701,7 @@ impl Autocomplete {
             chosen: Vec::new(),
             selected: None,
             pending_selected: None,
+            rows_for: String::new(),
             chip_rects: Vec::new(),
             rect: Rect::ZERO,
             last_pointer: Point::ZERO,
@@ -768,6 +773,10 @@ impl Autocomplete {
     /// [`Suggester`]. Re-clamps the highlight and clears any status line.
     pub fn set_suggestions(&mut self, suggestions: Vec<Suggestion>) {
         self.offered = suggestions;
+        // The rows answer the text the field holds now, so a keystroke after this frame leaves
+        // them stale and Enter takes what was typed instead.
+        self.rows_for.clear();
+        self.rows_for.push_str(self.input.value());
         self.refilter();
     }
 
@@ -1221,25 +1230,33 @@ impl Autocomplete {
             // accepts the typed text and goes on to the host, so a form's
             // or dialog's default action still runs.
             Key::Named(NamedKey::Enter) => {
+                // Rows the host computes answer the text they were set for. A keystroke typed
+                // since is answered by nothing yet, and the row that stood before it is for an
+                // earlier query: Enter takes what the person typed, never that row.
+                let stale =
+                    self.suggester.is_none() && !self.filter && self.input.value() != self.rows_for;
                 let highlighted = self.highlighted().map(|s| s.value.clone());
-                let value = highlighted
-                    .clone()
-                    .unwrap_or_else(|| self.input.value().to_string());
+                let value = match &highlighted {
+                    Some(row) if !stale => row.clone(),
+                    _ => self.input.value().to_string(),
+                };
                 if highlighted.is_some() {
-                    let held = ctx.modifiers.state();
-                    let way = if held.shift_key() {
-                        Some("here")
-                    } else if held.control_key() {
-                        Some("beside")
-                    } else if held.alt_key() {
-                        Some("more")
-                    } else {
-                        None
-                    };
-                    if let Some(way) = way
-                        && self.alternate.is_some()
-                    {
-                        self.alternate_pending = Some(format!("{way}\t{value}"));
+                    if !stale {
+                        let held = ctx.modifiers.state();
+                        let way = if held.shift_key() {
+                            Some("here")
+                        } else if held.control_key() {
+                            Some("beside")
+                        } else if held.alt_key() {
+                            Some("more")
+                        } else {
+                            None
+                        };
+                        if let Some(way) = way
+                            && self.alternate.is_some()
+                        {
+                            self.alternate_pending = Some(format!("{way}\t{value}"));
+                        }
                     }
                     *ctx.handled = true;
                 }
@@ -1878,6 +1895,51 @@ mod tests {
                 );
             }
 
+            /// Rows the host computes answer the text they were set for. Typing a query and
+            /// pressing Enter before the host answered it takes the typed text, never the row
+            /// that stood before the keystroke; once the host's rows answer the text, Enter takes
+            /// the row it computed.
+            fn enter_after_typing_takes_the_text_when_the_hosts_rows_are_for_an_earlier_query() {
+                let mut ac = Autocomplete::new();
+                ac.set_filter(false);
+                ac.set_open_list(true);
+                ac.apply_layout_external(Rect::new(0.0, 0.0, 300.0, 34.0));
+                ac.begin_edit();
+                ac.set_suggestions(vec![Suggestion::new("app:chat")]);
+                ac.open_if_listed();
+                assert_eq!(ac.highlighted().unwrap().value, "app:chat");
+                for letter in ["n", "o", "t", "e", "s"] {
+                    dispatch(&mut ac, &char_key(letter));
+                }
+                assert!(dispatch(&mut ac, &named_key(NamedKey::Enter)));
+                assert_eq!(
+                    ac.take_outcome(),
+                    AutocompleteOutcome::Accepted("notes".into()),
+                    "the row computed for the earlier query is not what the person typed"
+                );
+                assert_eq!(ac.text(), "notes");
+
+                // The host answered the text in the frame after the keystroke: its row stands
+                // for what was typed, and Enter takes it.
+                let mut answered = Autocomplete::new();
+                answered.set_filter(false);
+                answered.set_open_list(true);
+                answered.apply_layout_external(Rect::new(0.0, 0.0, 300.0, 34.0));
+                answered.begin_edit();
+                answered.set_suggestions(vec![Suggestion::new("app:chat")]);
+                answered.open_if_listed();
+                for letter in ["n", "o", "t", "e", "s"] {
+                    dispatch(&mut answered, &char_key(letter));
+                }
+                answered.set_suggestions(vec![Suggestion::new("app:notes")]);
+                answered.open_if_listed();
+                assert!(dispatch(&mut answered, &named_key(NamedKey::Enter)));
+                assert_eq!(
+                    answered.take_outcome(),
+                    AutocompleteOutcome::Accepted("app:notes".into())
+                );
+            }
+
             fn escape_cancels() {
                 let mut ac = suggester_paths();
                 ac.apply_layout_external(Rect::new(0.0, 0.0, 300.0, 34.0));
@@ -1933,6 +1995,7 @@ mod tests {
             typing_recomputes_and_opens_the_dropdown();
             arrows_move_highlight_and_enter_accepts_it();
             enter_takes_the_first_match_and_commits_text_when_nothing_matches();
+            enter_after_typing_takes_the_text_when_the_hosts_rows_are_for_an_earlier_query();
             escape_cancels();
             clicking_a_row_accepts_that_suggestion();
             tab_completes_without_accepting();

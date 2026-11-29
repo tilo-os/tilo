@@ -164,6 +164,7 @@ mod settings_workspace;
 mod shell_compiles;
 mod shell_display_sheet;
 mod shell_displays_shot;
+mod shell_launchpad;
 mod shell_magnify_shot;
 mod shell_menus;
 mod shell_power_hold;

@@ -339,9 +339,12 @@ action choose_launcher_row(choice: Text, current: Bool) {
         } else if argument == "notifications" { open_surface("centre") }
     } else if kind != "group" {
         // What was typed, with no row under it: the search's own first row when its rows are for
-        // this query, else the first application or window it names, else the platform's search
-        // for everything the shell does not hold.
-        if current and not device.search.groups.is_empty() {
+        // this text — what the person typed, never a query the search answered before it — else
+        // the first application or window it names, else the platform's search for everything
+        // the shell does not hold.
+        let asked = choice.trim().lower()
+        let asking_now = device.search.open and device.search.query.trim().lower() == asked
+        if asking_now and not device.search.groups.is_empty() {
             // Enter opens what a person most likely typed: the app named, when the search found
             // one, else the row the search put first.
             let group = device.search.groups.find(g -> g.kind == "Apps")
