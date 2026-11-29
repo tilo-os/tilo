@@ -8,6 +8,8 @@
     reason = "test assertions"
 )]
 
+use std::rc::Rc;
+
 use tilolang_runtime::{Actor, Value};
 
 use crate::fixtures::invoker::{Answered as _, Sent};
@@ -582,12 +584,16 @@ fn agents_are_added_managed_and_limited_from_the_page() {
 }
 
 /// An invitation is made through the session's own invite: the link the workspace's holder
-/// signed, to hand to whoever is invited.
+/// signed, to hand to whoever is invited, shown on the page once it answers.
 #[test]
 fn an_invitation_is_made_through_the_sessions_invite() {
-    let (host, view) = access_page();
-    let sent = Sent::new();
-    host.runtime().set_invoker(sent.clone());
+    let (host, mut view) = access_page();
+    let link = "https://tilo.sh/join/abc";
+    let sent = Rc::new(std::cell::RefCell::new(Vec::new()));
+    host.runtime().set_foreign_invoker(Answers {
+        output: serde_json::json!({ "link": link }),
+        sent: Rc::clone(&sent),
+    });
     view.press_answering(
         &host,
         &me(),
@@ -595,7 +601,7 @@ fn an_invitation_is_made_through_the_sessions_invite() {
     )
     .expect("the invitation is asked for");
     let asked: Vec<String> = sent
-        .all()
+        .borrow()
         .iter()
         .map(|invocation| format!("{invocation:?}"))
         .collect();
@@ -605,6 +611,54 @@ fn an_invitation_is_made_through_the_sessions_invite() {
             .any(|invocation| invocation.contains("session:invite")),
         "the session's invite is asked: {asked:?}"
     );
+    view.poll_patches().expect("the page draws");
+    assert!(
+        texts(&view).iter().any(|text| text.contains(link)),
+        "the page shows the link the invitation answered: {:?}",
+        texts(&view)
+    );
+}
+
+/// What answers the page's calls: every call ends with `output`, and what was asked is kept for
+/// the test to read.
+struct Answers {
+    output: serde_json::Value,
+    sent: Rc<std::cell::RefCell<Vec<tilolang_runtime::delegate::Invocation>>>,
+}
+
+impl tilolang_runtime::delegate::Invoker for Answers {
+    fn invoke(
+        &self,
+        invocation: &tilolang_runtime::delegate::Invocation,
+    ) -> tilolang_runtime::delegate::Invoked {
+        self.sent.borrow_mut().push(invocation.clone());
+        tilolang_runtime::delegate::Invoked::Done(ended(self.output.clone()))
+    }
+}
+
+/// The invocation record an action API answers with: a call that ended, carrying `output`.
+fn ended(output: serde_json::Value) -> Value {
+    use tilolang_runtime::value::{EnumValue, RecordInit};
+    let mut fields = std::collections::BTreeMap::new();
+    fields.insert("Invocation.id".to_owned(), Value::text("call-1"));
+    fields.insert(
+        "Invocation.status".to_owned(),
+        Value::Enum(EnumValue {
+            ty: "tilo.invocations#Status".to_owned(),
+            variant: "Status.ended".to_owned(),
+            fields: std::collections::BTreeMap::new(),
+        }),
+    );
+    fields.insert(
+        "Invocation.output".to_owned(),
+        Value::some(Value::Json(Box::new(output))),
+    );
+    fields.insert("Invocation.failure".to_owned(), Value::none());
+    fields.insert("Invocation.started_ms".to_owned(), Value::Int(1));
+    Value::Rec(RecordInit {
+        ty: "tilo.invocations#Invocation".to_owned(),
+        fields,
+    })
 }
 
 /// The workspace's own emoji are listed with their names, and removing one is the workspace's
