@@ -9960,7 +9960,16 @@ impl Widget for BlockEditor {
             {
                 let shifted =
                     Rect::new(original.x0 + gutter, source_top, original.x1, source_bottom);
-                b.line.apply_layout_external(shifted);
+                // The line paints in the box past its gutter and indent, while its text wraps to
+                // the whole column the stack measured: tell it the width it is measured at, so
+                // its rows are read against the column they are drawn in.
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "the editor's content width is a bounded on-screen size"
+                )]
+                let measured_width = block_rect.width() as f32;
+                b.line
+                    .apply_layout_external_measured(shifted, measured_width);
             }
         }
         self.build_formula_chrome_rects();

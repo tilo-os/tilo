@@ -336,12 +336,7 @@ fn place_header(
     if let Some((index, tw, th)) = measured_title {
         let floor = forced.as_ref().map_or_else(
             || trailing(&compact, must),
-            |forced| {
-                forced.iter().map(|(_, width)| *width).sum::<f64>()
-                    + gap * f64_of_usize(forced.len().saturating_sub(1))
-                    + gap
-                    + more_w
-            },
+            |forced| forced_row_floor(forced, primary_keep, &strips, gap, more_w),
         );
         let spare = if floor > 0.0 {
             (avail - floor - gap).max(0.0)
@@ -623,6 +618,42 @@ fn place_header(
     Ok(())
 }
 
+/// The room a header row leaves its title for the actions it stands whatever the space: each
+/// forced action's width and the gaps between them, and the overflow button's room only where
+/// some action waits in it. A row that stands every action it keeps leaves the title the room
+/// the button would have taken rather than cutting the title short of it.
+fn forced_row_floor(
+    forced: &[(usize, f64)],
+    primary_keep: usize,
+    strips: &[bool],
+    gap: f64,
+    more_w: f64,
+) -> f64 {
+    let mut stands = vec![false; strips.len()];
+    for slot in stands.iter_mut().take(primary_keep) {
+        *slot = true;
+    }
+    for (index, _) in forced {
+        if let Some(slot) = stands.get_mut(*index) {
+            *slot = true;
+        }
+    }
+    for (index, hosted) in strips.iter().enumerate() {
+        if *hosted && let Some(slot) = stands.get_mut(index) {
+            *slot = true;
+        }
+    }
+    let more = if stands.iter().any(|shown| !*shown) {
+        gap + more_w
+    } else {
+        0.0
+    };
+    forced.iter().map(|(_, width)| *width).sum::<f64>()
+        + gap * f64_of_usize(forced.len().saturating_sub(1))
+        + gap
+        + more
+}
+
 /// What a header row too narrow for its buttons keeps: the app's primary action and each control
 /// that cannot fold what it holds (a window's mark, a view switch), at the narrow width each
 /// takes. `controls` is each control's index, the width it asks (its narrow form where it has
@@ -659,7 +690,24 @@ fn short_row_keeps(
 
 #[cfg(test)]
 mod tests {
-    use super::short_row_keeps;
+    use super::{forced_row_floor, short_row_keeps};
+
+    /// A row that stands all its actions leaves the title the room the overflow button would
+    /// have taken; one that leaves an action waiting keeps that button's room.
+    #[test]
+    fn a_forced_row_reserves_the_more_button_only_for_actions_that_wait_in_it() {
+        let forced = [(0, 76.0), (1, 80.0)];
+        assert_eq!(
+            forced_row_floor(&forced, 0, &[false, false], 8.0, 48.0),
+            172.0,
+            "two forced actions and the gaps between them, with no overflow button"
+        );
+        assert_eq!(
+            forced_row_floor(&forced, 0, &[false, false, false], 8.0, 48.0),
+            228.0,
+            "a third action waits in the menu, so its button keeps its room"
+        );
+    }
 
     /// The row the architecture review found: a column 296 px wide whose second action is a
     /// hosted control asking 256 px, beside the app's primary action at its icon, a window's

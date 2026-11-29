@@ -253,6 +253,10 @@ pub struct RichTextLine {
     /// reports no pending measurement.
     stack_measures: Vec<StackMeasure>,
     layout_inset: f32,
+    /// The width the line's text is laid out at, where the box it paints in is narrower than
+    /// that: a prefixed line's box starts after the gutter its text column is reserved for, so
+    /// its text wraps to the wider column the stack measured and finishes at the box's edge.
+    measured_width: Option<f32>,
     /// The bands a floating picture leaves beside the line's rows, in the line's own text space:
     /// rows standing in one wrap to the width it leaves and start past the picture.
     row_bands: tilo_ui_base::text_render::RowBands,
@@ -346,6 +350,7 @@ impl RichTextLine {
             measurement_theme: default_measurement_theme(),
             stack_measures: Vec::new(),
             layout_inset: 0.0,
+            measured_width: None,
             row_bands: tilo_ui_base::text_render::RowBands::default(),
             layout_header_height: 0.0,
             table_preview: None,
@@ -720,6 +725,15 @@ impl RichTextLine {
     /// `BlockEditor` owns its children's rects and lays them out manually
     /// rather than via taffy nesting.
     pub fn apply_layout_external(&mut self, rect: Rect) {
+        self.measured_width = None;
+        self.inner.apply_layout_external(rect);
+    }
+
+    /// [`Self::apply_layout_external`] for a box laid out narrower than the width the line's
+    /// text is measured at: a prefixed line's box starts after its gutter, so its text wraps to
+    /// the column the stack measured at `measured_width` and ends on the box's trailing edge.
+    pub fn apply_layout_external_measured(&mut self, rect: Rect, measured_width: f32) {
+        self.measured_width = Some(measured_width);
         self.inner.apply_layout_external(rect);
     }
 
@@ -1655,7 +1669,7 @@ impl tilo_ui_base::widget::TextFits for RichTextLine {
             clippy::cast_possible_truncation,
             reason = "the line's on-screen box is a bounded size, far inside f32's range"
         )]
-        let width = rect.width() as f32;
+        let width = self.measured_width.unwrap_or_else(|| rect.width() as f32);
         let needs = self
             .measure(
                 Size {

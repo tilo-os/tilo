@@ -1456,6 +1456,37 @@ tilo_test_env::scenario! {
             "a probe at another width must not stack the paragraph at that width's height"
         );
     }
+
+    phase a_wrapped_bullet_reads_as_fitting_the_column_it_paints_in;
+    // A bullet's line paints in a box that starts past its gutter, narrower than the column
+    // the stack measured its text at. Read against the column it draws in, it fits its text
+    // rather than reading as a box cut short of it.
+    {
+        let mut fixture = RetainedEditor::with_blocks(
+            256.0,
+            1.0,
+            vec![Block::bullet(
+                0,
+                "Write the migration guide for teams moving their notes in.",
+            )],
+        );
+        let line = &mut fixture.editor.blocks[0].line;
+        let rect = line.get_rect();
+        assert!(
+            rect.width() < 255.0,
+            "the bullet's box starts past its gutter: {rect:?}"
+        );
+        let fitting = tilo_ui_base::widget::TextFits::cut_text(line, &mut fixture.text);
+        assert!(fitting.is_none(), "a wrapped bullet fits its text: {fitting:?}");
+        // A box that really cannot hold the text is still reported: reading the line at the
+        // column its text wraps in does not stop it saying what a shorter box would lose.
+        line.apply_layout_external(Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + 20.0));
+        let cut = tilo_ui_base::widget::TextFits::cut_text(line, &mut fixture.text);
+        assert!(
+            cut.is_some(),
+            "a box one row tall cannot hold the wrapped text"
+        );
+    }
 }
 /// Blocks are placed at the heights they take at the width they stand at, whatever measured
 /// them since: a region measures what it holds again in a copy of the window's tree (wider by
