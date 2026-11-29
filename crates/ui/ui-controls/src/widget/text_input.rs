@@ -1694,6 +1694,12 @@ impl TextInput {
         &self.char_x_positions
     }
 
+    /// Whether the field's own value runs past the width it shows while the field is not being
+    /// typed in, so its trailing edge is where the text is cut.
+    fn shows_trailing_fade(&self, content_w: f64, visible: f64) -> bool {
+        !self.plain && !self.multiline && !self.is_focused && content_w > visible + 0.5
+    }
+
     pub fn scroll_x(&self) -> f64 {
         self.scroll_x
     }
@@ -5529,6 +5535,23 @@ impl Widget for TextInput {
         }
 
         scene.pop_layer();
+        // A value longer than the field cuts its words at the trailing edge: a field nobody is
+        // typing in fades the cut words into the field's ground rather than slicing a glyph.
+        if self.shows_trailing_fade(content_w, text_clip.width()) {
+            let rest = theme.tokens.colors.surfaces.raised;
+            let ground = if self.is_hovered {
+                theme.tokens.colors.lift_on(rest, 0.5)
+            } else {
+                rest
+            };
+            tilo_ui_base::surface::content_edge_fade(
+                scene,
+                transform,
+                text_clip,
+                tilo_ui_base::surface::ContentEdge::Trailing,
+                ground,
+            );
+        }
         if self.has_reveal_control() {
             self.refresh_reveal_control();
             self.reveal

@@ -28,6 +28,32 @@ pub fn suggesting_field(text: &str) -> TextInput {
     ti.core.set_caret(ti.text.len());
     ti
 }
+
+#[test]
+fn a_long_value_not_being_typed_in_fades_where_it_is_cut() {
+    let mut ti =
+        TextInput::local().with_initial_value("grace@hopper.example, ada@analytical.example");
+    assert!(
+        ti.shows_trailing_fade(300.0, 160.0),
+        "a value that runs past the field is cut"
+    );
+    assert!(
+        !ti.shows_trailing_fade(120.0, 160.0),
+        "a value that fits the field is not cut"
+    );
+    ti.set_focus(true);
+    assert!(
+        !ti.shows_trailing_fade(300.0, 160.0),
+        "the field being typed in follows its caret instead"
+    );
+    ti.set_focus(false);
+    ti.set_plain_chrome(true);
+    assert!(
+        !ti.shows_trailing_fade(300.0, 160.0),
+        "a plain field draws on no ground of its own to fade into"
+    );
+}
+
 // Driven through `handle_event`, never by poking private fields, so a
 // regression in event routing is caught too.
 
