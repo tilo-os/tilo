@@ -12,8 +12,10 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+use tilo_lock::MutexRecover as _;
 
 /// The directory, under the content store's, the ledgers sit in.
 pub(super) const DIRECTORY: &str = "kept";
@@ -42,12 +44,18 @@ pub(super) struct Entry {
 /// The ledger of each workspace the host keeps content for.
 pub(super) struct Ledger {
     dir: PathBuf,
+    /// Each ledger noted in, open to append to: a workspace's files are noted a line each as
+    /// they land, and opening the file for each line cost more than writing it.
+    open: Mutex<BTreeMap<PathBuf, std::fs::File>>,
 }
 
 impl Ledger {
     /// The ledgers under `dir`, beside the content they count.
     pub(super) fn in_dir(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            open: Mutex::default(),
+        }
     }
 
     /// Every piece the host kept for `workspace` that `holds` says it keeps
@@ -71,43 +79,69 @@ impl Ledger {
         // than what stands is written again, so it stays the size of the
         // content it counts.
         if kept.len().saturating_mul(2).saturating_add(32) < written {
-            Self::rewrite(&path, &kept);
+            self.rewrite(&path, &kept);
         }
         kept.into_values().collect()
     }
 
     /// Note that the host kept `entry` for `workspace`.
     pub(super) fn note(&self, workspace: &str, entry: &Entry) {
+        self.note_all(workspace, std::slice::from_ref(entry));
+    }
+
+    /// Note that the host kept each of `entries` for `workspace`, in one write.
+    pub(super) fn note_all(&self, workspace: &str, entries: &[Entry]) {
+        if entries.is_empty() {
+            return;
+        }
         let Some(path) = self.path(workspace) else {
             return;
         };
-        let Ok(line) = serde_json::to_string(entry) else {
-            return;
-        };
-        if let Some(dir) = path.parent()
-            && let Err(error) = std::fs::create_dir_all(dir)
-        {
-            tracing::warn!(%error, path = %path.display(), "a workspace's ledger was not made");
-            return;
+        let mut lines = String::new();
+        for entry in entries {
+            let Ok(line) = serde_json::to_string(entry) else {
+                continue;
+            };
+            lines.push_str(&line);
+            lines.push('\n');
         }
-        match std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                if let Err(error) = writeln!(file, "{line}") {
+        let mut open = self.open.lock_recover();
+        if !open.contains_key(&path) {
+            if let Some(dir) = path.parent()
+                && let Err(error) = std::fs::create_dir_all(dir)
+            {
+                tracing::warn!(%error, path = %path.display(), "a workspace's ledger was not made");
+                return;
+            }
+            match std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                Ok(file) => {
+                    open.insert(path.clone(), file);
+                }
+                Err(error) => {
                     tracing::warn!(%error, path = %path.display(), "what the host kept was not noted");
+                    return;
                 }
             }
-            Err(error) => {
-                tracing::warn!(%error, path = %path.display(), "what the host kept was not noted");
-            }
+        }
+        let Some(file) = open.get_mut(&path) else {
+            return;
+        };
+        // One write for the lines, whole: a host that stops mid-burst leaves every line it wrote.
+        if let Err(error) = file.write_all(lines.as_bytes()) {
+            tracing::warn!(%error, path = %path.display(), "what the host kept was not noted");
+            open.remove(&path);
         }
     }
 
-    /// Write the ledger again, holding only what `kept` counts.
-    fn rewrite(path: &Path, kept: &BTreeMap<String, Entry>) {
+    /// Write the ledger again, holding only what `kept` counts. The file noted in until now is
+    /// let go of: the next line goes to the one written here.
+    fn rewrite(&self, path: &Path, kept: &BTreeMap<String, Entry>) {
+        let mut open = self.open.lock_recover();
+        open.remove(path);
         let mut text = String::new();
         for entry in kept.values() {
             if let Ok(line) = serde_json::to_string(entry) {
@@ -117,6 +151,8 @@ impl Ledger {
         }
         let partial = path.with_extension("partial");
         let written = std::fs::write(&partial, text).and_then(|()| std::fs::rename(&partial, path));
+        // Held until the file is replaced: a line noted meanwhile would go to the one replaced.
+        drop(open);
         if let Err(error) = written {
             tracing::warn!(%error, path = %path.display(), "a workspace's ledger was not written again");
         }

@@ -639,31 +639,25 @@ impl KeptContent {
     }
 
     /// Count `bytes` of the content `hash` the host kept for `workspace` from
-    /// `member`'s answer: their share, their intake this hour, what the
-    /// workspace keeps together, and the ledger it is read back from.
+    /// `member`'s answer: their share, their intake this hour and what the
+    /// workspace keeps together. The line the ledger reads it back from, for
+    /// content not counted yet.
     fn count_kept(
-        &self,
         state: &mut State,
         workspace: &str,
         hash: &str,
         member: &[u8; 32],
         bytes: u64,
         now: u64,
-    ) {
-        if !Self::count_stored(state, workspace, hash, *member, bytes, now) {
-            return;
-        }
-        self.ledger.note(
-            workspace,
-            &ledger::Entry {
-                hash: hash.to_ascii_lowercase(),
-                member: hex::encode(member),
-                bytes,
-                at: now,
-                app: String::new(),
-                held: Vec::new(),
-            },
-        );
+    ) -> Option<ledger::Entry> {
+        Self::count_stored(state, workspace, hash, *member, bytes, now).then(|| ledger::Entry {
+            hash: hash.to_ascii_lowercase(),
+            member: hex::encode(member),
+            bytes,
+            at: now,
+            app: String::new(),
+            held: Vec::new(),
+        })
     }
 
     /// Count `bytes` of the content `hash` as what the host keeps for
@@ -893,8 +887,20 @@ impl KeptContent {
     fn take_pushed(&self, workspace: &str, from: [u8; 32], pieces: Vec<Piece>) {
         let limits = self.limits_of(workspace);
         let now = now_ms();
+        // What the store keeps already is looked up before the lock is taken: each look waits on
+        // the disk, and every piece waits on the lock.
         let store = self.store.get(workspace).ok();
-        let kept_here = |hash: &str| store.as_ref().is_some_and(|store| store.has(hash));
+        let kept: BTreeSet<String> = pieces
+            .iter()
+            .map(|piece| piece.hash.to_ascii_lowercase())
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .filter(|hash| {
+                tilo_content::valid_hash(hash)
+                    && store.as_ref().is_some_and(|store| store.has(hash))
+            })
+            .collect();
+        let kept_here = |hash: &str| kept.contains(hash);
         let Some(Sorted {
             mut refused,
             turned_away,
@@ -947,6 +953,7 @@ impl KeptContent {
             .collect();
         let mut state = self.state.lock_recover();
         let mut taken = false;
+        let mut counted = Vec::new();
         for arrived in arrived {
             let size = u64::try_from(arrived.bytes.len()).unwrap_or(u64::MAX);
             let member = Self::member_of(&state, workspace, &from);
@@ -972,7 +979,14 @@ impl KeptContent {
             // Counted as it is taken in, so what arrives while earlier content is
             // still being written stays within the limits too; a write that
             // fails is let go of when the host counts again what its store holds.
-            self.count_kept(&mut state, workspace, &arrived.hash, &member, size, now);
+            counted.extend(Self::count_kept(
+                &mut state,
+                workspace,
+                &arrived.hash,
+                &member,
+                size,
+                now,
+            ));
             state
                 .storing
                 .insert((workspace.to_owned(), arrived.hash.clone()), Vec::new());
@@ -980,6 +994,8 @@ impl KeptContent {
             taken = true;
         }
         drop(state);
+        // Noted together, with the lock let go: the disk is no lock's to wait on.
+        self.ledger.note_all(workspace, &counted);
         taken
     }
 
