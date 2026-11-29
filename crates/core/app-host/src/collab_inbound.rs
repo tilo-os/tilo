@@ -62,21 +62,45 @@ impl RemoteDocument {
 /// apps are served on.
 pub fn follow_admitted_writes(
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    deliver: impl FnMut(RemoteDocument) + Send + 'static,
+    lagged: impl FnMut() + Send + 'static,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
+    deliver_each(workspaces.admitted_writes(), deliver, lagged)
+}
+
+/// Hand each app record's write `writes` carries to `deliver`, one after another and in order,
+/// each on a thread that may wait for the disk: a delivery writes the op into its record's
+/// history and syncs it there, and the runtime the apps are served on answers every other call
+/// of theirs meanwhile.
+async fn deliver_each(
+    mut writes: tokio::sync::broadcast::Receiver<tilo_workspace_service::workspaces::AdmittedWrite>,
     mut deliver: impl FnMut(RemoteDocument) + Send + 'static,
     mut lagged: impl FnMut() + Send + 'static,
-) -> impl std::future::Future<Output = ()> + Send + 'static {
-    let mut writes = workspaces.admitted_writes();
-    async move {
-        loop {
-            match writes.recv().await {
-                Ok(write) => {
-                    if let Some(document) = RemoteDocument::admitted(&write) {
+) {
+    loop {
+        match writes.recv().await {
+            Ok(write) => {
+                if let Some(document) = RemoteDocument::admitted(&write) {
+                    match tokio::task::spawn_blocking(move || {
                         deliver(document);
+                        deliver
+                    })
+                    .await
+                    {
+                        Ok(handed_back) => deliver = handed_back,
+                        Err(error) => {
+                            if error.is_panic() {
+                                std::panic::resume_unwind(error.into_panic());
+                            }
+                            // Cancelled: the runtime is shutting down, and nothing is
+                            // delivered after it.
+                            return;
+                        }
                     }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => lagged(),
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             }
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => lagged(),
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
         }
     }
 }
@@ -910,5 +934,68 @@ mod tests {
         assert_eq!(took.shown, [first, second]);
         assert_eq!(text(&took.note, "title").as_deref(), Some("Groceries"));
         assert_eq!(text(&took.note, "body").as_deref(), Some("oat milk"));
+    }
+
+    /// A delivery that waits for the disk keeps the runtime the apps are served on answering:
+    /// the delivery here waits until another task of that runtime has run, which it never does
+    /// while the delivery holds the runtime's one thread.
+    #[test]
+    fn a_delivery_waiting_for_the_disk_leaves_the_runtime_answering() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (writes, following) = tokio::sync::broadcast::channel(4);
+        let (ran, waits) = std::sync::mpsc::channel::<()>();
+        let (delivered, outcome) = std::sync::mpsc::channel::<bool>();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[6; 32]);
+        let (mutation, _) =
+            collab_types::field_edit_mutation("note", "title", "slow", &EDITOR).unwrap();
+        let op = SignedOp::new_unsigned(
+            mutation.encode().unwrap(),
+            document_artifact_id("notes", WORKSPACE, "record"),
+            collab_types::Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes()),
+            document_attestation_id("notes", WORKSPACE, "record"),
+            OpKind::Change,
+            tilo_clock::wall(),
+            1,
+        );
+        writes
+            .send(tilo_workspace_service::workspaces::AdmittedWrite {
+                workspace: WORKSPACE.parse().unwrap(),
+                author: [6; 32],
+                message: Arc::new(neighbour_wire::NeighbourMsg::AppDocument {
+                    peer: 1,
+                    app_id: "notes".into(),
+                    cluster_id: WORKSPACE.into(),
+                    document_id: "record".into(),
+                    envelope: Box::new(op),
+                    readers: None,
+                }),
+                access: editor(),
+                history: false,
+            })
+            .unwrap();
+        runtime.block_on(async move {
+            let following = tokio::spawn(deliver_each(
+                following,
+                move |_| {
+                    let answered = waits.recv_timeout(Duration::from_secs(5)).is_ok();
+                    delivered.send(answered).unwrap();
+                },
+                || {},
+            ));
+            tokio::task::yield_now().await;
+            let _ = ran.send(());
+            let answered = tokio::task::spawn_blocking(move || outcome.recv().unwrap())
+                .await
+                .unwrap();
+            assert!(
+                answered,
+                "the runtime ran nothing while a delivery waited for the disk"
+            );
+            drop(writes);
+            following.await.unwrap();
+        });
     }
 }
