@@ -408,9 +408,9 @@ impl StatePeer {
                     "the record is held here without the changes the write builds on".into(),
                 ));
             }
-            return self.decide_opened(app, record, write, (write, None), applied);
+            return self.decide_opened(app, record, write, (write, None), admitted(applied));
         }
-        self.check_opened_write_whole((app, record), write, mutation, applied)
+        self.check_opened_write_whole((app, record), write, mutation, admitted(applied))
     }
 
     /// That `write` is a write, and carries what its claims say: what every decision of an
@@ -453,7 +453,11 @@ impl StatePeer {
             (app, record),
             write,
             mutation,
-            self.applied_or_admitted((app, record), write, mutation),
+            super::authority::Reading {
+                retained: true,
+                applied: self.applied_or_admitted((app, record), write, mutation),
+                in_log: true,
+            },
         )
     }
 
@@ -464,7 +468,7 @@ impl StatePeer {
         (app, record): (&str, &str),
         write: &SignedOp,
         mutation: &collab_types::DocumentMutation,
-        applied: bool,
+        reading: super::authority::Reading,
     ) -> Result<(), OpenedRefusal> {
         let mut opened = write.clone();
         // A cleartext op names each change's action in the change itself; the
@@ -475,7 +479,7 @@ impl StatePeer {
         // admission decides the same write in the clear.
         if let Ok(payload) = mutation.encode() {
             opened.payload = payload;
-            return self.decide_opened(app, record, write, (&opened, None), applied);
+            return self.decide_opened(app, record, write, (&opened, None), reading);
         }
         // A write past what one op carries was written as segments, none of
         // which carries its changes whole: it is decided by the changes it was
@@ -487,7 +491,7 @@ impl StatePeer {
                 opened.payload = collab_types::DocumentMutation::Snapshot(Vec::new())
                     .encode()
                     .map_err(|error| OpenedRefusal::CannotDecide(error.to_string()))?;
-                self.decide_opened(app, record, write, (&opened, None), applied)
+                self.decide_opened(app, record, write, (&opened, None), reading)
             }
             collab_types::DocumentMutation::Incremental(bytes) => {
                 let changes = tilo_automerge_isolate::parse_changes(bytes).map_err(|_| {
@@ -499,7 +503,7 @@ impl StatePeer {
                     )
                 })?;
                 opened.payload = Vec::new();
-                self.decide_opened(app, record, write, (&opened, Some(&changes)), applied)
+                self.decide_opened(app, record, write, (&opened, Some(&changes)), reading)
             }
         }
     }
@@ -606,7 +610,7 @@ impl StatePeer {
         record: &str,
         write: &SignedOp,
         (opened, changes): (&SignedOp, Option<&[automerge::Change]>),
-        applied: bool,
+        reading: super::authority::Reading,
     ) -> Result<(), OpenedRefusal> {
         match self.authorize_document_as(
             write.author.as_bytes(),
@@ -615,10 +619,7 @@ impl StatePeer {
             write,
             (opened, changes),
             write.timestamp,
-            super::authority::Reading {
-                retained: true,
-                applied,
-            },
+            reading,
         ) {
             Ok(super::authority::Authorized::Admit { .. }) => Ok(()),
             Ok(super::authority::Authorized::Hold(waiting)) => Err(OpenedRefusal::CannotDecide(
@@ -881,6 +882,16 @@ fn merge_a_look(
 
 /// What a checkpoint this reader cannot read yet makes of the read: one whose writes are not
 /// here waits for them; one this device cannot decide is not opened.
+/// How a write this device opens to admit it is read: as one a holder handed on from what it kept,
+/// `applied` when this device already applied or admitted it.
+const fn admitted(applied: bool) -> super::authority::Reading {
+    super::authority::Reading {
+        retained: true,
+        applied,
+        in_log: false,
+    }
+}
+
 fn checkpoint_refused(refusal: super::checkpoints::CheckpointRefusal) -> PeerDocumentReadError {
     match refusal {
         super::checkpoints::CheckpointRefusal::Waits => PeerDocumentReadError::Incomplete,

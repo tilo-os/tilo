@@ -19501,6 +19501,7 @@ dependencies = [
  "tilo-workspace-service",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "web-time",
  "workspace-hack",

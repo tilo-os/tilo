@@ -19,6 +19,10 @@ use collab_types::signer::DeviceSigner;
 pub(super) struct Reading {
     pub retained: bool,
     pub applied: bool,
+    /// A write read again from a record's log, as opening, checking or compacting the record
+    /// reads every write it holds: its refusal was told where the write was admitted, and a read
+    /// names what it reads without, so it is not told again at each read.
+    pub in_log: bool,
 }
 
 /// What a refused change made by a key adds: the workspace holds no grant
@@ -1604,6 +1608,7 @@ impl StatePeer {
             Reading {
                 retained,
                 applied: false,
+                in_log: false,
             },
         )
     }
@@ -1617,6 +1622,45 @@ impl StatePeer {
     /// does not carry. `applied` for a write this device already applied or
     /// admitted, whose surface was decided then.
     pub(super) fn authorize_document_as(
+        &self,
+        source: &[u8; 32],
+        app_id: &str,
+        record: &str,
+        envelope: &SignedOp,
+        changes: (&SignedOp, Option<&[automerge::Change]>),
+        authorization_time: SystemTime,
+        reading: Reading,
+    ) -> Result<Authorized, AuthorizeRefusal> {
+        let decided = self.authorized_as(
+            source,
+            app_id,
+            record,
+            envelope,
+            changes,
+            authorization_time,
+            reading,
+        );
+        // A change is told refused once it is: a refusal under the governance it names that a
+        // later one may decide otherwise is a wait, and a write read again was told before.
+        if let Err(AuthorizeRefusal::Rules(refusal, _)) = &decided
+            && !reading.in_log
+        {
+            tracing::warn!(
+                route = ?Route {
+                    app: app_id.into(),
+                    record: record.into(),
+                },
+                signer = %hex::encode(source),
+                invokers = ?named_invokers(envelope),
+                %refusal,
+                "a change was refused"
+            );
+        }
+        decided
+    }
+
+    /// [`Self::authorize_document_as`], untold.
+    fn authorized_as(
         &self,
         source: &[u8; 32],
         app_id: &str,
@@ -2320,10 +2364,19 @@ fn derived_step(change: &automerge::Change) -> bool {
         .is_some_and(|(_, rewrite)| !rewrite)
 }
 
-/// What a change the workspace's rules refuse by `refusal` is told, logged
-/// with who the change names as having made it and which device signed it:
-/// what a refusal report needs to say whose change it was. A key the
-/// workspace holds no grant for is told how to get one.
+/// Who `envelope` names as having made its changes, as a refusal names them.
+fn named_invokers(envelope: &SignedOp) -> Vec<String> {
+    collab_admission::claimed_invokers(envelope)
+        .iter()
+        .map(|invoker| serde_json::to_string(invoker).unwrap_or_default())
+        .collect()
+}
+
+/// What a change the workspace's rules refuse by `refusal` is told: who the
+/// change names as having made it and which device signed it, what a refusal
+/// report needs to say whose change it was. A key the workspace holds no grant
+/// for is told how to get one. The refusal is logged where the write's decision
+/// ends ([`StatePeer::authorize_document_as`]), once it stands.
 fn refused_change(
     refusal: &collab_types::ReceiptRefusal,
     route: &impl std::fmt::Debug,
@@ -2331,10 +2384,7 @@ fn refused_change(
     envelope: &SignedOp,
 ) -> String {
     let claimed = collab_admission::claimed_invokers(envelope);
-    let invokers: Vec<String> = claimed
-        .iter()
-        .map(|invoker| serde_json::to_string(invoker).unwrap_or_default())
-        .collect();
+    let invokers = named_invokers(envelope);
     // A key the workspace holds no grant for is told how to get one.
     let by_key = claimed.iter().any(|invoker| {
         invoker.nodes().into_iter().any(|node| {
@@ -2343,13 +2393,7 @@ fn refused_change(
                 .is_some()
         })
     });
-    tracing::warn!(
-        route = ?route,
-        signer = %hex::encode(source),
-        invokers = ?invokers,
-        %refusal,
-        "a change was refused"
-    );
+    tracing::debug!(route = ?route, %refusal, "a rule refuses a change");
     let mut said = format!(
         "document change forbidden: {refusal} (made by {}, signed by device {})",
         if invokers.is_empty() {

@@ -755,15 +755,21 @@ fn a_refused_sealed_change_is_read_without_together_with_what_its_author_built_o
         (owner, forged.checked_add(1).unwrap(), false),
     ];
 
-    let capture = f
-        .replica
-        .capture_document(
+    // Each read decides the refused change again, and tells no one again: the refusal was told
+    // where the write was admitted.
+    let mut capture = None;
+    let told = refusals_told(|| {
+        capture = Some(f.replica.capture_document(
             reader,
             (APP, RECORD),
             peer_now(),
             1024 * 1024,
             Some(&mut |op| open(&keys, op)),
-        )
+        ));
+    });
+    assert_eq!(told, 0, "a read of the record tells no refusal again");
+    let capture = capture
+        .unwrap()
         .expect("the record reads without the refused change");
     assert_eq!(named(capture.refused()), refused, "the refusals are named");
     let mut whole = AutoCommit::load(&capture.into_bytes()).unwrap();
@@ -802,6 +808,46 @@ fn a_refused_sealed_change_is_read_without_together_with_what_its_author_built_o
     let (opened, _) = stored.opened_over(&mut |op| open(&keys, op), None).unwrap();
     assert_eq!(named(&opened.unmerged), refused);
     same(&mut AutoCommit::load(&opened.document).unwrap(), &mut whole);
+
+    // Deciding the same write to admit it tells its refusal.
+    let op = f.replica.core.documents[&route()]
+        .sealed
+        .iter()
+        .find(|op| op.author.as_bytes() == &owner && op.seq == forged)
+        .unwrap()
+        .clone();
+    let mutation = collab_types::DocumentMutation::decode(&open(&keys, &op).unwrap()).unwrap();
+    let told = refusals_told(|| {
+        assert!(matches!(
+            f.replica.check_opened_write((APP, RECORD), &op, &mutation),
+            Err(OpenedRefusal::Refused(_))
+        ));
+    });
+    assert_eq!(told, 1, "admitting the write tells its refusal once");
+}
+
+/// How many refusals of a change `body` tells, as the warnings a device logs of them.
+fn refusals_told(body: impl FnOnce()) -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tracing_subscriber::layer::SubscriberExt as _;
+    struct Told(std::sync::Arc<AtomicUsize>);
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Told {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if *event.metadata().level() == tracing::Level::WARN
+                && event.metadata().target().ends_with("authority")
+            {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    let count = std::sync::Arc::new(AtomicUsize::new(0));
+    let subscriber = tracing_subscriber::registry().with(Told(count.clone()));
+    tracing::subscriber::with_default(subscriber, body);
+    count.load(Ordering::Relaxed)
 }
 
 /// A change made for a caller is judged by the revocations as of when it was written: a caller's
