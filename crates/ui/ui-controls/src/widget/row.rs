@@ -145,8 +145,8 @@ impl Widget for Row {
     /// A row of one caption and controls ("Background ··· switch") names each control that has
     /// no name of its own by its caption, as a label written beside a control does.
     fn accessibility_child_name(&self, child_index: usize) -> Option<String> {
-        /// What `widget` shows when it is a caption, through the holders (panes) that wrap it.
-        fn caption(mut widget: &dyn Widget) -> Option<&dyn Widget> {
+        /// What `widget` shows when it is words, through the holders (panes) that wrap it.
+        fn words(mut widget: &dyn Widget) -> Option<&dyn Widget> {
             loop {
                 if widget.name() == "Text" {
                     return Some(widget);
@@ -158,17 +158,30 @@ impl Widget for Row {
                 widget = *only;
             }
         }
+        /// Whether the text `widget` is a typographic caption — a readout such as a match count —
+        /// rather than a label written for the row's controls.
+        fn is_readout(widget: &dyn Widget) -> bool {
+            widget
+                .as_any()
+                .and_then(|any| any.downcast_ref::<crate::widget::Text>())
+                .is_some_and(|text| text.role() == tilo_ui_base::tokens::TextRole::Caption)
+        }
         let children = self.children();
         let child = *children.get(child_index)?;
         // A caption, or static words such as a person's chip, is no control to name.
-        if caption(child).is_some()
+        if words(child).is_some()
             || child
                 .accessibility()
                 .is_some_and(|node| node.role == tilo_ui_base::a11y::Role::StaticText)
         {
             return None;
         }
-        let mut captions = children.iter().filter_map(|child| caption(*child));
+        // A typographic caption is a readout, not a label for the row's controls: a find's match
+        // count sits in its row yet names neither the field before it nor the replacement after.
+        let mut captions = children.iter().filter_map(|child| {
+            let text = words(*child)?;
+            (!is_readout(text)).then_some(text)
+        });
         let first = captions.next()?;
         if captions.next().is_some() {
             return None;
