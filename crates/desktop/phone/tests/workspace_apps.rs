@@ -39,10 +39,6 @@ use ui::widget::Widget as _;
 #[test]
 fn a_fresh_phone_lists_its_workspaces_apps() {
     let (_home, server) = server::for_phone();
-    // The phone stops and starts again here as a killed app does: its daemon binds an endpoint
-    // of its own rather than taking up the one the part that ended left in this process.
-    let mut port = tilo_test_env::ScopedEnv::new();
-    port.set("TILO_DEVICE_PORT", "0");
     // The person's server runs the language its program links, as a computer's daemon does: what
     // reads the workspace's Notes record there, as their other devices read it.
     server::serving_tilolang(&server);

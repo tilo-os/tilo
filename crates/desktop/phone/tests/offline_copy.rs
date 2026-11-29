@@ -53,11 +53,6 @@ fn a_phone_kept_copy_lists_and_opens_before_its_host_and_joins_it_again_soon() {
     phone.stop().expect("the phone's daemon stops");
     let paused = server.host.pause();
 
-    // A phone killed and launched again is a fresh process: its daemon binds an endpoint of its
-    // own rather than taking up the one the part that ended left in this one.
-    let mut port = tilo_test_env::ScopedEnv::new();
-    port.set("TILO_DEVICE_PORT", "0");
-
     // Started while the device keeping its workspace answers nothing, the phone lists what it
     // keeps and joins its window to that workspace at once.
     let started = std::time::Instant::now();

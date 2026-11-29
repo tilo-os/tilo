@@ -157,17 +157,24 @@ fn hand_window_connection(worker: &worker::Worker) {
             if !devices.signed_in {
                 return Ok(None);
             }
-            // Before the person picks a workspace, the phone's window is in their own, once the
-            // phone holds it: until then the window opens on the phone, and joins it when it
-            // arrives (`PhoneView::follow_workspace`).
+            // Before the person picks a workspace, the phone's window is in their own: theirs by
+            // their key alone, so the connection is made as soon as the person's part serves,
+            // never after the list that names it here has been read. While the part serves none
+            // yet, the window opens on the phone and joins it when it arrives
+            // (`PhoneView::follow_workspace`).
             let workspace = devices
                 .own
                 .clone()
                 .ok_or("this phone holds no certificate of yours yet")?;
-            if !holds(&devices, &workspace) {
+            if !holds(&devices, &workspace) && devices.workspaces.is_empty() {
                 return Ok(None);
             }
-            window_connection(device, &workspace).map(|handed| Some((handed, workspace)))
+            match window_connection(device, &workspace) {
+                Ok(handed) => Ok(Some((handed, workspace))),
+                // Not served and not listed here yet: the window joins it when it arrives.
+                Err(_) if !holds(&devices, &workspace) => Ok(None),
+                Err(why) => Err(why),
+            }
         })
         .and_then(|made| made);
     let (handed, workspace) = match made {

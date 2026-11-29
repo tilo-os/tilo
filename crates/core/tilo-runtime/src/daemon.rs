@@ -1078,14 +1078,15 @@ fn serve_device(
         native.forget_the_person();
         if stop.told() {
             // The part ended because it was told to stop: each connection it served is closed
-            // and the session it admitted dropped with it, then the device's endpoint closes
-            // while the part's connections on it still run, and what the part served is let go
-            // with its runtime rather than closed for a start that will not come.
+            // and the session it admitted dropped with it, and what the part served is let go
+            // with its runtime rather than closed for a start that will not come. The endpoint
+            // closes last, once nothing of the part is left to keep it: the address it bound is
+            // free when this returns, so a daemon started next in this process binds it.
             let closed = session.connections().end();
             tracing::info!(closed, "the person's part closed the connections it served");
-            drop(DeviceEndpoint(endpoint.0.take()));
             drop(session);
             part.end(PART_ENDS);
+            drop(DeviceEndpoint(endpoint.0.take()));
             return Ok(());
         }
         let closed = session.connections().end();
@@ -1093,11 +1094,8 @@ fn serve_device(
         let held = held.map_err(|error| io::Error::other(format!("{error:#}")))?;
         // The endpoint outlives the part that served on it: the part that starts next takes it
         // as it is, so the port this device is reached at is never bound a second time. Ending
-        // for good, it goes first, and is awaited here, so the address it bound is free before
-        // what the part still has to let go of runs.
-        if matches!(held, crate::device::Ended::Stopped) {
-            drop(DeviceEndpoint(endpoint.0.take()));
-        }
+        // for good, it closes once the part let go of everything that kept it, and is awaited
+        // there, so the address it bound is free before the daemon ends.
         // Its workspace service stops answering before the next part opens the same stores and
         // enters as the same device: what it held is already written through, every change kept
         // before the call that made it was answered. The step is bounded from inside, so it
@@ -1136,7 +1134,10 @@ fn serve_device(
         drop(session);
         part.end(PART_ENDS);
         match held {
-            crate::device::Ended::Stopped => return Ok(()),
+            crate::device::Ended::Stopped => {
+                drop(DeviceEndpoint(endpoint.0.take()));
+                return Ok(());
+            }
             crate::device::Ended::LoggedIn(device) => entered = Some(*device),
         }
         // What still holds the part that ended keeps its workspaces' stores and links open,
@@ -1172,7 +1173,7 @@ impl Drop for DeviceEndpoint {
                 // never drains, and the stop would wait out this step's bound for nothing. What
                 // the peers are told the device has gone at the session layer is what tells
                 // them.
-                drop(tilo_rt::app().block_on(endpoint.close_now()));
+                crate::device::services::close_endpoint_now(endpoint);
             },
         );
     }

@@ -2058,3 +2058,73 @@ fn stopping_a_part_frees_what_it_served() {
     );
     drop(environment);
 }
+
+const STARTS_AGAIN_TEST: &str =
+    "device::founding_tests::a_daemon_started_again_answers_within_its_budget";
+
+/// How long a daemon started again in this process takes before its native endpoint answers: the
+/// locks it takes and the part that ended letting go. What its person's part opens after that has
+/// the part's own budget.
+const STARTS_AGAIN_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A daemon that stops and starts again in one process answers within the budget while the
+/// process is busy: the device's locks are free when the stop returned, and the endpoint binds
+/// the port the part that ended closed rather than wait it out.
+#[test]
+fn a_daemon_started_again_answers_within_its_budget() {
+    let Some(profile) = isolated_root(STARTS_AGAIN_TEST) else {
+        return;
+    };
+    let environment = isolated_environment();
+    let keys = tilo_api::calls::device_keys();
+    reset_identity(&keys);
+    let running = crate::daemon::Running::start(&profile).unwrap();
+    let socket = running.native_socket().to_owned();
+    let made = ask(
+        &socket,
+        &do_request("devices#found", &json!({"name": "Ada"})),
+    );
+    assert_ne!(
+        made["result"]["isError"], true,
+        "no person was made: {made}"
+    );
+    running
+        .wait_for_person(Duration::from_secs(120))
+        .expect("the person's services run");
+    running.stop().unwrap();
+
+    // The process is busy while the daemon starts again, as another of its parts working is.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let working: Vec<_> = (0..2)
+        .map(|_| {
+            let stop = std::sync::Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let Ok(dir) = tempfile::tempdir() else {
+                    return;
+                };
+                let path = dir.path().join("work");
+                let mut count = 0_u64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    count = count.wrapping_add(1);
+                    let _ = std::fs::write(&path, count.to_le_bytes());
+                    let _ = std::fs::read(&path);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            })
+        })
+        .collect();
+    let asked = std::time::Instant::now();
+    let again = crate::daemon::Running::start(&profile).unwrap();
+    let took = asked.elapsed();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    for thread in working {
+        let _ = thread.join();
+    }
+    assert!(
+        took < STARTS_AGAIN_WITHIN,
+        "a daemon started again in this process answered after {took:?}, not under \
+         {STARTS_AGAIN_WITHIN:?}"
+    );
+    drop(again);
+    drop(environment);
+}

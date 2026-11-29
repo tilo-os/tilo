@@ -1133,7 +1133,7 @@ fn a_configured_port_is_the_one_the_endpoint_binds() {
         .into_iter()
         .filter(std::net::SocketAddr::is_ipv4)
         .collect();
-    tilo_rt::app().handle().block_on(endpoint.close());
+    close_endpoint_now(endpoint);
     assert_eq!(
         bound
             .iter()
@@ -1142,6 +1142,89 @@ fn a_configured_port_is_the_one_the_endpoint_binds() {
         vec![handed],
         "the endpoint binds the configured port: {bound:?}"
     );
+
+    // Port 0 names no port: the endpoint binds one of the machine's choosing and says which, so
+    // two test daemons on one node never wait on one port, and each is read back from the socket
+    // it bound. The default a member binds where nothing is configured stays 7703.
+    let picked = listen_endpoint(&key, Some(0), None, None).unwrap();
+    let bound: Vec<_> = picked
+        .bound_sockets()
+        .into_iter()
+        .filter(std::net::SocketAddr::is_ipv4)
+        .collect();
+    close_endpoint_now(picked);
+    assert_eq!(bound.len(), 1, "the endpoint bound one address: {bound:?}");
+    assert_ne!(
+        bound[0].port(),
+        0,
+        "the endpoint names the port the machine gave it: {bound:?}"
+    );
+    assert_eq!(
+        port_from(None, Some("0".into())).unwrap(),
+        Some(0),
+        "the configuration names port 0 as a port the device chooses"
+    );
+}
+
+/// The endpoint closes on a runtime of its own, so the apps' one thread being held does not keep
+/// its port: a part that starts next in this process binds it as soon as the close returns.
+#[test]
+fn an_endpoint_closed_while_the_app_runtime_is_busy_frees_its_port_at_once() {
+    let port = std::net::UdpSocket::bind("0.0.0.0:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let key = SigningKey::from_bytes(&[0x39; 32]);
+    let endpoint = listen_endpoint(&key, Some(port), None, None).unwrap();
+    // A step on the apps' one thread that returns only when this test lets it go: everything
+    // else that runtime drives waits until then, as a program's long work holds it.
+    let (entered, running) = std::sync::mpsc::channel();
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let busy = tilo_rt::app().spawn(async move {
+        let _ = entered.send(());
+        let _ = blocked.recv();
+    });
+    running
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the app runtime runs the step that holds it");
+    let (closed, closing) = std::sync::mpsc::channel();
+    let ending = std::thread::spawn(move || {
+        close_endpoint_now(endpoint);
+        let _ = closed.send(());
+    });
+    let at_once = closing.recv_timeout(Duration::from_secs(5));
+    // The apps' runtime is let go whatever the close did, so a close that waited on it ends too.
+    let _ = release.send(());
+    let _ = tilo_rt::app().block_on(busy);
+    ending.join().expect("the closing thread finished");
+    assert!(
+        at_once.is_ok(),
+        "the endpoint's close waited on the app runtime's one thread"
+    );
+    let free = until_free(port, Duration::from_secs(5));
+    assert!(
+        matches!(free, Ok(took) if took < Duration::from_millis(100)),
+        "the port the endpoint closed was not free at once: {free:?}"
+    );
+}
+
+/// How long it takes for `port` to bind again, looking every 10 ms for up to `within`.
+fn until_free(port: u16, within: Duration) -> Result<Duration, (Duration, std::io::Error)> {
+    let started = Instant::now();
+    loop {
+        match std::net::UdpSocket::bind(("0.0.0.0", port)) {
+            Ok(socket) => {
+                let took = started.elapsed();
+                drop(socket);
+                return Ok(took);
+            }
+            Err(_) if started.elapsed() < within => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err((started.elapsed(), error)),
+        }
+    }
 }
 
 const SHELL_TEST: &str = "device::services::tests::the_shell_the_daemon_starts_reaches_its_workspaces_and_no_other_process_of_the_account_does";

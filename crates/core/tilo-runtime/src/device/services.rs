@@ -9916,7 +9916,8 @@ fn endpoint_reach(
 /// whatever port the machine gives it otherwise. Its relays are the person's
 /// ([`tilo_endpoint_reachability::relays`]) on a computer that logged in to nothing, and the
 /// server's own (`relay`) on one that did: a runtime relays and resolves as its person's other
-/// devices do, and a member as the server that reaches it does.
+/// devices do, and a member as the server that reaches it does. It runs on
+/// [`endpoint_runtime`], which is the endpoint's own.
 pub(super) fn listen_endpoint(
     key: &SigningKey,
     listen: Option<u16>,
@@ -9957,11 +9958,65 @@ pub(super) fn listen_endpoint(
         builder =
             tilo_server_client::host::listening_on(builder, port).map_err(io::Error::other)?;
     }
-    tilo_rt::app()
-        .handle()
+    endpoint_runtime()?
         .block_on(builder.bind())
         .map_err(io::Error::other)
 }
+
+/// The runtime this device's endpoint binds and runs on: one of its own, so binding it and
+/// closing it never wait behind what the process's app runtime (one thread) is doing, and a part
+/// that starts next in this process takes the port the part that ended closed as soon as its
+/// close returned.
+fn endpoint_runtime() -> io::Result<&'static tokio::runtime::Runtime> {
+    static RUNTIME: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
+        std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tilo_rt::daemon("tilo-endpoint")
+                .workers(2)
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|error| io::Error::other(error.clone()))
+}
+
+/// Close `endpoint` and wait until its address is free: the tasks it ran drop their sockets a
+/// moment after its close, and a part that starts next in this process binds the port it served
+/// on rather than be told it cannot.
+pub(crate) fn close_endpoint_now(endpoint: iroh::Endpoint) {
+    let ports: Vec<u16> = endpoint
+        .bound_sockets()
+        .into_iter()
+        .filter(std::net::SocketAddr::is_ipv4)
+        .map(|at| at.port())
+        .filter(|port| *port != 0)
+        .collect();
+    match endpoint_runtime() {
+        Ok(runtime) => runtime.block_on(endpoint.close_now()),
+        // No runtime could be made here: the app runtime still drives the close, as the
+        // endpoint's bind did when none was made.
+        Err(_) => {
+            let _ = tilo_rt::app().block_on(endpoint.close_now());
+        }
+    }
+    drop(endpoint);
+    for port in ports {
+        let started = std::time::Instant::now();
+        while std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).is_err() {
+            if started.elapsed() >= ENDPOINT_FREES_WITHIN {
+                tracing::warn!(port, "the endpoint's port did not free in time");
+                break;
+            }
+            std::thread::sleep(ENDPOINT_FREE_POLL);
+        }
+    }
+}
+
+/// The longest [`close_endpoint_now`] waits for the address it closed to bind again.
+const ENDPOINT_FREES_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+/// How often it looks whether that address binds again.
+const ENDPOINT_FREE_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// The identity service apps sign with: over `workspaces`, handing out route
 /// keys from `keys`, and in the person's own workspace only for the records of

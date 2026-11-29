@@ -40,9 +40,13 @@ impl Home {
             )
             .with_test_writer()
             .try_init();
-        Self {
-            home: tilo_test_env::AndroidHome::new().expect("the phone's home"),
-        }
+        let mut home = tilo_test_env::AndroidHome::new().expect("the phone's home");
+        // Every daemon this test process starts binds a port of its own, read back from the
+        // socket it bound, as a device behind a forward names one: test binaries running side
+        // by side on one node never wait on the port a member's device takes its work on.
+        home.env()
+            .set(tilo_runtime::device::services::PORT_ENV, "0");
+        Self { home }
     }
 
     /// Point the phone's daemon at `url`, the relay its server answers through: its endpoint

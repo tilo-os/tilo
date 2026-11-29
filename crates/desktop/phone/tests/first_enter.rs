@@ -33,10 +33,6 @@ fn a_first_login_answers_at_once_while_the_host_is_away_and_lists_it_when_it_ans
     let laptop = server::laptop(&server);
     let ticket = laptop.ticket();
 
-    // A phone killed and launched again is a fresh process: its daemon binds an endpoint of its
-    // own rather than taking up the one the part that ended left in this one.
-    let mut port = tilo_test_env::ScopedEnv::new();
-    port.set("TILO_DEVICE_PORT", "0");
     let paused = server.host.pause();
 
     let mut phone = tilo_runtime::in_process::Device::start(&support::profile())
