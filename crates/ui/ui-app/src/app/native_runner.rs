@@ -5132,6 +5132,10 @@ impl AppHandler {
                 self.handle_redraw_requested(window);
                 // The frame laid out the content keys typed before it arrived waited for.
                 self.app.release_held_input(window.as_ref());
+                // The frame that laid the window out is its opening, as a hosted frame's is: from
+                // now on what a control queued runs after the input that queued it. A window that
+                // stayed opening ran no press of a control bound to an action.
+                self.app.input.opening = false;
             }
             WindowEvent::ModifiersChanged(modifiers) => self.app.input.modifiers = modifiers,
             other
