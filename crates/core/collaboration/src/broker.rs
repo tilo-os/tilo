@@ -2556,7 +2556,8 @@ impl CollaborationManager {
 
     /// Test-only: build a manager talking to an SDK broker on the given
     /// already-connected client fd, bypassing env-var lookup so two
-    /// tests in one process don't race on `TILO_SVC_COLLAB_FD`.
+    /// tests in one process don't race on `TILO_SVC_COLLAB_FD`. The route is
+    /// joined and its record read, as a window's is once its launch settled.
     #[cfg(any(test, feature = "test-support"))]
     #[cfg(unix)]
     #[allow(
@@ -2566,15 +2567,7 @@ impl CollaborationManager {
         reason = "a fixture for the toolkit's tests"
     )]
     pub fn from_sdk_fd_for_test(fd: RawFd, app_id: &str, cluster_id: Uuid) -> Self {
-        let sdk = Self::spawn_sdk(
-            SdkConnectSource::Fd(fd),
-            Some(SdkJoinIdentity {
-                member_kind: "person",
-                signer: harness_document_signer(),
-            }),
-        )
-        .expect("spawn_sdk from Fd source must succeed in tests");
-        let mut manager = Self::with_transport(Box::new(sdk));
+        let mut manager = Self::sdk_fd_for_test(fd);
         manager.send(CollabRequest::Hello {
             app_id: app_id.to_owned(),
             cluster_id,
@@ -2585,7 +2578,31 @@ impl CollaborationManager {
         manager
             .await_primary_route()
             .expect("test collaboration primary route becomes ready");
+        tests::wait_primary_read(&manager);
         manager
+    }
+
+    /// [`Self::from_sdk_fd_for_test`] before any `Hello`: the fixture names the one route it
+    /// means, and a broker that holds that route's first read answers it, not another's.
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(unix)]
+    #[allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a fixture for the toolkit's tests"
+    )]
+    pub fn sdk_fd_for_test(fd: RawFd) -> Self {
+        Self::with_transport(Box::new(
+            Self::spawn_sdk(
+                SdkConnectSource::Fd(fd),
+                Some(SdkJoinIdentity {
+                    member_kind: "person",
+                    signer: harness_document_signer(),
+                }),
+            )
+            .expect("spawn_sdk from Fd source must succeed in tests"),
+        ))
     }
 
     /// Stand up the shovel thread + its tokio `current_thread` runtime and
@@ -3106,13 +3123,14 @@ async fn drive_shovel(
     // How a route of this connection joins: the identity it joins as, as of
     // the last `Hello`.
     macro_rules! join_context {
-        () => {
+        ($first_read:expr) => {
             SdkJoinContext {
                 asks_channel_keys,
                 key_signals: &key_signals,
                 client: &client,
                 member_kind,
                 inbound_tx: &inbound_tx,
+                first_read: $first_read,
             }
         };
     }
@@ -3361,7 +3379,7 @@ async fn drive_shovel(
                 // what they take. While it is pending the broker says what
                 // holds it up, which the owner shows.
                 let joined = {
-                    let context = join_context!();
+                    let context = join_context!(record_sync::FirstRead::Followed);
                     let join = ensure_sdk_route(
                         &context,
                         &mut routes,
@@ -3445,7 +3463,8 @@ async fn drive_shovel(
             }
             SdkCommand::ToRoute(spec, request) => {
                 let key = spec.channel_id();
-                let joined = ensure_sdk_route(&join_context!(), &mut routes, &spec, "").await;
+                let context = join_context!(record_sync::FirstRead::Awaited);
+                let joined = ensure_sdk_route(&context, &mut routes, &spec, "").await;
                 let joined = note_route_join(&inbound_tx.state, &spec, joined);
                 if joined && let Some(route) = routes.get_mut(&key) {
                     published = dispatch_sdk_request(
@@ -3505,7 +3524,7 @@ async fn drive_shovel(
                 // Boxed: joining is a large future, which would otherwise grow the whole
                 // command loop's.
                 let result = Box::pin(install_sdk_encryption(
-                    join_context!(),
+                    join_context!(record_sync::FirstRead::Awaited),
                     &mut routes,
                     spec,
                     *group,
@@ -3770,6 +3789,10 @@ struct SdkJoinContext<'a> {
     client: &'a runtime_collab::CollabClient,
     member_kind: &'a str,
     inbound_tx: &'a InboundBridge,
+    /// Whether the join ends with the route's first read. The app's own route is joined before
+    /// it: the read gates the actions that run on it, and a store slow to answer it never holds
+    /// the app's connection back.
+    first_read: record_sync::FirstRead,
 }
 
 struct SdkRoute {

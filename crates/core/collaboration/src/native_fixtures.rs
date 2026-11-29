@@ -100,14 +100,20 @@ pub(super) fn native_initial_fixture_held(
     if let Some(hold) = hold {
         captures.record_read_holds.push_back(hold);
     }
+    let held = !captures.record_read_holds.is_empty();
     let broker = FakeBroker {
         record: history_changes(&history),
         captures: Arc::new(std::sync::Mutex::new(captures)),
         ..FakeBroker::default()
     };
     let (fd, captures, _thread) = stand_up_fake_broker(broker);
+    let manager = if held {
+        CollaborationManager::sdk_fd_for_test(fd)
+    } else {
+        CollaborationManager::from_sdk_fd_for_test(fd, app, workspace)
+    };
     (
-        CollaborationManager::from_sdk_fd_for_test(fd, app, workspace),
+        manager,
         Box::new(move || captures.lock().unwrap().joined.len()),
     )
 }
@@ -129,34 +135,20 @@ pub(super) fn native_initial_invocation_fixture(
     if let Some(hold) = hold {
         captures.record_read_holds.push_back(hold);
     }
+    let held = !captures.record_read_holds.is_empty();
     let broker = FakeBroker {
         record: history_changes(&history),
         captures: Arc::new(std::sync::Mutex::new(captures)),
         ..FakeBroker::default()
     };
     let (fd, captures, _thread) = stand_up_fake_broker(broker);
+    let manager = if held {
+        CollaborationManager::sdk_fd_for_test(fd)
+    } else {
+        CollaborationManager::from_sdk_fd_for_test(fd, app, workspace)
+    };
     (
-        CollaborationManager::from_sdk_fd_for_test(fd, app, workspace),
+        manager,
         Box::new(move || captures.lock().unwrap().own_invocations.clone()),
-    )
-}
-
-pub(super) fn native_initial_parked_fixture(
-    app: &str,
-    workspace: Uuid,
-    history: Vec<u8>,
-    hold: tokio::sync::oneshot::Receiver<()>,
-) -> (CollaborationManager, Box<dyn Fn() -> usize>) {
-    let mut captures = Captures::default();
-    captures.record_read_holds.push_back(hold);
-    let broker = FakeBroker {
-        record: history_changes(&history),
-        captures: Arc::new(std::sync::Mutex::new(captures)),
-        ..FakeBroker::default()
-    };
-    let (fd, captures, _thread) = stand_up_fake_broker(broker);
-    (
-        CollaborationManager::from_sdk_fd_for_test(fd, app, workspace),
-        Box::new(move || captures.lock().unwrap().record_reads.len()),
     )
 }

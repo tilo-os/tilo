@@ -32,6 +32,20 @@ pub(super) fn broker_state(manager: &CollaborationManager) -> BridgeState {
     }
 }
 
+/// Wait until `manager`'s primary route's first read has been answered: the route carries
+/// documents, or the read waits for the owner being built to take it in.
+pub(super) fn wait_primary_read(manager: &CollaborationManager) {
+    let key = manager
+        .primary_route()
+        .expect("the primary route joined")
+        .route
+        .channel_id();
+    let reads = broker_state(manager).document_reads;
+    tilo_test_env::wait_until("the primary route's first read", || {
+        reads.publishable(&key) || reads.unapplied(&key).is_some()
+    });
+}
+
 /// The shovel's channel-key schedule once the key round in flight has
 /// been applied: whether its timer is armed, and how many rounds it has
 /// started.
@@ -1261,6 +1275,7 @@ fn committed_route_over_fake_broker(
         "person",
     )
     .expect("the fake broker's committed route opens");
+    wait_primary_read(&manager);
     (manager, captures, thread)
 }
 

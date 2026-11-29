@@ -49,6 +49,9 @@ pub(super) fn start_route_join(
             client: &inputs.client,
             member_kind: inputs.member_kind,
             inbound_tx: &inputs.inbound_tx,
+            // A route beside the app's own joins within its bound, its first read included: a
+            // route whose record never answers ends unjoined rather than holding the app.
+            first_read: record_sync::FirstRead::Awaited,
         };
         let result = match tokio::time::timeout(
             ROUTE_JOIN_WAIT,
@@ -100,7 +103,9 @@ pub(super) fn refuse_unjoined(command: SdkCommand, reason: &str, state: &BridgeS
 
 /// Join `spec`'s route: the broker's channel, its record read from the device's store, its
 /// content's sealing, its record's changes and its streams. The caller keeps the route it
-/// answers.
+/// answers. A route that awaits its first read does not finish joining until the store answers
+/// it; the app's own route is joined before its read, which gates the actions it carries
+/// instead.
 // Not `Send`: the route state it builds stays on the shovel thread's
 // `LocalSet` (see `run_shovel`).
 #[allow(
@@ -118,6 +123,7 @@ pub(super) async fn join_route(
         client,
         member_kind,
         inbound_tx,
+        first_read,
     } = *context;
     let channel_id = spec.channel_id();
     inbound_tx
@@ -245,6 +251,7 @@ pub(super) async fn join_route(
             ready,
             changed,
             inbound_tx.clone(),
+            first_read,
         )
         .await
         {

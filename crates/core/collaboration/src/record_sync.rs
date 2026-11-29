@@ -138,26 +138,36 @@ fn set_ready(inbound: &InboundBridge, ready: &AtomicBool, value: bool) {
     }
 }
 
-/// Read `spec`'s record as its route opens, deliver what the store holds of it, and follow the
-/// store's notices from then on. The first read decides whether the route joins: the store's
-/// refusal or a lost connection ends the join with its reason.
+/// Whether a route's join waits for its first read of the record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FirstRead {
+    /// The join ends with the read: the store's refusal or a lost connection ends it with its
+    /// reason.
+    Awaited,
+    /// The join ends before the read: the read follows on the route's own task, and the route's
+    /// readiness, which gates the actions it carries, waits for the app to take it in.
+    Followed,
+}
+
+/// Read `spec`'s record as its route opens, deliver what the store holds of it, and say whether
+/// the app taking it in is what publishes the route's readiness, and whether the store holds no
+/// record under the route's id.
 #[allow(
     clippy::future_not_send,
     reason = "driven only on the shovel thread's LocalSet, whose route state is not Send"
 )]
-pub(super) async fn join(
-    channel: runtime_collab::RecordHandle,
-    spec: RouteSpec,
-    frontier: Frontier,
-    ready: std::sync::Arc<AtomicBool>,
-    changed: std::rc::Rc<tokio::sync::Notify>,
-    inbound_tx: InboundBridge,
-) -> Result<Follower, String> {
+async fn first_read(
+    channel: &runtime_collab::RecordHandle,
+    spec: &RouteSpec,
+    frontier: &Frontier,
+    ready: &std::sync::Arc<AtomicBool>,
+    inbound_tx: &InboundBridge,
+) -> Result<(bool, bool), String> {
     let key = spec.channel_id();
-    let mut absent = false;
     // A first read with changes publishes the route's readiness once the app took it in.
     let mut await_first = false;
-    match read(&channel, &frontier).await {
+    let mut absent = false;
+    match read(channel, frontier).await {
         Read::Pending => inbound_tx
             .state
             .document_reads
@@ -168,7 +178,7 @@ pub(super) async fn join(
                 .document_reads
                 .arriving(&key, Some(NOT_HELD));
             absent = true;
-            set_ready(&inbound_tx, &ready, true);
+            set_ready(inbound_tx, ready, true);
             if !inbound_tx
                 .send_durable(CollabEvent::ResourceUnavailable {
                     route: spec.clone(),
@@ -184,7 +194,7 @@ pub(super) async fn join(
                 inbound_tx
                     .state
                     .document_reads
-                    .stage_first(&key, &ready, mutation.clone())?;
+                    .stage_first(&key, ready, mutation.clone())?;
                 let event = CollabEvent::Document {
                     route: spec.clone(),
                     mutation,
@@ -197,13 +207,55 @@ pub(super) async fn join(
                 await_first = true;
             }
             if !await_first {
-                set_ready(&inbound_tx, &ready, true);
+                set_ready(inbound_tx, ready, true);
             }
         }
         Read::Failed(error) => return Err(error),
     }
+    Ok((await_first, absent))
+}
+
+/// Read `spec`'s record as its route opens, deliver what the store holds of it, and follow the
+/// store's notices from then on. With [`FirstRead::Awaited`] the first read decides whether the
+/// route joins; with [`FirstRead::Followed`] the route is joined at once and the read is its
+/// first notice.
+#[allow(
+    clippy::future_not_send,
+    reason = "driven only on the shovel thread's LocalSet, whose route state is not Send"
+)]
+pub(super) async fn join(
+    channel: runtime_collab::RecordHandle,
+    spec: RouteSpec,
+    frontier: Frontier,
+    ready: std::sync::Arc<AtomicBool>,
+    changed: std::rc::Rc<tokio::sync::Notify>,
+    inbound_tx: InboundBridge,
+    first: FirstRead,
+) -> Result<Follower, String> {
+    let key = spec.channel_id();
+    let awaited = match first {
+        FirstRead::Awaited => {
+            Some(first_read(&channel, &spec, &frontier, &ready, &inbound_tx).await?)
+        }
+        FirstRead::Followed => None,
+    };
     let notices = std::rc::Rc::clone(&changed);
     let task = tokio::task::spawn_local(async move {
+        let (await_first, mut absent) = match awaited {
+            Some(read) => read,
+            None => match first_read(&channel, &spec, &frontier, &ready, &inbound_tx).await {
+                Ok(read) => read,
+                // The route stands and its record cannot be read: whoever waits for the read is
+                // told why. A route replaced meanwhile is joined by its own next read.
+                Err(error) => {
+                    if inbound_tx.state.document_reads.current(&key, &ready) {
+                        inbound_tx.state.document_reads.join_failed(&key, error);
+                        inbound_tx.state.notify_events();
+                    }
+                    return;
+                }
+            },
+        };
         if await_first {
             await_taken(&inbound_tx, &key).await;
             set_ready(&inbound_tx, &ready, true);
