@@ -594,7 +594,7 @@ action show(f: Files, path: Text) uses files, time {
         go(f, home_place())
         return
     }
-    match File.stat(path) {
+    match entry_of(path) {
         .err(why) => {
             s.notice = "Couldn’t look at “{name_of(path)}”: {why}"
         }
@@ -1220,24 +1220,15 @@ action zoom_out(f: Files) {
 /// Opens the entry `e`: a folder in this window, a file in the app that opens its kind.
 ///
 /// A file of the workspace's tree is named by its path there, as the workspace's reading of its
-/// folder lists it, and the shell opens it from the workspace's tree by that path; a folder of it
-/// is gone into where it is pressed. The disk is asked only for what the person picked on this
-/// device.
+/// folder lists it, and the shell opens it from the workspace's tree by that path. The disk is
+/// asked only for what the person picked on this device.
 action open_entry(f: Files, path: Text) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    let found: Option<Entry> = if workspace_place(path) {
-        .some(Entry(name: name_of(path), path: path))
-    } else {
-        match File.stat(path) {
-            .ok(entry) => {
-                if let e = entry {
-                    .some(Entry(name: e.name, path: e.path, folder: e.folder))
-                } else { .none }
-            }
-            .err(why) => {
-                s.notice = "Couldn’t open “{name_of(path)}”: {why}"
-                return
-            }
+    let found = match entry_of(path) {
+        .ok(entry) => entry,
+        .err(why) => {
+            s.notice = "Couldn’t open “{name_of(path)}”: {why}"
+            return
         }
     }
     if let e = found {
@@ -1422,7 +1413,7 @@ action extract_entry(f: Files, path: Text) uses files, time {
 /// read into the inspector beside the list.
 action touch_entry(f: Files, path: Text) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    let found = match File.stat(path) {
+    let found = match entry_of(path) {
         .ok(entry) => entry,
         .err(_) => .none,
     }
@@ -1497,7 +1488,7 @@ action note_recent(f: Files, name: Text, path: Text) uses time {
 /// opening nothing when pressed.
 action check_recent(f: Files) uses files {
     for r in f.recent {
-        match File.stat(r.path) {
+        match entry_of(r.path) {
             .ok(found) => {
                 r.gone = found == .none
             }
@@ -1528,6 +1519,26 @@ action change_tree(f: Files, verb: Text, ask: TreeAsk) -> Text {
             .ok(_) => "",
             .err(why) => why,
         },
+    }
+}
+
+/// The entry at `path`, or none when nothing is there: what the disk says of a path on this
+/// device, and what the workspace's reading of the folder that holds it lists for a path in its
+/// tree. Every action that reads an entry asks this, so a file of the workspace's tree is never
+/// looked for on the device. A path in the tree that reading does not list yet is taken as the
+/// file it names, which the tree itself answers for when it is opened.
+action entry_of(path: Text) -> Result<Option<Entry>, Text> uses files {
+    if workspace_place(path) {
+        let listed = workspace_entries(parent_of(path)).find(e -> e.path == path)
+        return .ok(.some(listed ?? Entry(name: name_of(path), path: path)))
+    }
+    match File.stat(path) {
+        .ok(found) => {
+            if let e = found {
+                .ok(.some(Entry(name: e.name, path: e.path, folder: e.folder, size: e.size)))
+            } else { .ok(.none) }
+        }
+        .err(why) => .err(why),
     }
 }
 
@@ -1988,12 +1999,17 @@ action inspect(f: Files, path: Text) uses files {
     s.preview = .none
     s.words = ""
     s.facts = .none
-    let found = match File.stat(path) {
+    let found = match entry_of(path) {
         .ok(entry) => entry,
         .err(_) => .none,
     }
     if let e = found {
         if e.folder {
+            return
+        }
+        if workspace_place(e.path) {
+            // The inspector shows what the workspace's reading lists of it; its bytes are the
+            // app's that opens it.
             return
         }
         match engine.call("facts", e.path) {

@@ -1075,6 +1075,11 @@ d-5suu4ddc-verb = Verb
 
 d-5suu4ddc-ask = Auftrag
 
+d-vs6dh5vx = Eintrag lesen
+    .doc = Der Eintrag unter `path`, oder keiner, wenn dort nichts ist: was die Festplatte über einen Pfad auf diesem Gerät sagt, und was die Lesung des Arbeitsbereichs für den Ordner, der ihn enthält, für einen Pfad in seinem Baum auflistet. Jede Aktion, die einen Eintrag liest, fragt hier, damit eine Datei aus dem Baum des Arbeitsbereichs nie auf dem Gerät gesucht wird. Ein Pfad im Baum, den diese Lesung noch nicht auflistet, gilt als die Datei, die er nennt; beim Öffnen antwortet der Baum selbst für sie.
+
+d-vs6dh5vx-path = Pfad
+
 d-okvbu6k4 = Teilen beginnen
     .doc = Öffnet das Teilen-Blatt für den Eintrag unter `path`: mit wem im Arbeitsbereich er geteilt wird und was jeder Einzelne damit allein tun darf.
 d-okvbu6k4-path = Pfad
