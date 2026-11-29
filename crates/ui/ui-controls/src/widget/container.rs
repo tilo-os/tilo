@@ -60,6 +60,11 @@ pub struct Container {
     /// that width against its growing siblings; zero does not grow.
     flex_grow: f32,
     landmark: Option<(String, String)>,
+    /// Why the control it stands cannot be pressed now, where it is one: an action whose
+    /// requirement does not hold. Read as its description, beside the name it announces.
+    description: Option<String>,
+    /// Whether the control it stands can be pressed now.
+    enabled: bool,
 }
 
 impl Default for Container {
@@ -97,6 +102,8 @@ impl Container {
             bleed: (0.0, 0.0),
             flex_grow: 0.0,
             landmark: None,
+            description: None,
+            enabled: true,
         }
     }
 
@@ -104,6 +111,29 @@ impl Container {
     pub fn landmark(mut self, name: impl Into<String>, semantic_key: impl Into<String>) -> Self {
         self.landmark = Some((name.into(), semantic_key.into()));
         self
+    }
+
+    /// Why the control it stands cannot be pressed now, read beside the name it announces.
+    #[must_use]
+    pub fn with_description(mut self, why: impl Into<String>) -> Self {
+        self.set_description(Some(why.into()));
+        self
+    }
+
+    /// Whether the control it stands can be pressed now.
+    #[must_use]
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.set_enabled(enabled);
+        self
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        self.activation.state.disabled = !enabled;
+    }
+
+    pub fn set_description(&mut self, why: Option<String>) {
+        self.description = why.filter(|why| !why.trim().is_empty());
     }
 
     /// Confine host keyboard traversal to this visible overlay subtree.
@@ -645,10 +675,15 @@ impl Widget for Container {
             .with_state(
                 AccessState::new()
                     .focusable(true)
-                    .focused(self.activation.state.focused),
+                    .focused(self.activation.state.focused)
+                    .disabled(!self.enabled),
             );
-        Some(match &self.landmark {
+        let node = match &self.landmark {
             Some((name, _)) => node.with_name(name.clone()),
+            None => node,
+        };
+        Some(match &self.description {
+            Some(why) => node.with_description(why.clone()),
             None => node,
         })
     }

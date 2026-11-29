@@ -192,12 +192,25 @@
               }
             }
           }
+        },
+        {
+          "name": "enabled",
+          "doc": "Whether the ground takes the press it was given now.",
+          "type": "bool"
+        },
+        {
+          "name": "description",
+          "doc": "Why it cannot be pressed now, where the label does not say (an action whose requirement does not hold): read as its description beside the name it announces.",
+          "type": {
+            "option": "text"
+          }
         }
       ],
       "events": [
         {
           "name": "press",
-          "doc": "The ground was pressed where nothing over it took the press. Without it the backdrop takes no press."
+          "doc": "The ground was pressed where nothing over it took the press. Without it the backdrop takes no press.",
+          "press": true
         }
       ],
       "semantics": {
@@ -1636,6 +1649,18 @@
         {
           "name": "label",
           "doc": "What pressing it does, as assistive technology names the button: the shortcut it changes.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "enabled",
+          "doc": "Whether it can be pressed now.",
+          "type": "bool"
+        },
+        {
+          "name": "description",
+          "doc": "Why it cannot be pressed now, where the label does not say (an action whose requirement does not hold): read as its description beside the name it announces.",
           "type": {
             "option": "text"
           }

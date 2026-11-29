@@ -20,7 +20,7 @@ use super::InputHint;
 /// instead. A hint the view lets the person
 /// press (`on press`) is a button named by `label`: the keycaps of a shortcut pressed to change
 /// it.
-#[derive(Component, Default)]
+#[derive(Component)]
 #[component(name = "InputHint", role = "StaticText")]
 pub struct InputHintProps {
     /// The keys of the chord, modifiers first: `["Ctrl", "Shift", "P"]`.
@@ -39,9 +39,29 @@ pub struct InputHintProps {
     pub fingers: Option<i64>,
     /// What pressing it does, as assistive technology names the button: the shortcut it changes.
     pub label: Option<String>,
+    /// Whether it can be pressed now.
+    pub enabled: bool,
+    /// Why it cannot be pressed now, where the label does not say (an action whose requirement
+    /// does not hold): read as its description beside the name it announces.
+    pub description: Option<String>,
     /// It was pressed (a click, Enter or Space, an assistive technology).
     #[component(event(press))]
     pub press: Event,
+}
+
+impl Default for InputHintProps {
+    fn default() -> Self {
+        Self {
+            keys: Vec::new(),
+            buttons: Vec::new(),
+            gesture: None,
+            fingers: None,
+            label: None,
+            enabled: true,
+            description: None,
+            press: Event::None,
+        }
+    }
 }
 
 /// The hint as a view declares it: the keycaps alone, or the keycaps standing in a control the
@@ -87,26 +107,37 @@ impl Described for DeclaredInputHint {
 
     fn from_props(key: &str, props: InputHintProps) -> Self {
         let hint = Box::new(InputHint::new(binding(&props)));
-        if props.press.is_none() {
+        let InputHintProps {
+            label,
+            enabled,
+            description,
+            press,
+            ..
+        } = props;
+        if press.is_none() {
             return Self {
                 content: hint,
                 press: None,
-                label: props.label,
+                label,
             };
         }
-        let press = Rc::new(RefCell::new(props.press));
+        let press = Rc::new(RefCell::new(press));
         let fire = Rc::clone(&press);
         let mut control = Container::new()
             .hug()
             .interactive(key.to_owned(), move || fire.borrow().fire(None))
+            .with_enabled(enabled)
             .with_child(hint);
-        if let Some(label) = &props.label {
+        if let Some(why) = description {
+            control = control.with_description(why);
+        }
+        if let Some(label) = &label {
             control = control.landmark(label.clone(), key.to_owned());
         }
         Self {
             content: Box::new(control),
             press: Some(press),
-            label: props.label,
+            label,
         }
     }
 
@@ -124,7 +155,18 @@ impl Described for DeclaredInputHint {
             return false;
         };
         hint.set_binding(binding);
+        if let Some(control) = self.control_mut() {
+            control.set_enabled(props.enabled);
+            control.set_description(props.description);
+        }
         true
+    }
+}
+
+impl DeclaredInputHint {
+    /// The control the hint stands in, when a press makes it one.
+    fn control_mut(&mut self) -> Option<&mut Container> {
+        self.content.as_any_mut()?.downcast_mut::<Container>()
     }
 }
 
