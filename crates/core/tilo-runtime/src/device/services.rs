@@ -471,6 +471,12 @@ const JOIN_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// service takes it into the workspaces it holds, and no wait looks for it again.
 const BINDING: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long a device asks the device serving its workspace what the person was told while its
+/// link there is not up yet: a copy joined a moment ago holds only what has synced so far, and
+/// the host holds the whole log. A host that is away never answers, and what the copy keeps is
+/// then all the person has.
+const TELLING_ANSWERED_WITHIN: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// The services a profile is served as: the person's own runtime, or the same
 /// in development.
 #[derive(Clone, Copy)]
@@ -8225,6 +8231,42 @@ fn whichever_first(
     waited
 }
 
+/// `asked`, the host's answer, or `otherwise` where the host has not answered within `within`:
+/// a copy that is all a person has answers without waiting on a device that is not there.
+fn answered_within(
+    asked: Pending<Result<InvocationReceipt, ActionCallError>>,
+    otherwise: Pending<Result<InvocationReceipt, ActionCallError>>,
+    within: std::time::Duration,
+) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+    let (complete, answer) = tilo_actions::remote::pending();
+    // On the part's runtime, which ends with the part: the wait holds the call's providers, and
+    // a loop on the process's runtime would keep them past the part's end.
+    tilo_rt::part().handle().spawn(async move {
+        let mut asked = std::pin::pin!(asked);
+        let mut otherwise = std::pin::pin!(otherwise);
+        let mut within = std::pin::pin!(tilo_rt::sleep(within));
+        tokio::select! {
+            first = &mut asked => match first {
+                Some(Ok(receipt)) => complete.complete(Ok(receipt)),
+                Some(Err(_)) | None => {
+                    complete.complete(otherwise.as_mut().await.unwrap_or_else(abandoned));
+                }
+            },
+            () = &mut within => {
+                complete.complete(otherwise.as_mut().await.unwrap_or_else(abandoned));
+            }
+        }
+    });
+    answer
+}
+
+/// What a call whose producer went away without answering ends as.
+fn abandoned() -> Result<InvocationReceipt, ActionCallError> {
+    Err(ActionCallError::Unavailable {
+        reason: "the action's answer was abandoned".into(),
+    })
+}
+
 impl RuntimeActionProvider {
     /// `request`, one of what the workspace's host keeps for the person
     /// ([`tilo_action_services::kept_by_workspace_host`]), asked of the device that hosts the
@@ -8243,27 +8285,39 @@ impl RuntimeActionProvider {
         let Some(workspace) = caller.workspace() else {
             return Pending::ready(Err(ActionCallError::UnknownAction));
         };
-        // What the person was told is their own log, which a device of theirs keeps beside the
-        // workspace's copy: a device that keeps it answers from there, and the host's version
-        // arrives with the rest of the copy. The host's answer is no fresher for the wait.
+        // The workspace's member copy, and whether its link to the device serving it is down: the
+        // workspace kept here as its host has no such link.
+        let member_away = WorkspaceId::parse(workspace)
+            .and_then(|id| self.workspaces.copies().member_up(id).ok())
+            .is_some_and(|up| !*up.borrow());
+        // What the person was told is their own log, which a member copy keeps too. With the
+        // device serving the workspace away, that copy is all the person has, and it answers from
+        // there at once. But a copy joined a moment ago is still making its link to that device,
+        // and holds only what has synced so far: the read asks the host for a moment, and answers
+        // from the copy when the host does not answer. A person reading what they were told must
+        // see the whole log, never the part that reached their device.
         if request.target.provider == tilo_actions::remote::TELLING_PROVIDER
-            && let Some(id) = WorkspaceId::parse(workspace)
-            && self.workspaces.keeps_now(id)
+            && member_away
             && let Some(registered) = self
                 .workspaces
                 .copies()
                 .providers()
                 .get(&request.target.provider)
         {
-            return registered.answers.invoke(caller, request);
+            let copy = registered.answers.invoke(caller, request.clone());
+            let hosts = self
+                .workspaces
+                .hosts()
+                .unwrap_or_else(|| super::hosts::Hosts::of(&self.workspaces));
+            let Some(host) = hosts.host_actions(workspace) else {
+                return copy;
+            };
+            return answered_within(host.invoke(caller, request), copy, TELLING_ANSWERED_WITHIN);
         }
         // A device whose link to the device keeping the workspace is down is known away: what
         // only that device answers is refused at once, saying so, rather than held for a call's
         // deadline that nothing will cut short.
-        if let Some(id) = WorkspaceId::parse(workspace)
-            && let Ok(up) = self.workspaces.copies().member_up(id)
-            && !*up.borrow()
-        {
+        if member_away {
             return Pending::ready(Err(ActionCallError::Unavailable {
                 reason: "the device keeping this workspace is away: this device's link to it is \
                          down"
