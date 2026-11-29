@@ -10,6 +10,10 @@ use vello::kurbo::{Affine, Rect};
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ListShown {
     pub(super) offset: f64,
+    /// How far the band has given, past the end at the fingers or on its way back: the rows
+    /// are drawn that far from where the offset puts them, so a frame that gives otherwise
+    /// is not a copy's.
+    pub(super) give: f64,
     pub(super) position: f64,
     pub(super) moved_known: bool,
     pub(super) rect: Rect,
@@ -71,6 +75,7 @@ impl tilo_ui_base::scroll_copy::Shown for ListShown {
 
     fn same_view(&self, other: &Self) -> bool {
         self.moved_known
+            && self.give.to_bits() == other.give.to_bits()
             && self.beside_bar == other.beside_bar
             && self.chrome == other.chrome
             && self.places_agree(other)

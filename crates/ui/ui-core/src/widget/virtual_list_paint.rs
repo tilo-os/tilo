@@ -40,6 +40,7 @@ impl VirtualRows {
         let presented = self.shown.presented().map(|shown| shown.position);
         self.shown.note(ListShown {
             offset: self.viewport.offset(),
+            give: self.give(),
             position: presented
                 .zip(moved)
                 .map_or(self.viewport.offset(), |(position, moved)| position - moved),

@@ -3166,6 +3166,10 @@ mod large_document_tests;
 #[cfg(all(test, feature = "native"))]
 mod scroll_cost_tests;
 
+#[cfg(all(test, feature = "native"))]
+#[path = "app/scroll_blank_tests.rs"]
+mod scroll_blank_tests;
+
 #[cfg(test)]
 mod render_retry_tests {
     use super::*;
