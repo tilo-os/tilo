@@ -567,8 +567,27 @@ pub fn render_picture(
     height: u32,
     bg: Color,
 ) -> Result<Vec<u8>, String> {
-    match OffscreenRenderer::try_new(width, height) {
-        Ok(mut offscreen) => offscreen.try_render_resilient(scene, bg),
+    thread_local! {
+        /// The renderer this thread's pictures were drawn with, kept for the next: making one
+        /// builds every shader the rasteriser has, which on a software adapter takes seconds, and
+        /// a page draws a picture of each part it shows as one each time it is drawn.
+        static PICTURES: std::cell::RefCell<Option<OffscreenRenderer>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let kept = PICTURES.with_borrow_mut(Option::take);
+    let made = match kept {
+        Some(mut offscreen) => {
+            offscreen.resize(width, height);
+            Ok(offscreen)
+        }
+        None => OffscreenRenderer::try_new(width, height),
+    };
+    match made {
+        Ok(mut offscreen) => {
+            let drawn = offscreen.try_render_resilient(scene, bg);
+            PICTURES.with_borrow_mut(|kept| *kept = Some(offscreen));
+            drawn
+        }
         Err(OffscreenError::NoAdapter) => {
             cpu::render(scene, width, height, bg).unwrap_or_else(|| {
                 Err(format!(
@@ -1147,6 +1166,48 @@ impl OffscreenRenderer {
             backdrop_stats: crate::backdrop::BackdropStats::default(),
             copy_scratch: crate::scroll_copy::CopyScratch::default(),
         })
+    }
+
+    /// Render at `width × height` from now on, keeping the rasteriser and its shaders: only the
+    /// target and what is read back from it are made again, and the next render is a full one.
+    ///
+    /// # Panics
+    /// A side is zero, as [`Self::try_new`].
+    pub fn resize(&mut self, width: u32, height: u32) {
+        assert!(width > 0 && height > 0, "width and height must be > 0");
+        if (width, height) == (self.width, self.height) {
+            return;
+        }
+        let (device, _) = self.device_queue();
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("quick-ui-offscreen-render-target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.texture.format(),
+            usage: self.texture.usage(),
+            view_formats: &[],
+        });
+        self.view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.texture = texture;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        self.padded_bytes_per_row = width
+            .saturating_mul(4)
+            .div_ceil(align)
+            .saturating_mul(align);
+        self.readback_buf = None;
+        self.damage_textures.clear();
+        self.last_damage_region_count = None;
+        self.target_valid = false;
+        self.copy_scratch = crate::scroll_copy::CopyScratch::default();
+        self.backdrop_blur = None;
+        self.width = width;
+        self.height = height;
     }
 
     /// Draw the floating surfaces of scenes rendered from now on over `backdrop`, the frame their host
@@ -2081,6 +2142,47 @@ mod tests {
             assert!(matches!(built, Err(super::OffscreenError::CannotWait)));
             assert!(matches!(shared, Err(super::OffscreenError::CannotWait)));
         }
+    }
+
+    /// A renderer kept for pictures of every size draws each as one made at that size does, and
+    /// keeps its shaders: what a page's pictures are drawn with, one after another.
+    #[test]
+    fn a_resized_renderer_draws_what_one_made_at_that_size_draws() {
+        let scene = |width: f64, height: f64| {
+            let mut scene = Scene::new();
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                Color::from_rgb8(200, 40, 90),
+                None,
+                &Rect::new(width / 4.0, height / 4.0, width * 0.75, height * 0.75),
+            );
+            scene
+        };
+        let mut kept = OffscreenRenderer::try_new(64, 48).expect("a renderer");
+        let first = kept.render(&scene(64.0, 48.0), Color::TRANSPARENT);
+        for (width, height) in [(120_u32, 30_u32), (16, 200), (64, 48)] {
+            let drawn = scene(f64::from(width), f64::from(height));
+            kept.resize(width, height);
+            let resized = kept.render(&drawn, Color::TRANSPARENT);
+            let fresh = OffscreenRenderer::try_new(width, height)
+                .expect("a renderer")
+                .render(&drawn, Color::TRANSPARENT);
+            assert_eq!(
+                resized.len(),
+                (width as usize) * (height as usize) * 4,
+                "a {width}x{height} picture"
+            );
+            assert!(
+                resized == fresh,
+                "the {width}x{height} picture is the one a fresh renderer draws"
+            );
+        }
+        assert_eq!(
+            kept.render(&scene(64.0, 48.0), Color::TRANSPARENT),
+            first,
+            "back at its first size, it draws its first picture again"
+        );
     }
 
     #[test]
