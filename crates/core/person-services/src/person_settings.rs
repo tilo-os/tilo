@@ -983,6 +983,18 @@ pub(super) fn view_of(profile: &agent_provider_config::ProviderProfile) -> Provi
                 value: header.value.clone(),
             })
             .collect(),
+        // The device that serves it is said where reachability is read
+        // ([`crate::model_providers`]): a stored view knows only that a device serves it.
+        served_by: profile
+            .device
+            .as_ref()
+            .map(|_| model_providers::DeviceServing {
+                name: profile
+                    .device_label
+                    .clone()
+                    .unwrap_or_else(|| "A device".to_owned()),
+                online: false,
+            }),
     }
 }
 

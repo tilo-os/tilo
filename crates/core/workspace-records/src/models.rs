@@ -313,10 +313,18 @@ pub enum ModelsAction {
     ///
     /// Links the model this computer's Agent models pane chose as the workspace's: the providers
     /// it asks without a key (a model it runs itself, a server on its network) join the
-    /// workspace's, and the workspace's work runs on that choice. Only a computer of the
-    /// person's answers it, from its own pane; answers the providers as a [`ModelProviders`].
-    #[effect(kind = "undoable")]
-    LinkThisComputer,
+    /// workspace's as providers this computer serves, each registered under this device's own
+    /// key, and calls to them are made over this device's connection wherever the workspace is
+    /// kept. A host that keeps the workspace elsewhere reads the choice from `computer`, which
+    /// the person's session on the computer fills in; a computer that keeps the workspace reads
+    /// its own pane instead. Answers the providers as a [`ModelProviders`].
+    #[effect(kind = "undoable", returns = ModelProviders)]
+    LinkThisComputer {
+        #[param(
+            "What this computer's Agent models pane chose, when the session on the computer sends it: the providers it runs itself and the model each kind of work runs on."
+        )]
+        computer: Option<ComputerChoice>,
+    },
     /// Ask the workspace's model
     ///
     /// One turn, as the model the person chose for a request (else their default) answers it,
@@ -514,6 +522,78 @@ pub struct ProviderView {
     /// Headers sent with every request to it beside its key ([`AddProvider::headers`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<RequestHeader>,
+    /// The device that serves it to the workspace, where one of the person's devices runs it
+    /// ([`LINK_THIS_COMPUTER`]): which device, and whether it is reachable now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served_by: Option<DeviceServing>,
+}
+
+/// The device that serves a model to the workspace, as a page shows it under the provider: the
+/// device's name, and whether the host reaches it now.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceServing {
+    /// The device's name, as the person gave it.
+    pub name: String,
+    /// Whether the workspace's host reaches the device now. A model on a device that is offline
+    /// is unavailable, and agents are refused it with the same reason.
+    pub online: bool,
+}
+
+/// What this computer's Agent models pane chose, as [`LINK_THIS_COMPUTER`] carries it to a host
+/// that keeps the workspace elsewhere: the providers it runs itself, and the model each kind of
+/// its work runs on.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComputerChoice {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<ComputerProvider>,
+    /// The provider name and model the workspace's default work runs on, where the pane chose
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<ChosenModel>,
+    /// The provider name and model each kind of work runs on, where the pane chose one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<ChosenModel>,
+}
+
+/// One provider this computer runs itself, as its Agent models pane keeps it.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComputerProvider {
+    /// The provider's id on this computer, which the pane's choice names it by.
+    pub id: String,
+    /// The name the person gave it.
+    pub name: String,
+    pub protocol: Protocol,
+    /// The address it listens at on this computer.
+    pub endpoint: String,
+    /// The models it offers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    /// The model this provider's work runs on when nothing else is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+}
+
+/// One model the pane chose, by the provider's name and the model's id, for the default work
+/// (`kind` absent) or one kind of it.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChosenModel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The provider's id on this computer.
+    pub provider: String,
+    pub model: String,
 }
 
 /// A header a provider is sent with every request: a setting, never its key.
@@ -722,6 +802,10 @@ pub struct SignInStarted {
 }
 
 /// How a sign-in goes.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a signed-in provider is a whole view, read once when a sign-in ends; no sign-in is kept in a list, and a build that reads the view whole makes the variant big enough to say so"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema)]
 #[serde(rename_all = "kebab-case", tag = "state")]
 pub enum SignInState {
@@ -984,6 +1068,7 @@ mod tests {
             signs_in: false,
             account: None,
             headers: Vec::new(),
+            served_by: None,
         };
         let json = serde_json::to_string(&view).unwrap();
         assert!(!json.contains("sk-live-secret"));

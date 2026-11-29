@@ -143,7 +143,19 @@ impl tilo_actions::remote::Admits for ModelSteps {
             .view
             .as_ref()
             .ok_or("this session reaches no device daemon, so it reaches no workspace's models")?;
-        let arguments = arguments(&request.argument)?;
+        let mut arguments = arguments(&request.argument)?;
+        // A host that keeps the workspace elsewhere reads what this computer runs from here, as
+        // its own settings are the person's and not the host's: the choice the pane made goes
+        // with the ask, and the host registers it as this device's.
+        if action == model_providers::LINK_THIS_COMPUTER && !arguments.contains_key("computer") {
+            let choice = tilo_person_services::this_computer::computer_choice(
+                &agent_provider_config::ProviderConfig::load(),
+            );
+            arguments.insert(
+                "computer".to_owned(),
+                serde_json::to_value(choice).map_err(|error| error.to_string())?,
+            );
+        }
         // The step as the workspace's tree names it: the services that answer the providers
         // there, never this seat, which serves the same provider's id on this device.
         let target = tilo_actions::remote::RemoteActionTarget {

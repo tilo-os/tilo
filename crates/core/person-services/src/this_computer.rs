@@ -18,10 +18,13 @@
 use std::path::Path;
 
 use agent_provider_config::{
-    AgentModel, EndpointLocation, Interaction, ProviderConfig, ProviderProfile,
+    AgentModel, EndpointLocation, Interaction, ModelDescriptor, ProviderConfig, ProviderProfile,
 };
 use serde::{Deserialize, Serialize};
 use settings_store::SettingsSource as _;
+use tilo_workspace_records::models::{
+    ChosenModel, ComputerChoice, ComputerProvider, Protocol as SurfaceProtocol,
+};
 
 use crate::person_settings::{provider_config, save_provider_config};
 
@@ -104,6 +107,234 @@ impl Choice {
             profiles,
         }
     }
+}
+
+impl Choice {
+    /// What this computer's pane chose, as the workspace's typed action carries it to a host
+    /// that keeps the workspace elsewhere ([`tilo_workspace_records::models::LINK_THIS_COMPUTER`]):
+    /// the providers it runs itself, and the model each slot runs on.
+    fn as_sent(&self) -> ComputerChoice {
+        ComputerChoice {
+            providers: self
+                .profiles
+                .iter()
+                .map(|profile| ComputerProvider {
+                    id: profile.id.clone(),
+                    name: profile.label.clone(),
+                    protocol: match profile.protocol {
+                        agent_provider_config::ProviderProtocol::OpenAiCompatible => {
+                            SurfaceProtocol::OpenAiCompatible
+                        }
+                        agent_provider_config::ProviderProtocol::Anthropic => {
+                            SurfaceProtocol::Anthropic
+                        }
+                    },
+                    endpoint: profile.endpoint.clone(),
+                    models: profile
+                        .models
+                        .iter()
+                        .map(|model| model.id.clone())
+                        .collect(),
+                    default_model: profile.default_model.clone(),
+                })
+                .collect(),
+            default: self.default.as_ref().map(|chosen| ChosenModel {
+                kind: None,
+                provider: chosen.profile.clone(),
+                model: chosen.model.clone(),
+            }),
+            kinds: self
+                .kinds
+                .iter()
+                .map(|(kind, chosen)| ChosenModel {
+                    kind: Some(kind.id().to_owned()),
+                    provider: chosen.profile.clone(),
+                    model: chosen.model.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// What `computer`'s Agent models pane chose, as the workspace's link action carries it: the
+/// providers it runs itself and the model each kind of work runs on, with no key and nothing
+/// hosted.
+#[must_use]
+pub fn computer_choice(computer: &ProviderConfig) -> ComputerChoice {
+    Choice::of(computer).as_sent()
+}
+
+/// The id a provider the computer serves is kept under in `config`: the pane's own where the
+/// workspace has none there, else a free one made from the name.
+fn device_provider_id(config: &ProviderConfig, wanted: &str, name: &str) -> String {
+    if !wanted.is_empty()
+        && !config
+            .profiles
+            .iter()
+            .any(|profile| profile.id == wanted && profile.device.is_none())
+    {
+        return wanted.to_owned();
+    }
+    let base: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let base = base.trim_matches('-').to_owned();
+    let base = if base.is_empty() {
+        "device-model".to_owned()
+    } else {
+        base
+    };
+    let mut id = base.clone();
+    let mut suffix: u32 = 2;
+    while config.profiles.iter().any(|profile| profile.id == id) {
+        id = format!("{base}-{suffix}");
+        suffix = suffix.saturating_add(1);
+    }
+    id
+}
+
+/// Keep the model `computer`'s pane chose as `device`'s, named by its key `key` and the name
+/// `label`: the providers it runs itself join the workspace's as providers that device serves,
+/// and the slots the pane chose run on them. A provider this device served before and the pane
+/// no longer offers is taken out. Whether the workspace's models changed.
+///
+/// # Errors
+/// The choice names nothing this computer may serve, or one of its addresses is not on the
+/// device's own network.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one device's whole choice kept at once, so the workspace never holds half of it"
+)]
+pub fn serve_choice(
+    root: &Path,
+    (key, label): (&str, &str),
+    computer: &ComputerChoice,
+) -> Result<bool, String> {
+    if computer.providers.is_empty() {
+        return Err("This computer runs no model to serve".to_owned());
+    }
+    let mut config = provider_config(root);
+    let was = config.clone();
+    let mut serves = std::collections::BTreeMap::<String, String>::new();
+    for provider in &computer.providers {
+        // Only a model this computer itself runs is served to a workspace kept elsewhere: its
+        // address is a loopback one, the host never calls it, and a device that is not the
+        // person's laptop can never be made to call another address by a member's ask.
+        if EndpointLocation::of_endpoint(&provider.endpoint) != Some(EndpointLocation::ThisDevice) {
+            return Err(format!("{} is not a model on this computer", provider.name));
+        }
+        if provider.models.is_empty() {
+            return Err(format!("{} offers no model", provider.name));
+        }
+        let id = device_provider_id(&config, &provider.id, &provider.name);
+        let models: Vec<ModelDescriptor> = provider
+            .models
+            .iter()
+            .map(|model| ModelDescriptor::new(model.as_str()))
+            .collect();
+        let protocol = match provider.protocol {
+            SurfaceProtocol::OpenAiCompatible => {
+                agent_provider_config::ProviderProtocol::OpenAiCompatible
+            }
+            SurfaceProtocol::Anthropic => agent_provider_config::ProviderProtocol::Anthropic,
+        };
+        if let Some(profile) = config.profiles.iter_mut().find(|profile| profile.id == id) {
+            profile.label.clone_from(&provider.name);
+            profile.protocol = protocol;
+            profile.endpoint.clone_from(&provider.endpoint);
+            profile.location = EndpointLocation::Device;
+            profile.device = Some(key.to_owned());
+            profile.device_label = Some(label.to_owned());
+            profile.credential = None;
+            profile.sign_in = None;
+            profile.enabled = true;
+            profile.models = models;
+            profile.default_model = provider
+                .default_model
+                .clone()
+                .filter(|model| profile.models.iter().any(|offered| &offered.id == model));
+        } else {
+            let mut profile = ProviderProfile {
+                id: id.clone(),
+                label: provider.name.clone(),
+                protocol,
+                endpoint: provider.endpoint.clone(),
+                location: EndpointLocation::Device,
+                device: Some(key.to_owned()),
+                device_label: Some(label.to_owned()),
+                enabled: true,
+                default_model: provider.default_model.clone(),
+                ..ProviderProfile::default()
+            };
+            profile.models = models;
+            config.profiles.push(profile);
+        }
+        serves.insert(provider.id.clone(), id);
+    }
+    // A provider this device served before, and this choice does not, is taken out of the
+    // workspace with the slots that ran on it.
+    let removed: Vec<String> = config
+        .profiles
+        .iter()
+        .filter(|profile| profile.device.as_deref() == Some(key))
+        .filter(|profile| !serves.values().any(|id| *id == profile.id))
+        .map(|profile| profile.id.clone())
+        .collect();
+    if !removed.is_empty() {
+        config
+            .profiles
+            .retain(|profile| !removed.contains(&profile.id));
+        if config
+            .default_profile
+            .as_ref()
+            .is_some_and(|default| removed.contains(default))
+        {
+            config.default_profile = None;
+        }
+        config
+            .interaction_models
+            .retain(|_, chosen| !removed.contains(&chosen.profile));
+    }
+    if let Some(chosen) = &computer.default
+        && let Some(id) = serves.get(&chosen.provider)
+    {
+        config.default_profile = Some(id.clone());
+        if let Some(profile) = config.profiles.iter_mut().find(|profile| &profile.id == id) {
+            profile.default_model = Some(chosen.model.clone());
+        }
+    }
+    for chosen in &computer.kinds {
+        let (Some(kind), Some(id)) = (
+            chosen
+                .kind
+                .as_deref()
+                .and_then(|kind| Interaction::ALL.iter().find(|each| each.id() == kind)),
+            serves.get(&chosen.provider),
+        ) else {
+            continue;
+        };
+        config
+            .set_interaction_model(
+                *kind,
+                Some(AgentModel {
+                    profile: id.clone(),
+                    model: chosen.model.clone(),
+                }),
+            )
+            .map_err(str::to_owned)?;
+    }
+    let changed = config != was;
+    if changed {
+        save_provider_config(root, &config)?;
+    }
+    Ok(changed)
 }
 
 /// The workspace's default, as a choice names it.
@@ -442,5 +673,105 @@ mod tests {
             "asked for, the computer's choice is the workspace's whatever it ran on"
         );
         assert_eq!(default_model(root).as_deref(), Some("qwen3"));
+    }
+
+    /// A model a person's computer runs is kept in the workspace under that device's key, with
+    /// no address the host would call: the device serves it, and the slots the pane chose run on
+    /// it. A later choice takes the device's earlier provider out of the workspace.
+    #[test]
+    fn a_devices_model_is_kept_under_its_key_and_a_later_choice_replaces_it() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let key = hex::encode([7; 32]);
+        let choice = |profile: &str, model: &str| ComputerChoice {
+            providers: vec![ComputerProvider {
+                id: profile.to_owned(),
+                name: "Ollama".to_owned(),
+                protocol: SurfaceProtocol::OpenAiCompatible,
+                endpoint: "http://127.0.0.1:11434/v1".to_owned(),
+                models: vec!["llama3.2".to_owned(), "qwen3".to_owned()],
+                default_model: Some(model.to_owned()),
+            }],
+            default: Some(ChosenModel {
+                kind: None,
+                provider: profile.to_owned(),
+                model: model.to_owned(),
+            }),
+            kinds: vec![ChosenModel {
+                kind: Some("task".to_owned()),
+                provider: profile.to_owned(),
+                model: model.to_owned(),
+            }],
+        };
+        assert!(serve_choice(root, (&key, "Pixel"), &choice("ollama", "llama3.2")).unwrap());
+        let models = provider_config(root);
+        assert_eq!(models.default_profile.as_deref(), Some("ollama"));
+        let profile = models
+            .profiles
+            .iter()
+            .find(|profile| profile.id == "ollama")
+            .expect("the device's provider is kept");
+        assert_eq!(profile.device.as_deref(), Some(key.as_str()));
+        assert_eq!(profile.device_label.as_deref(), Some("Pixel"));
+        assert_eq!(profile.location, EndpointLocation::Device);
+        assert_eq!(profile.default_model.as_deref(), Some("llama3.2"));
+        assert!(
+            models
+                .interaction_models
+                .get("task")
+                .is_some_and(|chosen| chosen.model == "llama3.2"),
+            "the slots the pane chose run on it"
+        );
+
+        // The pane's next choice under another id: the device's earlier provider is taken out,
+        // so the workspace never keeps one this device no longer serves.
+        assert!(serve_choice(root, (&key, "Pixel"), &choice("ollama-2", "qwen3")).unwrap());
+        let models = provider_config(root);
+        assert!(
+            !models.profiles.iter().any(|profile| profile.id == "ollama"),
+            "the earlier provider is taken out: {models:?}"
+        );
+        let profile = models
+            .profiles
+            .iter()
+            .find(|profile| profile.id == "ollama-2")
+            .expect("the device's new provider is kept");
+        assert_eq!(profile.default_model.as_deref(), Some("qwen3"));
+        assert_eq!(models.default_profile.as_deref(), Some("ollama-2"));
+    }
+
+    /// Only a loopback model is one a device serves to a workspace kept elsewhere: a hosted or
+    /// network address is no model this device runs, and a member's ask never makes it call one.
+    #[test]
+    fn no_address_but_a_loopback_one_is_a_model_a_device_serves() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let elsewhere = |endpoint: &str| ComputerChoice {
+            providers: vec![ComputerProvider {
+                id: "model".to_owned(),
+                name: "Model".to_owned(),
+                protocol: SurfaceProtocol::OpenAiCompatible,
+                endpoint: endpoint.to_owned(),
+                models: vec!["gpt".to_owned()],
+                default_model: None,
+            }],
+            ..ComputerChoice::default()
+        };
+        for endpoint in ["https://api.openai.com/v1", "http://192.168.1.20:8000/v1"] {
+            assert!(
+                serve_choice(root, (&hex::encode([7; 32]), "Pixel"), &elsewhere(endpoint)).is_err(),
+                "{endpoint} is no model on this computer"
+            );
+            assert!(provider_config(root).profiles.is_empty());
+        }
+        assert!(
+            serve_choice(
+                root,
+                (&hex::encode([7; 32]), "Pixel"),
+                &elsewhere("http://127.0.0.1:11434/v1")
+            )
+            .is_ok(),
+            "a loopback model is served"
+        );
     }
 }

@@ -295,7 +295,9 @@ view agent_models_pane() {
                 provider.name,
                 secondary: provider_words(provider),
                 selected: p.default_provider == .some(provider.id),
-                icon: if provider.signs_in { .fingerprint } else { .cloud },
+                icon: if provider.served_by != .none {
+                    .hard_drive
+                } else if provider.signs_in { .fingerprint } else { .cloud },
             ) {
                 trailing: {
                     ui.MenuButton(
@@ -598,7 +600,7 @@ view agent_models_pane() {
     }
     ui.Section("Models this computer runs") {
         ui.Text(
-            "Installed here and served by this computer's own model service, so their answers come from this machine. A workspace kept elsewhere runs none.",
+            "Installed here and served by this computer's own model service, so their answers come from this machine. Linked into a workspace, every device of it uses them, wherever the workspace is kept.",
             role: .caption,
             secondary: true,
         )
@@ -869,7 +871,8 @@ view agent_models_pane() {
 }
 
 /// One provider's line under its name: where it answers, whether agents may use it, and where
-/// its key stands.
+/// its key stands. A provider one of the person's devices serves says which device, and whether
+/// it is reachable now.
 fn provider_words(provider: models.ProviderView) -> Text {
     let key = if provider.signs_in {
         if let account = provider.account {
@@ -877,7 +880,15 @@ fn provider_words(provider: models.ProviderView) -> Text {
         } else if provider.configured { "signed in" } else { "signed out" }
     } else if provider.configured { "key kept" } else { "no key" }
     let offered = if provider.enabled { "" } else { "not offered" }
-    if offered == "" {
+    let served = provider.served_by
+    let served_name = if let served = served { served.name } else { "" }
+    let state = if let served = served {
+        if served.online { "online" } else { "offline" }
+    } else { "" }
+    let base = "served by {served_name} · {state}"
+    if served != .none {
+        if offered == "" { base } else { "{base} · {offered}" }
+    } else if offered == "" {
         "{provider.endpoint}, {key}"
     } else { "{provider.endpoint}, {key}, {offered}" }
 }

@@ -1177,3 +1177,289 @@ fn a_sub_agent_with_no_model_of_its_own_works_as_the_task_model() {
         })
     );
 }
+/// The device whose model the workspace asks: `services` answers with `scripted`, and a link to
+/// it is served with `Acts` over which the host reaches it.
+struct ServingDevice {
+    models: Arc<crate::device_models::DeviceModels>,
+    key: ed25519_dalek::SigningKey,
+}
+
+/// One device serves its model to the host over a link with no network between them, as the
+/// device action service carries it in production.
+fn serving_device(
+    services: crate::PersonServices,
+    scripted: Arc<ScriptedProvider>,
+    workspace: &str,
+    (host_key, host): (&ed25519_dalek::SigningKey, &tilo_user_identity::DeviceCert),
+) -> (
+    ServingDevice,
+    Arc<dyn tilo_peer_state::transport::Transport>,
+) {
+    services.answer_models_with(scripted);
+    let models = Arc::new(crate::device_models::DeviceModels::new(services));
+    let service = tilo_peer_state::actions::ActionService::new(
+        host_key.clone(),
+        Arc::clone(&models) as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+    );
+    // The device holds the workspace it serves, its person the host's: what admits the host's
+    // call here, as the workspace's membership does in production.
+    service.hold(tilo_peer_state::direct::Replica::new(
+        tilo_peer_state::fixture::Founding::by(&(host_key.clone(), host.clone()))
+            .named(workspace)
+            .at(tilo_peer_state::fixture::at())
+            .exact(),
+    ));
+    let (device_end, host_end) =
+        tilo_peer_state::actions::testing::duplex(Some(host.device_public_key), None);
+    service.serve_link(Arc::clone(&device_end));
+    (
+        ServingDevice {
+            models,
+            key: host_key.clone(),
+        },
+        host_end,
+    )
+}
+
+/// The workspace's model is one its device runs: the host asks that device for the turn over its
+/// own connection, and the model's words stream back from where it listens.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_models_turn_is_asked_of_the_device_that_serves_it_and_streams() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let host = crate::PersonServices::of(server.workspaces());
+    let scripted = ScriptedProvider::answering([
+        Reply::text("the plan is ready").pausing(std::time::Duration::from_millis(20))
+    ]);
+    let workspace = ADA.to_string();
+    let (device, host_end) = serving_device(
+        crate::PersonServices::of(server.workspaces()),
+        Arc::clone(&scripted),
+        &workspace,
+        (&key, &owner),
+    );
+    // The workspace reaches its devices over the link each holds: what the host printed here is
+    // the device's own link.
+    let actions = server.workspaces().action_service();
+    server
+        .workspaces()
+        .providers()
+        .reach_devices_through(Arc::new(move |workspace: &str, device: [u8; 32]| {
+            Some(actions.remote_over(Arc::clone(&host_end), device, workspace))
+        }));
+    // The workspace's configuration names the device by its key, never an address the host would
+    // call: the address is the device's own, and only it calls it.
+    let root = host.workspace_root(&workspace);
+    let mut config = provider_config(&root);
+    let device_key = hex::encode(device.key.verifying_key().to_bytes());
+    config.profiles.push(ProviderProfile {
+        id: "ollama".to_owned(),
+        label: "Ollama".to_owned(),
+        protocol: ProviderProtocol::OpenAiCompatible,
+        endpoint: "http://127.0.0.1:11434/v1".to_owned(),
+        location: agent_provider_config::EndpointLocation::Device,
+        device: Some(device_key.clone()),
+        device_label: Some("Pixel".to_owned()),
+        enabled: true,
+        models: vec![ModelDescriptor::new("llama3.2")],
+        default_model: Some("llama3.2".to_owned()),
+        ..ProviderProfile::default()
+    });
+    config.default_profile = Some("ollama".to_owned());
+    save_provider_config(&root, &config).unwrap();
+
+    let mut told = Vec::new();
+    let answer = host
+        .workspace_model(ADA, Interaction::OneShot)
+        .answer(&asking("what is planned?"), soon(), &mut |event| {
+            if let StreamEvent::TextDelta { text } = event {
+                told.push(text);
+            }
+        })
+        .await
+        .expect("the device's model answers");
+    assert_eq!(text_of(&answer), "the plan is ready");
+    assert!(!told.is_empty(), "the answer streamed from the device");
+    let asked = scripted.asked();
+    assert_eq!(asked.len(), 1, "the device asked its own model once");
+    assert_eq!(asked[0].endpoint, "http://127.0.0.1:11434/v1");
+    assert_eq!(asked[0].model, "llama3.2");
+    assert!(asked[0].key.is_none(), "a device's own model takes no key");
+    server.shutdown().await;
+}
+
+/// The device that serves a model is offline: the host refuses the call in words its person can
+/// act on, and asks no other model in its place.
+#[tokio::test]
+async fn an_offline_device_is_refused_in_words_and_no_other_model_is_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let host = crate::PersonServices::of(server.workspaces());
+    let scripted = ScriptedProvider::answering([Reply::text("never said")]);
+    host.answer_models_with(scripted.clone());
+    server
+        .workspaces()
+        .providers()
+        .reach_devices_through(Arc::new(|_: &str, _: [u8; 32]| None));
+    let workspace = ADA.to_string();
+    let root = host.workspace_root(&workspace);
+    let mut config = provider_config(&root);
+    config.profiles.push(ProviderProfile {
+        id: "ollama".to_owned(),
+        label: "Ollama".to_owned(),
+        protocol: ProviderProtocol::OpenAiCompatible,
+        endpoint: "http://127.0.0.1:11434/v1".to_owned(),
+        location: agent_provider_config::EndpointLocation::Device,
+        device: Some(hex::encode([9; 32])),
+        device_label: Some("Pixel".to_owned()),
+        enabled: true,
+        models: vec![ModelDescriptor::new("llama3.2")],
+        default_model: Some("llama3.2".to_owned()),
+        ..ProviderProfile::default()
+    });
+    config.default_profile = Some("ollama".to_owned());
+    save_provider_config(&root, &config).unwrap();
+
+    let refused = host
+        .workspace_model(ADA, Interaction::OneShot)
+        .answer(&asking("what is planned?"), soon(), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        ModelRefusal::DeviceOffline {
+            device: "Pixel".to_owned()
+        }
+    );
+    assert_eq!(refused.code(), "device-offline");
+    assert_eq!(
+        refused.words(None),
+        "Pixel is offline, so its model cannot answer. Choose another model in Settings, under Agent models."
+    );
+    assert!(
+        refused.words(Some("de-DE")).contains("Pixel ist offline"),
+        "{}",
+        refused.words(Some("de-DE"))
+    );
+    assert!(scripted.asked().is_empty(), "no other model answered");
+    server.shutdown().await;
+}
+
+/// A call let go of on its way stops at the device: the device's model is no longer generating,
+/// and its call says it was stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn letting_go_of_a_call_stops_the_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let host = crate::PersonServices::of(server.workspaces());
+    let scripted = ScriptedProvider::answering([Reply::never()]);
+    let workspace = ADA.to_string();
+    let (device, host_end) = serving_device(
+        crate::PersonServices::of(server.workspaces()),
+        Arc::clone(&scripted),
+        &workspace,
+        (&key, &owner),
+    );
+    let actions = server.workspaces().action_service();
+    server
+        .workspaces()
+        .providers()
+        .reach_devices_through(Arc::new(move |workspace: &str, device: [u8; 32]| {
+            Some(actions.remote_over(Arc::clone(&host_end), device, workspace))
+        }));
+    let root = host.workspace_root(&workspace);
+    let mut config = provider_config(&root);
+    config.profiles.push(ProviderProfile {
+        id: "ollama".to_owned(),
+        label: "Ollama".to_owned(),
+        protocol: ProviderProtocol::OpenAiCompatible,
+        endpoint: "http://127.0.0.1:11434/v1".to_owned(),
+        location: agent_provider_config::EndpointLocation::Device,
+        device: Some(hex::encode(device.key.verifying_key().to_bytes())),
+        device_label: Some("Pixel".to_owned()),
+        enabled: true,
+        models: vec![ModelDescriptor::new("llama3.2")],
+        default_model: Some("llama3.2".to_owned()),
+        ..ProviderProfile::default()
+    });
+    config.default_profile = Some("ollama".to_owned());
+    save_provider_config(&root, &config).unwrap();
+
+    let model = host.workspace_model(ADA, Interaction::OneShot);
+    let let_go = tokio::time::timeout(std::time::Duration::from_millis(250), async {
+        model
+            .answer(&asking("think about it"), soon(), &mut |_| {})
+            .await
+    })
+    .await;
+    assert!(let_go.is_err(), "the scripted model never answers");
+
+    // The cancel reached the device: its call ends stopped.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let stopped = loop {
+        let started = device.models.started();
+        if let Some((caller, invocation)) = started.first()
+            && let Some(state) = device.models.state(caller, invocation)
+            && state.is_terminal()
+        {
+            break Some(state);
+        }
+        if std::time::Instant::now() >= deadline {
+            break None;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    };
+    let state = stopped.expect("the device's call ended");
+    assert!(
+        matches!(
+            state.update,
+            tilo_actions::InvocationUpdate::Cancelled { .. }
+        ),
+        "the device's call was stopped: {:?}",
+        state.update
+    );
+    assert_eq!(scripted.asked().len(), 1, "the device asked its model once");
+    server.shutdown().await;
+}
+
+/// A call naming no workspace the device holds asks a model nothing: only a workspace's call
+/// reaches a device's model.
+#[tokio::test]
+async fn a_call_outside_a_workspace_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let scripted = ScriptedProvider::answering([Reply::text("never said")]);
+    let services = crate::PersonServices::of(server.workspaces());
+    services.answer_models_with(scripted.clone());
+    let device = crate::device_models::DeviceModels::new(services);
+    let requested = crate::device_models::Ask {
+        workspace: String::new(),
+        profile: ProviderProfile {
+            id: "ollama".to_owned(),
+            label: "Ollama".to_owned(),
+            protocol: ProviderProtocol::OpenAiCompatible,
+            endpoint: "http://127.0.0.1:11434/v1".to_owned(),
+            location: agent_provider_config::EndpointLocation::Device,
+            ..ProviderProfile::default()
+        },
+        model: ModelDescriptor::new("llama3.2"),
+        request: asking("what is planned?"),
+    };
+    let serde_json::Value::Object(arguments) = serde_json::to_value(requested).unwrap() else {
+        panic!("a turn is an object");
+    };
+    let request =
+        tilo_actions::remote::InvokeRequest::plain(crate::device_models::target(), arguments);
+    let caller = Caller::visitor(owner.device_public_key);
+    let refused = tilo_actions::remote::ActionProvider::invoke(&device, &caller, request)
+        .await
+        .expect("the device answers")
+        .expect_err("no workspace is named");
+    assert_eq!(refused, tilo_actions::remote::ActionCallError::NotPermitted);
+    assert!(scripted.asked().is_empty(), "no model was asked");
+    server.shutdown().await;
+}

@@ -74,18 +74,27 @@ pub enum EndpointLocation {
     ThisDevice,
     /// An endpoint on a LAN, VPN, or a user-managed server.
     PrivateNetwork,
+    /// A model one of the person's devices runs, reached over that device's own
+    /// connection to the workspace: the provider names the device, never an address.
+    Device,
 }
 
 settings_store::read_through_json_value!(EndpointLocation);
 
 impl EndpointLocation {
-    pub const ALL: &'static [Self] = &[Self::Hosted, Self::ThisDevice, Self::PrivateNetwork];
+    pub const ALL: &'static [Self] = &[
+        Self::Hosted,
+        Self::ThisDevice,
+        Self::PrivateNetwork,
+        Self::Device,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Hosted => "Hosted provider",
             Self::ThisDevice => "This device (local)",
             Self::PrivateNetwork => "Private network",
+            Self::Device => "A device of yours",
         }
     }
 
@@ -569,6 +578,16 @@ pub struct ProviderProfile {
     pub protocol: ProviderProtocol,
     pub endpoint: String,
     pub location: EndpointLocation,
+    /// The device that runs this provider, by the hex of its identity key, when the
+    /// workspace reaches the provider over that device's own connection instead of at
+    /// `endpoint` from the host ([`EndpointLocation::Device`]). The endpoint is then the
+    /// address the model listens at on that device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// The name the person gave the device that runs this provider, as its certificate
+    /// says: what a refusal names when the device is offline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_label: Option<String>,
     /// Absent for an unauthenticated local endpoint. The secret
     /// itself is never accepted or serialised by this type.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -799,6 +818,8 @@ impl Default for ProviderProfile {
             protocol: ProviderProtocol::default(),
             endpoint: String::new(),
             location: EndpointLocation::default(),
+            device: None,
+            device_label: None,
             credential: None,
             sign_in: None,
             enabled: true,
@@ -835,6 +856,8 @@ impl ProviderProfile {
             protocol,
             endpoint: endpoint.to_string(),
             location: EndpointLocation::Hosted,
+            device: None,
+            device_label: None,
             credential: Some(SecretReference::provider_api_key(&id)),
             sign_in: None,
             enabled: true,
@@ -862,6 +885,8 @@ impl ProviderProfile {
             protocol: ProviderProtocol::OpenAiCompatible,
             endpoint: "http://127.0.0.1:8000/v1".to_string(),
             location: EndpointLocation::ThisDevice,
+            device: None,
+            device_label: None,
             credential: None,
             sign_in: None,
             enabled: true,
@@ -894,6 +919,8 @@ impl ProviderProfile {
             protocol: ProviderProtocol::OpenAiCompatible,
             endpoint: vertex_endpoint(project, location),
             location: EndpointLocation::Hosted,
+            device: None,
+            device_label: None,
             credential: None,
             sign_in: Some(SignInCredential::google(project)),
             enabled: true,

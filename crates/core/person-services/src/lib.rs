@@ -26,6 +26,8 @@ use tilo_workspace_service::workspaces::{WeakWorkspaces, Workspaces};
 /// no mail connection and no vault of its own.
 mod model_providers;
 pub use model_providers::OpenAiSignIn;
+/// The model a person's device runs, served to its workspaces over the device's connection.
+pub mod device_models;
 /// A person's own model, asked for whatever this host runs for them.
 pub mod model_answers;
 pub mod person_learned;

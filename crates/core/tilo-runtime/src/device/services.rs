@@ -4891,6 +4891,18 @@ fn broker_services(
         .run_jobs(Arc::new(super::dispatch::Kept::new(Arc::clone(
             &document_content,
         ))));
+    // A model one of the person's devices runs is served here: the workspace's host asks this
+    // device for each turn over its own connection, and the model is asked where it listens
+    // ([`tilo_person_services::device_models`]). The workspace's grants for model use decide
+    // who may ask, as they decide the model's ask anywhere.
+    parts.workspaces.copies().providers().provide(
+        tilo_person_services::device_models::PROVIDER,
+        tilo_person_services::device_models::APP,
+        tilo_workspace_service::workspaces::providers::Reach::Devices,
+        Arc::new(tilo_person_services::device_models::DeviceModels::new(
+            PersonServices::of(parts.workspaces.copies()),
+        )),
+    );
     // The hosts of the workspaces placed on another device: the one dispatch sends a call of a
     // typed action of one of their records there, as the broker sends its apps' invocations.
     let hosts = super::hosts::Hosts::placed(parts.workspaces);

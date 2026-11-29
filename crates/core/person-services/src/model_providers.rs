@@ -197,8 +197,16 @@ impl crate::PersonServices {
                 answer(&Ok(()))
             }
             changing => {
+                // The device that asks, as the connection's certificate names it: what a model
+                // it serves is registered under.
+                let served_by = certificate.map(|cert| {
+                    (
+                        hex::encode(cert.device_public_key),
+                        cert.device_label.clone(),
+                    )
+                });
                 let changed = self
-                    .model_providers_changed(changing, &here, &root, keys, reach)
+                    .model_providers_changed(changing, &here, &root, keys, reach, served_by)
                     .await;
                 if changed.is_ok() {
                     self.person_settings_changed();
@@ -216,6 +224,29 @@ impl crate::PersonServices {
         let config = provider_config(&root);
         let names = ProviderKeys::of(self.vault_at(here), "");
         for provider in &mut shown.providers {
+            // A device that serves a model says whether this host reaches it now: a model on
+            // an offline device is unavailable, and the page says so under the provider.
+            if let Some(served) = &mut provider.served_by
+                && let Some(profile) = config
+                    .profiles
+                    .iter()
+                    .find(|profile| profile.id == provider.id)
+            {
+                served.online = profile
+                    .device
+                    .as_deref()
+                    .and_then(|device| {
+                        let bytes = tilo_failure::ignored!(
+                            "a device provider's key is unreadable, so its model shows unreachable",
+                            hex::decode(device).ok()
+                        )?;
+                        tilo_failure::ignored!(
+                            "a device provider's key is no device's, so its model shows unreachable",
+                            <[u8; 32]>::try_from(bytes.as_slice()).ok()
+                        )
+                    })
+                    .is_some_and(|device| self.workspaces.action_service().reach(device).is_some());
+            }
             if !provider.signs_in {
                 continue;
             }
@@ -285,6 +316,7 @@ impl crate::PersonServices {
         root: &Path,
         keys: ProviderKeys<'_>,
         reach: Reach,
+        served_by: Option<(String, String)>,
     ) -> Result<Value, ActionCallError> {
         match asked {
             ModelsAction::AddProvider {
@@ -353,7 +385,9 @@ impl crate::PersonServices {
             ModelsAction::SetReasoning { provider, effort } => {
                 answer(&set_reasoning(root, &provider, effort.as_deref()))
             }
-            ModelsAction::LinkThisComputer => answer(&self.link_from_this_computer(here)),
+            ModelsAction::LinkThisComputer { computer } => {
+                answer(&self.link_from_this_computer(here, computer.as_ref(), served_by.as_ref()))
+            }
             ModelsAction::InspectModelRequestLimits { provider, model } => {
                 answer(&inspect_model_request_limits(root, &provider, &model))
             }
@@ -418,9 +452,42 @@ fn asked_of(request: &InvokeRequest) -> Result<ModelsAction, ActionCallError> {
 }
 
 impl crate::PersonServices {
-    /// [`model_providers::LINK_THIS_COMPUTER`] in `workspace`: this computer's Agent models choice,
-    /// read from its own settings, made the workspace's.
-    fn link_from_this_computer(&self, workspace: &str) -> Result<ModelProviders, String> {
+    /// [`model_providers::LINK_THIS_COMPUTER`] in `workspace`: this computer's Agent models
+    /// choice, read from its own settings, made the workspace's. Where the workspace is kept on
+    /// another device, `computer` is the choice the person's session on this device sent, and
+    /// `served_by` names this device by its key: the providers join the workspace's as this
+    /// device's, and every call to them goes over its connection.
+    fn link_from_this_computer(
+        &self,
+        workspace: &str,
+        computer: Option<&tilo_workspace_records::models::ComputerChoice>,
+        served_by: Option<&(String, String)>,
+    ) -> Result<ModelProviders, String> {
+        let here = self.workspaces.device_cert().device_public_key;
+        let asking = served_by.filter(|(key, _)| {
+            let key = tilo_failure::ignored!(
+                "a connection's device key is unreadable, so it asks no model as a device",
+                hex::decode(key).ok()
+            );
+            let key = key.and_then(|key| {
+                tilo_failure::ignored!(
+                    "a connection's device key is no device's, so it asks no model as a device",
+                    <[u8; 32]>::try_from(key.as_slice()).ok()
+                )
+            });
+            key != Some(here)
+        });
+        if let (Some(computer), Some((key, label))) = (computer, asking) {
+            // A host that keeps the workspace elsewhere keeps this device's model under its key
+            // and asks the device for every call.
+            crate::this_computer::serve_choice(
+                &self.workspace_root(workspace),
+                (key, label),
+                computer,
+            )?;
+            self.person_settings_changed();
+            return Ok(providers(&self.workspace_root(workspace)));
+        }
         if !self.inner.models.on_a_computer() {
             return Err(
                 "Only a computer of yours links its own models; this workspace is kept elsewhere"

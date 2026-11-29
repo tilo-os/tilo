@@ -33,6 +33,10 @@ use agent_provider_config::protocol::{
 pub use agent_provider_config::{
     Interaction, ModelDescriptor, ProviderProfile, ProviderProtocol, protocol,
 };
+use tilo_actions::remote::{
+    ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus, UpdateMark,
+};
+use tilo_actions::{InvocationId, InvocationUpdate};
 use tilo_clock::time::Instant;
 use tilo_history::FluentArgs;
 use tilo_lock::RwLockRecover as _;
@@ -100,6 +104,12 @@ pub enum ModelRefusal {
         /// The provider, as the person named it.
         provider: String,
     },
+    /// A model one of the person's devices runs cannot be reached: that device is offline, so
+    /// nothing answers until it is back. Another model is never asked in its place.
+    DeviceOffline {
+        /// The device, as its person named it.
+        device: String,
+    },
     /// The provider's address is not one this host calls: only a provider on
     /// the public internet, over TLS, unless the host's operator lets its
     /// people name others ([`Workspaces::call_private_model_addresses`]).
@@ -157,6 +167,7 @@ impl ModelRefusal {
             Self::NoKey { .. } => "no-key",
             Self::SignedOut { .. } => "signed-out",
             Self::AddressRefused { .. } => "address-refused",
+            Self::DeviceOffline { .. } => "device-offline",
             Self::CannotTake { .. } => "cannot-take",
             Self::WorkspaceRefuses { .. } => "workspace-refuses",
             Self::DayLimitReached { .. } => "day-limit",
@@ -209,6 +220,10 @@ impl ModelRefusal {
             Self::AddressRefused { provider } => {
                 args.set("provider", provider.as_str());
                 "model-address-refused"
+            }
+            Self::DeviceOffline { device } => {
+                args.set("device", device.as_str());
+                "model-device-offline"
             }
             Self::CannotTake {
                 model,
@@ -266,8 +281,8 @@ impl ModelRefusal {
             Self::AddressRefused { .. }
             | Self::WorkspaceRefuses { .. }
             | Self::DayLimitReached { .. } => ErrorKind::PermissionDenied,
+            Self::DeviceOffline { .. } | Self::SettingsUnreadable => ErrorKind::Unavailable,
             Self::CannotTake { .. } => ErrorKind::InvalidRequest,
-            Self::SettingsUnreadable => ErrorKind::Unavailable,
             Self::Provider(error) if provider_failure(error.kind).is_none() => {
                 return error.clone();
             }
@@ -586,6 +601,31 @@ impl crate::PersonServices {
     pub fn serve_invocations(&self, records: Arc<tilo_invocations::Invocations>) {
         let _ = self.inner.invocations.set(records);
     }
+
+    /// One turn of `profile`'s model with `request`, asked here as the device that runs it
+    /// ([`crate::device_models`]): no key, at whatever address the device serves it on, which
+    /// is its own. Dropping the answer stops the call.
+    pub async fn answer_on_device(
+        &self,
+        profile: &ProviderProfile,
+        model: &ModelDescriptor,
+        request: &ModelRequest,
+        deadline: Instant,
+        events: Events<'_>,
+    ) -> Result<ModelResponse, ModelError> {
+        let provider = Arc::clone(&*self.inner.models.provider.read_recover());
+        let call = ProviderCall {
+            profile,
+            model,
+            request,
+            deadline,
+            // The address is the device's own: a model on its own machine or its network.
+            private_addresses: true,
+            quiet: None,
+            key: None,
+        };
+        provider.answer(call, events).await
+    }
 }
 
 /// One kind of one person's work, answered by the model they chose for it.
@@ -727,6 +767,13 @@ impl ModelAnswerer {
             .as_ref()
             .map(ToString::to_string)
             .ok_or(ModelRefusal::SettingsUnreadable)?;
+        // A model one of the person's devices runs is asked of that device, over its own
+        // connection: the host holds no address of it, and never calls one.
+        if resolved.profile.device.is_some() {
+            return self
+                .answer_on_serving_device(&resolved, &workspace, request, deadline, events)
+                .await;
+        }
         // The work's own model calls are this host's, for the work's agent.
         let keys = ProviderKeys::of(workspaces.vault_at(&workspace), "");
         let signed_in = resolved.profile.sign_in.is_some();
@@ -780,6 +827,183 @@ impl ModelAnswerer {
             linked: resolved.linked(),
             spent_today_micros,
         })
+    }
+
+    /// One turn of `resolved`'s model, asked of the device that serves it
+    /// ([`crate::device_models`]) over that device's own connection, and followed as the model
+    /// writes it. Dropping the answer stops the call there.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one call's whole way to the device: its ask, its stream and every way it ends"
+    )]
+    async fn answer_on_serving_device(
+        &self,
+        resolved: &Resolved,
+        workspace: &str,
+        request: &ModelRequest,
+        deadline: Instant,
+        events: Events<'_>,
+    ) -> Result<Answer, ModelRefusal> {
+        let named = resolved
+            .profile
+            .device
+            .as_deref()
+            .ok_or(ModelRefusal::SettingsUnreadable)?;
+        let key = hex::decode(named).map_err(|error| {
+            tracing::warn!(%error, "a model's device names no key");
+            ModelRefusal::SettingsUnreadable
+        })?;
+        let device: [u8; 32] = key.as_slice().try_into().map_err(|_| {
+            tracing::warn!(device = named, "a model's device key is not a device's");
+            ModelRefusal::SettingsUnreadable
+        })?;
+        // Only a model this device itself runs is asked here: a loopback address on it. A host
+        // never makes a device call another address, whatever a workspace's member wrote.
+        if EndpointLocation::of_endpoint(&resolved.profile.endpoint)
+            != Some(EndpointLocation::ThisDevice)
+        {
+            return Err(ModelRefusal::Provider(ModelError::new(
+                ErrorKind::InvalidRequest,
+            )));
+        }
+        let label = resolved
+            .profile
+            .device_label
+            .clone()
+            .unwrap_or_else(|| hex::encode(device));
+        let workspaces = self
+            .workspaces
+            .upgrade()
+            .ok_or(ModelRefusal::SettingsUnreadable)?;
+        let Some(remote) = workspaces.providers().device(workspace, device) else {
+            return Err(ModelRefusal::DeviceOffline { device: label });
+        };
+        let cert = workspaces.device_cert();
+        let caller = Caller::authenticated(cert.user_public_key, cert.device_public_key)
+            .in_workspace(workspace.to_owned());
+        let asked = crate::device_models::Ask {
+            workspace: workspace.to_owned(),
+            profile: resolved.profile.clone(),
+            model: resolved.model.clone(),
+            request: request.clone(),
+        };
+        let serde_json::Value::Object(arguments) =
+            serde_json::to_value(&asked).map_err(|_| ModelRefusal::SettingsUnreadable)?
+        else {
+            return Err(ModelRefusal::SettingsUnreadable);
+        };
+        let asked = InvokeRequest::plain(crate::device_models::target(), arguments);
+        let invocation = asked.invocation;
+        let mut cancels = CancelsOnDrop {
+            remote: Some(remote.clone()),
+            caller: caller.clone(),
+            invocation,
+            armed: true,
+            runtime: tokio::runtime::Handle::current(),
+        };
+        let mut status = match remote.invoke(&caller, asked).await {
+            Some(Ok(receipt)) => receipt.status,
+            Some(Err(ActionCallError::NotPermitted)) => {
+                cancels.armed = false;
+                return Err(ModelRefusal::Provider(ModelError {
+                    kind: ErrorKind::PermissionDenied,
+                    message: "the workspace does not let this device's model answer here"
+                        .to_owned(),
+                }));
+            }
+            Some(Err(error)) => {
+                cancels.armed = false;
+                let mut unreachable = ModelError::new(ErrorKind::Unavailable);
+                unreachable.message = format!("{error:?}");
+                return Err(ModelRefusal::Provider(unreachable));
+            }
+            None => {
+                cancels.armed = false;
+                return Err(ModelRefusal::DeviceOffline { device: label });
+            }
+        };
+        let mut seen = UpdateMark::Accepted;
+        let until = tokio::time::Instant::from_std(deadline);
+        loop {
+            match status {
+                ReceiptStatus::Accepted => {}
+                ReceiptStatus::Completed { output } => {
+                    let response = output
+                        .value
+                        .and_then(|value| serde_json::from_value::<ModelResponse>(value).ok())
+                        .ok_or_else(|| {
+                            ModelRefusal::Provider(ModelError::new(ErrorKind::InvalidResponse))
+                        })?;
+                    cancels.armed = false;
+                    // Counted on every day the call spends, as any model's answer is.
+                    let mut spent_today_micros = None;
+                    for spender in &self.spenders {
+                        let total =
+                            self.models
+                                .spend
+                                .charge(&self.root, spender, response.cost_micros);
+                        spent_today_micros.get_or_insert(total);
+                    }
+                    return Ok(Answer {
+                        response,
+                        linked: resolved.linked(),
+                        spent_today_micros,
+                    });
+                }
+                ReceiptStatus::Failed { error: failure } => {
+                    cancels.armed = false;
+                    let error = failure
+                        .details
+                        .and_then(|details| {
+                            tilo_failure::ignored!(
+                                "a device's failure details are unreadable; its words stand instead",
+                                serde_json::from_value::<ModelError>(details).ok()
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            let mut error = ModelError::new(ErrorKind::Unavailable);
+                            error.message.clone_from(&failure.message);
+                            error
+                        });
+                    return Err(ModelRefusal::Provider(error));
+                }
+                ReceiptStatus::Rejected { error } => {
+                    cancels.armed = false;
+                    let mut refused = ModelError::new(ErrorKind::PermissionDenied);
+                    refused.message = error.to_string();
+                    return Err(ModelRefusal::Provider(refused));
+                }
+                ReceiptStatus::Cancelled { .. } => {
+                    cancels.armed = false;
+                    return Err(ModelRefusal::Provider(ModelError::new(
+                        ErrorKind::Cancelled,
+                    )));
+                }
+            }
+            // Wait for the call to move before looking, so the look yields to the device's own
+            // work and reads the newest state it has.
+            if let Some(change) = remote.next_change(&caller, &invocation) {
+                if tokio::time::timeout_at(until, change).await.is_err() {
+                    return Err(ModelRefusal::Provider(ModelError::new(ErrorKind::TimedOut)));
+                }
+            } else if tokio::time::Instant::now() >= until {
+                return Err(ModelRefusal::Provider(ModelError::new(ErrorKind::TimedOut)));
+            } else {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            if let Some(state) = remote.observe(&caller, &invocation)
+                && UpdateMark::of(&state.update) != seen
+            {
+                seen = UpdateMark::of(&state.update);
+                if let InvocationUpdate::Item { value, .. } = &state.update
+                    && let Ok(piece) =
+                        serde_json::from_value::<crate::device_models::Piece>(value.clone())
+                {
+                    tell(piece, events);
+                }
+                status = state.receipt().status;
+            }
+        }
     }
 
     /// One call of `resolved`'s provider, held to `deadline`.
@@ -914,6 +1138,51 @@ impl ModelAnswerer {
             self.models.private_addresses.load(Ordering::Acquire),
             &*self.provider(),
         )
+    }
+}
+
+/// One piece of a model's answer, as the device that serves it sent it, told to `events`.
+fn tell(piece: crate::device_models::Piece, events: Events<'_>) {
+    let event = match piece {
+        crate::device_models::Piece::Text { text } => StreamEvent::TextDelta { text },
+        crate::device_models::Piece::Reasoning { text } => StreamEvent::ReasoningDelta { text },
+        crate::device_models::Piece::Tool {
+            index,
+            id,
+            name,
+            arguments,
+        } => StreamEvent::ToolCallDelta {
+            index,
+            id,
+            name,
+            arguments,
+        },
+    };
+    events(event);
+}
+
+/// Stops the call on the device that serves it when the answer is let go of on its way.
+struct CancelsOnDrop {
+    remote: Option<tilo_peer_state::actions::RemoteDevice>,
+    caller: Caller,
+    invocation: InvocationId,
+    armed: bool,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Drop for CancelsOnDrop {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let (Some(remote), caller, invocation) =
+            (self.remote.take(), self.caller.clone(), self.invocation)
+        else {
+            return;
+        };
+        self.runtime.spawn(async move {
+            let _ = remote.cancel(&caller, &invocation).await;
+        });
     }
 }
 
@@ -1091,8 +1360,11 @@ fn resolve(
             .ok_or(ModelRefusal::NoModelLinked { kind })?,
     };
     let named = || profile.display_label().to_owned();
-    let public = provider.reaches(&profile.endpoint);
-    if !public && !private_addresses {
+    // A provider a device of the person's serves is called by that device, at its own address and
+    // on its own network: this host reaches neither, and judges neither.
+    let device = profile.device.is_some();
+    let public = !device && provider.reaches(&profile.endpoint);
+    if !device && !public && !private_addresses {
         return Err(ModelRefusal::AddressRefused { provider: named() });
     }
     // A signed-in provider is asked with an access token minted from the grant

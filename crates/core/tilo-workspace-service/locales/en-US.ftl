@@ -74,6 +74,7 @@ model-key-refused = { $provider } did not accept your API key. Check the key, or
 model-key-not-allowed = { $provider } does not let your API key do this. Check what the key may do at { $provider }, or use another key.
 model-key-no-credit = The account of your { $provider } key has no credit left. Add credit at { $provider }, or use another key.
 model-address-refused = { $provider } is at an address that cannot be reached from here.
+model-device-offline = { $device } is offline, so its model cannot answer. Choose another model in Settings, under Agent models.
 model-settings-unreadable = Your model settings could not be read. Try again in a moment.
 model-cannot-take-picture = { $model } does not read pictures. Choose a model that does in Settings.
 model-workspace-refuses = This workspace does not let its content go to { $provider }.
