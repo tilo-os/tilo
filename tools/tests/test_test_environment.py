@@ -29,6 +29,26 @@ RECORDED = ("bash", "sh", "env", "dirname", "basename", "id", "uname", "awk", "s
             "setpriv", "flock")
 
 
+def metadata_cargo(directory: Path) -> str:
+    """A cargo that answers `metadata` with the recorded workspace fixture, forwarding every
+    other command to the real one. A plain python3 check has no registry, so the real
+    `cargo metadata --offline --locked` cannot run there; the setup's choices are what the
+    tests judge, not the dependency graph."""
+    fixture = ROOT / "tools/tests/fixtures/test-env-workspace.json"
+    real = shutil.which("cargo") or "cargo"
+    stub = Path(directory) / "metadata-cargo"
+    stub.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = metadata ]; then\n'
+        f'  sed "s|@ROOT@|{ROOT}|g" "{fixture}"\n'
+        "  exit 0\n"
+        "fi\n"
+        f'exec "{real}" "$@"\n'
+    )
+    stub.chmod(0o755)
+    return str(stub)
+
+
 def setups(rule: dict) -> set[str]:
     """The setup steps a profile rule runs: a test that needs more than one names them as a list."""
     setup = rule["setup"]
@@ -1025,8 +1045,8 @@ class CapabilitySkipTests(unittest.TestCase):
         env = {**SEED, "PATH": f"{programs}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
                "HOME": str(work / "home"), "CARGO_TARGET_DIR": str(work / "target"),
                # The workspace's packages, which the steps a `-p` command pays for are read from,
-               # come from the real cargo; the command under test is the fake one above.
-               "CARGO": shutil.which("cargo"),
+               # come from the recorded fixture; the command under test is the fake one above.
+               "CARGO": metadata_cargo(work),
                "TILO_REQUIRE_GPU": "0", "TILO_REQUIRE_AUDIO": "0",
                "TILO_FONT_ASSET_CACHE": str(work / "fonts"),
                "NEXTEST_BIN_EXE_tilo-capability-probe": str(report)}
@@ -1132,9 +1152,9 @@ class StepSelectionTests(unittest.TestCase):
         blocker.write_text("")
         catalog = blocker / "font-artifacts"
         env = {**SEED, "PATH": f"{programs}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
-               # The resolver reads the workspace's packages from the real cargo, while the
+               # The resolver reads the workspace's packages from the recorded fixture, while the
                # command under test is the fake one above.
-               "CARGO": shutil.which("cargo"),
+               "CARGO": metadata_cargo(work),
                "HOME": str(work / "home"), "CARGO_TARGET_DIR": str(work / "target"),
                "TILO_TEST_CACHE_DIR": str(work / "cache"),
                "TILO_FONT_ASSET_CACHE": str(catalog),

@@ -1,0 +1,112 @@
+{
+  "packages": [
+    {
+      "name": "tilo-collab-types",
+      "manifest_path": "@ROOT@/crates/core/collab-types/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-ui",
+      "manifest_path": "@ROOT@/crates/ui/ui-core/Cargo.toml",
+      "dependencies": [{"name": "tilo-font-catalog"}],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-font-catalog",
+      "manifest_path": "@ROOT@/crates/ui/font-catalog/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-media",
+      "manifest_path": "@ROOT@/crates/services/media/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-device-identity",
+      "manifest_path": "@ROOT@/crates/platform/device-identity/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "workspace-unify",
+      "manifest_path": "@ROOT@/tools/workspace-unify/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["bin"], "test": false, "doctest": false, "bench": false}]
+    },
+    {
+      "name": "tilo-device-steps",
+      "manifest_path": "@ROOT@/crates/core/device-steps/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-runtime-bundle",
+      "manifest_path": "@ROOT@/crates/core/runtime-bundle/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "compat-service",
+      "manifest_path": "@ROOT@/crates/services/compat-service/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "launcher",
+      "manifest_path": "@ROOT@/crates/core/launcher/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-app-builder",
+      "manifest_path": "@ROOT@/crates/lang/tilo-app-builder/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-capture",
+      "manifest_path": "@ROOT@/crates/services/capture/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-projector-broker",
+      "manifest_path": "@ROOT@/crates/services/projector-broker/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-spotify",
+      "manifest_path": "@ROOT@/crates/integrations/spotify/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-tts",
+      "manifest_path": "@ROOT@/crates/services/tts/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-session",
+      "manifest_path": "@ROOT@/crates/desktop/session/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-session-client",
+      "manifest_path": "@ROOT@/crates/desktop/session-client/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    },
+    {
+      "name": "tilo-test-env",
+      "manifest_path": "@ROOT@/tools/test-env/Cargo.toml",
+      "dependencies": [],
+      "targets": [{"kind": ["lib"], "test": true, "doctest": true, "bench": false}]
+    }
+  ]
+}
