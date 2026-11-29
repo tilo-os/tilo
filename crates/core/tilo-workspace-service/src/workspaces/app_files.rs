@@ -134,7 +134,7 @@ impl Workspaces {
     ///
     /// # Errors
     /// A file that is empty or too large, or one this server could not write.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn keep_app_file(&self, workspace: &str, bytes: &[u8]) -> Result<String, String> {
         let file = blake3::hash(bytes).to_hex().to_string();
         let total = bytes.len() as u64;
