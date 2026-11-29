@@ -754,6 +754,9 @@ pub struct WorkspaceKeys {
     /// copied from: the copy opens what it holds with them until the workspace admits it, then
     /// forgets the state and joins as itself. It never seals with them.
     copied: HashMap<WorkspaceId, ContentKeys>,
+    /// The reader sets' groups kept with this device's group state ([`KeyStorage::reader_groups`]):
+    /// each one this device holds state of, so a restart goes on settling it.
+    kept_groups: BTreeSet<(WorkspaceId, String)>,
 }
 
 impl WorkspaceKeys {
@@ -764,7 +767,9 @@ impl WorkspaceKeys {
     /// What the store kept could not be removed.
     pub fn forget_workspace(&mut self, workspace: WorkspaceId) -> Result<(), String> {
         let groups = self.directory.forget(workspace);
-        if !groups.is_empty() {
+        let kept = self.kept_groups.len();
+        self.kept_groups.retain(|(held, _)| *held != workspace);
+        if self.kept_groups.len() != kept {
             self.keep_reader_groups();
         }
         for group in groups {
@@ -836,6 +841,7 @@ impl WorkspaceKeys {
             groups_seen: std::collections::HashSet::new(),
             policy_epoch: None,
             copied: HashMap::new(),
+            kept_groups: BTreeSet::new(),
         }
     }
 
@@ -859,19 +865,18 @@ impl WorkspaceKeys {
     /// The key group of `readers` in `workspace` ([`collab_types::reader_group`]), which
     /// [`Self::access`] then answers for: this device settles it from now on as it settles the
     /// workspace's own. `None` when `readers` names no set.
+    ///
+    /// A lookup: it writes nothing. What a restart must know of the group is kept once this
+    /// device holds state of it ([`Self::insert_peer`]), which is where it changes.
     pub fn reader_group(&mut self, workspace: WorkspaceId, readers: &str) -> Option<WorkspaceId> {
-        let known = self.directory.kept().len();
-        let group = self.directory.group(workspace, readers)?;
-        if self.directory.kept().len() != known {
-            self.keep_reader_groups();
-        }
-        Some(group)
+        self.directory.group(workspace, readers)
     }
 
-    /// Keep every reader set's group known here with this device's group state.
+    /// Keep the reader sets' groups this device holds state of, beside that state.
     fn keep_reader_groups(&self) {
+        let kept: Vec<_> = self.kept_groups.iter().cloned().collect();
         if let Some(store) = &self.store
-            && let Err(error) = store.state.keep_reader_groups(&self.directory.kept())
+            && let Err(error) = store.state.keep_reader_groups(&kept)
         {
             tracing::warn!(%error, "reader groups could not be kept");
         }
@@ -2247,7 +2252,9 @@ impl WorkspaceKeys {
         let kept = store.state.reader_groups();
         let scopes = store.state.scopes();
         for (workspace, readers) in kept {
-            self.directory.group(workspace, &readers);
+            if self.directory.group(workspace, &readers).is_some() {
+                self.kept_groups.insert((workspace, readers));
+            }
         }
         for scope in scopes {
             self.directory.register_scope(scope);
@@ -2337,6 +2344,13 @@ impl WorkspaceKeys {
             },
         );
         self.register_seal_check(workspace, seal_check);
+        // A reader set's group this device now holds state of is kept beside that state, so a
+        // restart settles it before anything asks for its keys again.
+        if let Some(set) = self.directory.reader_set(workspace)
+            && self.kept_groups.insert(set)
+        {
+            self.keep_reader_groups();
+        }
     }
 
     fn register_seal_check(&mut self, workspace: WorkspaceId, seal_check: key_group::SealCheck) {

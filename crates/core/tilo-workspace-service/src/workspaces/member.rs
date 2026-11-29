@@ -2574,15 +2574,24 @@ impl Workspaces {
     /// reopened or handed over — replays what this host retains
     /// ([`Self::replay`]). A member of a workspace whose group rotates its keys takes in again
     /// each time they advance: a write kept sealed under an epoch not held yet is decided as it
-    /// arrives, and the next pass takes it in once its key comes. Started once, as the workspace
-    /// comes to be held here ([`Self::keep_held`]); it ends once the workspace is held here no
-    /// more.
+    /// arrives, and the next pass takes it in once its key comes. Once the device holds the
+    /// workspace's keys, the group of its person's own reader set is founded or joined as well
+    /// ([`own_group_founded`]). Started once, as the workspace comes to be held here
+    /// ([`Self::keep_held`]), at the device's start and as it first comes to the workspace; it
+    /// ends once the workspace is held here no more.
     pub(super) fn take_part_in_keys(&self, workspace: &str) {
         let Some(keys) = self.device_keys() else {
             return;
         };
         let workspace = workspace.to_owned();
         let workspaces = self.downgrade();
+        // The person this device is one of, when it is a person's: whose own reader set's group
+        // is founded below.
+        let person = self
+            .inner
+            .member
+            .device()
+            .map(|device| device.cert.user_public_key);
         tokio::spawn(async move {
             let Some(service) = workspaces.upgrade() else {
                 return;
@@ -2601,6 +2610,9 @@ impl Workspaces {
             drop((service, state));
             if !super::sealed_documents::wait_for_group_keys(&keys, &workspace).await {
                 return;
+            }
+            if let Some(person) = person {
+                own_group_founded(&keys, &workspace, person);
             }
             // Where the keys stood at the last look, and what the last replay left waiting: a pass
             // waits for a change after it, never for one that already happened, and replays again
@@ -3120,4 +3132,23 @@ fn named_copy(reading: &super::readings::Reading) -> (String, StatePeer) {
     let peer = reading.replica.read(StatePeer::clone);
     let name = peer.governance().workspace_name().unwrap_or_default();
     (name, peer)
+}
+
+/// Found, or join, the group of `person`'s own reader set in `workspace`
+/// ([`collab_types::reader_group`]), on a task of its own: what a record only its author reads
+/// (`readers: author`) seals under. A device founds it as it comes to hold the workspace, so the
+/// person's first private write looks its keys up and never founds the group or waits for it.
+/// The group is read by the person's devices the workspace admits, as it is whoever founds it
+/// and whenever: founding it early gives no one anything to read.
+fn own_group_founded(keys: &super::DeviceKeys, workspace: &str, person: [u8; 32]) {
+    let Some(readers) = collab_types::Readers::people([person]).map(|set| set.text()) else {
+        return;
+    };
+    let keys = Arc::clone(keys);
+    let workspace = workspace.to_owned();
+    tokio::spawn(async move {
+        if let Some(Err(error)) = keys.group_keys(&workspace, &readers, true).await {
+            tracing::debug!(%workspace, %error, "the person's own reader group is not held yet");
+        }
+    });
 }

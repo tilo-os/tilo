@@ -12,9 +12,10 @@
 //!
 //! A device learns which people read a group when one of its endpoints asks for the group's
 //! keys ([`super::WorkspaceKeys::reader_group`]): the group's id is derived from the set and
-//! names neither. It keeps what it learned with its group state
-//! ([`super::KeyStorage::reader_groups`]), so after a restart it goes on settling the groups it
-//! holds, a removal included, before anything asks for their keys again. Governance for a group
+//! names neither. Asking only looks: once the device holds state of the group, it keeps who
+//! reads it with that state ([`super::KeyStorage::reader_groups`]), so after a restart it goes
+//! on settling the groups it holds, a removal included, before anything asks for their keys
+//! again. Governance for a group
 //! no endpoint of this device asked about yet is not taken in; the group's key holders answer
 //! this device once it asks.
 
@@ -147,15 +148,12 @@ impl Directory {
             .flatten()
     }
 
-    /// Every reader set's group known here: its workspace and readers, as a store keeps them.
-    pub(super) fn kept(&self) -> Vec<(WorkspaceId, String)> {
-        let mut kept: Vec<(WorkspaceId, String)> = self
-            .groups
-            .values()
-            .map(|group| (group.workspace, group.readers.clone()))
-            .collect();
-        kept.sort();
-        kept
+    /// The workspace and readers of the reader set whose group `group` is, as a store keeps
+    /// them; `None` for any other group.
+    pub(super) fn reader_set(&self, group: WorkspaceId) -> Option<(WorkspaceId, String)> {
+        self.groups
+            .get(&group)
+            .map(|set| (set.workspace, set.readers.clone()))
     }
 
     /// The reader sets' groups of `workspace` known here.
