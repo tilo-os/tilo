@@ -714,5 +714,36 @@ mod tests {
                 "the waiting app stands with its reason: {listed:?}"
             );
         }
+
+        phase the_applications_a_device_lists_are_no_personal_reading;
+        {
+            let controls = SessionControls::new(
+                Rc::new(RefCell::new(Vec::new())),
+                Rc::new(RefCell::new(ControlsReading::default())),
+            );
+            let resources = controls.resources();
+            let personal = |id: &str| {
+                resources
+                    .iter()
+                    .find(|resource| resource.id.as_str() == id)
+                    .map(|resource| resource.personal)
+            };
+            // The applications this device lists are a device fact: the launcher, Settings'
+            // Default apps page and every app that names what it opens read them.
+            assert_eq!(
+                personal(APPS_RESOURCE),
+                Some(false),
+                "the applications this device lists are no personal reading"
+            );
+            // What is this device's own state stays the session's programs' to read.
+            for id in [
+                SESSION_RESOURCE,
+                INPUT_RESOURCE,
+                NIGHT_LIGHT_RESOURCE,
+                MAGNIFIER_RESOURCE,
+            ] {
+                assert_eq!(personal(id), Some(true), "{id} stays the person's own");
+            }
+        }
     }
 }
