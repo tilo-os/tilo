@@ -512,6 +512,89 @@ class RefusedPackageTests(unittest.TestCase):
         self.assertIn("apps/tl/broken", err)
 
 
+class RangeBaseRefusedTests(unittest.TestCase):
+    """A package that does not compile where a range finds it names no words to keep: the range
+    is judged by what its head sends, so the push that fixes such a package is the one judged."""
+
+    BROKEN = 'app tl.app "App"\n// broken\n'
+    FIXED = 'app tl.app "App"\n'
+
+    def setUp(self):
+        import subprocess
+        self.subprocess = subprocess
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "test")
+        self.git("config", "user.email", "test@example.invalid")
+        self.binary = self.root / "tilolang"
+        # A compiler that refuses the sources marked broken, as one that does not compile is,
+        # and writes the catalogue FAKE_CATALOGUE holds for the ones it reads.
+        self.binary.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, pathlib, sys\n"
+            "if sys.argv[1:] == ['catalogue', '--help']:\n"
+            "    print('usage: tilolang catalogue <package>')\n"
+            "    raise SystemExit(0)\n"
+            "package = pathlib.Path(sys.argv[2])\n"
+            "if '// broken' in (package / 'app.tl').read_text():\n"
+            "    print('app.tl:2:1: E026 broken', file=sys.stderr)\n"
+            "    raise SystemExit(1)\n"
+            "print(os.environ['FAKE_CATALOGUE'])\n"
+        )
+        self.binary.chmod(0o755)
+        self.catalogues = "d-a = App\n"
+        self.commit({"apps/tl/app/app.tl": self.BROKEN,
+                     "apps/tl/app/locales/de-DE.ftl": "d-a = App\n"})
+        self.base = self.head()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def git(self, *arguments: str) -> None:
+        self.subprocess.run(
+            ["git", "-C", str(self.root), *arguments], check=True, capture_output=True
+        )
+
+    def head(self) -> str:
+        return self.subprocess.run(
+            ["git", "-C", str(self.root), "rev-parse", "HEAD"],
+            check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "state")
+
+    def drift(self) -> list[str]:
+        original_root, original_compiler = coverage.ROOT, coverage.TILOLANG
+        coverage.ROOT = self.root
+        coverage.TILOLANG = str(self.binary)
+        os.environ["FAKE_CATALOGUE"] = self.catalogues
+        try:
+            return coverage.range_drift(self.root, self.base, self.head())
+        finally:
+            coverage.ROOT = original_root
+            coverage.TILOLANG = original_compiler
+            os.environ.pop("FAKE_CATALOGUE", None)
+
+    def test_a_package_refused_at_the_base_is_judged_by_its_head(self):
+        # The push that fixes the package is the very push that meets the base refusing to
+        # compile: the words its head writes are the range's own, and each has its translation.
+        self.commit({"apps/tl/app/app.tl": self.FIXED})
+        self.assertEqual(self.drift(), [])
+
+    def test_the_head_still_owes_its_translations(self):
+        self.catalogues = "d-a = App\n    .w-b = Second\n"
+        self.commit({"apps/tl/app/app.tl": self.FIXED})
+        problems = self.drift()
+        self.assertTrue(any("d-a.w-b has no de-DE text" in problem for problem in problems),
+                        problems)
+
+
 class CompilerTests(unittest.TestCase):
     """The compiler a package's words are read with: the tree's own, built by the tree's Cargo,
     never a binary another tree left in the target directory."""

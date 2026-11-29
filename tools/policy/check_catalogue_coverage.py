@@ -340,7 +340,15 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
                     derived_catalogue.catalogue(root / unit, TILOLANG, root=ROOT))
             else:
                 now[SOURCE_LOCALE] = package_at(root, unit, head)
-            was[SOURCE_LOCALE] = package_at(root, unit, base)
+            try:
+                was[SOURCE_LOCALE] = package_at(root, unit, base)
+            except CannotRead:
+                # A package the compiler refused where the range finds it names no words to
+                # keep: every word `head` writes reads as one the range adds, as the whole-tree
+                # check reads a package whose source catalogue it does not hold. Refusing the
+                # push instead would leave a tree with one package that does not compile with no
+                # way to fix it forward, since the push that fixes it is the one refused.
+                was[SOURCE_LOCALE] = {}
             source_name = f"{unit.as_posix()}/{PACKAGE_SOURCE}"
         else:
             source_name = f"{unit.as_posix()}/locales/{SOURCE_LOCALE}.ftl"
