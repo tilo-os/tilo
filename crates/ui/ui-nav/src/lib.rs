@@ -2136,9 +2136,8 @@ impl NavShell {
     /// How many of `column`'s actions stand in the row.
     fn shown_actions(&self, column: Column) -> usize {
         let count = at(&self.headers, column).actions.len();
-        let (shown, control_only) = self.row_actions(column);
         (0..count)
-            .filter(|index| !action_in_menu(shown, control_only, count, *index))
+            .filter(|index| !self.action_in_menu(column, *index))
             .count()
     }
 
@@ -2155,8 +2154,11 @@ impl NavShell {
     /// Whether the action at `index` waits in the column's menu rather than standing in its row.
     fn action_in_menu(&self, column: Column, index: usize) -> bool {
         let count = at(&self.headers, column).actions.len();
-        let (shown, control_only) = self.row_actions(column);
-        action_in_menu(shown, control_only, count, index)
+        let inputs = self.inputs.borrow();
+        let fit = inputs.fit.borrow();
+        let part = at(&fit, column);
+        let shown = part.shown.unwrap_or(count).min(count);
+        action_in_menu(shown, part.control_only, &part.controls, count, index)
     }
 
     fn part_hidden(&self, part: Part) -> bool {
@@ -2257,6 +2259,11 @@ impl NavShell {
         for column in Column::ALL {
             let count = at(&self.headers, column).actions.len();
             let (shown, control_only) = self.row_actions(column);
+            let controls = {
+                let inputs = self.inputs.borrow();
+                let fit = inputs.fit.borrow();
+                at(&fit, column).controls.clone()
+            };
             let header = at_mut(&mut self.headers, column);
             if !header.more.take_open_request() {
                 continue;
@@ -2265,7 +2272,7 @@ impl NavShell {
                 .actions
                 .iter()
                 .enumerate()
-                .filter(|(index, _)| action_in_menu(shown, control_only, count, *index))
+                .filter(|(index, _)| action_in_menu(shown, control_only, &controls, count, *index))
                 .map(|(index, action)| {
                     let node = action_node(&**action);
                     let name = node
@@ -3787,8 +3794,18 @@ struct HeaderFit {
 
 /// Whether action `index` of a row of `count` action waits in its menu: a row that stands its
 /// control alone names every button there, and one that keeps `shown` actions names those after
-/// them.
-fn action_in_menu(shown: usize, control_only: Option<usize>, count: usize, index: usize) -> bool {
+/// them. A control the app hosts in the row (a toolbar of its commands, a fill) is never named in
+/// the menu, which could not run it: it stands where the row gives it room, or nowhere.
+fn action_in_menu(
+    shown: usize,
+    control_only: Option<usize>,
+    controls: &[usize],
+    count: usize,
+    index: usize,
+) -> bool {
+    if controls.contains(&index) {
+        return false;
+    }
     match control_only {
         Some(control) => index != control,
         None => index >= shown.min(count),
@@ -3852,8 +3869,9 @@ fn fit_of(header: &Header) -> HeaderFit {
 }
 
 /// The button a header action is: the action itself, the control under the view a decorator
-/// wrapped around it, or the one it shows as its face; the row fits it by its label, icon or
-/// faces, and its menu lists it by glyph and key.
+/// wrapped around it, or a wrapper holding that one control; the row fits it by its label, icon
+/// or faces, and its menu lists it by glyph and key. A row of controls the app hosts itself (a
+/// toolbar of its commands) is no button: the row gives it the room its buttons leave.
 pub fn button_of(action: &dyn Widget) -> Option<&Button> {
     if let Some(button) = action.as_any().and_then(|any| any.downcast_ref::<Button>()) {
         return Some(button);
@@ -3863,10 +3881,33 @@ pub fn button_of(action: &dyn Widget) -> Option<&Button> {
     {
         return button_of(inner.decorated());
     }
-    action
-        .children()
-        .into_iter()
-        .find_map(|child| child.as_any().and_then(|any| any.downcast_ref::<Button>()))
+    let mut children = action.children().into_iter();
+    match (children.next(), children.next()) {
+        (Some(only), None) => only.as_any().and_then(|any| any.downcast_ref::<Button>()),
+        _ => None,
+    }
+}
+
+/// Whether a header action is a strip the app hosts that folds what it holds (a toolbar): the row
+/// gives it the room its buttons leave it, rather than the narrow width its own fold measured
+/// while the row asked what it could use.
+pub fn hosted_toolbar(action: &dyn Widget) -> bool {
+    if action
+        .as_any()
+        .is_some_and(|any| any.is::<tilo_ui::widget::Toolbar>())
+    {
+        return true;
+    }
+    if tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::Decorated>(action)
+        .is_some_and(|inner| hosted_toolbar(inner.decorated()))
+    {
+        return true;
+    }
+    let mut children = action.children().into_iter();
+    match (children.next(), children.next()) {
+        (Some(only), None) => hosted_toolbar(only),
+        _ => false,
+    }
 }
 
 /// The accessibility node a header action speaks with: its own, or the one of the control it
@@ -3890,7 +3931,7 @@ fn button_of_mut(action: &mut dyn Widget) -> Option<&mut Button> {
 }
 
 /// The `Button` inside `action`, by pointer: the action itself, the control a decorator wrapped
-/// around it, or the one it shows as its face.
+/// around it, or a wrapper holding that one control.
 fn button_mut(action: &mut dyn Widget) -> Option<*mut Button> {
     if let Some(button) = action
         .as_any_mut()
@@ -3905,12 +3946,14 @@ fn button_mut(action: &mut dyn Widget) -> Option<*mut Button> {
     {
         return Some(button);
     }
-    action.children_mut().into_iter().find_map(|child| {
-        child
+    let mut children = action.children_mut().into_iter();
+    match (children.next(), children.next()) {
+        (Some(child), None) => child
             .as_any_mut()
             .and_then(|any| any.downcast_mut::<Button>())
-            .map(std::ptr::from_mut)
-    })
+            .map(std::ptr::from_mut),
+        _ => None,
+    }
 }
 
 /// Whether `action` is the button that opens the app's search, which the window's bar replaces.
@@ -4058,8 +4101,13 @@ impl NavShell {
             }
             let count = header.actions.len();
             let (shown, control_only) = self.row_actions(column);
+            let controls = {
+                let inputs = self.inputs.borrow();
+                let fit = inputs.fit.borrow();
+                at(&fit, column).controls.clone()
+            };
             for (index, action) in header.actions.iter().enumerate() {
-                if !action_in_menu(shown, control_only, count, index) {
+                if !action_in_menu(shown, control_only, &controls, count, index) {
                     continue;
                 }
                 let Some(node) = action_node(&**action) else {
@@ -4104,7 +4152,12 @@ impl NavShell {
         let index = index.parse::<usize>().ok()?;
         let count = at(&self.headers, column).actions.len();
         let (shown, control_only) = self.row_actions(column);
-        if !action_in_menu(shown, control_only, count, index) {
+        let controls = {
+            let inputs = self.inputs.borrow();
+            let fit = inputs.fit.borrow();
+            at(&fit, column).controls.clone()
+        };
+        if !action_in_menu(shown, control_only, &controls, count, index) {
             return None;
         }
         let header = self.headers.get_mut(column.index())?;

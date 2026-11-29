@@ -991,3 +991,98 @@ fn a_headers_parts_keep_their_places_beside_each_other() {
         "the whole name fits the title's box: {title:?}"
     );
 }
+
+/// A toolbar the app hosts in a header row stands in the row with the room the row's buttons
+/// leave it: the commands that fit stand drawn in priority order, and the rest wait in the strip's
+/// own overflow menu, never dropped, so a wide row draws them all.
+#[test]
+fn a_hosted_toolbar_stands_in_the_row_and_folds_only_what_does_not_fit() {
+    for theme in [Theme::light(), Theme::dark()] {
+        for (width, all) in [(1280u32, true), (320, false)] {
+            let strip = Box::new(
+                tilo_ui_app::widget::toolbar::Toolbar::new(
+                    tilo_ui_app::widget::toolbar::Orientation::Horizontal,
+                )
+                .push_icon(Icon::Plus, "Bold", || {})
+                .with_priority(6)
+                .push_icon(Icon::Send, "Italic", || {})
+                .with_priority(5)
+                .push_button("Heading 1", || {})
+                .with_priority(4)
+                .push_icon(Icon::Eye, "Underline", || {})
+                .with_priority(3)
+                .push_icon(Icon::Eye, "Strikethrough", || {})
+                .with_priority(2)
+                .push_icon(Icon::Eye, "Bulleted list", || {})
+                .with_priority(1),
+            ) as Element;
+            let shell = NavShell::new()
+                .content(TestLeaf::fill("content").boxed().0)
+                .content_header(
+                    "A document",
+                    vec![
+                        strip,
+                        Box::new(Spacer::new()) as Element,
+                        labelled("file", "File", Icon::FileText),
+                    ],
+                );
+            let mut h = harness(shell, width, 700, theme.clone());
+            settle(&mut h, width, 700);
+            let part = part_rect(&h, Part::Action(Column::Content, 0));
+            assert!(
+                part.width() > 40.0,
+                "at {width} the strip takes the room its buttons leave: {part:?}"
+            );
+            // A row that moves on every pass never settles a window: the strip's place is a
+            // fixed point of the layout.
+            h.relayout_at((width, 700)).expect("layout settles");
+            assert_eq!(
+                part_rect(&h, Part::Action(Column::Content, 0)),
+                part,
+                "at {width} the row settles: a second layout moves nothing"
+            );
+            let strip = h
+                .root::<NavShell>()
+                .test_part(Part::Action(Column::Content, 0))
+                .expect("the strip is a part of the row");
+            let toolbar = strip
+                .as_any()
+                .and_then(|any| any.downcast_ref::<tilo_ui_app::widget::toolbar::Toolbar>())
+                .expect("the row hosts the app's toolbar");
+            let drawn: Vec<usize> = (0..6).filter(|i| toolbar.item_rect(*i).is_some()).collect();
+            assert!(
+                !drawn.is_empty(),
+                "at {width} the strip keeps the commands that fit drawn"
+            );
+            if all {
+                assert_eq!(
+                    drawn,
+                    vec![0, 1, 2, 3, 4, 5],
+                    "a wide row draws every command"
+                );
+                assert!(
+                    !toolbar.has_overflow(),
+                    "a wide row has nothing in its menu"
+                );
+            } else {
+                assert!(
+                    drawn.len() < 6,
+                    "a narrow row folds what does not fit: {drawn:?}"
+                );
+                assert!(
+                    drawn.contains(&0),
+                    "the most important command stays: {drawn:?}"
+                );
+                assert!(
+                    toolbar.has_overflow(),
+                    "what folded waits in the strip's own menu"
+                );
+            }
+            assert!(
+                !h.root::<NavShell>()
+                    .test_part_hidden(Part::Action(Column::Content, 0)),
+                "at {width} the strip is in the row, not in the row's menu"
+            );
+        }
+    }
+}

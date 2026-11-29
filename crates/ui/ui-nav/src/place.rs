@@ -180,10 +180,13 @@ fn place_header(
 
     let count = inputs.actions.get(ci).copied().unwrap_or(0);
     let mut items: Vec<(usize, f64, f64)> = Vec::with_capacity(count);
+    let mut strips: Vec<bool> = Vec::with_capacity(count);
     for i in 0..count {
         if let Some(index) = index_of(Part::Action(column, i)) {
+            let strip = ctx.widget(index).is_some_and(super::hosted_toolbar);
             let (w, h) = measure(ctx, index, Some(avail))?;
             items.push((index, w, h));
+            strips.push(strip);
         }
     }
     let fit_cell = Rc::clone(&inputs.fit);
@@ -369,7 +372,7 @@ fn place_header(
     // control it hosts keep their place in the row.
     let shown = shown.max(must);
     // What each action takes: the row's narrower width, but for the primary where it says its words.
-    let widths: Vec<f64> = (0..items.len())
+    let mut widths: Vec<f64> = (0..items.len())
         .map(|i| {
             if use_compact && !(words_labelled && Some(i) == words) {
                 compact[i]
@@ -383,10 +386,19 @@ fn place_header(
     fit.shown = Some(shown);
     fit.control_only = alone.map(|(control, _)| control);
     let primary = fit.primary;
-    let standing: Vec<usize> = match alone {
+    let mut standing: Vec<usize> = match alone {
         Some((control, _)) => vec![control],
         None => (0..shown).collect(),
     };
+    // A strip the app hosts in the row (a toolbar) stands wherever the row keeps its buttons: the
+    // strip folds its own commands by priority into its own menu, and the row's buttons give way
+    // around it, since a menu row could never run a strip.
+    for index in 0..items.len() {
+        if strips.get(index).copied().unwrap_or(false) && !standing.contains(&index) {
+            standing.push(index);
+        }
+    }
+    standing.sort_unstable();
     let overflow = standing.len() < items.len();
     let more_size = match (overflow, more_control) {
         (true, Some(index)) => Some((index, measure(ctx, index, None)?)),
@@ -399,6 +411,37 @@ fn place_header(
         + gap * f64_of_usize(standing.len().saturating_sub(1));
     if let Some((_, (mw, _))) = more_size {
         total += if standing.is_empty() { mw } else { gap + mw };
+    }
+    // The strip folds its own commands: it takes the room the row's buttons leave it, rather than
+    // the narrow width its fold measured while the row asked what it could use. A strip with no
+    // room left keeps that width, and its commands wait in its own menu.
+    let hosted: Vec<usize> = standing
+        .iter()
+        .copied()
+        .filter(|index| strips.get(*index).copied().unwrap_or(false))
+        .collect();
+    if !hosted.is_empty() {
+        let measured: f64 = hosted
+            .iter()
+            .map(|index| widths.get(*index).copied().unwrap_or(0.0))
+            .sum();
+        let rest = total - measured;
+        let room = (band - rest).max(0.0);
+        let each = room / f64_of_usize(hosted.len().max(1));
+        // The strip is measured at the width it stands at, so the size it lays itself out to and
+        // the place the row gives it agree: a strip measured at one width and placed at another
+        // asks for a pass at every frame and a window never settles.
+        let mut placed_total = rest;
+        for &index in &hosted {
+            let part = items.get(index).map_or(0, |(part, _, _)| *part);
+            let (w, _) = measure(ctx, part, Some(each))?;
+            let w = if w > 0.0 { w.min(each) } else { each };
+            if let Some(slot) = widths.get_mut(index) {
+                *slot = w;
+            }
+            placed_total += w;
+        }
+        total = placed_total;
     }
     let mut x = (trail - total).max(start.min(trail));
     let actions_x0 = if total > 0.0 { x } else { trail };

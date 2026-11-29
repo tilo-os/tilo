@@ -196,61 +196,61 @@ template view toolbar(
     zoom: State<Float>,
 ) {
     ui.Toolbar {
-        ui.ToolbarButton("Bold", icon: .bold, priority: 1) {
+        ui.ToolbarButton("Bold", icon: .bold, priority: 25) {
             on press: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
         }
-        ui.ToolbarButton("Italic", icon: .italic, priority: 2) {
+        ui.ToolbarButton("Italic", icon: .italic, priority: 24) {
             on press: set(asked, asked + 1).then(set(format_ask, "italic:{asked + 1}"))
         }
-        ui.ToolbarButton("Underline", icon: .underline, priority: 3) {
+        ui.ToolbarButton("Underline", icon: .underline, priority: 23) {
             on press: set(asked, asked + 1).then(set(format_ask, "underline:{asked + 1}"))
         }
-        ui.ToolbarButton("Strikethrough", icon: .strikethrough, priority: 4) {
+        ui.ToolbarButton("Strikethrough", icon: .strikethrough, priority: 22) {
             on press: set(asked, asked + 1).then(set(format_ask, "strike:{asked + 1}"))
         }
-        ui.ToolbarButton("Superscript", icon: .superscript, priority: 5) {
+        ui.ToolbarButton("Superscript", icon: .superscript, priority: 21) {
             on press: set(asked, asked + 1).then(set(format_ask, "super:{asked + 1}"))
         }
-        ui.ToolbarButton("Subscript", icon: .subscript, priority: 6) {
+        ui.ToolbarButton("Subscript", icon: .subscript, priority: 20) {
             on press: set(asked, asked + 1).then(set(format_ask, "sub:{asked + 1}"))
         }
         ui.ToolbarSeparator()
-        ui.ToolbarButton("Bulleted list", icon: .list, priority: 7) {
+        ui.ToolbarButton("Bulleted list", icon: .list, priority: 19) {
             on press: set(asked, asked + 1).then(set(format_ask, "bullets:{asked + 1}"))
         }
-        ui.ToolbarButton("Numbered list", icon: .list_ordered, priority: 8) {
+        ui.ToolbarButton("Numbered list", icon: .list_ordered, priority: 18) {
             on press: set(asked, asked + 1).then(set(format_ask, "numbers:{asked + 1}"))
         }
-        ui.ToolbarButton("Heading 1", icon: .heading_1, priority: 9) {
+        ui.ToolbarButton("Heading 1", icon: .heading_1, priority: 17) {
             on press: set(asked, asked + 1).then(set(format_ask, "heading:1:{asked + 1}"))
         }
-        ui.ToolbarButton("Heading 2", icon: .heading_2, priority: 10) {
+        ui.ToolbarButton("Heading 2", icon: .heading_2, priority: 16) {
             on press: set(asked, asked + 1).then(set(format_ask, "heading:2:{asked + 1}"))
         }
-        ui.ToolbarButton("Heading 3", priority: 11) {
+        ui.ToolbarButton("Heading 3", priority: 15) {
             on press: set(asked, asked + 1).then(set(format_ask, "heading:3:{asked + 1}"))
         }
-        ui.ToolbarButton("Body text", icon: .text_cursor, priority: 12) {
+        ui.ToolbarButton("Body text", icon: .text_cursor, priority: 14) {
             on press: set(asked, asked + 1).then(set(format_ask, "heading:0:{asked + 1}"))
         }
         ui.ToolbarButton("Text", icon: .palette, toggled: panel == "format", priority: 13) {
             on press: set(panel, if panel == "format" { "" } else { "format" })
         }
         ui.ToolbarSeparator()
-        ui.ToolbarButton("Insert table", icon: .table, priority: 14) {
+        ui.ToolbarButton("Insert table", icon: .table, priority: 12) {
             on press: insert_table(d)
         }
-        ui.ToolbarButton("Insert image", icon: .image, priority: 15) {
+        ui.ToolbarButton("Insert image", icon: .image, priority: 11) {
             on press: file.choose(place_image(d), accept: ["image/png", "image/jpeg", "image/webp"])
         }
-        ui.ToolbarButton("Insert page break", priority: 16) {
+        ui.ToolbarButton("Insert page break", priority: 10) {
             on press: insert_page_break(d)
         }
-        ui.ToolbarButton("Table of contents", icon: .list_tree, priority: 17) {
+        ui.ToolbarButton("Table of contents", icon: .list_tree, priority: 9) {
             on press: generate_toc(d)
         }
         ui.ToolbarSeparator()
-        ui.ToolbarButton("Styles", icon: .panel_right, toggled: panel == "styles", priority: 19) {
+        ui.ToolbarButton("Styles", icon: .panel_right, toggled: panel == "styles", priority: 7) {
             on press: set(panel, if panel == "styles" { "" } else { "styles" })
         }
         // A comment on the words the person has selected: the thread beside the page says what
@@ -259,30 +259,25 @@ template view toolbar(
             "Comment",
             icon: .message_square_plus,
             toggled: panel == "comments",
-            priority: 18,
+            priority: 8,
         ) {
             on press: set(panel, if panel == "comments" { "" } else { "comments" })
         }
-        ui.ToolbarButton(
-            "Review",
-            icon: .message_square,
-            toggled: panel == "review",
-            priority: 20,
-        ) {
+        ui.ToolbarButton("Review", icon: .message_square, toggled: panel == "review", priority: 6) {
             on press: set(panel, if panel == "review" { "" } else { "review" })
         }
-        ui.ToolbarButton("Ruler", icon: .ruler, toggled: ruler, priority: 21) {
+        ui.ToolbarButton("Ruler", icon: .ruler, toggled: ruler, priority: 5) {
             on press: set(ruler, not ruler)
         }
-        ui.ToolbarButton("Outline", icon: .list_tree, toggled: outline, priority: 22) {
+        ui.ToolbarButton("Outline", icon: .list_tree, toggled: outline, priority: 4) {
             on press: set(outline, not outline)
         }
         ui.ToolbarSeparator()
         // The page's size: smaller, larger, or the size its menu names.
-        ui.ToolbarButton("Zoom out", icon: .zoom_out, priority: 23) {
+        ui.ToolbarButton("Zoom out", icon: .zoom_out, priority: 3) {
             on press: set(zoom, (zoom * 0.8).clamp(0.4, 3.0))
         }
-        ui.ToolbarButton("{zoom_percent(zoom)}%", priority: 24) {
+        ui.ToolbarButton("{zoom_percent(zoom)}%", priority: 2) {
             menu: {
                 for step in zoom_steps() {
                     ui.MenuItem("{zoom_percent(step)}%", checked: zoom == step) {
@@ -291,7 +286,7 @@ template view toolbar(
                 }
             }
         }
-        ui.ToolbarButton("Zoom in", icon: .zoom_in, priority: 25) {
+        ui.ToolbarButton("Zoom in", icon: .zoom_in, priority: 1) {
             on press: set(zoom, (zoom * 1.25).clamp(0.4, 3.0))
         }
         ui.ToolbarSpacer()
