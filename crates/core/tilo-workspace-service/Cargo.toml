@@ -133,6 +133,10 @@ tilo-fs = { package = "tilo-fs", path = "../fs", features = ["tree-sync"], optio
 fs-protocol = { package = "tilo-fs-protocol", path = "../fs-protocol", optional = true }
 iroh-blobs = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
+# Files packs and unpacks archives in the workspace's folder with the one archive code, and keeps
+# its scratch beside the tree: both are pure Rust, so a device on any platform packs one.
+tilo-archive = { path = "../../engines/tilo-archive", optional = true }
+tempfile = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.
@@ -199,9 +203,6 @@ tilo-formats = { path = "../../ui/tilo-formats" }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process"], optional = true }
-# Files packs and unpacks archives in the workspace's folder with the one archive code.
-tilo-archive = { path = "../../engines/tilo-archive", optional = true }
-tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Compiles the surface this crate publishes for the test that holds its file to it.
