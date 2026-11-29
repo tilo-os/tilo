@@ -150,10 +150,11 @@ pub(crate) struct Shell {
     /// The services' revision the platform readings were last read at: they are read again only
     /// when it moved.
     services_seen: Option<u64>,
-    /// The workspace whose members the shell last read, the view's revision it read them at, and
-    /// whether the workspace's own member list was there: its bar's faces and names are the
-    /// workspace in front's people, read again when they move or when the list arrives.
-    members_seen: Option<(String, u64, bool)>,
+    /// The workspace whose members the shell last read, the view's revision it read them at,
+    /// whether the workspace's own member list was there, and the name the person at this device
+    /// goes by: its bar's faces and names are the workspace in front's people, read again when
+    /// they move, when the list arrives, or when that name does.
+    members_seen: Option<(String, u64, bool, String)>,
     /// The services' revision the members were last published at: a name the roster newly gives
     /// names a row the workspace keeps none for, and the roster is the services', so the members
     /// are published again once the services moved and read then, never on a pass that has
@@ -351,6 +352,16 @@ fn shell_member_name(
         .or(by_device)
         .or(device_name)
         .map_or_else(|| member.name.clone(), str::to_owned)
+}
+
+/// Name the person at this device, `row`, by the name their own card holds, where the workspace's
+/// member row and the session's roster keep none: the bar names them as their desktop does
+/// instead of the runtime's stand-in ("Unknown member"). Another person, and a row the workspace
+/// names, keep what they are given.
+fn name_self(row: &mut collab_types::Member, mine: &collab_types::MemberId, self_name: &str) {
+    if row.name.trim().is_empty() && row.id == *mine && !self_name.trim().is_empty() {
+        self_name.clone_into(&mut row.name);
+    }
 }
 
 impl Shell {
@@ -883,16 +894,24 @@ impl Shell {
         // the services', read again for it once they moved, though the workspace's own view has
         // not.
         let services_revision = services.revision();
+        // The name the person at this device gave, as their own card holds it. A workspace whose
+        // member record names nobody, and a roster that has not read them yet, leave the bar
+        // naming the runtime's stand-in ("Unknown member") where their own card names them, so
+        // this names them and a rename publishes the members again.
+        let self_name = crate::platform::person::given_name(
+            ::collaboration::local_identity::load().map(|identity| identity.display_name),
+        )
+        .unwrap_or_default();
         let seen = self.members_seen.as_ref();
         if self.members_services.get() == Some(services_revision)
-            && seen.is_some_and(|(held, was, whole)| {
-                held == workspace && *was == revision && *whole == complete
+            && seen.is_some_and(|(held, was, whole, named)| {
+                held == workspace && *was == revision && *whole == complete && *named == self_name
             })
         {
             return;
         }
         self.members_services.set(Some(services_revision));
-        self.members_seen = Some((workspace.to_owned(), revision, complete));
+        self.members_seen = Some((workspace.to_owned(), revision, complete, self_name.clone()));
         // Read only now that they are published: the roster is a reading this pass pays for
         // when it moved, never on a pass that has nothing to say.
         let roster = services.read(crate::people_device::RESOURCE);
@@ -901,6 +920,7 @@ impl Shell {
         // this device is named both by their root and by the device their session speaks from.
         let mine = hex::encode(view.person());
         let this_device = hex::encode(view.device());
+        let mine_id = collab_types::MemberId::person(mine.as_str());
         let mut named: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         let here = people_here(roster.as_ref(), &mine, &this_device, &mut named);
         tracing::debug!(
@@ -914,7 +934,11 @@ impl Shell {
         let listed_members = members
             .as_ref()
             .map_or(&[][..], |members| members.members.as_slice());
-        let capacity = listed_members.len().saturating_add(here.len());
+        let here_names_mine = here.iter().any(|(id, ..)| *id == mine_id);
+        let capacity = listed_members
+            .len()
+            .saturating_add(here.len())
+            .saturating_add(1);
         let mut people: Vec<Value> = Vec::with_capacity(capacity);
         let mut listed: Vec<collab_types::MemberId> = Vec::with_capacity(listed_members.len());
         for member in listed_members.iter().filter(|member| !member.removed) {
@@ -938,6 +962,7 @@ impl Shell {
                 }
                 row.colour = *colour;
             }
+            name_self(&mut row, &mine_id, &self_name);
             listed.push(member.id.clone());
             people.push(
                 row.members_row(
@@ -956,8 +981,15 @@ impl Shell {
                 continue;
             }
             let mut row = collab_types::Member::named(id, name);
+            name_self(&mut row, &mine_id, &self_name);
             row.colour = colour;
             people.push(row.members_row(false));
+        }
+        // A workspace whose member record has not arrived, and a roster that names nobody yet,
+        // leave the bar with no row for the person at this device at all: their own face is still
+        // theirs, named by the name their card holds, rather than the runtime's stand-in.
+        if !listed.contains(&mine_id) && !here_names_mine && !self_name.trim().is_empty() {
+            people.push(collab_types::Member::named(mine_id, self_name).members_row(false));
         }
         self.publish_member_reading(&people);
     }
@@ -3209,5 +3241,34 @@ mod tests {
             offered(tilo_desktop_model::WorkspaceId::from_u128(4)),
             tilo_actions::Availability::Available
         );
+    }
+
+    /// The person at this device is named in the shell's members reading by the name their own
+    /// card holds where the workspace's member row keeps none, and never another person's row: the
+    /// bar's face says their name where it would say the runtime's stand-in.
+    #[test]
+    fn the_person_at_this_device_is_named_where_the_workspace_keeps_no_name() {
+        let mine = collab_types::MemberId::person("ab".repeat(32).as_str());
+        let mut unnamed = collab_types::Member::named(mine.clone(), "");
+        super::name_self(&mut unnamed, &mine, "Ada");
+        assert_eq!(unnamed.name, "Ada", "their own card's name names them");
+
+        let mut another = collab_types::Member::named(
+            collab_types::MemberId::person("cd".repeat(32).as_str()),
+            "",
+        );
+        super::name_self(&mut another, &mine, "Ada");
+        assert_eq!(
+            another.name, "",
+            "another person keeps what the workspace gives them"
+        );
+
+        let mut named = collab_types::Member::named(mine.clone(), "Ende");
+        super::name_self(&mut named, &mine, "Ada");
+        assert_eq!(named.name, "Ende", "the workspace's own name comes first");
+
+        let mut nobody = collab_types::Member::named(mine.clone(), "");
+        super::name_self(&mut nobody, &mine, "");
+        assert_eq!(nobody.name, "", "a person who gave no name stays unnamed");
     }
 }
