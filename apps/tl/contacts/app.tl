@@ -1801,7 +1801,9 @@ view book_window(book: Book) {
                         }
                     }
                     if reviewing {
-                        review_cards(book)
+                        scroll(fill) {
+                            review_cards(book)
+                        }
                     } else if found.is_empty() {
                         ui.EmptyState(
                             if all.is_empty() { "No contacts yet" } else { "Nobody here" },
@@ -1878,19 +1880,17 @@ fn first_by_letter(found: List<Contact>) -> Map<Text> {
 /// The cards a file held whose id a contact of the book already has: what each says beside what
 /// the book keeps, and the two answers. Nothing of the book's contact changes until one is taken.
 view review_cards(book: Book) {
-    scroll {
-        stack(padding: .related, gap: .related) {
-            if book.review.is_empty() {
-                ui.EmptyState("Nothing waits for review", icon: .file_search, inline: true)
-            }
-            text(
-                "These cards name a contact the book keeps, and say something else about them. Take a card as a contact of its own, or leave the book's card as it is.",
-                role: .caption,
-                secondary: true,
-            )
-            for p in book.review.sort_by(p -> p.name.lower()) {
-                review_card(book, p)
-            }
+    stack(padding: .related, gap: .related) {
+        if book.review.is_empty() {
+            ui.EmptyState("Nothing waits for review", icon: .file_search, inline: true)
+        }
+        text(
+            "These cards name a contact the book keeps, and say something else about them. Take a card as a contact of its own, or leave the book's card as it is.",
+            role: .caption,
+            secondary: true,
+        )
+        for p in book.review.sort_by(p -> p.name.lower()) {
+            review_card(book, p)
         }
     }
 }
