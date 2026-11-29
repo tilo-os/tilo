@@ -234,11 +234,17 @@ impl BootUnlock {
             .checked_add(bound)
             .ok_or_else(|| failed("the wait for the certificate's answer is out of range"))?;
         loop {
-            let state = self
-                .invocations
-                .observe(caller, &invocation)
-                .ok_or_else(|| failed("the person's certificate is no longer followed here"))?;
-            if state.update.is_terminal() {
+            // The record is here as soon as this device asked; whether its provider has said
+            // yet how it stands is no end of it, and a call that just reached the person has
+            // said nothing at all.
+            if self.invocations.get(caller, &invocation).is_none() {
+                return Err(failed(
+                    "the person's certificate is no longer followed here",
+                ));
+            }
+            if let Some(state) = self.invocations.observe(caller, &invocation)
+                && state.update.is_terminal()
+            {
                 return Ok(state.update);
             }
             let Some(change) = self.invocations.next_change(caller, &invocation) else {
