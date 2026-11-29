@@ -3574,6 +3574,7 @@ bin = "{}"
         key.runtime = "tilolang/1".to_owned();
         let (_link, started) = spawn_host(
             &package_store::Catalog::at(&store, None),
+            None,
             &key,
             &storage,
             None,
