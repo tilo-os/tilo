@@ -563,11 +563,11 @@ pub fn warm_window_process() {
     crate::app::warm_native_renderer();
 }
 
-/// The windows of this process are `app`'s from now on: a spare process, bound to `app` before
-/// it makes its first window.
+/// The windows of this process are `app`'s, called `title`, from now on: a spare process, bound
+/// to `app` before it makes its first window.
 #[cfg(feature = "native")]
-pub fn bind_window_process(app: &str) {
-    crate::app::bind_window_app(app);
+pub fn bind_window_process(app: &str, title: &str) {
+    crate::app::bind_window_app(app, title);
 }
 
 /// Run the standard app lifecycle using `std::env::args`.

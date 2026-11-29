@@ -585,12 +585,22 @@ fn primary_window_app_id(explicit: Option<&str>) -> String {
 /// The app a window process that started for no app was bound to: its windows are that app's.
 static BOUND_APP_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// This process's windows are `app`'s from now on: a spare window process, bound to an app
-/// before it makes its first window.
-pub(crate) fn bind_window_app(app: &str) {
+/// The name of the app [`BOUND_APP_ID`] names: what its windows are called where their content
+/// names nothing, instead of the process the spare started as.
+static BOUND_APP_TITLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// This process's windows are `app`'s, called `title`, from now on: a spare window process, bound
+/// to an app before it makes its first window.
+pub(crate) fn bind_window_app(app: &str, title: &str) {
     if BOUND_APP_ID.set(app.to_owned()).is_err() {
         tracing::error!(app, "a window process was bound to a second app");
     }
+    let _ = BOUND_APP_TITLE.set(title.to_owned());
+}
+
+/// The name of the app this process was bound to after it started, once it was.
+pub(crate) fn bound_app_title() -> Option<&'static str> {
+    BOUND_APP_TITLE.get().map(String::as_str)
 }
 
 /// How the primary window is made, whether by `resumed` or before the app

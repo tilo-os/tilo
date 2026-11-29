@@ -147,10 +147,10 @@ mod local_input_capture;
 #[cfg(test)]
 mod session_tests;
 mod surface;
-#[cfg(feature = "native")]
-pub(crate) use native_runner::bind_window_app;
 #[cfg(all(any(windows, target_os = "linux"), feature = "host"))]
 pub(crate) use native_runner::startup::{prepare_native_renderer, warm_native_renderer};
+#[cfg(feature = "native")]
+pub(crate) use native_runner::{bind_window_app, bound_app_title};
 pub use surface::{AppSurface, SurfaceDamage};
 #[cfg(all(feature = "native", feature = "model"))]
 mod embedded;
@@ -3045,7 +3045,11 @@ mod generic_floating_activity_tests {
 #[cfg(feature = "native")]
 fn resolve_window_title(explicit: Option<&str>) -> String {
     let environment = crate::process::environment();
-    let app_name = environment.identity.app_name.clone();
+    // A spare window process bound to its app after it started carries the process's own name:
+    // its windows are called by the app's.
+    let app_name = bound_app_title()
+        .map(str::to_owned)
+        .or_else(|| environment.identity.app_name.clone());
     let app_id = environment.identity.app_id.clone();
     let binary = std::env::current_exe()
         .ok()

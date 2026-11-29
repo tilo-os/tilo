@@ -125,7 +125,7 @@ static BOUND: OnceLock<Bound> = OnceLock::new();
 /// # Errors
 /// It was bound already.
 pub fn bind(bound: Bound) -> Result<(), String> {
-    ui::launch::bind_window_process(&bound.app);
+    ui::launch::bind_window_process(&bound.app, &bound.title);
     BOUND
         .set(bound)
         .map_err(|_| "a window process is bound once".to_owned())
