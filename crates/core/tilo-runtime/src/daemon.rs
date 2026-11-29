@@ -2528,8 +2528,10 @@ fn search_once_held(
 ) -> io::Result<()> {
     let entered = session.entered();
     let (session, search) = (Arc::downgrade(session), Arc::clone(search));
-    // The wait ends with the part too, whose daemon it then finds gone.
-    let ended = futures::FutureExt::shared(tilo_rt::part_ended());
+    // The wait ends with the part too. The thread holds the part's end until it returns, so a
+    // look into the workspaces it is making as the part ends finishes on the part's runtime
+    // before that runtime shuts down.
+    let mut ended = tilo_rt::part_ended();
     std::thread::Builder::new()
         .name("tilo-os-search".into())
         .spawn(move || {
@@ -2561,13 +2563,17 @@ fn search_once_held(
                     Err(_) => {}
                 }
                 drop(daemon);
-                let ended = ended.clone();
-                drop(tilo_rt::app().block_on(async move {
+                let heard_end = tilo_rt::app().block_on(async {
                     tokio::select! {
-                        () = held => {}
-                        () = ended => {}
+                        () = held => false,
+                        () = &mut ended => true,
                     }
-                }));
+                });
+                // The part ended: the thread returns, letting go of its wait on the end, which
+                // the part's end waits for before its runtime shuts down.
+                if heard_end.unwrap_or(true) {
+                    return;
+                }
             }
         })?;
     Ok(())

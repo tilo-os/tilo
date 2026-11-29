@@ -21,6 +21,6 @@ pub fn try_part() -> Result<&'static AppRuntime, crate::Error> {
 
 /// Resolves when the part ends: never, since a page's part is the page, and nothing it runs
 /// outlives it.
-pub fn part_ended() -> impl Future<Output = ()> + Send + 'static {
+pub fn part_ended() -> impl Future<Output = ()> + Send + Unpin + 'static {
     std::future::pending()
 }
