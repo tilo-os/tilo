@@ -125,6 +125,70 @@ async fn a_setting_is_written_in_a_workspace_that_runs_no_app() {
     written.await.unwrap();
 }
 
+/// Every settings section is written in a workspace that runs no app: the person's and the
+/// device's alike, the hint record the shell teaches from and the search history it keeps.
+#[cfg(feature = "apps")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_settings_section_is_written_in_a_workspace_that_runs_no_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = super::hosting_device();
+    let server = super::test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    let signer = std::sync::Arc::new(key);
+    let device = crate::workspaces::MemberDevice { cert, signer };
+    let device_key = hex::encode(device.cert.device_public_key);
+    workspaces.set_member_device(std::sync::Arc::new(device));
+    let workspace = workspaces.create("Settings").await.unwrap().workspace;
+    let app = settings_store::workspace::SURFACE_APP;
+    let resource = Resource {
+        readers: "*".to_owned(),
+        ..Resource::default()
+    };
+    // The write a setting makes: the record founded, then its field set by the field's own
+    // setter, one batch as the session's pass carries it.
+    for (kind, id, field) in [
+        (
+            "settings.control-hints".to_owned(),
+            "settings/control-hints".to_owned(),
+            "learned",
+        ),
+        (
+            "settings.search-history".to_owned(),
+            format!("devices/{device_key}/settings/search-history"),
+            "chosen",
+        ),
+    ] {
+        let stamp = Stamp {
+            verb: settings_store::workspace::verb(field),
+            ..Stamp::default()
+        };
+        let put = Command::Put {
+            kind: kind.clone(),
+            id: id.clone(),
+            resource: resource.clone(),
+            stamp: stamp.clone(),
+        };
+        let edit = Command::Edit {
+            kind: kind.clone(),
+            id,
+            edits: vec![collab_types::store::wire::Edit::Set {
+                field: field.to_owned(),
+                value: serde_json::json!("kept"),
+            }],
+            stamp,
+        };
+        let written = workspaces.own_resource_command(
+            &workspace,
+            app,
+            Command::Batch(vec![put, edit]),
+            Vec::new(),
+        );
+        written
+            .await
+            .unwrap_or_else(|error| panic!("{kind}: {error}"));
+    }
+}
+
 /// A command an app asks under a verb the platform writes under is refused: the wider write set
 /// is the platform's alone. The same record under the app's own verb is written, so the refusal
 /// is the verb's, not the record's.
