@@ -32,6 +32,7 @@ use std::ffi::OsString;
 use std::io;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use runtime_portal::process_link::Descriptor;
 use tilo_socket::Stream;
@@ -417,8 +418,8 @@ pub(crate) struct Seats {
     /// What the daemon does for its person, and whether their services started: `Starting` until
     /// they run, and why they did not when their start failed.
     shells: Arc<tokio::sync::watch::Sender<Services>>,
-    /// The shells this daemon started, by pid, until one is waited for.
-    started: Arc<Mutex<HashMap<u32, Child>>>,
+    /// The shells this daemon started, by pid, and when, until one is waited for.
+    started: Arc<Mutex<HashMap<u32, (Child, Instant)>>>,
     /// The key each account signed in as another person than the device's acts as, by uid,
     /// until it left.
     keys: Arc<Mutex<HashMap<u32, SigningKey>>>,
@@ -930,7 +931,10 @@ impl Seats {
             Ok(Some(match started {
                 Ok(child) => {
                     let pid = child.id();
-                    seats.started.lock_recover().insert(pid, child);
+                    seats
+                        .started
+                        .lock_recover()
+                        .insert(pid, (child, Instant::now()));
                     json!({"pid": pid})
                 }
                 Err(why) => json!({"error": why}),
@@ -1196,7 +1200,7 @@ impl Seats {
             .and_then(Value::as_u64)
             .and_then(|pid| u32::try_from(pid).ok())
             .ok_or("a wait names the shell by its pid")?;
-        let mut child = self
+        let (mut child, started) = self
             .started
             .lock_recover()
             .remove(&pid)
@@ -1210,6 +1214,14 @@ impl Seats {
             // A Windows process ends with a code alone.
             #[cfg(windows)]
             let signal = None::<i32>;
+            // The daemon reaps the shell, so no one else can read how it ended: it says so here.
+            tracing::info!(
+                pid,
+                code = ?status.code(),
+                signal = ?signal,
+                ran = ?started.elapsed(),
+                "the shell this daemon started ended"
+            );
             Ok(Some(json!({"code": status.code(), "signal": signal})))
         })))
     }

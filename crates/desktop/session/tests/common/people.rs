@@ -1876,6 +1876,27 @@ impl Device {
         log.lines().rev().take(400).collect::<Vec<_>>().join("\n")
     }
 
+    /// The last 40 lines the session itself wrote to the device's log, oldest first: its own
+    /// events, what it printed unformatted (a panic, an abort) and the daemon's word of how it
+    /// ended. The daemon writes the same file, and its lines can bury the session's in the newest
+    /// of the whole log.
+    fn sessions_own_lines(&self) -> String {
+        let log = self.log();
+        let own: Vec<&str> = log
+            .lines()
+            .filter(|line| {
+                let line = line.trim_start();
+                !line.starts_with(|c: char| c.is_ascii_digit())
+                    || line.contains("the shell this daemon started ended")
+                    || line
+                        .split_whitespace()
+                        .any(|word| word.starts_with("tilo_session"))
+            })
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        own[own.len().saturating_sub(40)..].join("\n")
+    }
+
     /// What this device shows and logged, for a step that never happened.
     pub fn diagnostic(&self) -> String {
         let mut apps = String::new();
@@ -2116,10 +2137,12 @@ impl Device {
     pub fn ask(&self, request: &Value) -> Value {
         let mut stream = UnixStream::connect(&self.control).unwrap_or_else(|error| {
             panic!(
-                "{}'s control socket: {error}; its session {}, its daemon {}; it last logged:\n{}",
+                "{}'s control socket: {error}; its session {}, its daemon {}; its session last \
+                 logged:\n{}\nthe device last logged:\n{}",
                 self.label,
                 ended(self.shell.or_else(|| self.child.as_ref().map(Child::id))),
                 ended(self.daemon.as_ref().map(Child::id)),
+                self.sessions_own_lines(),
                 self.read_line_of_log(),
             )
         });
