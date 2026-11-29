@@ -231,8 +231,12 @@ def raise_hint(over: dict[str, tuple[int, int]], arch: str) -> str:
 
 
 def judge_apps(sizes: dict[str, int], arch: str, budget: Budget,
-               verbose: bool = True) -> tuple[int, list[str]]:
-    """Each app's bytes against its budget on `arch`."""
+               verbose: bool = True, failed: list[tuple[str, str]] | None = None) -> tuple[int, list[str]]:
+    """Each app's bytes against its budget on `arch`.
+
+    With `failed`, a list, an app over its budget or without one is appended to it as
+    `(app, reason)` and does not fail the run: the release names that app and leaves it on its
+    last good release, and the apps beside it still publish."""
     limits = budget.app_totals()
     lines: list[str] = []
     over: dict[str, tuple[int, int]] = {}
@@ -244,25 +248,33 @@ def judge_apps(sizes: dict[str, int], arch: str, budget: Budget,
             missing = True
             lines.append(f'error: {app} {arch}: {size} bytes and no budget; add [apps."{app}"] '
                          f"{arch} = {proposed} to {DIRECTORY}/budget.toml")
+            if failed is not None:
+                failed.append((app, f"{size} bytes and no size budget; add [apps.\"{app}\"] "
+                                    f"{arch} = {proposed} to {DIRECTORY}/budget.toml"))
         elif size > limit:
             over[app] = (proposed - limit, size - limit)
             lines.append(f"error: {app} {arch}: {size} bytes is over its budget of {limit} (+{size - limit})")
+            if failed is not None:
+                failed.append((app, f"{size} bytes is over its size budget of {limit} bytes "
+                                    f"(+{size - limit})"))
         elif proposed < limit * (1 - SLACK):
             lines.append(f"{app} {arch}: {size} bytes, under its budget of {limit}; lower it: "
                          f'[apps."{app}"] {arch} = {proposed}, and drop the app from its raise files')
         elif verbose:
             lines.append(f"{app} {arch}: {size} bytes, within its budget of {limit}")
-    if over:
+    if over and failed is None:
         lines.append(raise_hint(over, arch))
-    return (1 if over or missing else 0), lines
+    return (1 if failed is None and (over or missing) else 0), lines
 
 
 def measure(directory: pathlib.Path, budget: Budget, arch: str | None = None,
-            every: bool = False) -> tuple[int, list[str]]:
+            every: bool = False, failed: list[tuple[str, str]] | None = None) -> tuple[int, list[str]]:
     """The tapps package-apps.sh wrote to `directory`, each against its budget.
 
     With `every`, the run built every app there is a budget for: a budget no app of the run
-    was measured against is one nobody measured, and fails."""
+    was measured against is one nobody measured, and fails.
+    With `failed`, a list, an app that is over its budget or was not built is appended to it
+    as `(name, reason)` and does not fail the run: that app is not published, and the others are."""
     index = json.loads((directory / "index.json").read_text(encoding="utf-8"))
     built = index.get("architecture", "")
     if arch is not None and built != arch:
@@ -272,14 +284,22 @@ def measure(directory: pathlib.Path, budget: Budget, arch: str | None = None,
     apps = index.get("apps", [])
     if not apps:
         return 1, [f"error: {directory}/index.json lists no app, so nothing was measured"]
+    names = {app["id"]: app.get("name", app["id"]) for app in apps}
     sizes = {app["id"]: (directory / "tapp" / app["file"]).stat().st_size for app in apps}
-    status, lines = judge_apps(sizes, built, budget)
+    excluded: list[tuple[str, str]] = []
+    status, lines = judge_apps(sizes, built, budget, failed=excluded if failed is not None else None)
+    if failed is not None:
+        failed.extend((names.get(app, app), reason) for app, reason in excluded)
     if every:
         unbuilt = sorted(app for app, on in budget.app_totals() if on == built and app not in sizes)
         if unbuilt:
-            status = 1
+            if failed is None:
+                status = 1
             lines += [f'error: {app} {built}: has a budget but was not built, so nothing measured it; '
                       f'build it or drop [apps."{app}"] {built}' for app in unbuilt]
+            if failed is not None:
+                failed.extend((names.get(app, app), f"{built}: not built, so nothing measured it")
+                              for app in unbuilt)
     return status, lines
 
 
@@ -557,6 +577,9 @@ def main(argv: list[str] | None = None) -> int:
     measured.add_argument("--summary", type=pathlib.Path)
     measured.add_argument("--every", action="store_true",
                           help="the run built every app with a budget; a budget nothing measured fails")
+    measured.add_argument("--per-app-failures", type=pathlib.Path,
+                          help="write each app over its budget, or not built, to this file as "
+                               "`name<TAB>reason` instead of failing the run")
     fleet_parser = commands.add_parser("fleet", help="the registry index against the budgets and fleet ceilings")
     fleet_parser.add_argument("entries", type=pathlib.Path)
     fleet_parser.add_argument("--summary", type=pathlib.Path)
@@ -571,7 +594,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         current = load()
         if args.command == "measure":
-            return emit(*measure(args.directory, current, args.arch, args.every), args.summary)
+            if args.per_app_failures is None:
+                return emit(*measure(args.directory, current, args.arch, args.every), args.summary)
+            failed: list[tuple[str, str]] = []
+            status, lines = measure(args.directory, current, args.arch, args.every, failed)
+            args.per_app_failures.write_text(
+                "".join(f"{name}\t{reason}\n" for name, reason in failed), encoding="utf-8")
+            return emit(status, lines, args.summary)
         if args.command == "fleet":
             entries = json.loads(args.entries.read_text(encoding="utf-8"))
             apps = current.apps()

@@ -3844,16 +3844,19 @@ arch = ["x86_64", "aarch64"]
 # its first frame against the shared runtime, a media app decodes through the GStreamer the runtime
 # loads on first use, Typst Editor runs its engine libraries, and every app's own engine
 # library loads when it starts. It reads the compile's tree and the signed release the sign check
-# wrote (`tools/apps/release-smoke.sh`), so it builds nothing.
+# wrote (`tools/apps/release-smoke.sh`), so it builds nothing. An app over its tapp size budget is
+# not a failed step: it is named in the output's failed-apps, that app is not published, and the
+# publication is what fails the run.
 [[check]]
 name = "app-release-smoke-{arch}"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = '''set -euo pipefail
 export CARGO_TARGET_DIR=/target/apps-build/{arch}
 export TILO_APP_RELEASE_OUT=/target/app-release/{arch}
-bash tools/apps/release-smoke.sh {arch}'''
+bash tools/apps/release-smoke.sh {arch} /target/app-release-smoke/{arch}'''
 needs = ["apps-build-{arch}", "sign-apps-{arch}"]
 requires = ["arch={arch}"]
+outputs = ["/target/app-release-smoke/{arch}/**"]
 timeout_secs = 5400
 on = ["dispatch"]
 heavy = true
@@ -3879,8 +3882,10 @@ name = "publish-apps-{arch}"
 # Publishes with a stored token, to hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 # t gives the package token only to jobs on a disk-100g node, so both architectures publish from
-# x86_64 with the x86_64 release's package CLI.
-run = "bash tools/apps/publish-apps.sh /target/app-release/{arch} /target/app-release/x86_64/tilo-app-package"
+# x86_64 with the x86_64 release's package CLI. The apps that did not build or are over their size
+# budget are named beside the release and in the smoke check's output: they are not submitted, and
+# the run still ends failed and names them.
+run = "bash tools/apps/publish-apps.sh /target/app-release/{arch} /target/app-release/x86_64/tilo-app-package /target/app-release-smoke/{arch}"
 needs = ["sign-apps-{arch}", "app-release-smoke-{arch}", "sign-engine-x86_64", "sign-engine-aarch64"]
 requires = ["arch=x86_64", "disk-100g"]
 secrets = ["TILO_PACKAGES_TOKEN", "TAPP_PUBLISHER_IDENTITY"]

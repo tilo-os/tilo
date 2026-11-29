@@ -51,6 +51,12 @@ if [[ -n $prebuilt ]]; then
         || { printf 'TILO_APP_PREBUILT and TILO_APP_COMPILE_ONLY exclude each other\n' >&2; exit 2; }
     target_dir=$(realpath -e "$prebuilt")
 fi
+# One app's failure never blocks the release: an app that does not compile, or whose tapp is
+# over its size budget, is named in `failed-apps` beside the tree it built, and the signing
+# run carries that list into the release so the publication skips that app alone. A row is
+# `<name><TAB><reason>`, the name being the app's in the collection (`tl-chat`).
+failed_file=$target_dir/failed-apps
+[[ -n $prebuilt ]] || rm -f "$failed_file"
 # The profile the packing tools (tilo-app-package, tilo-runtime-bundle) are built with. A release
 # builds them optimised; the size checks take `dev`, which
 # packs the same bytes and builds in seconds where an optimised link takes minutes.
@@ -91,6 +97,39 @@ done
 mkdir -p "$out/tapp" "$out/work"
 find "$out" -mindepth 1 -depth -delete
 mkdir -p "$out/tapp" "$out/work"
+
+# Drop the apps named in the `failed-apps` file $1 from the plan, and from its package list,
+# so nothing after the packing loops names a tapp that was never made.
+drop_failed_apps() {
+    [[ -s $1 ]] || return 0
+    python3 - "$1" "$plan" <<'PY'
+import json, pathlib, sys
+failed = {line.split("\t", 1)[0] for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line}
+path = pathlib.Path(sys.argv[2])
+plan = json.loads(path.read_text())
+plan["catalog"] = [app for app in plan["catalog"] if app["name"] not in failed]
+plan["packages"] = [app["package"] for app in plan["catalog"] if app.get("kind") == "native"]
+plan["tilolang"] = [app for app in plan.get("tilolang", []) if app["app"] not in failed]
+plan["apps"] = [app["name"] for app in plan["catalog"]]
+plan["count"] = len(plan["apps"])
+path.write_text(json.dumps(plan, indent=2) + "\n")
+PY
+}
+
+# The signing run packages from the compile's tree: the apps its `failed-apps` names did not
+# build, so it names none of them in its plan. Its own per-app failures are added below.
+failed_apps=()
+if [[ -n $prebuilt && -s $failed_file ]]; then
+    mapfile -t failed_apps < "$failed_file"
+    apps=$(printf '%s\n' "$apps" | tr ' ' '\n' \
+        | awk -F'\t' 'NR == FNR { failed[$1]; next } !($1 in failed)' "$failed_file" - \
+        | tr '\n' ' ')
+    apps=${apps% }
+    [[ -n ${apps// /} ]] || {
+        printf 'every app of this run failed to build: the release has nothing to package\n' >&2
+        exit 1
+    }
+fi
 
 plan="$out/plan.json"
 if [[ $runtime_only == 1 ]]; then
@@ -149,8 +188,49 @@ fi
 # the complete default collection, even when only a few changed tapps will be
 # emitted below.  This makes the runtime root independent of the partial app
 # selection and therefore safe to combine with unchanged tapps.
-INCLUDE_PACKAGES="${runtime_packages[*]}" BUILD_PACKAGES="${packages[*]}" \
-    BUILD_RUNTIME_ONLY="$runtime_only" "$repo_root/os/scripts/build-thin-apps.sh"
+# One Cargo graph for every selected app: a Rust dylib's symbols include crate hashes, so apps
+# resolved apart can expect different runtimes. When that graph fails, one app or its own
+# library is the usual cause and the others are fine: rebuild each app alone to find the ones
+# that fail, and release the rest. The shared runtime and engines build with no app at all; if
+# that fails, every app shares the failure and nothing is released.
+thin_build() {
+    INCLUDE_PACKAGES="${runtime_packages[*]}" BUILD_PACKAGES="$1" \
+        BUILD_RUNTIME_ONLY="$runtime_only" "$repo_root/os/scripts/build-thin-apps.sh"
+}
+if thin_build "${packages[*]}"; then
+    :
+elif [[ $runtime_only == 1 ]]; then
+    printf 'the shared runtime did not compile: nothing is released\n' >&2
+    exit 1
+else
+    # The shared runtime and engines, with every app of the collection out of the graph: if
+    # this fails, the failure is shared and nothing is released.
+    INCLUDE_PACKAGES="${runtime_packages[*]}" EXCLUDE_PACKAGES="${runtime_packages[*]}" \
+        BUILD_RUNTIME_ONLY=1 "$repo_root/os/scripts/build-thin-apps.sh" \
+        || { printf 'the shared runtime or an engine library did not compile: nothing is released\n' >&2; exit 1; }
+    native_apps=$(jq '[.catalog[] | select(.kind == "native")] | length' "$plan")
+    for package in "${packages[@]}"; do
+        thin_build "$package" && continue
+        name=$(jq -r --arg package "$package" \
+            '[.catalog[] | select(.package == $package) | .name][0] // empty' "$plan")
+        [[ -n $name ]] || {
+            printf 'the build of %s failed, and it is not an app: nothing is released\n' "$package" >&2
+            exit 1
+        }
+        printf 'app %s does not compile; it is not released this time\n' "$name" >&2
+        failed_apps+=("$name"$'\t'"its compile failed")
+    done
+    (( ${#failed_apps[@]} > 0 )) || {
+        printf 'the joint app build failed, but every app builds alone: nothing is released\n' >&2
+        exit 1
+    }
+    (( ${#failed_apps[@]} < native_apps || tilolang_apps > 0 )) || {
+        printf 'every app of this run failed to compile: nothing is released\n' >&2
+        exit 1
+    }
+    printf '%s\n' "${failed_apps[@]}" > "$failed_file"
+    drop_failed_apps "$failed_file"
+fi
 fi
 [[ $runtime_only != 1 ]] || exit 0
 mapfile -t app_binaries < <(
@@ -299,9 +379,13 @@ while IFS=$'\t' read -r name package binary id version manifest; do
         "$name" "$tapp" "$tapp_bytes" "$max_tapp_bytes" "$zst_bytes"
     "$release_dir/tilo-app-package" verify --trusted-key "$pubkey" "$tapp"
     (( tapp_bytes <= max_tapp_bytes )) || {
+        over=$(( tapp_bytes - max_tapp_bytes ))
         printf '%s is %s bytes (limit %s); shared-runtime packaging regressed\n' \
             "$tapp" "$tapp_bytes" "$max_tapp_bytes" >&2
-        exit 1
+        printf 'app %s is over its size budget by %s bytes; it is not released this time\n' \
+            "$name" "$over" >&2
+        failed_apps+=("$name"$'\t'"over its size budget of $max_tapp_bytes bytes (+$over)")
+        rm -f "$tapp"
     }
 done < <(jq -r '.catalog[] | select(.kind == "native") | [.name,.package,.binary,.id,.version,.manifest] | @tsv' "$plan")
 
@@ -332,11 +416,14 @@ if (( tilolang_apps > 0 )); then
         printf 'building tilolang app=%s id=%s runtime=%s\n' "$name" "$id" "$runtime"
         # A package names the exact Tilo runtime build, as a native app does: a device offers a
         # Tilo OS version only when its runtime names the build, never a bare release.
-        tilolang_build_package "$release_dir/tilolang" "$repo_root" "$dir" "$name" \
-            "$tilolang_out" "$identity" "$version" "$runtime_id" "$id" \
-            || { printf 'building the tilolang package %s failed\n' "$name" >&2; exit 1; }
-        install -pm 0644 "$tilolang_out/$name.tapp" \
-            "$out/tapp/$name-$version-$tilolang_arch.tapp"
+        if tilolang_build_package "$release_dir/tilolang" "$repo_root" "$dir" "$name" \
+            "$tilolang_out" "$identity" "$version" "$runtime_id" "$id"; then
+            install -pm 0644 "$tilolang_out/$name.tapp" \
+                "$out/tapp/$name-$version-$tilolang_arch.tapp"
+        else
+            printf 'app %s does not compile; it is not released this time\n' "$name" >&2
+            failed_apps+=("$name"$'\t'"its compile failed")
+        fi
     done < <(jq -r '.tilolang[] | [.app,.dir,.id,.version,.runtime] | @tsv' "$plan")
 fi
 
@@ -388,6 +475,14 @@ if [[ -z ${TILO_APP_SKIP_LANGUAGE_PACKS:-} ]]; then
         "$runtime_package_version" "$identity" "$pubkey" "$release_dir/tilo-app-package" >/dev/null
 fi
 
+# Apps that did not make it (a compile that failed, a tapp over its budget) stay on their last
+# good release: the plan names only the apps this release has, and the publication reads this
+# list to say which ones it left and why.
+if (( ${#failed_apps[@]} > 0 )); then
+    printf '%s\n' "${failed_apps[@]}" > "$out/failed-apps"
+    drop_failed_apps "$out/failed-apps"
+fi
+
 python3 - "$plan" "$out/tapp" "$out/index.json" "$(uname -m)" "${GITHUB_SHA:-unknown}" "$runtime_id" <<'PY'
 import hashlib, json, pathlib, sys
 plan = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -408,4 +503,4 @@ tar --sort=name --mtime="@$source_epoch" --owner=0 --group=0 --numeric-owner \
   cd "$out"
   sha256sum "tilo-apps-$(uname -m).tar.gz" > "tilo-apps-$(uname -m).tar.gz.sha256"
 )
-printf 'packaged %s app(s) in %s\n' "${#packages[@]}" "$out"
+printf 'packaged %s app(s) in %s\n' "$(jq '.apps | length' "$out/index.json")" "$out"

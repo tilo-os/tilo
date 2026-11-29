@@ -4,19 +4,43 @@
 # this machine's architecture into target/thin-app and packaged them into dist/app-release.
 # Each measurement waits for its own subject: a tapp over its
 # budget must not hide the runtime's numbers, or the reverse, so every one runs and the script
-# fails at the end if any did.
+# fails at the end if any did. An app over its budget is not a failed step: that app is not
+# published, and the publication is what fails the run and names it.
 #
-#   tools/apps/release-smoke.sh ARCH
+#   tools/apps/release-smoke.sh ARCH [FAILED_OUT_DIR]
 set -uo pipefail
-arch=${1:?usage: release-smoke.sh ARCH}
+arch=${1:?usage: release-smoke.sh ARCH [FAILED_OUT_DIR]}
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+# The publication reads the apps this run leaves behind: `<name><TAB><reason>` rows.
+out=${2:-}
+if [[ -n $out ]]; then
+  mkdir -p "$out"
+  : > "$out/failed-apps"
+fi
 GITHUB_STEP_SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 target=${CARGO_TARGET_DIR:-target}
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+release=${TILO_APP_RELEASE_OUT:-dist/app-release}
 
-# Shipped tapps within their size budget.
+# Shipped tapps within their size budget. An app over its budget, or without one, joins the
+# failed list and leaves the other apps to publish.
 tapp_size() (
   set -euo pipefail
-  python3 tools/perf/tapp_size_ratchet.py measure "${TILO_APP_RELEASE_OUT:-dist/app-release}" --arch "$arch" --summary "$GITHUB_STEP_SUMMARY"
+  # Every selected app failed to build: there is no tapp to size, and the publication still
+  # ends red, naming them.
+  if [[ -f $release/index.json && $(jq '.apps | length' "$release/index.json") -eq 0 \
+        && -s $release/failed-apps ]]; then
+    printf 'no app was built this run, so none was sized\n'
+    return 0
+  fi
+  failures=$(mktemp)
+  trap 'rm -f -- "$failures"' EXIT
+  python3 tools/perf/tapp_size_ratchet.py measure "$release" --arch "$arch" \
+    --summary "$GITHUB_STEP_SUMMARY" --per-app-failures "$failures"
+  if [[ -s $failures ]]; then
+    printf 'over their size budget, not published: %s\n' "$(cut -f1 "$failures" | tr '\n' ' ')" \
+      | tee -a "$GITHUB_STEP_SUMMARY"
+    [[ -z $out ]] || cat "$failures" >> "$out/failed-apps"
+  fi
 )
 
 # Shared runtime within its size budget.
@@ -79,7 +103,18 @@ first_frame() (
   runtime=$(mktemp -d)
   chmod 700 "$runtime"
   drawn=0 failed=()
+  # The apps this release leaves out are not measured: they are already reported, and a
+  # second failure here would hide that reason.
+  declare -A excluded=()
+  if [[ -s $release/failed-apps ]]; then
+    while IFS=$'\t' read -r name _reason; do
+      [[ -z $name ]] || excluded[$name]=1
+    done < "$release/failed-apps"
+  fi
   for manifest in apps/*/tilo-app.toml; do
+    name=${manifest#apps/}
+    name=${name%/tilo-app.toml}
+    [[ -z ${excluded[$name]:-} ]] || continue
     binary=$(sed -n 's/^bin  *= *"bin\/\([^"]*\)".*/\1/p' "$manifest" | head -1)
     [[ -x $target/thin-app/$binary ]] || continue
     grep -Eq '^kind *= *"service"' "$manifest" && continue

@@ -54,7 +54,7 @@ class Measure(unittest.TestCase):
         for app, size in sizes.items():
             name = f"{app.rsplit('.', 1)[1]}-0.1.0-{arch}.tapp"
             (directory / "tapp" / name).write_bytes(b"\0" * size)
-            apps.append({"id": app, "file": name})
+            apps.append({"id": app, "name": app.rsplit(".", 1)[1], "file": name})
         (directory / "index.json").write_text(json.dumps({"architecture": arch, "apps": apps}))
         return directory
 
@@ -112,6 +112,34 @@ class Measure(unittest.TestCase):
 
     def test_an_empty_package_run_fails(self):
         self.assertEqual(ratchet.measure(self.package({}), budget(), "x86_64")[0], 1)
+
+    def test_one_app_over_its_budget_is_named_and_the_others_still_pass(self):
+        failed: list[tuple[str, str]] = []
+        status, lines = ratchet.measure(
+            self.package({"so.tilo.a": 1_000_001, "so.tilo.b": 3_000_000}),
+            budget(), "x86_64", failed=failed)
+        self.assertEqual(status, 0, lines)
+        self.assertEqual([name for name, _ in failed], ["a"])
+        self.assertIn("over its size budget of 1000000 bytes (+1)", failed[0][1])
+        self.assertIn("so.tilo.b x86_64: 3000000 bytes, within its budget of 3000000", lines)
+        # A failing run's raise hint names every over-budget app at once; a per-app run has
+        # none, because it is not failing.
+        self.assertFalse(any("raises/" in line for line in lines), lines)
+
+    def test_an_app_without_a_budget_is_named_not_failed(self):
+        failed: list[tuple[str, str]] = []
+        status, lines = ratchet.measure(self.package({"so.tilo.new": 500_000}),
+                                        budget(), "x86_64", failed=failed)
+        self.assertEqual(status, 0, lines)
+        self.assertEqual([name for name, _ in failed], ["new"])
+        self.assertIn("no size budget", failed[0][1])
+
+    def test_a_whole_run_problem_still_fails_with_per_app_failures(self):
+        failed: list[tuple[str, str]] = []
+        status, _ = ratchet.measure(self.package({"so.tilo.a": 10}, arch="aarch64"),
+                                    budget(), "x86_64", failed=failed)
+        self.assertEqual(status, 1)
+        self.assertEqual(failed, [])
 
 
 def entries(sizes: dict[tuple[str, str], int], sequence: int = 805) -> dict:

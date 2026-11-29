@@ -2,13 +2,17 @@
 # Publish one architecture's signed app release (the sign-apps-<arch> check's
 # output) to the Tilo registry at apps.tilo.so.
 #
-#   tools/apps/publish-apps.sh RELEASE_DIR [PACKAGE_CLI]
+#   tools/apps/publish-apps.sh RELEASE_DIR [PACKAGE_CLI [SMOKE_DIR]]
 #
 # RELEASE_DIR is what dist/apps/package-apps.sh wrote with the release
 # identities: index.json and tapp/, runtime-package/ (the Tilo runtime) with
 # runtime-package/tilolang/ (the tilolang runtime), language-packs/,
 # work/receipt-signers.json, and the tilo-app-package that packed them, which
 # runs the publication unless PACKAGE_CLI names one built for this machine.
+# RELEASE_DIR/failed-apps, and SMOKE_DIR/failed-apps when given, name the apps
+# this release leaves out, one `<name><TAB><reason>` row each: an app that did
+# not compile, or is over its size budget. Those apps are not submitted, so each
+# stays on its last good release; the run still ends failed and names them.
 #
 # Runs only in a trusted run of main (T_REF, T_COMMIT), with two secrets:
 # TILO_PACKAGES_TOKEN writes the immutable generic packages the registry's
@@ -33,7 +37,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 # shellcheck source=/dev/null
 source tools/ci/publish/lib.sh
 
-release=$(realpath -e "${1:?usage: publish-apps.sh RELEASE_DIR [PACKAGE_CLI]}")
+release=$(realpath -e "${1:?usage: publish-apps.sh RELEASE_DIR [PACKAGE_CLI [SMOKE_DIR]]}")
+smoke=${3:-}
+[[ -z $smoke ]] || smoke=$(realpath -m "$smoke")
 [[ $(channel) == dev ]] || die "apps are published from main, not ${T_REF}"
 require_commit
 : "${TILO_PACKAGES_TOKEN:?the package token is not set: the check needs secrets = [\"TILO_PACKAGES_TOKEN\"]}"
@@ -93,16 +99,37 @@ printf 'publishing %s apps signed by %s, runtimes by %s, to %s at format %s\n' \
 # --- The apps this run publishes -------------------------------------------------------------
 plan="$work/apps.tsv"
 jq -r '.apps[] | [.id, .name, .file] | @tsv' "$index" | LC_ALL=C sort > "$plan"
+# The apps this release leaves out: one that did not compile (the compile's list, carried
+# through signing) or is over its size budget (the smoke check's). Each stays on its last good
+# release, and the run still ends failed and names them.
+failed_list="$work/failed-apps"
+: > "$failed_list"
+failed_rows=()
+declare -A failed_names=()
+for file in "$release/failed-apps" ${smoke:+"$smoke/failed-apps"}; do
+  [[ -f $file ]] || continue
+  while IFS=$'\t' read -r name reason; do
+    [[ -n $name && -z ${failed_names[$name]:-} ]] || continue
+    failed_names[$name]=1
+    failed_rows+=("$name"$'\t'"${reason:-failed}")
+    printf '%s\n' "$name" >> "$failed_list"
+  done < "$file"
+done
 everything=true
 if [[ -n ${T_INPUT_APPS:-} ]]; then
   everything=false
   read -r -a wanted <<<"${T_INPUT_APPS//,/ }"
   for name in "${wanted[@]}"; do
+    [[ -n ${failed_names[$name]:-} ]] && continue
     awk -F'\t' -v name="$name" '$2 == name { found = 1 } END { exit !found }' "$plan" \
       || die "the release has no app $name (it has: $(cut -f2 "$plan" | xargs))"
   done
   awk -F'\t' -v names=" ${wanted[*]} " 'index(names, " " $2 " ")' "$plan" > "$plan.selected"
   mv "$plan.selected" "$plan"
+fi
+if [[ -s $failed_list ]]; then
+  awk -F'\t' 'NR == FNR { failed[$1]; next } !($2 in failed)' "$failed_list" "$plan" > "$plan.kept"
+  mv "$plan.kept" "$plan"
 fi
 
 # --- Uploads ---------------------------------------------------------------------------------
@@ -269,4 +296,11 @@ if [[ $everything == true && $arch == x86_64 && -f $packs/index.json ]]; then
 fi
 
 (( ${#failed[@]} == 0 )) || die "the registry did not take: ${failed[*]}"
+if (( ${#failed_rows[@]} > 0 )); then
+  printf 'not published this run; these apps stay on their last good release:\n' >&2
+  for row in "${failed_rows[@]}"; do
+    printf '  %s: %s\n' "${row%%$'\t'*}" "${row#*$'\t'}" >&2
+  done
+  exit 1
+fi
 printf 'every package is submitted; the registry lists each once its collector and signer have verified it\n'
