@@ -1646,6 +1646,8 @@ fn a_row_below_the_fold_is_named_and_pressed() {
         bounds.y0 >= 0.0 && bounds.y1 <= 100.0,
         "pressing it scrolled it into view: {bounds:?}"
     );
+}
+
 tilo_test_env::scenario! {
     fn a_multi_selecting_list_chooses_rows_in_the_mode_x_toggles;
 
