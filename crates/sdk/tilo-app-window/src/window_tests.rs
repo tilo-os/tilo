@@ -6527,3 +6527,45 @@ fn typing_after_the_person_clicked_a_field_is_sent_before_the_next_press() {
         "the editor's words stand before the press that answers them: {heard:?}"
     );
 }
+
+/// A save is about the page the window shows. A page opening starts with none under way, so a
+/// save left over from the page before it cannot turn into "Not saved" while the person reads
+/// the new one — the chip a window showed before its app had saved anything here.
+#[test]
+fn a_page_opens_with_no_save_under_way_from_the_page_before_it() {
+    tilo_ui_base::i18n::I18nManager::init("en-US");
+    ui::window_toolbar::notify(None);
+    let (mut app, mut window) = window();
+    let t0 = ui::time::now();
+    let after = |secs| {
+        t0.checked_add(ui::time::Duration::from_secs(secs))
+            .expect("a time after the stall")
+    };
+    send(&mut app, &[ToUi::Save(wire::SaveStatus::Saving)]);
+    window.receive();
+    window.save.advance(after(21));
+    assert_eq!(
+        window.save.notice().map(|notice| notice.text).as_deref(),
+        Some("Not saved"),
+        "a save left under way becomes a chip"
+    );
+
+    let tree = UiNode::empty("stack", "page");
+    send(
+        &mut app,
+        &[ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree,
+            front: None,
+            capture_protected: false,
+        }],
+    );
+    window.receive();
+    window.save.advance(after(41));
+    assert_eq!(
+        window.save.notice(),
+        None,
+        "the page that opened has no save under way"
+    );
+}

@@ -1337,6 +1337,16 @@ impl AppWindow {
                 self.shown_in_place = None;
                 self.page_focus = None;
                 self.page_focus_tries = 0;
+                // A save is about the page the window showed. A window that opens a page starts
+                // with none under way, so a save left `Saving` for the page before it is not
+                // said over this one: it would turn into "Not saved" while the window drew the
+                // page, saying a page that failed to save when nothing here was written. A
+                // save that failed stands until one succeeds, and stays said as it was.
+                if matches!(self.save.state(), Some(ui::SaveState::Saving)) {
+                    self.save = ui::SaveStatusSurface::new();
+                    self.save.publish();
+                    ui::window_toolbar::show_edited(false);
+                }
             }
             Level::Detail => self.detail = Some(view),
         }
