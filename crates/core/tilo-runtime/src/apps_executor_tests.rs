@@ -457,10 +457,9 @@ tilo_test_env::scenario! {
             )
             .unwrap();
         assert_eq!(apps.tickets.kind(ticket), Some(executor::Kind::Session));
-        matching.kill().unwrap();
-        matching.wait().unwrap();
 
-        // Another image under the app's name is refused, and the refusal names both sides.
+        // Another image under the app's name is refused, and the refusal names both sides. The
+        // adopted surface keeps running meanwhile, so its own exit forgets no launch mid-count.
         let mut another = std::process::Command::new(installed.payload_root.join("other"))
             .arg("30")
             .spawn_locked()
@@ -479,5 +478,7 @@ tilo_test_env::scenario! {
         assert_eq!(apps.tickets.count(), before, "a refused adopt leaves no launch");
         another.kill().unwrap();
         another.wait().unwrap();
+        matching.kill().unwrap();
+        matching.wait().unwrap();
     }
 }
