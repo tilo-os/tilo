@@ -665,8 +665,9 @@ pub(crate) fn image_of(pid: u32) -> Option<(String, [u8; 32])> {
     use std::sync::{Mutex, OnceLock};
     use tilo_lock::MutexRecover as _;
 
-    /// What one image's file was when it was hashed, and its hash.
-    type Identity = (u64, u64, i64, i64, u64);
+    /// What one image's file was when it was hashed, and its hash: its device, inode, mtime,
+    /// ctime and size. A modification time can be set back; the change time cannot.
+    type Identity = (u64, u64, i64, i64, i64, i64, u64);
     /// A chunk of the image read at a time: a stack-sized read never holds the binary.
     const CHUNK: usize = 8 * 1024;
     static IMAGES: OnceLock<Mutex<HashMap<Identity, [u8; 32]>>> = OnceLock::new();
@@ -679,6 +680,8 @@ pub(crate) fn image_of(pid: u32) -> Option<(String, [u8; 32])> {
         meta.ino(),
         meta.mtime(),
         meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
         meta.size(),
     );
     let cache = IMAGES.get_or_init(Mutex::default);
@@ -709,27 +712,32 @@ pub(crate) fn image_of(_pid: u32) -> Option<(String, [u8; 32])> {
 
 /// Why process `pid` runs no image of the program a signed package installs.
 #[derive(Debug)]
-pub struct ProgramMismatch {
-    /// The program the package signed: the path it installs at, and the SHA-256 of its bytes.
-    pub expected: (std::path::PathBuf, [u8; 32]),
-    /// The image the process runs now; `None` where the kernel names none, or the package's
-    /// entry is not one of its signed files.
-    pub ran: Option<(String, [u8; 32])>,
+pub enum ProgramMismatch {
+    /// The package's entry is not among its signed files, or its manifest does not read.
+    Unsigned { why: String },
+    /// The kernel names no image for the process.
+    NoImage,
+    /// The process runs another image, at another path or another build of one at it.
+    Other {
+        expected: (std::path::PathBuf, [u8; 32]),
+        ran: (String, [u8; 32]),
+    },
 }
 
 impl std::fmt::Display for ProgramMismatch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (path, sha256) = &self.expected;
-        write!(
-            f,
-            "{} does not run {}",
-            self.ran.as_ref().map_or_else(
-                || "this process".to_owned(),
-                |(ran, sha256)| format!("{ran} ({})", hex::encode(sha256)),
+        match self {
+            Self::Unsigned { why } => write!(f, "its signed program cannot be named: {why}"),
+            Self::NoImage => f.write_str("the kernel names no image for this process"),
+            Self::Other { expected, ran } => write!(
+                f,
+                "{} ({}) does not run {} ({})",
+                ran.0,
+                hex::encode(ran.1),
+                expected.0.display(),
+                hex::encode(expected.1)
             ),
-            path.display()
-        )?;
-        write!(f, " ({})", hex::encode(sha256))
+        }
     }
 }
 
@@ -745,13 +753,8 @@ pub fn program_matches(
     pid: u32,
     installed: &package_store::registry::InstalledPackage,
 ) -> Result<(), ProgramMismatch> {
-    match expected_image(installed) {
-        Ok(expected) => matches_image(pid, &expected),
-        Err(error) => Err(ProgramMismatch {
-            expected: (installed.payload_root.clone(), [0; 32]),
-            ran: Some((error, [0; 32])),
-        }),
-    }
+    let expected = expected_image(installed).map_err(|why| ProgramMismatch::Unsigned { why })?;
+    matches_image(pid, &expected)
 }
 
 /// [`program_matches`] against the program `expected` names directly, for a caller that already
@@ -760,14 +763,11 @@ fn matches_image(
     pid: u32,
     expected: &(std::path::PathBuf, [u8; 32]),
 ) -> Result<(), ProgramMismatch> {
-    let ran = image_of(pid);
-    let matches = ran.as_ref().is_some_and(|(ran, sha256)| {
-        std::path::Path::new(ran) == expected.0 && *sha256 == expected.1
-    });
-    if matches {
+    let ran = image_of(pid).ok_or(ProgramMismatch::NoImage)?;
+    if std::path::Path::new(&ran.0) == expected.0 && ran.1 == expected.1 {
         return Ok(());
     }
-    Err(ProgramMismatch {
+    Err(ProgramMismatch::Other {
         expected: expected.clone(),
         ran,
     })

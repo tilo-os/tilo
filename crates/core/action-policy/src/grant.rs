@@ -191,6 +191,40 @@ pub enum Grantee {
     Program { path: String, sha256: [u8; 32] },
 }
 
+/// Whether a program at `path` may hold a grant that lasts: its image is the person's own, not
+/// one anything of the account could put there — never a world-writable file or directory, and
+/// never one in the system's temporary directories.
+#[cfg(unix)]
+#[must_use]
+pub fn program_path_may_persist(path: &str) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let file = std::path::Path::new(path);
+    if ["/tmp", "/var/tmp", "/dev/shm"]
+        .iter()
+        .any(|temp| file.starts_with(temp))
+    {
+        return false;
+    }
+    let modes = [
+        file.metadata().map(|meta| meta.mode()),
+        file.parent()
+            .unwrap_or_else(|| std::path::Path::new("/"))
+            .metadata()
+            .map(|meta| meta.mode()),
+    ];
+    modes
+        .into_iter()
+        .all(|mode| mode.is_ok_and(|mode| mode & 0o002 == 0))
+}
+
+/// Whether a program at `path` may hold a grant that lasts: only a Unix daemon reads a
+/// program's image, so where there is none no program holds one.
+#[cfg(not(unix))]
+#[must_use]
+pub const fn program_path_may_persist(_path: &str) -> bool {
+    false
+}
+
 impl Grant {
     /// Whether this grant is the one `path`'s image `sha256` runs: a grant to a program names it
     /// by the path the kernel gave it and the SHA-256 of the bytes running there, so another

@@ -1845,8 +1845,9 @@ fn the_seat_refuses_a_session_surface_running_another_binary_at_the_path() {
     first.wait().unwrap();
     let (other, mut second) = copied(&[0_u8]);
     let refused = matches_image(second.id(), &(installed.0.clone().into(), installed.1));
-    assert!(refused.is_err(), "another binary at the path is refused");
-    let ran = refused.unwrap_err().ran.expect("the image it runs");
+    let Err(ProgramMismatch::Other { ran, .. }) = refused else {
+        panic!("another binary at the path is refused as another image: {refused:?}");
+    };
     assert_eq!(ran.0, other.0);
     assert_ne!(ran.1, installed.1);
     second.kill().unwrap();

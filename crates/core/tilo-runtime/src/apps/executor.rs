@@ -171,6 +171,12 @@ impl Tickets {
         ticket
     }
 
+    /// How many launches are recorded now: a refused adopt leaves none behind.
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.decided.lock_recover().len()
+    }
+
     /// The launch the seat's shell started as `pid` for `app` in `workspace` and `window`, while
     /// it runs: what a process the shell adopts again keeps.
     fn seat_launch_of(
@@ -544,6 +550,29 @@ impl super::Apps {
             member: None,
         };
         let ticket = self.decide(&ask)?;
+        // A session's own surface runs the program the image installed for its app, by the path
+        // and the hash its signed package carries, never a process the session chose under the
+        // app's name.
+        if matches!(adopt.kind, LaunchKind::Session) {
+            let checked = self
+                .installed_package(&adopt.app)
+                .and_then(|installed| {
+                    installed.ok_or_else(|| {
+                        format!(
+                            "{} is no installed app whose program a surface runs",
+                            adopt.app
+                        )
+                    })
+                })
+                .and_then(|installed| {
+                    crate::device::program_matches(adopt.pid, &installed)
+                        .map_err(|mismatch| mismatch.to_string())
+                });
+            if let Err(why) = checked {
+                self.tickets.forget(ticket);
+                return Err(why);
+            }
+        }
         if let Err(error) = self.seat_started(ticket, adopt.pid, process) {
             self.tickets.forget(ticket);
             return Err(error);

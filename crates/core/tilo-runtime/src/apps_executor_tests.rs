@@ -373,36 +373,111 @@ tilo_test_env::scenario! {
     }
 
     // A session's own surface is an app the system image ships, by the records compiled from that
-    // image: its app collection, and the apps its shell runs as surfaces of its own. An app the
-    // person installed is refused, and the window menu's surface is recorded as the surface it is.
-    phase a_sessions_surface_is_an_app_the_system_image_ships;
+    // image, and it runs the program that image installed for it: by path and by the hash its
+    // signed package carries, never a process the session chose under the app's name.
+    phase a_sessions_surface_runs_the_program_the_image_installed;
     {
         use runtime_collab::wire::shell::{Adopt, LaunchKind};
         let (_temp, root) = canonical_temp();
-        let store = Store::new(&root);
+        let mut store = Store::new(&root);
+        // The window menu's program, as the image installs it: the entry its signed payload holds,
+        // and another image beside it for a process that is not that program.
+        let program = std::fs::read("/bin/sleep").expect("a program on this machine");
+        // Another build of the same program: it runs as long, and hashes otherwise.
+        let other_image = [program.as_slice(), &[0]].concat();
+        let installed = store.install(
+            "so.tilo.window-menu",
+            &manifest("so.tilo.window-menu", "gui", ""),
+            &[("probe", &program), ("other", &other_image)],
+        );
+        // The payload a package runs is a program, as its install leaves it executable.
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            for name in ["probe", "other"] {
+                std::fs::set_permissions(
+                    installed.payload_root.join(name),
+                    std::fs::Permissions::from_mode(0o755),
+                )
+                .unwrap();
+            }
+        }
         let apps = Arc::new(
             apps(&store, &root, vec![root.join("missing/tilo-launcher")]).ordering_of_the_seat(),
         );
         let launcher = DeviceLauncher(Arc::clone(&apps));
-        let mut child = std::process::Command::new("sleep").arg("30").spawn_locked().unwrap();
-        let surface = |app: &str| Adopt {
+        let surface = |app: &str, pid: u32| Adopt {
             app: app.to_owned(),
             workspace: String::new(),
             kind: LaunchKind::Session,
             window: None,
             windowless: false,
-            pid: child.id(),
+            pid,
             process: 0,
         };
+        // An app the image does not ship is refused before any program is looked for.
+        let mut absent = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn_locked()
+            .unwrap();
         let refusal = launcher
-            .adopt(surface("so.tilo.persons-app"), pinned(&child))
+            .adopt(surface("so.tilo.persons-app", absent.id()), pinned(&absent))
             .unwrap_err();
         assert!(refusal.contains("is no app the system image ships"), "{refusal}");
+        absent.kill().unwrap();
+        absent.wait().unwrap();
+
+        // An app the image ships that this device holds no installed record of is refused, and
+        // no launch is left recorded.
+        let uninstalled = fleet_catalogue::default_apps()
+            .iter()
+            .find(|app| **app != "so.tilo.window-menu")
+            .expect("an app the image ships beside the window menu");
+        let mut stranger = std::process::Command::new("sleep").arg("30").spawn_locked().unwrap();
+        let before = apps.tickets.count();
+        let refusal = launcher
+            .adopt(surface(uninstalled, stranger.id()), pinned(&stranger))
+            .unwrap_err();
+        assert!(
+            refusal.contains("is no installed app whose program a surface runs"),
+            "an app with no installed record: {refusal}"
+        );
+        assert_eq!(apps.tickets.count(), before, "a refused adopt leaves no launch");
+        stranger.kill().unwrap();
+        stranger.wait().unwrap();
+
+        // The program the package signed is adopted as the surface it runs for.
+        let mut matching = std::process::Command::new(installed.payload_root.join("probe"))
+            .arg("30")
+            .spawn_locked()
+            .unwrap();
         let ticket = launcher
-            .adopt(surface("so.tilo.window-menu"), pinned(&child))
+            .adopt(
+                surface("so.tilo.window-menu", matching.id()),
+                pinned(&matching),
+            )
             .unwrap();
         assert_eq!(apps.tickets.kind(ticket), Some(executor::Kind::Session));
-        child.kill().unwrap();
-        child.wait().unwrap();
+        matching.kill().unwrap();
+        matching.wait().unwrap();
+
+        // Another image under the app's name is refused, and the refusal names both sides.
+        let mut another = std::process::Command::new(installed.payload_root.join("other"))
+            .arg("30")
+            .spawn_locked()
+            .unwrap();
+        let before = apps.tickets.count();
+        let refusal = launcher
+            .adopt(
+                surface("so.tilo.window-menu", another.id()),
+                pinned(&another),
+            )
+            .unwrap_err();
+        assert!(
+            refusal.contains("probe") && refusal.contains("other"),
+            "the program the package signed and the image that ran: {refusal}"
+        );
+        assert_eq!(apps.tickets.count(), before, "a refused adopt leaves no launch");
+        another.kill().unwrap();
+        another.wait().unwrap();
     }
 }

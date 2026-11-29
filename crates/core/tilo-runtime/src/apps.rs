@@ -655,6 +655,23 @@ impl Apps {
             .unwrap_or_default()
     }
 
+    /// The installed package `app_id` this device holds, as its store's registry records it: what
+    /// a surface app's process is checked against. Nothing without an app store or a record.
+    ///
+    /// # Errors
+    /// The store's registry does not read.
+    pub(crate) fn installed_package(
+        &self,
+        app_id: &str,
+    ) -> Result<Option<package_store::registry::InstalledPackage>, String> {
+        let Some(catalog) = self.catalog.as_ref() else {
+            return Ok(None);
+        };
+        catalog
+            .find(app_id)
+            .map_err(|error| format!("this device's installed apps do not read: {error}"))
+    }
+
     /// What the installed package `app_id` declared; nothing for an unknown
     /// package or an unreadable manifest.
     fn declared_access(&self, app_id: &str) -> AppActionAccess {

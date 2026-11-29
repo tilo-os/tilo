@@ -52,6 +52,18 @@ impl ActingPolicy for tilo_member_types::Acting {
 }
 
 impl<'a> Authority<'a> {
+    /// The same authority, knowing the program whose image `grantee` names: a grant to that
+    /// program decides as one naming them, and only while its image is the one the daemon read.
+    #[must_use]
+    pub fn with_program(mut self, grantee: &Grantee) -> Self {
+        for party in std::iter::once(&mut self.person).chain(self.bounds.iter_mut()) {
+            if !party.grantees.contains(grantee) {
+                party.grantees.push(grantee.clone());
+            }
+        }
+        self
+    }
+
     /// The authority of `acting` under `policy`: an action is allowed only when
     /// every node of its tree allows it.
     ///
@@ -289,6 +301,58 @@ mod tests {
         Authority::of_acting(acting, policy, granted)
             .decide(&app(), kind, &Context::at_secs(1))
             .answer
+    }
+
+    /// A grant to a program names the image the daemon read, by the path the kernel gave it and
+    /// its SHA-256: another binary at the path names no grant, a program under a temporary path
+    /// holds none that lasts, and a caller whose image is not named is refused. The viewer reads
+    /// the workspace by their role already, so the grant is decided on a change, which only it
+    /// allows them.
+    #[test]
+    fn a_program_grant_names_the_image_the_daemon_read() {
+        let policy = policy();
+        let viewer = Acting::person("viewer");
+        let program = |path: &str, sha256: [u8; 32]| Grantee::Program {
+            path: path.into(),
+            sha256,
+        };
+        let granted = |grantee: Grantee| {
+            Grant::new(
+                "program",
+                grantee,
+                app(),
+                KindSet::READ_UNDOABLE,
+                Answer::Allow,
+                Grantee::person("owner"),
+            )
+        };
+        let decide = |grant: &Grant, image: Option<Grantee>| {
+            let mut authority = Authority::of_acting(&viewer, &policy, std::slice::from_ref(grant));
+            if let Some(image) = image {
+                authority = authority.with_program(&image);
+            }
+            authority
+                .decide(&app(), ActionKind::Undoable, &Context::at_secs(1))
+                .answer
+        };
+        let grant = granted(program("/bin/sleep", [7; 32]));
+        assert_eq!(
+            decide(&grant, Some(program("/bin/sleep", [7; 32]))),
+            Answer::Allow,
+            "the image granted"
+        );
+        assert_eq!(
+            decide(&grant, Some(program("/bin/sleep", [8; 32]))),
+            Answer::Deny,
+            "another image at the path"
+        );
+        assert_eq!(decide(&grant, None), Answer::Deny, "no image names it");
+        let temporary = program("/tmp/tool", [7; 32]);
+        assert_eq!(
+            decide(&granted(temporary.clone()), Some(temporary)),
+            Answer::Deny,
+            "a program under a temporary path holds no grant that lasts"
+        );
     }
 
     tilo_test_env::scenario! {

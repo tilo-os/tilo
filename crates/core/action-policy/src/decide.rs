@@ -137,6 +137,11 @@ fn compare_content_rules(candidate: &Grant, current: &Grant) -> Ordering {
 /// role holding them carries them already.
 #[must_use]
 pub fn names(grant: &Grant, grantees: &[Grantee], cx: &Context<'_>) -> bool {
+    if let Grantee::Program { path, .. } = &grant.grantee
+        && !crate::grant::program_path_may_persist(path)
+    {
+        return false;
+    }
     if cx.grantee_matches(&grant.grantee, grantees) {
         return true;
     }

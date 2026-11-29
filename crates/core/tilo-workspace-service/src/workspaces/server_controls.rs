@@ -76,7 +76,18 @@ pub fn caller_may(
     kind: ActionKind,
 ) -> bool {
     let granted = caller.granted();
-    tilo_action_policy::Authority::of_acting(caller.acting(), policy, &granted)
+    let authority = tilo_action_policy::Authority::of_acting(caller.acting(), policy, &granted);
+    // A program's own grant is its image's, by the path the kernel gave it and the hash the
+    // daemon read: a replaced binary names another, and one whose path cannot last names none.
+    let authority = match caller.program_image() {
+        Some((path, sha256)) if tilo_action_policy::program_path_may_persist(path) => authority
+            .with_program(&tilo_action_policy::Grantee::Program {
+                path: path.to_owned(),
+                sha256,
+            }),
+        _ => authority,
+    };
+    authority
         .decide(node, kind, &Context::at(tilo_clock::unix_now_ms()))
         .answer
         == Answer::Allow
