@@ -171,4 +171,24 @@ mod tests {
             assert!(answers_a_secret(action), "{action}");
         }
     }
+
+    /// Signing an account in again, and a report from an app that speaks to its server, both say
+    /// how the device's row got on and whether it still attaches the account: each declares the
+    /// write of the row's health and of its attachment, which the change they carry performs.
+    #[test]
+    fn a_sync_report_declares_both_parts_of_its_row() {
+        for action in [accounts::RECONNECT, accounts::REPORT_SYNC] {
+            let effects = declared_effects(&accounts::target(action));
+            for verb in ["report-sync", "report-attachment"] {
+                assert!(
+                    effects.contains(&tilo_actions::ActionEffect::new(
+                        tilo_app_id::apps::SETTINGS,
+                        ACCOUNTS_PROVIDER,
+                        verb,
+                    )),
+                    "{action} writes {verb} on a device's row in Settings' accounts"
+                );
+            }
+        }
+    }
 }

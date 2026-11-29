@@ -40,6 +40,9 @@ pub const ACCOUNT_STEPS: [(&str, &[&str], &[&str]); 20] = {
     const SAVE: &str = "save-account";
     const REMOVE: &str = "remove-account";
     const REPORT: &str = "report-sync";
+    // Whether a device still has the account set up, and whether it is checking it, kept on its
+    // row beside what its last try said: a report says both.
+    const ATTACH: &str = "report-attachment";
     const ADDS: (&[&str], &[&str]) = (&[KEEP_SEALED, KEEP_USES, REMOVE_SEALED], &[SAVE]);
     [
         ("add-mail", ADDS.0, ADDS.1),
@@ -55,7 +58,7 @@ pub const ACCOUNT_STEPS: [(&str, &[&str], &[&str]); 20] = {
         ("remove", &[REMOVE_SEALED], &[REMOVE]),
         ("add-mail-with-item", &[KEEP_USES, REMOVE_SEALED], &[SAVE]),
         ("discover-calendars", &[KEEP_USES, REMOVE_SEALED], &[SAVE]),
-        ("reconnect", &[KEEP_USES], &[REPORT]),
+        ("reconnect", &[KEEP_USES], &[REPORT, ATTACH]),
         ("check", &[KEEP_USES], &[REPORT]),
         // Turning an account's calendars on keeps the calendar server's sign-in in the vault
         // and uses the mail account's; turning them off forgets the calendar's.
@@ -75,7 +78,7 @@ pub const ACCOUNT_STEPS: [(&str, &[&str], &[&str]); 20] = {
         // server with what the workspace's vault keeps does, and keeps a grant it renewed; what
         // it reports is the record's.
         ("cloud-credential", &[KEEP_USES, KEEP_SEALED], &[]),
-        ("report-sync", &[], &[REPORT]),
+        ("report-sync", &[], &[REPORT, ATTACH]),
         // A website sign-in keeps its cookies in the vault, in the entry its account names.
         ("add-website-session", &[KEEP_SEALED], &[SAVE]),
     ]
