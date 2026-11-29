@@ -3219,24 +3219,30 @@ impl Instance {
         insert: &str,
     ) -> Result<(), Words> {
         let place = self.edited(level, target, key)?;
-        if place.shown()
-            && let Some(level) = self.level_mut(level)
-        {
-            let acked = level.acked.entry(key.to_owned()).or_default();
-            *acked = (*acked).max(seq);
-        }
+        let shown = place.shown();
         let current = wire::runtime_resource(target)
             .and_then(|at| place.view().borrow().text_shown(key, &at))
             .unwrap_or_default();
         let text = spliced(&current, at as usize, delete as usize, insert);
-        self.edit_at(
+        let applied = self.edit_at(
             level,
             target,
             place,
             key,
             &Edited::Value(Value::Text(text)),
             None,
-        )
+        );
+        // The splice is the window's to consider taken only once it is in the field: an edit
+        // that did not apply is no acknowledgment, and the window keeps the person's text until
+        // one that reaches it does.
+        if applied.is_ok()
+            && shown
+            && let Some(level) = self.level_mut(level)
+        {
+            let acked = level.acked.entry(key.to_owned()).or_default();
+            *acked = (*acked).max(seq);
+        }
+        applied
     }
 
     /// Apply an edit of the bound control `key` of the view of `target` in `level`.

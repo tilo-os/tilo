@@ -1342,6 +1342,22 @@ impl Reconciler {
         ))
     }
 
+    /// Whether the component node `new_node` is still the control `old_node` was, where the call
+    /// its press makes changed: the same call, or a field bound to the view's own state whose
+    /// arguments the view now fills differently. A field's press runs the words typed in it so
+    /// far, which change with every key; it keeps its widget (and the keyboard) through them.
+    /// A control the view now binds to another action is another control, and is built again.
+    fn same_control(&self, old_node: &UiNode, new_node: &UiNode) -> bool {
+        let same_call = self.adapter.said_of(old_node).1 == self.adapter.said_of(new_node).1;
+        let same_state = new_node
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.field.is_none())
+            && old_node.binding == new_node.binding
+            && self.adapter.identity_of(old_node) == self.adapter.identity_of(new_node);
+        new_node.binding.is_some() && (same_call || same_state)
+    }
+
     /// Bring `widget`, built for the component node `old_node`, to `new_node`: its props in place
     /// where the widget takes them, and the views in its parts reconciled where they stand. `Some`
     /// is the widget built anew when it could not.
@@ -1368,22 +1384,14 @@ impl Reconciler {
         {
             return Some(self.build(new_node));
         }
-        // What the control does is not a prop it takes in place: a control the view now binds to
-        // another action says so by being built again. A field that edits another record does
-        // something else and stays where it stands — the note a person turns to reads in the editor
-        // that is there — so its control says what it does now and its props follow.
-        // Nor is the call a press of it makes: a control whose press now runs on other arguments
-        // is built again to say so.
-        if self.adapter.said_of(old_node) != self.adapter.said_of(new_node) {
-            let renamed = new_node.binding.is_some()
-                && self.adapter.said_of(old_node).1 == self.adapter.said_of(new_node).1
+        if self.adapter.said_of(old_node) != self.adapter.said_of(new_node)
+            && !(self.same_control(old_node, new_node)
                 && self
                     .adapter
                     .identity_of(new_node)
-                    .is_some_and(|identity| widget.identify(&identity));
-            if !renamed {
-                return Some(self.build(new_node));
-            }
+                    .is_some_and(|identity| widget.identify(&identity)))
+        {
+            return Some(self.build(new_node));
         }
         if !crate::adapter::same_data(old_node, new_node, description) {
             let taken = {

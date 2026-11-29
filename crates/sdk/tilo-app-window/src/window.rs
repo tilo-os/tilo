@@ -362,6 +362,10 @@ pub struct AppWindow {
     texts: HashMap<String, String>,
     /// The last splice of each bound control sent, by key in the composed tree.
     seqs: HashMap<String, u64>,
+    /// The text each bound text control held after each splice sent, by key in the composed
+    /// tree, most recent last: what tells an echo of an earlier state from a change the app
+    /// made itself.
+    sent_texts: HashMap<String, std::collections::VecDeque<String>>,
     body: Element,
     answers: Rc<RefCell<Vec<Answer>>>,
     ask: Option<wire::Ask>,
@@ -678,6 +682,7 @@ impl AppWindow {
             bound: Rc::default(),
             texts: HashMap::new(),
             seqs: HashMap::new(),
+            sent_texts: HashMap::new(),
             body: Box::new(body),
             answers: Rc::default(),
             ask: None,
@@ -1505,6 +1510,7 @@ impl AppWindow {
         self.bound.borrow_mut().retain(|key, _| !ours(key));
         self.texts.retain(|key, _| !ours(key));
         self.seqs.retain(|key, _| !ours(key));
+        self.sent_texts.retain(|key, _| !ours(key));
         // The field a press opened for this level is gone with it: what was typed for it goes to the
         // resource it was typed into, wherever the level shows now.
         if self.landing.as_ref().is_some_and(ours) {
@@ -1572,7 +1578,7 @@ impl AppWindow {
     /// person typed into it since what the app took (`acked`).
     fn take_bound(&mut self, level: Level, key: &str, value: Value, acked: u64) {
         let key = composed_key(level, key);
-        self.app_bound.insert(key.clone(), value.clone());
+        let app_before = self.app_bound.insert(key.clone(), value.clone());
         // The field keeps what the person typed into it while a press was running, while it still
         // shows the resource they typed into.
         let shows = self.target(level);
@@ -1597,6 +1603,25 @@ impl AppWindow {
             return;
         }
         if before_our_splices {
+            return;
+        }
+        // The app says it took every splice the window sent, and yet the text it sends is one the
+        // field held after an earlier splice: it acknowledged an edit its state never received.
+        // What the person typed stands, and the app is brought up to it as a splice of its own,
+        // never the field taken back to a value it has already left.
+        if let Value::Text(text) = &value
+            && let Some(held) = self.texts.get(&key).cloned()
+            && held != *text
+            && (app_before.as_ref() == Some(&value)
+                || self
+                    .sent_texts
+                    .get(&key)
+                    .is_some_and(|sent| sent.iter().any(|before| before == text)))
+        {
+            let stale = text.clone();
+            if let Some(message) = self.splice(&key, &stale, held) {
+                self.out.push(message);
+            }
             return;
         }
         if let Value::Text(text) = &value {
@@ -3563,6 +3588,13 @@ impl AppWindow {
         self.bound
             .borrow_mut()
             .insert(composed.to_owned(), Value::Text(text.clone()));
+        // What the field held after this splice, so an echo of it is told from a change the app
+        // made: the last few are enough to recognize a value the app sends back late.
+        let sent = self.sent_texts.entry(composed.to_owned()).or_default();
+        sent.push_back(text.clone());
+        while sent.len() > 16 {
+            sent.pop_front();
+        }
         self.texts.insert(composed.to_owned(), text);
         Some(ToApp::Splice {
             level,
