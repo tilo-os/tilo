@@ -25,8 +25,9 @@ export TILO_TEST_ASSET_CACHE=${TILO_TEST_ASSET_CACHE:-$target/test-assets}
 # The `thin-dev` profile, the one dist/dev/nested-session-build.sh builds the session's apps
 # and runtime in: this binary links that build's libruntime_dylib.so, and a session swaps it in
 # beside the library it already runs.
-runtime_plan=$(python3 tools/apps/app_release.py --collection default)
-INCLUDE_PACKAGES=$(jq -r '.packages | join(" ")' <<<"$runtime_plan") \
+# The collection's native apps alone: the runtime resolves against their packages, and the
+# interpreted apps, which have none, are never read, so editing one builds nothing again here.
+INCLUDE_PACKAGES=$(python3 tools/apps/app_release.py --collection default --native-packages | xargs) \
     BUILD_PACKAGES=tilolang-process \
     TARGET_DIR=$target PROFILE=thin-dev \
     os/scripts/build-thin-apps.sh
@@ -44,5 +45,11 @@ cp -p "$(rustc --print target-libdir)/$needed_std" "$out/"
 # Which tree made these: the runtime a session swaps in (`tilolang dev --build-runtime`) and
 # the `thin-dev` build beside it must be this tree's, and a run that reuses either checks the
 # record before it starts (dist/dev/build-provenance.sh).
-"$repo_root/dist/dev/build-provenance.sh" write "$out" "$target/thin-dev"
+#
+# On t nothing is recorded: the check's key, every file its job read, says which tree made it,
+# and the record hashes every file of the tree, which would make each of them an input and
+# rebuild the runtime for any commit at all. Whoever takes the build from t records it then.
+if [[ -z ${T_RUN_ID:-}${T_COMMIT:-} ]]; then
+    "$repo_root/dist/dev/build-provenance.sh" write "$out" "$target/thin-dev"
+fi
 printf 'built the thin tilolang runtime in %s\n' "$out"

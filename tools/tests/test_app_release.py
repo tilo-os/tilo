@@ -181,6 +181,28 @@ class AppReleaseTests(unittest.TestCase):
             "dist/apps/app-collections.toml",
         )
 
+    def test_native_packages_are_the_plans_and_read_no_interpreted_app(self):
+        """The runtime's build asks only for the native packages, and reads no `app.tl` for them."""
+        config = app_release.config(ROOT / "dist/apps/app-collections.toml")
+        for collection in ("default", "recovery"):
+            with self.subTest(collection=collection):
+                plan = app_release.plan(SimpleNamespace(
+                    root=ROOT, config=ROOT / "dist/apps/app-collections.toml",
+                    collection=collection, apps="", base=None, tag="",
+                ))
+                read = Path.read_text
+                tilolang_read: list[Path] = []
+
+                def watched(path: Path, *args, **kwargs):
+                    if path.name == "app.tl":
+                        tilolang_read.append(path)
+                    return read(path, *args, **kwargs)
+
+                with mock.patch.object(Path, "read_text", watched):
+                    packages = app_release.native_packages(collection, ROOT, config)
+                self.assertEqual(packages, sorted(plan["packages"]))
+                self.assertEqual(tilolang_read, [])
+
     def test_app_manifest_changes_rebuild_the_shared_runtime_collection(self):
         catalog = app_release.app_catalog(ROOT)
         # An app's dependency change can alter the shared runtime's hashes while

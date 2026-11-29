@@ -298,6 +298,31 @@ def resolve_collection(name: str, catalog: dict[str, dict], cfg: dict) -> list[s
     return sorted(selected)
 
 
+def native_packages(name: str, root: Path = ROOT, cfg: dict | None = None) -> list[str]:
+    """The Cargo packages of collection `name`'s native apps, reading no tilolang package.
+
+    A tilolang package has no Cargo package, so what the shared runtime's build resolves
+    against is the native apps alone. A tilolang name the collection lists is checked by its
+    `app.tl` being there, never by its contents: a build that asks only for the packages (the
+    tilolang runtime's, the session's) then reads nothing an edit to an interpreted app
+    changes, and is not built again for one.
+    """
+    cfg = config() if cfg is None else cfg
+    catalog: dict[str, dict] = {}
+    for manifest in sorted((root / "apps").glob("*/tilo-app.toml")):
+        cargo = tomllib.loads((manifest.parent / "Cargo.toml").read_text())
+        catalog[manifest.parent.name] = {"package": cargo["package"]["name"]}
+    for spec in cfg.get("collections", {}).values():
+        for item in spec.get("include", []):
+            if item.startswith("tl-") and (root / "apps/tl" / item[3:] / "app.tl").is_file():
+                catalog.setdefault(item, {"kind": "tilolang"})
+    return sorted(
+        catalog[app]["package"]
+        for app in resolve_collection(name, catalog, cfg)
+        if kind_of(catalog[app]) == "native"
+    )
+
+
 def with_used_packages(selected: Iterable[str], catalog: dict[str, dict]) -> set[str]:
     """`selected` and every tilolang package they use, transitively.
 
@@ -608,6 +633,8 @@ def main() -> int:
     parser.add_argument("--config", type=Path, default=CONFIG)
     parser.add_argument("--collection", default="default")
     parser.add_argument("--apps", default="")
+    parser.add_argument("--native-packages", action="store_true",
+                        help="print the collection's native apps' Cargo packages, one a line")
     parser.add_argument("--base")
     parser.add_argument("--tag", default="")
     parser.add_argument("--github-output", type=Path)
@@ -636,6 +663,9 @@ def main() -> int:
                     separators=(",", ":"),
                 )
             )
+            return 0
+        if args.native_packages:
+            print("\n".join(native_packages(args.collection, args.root, config(args.config))))
             return 0
         result = plan(args)
     except (KeyError, OSError, subprocess.CalledProcessError, tomllib.TOMLDecodeError, ValueError) as error:
