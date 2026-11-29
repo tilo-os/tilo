@@ -125,7 +125,10 @@
       "said": "A PDF opens in the PDF reader, showing its page",
       "ops": [
         {
-          "press": "walk.pdf"
+          "click": "walk.pdf"
+        },
+        {
+          "key": "Enter"
         },
         {
           "wait_window": "so.tilo.pdf-viewer"
@@ -149,7 +152,10 @@
       "said": "A video opens in the video player, showing its clip",
       "ops": [
         {
-          "press": "walk.mp4"
+          "click": "walk.mp4"
+        },
+        {
+          "key": "Enter"
         },
         {
           "wait_window": "so.tilo.video"
@@ -172,7 +178,10 @@
       "said": "An EPUB opens in Books on its first chapter",
       "ops": [
         {
-          "press": "walk.epub"
+          "click": "walk.epub"
+        },
+        {
+          "key": "Enter"
         },
         {
           "wait_window": "so.tilo.ebook"
@@ -196,7 +205,10 @@
       "said": "A document opens in Writer with its words",
       "ops": [
         {
-          "press": "walk.rtf"
+          "click": "walk.rtf"
+        },
+        {
+          "key": "Enter"
         },
         {
           "wait_window": "so.tilo.word-processor"
@@ -220,7 +232,10 @@
       "said": "A table opens in Sheets with its cells",
       "ops": [
         {
-          "press": "walk.csv"
+          "click": "walk.csv"
+        },
+        {
+          "key": "Enter"
         },
         {
           "wait_window": "so.tilo.sheets"
@@ -244,7 +259,10 @@
       "said": "A song opens in Music and plays",
       "ops": [
         {
-          "press": "walk.wav"
+          "click": "walk.wav"
+        },
+        {
+          "key": "Enter"
         },
         {
           "wait_window": "so.tilo.music"
@@ -268,7 +286,10 @@
       "said": "A photograph opens in Photos in its library",
       "ops": [
         {
-          "press": "walk.png"
+          "click": "walk.png"
+        },
+        {
+          "key": "Enter"
         },
         {
           "wait_window": "so.tilo.photos"
@@ -291,7 +312,10 @@
       "said": "A source file opens in the code editor with its words",
       "ops": [
         {
-          "press": "walk.rs"
+          "click": "walk.rs"
+        },
+        {
+          "key": "Enter"
         },
         {
           "wait_window": "so.tilo.code-editor"
@@ -315,7 +339,10 @@
       "said": "A binary opens in the hex editor with its bytes",
       "ops": [
         {
-          "press": "walk.bin"
+          "click": "walk.bin"
+        },
+        {
+          "key": "Enter"
         },
         {
           "wait_window": "so.tilo.hex-editor"
@@ -339,7 +366,10 @@
       "said": "A package file opens in the Store for review",
       "ops": [
         {
-          "press": "walk.tapp"
+          "click": "walk.tapp"
+        },
+        {
+          "key": "Enter"
         },
         {
           "wait_window": "so.tilo.store"
