@@ -1218,8 +1218,9 @@ fn a_person_adds_two_files_to_a_message_and_opens_one() {
     assert_eq!(open.1, "so.tilo.notes", "the app that opens its kind");
 }
 
-/// A call the shell's roster asks Chat to join, delivered to a window process as the dispatch
-/// delivers it: the action answers the channel, and the window comes up showing it — its call,
+/// A call the person's Join on the shell's roster asks Chat to join, delivered to a window process
+/// as the dispatch delivers it: the action answers the channel, and the window comes up showing
+/// it — its call,
 /// with the way in — rather than leaving the person on the sidebar. Showing the channel is what
 /// joins its call and takes the ask back (`chat_calls` holds the step a window takes there).
 #[test]
@@ -1244,8 +1245,15 @@ fn a_join_asked_from_outside_shows_the_channels_call() {
     let expected = format!("tl:{CHAT}:{id}");
     let mut ask = Map::new();
     ask.insert("channel".to_owned(), json!(id));
+    // The person pressed Join on the roster: the host that admitted the call attests their
+    // press, which is what lets a delivered call move the window (a script's or an agent's
+    // call leaves it as it was).
+    let pressed = ui::tilo_actions::ActionContext {
+        pressed: true,
+        ..ui::tilo_actions::ActionContext::default()
+    };
     let asked = session
-        .invoke(None, None, &root, &join, &ask)
+        .invoke(None, Some(&pressed), &root, &join, &ask)
         .expect("the ask runs");
     assert_eq!(
         asked.resources,
