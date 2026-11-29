@@ -139,17 +139,22 @@ impl Workspaces {
         .await
     }
 
-    /// Whether `app`'s `resource` of `workspace` is on its way here: this device holds part of
-    /// it and cannot read it whole yet. One it holds none of, or holds whole, is not arriving.
+    /// Whether `app`'s `resource` of `workspace` is on its way here: the device's own read of it
+    /// is neither whole nor absent. One it holds none of, or holds whole, is not arriving, and
+    /// neither is one a workspace it does not hold answers nothing for.
     pub(crate) async fn record_arriving(
         &self,
         workspace: &str,
         (app, resource): (&str, &str),
     ) -> bool {
-        let holds = self
-            .replica(workspace)
-            .is_some_and(|(peer, _)| crate::documents::holds(&peer, app, resource));
-        holds && !self.own_readable(workspace, (app, resource)).await
+        use tilo_peer_state::workspace_documents::DocumentRead;
+        match self
+            .own_read(workspace, (app, resource), &[], usize::MAX)
+            .await
+        {
+            Ok(DocumentRead::Whole { .. } | DocumentRead::Absent) | Err(_) => false,
+            Ok(_) => true,
+        }
     }
 
     /// `workspace`'s policy as this device reads it, off the replica its own reads answer from:
