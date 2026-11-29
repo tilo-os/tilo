@@ -878,7 +878,19 @@ impl Workspaces {
             } else {
                 collab_types::EVERY_MEMBER.to_owned()
             };
+            // Founded as every holder founds the record in this workspace, and filled on top of
+            // that: a holder opening it starts from the same founding, so its containers are the
+            // ones the copy wrote into rather than others beside them, which it would read as
+            // empty.
+            let founding = self
+                .store_of(&mut hosted)
+                .founding(kind, id)
+                .map_err(|error| error.to_string())?;
             let mut moved = automerge::AutoCommit::new();
+            if let Some(founding) = founding {
+                tilo_automerge::ApplyIncoming::apply_incoming(&mut moved, founding)
+                    .map_err(|error| error.to_string())?;
+            }
             tilo_resource::evolution::copy_into(held, &mut moved)
                 .map_err(|error| error.to_string())?;
             moved.commit_with(
