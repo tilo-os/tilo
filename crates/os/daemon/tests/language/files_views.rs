@@ -20,8 +20,10 @@ const FOLDER: &str = "Launch plan";
 /// The lines the Files window of the device's workspace shows an agent, asked as the person's own
 /// agent asks it.
 async fn view(session: &Session<'_>, workspace: &str) -> String {
-    // A window still opening answers that its read waits, or shows that it is starting: it is
-    // read again, as an agent does, while a device under load takes its time to start the app.
+    // A window still opening answers that its read waits, shows that it is starting, or has no
+    // frame to read yet: it is read again, as an agent does, while a device under load takes its
+    // time to start the app and draw it. What the window shows is also what it publishes the
+    // actions of, so a frame here is a window whose actions are on their way.
     let deadline = Instant::now() + std::time::Duration::from_secs(60);
     loop {
         let (lines, _failed) = said(
@@ -32,10 +34,14 @@ async fn view(session: &Session<'_>, workspace: &str) -> String {
         let starting = lines.contains("Files is starting");
         // A read still under way is no failure: it says so in its words, and is read again.
         let under_way = lines.contains("not finished yet");
-        if !under_way && !starting {
+        let drawn = !lines.trim().is_empty();
+        if drawn && !under_way && !starting {
             return lines;
         }
-        assert!(under_way || starting, "the window never reads: {lines}");
+        assert!(
+            under_way || starting || !drawn,
+            "the window never reads: {lines}"
+        );
         assert!(Instant::now() < deadline, "the window never reads: {lines}");
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
@@ -278,7 +284,11 @@ async fn runs(session: &Session<'_>, workspace: &str, action: &str, args: Value)
     assert!(!failed, "the window runs {action} with {args}: {said}");
 }
 
-/// [`runs`] as the window answered it: its words and whether it refused.
+/// [`runs`] as the window answered it: its words and whether it refused. A window still taking
+/// its time answers that its call waits, and is asked again; a window that has drawn a frame
+/// whose actions it has not published yet is asked again too — until it publishes them the
+/// workspace answers `not_offered`, naming the app whose surface declares the action. Nothing
+/// ran in either case, so asking again runs the action once.
 async fn tried(
     session: &Session<'_>,
     workspace: &str,
@@ -292,7 +302,12 @@ async fn tried(
                 .tool(workspace, "tilo_do", &json!({"path": action, "args": args}))
                 .await,
         );
-        if !said.contains("not finished yet") {
+        // Only a call the window has not published the action for yet: one it never offers reads
+        // as not offered for the caller, and is answered as it is.
+        let unread = said.contains("not finished yet");
+        let unpublished =
+            said.contains("not_offered:") && said.contains("isn't offered to you here");
+        if !unread && !unpublished {
             return (said, failed);
         }
         assert!(
