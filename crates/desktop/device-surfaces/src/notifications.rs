@@ -2,6 +2,9 @@
 
 use tilo_resource::Effect;
 
+// The centre's verbs are the session's own: each is carried out where the person's notifications
+// and priority contacts are kept.
+
 /// What the centre resource offers: what a notification kept there does.
 #[derive(Clone, Debug, PartialEq, Effect)]
 #[effect(operation = "so.tilo.session.notifications")]
@@ -303,4 +306,21 @@ pub fn surface() -> tilo_resource::surface::Surface {
         "notifications",
         "Notifications",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_centre_offers_the_priority_contacts() {
+        let ids: Vec<String> = CentreAction::specs()
+            .into_iter()
+            .map(|spec| spec.id.clone())
+            .collect();
+        assert!(
+            ids.iter().any(|id| id == "set-priority-contacts"),
+            "the centre offers the verb: {ids:?}"
+        );
+    }
 }

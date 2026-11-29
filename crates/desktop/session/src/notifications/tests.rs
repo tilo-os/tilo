@@ -2008,7 +2008,7 @@ fn the_centre_keeps_the_people_whose_messages_may_break_through() {
     let mut served = Served::new(rig.bridge.clone());
     served
         .invoke(
-            "notifications",
+            RESOURCE,
             "set-priority-contacts",
             arguments.as_object().expect("an object"),
         )
