@@ -12,30 +12,30 @@
 view workspaces() {
     state name: Text = ""
     // The cards stand in the shell's page, as the overview's do: their corners round, and a card
-    // on the window's edge has them cut by it. The page fills the band, so what it holds scrolls
-    // inside it: a phone cannot show every workspace and the person's whole Tilo at once.
+    // on the window's edge has them cut by it. The page keeps its gutter and stands as tall as
+    // what it holds; the band's own scroll moves it, so a phone scrolls the whole page down to the
+    // person's Tilo at its foot. A scroll of the page's own would nest inside that one, and a
+    // scroller asked to fill a page that hugs its content has no room to take.
     page(full) {
-        scroll(axis: .vertical, fill) {
-            stack(gap: .section) {
-                ui.Text("Workspaces", role: .title)
-                grid(min: 18rem) {
-                    for w in layout.workspaces.sort_by(w -> w.name) {
-                        workspace_card(w)
-                    }
+        stack(gap: .section) {
+            ui.Text("Workspaces", role: .title)
+            grid(min: 18rem) {
+                for w in layout.workspaces.sort_by(w -> w.name) {
+                    workspace_card(w)
                 }
-                row(gap: .related, align: .end, wrap: true) {
-                    ui.TextInput(bind: name, placeholder: "Name a new workspace", fill) {
-                        on submit: session.new_workspace(name: name).then(set(name, ""))
-                    }
-                    ui.Button("Create", icon: .plus, role: .primary) {
-                        on press: session.new_workspace(name: name)
-                    }
-                    ui.Button("Join a workspace", icon: .users) {
-                        on press: session.join_workspace()
-                    }
-                }
-                your_tilo()
             }
+            row(gap: .related, align: .end, wrap: true) {
+                ui.TextInput(bind: name, placeholder: "Name a new workspace", fill) {
+                    on submit: session.new_workspace(name: name).then(set(name, ""))
+                }
+                ui.Button("Create", icon: .plus, role: .primary) {
+                    on press: session.new_workspace(name: name)
+                }
+                ui.Button("Join a workspace", icon: .users) {
+                    on press: session.join_workspace()
+                }
+            }
+            your_tilo()
         }
     }
 }
