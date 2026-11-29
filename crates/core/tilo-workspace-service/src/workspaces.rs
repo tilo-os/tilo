@@ -3579,6 +3579,14 @@ impl Workspaces {
         if author == own && only_a_notice(&message) {
             return Ok(None);
         }
+        // Asked for before anything takes the write: a store record's write is the store's, which
+        // waits for the surface as the record's write does, and asks no one for it.
+        if let neighbour_wire::NeighbourMsg::AppDocument {
+            app_id, envelope, ..
+        } = &message
+        {
+            self.note_named_surface(workspace, app_id, envelope.surface.as_ref());
+        }
         self.absorb_notice(workspace, author, message, carried)
             .await
     }
@@ -3613,7 +3621,6 @@ impl Workspaces {
             return Ok(());
         };
         let (app_id, document_id) = (app_id.clone(), document_id.clone());
-        self.note_named_surface(workspace, &app_id, envelope.surface.as_ref());
         let held = self
             .workspace(workspace)
             .await
