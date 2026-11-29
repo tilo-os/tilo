@@ -464,6 +464,34 @@ class ThePageItWrites(unittest.TestCase):
         self.assertIn("0 held", page)
         self.assertIn("no control for it", page.replace("stopped: no control for it", "no control for it"))
 
+    def test_a_step_that_answered_a_question_or_read_an_action_says_what_it_found(self):
+        """Two ops record `answered`: the question a walk answered (`resolution`), and the
+        read whose answer it held (`read` and `is`). The page says each in its own words, and
+        a read's record — which names no resolution — is no crash."""
+        import tempfile
+        out = Path(tempfile.mkdtemp(prefix="app-walk-test-"))
+        report = {
+            "walk": "api-tester",
+            "steps": [
+                {"id": "send", "said": "Send a request"},
+                {"id": "status", "said": "Read the status it came back with"},
+            ],
+            "variants": {"rust": {"app": "so.tilo.api-tester", "session_start_ms": 1200, "steps": [
+                dict(id="send", said="Send a request",
+                     ops=[{"answer": "approve", "found": {
+                         "answered": "Send GET example.com?", "resolution": "approve",
+                         "question": "inv-1"}}]),
+                dict(id="status", said="Read the status it came back with",
+                     ops=[{"read": {"app": "so.tilo.api-tester", "operation": "read"},
+                           "found": {"read": "so.tilo.api-tester read",
+                                     "is": {"status": 200, "body": {"ok": True}},
+                                     "answered": "{\"status\": 200, \"body\": {\"ok\": true}}"}}]),
+            ]}},
+        }
+        page = walk.write_report(report, out).read_text()
+        self.assertIn("answered Send GET example.com? with approve", page)
+        self.assertIn('so.tilo.api-tester read answered: status: 200, body: {"ok": true}', page)
+
 
 def found(*steps, live="rust", variant="rust"):
     """A summary as the walk writes one: `steps` are (id, walked, took_ms[, controls])."""

@@ -4737,8 +4737,13 @@ def step_found(record: dict) -> str:
             said.append(f"search rows {found['rows']}")
         elif "questions" in found:
             said.append(f"asked {len(found['questions'] or [])} question(s)")
-        elif "answered" in found:
+        elif "resolution" in found:
             said.append(f"answered {found['answered']} with {found['resolution']}")
+        elif "answered" in found:
+            # A read: the action it called, and the values it held the answer to.
+            held = ", ".join(f"{path}: {json.dumps(value, ensure_ascii=False)}"
+                             for path, value in (found.get("is") or {}).items())
+            said.append(f"{found.get('read') or 'the read'} answered{': ' + held if held else ''}")
         elif "actions" in found:
             named = found["actions"]
             if isinstance(named, int):
