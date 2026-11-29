@@ -50,6 +50,15 @@ while [ "$index" -lt "${#extra_cargo_args[@]}" ]; do
     index=$((index + 1))
 done
 THIN_APP_WRAPPER=/proc/self/cwd/tools/ci/rustc-thin-app-wrapper.sh
+# The dylib's linker is runtime-dylib-lazy-link.py, and what it generates is the runtime's lazy
+# loader: a change to it must relink what it links. Cargo fingerprints a `-C linker=` path, not
+# the script's content, so the wrapper is given a copy named by that content: a changed script is
+# a changed linker path and the runtime links again, where the old one would have been reused.
+lazy_link_sha=$(sha256sum "$REPO/tools/ci/runtime-dylib-lazy-link.py" | cut -c1-16)
+lazy_link_dir="$TARGET_DIR/lazy-link/$lazy_link_sha"
+mkdir -p "$lazy_link_dir"
+install -m 0755 "$REPO/tools/ci/runtime-dylib-lazy-link.py" "$lazy_link_dir/runtime-dylib-lazy-link.py"
+export TILO_LAZY_LINK_SCRIPT="$lazy_link_dir/runtime-dylib-lazy-link.py"
 # Whether this runs in a t job, which gives every compile its own wrapper and the compiler cache
 # (RUSTC_WRAPPER, with T_CACHE_SOCKET). The job's cargo is plain cargo behind that wrapper, and
 # takes the size wrapper below as configuration; `t cargo`'s own front end refuses it before any
