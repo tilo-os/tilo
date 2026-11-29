@@ -231,6 +231,7 @@ session-access-set-agent-answer = Beantworten, was ein Agent in einer App tun da
 session-access-reset-agent-answers = Die Antworten eines Agenten auf seine Zulassung zurückstellen
 session-access-reset-agent-exception = Vor einer immer erlaubten Aktion wieder fragen
 session-access-grant = Jemandem eine Berechtigung über seine Rolle hinaus geben
+session-access-grant-drives = Einer App erlauben, eines deiner Geräte zu steuern
 session-access-transfer-ownership = Den Arbeitsbereich einem anderen Mitglied übergeben
 session-access-review-activity = Nachsehen, was im Arbeitsbereich getan wurde
 session-access-add-emoji = Ein Bild zu den Emoji des Arbeitsbereichs hinzufügen

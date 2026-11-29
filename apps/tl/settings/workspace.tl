@@ -20,6 +20,9 @@ view workspace_pane() {
     state grant_expiry: Text = ""
     state grant_day: Option<Time> = .none
     state grant_at: Option<Time> = .none
+    // A drive the composer gives: the device it is for, and the kinds of action it covers.
+    state drive_target: Text = ""
+    state drive_kinds: Text = "read"
     // The change asked about before it is made: handing the workspace over, or taking a
     // permission back.
     state confirming_transfer: Bool = false
@@ -505,9 +508,13 @@ view workspace_pane() {
                         on press: workspace.access.review_activity()
                     }
                 }
-                let subject = gov.subjects.find(x -> x.key == grant_who) ?? gov.subjects.first()
                 let permission = gov.permissions.find(x -> x.key == grant_what)
                     ?? gov.permissions.first()
+                let what = permission?.key ?? ""
+                let apps = gov.subjects.filter(x -> x.key.starts_with("app:"))
+                let subjects = if what == "drives" { apps } else { gov.subjects }
+                let subject = subjects.find(x -> x.key == grant_who) ?? subjects.first()
+                let device = gov.holders.find(x -> x.device == drive_target) ?? gov.holders.first()
                 let lasts = if grant_expiry == "" {
                     gov.expiries.first()?.key ?? ""
                 } else { grant_expiry }
@@ -523,8 +530,8 @@ view workspace_pane() {
                         if subject != .none {
                             ui.Dropdown(
                                 bind: grant_who,
-                                options: gov.subjects.map(x -> x.label),
-                                values: gov.subjects.map(x -> x.key),
+                                options: subjects.map(x -> x.label),
+                                values: subjects.map(x -> x.key),
                                 caption: "Who",
                             )
                         }
@@ -534,34 +541,107 @@ view workspace_pane() {
                                 options: gov.permissions.map(x -> x.label),
                                 values: gov.permissions.map(x -> x.key),
                                 caption: "What it allows",
-                            )
-                        }
-                    }
-                    ui.Text("For how long", role: .caption, secondary: true)
-                    ui.ToggleGroup(label: "For how long") {
-                        for choice in gov.expiries {
-                            ui.Segment(choice.label, chosen: choice.key == lasts) {
-                                on press: set(grant_expiry, choice.key)
+                            ) {
+                                // Driving picks the app and the device it would use first, so the
+                                // composer names them on its faces before the person chooses.
+                                on change(picked): set(
+                                        grant_what,
+                                        gov.permissions
+                                            .find(
+                                                x -> x.key == picked or x.label == picked,
+                                            )
+                                            ?.key
+                                            ?? "",
+                                    )
+                                    .then(
+                                        set(
+                                            grant_who,
+                                            if gov.permissions
+                                                .find(
+                                                    x -> x.key == picked or x.label == picked,
+                                                )
+                                                ?.key
+                                                == "drives" {
+                                                apps.first()?.key ?? ""
+                                            } else { gov.subjects.first()?.key ?? "" },
+                                        ),
+                                    )
+                                    .then(
+                                        set(
+                                            drive_target,
+                                            if gov.permissions
+                                                .find(
+                                                    x -> x.key == picked or x.label == picked,
+                                                )
+                                                ?.key
+                                                == "drives" {
+                                                gov.holders.first()?.device ?? ""
+                                            } else { drive_target },
+                                        ),
+                                    )
                             }
                         }
                     }
-                    if lasts == "until" {
-                        row(gap: .related, align: .center, wrap: true) {
-                            ui.DateField(label: "Ends on", optional: true) {
-                                on change(picked: Time): set(grant_day, .some(picked))
-                            }
-                            ui.TimePicker(bind: grant_at, label: "At", step: 15)
+                    if what == "drives" {
+                        if device == .none {
+                            ui.Text("No device to drive yet.", role: .caption, secondary: true)
                         }
-                    }
-                    row(gap: .related) {
-                        ui.Button("Grant", role: .primary) {
-                            on press: grant_permission(
-                                subject?.key ?? "",
-                                permission?.key ?? "",
-                                lasts,
-                                grant_day,
-                                grant_at,
-                            )
+                        row(gap: .related, align: .start, wrap: true) {
+                            if device != .none {
+                                ui.Dropdown(
+                                    bind: drive_target,
+                                    options: gov.holders.map(x -> x.name),
+                                    values: gov.holders.map(x -> x.device),
+                                    caption: "The device",
+                                )
+                            }
+                        }
+                        ui.Text("What it may do there", role: .caption, secondary: true)
+                        ui.ToggleGroup(label: "What it may do there") {
+                            ui.Segment("Read", chosen: drive_kinds == "read") {
+                                on press: set(drive_kinds, "read")
+                            }
+                            ui.Segment("Everything", chosen: drive_kinds == "all") {
+                                on press: set(drive_kinds, "all")
+                            }
+                        }
+                        row(gap: .related) {
+                            ui.Button("Grant", role: .primary) {
+                                on press: grant_drive(
+                                    gov.workspace,
+                                    app_id(subject?.key ?? ""),
+                                    device?.device ?? "",
+                                    drive_kinds,
+                                )
+                            }
+                        }
+                    } else {
+                        ui.Text("For how long", role: .caption, secondary: true)
+                        ui.ToggleGroup(label: "For how long") {
+                            for choice in gov.expiries {
+                                ui.Segment(choice.label, chosen: choice.key == lasts) {
+                                    on press: set(grant_expiry, choice.key)
+                                }
+                            }
+                        }
+                        if lasts == "until" {
+                            row(gap: .related, align: .center, wrap: true) {
+                                ui.DateField(label: "Ends on", optional: true) {
+                                    on change(picked: Time): set(grant_day, .some(picked))
+                                }
+                                ui.TimePicker(bind: grant_at, label: "At", step: 15)
+                            }
+                        }
+                        row(gap: .related) {
+                            ui.Button("Grant", role: .primary) {
+                                on press: grant_permission(
+                                    subject?.key ?? "",
+                                    permission?.key ?? "",
+                                    lasts,
+                                    grant_day,
+                                    grant_at,
+                                )
+                            }
                         }
                     }
                 }
@@ -931,6 +1011,27 @@ fn grant_ends(day: Option<Time>, at: Option<Time>, moment: Time) -> Option<Int> 
         }
     }
     return .none
+}
+
+/// Let `app` drive the device `device` here, for `kinds` of action, through the access verb that
+/// asks the workspace's own app-grant action: the change is the workspace's, decided where it is
+/// made, and the page stays UI over it.
+action grant_drive(scope: Text, package: Text, device: Text, kinds: Text) (
+    label: "Let an app drive a device",
+) {
+    require package != "" and device != "" "Choose the app and the device it may drive"
+    workspace.access.set_drive(
+        workspace: scope,
+        app: package,
+        device: device,
+        kinds: kinds,
+        allowed: true,
+    )
+}
+
+/// The app a subject names, `app:<id>`, by its package id.
+fn app_id(subject: Text) -> Text {
+    if subject.starts_with("app:") { subject.slice(4, subject.len()) } else { subject }
 }
 
 /// One of the workspace's own roles: its name, and a field to rename it.

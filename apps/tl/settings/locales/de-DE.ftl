@@ -3111,6 +3111,10 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-ends-on = Endet am
     .w-at = Um
     .w-grant = Geben
+    .w-no-device-to-drive-yet = Noch kein Gerät, das gesteuert werden kann.
+    .w-the-device = Das Gerät
+    .w-what-it-may-do-there = Was es dort tun darf
+    .w-everything = Alles
 
 d-2tais4qi = Eine Berechtigung geben
     .doc = Gibt `subject` die Berechtigung `permission`, so lange wie `lasts` sagt: eine bis `until` endet an `day` zur Uhrzeit `at` und wird gegeben, sobald beides gewählt ist und noch bevorsteht.
@@ -3122,6 +3126,15 @@ d-2tais4qi-lasts = Dauer
 d-2tais4qi-day = Tag
 d-2tais4qi-at = Uhrzeit
 d-sjdkuule = Eine Berechtigung geben
+
+d-vgmus4wu = Einer App erlauben, ein Gerät zu steuern
+    .doc = Lässt `app` das Gerät `device` hier für `kinds` Arten von Aktionen steuern: eine Berechtigung am Knoten des Geräts, als diese Person, zurückgenommen über die Berechtigung, als die sie aufgeführt ist.
+    .w-choose-the-app-and-the-device = Wähle die App und das Gerät, das sie steuern darf
+d-vgmus4wu-scope = Arbeitsbereich
+d-vgmus4wu-package = App
+d-vgmus4wu-device = Gerät
+d-vgmus4wu-kinds = Arten
+d-5ka2trfc = Einer App erlauben, ein Gerät zu steuern
 
 d-fcqtve2r = Antwort hier gesetzt
     .w-set-here = Hier gesetzt

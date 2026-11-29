@@ -1788,7 +1788,13 @@ fn grant_composer(workspace: &Workspace, person: &str) -> (Vec<Value>, Vec<Value
             .map(|(key, label)| serde_json::json!({"key": key, "label": label}))
             .collect()
     };
-    let permissions = choices(tilo_session_core::desktop::workspace_settings::grant_choices());
+    let mut permissions = choices(tilo_session_core::desktop::workspace_settings::grant_choices());
+    // Driving one of the person's devices, which the composer gives to an app for a device and
+    // a set of kinds rather than for a lifetime.
+    permissions.push(serde_json::json!({
+        "key": "drives",
+        "label": t("session-access-grant-drives"),
+    }));
     let expiries = choices(tilo_session_core::desktop::workspace_settings::lifetime_choices());
     (subjects, permissions, expiries)
 }

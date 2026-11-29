@@ -71,7 +71,8 @@ const ACCESS: &str = r#"{
     "permissions": [
       {"key": "network", "label": "Reach the network"},
       {"key": "read-files", "label": "Read the workspace's files"},
-      {"key": "edit-files", "label": "Change the workspace's files"}
+      {"key": "edit-files", "label": "Change the workspace's files"},
+      {"key": "drives", "label": "Let an app drive one of your devices"}
     ],
     "expiries": [
       {"key": "always", "label": "Always"},
@@ -324,6 +325,60 @@ fn a_permission_is_granted_from_the_composer() {
                 .map(|(_, value)| value.clone()),
             Some(value),
             "the grant names {named}: {asked:?}"
+        );
+    }
+}
+
+/// One of the composer's kinds is a drive: an app, a device of the person's, and the kinds of
+/// action it covers, given through the workspace's own verb and not a lifetime.
+#[test]
+fn an_app_is_let_drive_a_device_from_the_composer() {
+    let (host, mut view) = access_page();
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    let dropdown = |view: &tilolang_runtime::ViewInstance, caption: &str| {
+        view.tree()
+            .of_kind("ui.Dropdown")
+            .into_iter()
+            .find(|node| node.props.get("caption") == Some(&Value::text(caption)))
+            .expect("the composer's dropdown")
+            .key
+            .clone()
+    };
+    let what = dropdown(&view, "What it allows");
+    view.edit(&what, &Value::text("drives"))
+        .expect("the drive is chosen");
+    view.poll_patches().expect("the drive's fields draw");
+    let device = dropdown(&view, "The device");
+    view.edit(&device, &Value::text("aa11"))
+        .expect("the device is chosen");
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Segment", "Everything"),
+    )
+    .expect("everything there is chosen");
+    view.press_answering(
+        &host,
+        &me(),
+        &crate::fixtures::labelled(view.tree(), "ui.Button", "Grant"),
+    )
+    .expect("the app may drive the device");
+    let asked = sent.last_args_on("tilo.workspace", "set-drive");
+    for (named, value) in [
+        ("workspace", Value::text("ws-1")),
+        ("app", Value::text("so.tilo.notes")),
+        ("device", Value::text("aa11")),
+        ("kinds", Value::text("all")),
+        ("allowed", Value::Bool(true)),
+    ] {
+        assert_eq!(
+            asked
+                .iter()
+                .find(|(asked, _)| asked == named)
+                .map(|(_, value)| value.clone()),
+            Some(value),
+            "the drive names {named}: {asked:?}"
         );
     }
 }

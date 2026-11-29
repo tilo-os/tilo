@@ -222,6 +222,7 @@ session-access-set-agent-answer = Answer what an agent may do in an app
 session-access-reset-agent-answers = Return an agent's answers to its admission
 session-access-reset-agent-exception = Ask again before an action it was always allowed
 session-access-grant = Give someone a permission beyond their role
+session-access-grant-drives = Let an app drive one of your devices
 session-access-transfer-ownership = Hand the workspace to another member
 session-access-review-activity = Review what was done in the workspace
 session-access-add-emoji = Add a picture to the workspace's emoji
