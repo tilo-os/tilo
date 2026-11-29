@@ -390,11 +390,13 @@ impl ContextMenu {
         let tokens = &theme.tokens;
         // Concentric with the panel it is inset in, never under 4.
         let radius = (panel_radius - PADDING).max(4.0);
-        // A field well is the raised level, which needs no edge.
+        // A field well is the raised level on the panel, which needs no edge.
         scene.fill(
             vello::peniko::Fill::NonZero,
             transform,
-            tokens.colors.surfaces.raised,
+            tokens
+                .colors
+                .raised_on(tilo_ui_base::chrome::panel_ground(theme)),
             None,
             &vello::kurbo::RoundedRect::from_rect(field, radius),
         );

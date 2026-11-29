@@ -447,13 +447,20 @@ pub fn desktop_ground(theme: &Theme) -> Color {
 /// itself, so the ground is walked away from it (same luminance reasoning
 /// as [`Colors::hairline_on`]) until it clears the shell and the window;
 /// [`PANEL_BORDER_ALPHA`] is the edge half of the same fix.
+///
+/// Under Reduce transparency nothing shows through to set a floating surface apart from the window
+/// it floats over, so it takes the raised level buttons and fields stand out from the window with.
 pub fn panel_ground(theme: &Theme) -> Color {
     use crate::a11y::relative_luminance;
     let colors = &theme.tokens.colors;
     let base = colors.surfaces.base;
     let declared = colors.surfaces.overlay;
     if !colors.palette.high_contrast {
-        return declared;
+        return if theme.reduce_transparency && !theme.forced_colors {
+            colors.surfaces.raised
+        } else {
+            declared
+        };
     }
     let grounds = [base, colors.surfaces.content];
     let clears = |c: Color| {
