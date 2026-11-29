@@ -1050,6 +1050,45 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase an_overflowing_view_settles_without_a_thumb;
+    {
+        use crate::time::testing::with_monotonic_time;
+        use tilo_ui_controls::widget::scrollbar::BAR_HOLD_MS;
+        // Content that really overflows, as a dock does on a phone: once the frame has settled
+        // and nobody is scrolling or reaching for it, no bar shows.
+        let mut s = both(1200.0, 300.0);
+        assert!(s.horizontal_overflows(), "the content runs past the view");
+        let start = crate::time::now();
+        with_monotonic_time(start, || {
+            assert_eq!(
+                s.bar_opacity_at(start, false),
+                0.0,
+                "nothing has asked for the bar: it is not drawn on the frame the overflow is known"
+            );
+        });
+        // A wheel scroll shows it, and it is gone once the hold and the fade have passed.
+        assert!(s.on_wheel(
+            &MouseScrollDelta::LineDelta(-1.0, 0.0),
+            TouchPhase::Moved,
+            false,
+            1.0
+        ));
+        with_monotonic_time(start, || {
+            assert!(
+                s.bar_opacity_at(start, false) > 0.9,
+                "a scroll shows the bar"
+            );
+        });
+        let settled = start + Duration::from_millis(BAR_HOLD_MS + 1_000);
+        with_monotonic_time(settled, || {
+            assert_eq!(
+                s.bar_opacity_at(settled, false),
+                0.0,
+                "settled, the overflowing view shows no thumb"
+            );
+        });
+    }
+
     phase a_hugging_body_shows_every_tile_and_keeps_no_gutter;
     {
         use crate::widget::arrange::{Align, Distribute, Row as ArrangeRow, Stack as ArrangeStack};
