@@ -60,6 +60,8 @@ impl LegendConventions {
     }
 }
 
+/// The keycaps `ui.InputHint` declares, drawn as that component's part.
+#[tilo_ui_base::component::not_a_component(part, "the keycaps `ui.InputHint` draws")]
 pub struct InputHint {
     binding: InputBinding,
     platform: PlatformConventions,

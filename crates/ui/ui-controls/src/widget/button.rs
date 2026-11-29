@@ -2890,11 +2890,15 @@ impl Widget for Button {
     }
 
     fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {
-        if self.takes(point) {
-            Some(winit::window::CursorIcon::Pointer)
-        } else {
-            None
-        }
+        // The pointer says where the face was drawn; the press is the whole box layout gave the
+        // button (see `takes`), so the corner of an inset face is still the button's to press.
+        let shown = match &self.painted_hit {
+            Some(hit) => {
+                tilo_ui_base::part_paint::hit_contains(hit, point - self.rect.origin().to_vec2())
+            }
+            None => self.hit_rect().contains(point),
+        };
+        shown.then_some(winit::window::CursorIcon::Pointer)
     }
 
     fn is_focusable(&self) -> bool {
