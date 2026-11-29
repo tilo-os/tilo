@@ -4109,15 +4109,11 @@ doc = false
 "alloc-stdlib-0_2_2" = { package = "alloc-stdlib", version = "^0.2.2", default-features = false, features = [] }
 "allocator-api2-0_2_21" = { package = "allocator-api2", version = "^0.2.21", default-features = false, features = ["alloc"] }
 "annotate-snippets-0_11_5" = { package = "annotate-snippets", version = "^0.11.5", default-features = false, features = ["default"] }
-"anstream-1_0_0" = { package = "anstream", version = "^1.0.0", default-features = false, features = ["auto", "default", "wincon"] }
 "anstyle-1_0_13" = { package = "anstyle", version = "^1.0.13", default-features = false, features = ["default", "std"] }
-"anstyle-parse-1_0_0" = { package = "anstyle-parse", version = "^1.0.0", default-features = false, features = ["default", "utf8"] }
-"anstyle-query-1_1_5" = { package = "anstyle-query", version = "^1.1.5", default-features = false, features = [] }
 "anyhow-1_0_103" = { package = "anyhow", version = "^1.0.103", default-features = false, features = ["default", "std"] }
 "approx-0_5_1" = { package = "approx", version = "^0.5.1", default-features = false, features = [] }
 "ar_archive_writer-0_5_3" = { package = "ar_archive_writer", version = "^0.5.3", default-features = false, features = [] }
 "arbitrary-1_5_0" = { package = "arbitrary", version = "^1.5.0", default-features = false, features = [] }
-"arboard-3_7_0" = { package = "arboard", version = "^3.7.0", default-features = false, features = ["core-graphics", "image", "image-data", "wayland-data-control", "windows-sys", "wl-clipboard-rs"] }
 "arc-swap-1_9_2" = { package = "arc-swap", version = "^1.9.2", default-features = false, features = [] }
 "argon2-0_6_0" = { package = "argon2", version = "^0.6.0", default-features = false, features = ["alloc"] }
 "arrayref-0_3_9" = { package = "arrayref", version = "^0.3.9", default-features = false, features = [] }
@@ -4126,7 +4122,6 @@ doc = false
 "asn1-rs-0_7_1" = { package = "asn1-rs", version = "^0.7.1", default-features = false, features = ["datetime", "default", "std", "time"] }
 "asn1-rs-derive-0_6_0" = { package = "asn1-rs-derive", version = "^0.6.0", default-features = false, features = [] }
 "asn1-rs-impl-0_2_0" = { package = "asn1-rs-impl", version = "^0.2.0", default-features = false, features = [] }
-"async-broadcast-0_7_2" = { package = "async-broadcast", version = "^0.7.2", default-features = false, features = [] }
 "async-channel-2_5_0" = { package = "async-channel", version = "^2.5.0", default-features = false, features = ["default", "std"] }
 "async-compression-0_4_39" = { package = "async-compression", version = "^0.4.39", default-features = false, features = ["brotli", "gzip", "tokio"] }
 "async-recursion-1_1_1" = { package = "async-recursion", version = "^1.1.1", default-features = false, features = [] }
@@ -4188,17 +4183,13 @@ doc = false
 "cipher-0_4_4" = { package = "cipher", version = "^0.4.4", default-features = false, features = ["zeroize"] }
 "cipher-0_5_2" = { package = "cipher", version = "^0.5.2", default-features = false, features = ["alloc", "block-buffer", "block-padding", "rand_core", "stream-wrapper", "zeroize"] }
 "clang-sys-1_8_1" = { package = "clang-sys", version = "^1.8.1", default-features = false, features = ["clang_10_0", "clang_11_0", "clang_3_5", "clang_3_6", "clang_3_7", "clang_3_8", "clang_3_9", "clang_4_0", "clang_5_0", "clang_6_0", "clang_7_0", "clang_8_0", "clang_9_0", "libloading", "runtime"] }
-"clap-4_6_1" = { package = "clap", version = "^4.6.1", default-features = false, features = ["color", "default", "derive", "error-context", "help", "std", "suggestions", "usage"] }
-"clap_builder-4_6_0" = { package = "clap_builder", version = "^4.6.0", default-features = false, features = ["color", "error-context", "help", "std", "suggestions", "usage"] }
 "clap_derive-4_6_1" = { package = "clap_derive", version = "^4.6.1", default-features = false, features = ["default"] }
-"clap_lex-1_0_0" = { package = "clap_lex", version = "^1.0.0", default-features = false, features = [] }
 "cmake-0_1_58" = { package = "cmake", version = "^0.1.58", default-features = false, features = [] }
 "cmov-0_5_4" = { package = "cmov", version = "^0.5.4", default-features = false, features = [] }
 "cobs-0_3_0" = { package = "cobs", version = "^0.3.0", default-features = false, features = [] }
 "codespan-reporting-0_13_1" = { package = "codespan-reporting", version = "^0.13.1", default-features = false, features = [] }
 "color-0_3_3" = { package = "color", version = "^0.3.3", default-features = false, features = ["bytemuck", "std"] }
 "color_quant-1_1_0" = { package = "color_quant", version = "^1.1.0", default-features = false, features = [] }
-"colorchoice-1_0_4" = { package = "colorchoice", version = "^1.0.4", default-features = false, features = [] }
 "comemo-macros-0_5_1" = { package = "comemo-macros", version = "^0.5.1", default-features = false, features = [] }
 "compression-codecs-0_4_36" = { package = "compression-codecs", version = "^0.4.36", default-features = false, features = ["brotli", "flate2", "gzip", "memchr"] }
 "compression-core-0_4_31" = { package = "compression-core", version = "^0.4.31", default-features = false, features = [] }
@@ -4278,7 +4269,6 @@ doc = false
 "displaydoc-0_2_5" = { package = "displaydoc", version = "^0.2.5", default-features = false, features = ["default", "std"] }
 "dlib-0_5_3" = { package = "dlib", version = "^0.5.3", default-features = false, features = [] }
 "document-features-0_2_12" = { package = "document-features", version = "^0.2.12", default-features = false, features = ["default"] }
-"downcast-rs-1_2_1" = { package = "downcast-rs", version = "^1.2.1", default-features = false, features = ["default", "std"] }
 "downcast-rs-2_0_2" = { package = "downcast-rs", version = "^2.0.2", default-features = false, features = ["default", "std", "sync"] }
 "ecdsa-0_16_9" = { package = "ecdsa", version = "^0.16.9", default-features = false, features = ["alloc", "arithmetic", "der", "digest", "hazmat", "pem", "pkcs8", "rfc6979", "signing", "spki", "std", "verifying"] }
 "ecdsa-0_17_0" = { package = "ecdsa", version = "^0.17.0", default-features = false, features = ["algorithm", "alloc", "default", "der", "digest", "getrandom", "pem", "pkcs8", "spki", "std"] }
@@ -4316,7 +4306,6 @@ doc = false
 "ff-0_14_0" = { package = "ff", version = "^0.14.0", default-features = false, features = ["alloc"] }
 "filetime-0_2_27" = { package = "filetime", version = "^0.2.27", default-features = false, features = [] }
 "find-msvc-tools-0_1_9" = { package = "find-msvc-tools", version = "^0.1.9", default-features = false, features = [] }
-"fixedbitset-0_5_9" = { package = "fixedbitset", version = "^0.5.9", default-features = false, features = [] }
 "flagset-0_4_7" = { package = "flagset", version = "^0.4.7", default-features = false, features = [] }
 "flatbuffers-25_12_19" = { package = "flatbuffers", version = "^25.12.19", default-features = false, features = ["default", "std"] }
 "flate2-1_1_9" = { package = "flate2", version = "^1.1.9", default-features = false, features = ["any_impl", "any_zlib", "default", "miniz_oxide", "rust_backend", "zlib-rs"] }
@@ -4340,7 +4329,6 @@ doc = false
 "futures-core-0_3_34" = { package = "futures-core", version = "^0.3.34", default-features = false, features = ["alloc", "default", "std", "unstable"] }
 "futures-executor-0_3_34" = { package = "futures-executor", version = "^0.3.34", default-features = false, features = ["std"] }
 "futures-io-0_3_34" = { package = "futures-io", version = "^0.3.34", default-features = false, features = ["default", "std"] }
-"futures-lite-2_6_1" = { package = "futures-lite", version = "^2.6.1", default-features = false, features = ["alloc", "default", "fastrand", "futures-io", "parking", "race", "std"] }
 "futures-macro-0_3_34" = { package = "futures-macro", version = "^0.3.34", default-features = false, features = [] }
 "futures-sink-0_3_34" = { package = "futures-sink", version = "^0.3.34", default-features = false, features = ["alloc", "default", "std"] }
 "futures-task-0_3_34" = { package = "futures-task", version = "^0.3.34", default-features = false, features = ["alloc", "std", "unstable"] }
@@ -4448,7 +4436,6 @@ doc = false
 "iroh-metrics-derive-1_0_1" = { package = "iroh-metrics-derive", version = "^1.0.1", default-features = false, features = [] }
 "ironcalc_base-0_9_1" = { package = "ironcalc_base", version = "^0.9.1", default-features = false, features = [] }
 "irpc-derive-0_17_0" = { package = "irpc-derive", version = "^0.17.0", default-features = false, features = [] }
-"is_terminal_polyfill-1_70_2" = { package = "is_terminal_polyfill", version = "^1.70.2", default-features = false, features = ["default"] }
 "itertools-0_13_0" = { package = "itertools", version = "^0.13.0", default-features = false, features = ["default", "use_alloc", "use_std"] }
 "itertools-0_14_0" = { package = "itertools", version = "^0.14.0", default-features = false, features = ["default", "use_alloc", "use_std"] }
 "itertools-0_15_0" = { package = "itertools", version = "^0.15.0", default-features = false, features = ["default", "use_alloc", "use_std"] }
@@ -4464,7 +4451,6 @@ doc = false
 "khronos-egl-6_0_0" = { package = "khronos-egl", version = "^6.0.0", default-features = false, features = ["1_0", "1_1", "1_2", "1_3", "1_4", "1_5", "default", "dynamic", "libloading"] }
 "khronos_api-3_1_0" = { package = "khronos_api", version = "^3.1.0", default-features = false, features = [] }
 "kurbo-0_13_1" = { package = "kurbo", version = "^0.13.1", default-features = false, features = ["default", "std"] }
-"landlock-0_4_5" = { package = "landlock", version = "^0.4.5", default-features = false, features = [] }
 "lazy-regex-proc_macros-3_6_2" = { package = "lazy-regex-proc_macros", version = "^3.6.2", default-features = false, features = [] }
 "lazy_static-1_5_1" = { package = "lazy_static", version = "^1.5.1", default-features = false, features = ["spin", "spin_no_std"] }
 "leb128-0_2_5" = { package = "leb128", version = "^0.2.5", default-features = false, features = [] }
@@ -4516,7 +4502,6 @@ doc = false
 "nested_enum_utils-0_2_3" = { package = "nested_enum_utils", version = "^0.2.3", default-features = false, features = [] }
 "nix-0_31_4" = { package = "nix", version = "^0.31.4", default-features = false, features = ["default", "event", "feature", "fs", "ioctl", "memoffset", "mman", "mount", "poll", "process", "socket", "uio", "user"] }
 "nom-7_1_3" = { package = "nom", version = "^7.1.3", default-features = false, features = ["alloc", "default", "std"] }
-"nom-8_0_0" = { package = "nom", version = "^8.0.0", default-features = false, features = ["alloc", "default", "std"] }
 "nu-ansi-term-0_50_3" = { package = "nu-ansi-term", version = "^0.50.3", default-features = false, features = ["default", "std"] }
 "num-bigint-0_4_6" = { package = "num-bigint", version = "^0.4.6", default-features = false, features = ["default", "std"] }
 "num-bigint-0_5_1" = { package = "num-bigint", version = "^0.5.1", default-features = false, features = ["default", "rand_0_10", "rand_core_0_10", "std"] }
@@ -4539,8 +4524,6 @@ doc = false
 "openmls_serialization_helpers-0_1_0" = { package = "openmls_serialization_helpers", version = "^0.1.0", default-features = false, features = [] }
 "openmls_traits-0_6_0" = { package = "openmls_traits", version = "^0.6.0", default-features = false, features = ["default"] }
 "ordered-float-5_0_0" = { package = "ordered-float", version = "^5.0.0", default-features = false, features = ["default", "std"] }
-"ordered-stream-0_2_0" = { package = "ordered-stream", version = "^0.2.0", default-features = false, features = [] }
-"os_pipe-1_2_3" = { package = "os_pipe", version = "^1.2.3", default-features = false, features = ["io_safety"] }
 "ownedbytes-0_9_0" = { package = "ownedbytes", version = "^0.9.0", default-features = false, features = [] }
 "p256-0_13_2" = { package = "p256", version = "^0.13.2", default-features = false, features = ["alloc", "arithmetic", "default", "digest", "ecdh", "ecdsa", "ecdsa-core", "pem", "pkcs8", "sha2", "sha256", "std"] }
 "p256-0_14_0" = { package = "p256", version = "^0.14.0", default-features = false, features = ["alloc", "arithmetic", "default", "digest", "ecdh", "ecdsa", "ecdsa-core", "getrandom", "pem", "pkcs8", "precomputed-tables", "sha2", "sha256", "std"] }
@@ -4566,7 +4549,6 @@ doc = false
 "pest_derive-2_9_2" = { package = "pest_derive", version = "^2.9.2", default-features = false, features = ["default", "std"] }
 "pest_generator-2_9_2" = { package = "pest_generator", version = "^2.9.2", default-features = false, features = ["std"] }
 "pest_meta-2_9_2" = { package = "pest_meta", version = "^2.9.2", default-features = false, features = ["default"] }
-"petgraph-0_8_3" = { package = "petgraph", version = "^0.8.3", default-features = false, features = [] }
 "phf-0_12_1" = { package = "phf", version = "^0.12.1", default-features = false, features = [] }
 "phf-0_13_1" = { package = "phf", version = "^0.13.1", default-features = false, features = ["default", "macros", "phf_macros", "std"] }
 "phf_generator-0_13_1" = { package = "phf_generator", version = "^0.13.1", default-features = false, features = [] }
@@ -4685,13 +4667,11 @@ doc = false
 "salsa20-0_11_0" = { package = "salsa20", version = "^0.11.0", default-features = false, features = [] }
 "same-file-1_0_6" = { package = "same-file", version = "^1.0.6", default-features = false, features = [] }
 "schemars_derive-1_2_3" = { package = "schemars_derive", version = "^1.2.3", default-features = false, features = [] }
-"scoped-tls-1_0_1" = { package = "scoped-tls", version = "^1.0.1", default-features = false, features = [] }
 "scopeguard-1_2_0" = { package = "scopeguard", version = "^1.2.0", default-features = false, features = ["default", "use_std"] }
 "scrypt-0_12_0" = { package = "scrypt", version = "^0.12.0", default-features = false, features = [] }
 "seahash-4_1_0" = { package = "seahash", version = "^4.1.0", default-features = false, features = ["default"] }
 "sec1-0_7_3" = { package = "sec1", version = "^0.7.3", default-features = false, features = ["alloc", "default", "der", "pem", "pkcs8", "point", "std", "subtle", "zeroize"] }
 "sec1-0_8_1" = { package = "sec1", version = "^0.8.1", default-features = false, features = ["alloc", "ctutils", "default", "der", "pem", "point", "std", "subtle", "zeroize"] }
-"seccompiler-0_5_0" = { package = "seccompiler", version = "^0.5.0", default-features = false, features = [] }
 "self_cell-1_2_2" = { package = "self_cell", version = "^1.2.2", default-features = false, features = [] }
 "semver-1_0_27" = { package = "semver", version = "^1.0.27", default-features = false, features = ["default", "serde", "std"] }
 "serde-1_0_228" = { package = "serde", version = "^1.0.228", default-features = false, features = ["alloc", "default", "derive", "rc", "serde_derive", "std"] }
@@ -4787,19 +4767,14 @@ doc = false
 "tilo-action-types" = { path = "../../crates/platform/action-types", default-features = false, features = [] }
 "tilo-actions" = { path = "../../crates/core/actions", default-features = false, features = ["answer-reads", "asks", "document-read", "test-support"] }
 "tilo-advisory-lock" = { path = "../../crates/platform/advisory-lock", default-features = false, features = [] }
-"tilo-app-builder" = { path = "../../crates/lang/tilo-app-builder", default-features = false, features = [] }
 "tilo-app-fleet" = { path = "../../crates/desktop/app-fleet", default-features = false, features = [] }
 "tilo-app-id" = { path = "../../crates/core/tilo-app-id", default-features = false, features = [] }
 "tilo-app-package" = { path = "../../crates/core/tilo-app-package", default-features = false, features = [] }
-"tilo-app-registry" = { path = "../../crates/core/app-registry", default-features = false, features = [] }
 "tilo-automation" = { path = "../../crates/core/automation", default-features = false, features = [] }
 "tilo-automerge" = { path = "../../crates/core/tilo-automerge", default-features = false, features = ["heap-probe"] }
 "tilo-automerge-fork-0_12_0" = { package = "tilo-automerge-fork", path = "../../vendor/automerge", default-features = false, features = [] }
-"tilo-bounded-command" = { path = "../../crates/platform/bounded-command", default-features = false, features = [] }
 "tilo-bounded-zip" = { path = "../../crates/engines/bounded-zip", default-features = false, features = ["default", "epub"] }
 "tilo-canonical-json" = { path = "../../crates/platform/tilo-canonical-json", default-features = false, features = [] }
-"tilo-caps" = { path = "../../crates/sdk/tilo-caps", default-features = false, features = [] }
-"tilo-clipboard" = { path = "../../crates/platform/tilo-clipboard", default-features = false, features = ["os"] }
 "tilo-clock" = { path = "../../crates/platform/tilo-clock", default-features = false, features = ["test-support"] }
 "tilo-collab-types" = { path = "../../crates/core/collab-types", default-features = false, features = [] }
 "tilo-component-scan" = { path = "../../crates/ui/tilo-component-scan", default-features = false, features = [] }
@@ -4816,7 +4791,6 @@ doc = false
 "tilo-failure" = { path = "../../crates/platform/tilo-failure", default-features = false, features = [] }
 "tilo-files" = { path = "../../crates/platform/tilo-files", default-features = false, features = ["json", "test-support", "watch"] }
 "tilo-formats" = { path = "../../crates/ui/tilo-formats", default-features = false, features = ["model"] }
-"tilo-headless-schema" = { path = "../../crates/platform/headless-schema", default-features = false, features = [] }
 "tilo-history" = { path = "../../crates/sdk/tilo-history", default-features = false, features = [] }
 "tilo-image-codec" = { path = "../../crates/platform/image-codec", default-features = false, features = [] }
 "tilo-image-info" = { path = "../../crates/platform/image-info", default-features = false, features = [] }
@@ -4825,13 +4799,10 @@ doc = false
 "tilo-lock" = { path = "../../crates/platform/tilo-lock", default-features = false, features = [] }
 "tilo-member-types" = { path = "../../crates/platform/member-types", default-features = false, features = [] }
 "tilo-mime" = { path = "../../crates/platform/tilo-mime", default-features = false, features = [] }
-"tilo-net" = { path = "../../crates/platform/tilo-net", default-features = false, features = ["blocking", "default", "http", "system-status"] }
-"tilo-os-release" = { path = "../../crates/platform/os-release", default-features = false, features = [] }
 "tilo-paths" = { path = "../../crates/platform/tilo-paths", default-features = false, features = [] }
 "tilo-permissions" = { path = "../../crates/core/permissions", default-features = false, features = [] }
 "tilo-platform-caps" = { path = "../../crates/platform/tilo-platform-caps", default-features = false, features = [] }
 "tilo-presence" = { path = "../../crates/platform/tilo-presence", default-features = false, features = [] }
-"tilo-process" = { path = "../../crates/platform/tilo-process", default-features = false, features = ["native"] }
 "tilo-recurrence" = { path = "../../crates/engines/tilo-recurrence", default-features = false, features = [] }
 "tilo-reference" = { path = "../../crates/core/reference", default-features = false, features = [] }
 "tilo-registry-types" = { path = "../../crates/core/registry-types", default-features = false, features = [] }
@@ -4840,11 +4811,7 @@ doc = false
 "tilo-resource-macros" = { path = "../../crates/core/tilo-resource-macros", default-features = false, features = [] }
 "tilo-resource-store" = { path = "../../crates/core/resource-store", default-features = false, features = [] }
 "tilo-rt" = { path = "../../crates/platform/tilo-rt", default-features = false, features = [] }
-"tilo-runtime-bundle" = { path = "../../crates/core/runtime-bundle", default-features = false, features = [] }
-"tilo-runtime-portal" = { path = "../../crates/core/runtime-portal", default-features = false, features = [] }
-"tilo-sandbox-core" = { path = "../../crates/platform/sandbox-core", default-features = false, features = [] }
 "tilo-seal" = { path = "../../crates/core/tilo-seal", default-features = false, features = [] }
-"tilo-secrets" = { path = "../../crates/platform/tilo-secrets", default-features = false, features = ["host-keyring"] }
 "tilo-selector" = { path = "../../crates/core/tilo-selector", default-features = false, features = [] }
 "tilo-sheet" = { path = "../../crates/engines/tilo-sheet", default-features = false, features = [] }
 "tilo-shm" = { path = "../../crates/platform/tilo-shm", default-features = false, features = [] }
@@ -4901,7 +4868,6 @@ doc = false
 "tracing-core-0_1_36" = { package = "tracing-core", version = "^0.1.36", default-features = false, features = ["default", "once_cell", "std"] }
 "tracing-log-0_2_0" = { package = "tracing-log", version = "^0.2.0", default-features = false, features = ["log-tracer", "std"] }
 "tracing-subscriber-0_3_22" = { package = "tracing-subscriber", version = "^0.3.22", default-features = false, features = ["alloc", "ansi", "default", "env-filter", "fmt", "matchers", "nu-ansi-term", "once_cell", "registry", "sharded-slab", "smallvec", "std", "thread_local", "tracing", "tracing-log"] }
-"tree_magic_mini-3_2_2" = { package = "tree_magic_mini", version = "^3.2.2", default-features = false, features = [] }
 "try-lock-0_2_5" = { package = "try-lock", version = "^0.2.5", default-features = false, features = [] }
 "ttf-parser-0_25_1" = { package = "ttf-parser", version = "^0.25.1", default-features = false, features = ["apple-layout", "core_maths", "default", "glyph-names", "gvar-alloc", "no-std-float", "opentype-layout", "std", "variable-fonts"] }
 "tungstenite-0_28_0" = { package = "tungstenite", version = "^0.28.0", default-features = false, features = ["__rustls-tls", "data-encoding", "handshake", "http", "httparse", "rustls", "rustls-pki-types", "sha1"] }
@@ -4940,7 +4906,6 @@ doc = false
 "utf16_iter-1_0_5" = { package = "utf16_iter", version = "^1.0.5", default-features = false, features = [] }
 "utf8-ranges-1_0_5" = { package = "utf8-ranges", version = "^1.0.5", default-features = false, features = [] }
 "utf8_iter-1_0_4" = { package = "utf8_iter", version = "^1.0.4", default-features = false, features = [] }
-"utf8parse-0_2_2" = { package = "utf8parse", version = "^0.2.2", default-features = false, features = ["default"] }
 "uuid-1_29_3" = { package = "uuid", version = "^1.29.3", default-features = false, features = ["default", "rng", "serde", "sha1", "std", "v4", "v5", "v7"] }
 "vcpkg-0_2_15" = { package = "vcpkg", version = "^0.2.15", default-features = false, features = [] }
 "vello_common-0_0_8" = { package = "vello_common", version = "^0.0.8", default-features = false, features = ["png", "std"] }
@@ -4974,10 +4939,6 @@ doc = false
 "wasmtime-internal-jit-icache-coherence-50_0_2" = { package = "wasmtime-internal-jit-icache-coherence", version = "^50.0.2", default-features = false, features = [] }
 "wasmtime-internal-unwinder-50_0_2" = { package = "wasmtime-internal-unwinder", version = "^50.0.2", default-features = false, features = ["cranelift", "default"] }
 "wasmtime-internal-versioned-export-macros-50_0_2" = { package = "wasmtime-internal-versioned-export-macros", version = "^50.0.2", default-features = false, features = [] }
-"wayland-backend-0_3_15" = { package = "wayland-backend", path = "../../vendor/wayland-backend", default-features = false, features = ["client_system", "default", "dlopen", "log"] }
-"wayland-client-0_31_14" = { package = "wayland-client", version = "^0.31.14", default-features = false, features = [] }
-"wayland-protocols-0_32_12" = { package = "wayland-protocols", version = "^0.32.12", default-features = false, features = ["client", "staging", "unstable", "wayland-client"] }
-"wayland-protocols-wlr-0_3_10" = { package = "wayland-protocols-wlr", version = "^0.3.10", default-features = false, features = ["client", "wayland-client"] }
 "wayland-scanner-0_31_11" = { package = "wayland-scanner", version = "^0.31.11", default-features = false, features = [] }
 "wayland-sys-0_31_11" = { package = "wayland-sys", version = "^0.31.11", default-features = false, features = ["client", "dlopen", "egl", "once_cell"] }
 "web-time-1_1_0" = { package = "web-time", version = "^1.1.0", default-features = false, features = ["serde"] }
@@ -4990,7 +4951,6 @@ doc = false
 "which-4_4_2" = { package = "which", version = "^4.4.2", default-features = false, features = [] }
 "winnow-0_7_14" = { package = "winnow", version = "^0.7.14", default-features = false, features = ["alloc", "default", "std"] }
 "winnow-1_0_3" = { package = "winnow", version = "^1.0.3", default-features = false, features = ["alloc", "ascii", "binary", "default", "parser", "std"] }
-"wl-clipboard-rs-0_9_5" = { package = "wl-clipboard-rs", version = "^0.9.5", default-features = false, features = [] }
 "wnaf-0_14_1" = { package = "wnaf", version = "^0.14.1", default-features = false, features = [] }
 "write16-1_0_0" = { package = "write16", version = "^1.0.0", default-features = false, features = ["alloc"] }
 "writeable-0_6_4" = { package = "writeable", version = "^0.6.4", default-features = false, features = ["alloc"] }
@@ -5007,7 +4967,6 @@ doc = false
 "yasna-0_5_2" = { package = "yasna", version = "^0.5.2", default-features = false, features = ["default", "std", "time"] }
 "yoke-0_8_3" = { package = "yoke", version = "^0.8.3", default-features = false, features = ["alloc", "default", "derive", "serde", "zerofrom"] }
 "yoke-derive-0_8_2" = { package = "yoke-derive", version = "^0.8.2", default-features = false, features = [] }
-"zbus-5_16_0" = { package = "zbus", path = "../../vendor/zbus", default-features = false, features = ["blocking-api", "p2p", "tokio"] }
 "zbus-lockstep-0_5_2" = { package = "zbus-lockstep", version = "^0.5.2", default-features = false, features = [] }
 "zbus-lockstep-macros-0_5_2" = { package = "zbus-lockstep-macros", version = "^0.5.2", default-features = false, features = [] }
 "zbus_macros-5_16_0" = { package = "zbus_macros", version = "^5.16.0", default-features = false, features = ["blocking-api", "default"] }
