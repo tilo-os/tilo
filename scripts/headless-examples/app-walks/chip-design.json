@@ -69,7 +69,9 @@
             ]
           },
           {
-            "wait_for": "Input"
+            "wait_for": {
+              "shown": "Apply shape"
+            }
           }
         ]
       }
