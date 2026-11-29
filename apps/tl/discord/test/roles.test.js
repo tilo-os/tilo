@@ -22,8 +22,12 @@ function account(overrides = {}) {
 /// What Discord showed: `@everyone`, one role of the server's own, and the bridged channel.
 function layout(roles = [], overwrites = []) {
   return {
-    roles: [{ id: "123", name: "@everyone", permissions: "0" }, { id: "9", name: "Mods" }, ...roles],
-    channels: [{ id: "456", kind: "text", name: "design", overwrites }],
+    roles: [
+      { role_id: "123", name: "@everyone", permissions: "0" },
+      { role_id: "9", name: "Mods" },
+      ...roles,
+    ],
+    channels: [{ channel_id: "456", kind: "text", name: "design", overwrites }],
   };
 }
 
@@ -104,11 +108,16 @@ test("the workspace's roles are made in the server once, and each bridged channe
 
 test("a bridge role changed by hand in Discord is set back, and the server's own roles are left alone", () => {
   const state = account({ map: [...account().map, { kind: "role", tilo: "editor", discord: "703" }] });
-  const right = { id: "703", name: "Tilo Editor", permissions: permissions("editor").toString(), color: 0x2ecc71 };
+  const right = {
+    role_id: "703",
+    name: "Tilo Editor",
+    permissions: permissions("editor").toString(),
+    color: 0x2ecc71,
+  };
   const plan = rolesPlan(state, layout([{ ...right, name: "Editors!" }]));
   const editor = plan.apply.find((op) => op.tilo === "editor");
-  expect(editor).toMatchObject({ id: "703", name: "Tilo Editor" });
-  expect(plan.apply.some((op) => op.id === "9" || op.id === "123")).toBe(false);
+  expect(editor).toMatchObject({ role_id: "703", name: "Tilo Editor" });
+  expect(plan.apply.some((op) => op.role_id === "9" || op.role_id === "123")).toBe(false);
   expect(rolesPlan(state, layout([right])).apply.some((op) => op.tilo === "editor")).toBe(false);
 
   // Before any layout, or for a bridge that leaves roles alone, nothing is planned.

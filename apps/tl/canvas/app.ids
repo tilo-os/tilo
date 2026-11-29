@@ -319,8 +319,8 @@ MediumJson = xow6iril
 MediumJson.description = tucyloxp
 MediumJson.engine = pcwg6twm
 MediumJson.ground = 3g5vtp7l
-MediumJson.id = iztu5hbq
 MediumJson.label = shen6puc
+MediumJson.medium_id = iztu5hbq
 MediumJson.palette = pq2ipocw
 MediumJson.params = athamtu3
 Picture = 47oq4fqf
@@ -695,6 +695,7 @@ zoomed = 37a5oprz
 zoomed_said = vzw5l7ri
 
 # retired
+MediumJson.id = iztu5hbq
 OpenedArtwork = akflqlvk
 OpenedArtwork.height = 7y7zrgxh
 OpenedArtwork.layers = osqzkwh6

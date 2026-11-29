@@ -788,7 +788,7 @@ d-e43kzg7c-filter-command = Befehl
 
 d-e43kzg7c-filter-max_width = Größte Breite
 
-d-e43kzg7c-filter-id = Kennung
+d-e43kzg7c-filter-ask_id = Kennung
 
 d-e43kzg7c-filter-accept = Annehmen
 

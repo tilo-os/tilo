@@ -132,12 +132,12 @@ view users_pane(s: Settings) {
                             ui.Chip("Active", tone: .success)
                         } else {
                             ui.Button("Use", size: .small) {
-                                on press: change_identity("useIdentity", identity.id)
+                                on press: change_identity("useIdentity", identity.identity_id)
                             }
                         }
                         if identity.protection == "LegacyPlaintext" {
                             ui.Button("Protect now", size: .small, role: .primary) {
-                                on press: change_identity("protectIdentity", identity.id)
+                                on press: change_identity("protectIdentity", identity.identity_id)
                             }
                         }
                         ui.Button(
@@ -147,7 +147,7 @@ view users_pane(s: Settings) {
                             role: .destructive,
                             size: .small,
                         ) {
-                            on press: change_identity("removeIdentity", identity.id)
+                            on press: change_identity("removeIdentity", identity.identity_id)
                         }
                     }
                 }
@@ -218,7 +218,7 @@ action set_own_picture(s: Settings, file: File) (
 
 /// One signing identity this device keeps, as the daemon lists it: never its key.
 type TiloIdentity {
-    id: Text
+    identity_id: Text
     display_name: Text
     threshold: Int
     total_shares: Int

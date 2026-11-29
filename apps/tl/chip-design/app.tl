@@ -494,7 +494,7 @@ type ImportAsk {
 }
 
 type NodeAsk {
-    id: Text
+    node_id: Text
     kind: OperatorKind
     shape: List<Int>
     /// The matrix output width; zero when the operator has no matrix.
@@ -1172,7 +1172,7 @@ action add_operator_at(
         return p
     }
     let candidate = NodeAsk(
-        id: node,
+        node_id: node,
         kind: kind,
         shape: shape,
         output_width: output_width,
@@ -1453,7 +1453,7 @@ fn graph_ask_without(p: Project, op: Operator, shape: List<Int>, width: Int) -> 
             nodes: p.operators.map(
                 other -> if other.node == op.node {
                     NodeAsk(
-                        id: other.node,
+                        node_id: other.node,
                         kind: other.kind,
                         shape: if shape.is_empty() { other.shape } else { shape },
                         output_width: if width > 0 {
@@ -1496,7 +1496,7 @@ fn graph_ask_without_input(p: Project, node: Text, port: Text) -> Text {
 
 fn node_ask(op: Operator) -> NodeAsk {
     NodeAsk(
-        id: op.node,
+        node_id: op.node,
         kind: op.kind,
         shape: op.shape,
         output_width: if op.has_output_width { op.output_width } else { 0 },

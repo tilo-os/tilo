@@ -226,7 +226,7 @@ function numberOr(value, fallback) {
 
 /// A channel there by its id, as the bridge last observed it.
 export function observed(state, id) {
-  return (state.channels ?? []).find((channel) => channel.id === id) ?? null;
+  return (state.channels ?? []).find((channel) => channel.channel_id === id) ?? null;
 }
 
 /// The linked account of the workspace person `person`.
@@ -282,8 +282,8 @@ export function serverEmoji(state, name) {
   if (Array.isArray(emojis)) {
     const found = emojis
       .map((entry) => entry?.value ?? entry)
-      .find((emoji) => emoji?.name === name && emoji?.id);
-    return found ? { id: String(found.id), animated: Boolean(found.animated) } : null;
+      .find((emoji) => emoji?.name === name && emoji?.emoji_id);
+    return found ? { id: String(found.emoji_id), animated: Boolean(found.animated) } : null;
   }
   const id = emojis?.[name];
   return id ? { id: String(id), animated: false } : null;
@@ -509,14 +509,18 @@ export function importOf(state, layout, sidebar) {
   const taken = new Set(mappings(state).map((entry) => entry.tilo));
   const joined = new Map();
   const shown = (layout?.channels ?? [])
-    .filter((channel) => !apart.has(channel.id))
-    .filter((channel) => !only || channel.id === only)
-    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || String(a.id).localeCompare(String(b.id)));
+    .filter((channel) => !apart.has(channel.channel_id))
+    .filter((channel) => !only || channel.channel_id === only)
+    .sort(
+      (a, b) =>
+        (a.position ?? 0) - (b.position ?? 0) ||
+        String(a.channel_id).localeCompare(String(b.channel_id)),
+    );
   let pending = false;
   for (const category of only ? [] : shown.filter((channel) => channel.kind === "category")) {
-    const known = byDiscord(state, "category", category.id);
+    const known = byDiscord(state, "category", category.channel_id);
     if (known) {
-      joined.set(category.id, known.tilo);
+      joined.set(category.channel_id, known.tilo);
       continue;
     }
     pending = true;
@@ -525,18 +529,18 @@ export function importOf(state, layout, sidebar) {
     );
     if (same) {
       taken.add(same.id);
-      joined.set(category.id, same.id);
-      calls.push(self("map", { kind: "category", tilo: same.id, discord: category.id, origin: "discord" }));
+      joined.set(category.channel_id, same.id);
+      calls.push(self("map", { kind: "category", tilo: same.id, discord: category.channel_id, origin: "discord" }));
     } else {
       const call = chat("new_category", { name: category.name });
-      call.map = { kind: "category", discord: category.id, origin: "discord" };
+      call.map = { kind: "category", discord: category.channel_id, origin: "discord" };
       calls.push(call);
     }
   }
   // Channels in Discord's order: by their category's place (the top level first), text before
   // voice, then by their own place.
   const rank = new Map(
-    shown.filter((channel) => channel.kind === "category").map((category, at) => [category.id, at]),
+    shown.filter((channel) => channel.kind === "category").map((category, at) => [category.channel_id, at]),
   );
   const listed = shown
     .filter((channel) => channel.kind === "text" || channel.kind === "voice")
@@ -544,7 +548,7 @@ export function importOf(state, layout, sidebar) {
     .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1])
     .map(({ channel }) => channel);
   for (const channel of listed) {
-    if (byDiscord(state, "channel", channel.id)) continue;
+    if (byDiscord(state, "channel", channel.channel_id)) continue;
     pending = true;
     const parent = only ? "" : channel.parent || "";
     const voice = channel.kind === "voice";
@@ -555,7 +559,7 @@ export function importOf(state, layout, sidebar) {
     const same = named.find((held) => there !== null && held.category === there) ?? named[0] ?? null;
     if (same) {
       taken.add(same.id);
-      calls.push(self("map", { kind: "channel", tilo: same.id, discord: channel.id, origin: "discord" }));
+      calls.push(self("map", { kind: "channel", tilo: same.id, discord: channel.channel_id, origin: "discord" }));
       if (!only && (same.category ?? null) !== there) {
         const move = chat("move_channel", { ch: same.id, category: there });
         if (parent && there === null) move.categoryFrom = parent;
@@ -564,7 +568,7 @@ export function importOf(state, layout, sidebar) {
     } else {
       const call = chat(voice ? "new_voice_channel" : "new_channel", { name: channel.name, category: there });
       if (parent && there === null) call.categoryFrom = parent;
-      call.map = { kind: "channel", discord: channel.id, origin: "discord" };
+      call.map = { kind: "channel", discord: channel.channel_id, origin: "discord" };
       calls.push(call);
     }
   }

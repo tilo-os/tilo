@@ -316,7 +316,7 @@ impl Block {
 /// A text box, shape, line or picture on a slide.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Element {
-    #[serde(default)]
+    #[serde(default, rename = "element_id")]
     pub id: String,
     pub kind: ElementKind,
     pub x: f64,
@@ -443,7 +443,7 @@ impl Element {
 /// A slide.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Slide {
-    #[serde(default)]
+    #[serde(default, rename = "slide_id")]
     pub id: String,
     pub layout: Layout,
     #[serde(default)]

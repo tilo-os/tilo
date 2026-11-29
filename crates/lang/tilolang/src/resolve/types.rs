@@ -5,6 +5,19 @@ use crate::ast::{self, Item, TypeExpr, TypeExprKind};
 use crate::ids::IdsLock;
 use crate::types::TypeKey;
 
+/// The members every record has of its own, which no declared field may take their name of: a
+/// read of one gives what the resource is, never a field (`expr.rs` reads `.id` as the record's
+/// reference, and `.id()` calls it), so a field so named could never be read.
+const RECORD_MEMBERS: [&str; 1] = ["id"];
+
+/// The record member `field` would shadow, if it names one.
+fn shadowed_member(field: &str) -> Option<&'static str> {
+    RECORD_MEMBERS
+        .iter()
+        .copied()
+        .find(|member| *member == field)
+}
+
 impl Resolver<'_> {
     pub(super) fn types(&mut self, module: &ast::Module, lock: &IdsLock) {
         let mut enums: Vec<&ast::EnumDecl> = Vec::new();
@@ -126,6 +139,18 @@ impl Resolver<'_> {
         for t in &decls {
             let mut fields: Vec<FieldInfo> = Vec::new();
             for f in &t.fields {
+                if let Some(member) = shadowed_member(&f.name.name) {
+                    self.err(
+                        "E153",
+                        f.name.span,
+                        format!(
+                            "`{}.{}` is a field, and `.{}` is the record's own {}: a read of it \
+                             gives the record's reference, never this field. Name the field for \
+                             what it holds — `run_id`, `remote_id` — and read that",
+                            t.name.name, f.name.name, member, member
+                        ),
+                    );
+                }
                 if fields.iter().any(|x| x.name == f.name.name) {
                     self.err(
                         "E012",

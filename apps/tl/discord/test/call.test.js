@@ -23,8 +23,8 @@ function account() {
           "channel:text": { kind: "channel", tilo: "text", discord: "456" },
         },
         channels: [
-          { id: "456", kind: "text", name: "design" },
-          { id: "458", kind: "voice", name: "Call" },
+          { channel_id: "456", kind: "text", name: "design" },
+          { channel_id: "458", kind: "voice", name: "Call" },
         ],
       },
     ],

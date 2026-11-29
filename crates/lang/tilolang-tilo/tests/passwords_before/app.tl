@@ -1492,7 +1492,7 @@ action absorb_device(v: Vault) (icon: .key, label: "Import this device's vault")
                 let taken: List<Text> = []
                 let brought = 0
                 for one in answer.items {
-                    if not v.converted.contains(one.id) and not holds_device_login(v, one) {
+                    if not v.converted.contains(one.item_id) and not holds_device_login(v, one) {
                         let made = v.items.insert(
                             Item(
                                 title: one.title,
@@ -1507,8 +1507,8 @@ action absorb_device(v: Vault) (icon: .key, label: "Import this device's vault")
                         write_fields(made, one.fields)
                         brought = brought + 1
                     }
-                    v.converted.add(one.id)
-                    taken = [taken, [one.id]].flat_map(x -> x)
+                    v.converted.add(one.item_id)
+                    taken = [taken, [one.item_id]].flat_map(x -> x)
                 }
                 if not taken.is_empty() {
                     engine.call("device-remove", json.encode(RemoveAsk(ids: taken)))
@@ -1747,7 +1747,7 @@ type RemoveAsk {
 
 /// One item as a device or a backup hands it over.
 type DeviceItem {
-    id: Text
+    item_id: Text
     title: Text
     kind: Text
     username: Text

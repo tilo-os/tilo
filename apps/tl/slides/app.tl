@@ -132,7 +132,7 @@ type DeckFile {
 
 /// A slide as a file holds it.
 type SlideFile {
-    id: Text
+    slide_id: Text
     layout: Text
     background: Text
     notes: Text
@@ -141,7 +141,7 @@ type SlideFile {
 
 /// An element as a file holds it: its words as Markdown.
 type ElementFile {
-    id: Text
+    element_id: Text
     kind: Text
     x: Float
     y: Float
@@ -671,7 +671,7 @@ action copy_element(e: Element) uses clipboard (icon: .copy, label: "Copy") {
     clipboard.copy(
         json.encode(
             ElementFile(
-                id: e.id(),
+                element_id: e.id(),
                 kind: kind_code(e.kind),
                 x: e.x.to_float(),
                 y: e.y.to_float(),
@@ -1038,13 +1038,13 @@ fn deck_text(d: Deck) -> Text {
             look: look_code(d.look),
             slides: d.slides.map(
                 s -> SlideFile(
-                    id: s.id(),
+                    slide_id: s.id(),
                     layout: layout_code(s.layout),
                     background: background_code(s.background),
                     notes: s.notes.markdown(links: Map<Text>(), from: ""),
                     elements: s.elements.map(
                         e -> ElementFile(
-                            id: e.id(),
+                            element_id: e.id(),
                             kind: kind_code(e.kind),
                             x: e.x.to_float(),
                             y: e.y.to_float(),

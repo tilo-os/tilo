@@ -86,7 +86,7 @@ fn travels_to_workspace(item: &SecretItem) -> bool {
 /// One item as the app reads it.
 fn item_json(item: &SecretItem) -> Json {
     json!({
-        "id": item.id.0,
+        "item_id": item.id.0,
         "title": item.title,
         "kind": kind_word(item.kind),
         "username": item.username,

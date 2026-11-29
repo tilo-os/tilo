@@ -1948,7 +1948,7 @@ action absorb_device(v: Vault) (icon: .key, label: "Import this device's vault")
                 } else {
                     let carried = answer.items
                         .filter(item -> add_read(v, item))
-                        .map(item -> item.id)
+                        .map(item -> item.item_id)
                     if not carried.is_empty() {
                         match engine.call(
                             "vault-device-remove",
@@ -2014,7 +2014,7 @@ type RowsAnswer {
 /// An item read from or written to a file, its secrets each named by the token the host holds it
 /// under.
 type HeldItem {
-    id: Text = ""
+    item_id: Text = ""
     kind: Text
     title: Text
     username: Text

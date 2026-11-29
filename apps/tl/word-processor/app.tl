@@ -22,7 +22,7 @@ type BroughtComment {
 /// who wrote it, when, what they said and the answers under it. A saved file carries each one
 /// where the page marked its words, so another writer opens the thread as a comment.
 type ThreadStamp {
-    id: Text
+    thread_id: Text
     author: Text
     date: Option<Time>
     text: Text
@@ -649,7 +649,7 @@ fn threads(d: Document) -> List<ThreadStamp> {
         .filter(c -> created(c)?.from == d and c.reply_to == .none)
         .map(
             c -> ThreadStamp(
-                id: c.id(),
+                thread_id: c.id(),
                 author: said_by(c),
                 date: created(c)?.at,
                 text: c.text.text,

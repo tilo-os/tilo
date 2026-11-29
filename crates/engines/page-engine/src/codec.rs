@@ -287,7 +287,7 @@ pub fn decode(request: &str) -> Result<Ask, String> {
             number(&value, "level").unwrap_or_default(),
         )),
         "find_in_page" => Ask::Command(WebViewCommand::Find {
-            id: integer(&value, "id").unwrap_or(1),
+            id: integer(&value, "ask_id").unwrap_or(1),
             text: text(&value, "text").unwrap_or_default(),
             forward: value
                 .get("forward")
@@ -297,12 +297,12 @@ pub fn decode(request: &str) -> Result<Ask, String> {
         }),
         "stop_finding" => Ask::Command(WebViewCommand::StopFinding),
         "answer_dialog" => Ask::Command(WebViewCommand::AnswerPageDialog {
-            id: integer(&value, "id").unwrap_or_default(),
+            id: integer(&value, "ask_id").unwrap_or_default(),
             accept: flag(&value, "accept"),
             text: text(&value, "text"),
         }),
         "answer_sign_in" => Ask::Command(WebViewCommand::AnswerHttpAuth {
-            id: integer(&value, "id").unwrap_or_default(),
+            id: integer(&value, "ask_id").unwrap_or_default(),
             asker: text(&value, "asker").unwrap_or_default(),
             credentials: match (text(&value, "username"), text(&value, "password")) {
                 (Some(username), Some(password)) => {
@@ -312,7 +312,7 @@ pub fn decode(request: &str) -> Result<Ask, String> {
             },
         }),
         "answer_held_request" => Ask::Command(WebViewCommand::AnswerDeparture {
-            id: integer(&value, "id").unwrap_or_default(),
+            id: integer(&value, "ask_id").unwrap_or_default(),
             leaving: if flag(&value, "allow") {
                 tilo_webview::Leaving::Allowed
             } else {
@@ -320,18 +320,18 @@ pub fn decode(request: &str) -> Result<Ask, String> {
             },
         }),
         "answer_permission" => Ask::Command(WebViewCommand::PermissionDecision {
-            id: integer(&value, "id").unwrap_or_default(),
+            id: integer(&value, "ask_id").unwrap_or_default(),
             allow: flag(&value, "allow"),
         }),
         "answer_extension" => Ask::Command(WebViewCommand::ExtensionPermissionDecision {
-            request: integer(&value, "id").unwrap_or_default(),
+            request: integer(&value, "ask_id").unwrap_or_default(),
             allow: flag(&value, "allow"),
         }),
         "dismiss_permission" => Ask::Command(WebViewCommand::PermissionDismissed {
-            id: integer(&value, "id").unwrap_or_default(),
+            id: integer(&value, "ask_id").unwrap_or_default(),
         }),
         "context_menu_action" => Ask::Command(WebViewCommand::ContextMenuAction {
-            id: integer(&value, "id").unwrap_or_default(),
+            id: integer(&value, "ask_id").unwrap_or_default(),
             command: integer(&value, "command").unwrap_or_default(),
         }),
         "asks" => Ask::Asks,
@@ -483,7 +483,7 @@ pub fn decode(request: &str) -> Result<Ask, String> {
         // The person's answer to a download the page offered: a saved one is handed to the
         // app, which fetches it as a job of its own.
         "answer_download" => Ask::Command(WebViewCommand::AnswerDownload {
-            id: integer(&value, "id").unwrap_or_default(),
+            id: integer(&value, "ask_id").unwrap_or_default(),
             leaving: if flag(&value, "allow") {
                 tilo_webview::Leaving::Allowed
             } else {

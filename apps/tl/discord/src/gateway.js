@@ -151,21 +151,21 @@ export function discordLayout(guild) {
       fresh: guild?.fresh !== false,
       bot_user: guild?.botUser ?? guild?.bot_user ?? "",
       channels: list(guild?.channels).map((channel) => ({
-        id: channel.id,
+        channel_id: channel.id,
         kind: channelKind(channel),
         name: channel.name ?? "",
         parent: channel.parentId ?? channel.parent_id ?? channel.parent ?? "",
         position: channel.position ?? 0,
         topic: channel.topic ?? "",
         overwrites: list(channel.permission_overwrites ?? channel.overwrites).map((overwrite) => ({
-          id: String(overwrite.id ?? ""),
+          overwrite_id: String(overwrite.id ?? ""),
           kind: Number(overwrite.type ?? overwrite.kind ?? 0),
           allow: String(overwrite.allow ?? "0"),
           deny: String(overwrite.deny ?? "0"),
         })),
       })),
       roles: list(guild?.roles).map((role) => ({
-        id: role.id,
+        role_id: role.id,
         name: role.name ?? "",
         permissions: String(role.permissions ?? ""),
         color: role.color ?? 0,
@@ -173,7 +173,7 @@ export function discordLayout(guild) {
         managed: Boolean(role.managed),
       })),
       emojis: list(guild?.emojis).map((emoji) => ({
-        id: emoji.id,
+        emoji_id: emoji.id,
         name: emoji.name ?? "",
         animated: Boolean(emoji.animated),
       })),

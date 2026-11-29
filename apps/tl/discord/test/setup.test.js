@@ -102,8 +102,8 @@ test("finding the bot's servers lists what Discord answered, as the press it ans
   expect(found.args).toEqual({
     ask: "press1",
     servers: [
-      { id: "456", name: "Design" },
-      { id: "123", name: "The Lounge" },
+      { server_id: "456", name: "Design" },
+      { server_id: "123", name: "The Lounge" },
     ],
   });
 });
@@ -129,9 +129,9 @@ test("a server's channels come from Discord, as the app's record keeps them", as
   const found = workspace.done.find((call) => call.address.endsWith("#found_channels"));
   expect(found.args.ask).toBe("press1");
   expect(found.args.channels).toEqual([
-    { id: "1", kind: "text", name: "design", parent: "9", position: 2, topic: "looks", overwrites: [] },
-    { id: "2", kind: "voice", name: "voice", parent: null, position: 3, topic: "", overwrites: [] },
-    { id: "9", kind: "category", name: "Rooms", parent: null, position: 1, topic: "", overwrites: [] },
+    { channel_id: "1", kind: "text", name: "design", parent: "9", position: 2, topic: "looks", overwrites: [] },
+    { channel_id: "2", kind: "voice", name: "voice", parent: null, position: 3, topic: "", overwrites: [] },
+    { channel_id: "9", kind: "category", name: "Rooms", parent: null, position: 1, topic: "", overwrites: [] },
   ]);
 });
 

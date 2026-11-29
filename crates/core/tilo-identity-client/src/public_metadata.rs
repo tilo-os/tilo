@@ -30,6 +30,7 @@ impl KeyProtection {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdentitySummary {
+    #[serde(rename = "identity_id")]
     pub id: String,
     pub display_name: String,
     #[serde(with = "public_key_hex")]

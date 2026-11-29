@@ -98,7 +98,7 @@ export function rolesPlan(state, layout, asked = new Set()) {
   const vanished = new Set(state.vanished ?? []);
   for (const role of TILO_ROLES) {
     const mapped = mapping(state, "role", role);
-    const current = mapped ? roles.find((held) => held.id === mapped.discord) ?? null : null;
+    const current = mapped ? roles.find((held) => held.role_id === mapped.discord) ?? null : null;
     // Mapped and not seen yet: just made, Discord's echo not in.
     if (mapped && !current && !vanished.has(mapped.discord)) continue;
     const want = {
@@ -114,7 +114,7 @@ export function rolesPlan(state, layout, asked = new Set()) {
     ) {
       continue;
     }
-    plan.apply.push({ op: "apply-role", id: current?.id ?? null, tilo: role, ...want });
+    plan.apply.push({ op: "apply-role", role_id: current?.role_id ?? null, tilo: role, ...want });
   }
   plan.overwrites = overwritesOf(state, layout, asked);
   return plan;
@@ -131,13 +131,13 @@ export function overwritesOf(state, layout, asked = new Set()) {
     if (!target) continue;
     const deny = channelDeny(role);
     for (const entry of mappings(state).filter((m) => m.kind === "channel")) {
-      const channel = channels.find((held) => held.id === entry.discord);
+      const channel = channels.find((held) => held.channel_id === entry.discord);
       if (!channel) continue;
-      const current = (channel.overwrites ?? []).find((o) => o.id === target && Number(o.kind) === 0);
+      const current = (channel.overwrites ?? []).find((o) => o.overwrite_id === target && Number(o.kind) === 0);
       if (current && bits(current.deny) === deny && bits(current.allow) === 0n) continue;
       const op = {
         op: "set-overwrite",
-        channel: channel.id,
+        channel: channel.channel_id,
         target,
         target_kind: "role",
         allow: "0",

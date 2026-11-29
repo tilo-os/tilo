@@ -383,7 +383,7 @@ type Shot {
 }
 
 type ShotMedia {
-    id: Text
+    media_id: Text
     name: Text
     kind: Text
     duration: Float
@@ -405,7 +405,7 @@ type ShotMedia {
 }
 
 type ShotTrack {
-    id: Text
+    track_id: Text
     name: Text
     kind: Text
     index: Int
@@ -417,7 +417,7 @@ type ShotTrack {
 }
 
 type ShotClip {
-    id: Text
+    clip_id: Text
     track: Text
     media: Text
     start: Float
@@ -476,7 +476,7 @@ type ShotClip {
 }
 
 type ShotEffect {
-    id: Text
+    effect_id: Text
     form: Text
     amount: Float
 }
@@ -511,7 +511,7 @@ type SampleAnswer {
 }
 
 type ShotMarker {
-    id: Text
+    marker_id: Text
     t: Float
     name: Text
     palette: Int
@@ -718,7 +718,7 @@ fn shot(p: Project) -> Shot {
 
 fn shot_media(m: Media) -> ShotMedia {
     ShotMedia(
-        id: m.id(),
+        media_id: m.id(),
         name: m.name,
         kind: form_name(m.form),
         duration: m.duration,
@@ -741,7 +741,7 @@ fn shot_media(m: Media) -> ShotMedia {
 
 fn shot_track(t: Track) -> ShotTrack {
     ShotTrack(
-        id: t.id(),
+        track_id: t.id(),
         name: t.name,
         kind: track_form(t.form),
         index: t.index,
@@ -755,7 +755,7 @@ fn shot_track(t: Track) -> ShotTrack {
 
 fn shot_clip(c: Clip) -> ShotClip {
     ShotClip(
-        id: c.id(),
+        clip_id: c.id(),
         track: c.track.id(),
         media: c.media.id(),
         start: c.start,
@@ -785,7 +785,7 @@ fn shot_clip(c: Clip) -> ShotClip {
         crop_top: c.crop_top,
         crop_bottom: c.crop_bottom,
         effects: c.effects.map(
-            e -> json.encode(ShotEffect(id: e.id(), form: e.form, amount: e.amount)),
+            e -> json.encode(ShotEffect(effect_id: e.id(), form: e.form, amount: e.amount)),
         ),
         curve_master: c.curve_master,
         curve_red: c.curve_red,
@@ -815,7 +815,7 @@ fn shot_clip(c: Clip) -> ShotClip {
 }
 
 fn shot_marker(k: Marker) -> ShotMarker {
-    ShotMarker(id: k.id(), t: k.t, name: k.name, palette: k.palette, note: k.note)
+    ShotMarker(marker_id: k.id(), t: k.t, name: k.name, palette: k.palette, note: k.note)
 }
 
 fn saved(p: Project) -> Saved {
@@ -927,7 +927,7 @@ fn saved_clip(p: Project, c: Clip) -> SavedClip {
             k -> json.encode(ShotKey(param: k.param, t: k.t, v: k.v, interp: k.interp)),
         ),
         effects: c.effects.map(
-            e -> json.encode(ShotEffect(id: e.id(), form: e.form, amount: e.amount)),
+            e -> json.encode(ShotEffect(effect_id: e.id(), form: e.form, amount: e.amount)),
         ),
         curve_master: c.curve_master,
         curve_red: c.curve_red,
@@ -1343,7 +1343,7 @@ fn one_source(m: Media) -> Shot {
         tracks: [
             json.encode(
                 ShotTrack(
-                    id: "swatch-track",
+                    track_id: "swatch-track",
                     name: "Swatch",
                     kind: "video",
                     index: 1,
@@ -1358,7 +1358,7 @@ fn one_source(m: Media) -> Shot {
         clips: [
             json.encode(
                 ShotClip(
-                    id: "swatch-clip",
+                    clip_id: "swatch-clip",
                     track: "swatch-track",
                     media: m.id(),
                     start: 0.0,

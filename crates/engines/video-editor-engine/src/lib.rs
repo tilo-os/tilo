@@ -188,9 +188,9 @@ fn renders() -> &'static Renders {
 pub fn self_check() -> Result<String, String> {
     let cut = json!({
         "name": "Check",
-        "tracks": [json!({ "id": "t1", "name": "V1", "kind": "video" }).to_string()],
-        "clips": [json!({ "id": "c1", "track": "t1", "media": "m1", "out_point": 2.0 }).to_string()],
-        "markers": [json!({ "id": "k1", "t": 1.0, "name": "Beat" }).to_string()],
+        "tracks": [json!({ "track_id": "t1", "name": "V1", "kind": "video" }).to_string()],
+        "clips": [json!({ "clip_id": "c1", "track": "t1", "media": "m1", "out_point": 2.0 }).to_string()],
+        "markers": [json!({ "marker_id": "k1", "t": 1.0, "name": "Beat" }).to_string()],
     })
     .to_string();
     let project = reads::<Shot>(&cut)?.into_project(None)?;
@@ -1069,6 +1069,7 @@ fn height_default() -> u32 {
 
 #[derive(Deserialize)]
 struct ShotMedia {
+    #[serde(rename = "media_id")]
     id: String,
     #[serde(default)]
     name: String,
@@ -1120,6 +1121,7 @@ fn text_color() -> [f64; 4] {
 
 #[derive(Deserialize)]
 struct ShotTrack {
+    #[serde(rename = "track_id")]
     id: String,
     #[serde(default)]
     name: String,
@@ -1145,6 +1147,7 @@ fn one() -> u32 {
 
 #[derive(Deserialize)]
 struct ShotClip {
+    #[serde(rename = "clip_id")]
     id: String,
     track: String,
     media: String,
@@ -1309,6 +1312,7 @@ struct ShotKey {
 
 #[derive(Deserialize)]
 struct ShotEffect {
+    #[serde(rename = "effect_id")]
     id: String,
     form: String,
     #[serde(default = "one_f")]
@@ -1317,6 +1321,7 @@ struct ShotEffect {
 
 #[derive(Deserialize)]
 struct ShotMarker {
+    #[serde(rename = "marker_id")]
     id: String,
     #[serde(default)]
     t: f64,

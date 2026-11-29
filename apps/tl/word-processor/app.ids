@@ -38,9 +38,9 @@ Document.view_only = c67ntnfl
 ThreadStamp = krxfmbtz
 ThreadStamp.author = xumcajw4
 ThreadStamp.date = kls2mfhu
-ThreadStamp.id = set6h6lh
 ThreadStamp.replies = agduqisf
 ThreadStamp.text = q5ntjtxi
+ThreadStamp.thread_id = set6h6lh
 accept_change@Document = hzhmtigg
 add_column@Document = vow4yaii
 add_row@Document = lr3udps3
@@ -197,6 +197,7 @@ zoom_percent = 3hup4l45
 zoom_steps = hrvz7j2t
 
 # retired
+ThreadStamp.id = set6h6lh
 change_said = lqnp5sbx
 color_at = 5yqg6vns
 data_places = w3eimyrv

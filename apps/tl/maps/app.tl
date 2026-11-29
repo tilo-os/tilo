@@ -223,7 +223,7 @@ type KeptAreas {
 /// What the tiles engine is asked to keep: a box on the map at the zoom levels its tiles are kept
 /// at, from the address the map's imagery comes from.
 type SaveAreaAsk {
-    id: Text
+    area_id: Text
     name: Text
     north: Float
     south: Float
@@ -236,7 +236,7 @@ type SaveAreaAsk {
 
 /// What the tiles engine is asked to give up.
 type ForgetAreaAsk {
-    id: Text
+    area_id: Text
 }
 
 /// The ground and levels an area's size is asked for before any of it is kept.
@@ -2050,7 +2050,7 @@ action keep_area(a: Atlas, area: KeptArea) {
         k -> k.id() != area.id() and (k.key == area.key or k.name.lower() == area.name.lower()),
     ) {
         if old.job != "" { engine.cancel(old.job) }
-        let _ = engine.call("forget-area", json.encode(ForgetAreaAsk(id: old.key)))
+        let _ = engine.call("forget-area", json.encode(ForgetAreaAsk(area_id: old.key)))
         kept.kept.remove(old)
     }
     save_area(a, area)
@@ -2061,7 +2061,7 @@ action keep_area(a: Atlas, area: KeptArea) {
 action save_area(a: Atlas, area: KeptArea) {
     if area.job != "" { engine.cancel(area.job) }
     let ask = SaveAreaAsk(
-        id: area.key,
+        area_id: area.key,
         name: area.name,
         north: area.north,
         south: area.south,
@@ -2130,7 +2130,7 @@ destructive action delete_offline_area(a: Atlas, area: Text) (
 ) {
     if let held = kept.kept.find(k -> k.name == area) {
         if held.job != "" { engine.cancel(held.job) }
-        let _ = engine.call("forget-area", json.encode(ForgetAreaAsk(id: held.key)))
+        let _ = engine.call("forget-area", json.encode(ForgetAreaAsk(area_id: held.key)))
         kept.kept.remove(held)
         a.status = "Removed {area}"
     } else {

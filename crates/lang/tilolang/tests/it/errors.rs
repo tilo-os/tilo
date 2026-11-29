@@ -945,6 +945,42 @@ tilo_test_env::scenario! {
     }
 }
 
+tilo_test_env::scenario! {
+    /// E153: `.id` always reads the record's own id, so a declared field named `id` could never
+    /// be read; the checker refuses the name, and the same type compiles once it is renamed.
+    fn a_field_named_like_a_record_member_is_refused_e153;
+
+    phase a_field_named_id_is_refused;
+    {
+        let refused = compile_with(
+            "app t.x \"X\"\ntype Run {\n    id: Text\n    title: Text\n}\n",
+            &[],
+        )
+        .expect_err("a field named id is never readable");
+        let said = refused
+            .iter()
+            .find(|d| d.code == "E153")
+            .unwrap_or_else(|| panic!("{refused:#?}"));
+        assert!(
+            said.message.contains(".id") && said.message.contains("record's own"),
+            "{}",
+            said.message
+        );
+    }
+
+    phase the_renamed_field_reads;
+    {
+        let got = codes(
+            "type Run {\n    run_id: Text\n    title: Text\n}\n\
+             fn f(r: Run) -> Text {\n    return r.run_id\n}\n",
+        );
+        assert!(got.is_empty(), "{got:?}");
+        // The record's own id is still read, and it is no declared field.
+        let own = codes("type Run {\n    run_id: Text\n}\nfn f(r: Run) -> Text {\n    return r.id\n}\n");
+        assert!(own.is_empty(), "{own:?}");
+    }
+}
+
 /// Each error code, reported for a source that makes it.
 #[test]
 fn each_error_code_is_reported_for_a_source_that_makes_it() {
@@ -1002,6 +1038,7 @@ fn each_error_code_is_reported_for_a_source_that_makes_it() {
         ("e063_unknown_property_2", "E063", "enum Size {\n    small\n    large\n}\ntype S {\n    size: Size\n}\nview v(s: S) {\n    ui.EnumField(bind: s.size) {\n        ui.EnumOption(\"Small\", name: \"small\")\n    }\n}".to_owned()),
         ("e070_pinned_references", "E070", with_c("fn f() -> C {\n    return @t.x.C:abc@v1\n}")),
         ("e071_unknown_reference_type", "E071", "fn f() -> Int {\n    let a = @nope.Zed:1\n    return 1\n}".to_owned()),
+        ("e153_a_field_named_like_a_record_member", "E153", "type Run {\n    id: Text\n}\n".to_owned()),
     ];
     let missed: Vec<String> = cases
         .iter()

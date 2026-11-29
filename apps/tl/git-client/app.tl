@@ -98,7 +98,7 @@ type RefLabel {
 
 /// One commit of the repository.
 type Commit (title: summary) {
-    id: Text = ""
+    commit_id: Text = ""
     summary: Text = ""
     body: Text = ""
     author_name: Text = ""

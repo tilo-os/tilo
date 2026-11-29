@@ -114,7 +114,7 @@ type Offers {
 
 /// One program installed on a device.
 type Program {
-    id: Text = ""
+    program_id: Text = ""
     name: Text = ""
     about: Text = ""
 }

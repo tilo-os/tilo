@@ -503,7 +503,8 @@ fn node(
     shape: &[u16],
     output_width: Option<u32>,
 ) -> serde_json::Value {
-    let mut value = serde_json::json!({"id": id, "kind": kind, "shape": shape, "x": 0, "y": 0});
+    let mut value =
+        serde_json::json!({"node_id": id, "kind": kind, "shape": shape, "x": 0, "y": 0});
     if let Some(width) = output_width {
         value["output_width"] = serde_json::json!(width);
     }

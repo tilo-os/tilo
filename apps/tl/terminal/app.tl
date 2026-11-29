@@ -238,7 +238,7 @@ type ScreenAnswer {
 }
 
 type ScreenLink {
-    id: Int
+    link_id: Int
     url: Text
 }
 

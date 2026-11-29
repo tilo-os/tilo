@@ -165,7 +165,7 @@ type Opening {
     /// The app it opens in, when its view names one.
     app_id: Option<Text> = .none
     /// The resource: its id, its kind and its title.
-    id: Text
+    resource_id: Text
     kind: Text
     label: Text
 }
@@ -173,15 +173,21 @@ type Opening {
 /// Where an action's view opens, as its own record.
 fn opening(v: history.ActionView) -> Opening {
     let target = action_target(v)
-    Opening(app_id: target.app_id, id: target.id, kind: target.kind, label: target.label)
+    Opening(app_id: target.app_id, resource_id: target.id, kind: target.kind, label: target.label)
 }
 
 /// Opens what an action of a session changed, in its app.
 action open_action(o: Opening) {
     if let kept = o.app_id {
-        history.open(history.history, app_id: .some(kept), id: o.id, kind: o.kind, label: o.label)
+        history.open(
+            history.history,
+            app_id: .some(kept),
+            id: o.resource_id,
+            kind: o.kind,
+            label: o.label,
+        )
     } else {
-        history.open(history.history, id: o.id, kind: o.kind, label: o.label)
+        history.open(history.history, id: o.resource_id, kind: o.kind, label: o.label)
     }
 }
 

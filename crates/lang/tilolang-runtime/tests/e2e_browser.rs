@@ -1286,7 +1286,7 @@ mod cases {
             );
             assert_eq!(b.page.ops(), ["answer_sign_in"]);
             let ask = b.page.last();
-            assert_eq!(ask["id"].as_i64(), Some(7));
+            assert_eq!(ask["ask_id"].as_i64(), Some(7));
             assert_eq!(ask["asker"].as_str(), Some("proxy.example"));
             assert!(ask["username"].is_null(), "no user name is sent: {ask}");
             assert!(ask["password"].is_null(), "no password is sent: {ask}");

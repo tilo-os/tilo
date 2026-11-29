@@ -35,8 +35,8 @@ function state(overrides = {}) {
     server: "Server",
     bot_user: "900",
     channels: [
-      { id: "456", kind: "text", name: "design" },
-      { id: "457", kind: "text", name: "random" },
+      { channel_id: "456", kind: "text", name: "design" },
+      { channel_id: "457", kind: "text", name: "random" },
     ],
     map: {
       "channel:tl:so.tilo.chat:design": {
@@ -200,12 +200,12 @@ test("edits, deletions and reactions follow their mappings", () => {
 test("a channel Discord has is made here and joined to it", () => {
   const calls = fromDiscord(state(), {
     source: "LAYOUT_CHANGED",
-    payload: { bot_user: "900", channels: [{ id: "458", kind: "text", name: "notes" }], roles: [] },
+    payload: { bot_user: "900", channels: [{ channel_id: "458", kind: "text", name: "notes" }], roles: [] },
   });
   expect(calls.map((call) => call.action)).toEqual(["observe_layout"]);
   const made = importOf(
     state(),
-    { channels: [{ id: "458", kind: "text", name: "notes" }] },
+    { channels: [{ channel_id: "458", kind: "text", name: "notes" }] },
     { categories: [], channels: [] },
   ).find((call) => call.action === "new_channel");
   expect(made.args).toEqual({ name: "notes", category: null });
@@ -218,12 +218,12 @@ const ID = (id) => `tl:so.tilo.chat:${id}`;
 /// channel, and a "Voice" category of its own with #lobby.
 const LAYOUT = {
   channels: [
-    { id: "11", kind: "category", name: "Voice", position: 1 },
-    { id: "10", kind: "category", name: "Text", position: 0 },
-    { id: "456", kind: "text", name: "design", parent: "10", position: 0 },
-    { id: "458", kind: "text", name: "notes", parent: "10", position: 1 },
-    { id: "459", kind: "voice", name: "Call", parent: "10", position: 2 },
-    { id: "460", kind: "text", name: "lobby", parent: "11", position: 0 },
+    { channel_id: "11", kind: "category", name: "Voice", position: 1 },
+    { channel_id: "10", kind: "category", name: "Text", position: 0 },
+    { channel_id: "456", kind: "text", name: "design", parent: "10", position: 0 },
+    { channel_id: "458", kind: "text", name: "notes", parent: "10", position: 1 },
+    { channel_id: "459", kind: "voice", name: "Call", parent: "10", position: 2 },
+    { channel_id: "460", kind: "text", name: "lobby", parent: "11", position: 0 },
   ],
 };
 
@@ -636,8 +636,8 @@ test("a thread started in Discord under a message here is started here, and what
 test("a server's emoji is the workspace's :name: here and itself there, in words and reactions", () => {
   const held = state({
     emojis: [
-      { id: "22", name: "party", animated: false },
-      { id: "23", name: "wave", animated: true },
+      { emoji_id: "22", name: "party", animated: false },
+      { emoji_id: "23", name: "wave", animated: true },
     ],
   });
   expect(textToDiscord(held, "done :party: :wave: :nope: <:party:22>")).toBe(

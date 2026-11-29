@@ -43,6 +43,7 @@ struct OutputSpec {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NodeSpec {
+    #[serde(rename = "node_id")]
     id: String,
     kind: crate::operator::OperatorKind,
     shape: Vec<u16>,

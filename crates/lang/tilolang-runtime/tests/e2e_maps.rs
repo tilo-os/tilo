@@ -798,7 +798,10 @@ mod cases {
         let Started { job: again, input: again_ask, .. } = m.engine.last_started();
         assert_ne!(again, job, "continuing starts a job of its own");
         let again_ask: serde_json::Value = serde_json::from_str(&again_ask).unwrap();
-        assert_eq!(again_ask["id"], ask["id"], "the same footprint, so its tiles are reused");
+        assert_eq!(
+            again_ask["area_id"], ask["area_id"],
+            "the same footprint, so its tiles are reused"
+        );
         m.engine.moves(&m.rt, &again, "done", &serde_json::json!({"done": 100, "total": 100}));
         assert_eq!(m.float(&area, "done").to_bits(), 100.0_f64.to_bits());
         assert_eq!(

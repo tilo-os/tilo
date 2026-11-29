@@ -29,7 +29,7 @@ function account(overrides = {}) {
     server: "Server",
     bot_user: "900",
     token_item: "vault.item:discord-token",
-    channels: [{ id: "456", kind: "text", name: "design" }],
+    channels: [{ channel_id: "456", kind: "text", name: "design" }],
     map: [
       { kind: "channel", tilo: CONVERSATION, discord: "456" },
       { kind: "webhook", tilo: CONVERSATION, discord: "555" },
@@ -664,8 +664,8 @@ test("a server's category is made before the channels in it, which are made insi
     account: record,
     layout: {
       channels: [
-        { id: "10", kind: "category", name: "Projects", position: 0 },
-        { id: "456", kind: "text", name: "design", parent: "10", position: 0 },
+        { channel_id: "10", kind: "category", name: "Projects", position: 0 },
+        { channel_id: "456", kind: "text", name: "design", parent: "10", position: 0 },
       ],
     },
   });

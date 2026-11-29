@@ -541,7 +541,7 @@ export async function readBack({ calls, account, fetch = globalThis.fetch, log =
   const rest = { tokenItem: account.token_item, origin: account.api_origin };
   for (const entry of mappings(account)) {
     if (entry?.kind !== "channel") continue;
-    const shown = (account.channels ?? []).find((channel) => channel.id === entry.discord);
+    const shown = (account.channels ?? []).find((channel) => channel.channel_id === entry.discord);
     if (shown && shown.kind !== "text") continue;
     if (account.only_channel && account.only_channel !== entry.discord) continue;
     let listed;
@@ -720,7 +720,7 @@ export async function keepRoles({ calls, account, layout, asked = new Set(), log
       if (!(await carries(calls, "apply_role", op, log))) continue;
       const id = messageIdOf(await calls.webCall(applyRole(rest, account.guild_id, op)));
       if (!id) throw new Error(`Discord made no role for ${op.name}`);
-      if (op.id) continue;
+      if (op.role_id) continue;
       await calls.do({ app: SELF, action: "map", args: { kind: "role", tilo: op.tilo, discord: id, origin: "tilo" } });
       made.push({ kind: "role", tilo: op.tilo, discord: id, origin: "tilo" });
     } catch (error) {

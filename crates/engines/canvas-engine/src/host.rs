@@ -212,7 +212,7 @@ struct RecordLayer {
 }
 #[derive(serde::Deserialize)]
 struct RecordMedium {
-    #[serde(default)]
+    #[serde(default, rename = "medium_id")]
     id: String,
     #[serde(default)]
     label: String,
@@ -1475,7 +1475,7 @@ mod tests {
                 "curve": [[0.05, 0.0], [0.95, 1.0]],
             }],
             "media": [{
-                "id": "studio-oil",
+                "medium_id": "studio-oil",
                 "label": "Studio oil",
                 "engine": "oil",
                 "params": { "load": 0.3 },

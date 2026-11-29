@@ -45,7 +45,7 @@ ShellWidget.team = mlpav45d
 TiloIdentity = 4w2ebwm4
 TiloIdentity.active = ojxbhbkr
 TiloIdentity.display_name = gbhwy6f7
-TiloIdentity.id = mq4jpox4
+TiloIdentity.identity_id = mq4jpox4
 TiloIdentity.protection = am2sgyzm
 TiloIdentity.threshold = 6ko5ue3p
 TiloIdentity.total_shares = no2ywv2u
@@ -707,6 +707,7 @@ zone_map_shapes = l2lg36oz
 zone_point = zruwsphu
 
 # retired
+TiloIdentity.id = mq4jpox4
 account_line = 6h7vgs63
 add_emoji_picture@Settings = nqhhqesz
 agent_models_pane.key_provider = wb4nfw4v

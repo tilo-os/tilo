@@ -363,7 +363,7 @@ type LayerJson {
 }
 
 type MediumJson {
-    id: Text
+    medium_id: Text
     label: Text
     engine: Text
     description: Text
@@ -2962,7 +2962,7 @@ fn mark_json_of(row: json.Value, layer_names: Map<Text>) -> MarkJson {
 fn medium_json_of(row: json.Value) -> MediumJson {
     let f = past_fields(row)
     MediumJson(
-        id: text_field(f, "key"),
+        medium_id: text_field(f, "key"),
         label: text_field(f, "label"),
         engine: text_field(f, "engine"),
         description: text_field(f, "description"),
@@ -3904,7 +3904,7 @@ fn layer_json(l: Layer) -> LayerJson {
 
 fn medium_json(m: Medium) -> MediumJson {
     MediumJson(
-        id: m.key,
+        medium_id: m.key,
         label: m.label,
         engine: m.engine,
         description: m.description,

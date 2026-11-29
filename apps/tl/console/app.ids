@@ -8,9 +8,9 @@ AgentCard = ggqygzx3
 AgentCard.client = mpwn6fmy
 Opening = y4sphhst
 Opening.app_id = dfdpyx4t
-Opening.id = th3jxxzc
 Opening.kind = a4towmsc
 Opening.label = hcgqiuvi
+Opening.resource_id = th3jxxzc
 SessionLink = avlndwe5
 SessionLink.instruction = 2pulq7rs
 SessionLink.run = acxv3wxd
@@ -93,6 +93,7 @@ workspaces = mgxu3hat
 workspaces_of = 42xg3jxa
 
 # retired
+Opening.id = th3jxxzc
 Window.place = e6xn3nds
 card = 3vnc563m
 console.agent = wrufdtfu

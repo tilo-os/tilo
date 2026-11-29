@@ -6,7 +6,7 @@
 //!
 //! | op | kind | asks | answers |
 //! |---|---|---|---|
-//! | `save-area` | job | `{id, name, north, south, east, west, least_zoom, most_zoom, basemap}` | the job's path; each move `{done, total}` |
+//! | `save-area` | job | `{area_id, name, north, south, east, west, least_zoom, most_zoom, basemap}` | the job's path; each move `{done, total}` |
 //! | `kept-areas` | call | — | `[{id, name, north, south, east, west, least_zoom, most_zoom, tiles, bytes}]` for the areas this device keeps, `bytes` the size their kept pictures take |
 //! | `forget-area` | call | `{id}` | `{freed}` |
 //! | `clear-saved` | call | — | `{freed}` |
@@ -50,6 +50,7 @@ pub fn register() {
 /// An area asked for, as `save-area` names it.
 #[derive(Deserialize)]
 struct AreaAsk {
+    #[serde(rename = "area_id")]
     id: String,
     name: String,
     north: f64,
@@ -63,6 +64,7 @@ struct AreaAsk {
 
 #[derive(Deserialize)]
 struct AreaId {
+    #[serde(rename = "area_id")]
     id: String,
 }
 
@@ -354,7 +356,7 @@ mod tests {
 
     fn ask(name: &str) -> String {
         json!({
-            "id": format!("region:{name}"),
+            "area_id": format!("region:{name}"),
             "name": name,
             "north": 48.18,
             "south": 48.10,
@@ -401,7 +403,10 @@ mod tests {
         assert_eq!(areas[0]["least_zoom"], 14);
         let freed: serde_json::Value = serde_json::from_str(
             &engine
-                .call("forget-area", &json!({"id": "region:Munich"}).to_string())
+                .call(
+                    "forget-area",
+                    &json!({"area_id": "region:Munich"}).to_string(),
+                )
                 .expect("it forgets"),
         )
         .expect("an answer");

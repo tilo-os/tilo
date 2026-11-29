@@ -132,7 +132,7 @@ enum OriginSide {
 
 /// A Discord channel, thread or category as the bridge last observed it.
 type DChannel {
-    id: Text
+    channel_id: Text
     kind: ChannelKind
     name: Text
     parent: Option<Text> = .none
@@ -151,7 +151,7 @@ enum ChannelKind {
 
 /// Who a channel's permission overwrite is for, and what it allows and denies.
 type Overwrite {
-    id: Text
+    overwrite_id: Text
     /// 0 for a role, 1 for a member, as Discord numbers them.
     kind: Int = 0
     allow: Text = ""
@@ -160,7 +160,7 @@ type Overwrite {
 
 /// A Discord role as the bridge last observed it.
 type DRole {
-    id: Text
+    role_id: Text
     name: Text
     permissions: Text = ""
     color: Int = 0
@@ -170,7 +170,7 @@ type DRole {
 
 /// A Discord custom emoji.
 type DEmoji {
-    id: Text
+    emoji_id: Text
     name: Text
     animated: Bool = false
 }
@@ -242,7 +242,7 @@ type Connect {
 
 /// A server the bot is in.
 type ServerChoice {
-    id: Text
+    server_id: Text
     name: Text
 }
 
@@ -320,7 +320,7 @@ type CreateWebhookOp {
 type ChannelSpec {
     op: Text = "apply-channel"
     /// The Discord channel it is, when it is known; none for a channel made afresh.
-    id: Option<Text> = .none
+    channel_id: Option<Text> = .none
     tilo: Text
     kind: ChannelKind = .text
     name: Text
@@ -358,7 +358,7 @@ type ArrangeOp {
 /// A role made there, or brought back in line.
 type RoleSpec {
     op: Text = "apply-role"
-    id: Option<Text> = .none
+    role_id: Option<Text> = .none
     tilo: Text
     name: Text
     permissions: Text = ""
@@ -423,7 +423,7 @@ type AnswerInteractionOp {
 /// A workspace emoji uploaded to the server, or renamed there.
 type EmojiSpec {
     op: Text = "apply-emoji"
-    id: Option<Text> = .none
+    emoji_id: Option<Text> = .none
     name: Text
     picture: Text = ""
     tilo: Text
@@ -503,12 +503,12 @@ view account(d: Discord) {
                         for ch in ordered_channels(d) {
                             if ch.kind == .category {
                                 if ch.name != "" {
-                                    ui.NavItem("/discord/{ch.id}", ch.name)
+                                    ui.NavItem("/discord/{ch.channel_id}", ch.name)
                                 }
                             } else if ch.kind == .voice {
-                                ui.NavItem("/discord/{ch.id}", ch.name, icon: .volume_2)
+                                ui.NavItem("/discord/{ch.channel_id}", ch.name, icon: .volume_2)
                             } else {
-                                ui.NavItem("/discord/{ch.id}", ch.name, icon: .hash)
+                                ui.NavItem("/discord/{ch.channel_id}", ch.name, icon: .hash)
                             }
                         }
                     }
@@ -628,7 +628,7 @@ view setup_dialog(d: Discord) {
                 if not d.setup_servers.is_empty() {
                     ui.Text("Choose the server to bring in.", role: .body)
                     for s in d.setup_servers {
-                        ui.ListRow(s.name, secondary: s.id) {
+                        ui.ListRow(s.name, secondary: s.server_id) {
                             trailing: {
                                 button(choose_server(d, s))
                             }
@@ -685,10 +685,10 @@ view channel_step(d: Discord) {
                 ui.ListRow(
                     ch.name,
                     secondary: if ch.kind == .voice { "Call" } else { ch.topic },
-                    selected: d.setup_channel == ch.id,
+                    selected: d.setup_channel == ch.channel_id,
                     icon: if ch.kind == .voice { .volume_2 } else { .hash },
                 ) {
-                    on activate: choose_channel(d, ch.id)
+                    on activate: choose_channel(d, ch.channel_id)
                 }
             }
         }
@@ -766,7 +766,7 @@ fn by_discord(d: Discord, kind: MappedKind, discord: Text) -> Option<Mapping> {
 
 /// The Discord channel `id`, as the bridge last observed it.
 fn observed(d: Discord, id: Text) -> Option<DChannel> {
-    d.channels.find(c -> c.id == id)
+    d.channels.find(c -> c.channel_id == id)
 }
 
 /// Whether the bridge knows `id`: a channel it observed, or one it made since.
@@ -798,12 +798,12 @@ fn ordered_channels(d: Discord) -> List<DChannel> {
     let rows: List<DChannel> = []
     for cat in categories {
         rows = rows + [cat]
-        for ch in rest.filter(ch -> ch.parent == .some(cat.id)) {
+        for ch in rest.filter(ch -> ch.parent == .some(cat.channel_id)) {
             rows = rows + [ch]
         }
     }
     let loose = rest.filter(
-        ch -> not d.channels.any(c -> c.kind == .category and ch.parent == .some(c.id)),
+        ch -> not d.channels.any(c -> c.kind == .category and ch.parent == .some(c.channel_id)),
     )
     rows + loose
 }
@@ -932,8 +932,8 @@ action found_servers(d: Discord, ask: Text, servers: List<ServerChoice>) {
 action choose_server(d: Discord, s: ServerChoice) uses random {
     require moderates(invoker) "Only the workspace's moderators connect a Discord server"
     require d.guild_id == "" "This account is already connected to a server"
-    require is_snowflake(s.id) "A server or channel id is a number"
-    d.setup_server = s.id
+    require is_snowflake(s.server_id) "A server or channel id is a number"
+    d.setup_server = s.server_id
     d.setup_server_name = s.name
     d.setup_channel = ""
     d.setup_channels.remove_where(c -> true)
@@ -952,7 +952,7 @@ action found_channels(d: Discord, ask: Text, channels: List<DChannel>) {
         if ch.kind != .category { d.setup_channels.insert(ch) }
     }
     let chosen = d.setup_channel
-    d.setup_channel = if d.setup_channels.any(c -> c.id == chosen) { chosen } else { "" }
+    d.setup_channel = if d.setup_channels.any(c -> c.channel_id == chosen) { chosen } else { "" }
     d.setup_wants = ""
 }
 
@@ -1036,14 +1036,16 @@ action observe_layout(
     require the_bridge(invoker) "Only the bridge keeps the server's layout"
     d.bot_user = bot_user
     // What vanished: a mapped channel or role the layout no longer lists.
-    let now = channels.map(c -> c.id)
+    let now = channels.map(c -> c.channel_id)
     let gone = d.channels
-        .filter(c -> knows_channel(d, c.id) and not now.contains(c.id))
-        .map(c -> c.id)
-    let role_now = roles.map(r -> r.id)
+        .filter(c -> knows_channel(d, c.channel_id) and not now.contains(c.channel_id))
+        .map(c -> c.channel_id)
+    let role_now = roles.map(r -> r.role_id)
     let roles_gone = d.roles
-        .filter(r -> by_discord(d, .role, r.id) != .none and not role_now.contains(r.id))
-        .map(r -> r.id)
+        .filter(
+            r -> by_discord(d, .role, r.role_id) != .none and not role_now.contains(r.role_id),
+        )
+        .map(r -> r.role_id)
     for id in [gone, roles_gone].flat_map(x -> x) {
         d.vanished.add(id)
     }
@@ -1051,13 +1053,13 @@ action observe_layout(
         if d.vanished.contains(id) { d.vanished.remove(id) }
     }
     for id in gone {
-        if let held = d.channels.find(c -> c.id == id) { d.channels.remove(held) }
+        if let held = d.channels.find(c -> c.channel_id == id) { d.channels.remove(held) }
     }
     for id in roles_gone {
-        if let held = d.roles.find(r -> r.id == id) { d.roles.remove(held) }
+        if let held = d.roles.find(r -> r.role_id == id) { d.roles.remove(held) }
     }
     for c in channels {
-        if let held = d.channels.find(h -> h.id == c.id) {
+        if let held = d.channels.find(h -> h.channel_id == c.channel_id) {
             held.kind = c.kind
             held.name = c.name
             held.parent = c.parent
@@ -1067,7 +1069,7 @@ action observe_layout(
         } else { d.channels.insert(c) }
     }
     for r in roles {
-        if let held = d.roles.find(h -> h.id == r.id) {
+        if let held = d.roles.find(h -> h.role_id == r.role_id) {
             held.name = r.name
             held.permissions = r.permissions
             held.color = r.color
@@ -1081,7 +1083,7 @@ action observe_layout(
     }
     for e in emojis {
         if let held = d.emojis.find(h -> h.name == e.name) {
-            held.id = e.id
+            held.emoji_id = e.emoji_id
             held.animated = e.animated
         } else { d.emojis.insert(e) }
     }
@@ -1648,10 +1650,10 @@ action apply_channel(d: Discord, op: ChannelSpec) {
     require reaches_server(d) "A bridge of one channel changes nothing else in the server"
     require d.mirror_channels "This bridge does not make channels in Discord"
     require d.ownership == .adopted "The server is adopted first"
-    require fresh(op.id)
+    require fresh(op.channel_id)
         or d.map.any(
             m -> (m.kind == .channel or m.kind == .category)
-                and m.discord == or_empty(op.id)
+                and m.discord == or_empty(op.channel_id)
                 and m.origin == .tilo,
         ) "The bridge changes only channels it made, never the server's own"
     require op.parent == .none or knows_channel(d, or_empty(op.parent)) "There is no such channel in the server"
@@ -1716,7 +1718,8 @@ action apply_role(d: Discord, op: json.Value) {
     require may_configure(invoker) "Only the workspace's moderators change the server's roles"
     require reaches_server(d) "A bridge of one channel changes nothing else in the server"
     require d.map_roles "This bridge leaves the server's roles alone"
-    require fresh(read_role(op).id) or by_discord(d, .role, or_empty(read_role(op).id)) != .none "The bridge changes only the roles it made"
+    require fresh(read_role(op).role_id)
+        or by_discord(d, .role, or_empty(read_role(op).role_id)) != .none "The bridge changes only the roles it made"
 }
 
 /// Deletes a role there.
@@ -1783,7 +1786,8 @@ action apply_emoji(d: Discord, op: json.Value) {
     require reads_emoji(op) "A Discord emoji does not read"
     require reaches_server(d) "A bridge of one channel changes nothing else in the server"
     require valid_discord_emoji_name(read_emoji(op).name) "A Discord emoji's name is 2 to 32 letters, digits and underscores"
-    require fresh(read_emoji(op).id) or by_discord(d, .emoji, or_empty(read_emoji(op).id)) != .none "The bridge changes only emoji it uploaded"
+    require fresh(read_emoji(op).emoji_id)
+        or by_discord(d, .emoji, or_empty(read_emoji(op).emoji_id)) != .none "The bridge changes only emoji it uploaded"
     require is_content_address(read_emoji(op).picture) "An emoji op names its picture's content address"
 }
 

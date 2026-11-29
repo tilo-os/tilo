@@ -203,9 +203,9 @@ export function member({ tokenItem, origin = API }, guild, op) {
 /// Its answer is the role, whose id joins it to the workspace's role.
 export function applyRole({ tokenItem, origin = API }, guild, op) {
   return {
-    url: `${at(origin)}/guilds/${guild}/roles${op.id ? `/${op.id}` : ""}`,
+    url: `${at(origin)}/guilds/${guild}/roles${op.role_id ? `/${op.role_id}` : ""}`,
     key: tokenItem,
-    method: op.id ? "PATCH" : "POST",
+    method: op.role_id ? "PATCH" : "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ name: op.name, permissions: op.permissions, color: op.color }),
     reason: "the workspace's roles, kept in the server",
@@ -293,7 +293,7 @@ export function guildChannels(guild) {
 /// name, by name. A server the answer names with no id a server has is left out.
 export function serversOf(answer) {
   return listed(answer, (guild) => ({
-    id: String(guild?.id ?? ""),
+    server_id: String(guild?.id ?? ""),
     name: String(guild?.name ?? ""),
   })).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 }
@@ -302,7 +302,7 @@ export function serversOf(answer) {
 /// record keeps them: text, voice, category and thread channels sit in their order.
 export function channelsOf(answer) {
   return listed(answer, (channel) => ({
-    id: String(channel?.id ?? ""),
+    channel_id: String(channel?.id ?? ""),
     kind: kindOf(channel),
     name: String(channel?.name ?? ""),
     parent: channel?.parentId ? String(channel.parentId) : null,

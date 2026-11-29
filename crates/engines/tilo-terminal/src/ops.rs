@@ -179,7 +179,7 @@ fn screen(live: &Live) -> String {
             .links()
             .into_iter()
             .filter(|(_, url)| crate::is_public_web_link(url))
-            .map(|(id, url)| json!({"id": id, "url": url}))
+            .map(|(id, url)| json!({"link_id": id, "url": url}))
             .collect::<Vec<_>>(),
     })
     .to_string()

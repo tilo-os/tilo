@@ -100,12 +100,12 @@ test("the gateway identifies with the bridge's intents and carries Discord's eve
 
   await until(() => events.some((event) => event.source === "LAYOUT_CHANGED"), "the layout");
   const layout = events.find((event) => event.source === "LAYOUT_CHANGED").payload;
-  expect(layout.channels.map((channel) => [channel.id, channel.kind, channel.name])).toEqual([
+  expect(layout.channels.map((channel) => [channel.channel_id, channel.kind, channel.name])).toEqual([
     ["456", "text", "design"],
     ["457", "category", "Text"],
     ["458", "voice", "Call"],
   ]);
-  expect(layout.emojis).toEqual([{ id: "22", name: "party", animated: false }]);
+  expect(layout.emojis).toEqual([{ emoji_id: "22", name: "party", animated: false }]);
 
   discord.send({
     op: 0,

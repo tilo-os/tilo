@@ -33,6 +33,7 @@ pub struct Offers {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
     /// Its desktop-file id, which names it on the device.
+    #[serde(rename = "program_id")]
     pub id: String,
     /// What a person knows it by, in the device's language.
     pub name: String,
@@ -76,7 +77,7 @@ mod tests {
         assert_eq!(
             json,
             serde_json::json!({
-                "programs": [{"id": "org.gimp.GIMP", "name": "GIMP"}],
+                "programs": [{"program_id": "org.gimp.GIMP", "name": "GIMP"}],
                 "actions": [{"resource": "sound", "step": "mute", "label": "Mute"}],
             })
         );

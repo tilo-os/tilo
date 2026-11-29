@@ -567,7 +567,7 @@ type Ask {
     enabled: Bool = false
     command: Option<Int> = .none
     max_width: Option<Int> = .none
-    id: Option<Int> = .none
+    ask_id: Option<Int> = .none
     asker: Option<Text> = .none
     username: Option<Text> = .none
     password: Option<Text> = .none
@@ -1225,7 +1225,9 @@ action answer_page_dialog(
     accept: Bool,
     text: Option<Text> = .none,
 ) -> Answer uses page {
-    let request = json.encode(Ask(op: "answer_dialog", id: .some(id), accept: accept, text: text))
+    let request = json.encode(
+        Ask(op: "answer_dialog", ask_id: .some(id), accept: accept, text: text),
+    )
     ask_page(p, request)
 }
 
@@ -1347,7 +1349,9 @@ destructive action allow_permission(
     origin: Text,
     wants: Text,
 ) -> Answer uses page (icon: .shield, label: "Allow the site", shows: [origin, wants]) {
-    page_answered(page.call(json.encode(Ask(op: "answer_permission", id: .some(id), allow: true))))
+    page_answered(
+        page.call(json.encode(Ask(op: "answer_permission", ask_id: .some(id), allow: true))),
+    )
 }
 
 /// Saves the file a page offers. The window raises it as the Browser's own call when the page
@@ -1357,7 +1361,9 @@ destructive action save_download(p: Page, id: Int, name: Text, url: Text) -> Ans
     label: "Save the download",
     shows: [name, url],
 ) {
-    page_answered(page.call(json.encode(Ask(op: "answer_download", id: .some(id), allow: true))))
+    page_answered(
+        page.call(json.encode(Ask(op: "answer_download", ask_id: .some(id), allow: true))),
+    )
 }
 
 /// Turns down the file a page offers: nothing is saved, and the page is told so.
@@ -1366,7 +1372,9 @@ action discard_download(p: Page, id: Int, name: Text = "") -> Answer uses page (
     label: "Do not save the download",
     shows: [name],
 ) {
-    page_answered(page.call(json.encode(Ask(op: "answer_download", id: .some(id), allow: false))))
+    page_answered(
+        page.call(json.encode(Ask(op: "answer_download", ask_id: .some(id), allow: false))),
+    )
 }
 
 /// Downloads what an address serves into the person's Downloads, as a job of the Browser's own
@@ -2110,7 +2118,9 @@ destructive action allow_extension_access(
     extension: Text,
     could: Text,
 ) -> Answer uses page (icon: .puzzle, label: "Allow the extension", shows: [extension, could]) {
-    page_answered(page.call(json.encode(Ask(op: "answer_extension", id: .some(id), allow: true))))
+    page_answered(
+        page.call(json.encode(Ask(op: "answer_extension", ask_id: .some(id), allow: true))),
+    )
 }
 
 /// Signs in to a site that asks for a user name and a password. The window raises it as the
@@ -2131,7 +2141,7 @@ destructive action sign_in(
     page_answered(
         page.call(
             json.encode(
-                Ask(op: "answer_sign_in", id: .some(id), asker: .some(asker), typed: true),
+                Ask(op: "answer_sign_in", ask_id: .some(id), asker: .some(asker), typed: true),
             ),
         ),
     )
@@ -2143,7 +2153,7 @@ action cancel_sign_in(p: Page, id: Int, asker: Text) -> Answer uses page (
     label: "Cancel the sign-in",
 ) {
     page_answered(
-        page.call(json.encode(Ask(op: "answer_sign_in", id: .some(id), asker: .some(asker)))),
+        page.call(json.encode(Ask(op: "answer_sign_in", ask_id: .some(id), asker: .some(asker)))),
     )
 }
 
@@ -2160,7 +2170,7 @@ destructive action let_leave(
 ) -> Answer uses page (icon: .send, label: "Let it leave", shows: [leaving, origin, method]) {
     page_answered(
         page.call(
-            json.encode(Ask(op: "answer_held_request", id: .some(id), allow: true)),
+            json.encode(Ask(op: "answer_held_request", ask_id: .some(id), allow: true)),
             outside: true,
         ),
     )
@@ -2169,7 +2179,7 @@ destructive action let_leave(
 /// Takes a row of the page's own menu, by the command the engine gave it.
 action context_menu_action(p: Page, id: Int, command: Int) -> Answer uses page {
     let request = json.encode(
-        Ask(op: "context_menu_action", id: .some(id), command: .some(command)),
+        Ask(op: "context_menu_action", ask_id: .some(id), command: .some(command)),
     )
     ask_page(p, request)
 }

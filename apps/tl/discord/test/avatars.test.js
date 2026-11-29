@@ -94,7 +94,7 @@ function account() {
         guild_id: "123",
         only_channel: "",
         map: { "channel:voice-tl": { kind: "channel", tilo: "voice-tl", discord: "458" } },
-        channels: [{ id: "458", kind: "voice", name: "Call" }],
+        channels: [{ channel_id: "458", kind: "voice", name: "Call" }],
       },
     ],
   };
