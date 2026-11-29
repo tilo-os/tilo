@@ -1794,7 +1794,7 @@ impl Workspaces {
             }
         }
         let mut candidate = hosted.peer().clone();
-        let envelope = self
+        let (envelope, messages) = self
             .admit_resource_write(
                 hosted,
                 &mut candidate,
@@ -1804,27 +1804,16 @@ impl Workspaces {
             )
             .await?;
         let kept = if still_live(hosted) {
-            match Self::resource_write_messages(
-                hosted.workspace_id(),
-                device.device(),
+            self.keep_resource_write(
+                hosted,
+                device,
                 app,
-                write,
-                &envelope,
-            ) {
-                Ok(messages) => {
-                    self.keep_resource_write(
-                        hosted,
-                        device,
-                        app,
-                        (std::slice::from_ref(write), true),
-                        &messages,
-                        true,
-                        true,
-                    )
-                    .await
-                }
-                Err(error) => Err(error),
-            }
+                (std::slice::from_ref(write), true),
+                &messages,
+                true,
+                true,
+            )
+            .await
         } else {
             Err("the resource writer is no longer authorized".to_owned())
         };
@@ -1844,7 +1833,13 @@ impl Workspaces {
             &[tilo_resource_store::Written],
             Option<&collab_types::WorkspaceCommit>,
         ),
-    ) -> Result<Vec<collab_types::SignedOp>, Unkept> {
+    ) -> Result<
+        (
+            Vec<collab_types::SignedOp>,
+            Vec<neighbour_wire::NeighbourMsg>,
+        ),
+        Unkept,
+    > {
         let write = writes.first().ok_or("a resource write writes no change")?;
         let document = &write.doc;
         let author = device.device();
@@ -1891,13 +1886,15 @@ impl Workspaces {
             Option<&collab_types::WorkspaceCommit>,
         ),
         envelopes: Vec<collab_types::SignedOp>,
-    ) -> Result<Vec<collab_types::SignedOp>, Unkept> {
-        use neighbour_wire::NeighbourMsg;
+    ) -> Result<
+        (
+            Vec<collab_types::SignedOp>,
+            Vec<neighbour_wire::NeighbourMsg>,
+        ),
+        Unkept,
+    > {
         let write = writes.first().ok_or("a resource write writes no change")?;
         let document = &write.doc;
-        let named = (collab_types::is_store_document(document)
-            && write.readers != collab_types::EVERY_MEMBER)
-            .then_some(write.readers.as_str());
         let device_keys = hosted
             .device
             .as_ref()
@@ -1913,20 +1910,16 @@ impl Workspaces {
             Some(write.readers.clone()),
         )
         .await?;
+        // The frames the write goes out as, built where it is admitted: the keep carries these
+        // rather than framing the same envelopes a second time.
+        let frames =
+            Self::resource_write_messages(hosted.workspace_id(), author, app, write, &envelopes)?;
         let mut taken = None;
-        for envelope in &envelopes {
-            let message = NeighbourMsg::AppDocument {
-                peer: neighbour_wire::peer_handle(&author),
-                app_id: app.to_owned(),
-                cluster_id: hosted.workspace().to_owned(),
-                document_id: document.clone(),
-                envelope: Box::new(envelope.clone()),
-                readers: named.map(str::to_owned),
-            };
+        for message in &frames {
             let report = candidate
                 .receive_from_report(
                     tilo_peer_state::TransportOrigin::RetainedServerDelta(author),
-                    message,
+                    message.clone(),
                     now,
                 )
                 .map_err(|error| error.to_string())?;
@@ -1948,7 +1941,7 @@ impl Workspaces {
             && taken.incomplete.is_none()
             && taken.rejected == 0
         {
-            return Ok(envelopes);
+            return Ok((envelopes, frames));
         }
         // A sealed document's writes are no changes of the cleartext this device opens it to:
         // what says one landed is the disposition the admission reported for it. Opening the
@@ -1958,7 +1951,7 @@ impl Workspaces {
         // document itself, which reads as it is saved.
         let sealed = candidate.publication().is_sealed_document(app, document);
         if sealed && accepted {
-            return Ok(envelopes);
+            return Ok((envelopes, frames));
         }
         // The write's surface, the workspace's and this device's.
         let named = envelopes.last().and_then(|envelope| envelope.surface);
@@ -1985,7 +1978,7 @@ impl Workspaces {
         for write in writes {
             resource_write_landed(&opened, sealed, accepted, write, &decided, &taken)?;
         }
-        Ok(envelopes)
+        Ok((envelopes, frames))
     }
 
     /// The frames `write`'s `envelopes` go out as, `author`'s for `app`: what
@@ -3037,7 +3030,8 @@ impl Workspaces {
         }
         let batches: Vec<&[tilo_resource_store::Written]> =
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
-        let mut requests = Vec::with_capacity(batches.len());
+        let mut requests: Vec<Vec<neighbour_wire::NeighbourMsg>> =
+            Vec::with_capacity(batches.len());
         for batch in &batches {
             let admitted = self
                 .admit_resource_write(
@@ -3049,7 +3043,7 @@ impl Workspaces {
                 )
                 .await;
             match admitted {
-                Ok(envelopes) => requests.push(envelopes),
+                Ok((_envelopes, frames)) => requests.push(frames),
                 // The action is kept whole or not at all: what its other documents drafted is
                 // dropped with it, and their numbers handed back.
                 Err(unkept) => {
@@ -3134,39 +3128,19 @@ impl Workspaces {
         app: &str,
         (writes, requests): (
             &[tilo_resource_store::Written],
-            &[Vec<collab_types::SignedOp>],
+            &[Vec<neighbour_wire::NeighbourMsg>],
         ),
         whole: bool,
     ) -> Result<collab_types::store::wire::Reply, String> {
         let author = device.device();
         let batches: Vec<&[tilo_resource_store::Written]> =
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
-        let mut messages = Vec::with_capacity(requests.len());
-        for (batch, envelopes) in batches.iter().zip(requests) {
-            let framed = batch
-                .first()
-                .ok_or_else(|| "a resource write writes no change".to_owned())
-                .and_then(|write| {
-                    Self::resource_write_messages(
-                        hosted.workspace_id(),
-                        author,
-                        app,
-                        write,
-                        envelopes,
-                    )
-                });
-            match framed {
-                Ok(framed) => messages.push(framed),
-                Err(error) => {
-                    self.unnumber_unkept(hosted, author, app, (&batches, requests));
-                    return Err(error);
-                }
-            }
-        }
+        // The frames the admission built, never framed again here.
+        let messages = requests;
         hosted.resources.batch();
         let mut kept: Vec<neighbour_wire::NeighbourMsg> = Vec::new();
         let mut taken = Ok(());
-        for (at, (batch, messages)) in batches.iter().zip(&messages).enumerate() {
+        for (at, (batch, messages)) in batches.iter().zip(messages).enumerate() {
             taken = self
                 .take_resource_write(
                     hosted,
@@ -3225,14 +3199,22 @@ impl Workspaces {
         app: &str,
         (batches, requests): (
             &[&[tilo_resource_store::Written]],
-            &[Vec<collab_types::SignedOp>],
+            &[Vec<neighbour_wire::NeighbourMsg>],
         ),
     ) {
-        for (batch, envelopes) in batches.iter().zip(requests) {
-            if let Some(write) = batch.first() {
-                self.unnumber_envelopes(
+        for (batch, frames) in batches.iter().zip(requests) {
+            if let Some(write) = batch.first()
+                && let Some(first) = frames.first().and_then(|frame| match frame {
+                    neighbour_wire::NeighbourMsg::AppDocument { envelope, .. } => {
+                        Some(envelope.seq)
+                    }
+                    _ => None,
+                })
+            {
+                self.unnumber(
                     (hosted.workspace_id(), app, &write.doc, author),
-                    envelopes,
+                    first,
+                    u64::try_from(frames.len()).unwrap_or(u64::MAX),
                 );
             }
         }
