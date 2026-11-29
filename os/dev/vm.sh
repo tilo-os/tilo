@@ -141,7 +141,7 @@ start_vm() {
 }
 
 cmd_boot() {
-  local mode=2d disk="$TILO_DISK" disk_serial=""
+  local mode=2d disk="$TILO_DISK" disk_serial="" install_proof=0
   local -a attaches=()
   local validation="${TILO_VM_VALIDATION_SYSEXT:-}"
   while [ $# -gt 0 ]; do case "$1" in
@@ -158,6 +158,9 @@ cmd_boot() {
     # The release check's signed validation extension (os/dev/validation-access.sh),
     # read-only under the serial its unit in the disk copy's /etc binds to.
     --validation-sysext) validation="$2"; shift;;
+    # The development installer's proof port, for a machine that stages the installer and
+    # restarts into it (as boot-installer --install-proof).
+    --install-proof) install_proof=1;;
     *) die "boot: unknown arg $1";; esac; shift; done
   [ -f "$disk" ] || die "disk not found: $disk (run os/dev/build-image.sh)"
   [[ "$disk_serial" =~ ^[A-Za-z0-9._-]{0,20}$ ]] || die "boot: --serial must be up to 20 of [A-Za-z0-9._-]"
@@ -172,6 +175,11 @@ cmd_boot() {
       else msg "attaching $extra as an extra disk"; fi
       index=$((index + 1))
     done
+  fi
+  if [ "$install_proof" -eq 1 ]; then
+    [ ! -L "$TILO_RUN/install-proof.txt" ] || die "install proof path is a symlink"
+    rm -f -- "$TILO_RUN/install-proof.txt"
+    disks+=(--virtio-port "org.tilo.vm-install-proof=$TILO_RUN/install-proof.txt")
   fi
   if [ -n "$validation" ]; then
     [ -f "$validation" ] || die "validation extension not found: $validation"

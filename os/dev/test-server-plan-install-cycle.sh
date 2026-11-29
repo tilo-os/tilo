@@ -438,7 +438,7 @@ rm -rf -- "$transfer" "$cycle_dir/transfer.tar"
 
 server_vm boot \
   --disk "$retained" --serial tilo-retained-disk --attach "$target_disk" \
-  --attach "$cycle_dir/transfer.qcow2" --2d --no-tpm \
+  --attach "$cycle_dir/transfer.qcow2" --2d --no-tpm --install-proof \
   || die 'the retained Fedora did not start'
 wait_server_ssh 240 || {
   server_vm status >&2 2>&1 || true
