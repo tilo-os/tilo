@@ -563,11 +563,14 @@ impl RichValue {
     /// Append `text`, unformatted, to the last paragraph; a line break starts a new one. Text a
     /// paragraph ends with (`"…\n"`) leaves the next line open: the paragraph after it holds
     /// only what comes next, and a block of its own takes its place rather than after
-    /// an empty one.
+    /// an empty one. An empty text alone adds no paragraph, so `RichText("")` is the empty text
+    /// a field shows no line of, not a line of its own.
     pub fn push_text(&mut self, text: &str) {
         let mut lines = text.split('\n');
-        if let Some(first) = lines.next() {
-            self.push_run(first, None);
+        match lines.next() {
+            Some("") if self.blocks.is_empty() && lines.clone().next().is_none() => {}
+            Some(first) => self.push_run(first, None),
+            None => {}
         }
         for line in lines {
             self.blocks.push(paragraph(line));
@@ -1930,6 +1933,43 @@ mod change_tests {
             record,
             accepted: false,
         }
+    }
+
+    #[test]
+    fn an_empty_text_is_no_paragraph_and_a_line_break_opens_one() {
+        let mut empty = RichValue::default();
+        empty.push_text("");
+        assert!(empty.blocks.is_empty(), "an empty text adds no paragraph");
+
+        let mut parted = RichValue::default();
+        parted.push_text("");
+        parted.push_text("words");
+        assert_eq!(
+            texts(&parted),
+            ["words"],
+            "an empty part does not open a line"
+        );
+
+        let mut broke = RichValue::default();
+        broke.push_text("\n");
+        assert_eq!(texts(&broke), ["", ""], "a line break opens a second line");
+
+        let mut continued = RichValue::default();
+        continued.push_text("words");
+        continued.push_text("");
+        assert_eq!(
+            texts(&continued),
+            ["words"],
+            "an empty text does not split its paragraph"
+        );
+    }
+
+    fn texts(value: &RichValue) -> Vec<&str> {
+        value
+            .blocks
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect()
     }
 
     #[test]
