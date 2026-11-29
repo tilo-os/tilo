@@ -109,7 +109,12 @@ pub fn as_shell(tree: &UiNode) -> UiNode {
     let content = if row(tree) {
         framed(tree, &shell.key)
     } else {
-        tree.clone()
+        // The window's content fills the room it is given: a view's root is a call of a view, a
+        // fragment that draws nothing and takes no width unless it says `fill`, so the view that
+        // stands in the shell asks for the room the window gives it.
+        let mut content = tree.clone();
+        content.props.insert("fill".to_owned(), Value::Float(1.0));
+        content
     };
     shell
         .children
@@ -1524,6 +1529,22 @@ mod tests {
             content.first().map(|node| node.key.as_str()),
             Some("shell"),
             "a body that fills the window keeps the column"
+        );
+        // A view's root is a call of a view, a fragment that takes no width unless it asks: the
+        // window's content asks for the room the window gives it.
+        let mut body = UiNode::empty("fragment", "body");
+        body.children.push(node("layers", "inside", &[]));
+        let wrapped = as_shell(&body);
+        let content = part_children(&wrapped, "content");
+        assert_eq!(
+            content.first().map(|node| node.kind.as_str()),
+            Some("fragment")
+        );
+        assert!(
+            content
+                .first()
+                .is_some_and(|node| node.props.contains_key("fill")),
+            "the window's content fills the room it is given"
         );
     }
 
