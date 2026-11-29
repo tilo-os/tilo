@@ -322,7 +322,7 @@ fn a_joined_workspace_the_person_owns_is_theirs_before_any_host_answers() {
         "A restored computer",
         DeviceCapabilities::member(),
     );
-    let mut personal = Personal::open(tilo_network_actor::DeviceIdentity::kept(cert, key));
+    let personal = Personal::open(tilo_network_actor::DeviceIdentity::kept(cert, key));
     personal.hold_seed(seed);
     let site = WorkspaceId::parse("0b7a5f4e-2c1d-4e8a-9f3b-6d5c4b3a2918").expect("a workspace id");
     let mut tree = session.read(Clone::clone);
