@@ -400,7 +400,6 @@ pub struct ToggleGroup {
     menu: tilo_ui_controls::widget::ContextMenu,
     viewport: Option<Rect>,
     interaction: tilo_ui_base::interaction::InteractionEnvironment,
-    in_window_bar: bool,
 }
 
 impl ToggleGroup {
@@ -469,7 +468,6 @@ impl ToggleGroup {
             folded: false,
             menu: Self::fold_menu(),
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
-            in_window_bar: false,
             viewport: None,
         }
     }
@@ -993,7 +991,7 @@ impl ToggleGroup {
     }
 
     fn face_height(&self) -> f64 {
-        if self.in_window_bar || self.interaction.supports_hover() {
+        if self.interaction.supports_hover() {
             self.metrics.height
         } else {
             self.metrics
@@ -2061,14 +2059,6 @@ impl Widget for ToggleGroup {
         if self.interaction != environment {
             self.layout_dirty |= !self.interaction.sizes_alike(environment);
             self.interaction = environment;
-            self.cache_dirty = true;
-        }
-    }
-
-    fn set_window_bar_control(&mut self, in_bar: bool) {
-        if self.in_window_bar != in_bar {
-            self.in_window_bar = in_bar;
-            self.layout_dirty = true;
             self.cache_dirty = true;
         }
     }

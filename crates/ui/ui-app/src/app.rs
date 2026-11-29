@@ -1691,6 +1691,7 @@ impl App {
             }
         };
         self.theme.reduce_transparency |= self.accessibility.without_backdrops;
+        self.theme = self.theme.clone().for_pointer(self.input.interaction);
         if crate::window_toolbar::floats() {
             self.theme = self.theme.clone().as_card();
         }

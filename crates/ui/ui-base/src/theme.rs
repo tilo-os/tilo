@@ -1143,6 +1143,29 @@ impl Theme {
         self
     }
 
+    /// This theme as reached by `pointer`: under a coarse pointer, a finger's, every control's
+    /// height ([`crate::tokens::Metrics::min_pointer_target`], the bar control's and the bar's)
+    /// is at least the target a finger reaches surely, grown by the UI scale. A control sized
+    /// from these draws its face, takes its presses and reports its square as one rect, and the
+    /// layout gives it that room, so two controls' press areas never overlap. A fine pointer
+    /// keeps the theme's own metrics.
+    #[must_use]
+    pub fn for_pointer(mut self, pointer: crate::interaction::InteractionEnvironment) -> Self {
+        if pointer.supports_hover() {
+            return self;
+        }
+        let target = pointer.minimum_target() * self.ui_scale;
+        let metrics = &mut self.tokens.metrics;
+        for height in [
+            &mut metrics.min_pointer_target,
+            &mut metrics.bar_control_height,
+            &mut metrics.bar_height,
+        ] {
+            *height = height.max(target);
+        }
+        self
+    }
+
     /// [`crate::tokens::Metrics::text_growth`] of this theme's [`Theme::text_scale`]: how
     /// much a text-sized extent grows, never below 1.
     #[must_use]

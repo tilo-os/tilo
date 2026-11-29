@@ -40,11 +40,19 @@ tilo_test_env::scenario! {
 
 
     // Actions an app hands the shell after the window told it a finger reaches it (the header
-    // of a page a press opened) draw at the bar's control height, as the first ones did.
+    // of a page a press opened) draw at a finger's target, as the first ones did: the face it
+    // draws is the square it is pressed in.
     phase a_touchscreen_sizes_the_shells_controls_and_names_their_commands;
     {
         let theme = Theme::light();
-        let side = f64::from(theme.tokens.metrics.min_pointer_target);
+        let side = f64::from(
+            theme
+                .clone()
+                .for_pointer(InteractionEnvironment::TOUCH)
+                .tokens
+                .metrics
+                .min_pointer_target,
+        );
         let mut harness = harness(shell(), 1024, 768, theme.clone());
         harness.set_interaction_environment(InteractionEnvironment::TOUCH);
         settle(&mut harness, 1024, 768);

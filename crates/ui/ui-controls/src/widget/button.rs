@@ -134,7 +134,6 @@ pub struct Button {
     solver_placed: bool,
     i18n_revision: u64,
     interaction: tilo_ui_base::interaction::InteractionEnvironment,
-    in_window_bar: bool,
     last_state: (bool, bool, bool, bool), // (hovered, pressed, focused, enabled)
     /// The theme roles the cached face was painted from, so a theme change
     /// that keeps the layout (dark to light, a new emphasis) repaints it.
@@ -243,7 +242,6 @@ impl Button {
             solver_placed: false,
             i18n_revision: tilo_ui_base::i18n::I18nManager::revision(),
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
-            in_window_bar: false,
             last_state: (false, false, false, true),
             last_theme: None,
             motion: tilo_ui_base::part_paint::PartMotion::new(
@@ -2270,7 +2268,10 @@ impl Button {
         let height = self
             .transport
             .map_or(self.metrics_now().height, |(_, side)| side);
-        if self.in_window_bar || self.interaction.supports_hover() {
+        // The theme already sizes every control for a finger under a coarse pointer
+        // (`Theme::for_pointer`), the window bar's included; a transport face takes its side
+        // from elsewhere, so it is held to the same target here.
+        if self.interaction.supports_hover() {
             height
         } else {
             height.max(f64::from(self.interaction.minimum_target()))
@@ -2309,6 +2310,11 @@ impl Button {
     }
 
     pub fn hit_rect(&self) -> Rect {
+        // A finger's control is one rect: the face it sees is where it presses and the square
+        // it is reported as, so a press never lands on a neighbour's face.
+        if !self.interaction.supports_hover() {
+            return self.rect;
+        }
         let rect = if self.role.flush() && !self.label.is_empty() {
             self.rect.inflate(self.metrics_now().pad_x, 0.0)
         } else {
@@ -2431,15 +2437,6 @@ impl Widget for Button {
             || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
                 self.for_each_child(visit)
             })
-    }
-
-    fn set_window_bar_control(&mut self, in_bar: bool) {
-        if self.in_window_bar != in_bar {
-            self.in_window_bar = in_bar;
-            self.measured_width = None;
-            self.layout_dirty = true;
-            self.dirty = true;
-        }
     }
 
     fn sync(&mut self, state: &AppModel, path: &ModelPath) {

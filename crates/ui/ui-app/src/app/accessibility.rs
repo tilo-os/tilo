@@ -68,7 +68,14 @@ impl App {
             return;
         }
         let built_alike = builds_alike(self.input.interaction, environment);
+        let sized_alike = self.input.interaction.sizes_alike(environment);
         self.input.interaction = environment;
+        if !sized_alike {
+            // A finger and a mouse size controls apart: the theme every control measures by
+            // takes the new pointer's target.
+            self.rebuild_theme();
+            self.layout.layout_dirty = true;
+        }
         self.root_widget.set_interaction_environment(environment);
         self.invalidate_widget_resource_cache();
         // A widget takes up the way it is reached when it is built (a finger's target, a hover's

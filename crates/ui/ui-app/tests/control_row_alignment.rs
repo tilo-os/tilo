@@ -334,3 +334,120 @@ fn dense_row() -> Box<dyn Widget> {
             )]))),
     )
 }
+
+/// Under a coarse pointer, a finger's, every control is one rect at least a finger's target
+/// square: the face it draws is where it takes a press and the bounds it reports, and the row
+/// gives each grown control its room, so no two press areas overlap. A tap at the middle and
+/// just inside each edge of a control's reported bounds presses that control and no other, in
+/// every shipped theme.
+#[test]
+fn a_finger_presses_the_control_it_sees_and_no_neighbour() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use tilo_ui_app::widget::ControlSize;
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    const IDS: [&str; 4] = ["save", "edit", "close", "more"];
+    let finger = f64::from(InteractionEnvironment::TOUCH.minimum_target());
+    for theme in tilo_ui_base::theme::ALL_PRESETS_FOR_TEST
+        .iter()
+        .map(|theme| theme())
+    {
+        let pressed: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+        let press = |id: &'static str| {
+            let pressed = Rc::clone(&pressed);
+            move || pressed.borrow_mut().push(id)
+        };
+        let row = Row::new()
+            .no_wrap()
+            .push(Box::new(
+                Button::new("save", "Save").on_click(press("save")),
+            ))
+            .push(Box::new(
+                Button::new("edit", "Edit")
+                    .control_size(ControlSize::Small)
+                    .on_click(press("edit")),
+            ))
+            .push(Box::new(
+                Button::icon_only("close", tilo_ui_base::icons::Icon::X, "Close")
+                    .on_click(press("close")),
+            ))
+            .push(Box::new(
+                Button::icon_only("more", tilo_ui_base::icons::Icon::MoreHorizontal, "More")
+                    .control_size(ControlSize::Small)
+                    .on_click(press("more")),
+            ))
+            .push(Box::new(ToggleGroup::new(
+                vec![Segment::new("List"), Segment::new("Grid")],
+                0,
+            )));
+        let mut driver =
+            Driver::new_with_theme(State::new(), Box::new(row), (640, 160), theme.clone());
+        driver.set_interaction_environment(InteractionEnvironment::TOUCH);
+        driver.relayout();
+        let targets = driver.targets();
+        let faces = rects_for(&IDS, &targets);
+        let reported: HashMap<String, Rect> = driver
+            .inspection()
+            .root
+            .nodes()
+            .into_iter()
+            .filter_map(|node| {
+                let id = node.test_id.clone()?;
+                let b = node.semantics.as_ref()?.bounds?;
+                Some((id, Rect::new(b.x0, b.y0, b.x1, b.y1)))
+            })
+            .collect();
+        let name = &theme.name;
+        for (id, face) in &faces {
+            assert!(
+                face.height() >= finger - 0.01 && face.width() >= finger - 0.01,
+                "{name}: {id}'s face {face:?} is under a finger's {finger}"
+            );
+            let bounds = reported[*id];
+            assert!(
+                (bounds.x0 - face.x0).abs() < 0.01
+                    && (bounds.y0 - face.y0).abs() < 0.01
+                    && (bounds.x1 - face.x1).abs() < 0.01
+                    && (bounds.y1 - face.y1).abs() < 0.01,
+                "{name}: {id} reports {bounds:?} for the face it draws at {face:?}"
+            );
+        }
+        for (i, (a, ra)) in faces.iter().enumerate() {
+            for (b, rb) in &faces[i + 1..] {
+                assert!(
+                    ra.intersect(*rb).area() <= 0.0,
+                    "{name}: {a} {ra:?} and {b} {rb:?} overlap"
+                );
+            }
+        }
+        let segments = targets
+            .iter()
+            .find(|(key, _)| key.contains("ToggleGroup") || key.contains("toggle_group"))
+            .map(|(_, rect)| *rect);
+        if let Some(strip) = segments {
+            assert!(
+                strip.height() >= finger - 0.01,
+                "{name}: the segmented strip {strip:?} is under a finger's {finger}"
+            );
+        }
+        for (id, face) in &faces {
+            let inset = 1.0;
+            let c = face.center();
+            for (x, y) in [
+                (c.x, c.y),
+                (face.x0 + inset, c.y),
+                (face.x1 - inset, c.y),
+                (c.x, face.y0 + inset),
+                (c.x, face.y1 - inset),
+            ] {
+                pressed.borrow_mut().clear();
+                driver.tap_at(x, y);
+                assert_eq!(
+                    pressed.borrow().as_slice(),
+                    [*id],
+                    "{name}: a tap at ({x:.1}, {y:.1}) in {id}'s {face:?}"
+                );
+            }
+        }
+    }
+}

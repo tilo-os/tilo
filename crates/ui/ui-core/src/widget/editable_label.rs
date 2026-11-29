@@ -41,9 +41,6 @@ pub struct EditableLabel {
     style: TextStyle,
     /// The smallest target a pointer is given here: a finger's on a touchscreen.
     target: f32,
-    /// What the host's pointers can do now: a coarse pointer, a finger's, is given a target it
-    /// reaches as surely as a mouse's, whatever the theme's own metric says.
-    interaction: tilo_ui_base::interaction::InteractionEnvironment,
     idle_color: Option<vello::peniko::Color>,
     rect: Rect,
     last_pointer: Point,
@@ -97,7 +94,6 @@ impl EditableLabel {
             edit_request: None,
             measured: None,
             target: tilo_ui_base::tokens::Metrics::default().min_pointer_target,
-            interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
             blank_clears: false,
             edits: None,
             seen: 0,
@@ -291,13 +287,10 @@ impl EditableLabel {
     }
 
     /// The label's band: the role's line, never under the smallest target a pointer is given,
-    /// so a finger renames it as surely as a mouse: the theme's own metric and what the host's
-    /// pointers need now, whichever is the larger.
+    /// so a finger renames it as surely as a mouse: under a coarse pointer the theme's metric is
+    /// a finger's target (`Theme::for_pointer`).
     fn band(&self) -> f32 {
-        self.style
-            .line_height_px()
-            .max(self.target)
-            .max(self.interaction.minimum_target())
+        self.style.line_height_px().max(self.target)
     }
 
     /// Hide the insertion caret beneath a modal without committing an edit.
@@ -501,19 +494,6 @@ impl Widget for EditableLabel {
 
     fn sync(&mut self, _state: &AppModel, _path: &ModelPath) {
         self.follow();
-    }
-
-    fn set_interaction_environment(
-        &mut self,
-        environment: tilo_ui_base::interaction::InteractionEnvironment,
-    ) {
-        if self.interaction != environment {
-            if !self.interaction.sizes_alike(environment) {
-                self.measured = None;
-                self.dirty = true;
-            }
-            self.interaction = environment;
-        }
     }
 
     fn build_layout(
@@ -1052,14 +1032,13 @@ mod tests {
                 Dimension::length(48.0),
                 "a label a finger renames is a finger's target tall"
             );
-            // The host's pointer decides too: a coarse pointer's label is a finger's target
-            // tall whatever the theme's own metric says.
+            // The host's pointer decides too: the theme a coarse pointer's window measures by
+            // gives the label a finger's target whatever the theme's own metric says.
             let mut label = EditableLabel::new("Groceries");
-            label.set_interaction_environment(
-                tilo_ui_base::interaction::InteractionEnvironment::TOUCH,
-            );
             let mut tree = TaffyTree::new();
-            let node = label.build_layout(&mut tree, &Theme::light(), &mut HashMap::new());
+            let touch =
+                Theme::light().for_pointer(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+            let node = label.build_layout(&mut tree, &touch, &mut HashMap::new());
             assert_eq!(
                 tree.style(node).unwrap().size.height,
                 Dimension::length(48.0),
