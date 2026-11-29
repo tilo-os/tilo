@@ -179,8 +179,31 @@ impl Published {
             })
     }
 
+    /// Whether a press of the action `action` on `resource` is the window's own step: a document
+    /// action that runs at once and asks nobody. An effect, a document job the workspace decides,
+    /// and an action whose press waits for the person's yes are the app's own step, wherever its
+    /// instance runs: the window tells the app the press instead of running it.
+    fn runs_in_the_window(&self, resource: &str, action: &str) -> bool {
+        self.offered(resource, action)
+            .and_then(|(path, _)| self.at(path))
+            .and_then(|held| held.actions.iter().find(|spec| spec.id == action))
+            .is_some_and(|spec| {
+                spec.kind == tilo_actions::OperationKind::Document
+                    && spec.contract.execution == tilo_actions::ExecutionMode::Immediate
+                    // A press asks where the contract says it must, and where the action asks
+                    // for a yes whatever the policy: either way the person's device is the one
+                    // that asks it, so the press is the app's.
+                    && matches!(
+                        spec.confirmation_for_argument(None),
+                        tilo_actions::ConfirmationPolicy::None
+                    )
+                    && !spec.confirms_for(None, None).by_default()
+            })
+    }
+
     /// The binding of the action (`resource`, `action`) a control's event runs, built once and
-    /// kept.
+    /// kept. `None` for an action the window does not run itself ([`Self::runs_in_the_window`]):
+    /// the control's press is the app's, and the window tells it.
     pub(crate) fn binding(
         &mut self,
         resource: &str,
@@ -197,7 +220,9 @@ impl Published {
         }
         let bound = {
             let _phase = tilo_resource::profiling::Phase::start("ui.bind");
-            self.offered(resource, action)
+            self.runs_in_the_window(resource, action)
+                .then(|| self.offered(resource, action))
+                .flatten()
                 .and_then(|(path, _)| self.at(path))
                 .and_then(|held| tilo_actions::ActionBinding::unit_for(held, action).ok())
         };
@@ -1169,4 +1194,73 @@ pub fn views_of<'a>(node: &'a UiNode, description: &'a Description) -> Vec<(&'a 
                 .map(move |child| (part.name.as_str(), child))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A document action that writes nothing: the window runs it itself.
+    #[derive(Debug, serde::Serialize, serde::Deserialize)]
+    struct Archive;
+
+    impl tilo_actions::Action for Archive {
+        fn apply(&self, _doc: &mut tilo_actions::Doc) -> Result<(), tilo_actions::ActionError> {
+            Ok(())
+        }
+    }
+
+    /// The actions `resource` offers: an effect, a document action that runs at once and asks
+    /// nobody, and a document action whose press waits for the person's yes.
+    fn offered(resource: &str) -> Published {
+        let send = tilo_actions::ActionSpec::operation(
+            "send",
+            "Send",
+            tilo_actions::OperationKind::Effect,
+            "test.send",
+            &serde_json::json!({}),
+        )
+        .unwrap();
+        let archive =
+            tilo_actions::ActionSpec::immediate("archive", "Archive", "test.archive", &Archive)
+                .unwrap();
+        let confirm =
+            tilo_actions::ActionSpec::immediate("confirm", "Confirm", "test.archive", &Archive)
+                .unwrap()
+                .with_contract(tilo_actions::ActionContract {
+                    confirmation: tilo_actions::ConfirmationPolicy::Confirm,
+                    ..tilo_actions::ActionContract::default()
+                });
+        let resource = tilo_actions::ResourceSpec::new(resource, "test.tasks", "Tasks")
+            .with_action(send)
+            .with_action(archive)
+            .with_action(confirm);
+        Published::new(vec![resource])
+    }
+
+    /// A control's event runs the action the app publishes one way or the other: an action the
+    /// window does not run itself — an effect, a document job the workspace decides, an action
+    /// whose press waits for the person's yes — is bound to no local API, so the press goes to
+    /// the app, which runs it and asks them where it must. The window binds only what it runs:
+    /// a document action that runs at once and asks nobody.
+    #[test]
+    fn the_window_binds_only_the_actions_it_runs_itself() {
+        let mut published = offered("tasks:1");
+        assert!(
+            published.binding("tasks:1", "archive").is_some(),
+            "an immediate document action is the window's"
+        );
+        assert!(
+            published.binding("tasks:1", "send").is_none(),
+            "an effect is the app's"
+        );
+        assert!(
+            published.binding("tasks:1", "confirm").is_none(),
+            "a press waiting for the person's yes is the app's"
+        );
+        assert!(
+            published.named("tasks:1", "send").is_some(),
+            "the control still names where the effect stands"
+        );
+    }
 }

@@ -49,6 +49,10 @@ mod outline;
 /// A paste past a mebibyte, kept and undone.
 #[path = "process/paste.rs"]
 mod paste;
+/// A press in a window an app's instance serves is the app's: it runs it, and asks the person
+/// first where the action waits for their yes.
+#[path = "process/press_asks.rs"]
+mod press_asks;
 /// An app's route is its own id, whatever its manifest claimed before.
 #[path = "process/previously.rs"]
 mod previously;
@@ -135,6 +139,9 @@ struct Window {
     /// The form the instance shows for the action waiting for its arguments, as the window
     /// last had it.
     form: Option<Box<patch::Form>>,
+    /// The ask bar the instance shows for a press waiting for the person's yes, as the window
+    /// last had it.
+    ask: Option<patch::Ask>,
     /// The rows the window holds of each virtual list, by the list's key: what the app answered,
     /// with the rows it rendered before kept where it does not answer them again.
     rows: BTreeMap<String, Vec<patch::Node>>,
@@ -158,6 +165,7 @@ impl Window {
             activated: false,
             bound: BTreeMap::new(),
             form: None,
+            ask: None,
             rows: BTreeMap::new(),
             took: 0,
             patched: 0,
@@ -212,6 +220,7 @@ impl Window {
                         self.bound.insert(key, value);
                     }
                     ToUi::Form(form) => self.form = form,
+                    ToUi::Ask(ask) => self.ask = ask,
                     // The rows the app answered for a list: an answer names the list's keys from
                     // `start` on and renders those among them the window does not show yet, so
                     // the rows the window holds stay and the answered ones take their place.
