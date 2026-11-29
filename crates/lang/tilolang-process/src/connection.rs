@@ -160,6 +160,32 @@ impl CallPort {
     }
 }
 
+/// The name a store command of the encoded `command` is timed under: its kind.
+fn asked(command: &[u8]) -> &'static str {
+    let tag = command
+        .strip_prefix(b"{\"")
+        .or_else(|| command.strip_prefix(b"\""))
+        .unwrap_or_default();
+    let tag = tag
+        .iter()
+        .position(|byte| *byte == b'"')
+        .and_then(|end| tag.get(..end))
+        .unwrap_or_default();
+    match tag {
+        b"Get" => "store.ask.get",
+        b"Query" => "store.ask.query",
+        b"Count" => "store.ask.count",
+        b"Content" | b"Contents" => "store.ask.content",
+        b"Fields" | b"Values" => "store.ask.fields",
+        b"Batch" | b"Put" | b"Edit" | b"Remove" => "store.ask.write",
+        b"Positions" | b"PageAt" => "store.ask.positions",
+        b"Records" | b"RecordChanges" | b"RecordChange" => "store.ask.records",
+        b"Turn" => "store.ask.turn",
+        b"Reach" => "store.ask.reach",
+        _ => "store.ask.other",
+    }
+}
+
 impl Port for CallPort {
     fn command(&self, command: Command) -> Result<Reply, String> {
         if self.unwoken.get() {
@@ -170,9 +196,13 @@ impl Port for CallPort {
         }
         let request_id = self.next.get();
         self.next.set(request_id.wrapping_add(1));
+        let command = serde_json::to_vec(&command).map_err(|error| error.to_string())?;
+        // Each kind of ask is timed on its own, from its send to its answer: what an open's
+        // first turn waits on the store for, by what it asked.
+        let _asked = tilo_resource::profiling::Phase::start(asked(&command));
         let request = CollabRequest::ResourceCommand {
             request_id,
-            command: serde_json::to_vec(&command).map_err(|error| error.to_string())?,
+            command,
         };
         let until = Instant::now()
             .checked_add(ANSWER_WAIT)

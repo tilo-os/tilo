@@ -756,6 +756,9 @@ fn open_until_drawn(device: &Device, app: &str) -> String {
     let after = device.log().lines().count();
     device.open(app);
     let deadline = std::time::Instant::now() + BOUND;
+    // The host's own lines reach the log through the daemon's relay, after the window's: once
+    // the view is drawn, its first turns are waited for a little.
+    let mut drawn_at = None;
     loop {
         let log = device.log();
         let segment = log.lines().skip(after).collect::<Vec<_>>().join("\n");
@@ -764,7 +767,14 @@ fn open_until_drawn(device: &Device, app: &str) -> String {
                 && field(line, "package_id") == Some(app)
         });
         if drawn && Open::logged(&segment, app).is_some() {
-            return segment;
+            let since = *drawn_at.get_or_insert_with(std::time::Instant::now);
+            let turns = segment.lines().any(|line| {
+                line.contains("a tilolang instance ran its first turns")
+                    && field(line, "app").map(|value| value.trim_matches('"')) == Some(app)
+            });
+            if turns || since.elapsed() >= Duration::from_secs(3) {
+                return segment;
+            }
         }
         if std::time::Instant::now() >= deadline {
             // A backtrace's frames say less than the lines around them: the log without them.
@@ -864,8 +874,13 @@ fn timeline(segment: &str, app: &str) -> String {
             }
         }
     }
-    // The host's first turns, on one line: `began@took:changed[steps|scopes]` each.
-    if let Some(turns) = line("a tilolang instance ran its first turns", "app") {
+    // The host's first turns, on one line said again as they run, so the last one holds them
+    // all: `began@took:changed[steps|scopes]` each.
+    let last_turns = segment.lines().rfind(|line| {
+        line.contains("a tilolang instance ran its first turns")
+            && field(line, "app").map(|value| value.trim_matches('"')) == Some(app)
+    });
+    if let Some(turns) = last_turns {
         let turns = field(turns, "turns").unwrap_or("").trim_matches('"');
         for (number, turn) in turns.split(';').enumerate() {
             let Some((began, rest)) = turn.split_once('@') else {

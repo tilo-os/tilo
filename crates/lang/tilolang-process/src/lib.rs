@@ -1316,7 +1316,9 @@ impl TilolangProcess {
                     running.hosted.turn_steps(),
                     scopes.join(","),
                 ));
-                if running.turns.len() == EARLY_TURNS {
+                // Said again as each turn that changed something ends, the turns so far: an open
+                // whose view is drawn by its second turn may run no sixth before it is looked at.
+                if turned || running.turns.len() == EARLY_TURNS {
                     tracing::info!(
                         target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
                         app = running.hosted.spec().app,
