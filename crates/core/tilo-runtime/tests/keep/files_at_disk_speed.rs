@@ -3,8 +3,9 @@
 //!
 //! The device is a laptop's own workspace service holding the workspace as a member copy, with
 //! its Files tree synced by the same tree sync and its content answered from the same content
-//! store a mounted folder uses. The server keeps what the tree names, asking the laptop for each
-//! blob it lacks, as it does for any member. Both run in this process and talk over loopback.
+//! store a mounted folder uses. Each version the tree names is pushed to the server as a folder
+//! written into pushes it, and the server keeps what it is pushed, as it does for any member.
+//! Both run in this process and talk over loopback.
 //!
 //! What the move takes is measured against a copy of the same files, read from one directory,
 //! streamed over a loopback socket and written into another, timed in the same run on the same
@@ -233,13 +234,14 @@ fn assert_move(
 }
 
 /// Write this run's files twice — into a directory for the plain copy and into the laptop's
-/// content store — time the plain copy, and name every file in the laptop's tree. Answers what
-/// the store names, their bytes, the copy's time, and when the tree was named and how long that
-/// took.
+/// content store — time the plain copy, and name every file in the laptop's tree, telling
+/// `written` each version as a folder written into does. Answers what the store names, their
+/// bytes, the copy's time, and when the tree was named and how long that took.
 async fn prepare_files(
     store: &tilo_fs::ContentStore,
     size: &Size,
     tree: &tilo_fs::tree_sync::TreeSync,
+    written: &tilo_workspace_service::files::WrittenPushes,
 ) -> (Vec<String>, u64, Duration, Instant, Duration) {
     let plain = tempfile::tempdir().unwrap();
     let (from, to) = (plain.path().join("from"), plain.path().join("to"));
@@ -276,28 +278,35 @@ async fn prepare_files(
     let copy_took = plain_copy(&from, &to, &names);
     drop(plain);
 
-    // The move: the tree names the files, and the server takes in all they are made of.
+    // The move: the tree names the files, each version goes to the server as the folder that
+    // wrote it pushes it, and the server takes in all they are made of.
     let started = Instant::now();
-    tree.change(None, |namespace| {
-        let mut folder = tilo_fs::namespace::ROOT_INO;
-        for (index, (name, hash, len)) in files.iter().enumerate() {
-            if index % 1_000 == 0 {
-                folder = namespace
-                    .create_dir(
-                        tilo_fs::namespace::ROOT_INO,
-                        format!("folder-{}", index / 1_000),
-                        1,
-                    )
-                    .ok_or("a folder could not be made")?;
+    let named = tree
+        .change(None, |namespace| {
+            let mut folder = tilo_fs::namespace::ROOT_INO;
+            let mut named = Vec::with_capacity(files.len());
+            for (index, (name, hash, len)) in files.iter().enumerate() {
+                if index % 1_000 == 0 {
+                    folder = namespace
+                        .create_dir(
+                            tilo_fs::namespace::ROOT_INO,
+                            format!("folder-{}", index / 1_000),
+                            1,
+                        )
+                        .ok_or("a folder could not be made")?;
+                }
+                let file = namespace
+                    .create_file(folder, name, Some(hash), *len, 1)
+                    .ok_or("a file could not be made")?;
+                named.push((file, *hash));
             }
-            namespace
-                .create_file(folder, name, Some(hash), *len, 1)
-                .ok_or("a file could not be made")?;
-        }
-        Ok(())
-    })
-    .await
-    .expect("the workspace takes the laptop's tree");
+            Ok(named)
+        })
+        .await
+        .expect("the workspace takes the laptop's tree");
+    for (file, version) in named {
+        written.wrote(file, version);
+    }
     let naming_took = started.elapsed();
     (blobs, total, copy_took, started, naming_took)
 }
@@ -435,7 +444,12 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     // The same files twice: in a directory, for the plain copy, and in the laptop's store.
     // Subscribed before the move, since moving content writes no record.
     let mut writes = hosted.document_writes();
-    let (blobs, total, copy_took, started, naming_took) = prepare_files(&store, &size, &tree).await;
+    let written = tilo_workspace_service::files::WrittenPushes::start(copies.clone(), WORKSPACE, {
+        let store = Arc::clone(&store);
+        Arc::new(move |version| store.local_now(version).map(|bytes| bytes.to_vec()))
+    });
+    let (blobs, total, copy_took, started, naming_took) =
+        prepare_files(&store, &size, &tree, &written).await;
     let pieces = blobs.len();
 
     let kept = server
@@ -474,6 +488,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     eprintln!("{report}");
     assert_move(&lacking, took, allowed, live, &report);
 
+    drop(written);
     drop(tree);
     drop(routed);
     drop(copies);
