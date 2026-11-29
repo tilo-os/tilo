@@ -851,6 +851,62 @@ async fn the_person_can_stop_their_work_running_on_a_device() {
     host.shutdown().await;
 }
 
+/// Where a person's work runs, and who may act in their workspace, is read off the workspace's
+/// copy: a follow sync taking a member's write in holds the workspace's lock and its copy's
+/// writers' turn across what takes long — the change's disk write, the keys of a sealed record,
+/// a link — and a turn's eligibility answers while it does, with the authority the last change
+/// left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turns_eligibility_answers_while_a_write_holds_the_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let host = test_host(dir.path(), &key, &cert).await;
+    let workspaces = host.workspaces();
+    let workspace = workspaces.create("Home").await.unwrap().workspace;
+
+    // Their device says their work does not run there, in the workspace, before the sync below.
+    set_work(workspaces, &workspace, &cert, &cert, false)
+        .await
+        .unwrap();
+
+    let state = workspaces.workspace(&workspace).await.unwrap();
+    let hosted = state.lock().await;
+    let mut writing = hosted.peer();
+    // The lock is held here, so a read that took it would not answer below: a test that stopped
+    // holding it would pass without proving anything.
+    assert!(
+        futures::FutureExt::now_or_never(state.lock()).is_none(),
+        "the workspace's own lock is held"
+    );
+    // Held as taking a member's write in holds them: the workspace's own lock, and the copy's
+    // writers' turn with the state let go, as it is while the change is written to disk or
+    // waits on the workspace's keys. A read that took either would wait with the sync, and
+    // never answer here.
+    writing.unlocked(|| {
+        let policy = futures::FutureExt::now_or_never(workspaces.policy_of(&workspace))
+            .flatten()
+            .expect("a workspace's policy answers while a write holds the workspace");
+        assert!(
+            policy.excludes_work(&hex::encode(cert.user_public_key), &cert.device_public_key),
+            "the authority read is the one the last change left"
+        );
+        let taken = futures::FutureExt::now_or_never(takes_turn(
+            workspaces,
+            &workspace,
+            &firing(&cert, cert.device_public_key, 0),
+        ))
+        .expect("a turn's eligibility is decided while a write holds the workspace");
+        assert_eq!(
+            taken.err(),
+            Some(NotTaken::Ineligible(Ineligible::Excluded)),
+            "an excluded device is never handed the turn, and the answer does not wait on the sync"
+        );
+    });
+    drop(writing);
+    drop(hosted);
+    host.shutdown().await;
+}
+
 /// `by`'s person says, in `workspace`, whether `cert`'s person's work runs on the device of `cert`
 /// (`runs`): a member-list change `by`'s device signs, as the workspace takes it from anyone.
 async fn set_work(

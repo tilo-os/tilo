@@ -347,15 +347,17 @@ impl Workspaces {
     /// The authority `workspace` records, as this service reads it: as the device it is
     /// certified as, whose one key administers the workspaces it keeps and acts in the ones it
     /// joins. The one policy lookup the entry, the directory and a member's role answer from.
+    ///
+    /// Read off the workspace's copy without its lock ([`Self::policy_now`]), as every other
+    /// read is: taking a member's write in holds the workspace across what takes long — the
+    /// change's disk write, a link, the keys of a sealed record — and whoever asks which role
+    /// someone holds, or whether their work runs here, hears the authority the last change left
+    /// rather than waiting for the change under way.
     pub async fn policy_of(&self, workspace: &str) -> Option<tilo_action_policy::WorkspacePolicy> {
-        let reader = self.own_reader();
-        let state = self.workspace(workspace).await.ok()?;
-        let state = state.lock().await;
-        state
-            .peer()
-            .permissions(reader, tilo_clock::wall())
-            .ok()
-            .map(|permissions| (*permissions.policy).clone())
+        // Waits only for a workspace still opening to publish the copy its reads answer from,
+        // never for a write.
+        self.reading_now(workspace).await.ok()?;
+        self.policy_now(workspace)
     }
 
     /// `workspace`'s policy where `person` answers something for their agent `agent` now:
@@ -374,17 +376,16 @@ impl Workspaces {
 
     /// The sandbox capabilities `workspace`'s governance grants its apps: the
     /// folders they reach in the Files mounts, as every other reader of them
-    /// takes them. Empty for a workspace this service does not hold.
+    /// takes them. Empty for a workspace this service does not hold. Read off
+    /// the workspace's copy, as [`Self::policy_of`] is: a write under way holds
+    /// its lock, not this read.
     pub async fn sandbox_of(&self, workspace: &str) -> Vec<tilo_permissions::caps::CapOverride> {
-        let Ok(state) = self.workspace(workspace).await else {
+        let Ok(reading) = self.reading_now(workspace).await else {
             return Vec::new();
         };
-        let state = state.lock().await;
-        state
-            .peer()
-            .governance()
-            .member_sandbox()
-            .unwrap_or_default()
+        reading
+            .replica
+            .read(|peer| peer.governance().member_sandbox().unwrap_or_default())
     }
 
     /// The role `user` holds in `workspace` as one of its members now: `None`

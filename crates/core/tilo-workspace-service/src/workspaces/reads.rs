@@ -158,7 +158,10 @@ impl Workspaces {
     }
 
     /// `workspace`'s policy as this device reads it, off the replica its own reads answer from:
-    /// what a record opened for a person is read by ([`Self::own_read`]).
+    /// what a record opened for a person is read by ([`Self::own_read`]), and what
+    /// [`Self::policy_of`] answers once the workspace holds its reading. Answered at once, from
+    /// the last change applied: a write under way holds the workspace's lock and its copy's
+    /// writers' turn, never this read.
     pub fn policy_now(&self, workspace: &str) -> Option<tilo_action_policy::WorkspacePolicy> {
         let held = self.inner.readings.held(workspace)?;
         let reader = self.own_reader();
