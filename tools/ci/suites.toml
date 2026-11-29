@@ -1909,9 +1909,13 @@ readers = ["tools/test-env/tests/run_environment.rs"]
 
 [[cargo]]
 package = "tilo-phone"
-# The phone's server tests build Notes from its tilolang package, from the tree.
-inputs = ["apps/tl/"]
-readers = ["crates/desktop/phone/tests/server/mod.rs"]
+# The phone's server tests build Notes from its tilolang package, from the tree, and the
+# walk's host is the one `tools/android-walk/` runs by hand.
+inputs = ["apps/tl/", "tools/android-walk/host.rs"]
+readers = [
+  "crates/desktop/phone/tests/server/mod.rs",
+  "crates/desktop/phone/tests/walk_host.rs",
+]
 
 [[cargo]]
 package = "staging-handoff-model"
