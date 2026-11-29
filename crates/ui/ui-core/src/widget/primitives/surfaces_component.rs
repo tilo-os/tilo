@@ -1429,6 +1429,126 @@ mod tests {
         assert!(panel.y0 >= 0.0, "and inside the window: {panel:?}");
     }
 
+    /// How far a declared sheet's body scrolls under the wheel in a 1280 by 800 window: it opens
+    /// holding `first` rows in a list of its body, comes to hold `then` (the list a reading fills
+    /// once it arrives), and is wheeled down until it stops. What it holds, where its scroll ends
+    /// and where the wheel left it, each from the body's top.
+    fn wheeled_to_the_end(first: usize, then: usize) -> (f32, f32, f32) {
+        use tilo_ui_base::synthetic_input::{cursor_moved, mouse_wheel};
+        fn list(rows: usize) -> Element {
+            let mut stack = crate::widget::arrange::Stack::stack().fill_width();
+            for _ in 0..rows {
+                stack = stack.push(Box::new(tilo_ui_controls::testing::TestLeaf::sized(
+                    200.0, ROW,
+                )));
+            }
+            Box::new(stack)
+        }
+        /// Solve `modal` in `tree` as the host solves its window on a frame.
+        fn solve(
+            modal: &mut DeclaredModal,
+            tree: &mut taffy::TaffyTree<()>,
+            node: taffy::NodeId,
+            nodes: &std::collections::HashMap<taffy::NodeId, *mut dyn Widget>,
+            text: &mut tilo_ui_base::text_render::TextRenderer,
+        ) {
+            let mut bindings = tilo_ui_base::widget::bound_nodes::BoundNodeMap::new();
+            // SAFETY: the tree was built from `modal`, which this test holds exclusively.
+            unsafe {
+                bindings.rebuild(modal, tree, node, nodes);
+                tilo_ui_base::widget::compute_widget_layout(
+                    tree,
+                    node,
+                    taffy::Size {
+                        width: taffy::AvailableSpace::Definite(1280.0),
+                        height: taffy::AvailableSpace::Definite(800.0),
+                    },
+                    nodes,
+                    &bindings,
+                    text,
+                )
+                .expect("the sheet lays out");
+            }
+            modal.apply_layout(tree, node, vello::kurbo::Point::ZERO);
+        }
+        const ROW: f32 = 52.0;
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut modal = DeclaredModal::new(ModalProps {
+            title: "Set up a backup".into(),
+            open: true,
+            primary: Some("Next".into()),
+            secondary: Some("Cancel".into()),
+            body: vec![list(first)],
+            ..ModalProps::default()
+        });
+        let theme = tilo_ui_base::theme::Theme::dark();
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let mut tree = taffy::TaffyTree::<()>::new();
+        let mut nodes = std::collections::HashMap::new();
+        let mut node = modal.build_layout(&mut tree, &theme, &mut nodes);
+        for _ in 0..3 {
+            solve(&mut modal, &mut tree, node, &nodes, &mut text);
+        }
+        if then != first {
+            <DeclaredModal as Described>::part_views(&mut modal, "body")
+                .expect("the body's views")
+                .replace(0, list(then));
+            // A changed structure is built again in a new tree, as the host builds it.
+            tree = taffy::TaffyTree::new();
+            nodes.clear();
+            node = modal.build_layout(&mut tree, &theme, &mut nodes);
+            for _ in 0..3 {
+                solve(&mut modal, &mut tree, node, &nodes, &mut text);
+            }
+        }
+        let body = modal.dialog().content().content_viewport_rect();
+        assert!(
+            body.height() > 0.0 && body.height() < 800.0,
+            "the body is capped inside the window: {body:?}"
+        );
+        let send = |modal: &mut DeclaredModal, tree: &taffy::TaffyTree<()>, event| {
+            tilo_ui_controls::testing::Dispatch::new()
+                .layout(tree, node)
+                .send(modal, &event);
+        };
+        send(
+            &mut modal,
+            &tree,
+            cursor_moved(body.center().x, body.center().y),
+        );
+        for _ in 0..400 {
+            send(&mut modal, &tree, mouse_wheel(0.0, -3.0));
+            solve(&mut modal, &mut tree, node, &nodes, &mut text);
+        }
+        let scroll = modal.dialog().content();
+        #[expect(clippy::cast_possible_truncation, reason = "a test window's height")]
+        let shown = body.height() as f32;
+        (
+            ROW * then as f32,
+            scroll.max_offset_y() + shown,
+            scroll.offset_y() + shown,
+        )
+    }
+
+    /// A declared sheet holding more rows than its room shows scrolls to its last row: its body
+    /// is capped at the room above its answers, and its scroll reaches the whole of what it holds,
+    /// as a list of every app on a device does, whether the list was there when the sheet opened
+    /// or arrived after.
+    #[test]
+    fn a_capped_modal_with_more_rows_than_fit_scrolls_to_its_last_row() {
+        for (first, then) in [(80, 80), (10, 80)] {
+            let (held, ends, reached) = wheeled_to_the_end(first, then);
+            assert!(
+                ends >= held - 0.5,
+                "opened with {first} rows, holding {then}: the scroll ends at {ends} of {held}"
+            );
+            assert!(
+                (reached - ends).abs() < 0.5,
+                "opened with {first} rows, holding {then}: the wheel stops at {reached} of {ends}"
+            );
+        }
+    }
+
     /// A change of a declared modal's body changes the views it holds where they stand, so a
     /// field in an open sheet keeps what was typed in it.
     #[test]
