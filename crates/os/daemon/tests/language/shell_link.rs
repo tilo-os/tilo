@@ -307,6 +307,37 @@ fn the_shell_and_the_daemon_call_each_other_through_the_one_dispatch() {
     });
 }
 
+/// The person's model providers, which their seat serves: the shell's own call of them reaches
+/// the provider it serves over the link, whatever else the device registered for the models.
+#[test]
+fn the_seats_model_providers_answer_the_persons_shell() {
+    host::run(|host| async move {
+        let workspace = host.workspace().to_owned();
+        let shell = shell_of(&host);
+        let page = offered(MODELS, "so.tilo.settings", "models", "list");
+        let models = echoing(page.clone());
+        let _served = shell
+            .provide(
+                MODELS,
+                &page,
+                Arc::clone(&models) as _,
+                tilo_action_calls::serve,
+            )
+            .await
+            .unwrap();
+        let answered = shell
+            .dispatch()
+            .settled(Some(workspace), request(MODELS, "models", "list", "listed"))
+            .await;
+        assert_eq!(answered, Ok(json!("listed")), "the seat's models answer");
+        assert_eq!(
+            models.asked().len(),
+            1,
+            "the call reached the seat's provider"
+        );
+    });
+}
+
 /// Once the shell's link closes, what it served is gone, and a call it had not answered ends
 /// failed, saying so.
 #[test]

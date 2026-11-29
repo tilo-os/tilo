@@ -816,7 +816,7 @@ async fn served_reply(
 
 /// The frame the device's services publish the action of `request` as, where they publish the
 /// record it names (its app, and the record's path), changed by that app as its own action:
-/// `None` where they do not, and the dispatch answers instead.
+/// `None` where they do not, or publish it only to be read, and the dispatch answers instead.
 async fn published_invoke_answer(
     services: &ShellServices,
     workspace: Option<String>,
@@ -854,20 +854,28 @@ async fn published_invoke_answer(
             return Err("a published resource's action takes named arguments".into());
         }
     };
+    let receipt = published_action(
+        published,
+        &ServiceCaller {
+            app_id: app.to_owned(),
+            workspace: workspace.unwrap_or_default(),
+            opened_for: None,
+        },
+        record,
+        &request.target.address.action,
+        arguments,
+    )
+    .await;
+    // A reading published to be read alone (the workspace's model providers, its accounts)
+    // takes no action: its typed actions are the provider's of the same name, which the
+    // dispatch answers.
+    if matches!(&receipt, runtime_collab::wire::Receipt::Refused { code, .. } if code == "unknown_action")
+    {
+        return Ok(None);
+    }
     RemoteActionFrame::new(RemoteActionMessage::Receipt(receipt_of(
         request.invocation,
-        published_action(
-            published,
-            &ServiceCaller {
-                app_id: app.to_owned(),
-                workspace: workspace.unwrap_or_default(),
-                opened_for: None,
-            },
-            record,
-            &request.target.address.action,
-            arguments,
-        )
-        .await,
+        receipt,
     )))
     .encode()
     .map(Some)
