@@ -41,6 +41,9 @@ pub struct StripMetrics {
     emoji: f64,
     count: TextStyle,
     icon: f64,
+    /// The least a control's target measures each way: `metrics.min_pointer_target`, which the
+    /// theme raises to a finger's 48 under a coarse pointer.
+    min_target: f64,
     /// The faces of who reacted, after the count of each pill, when the strip shows them.
     faces: Option<FaceStack>,
 }
@@ -61,6 +64,7 @@ impl StripMetrics {
             emoji: (height - 2.0 * f64::from(spacing.s1)).round(),
             count,
             icon: f64::from(theme.tokens.metrics.icon_sm) + 2.0,
+            min_target: f64::from(theme.tokens.metrics.min_pointer_target),
             faces: None,
         }
     }
@@ -101,8 +105,10 @@ pub struct StripLayout {
     me: Option<MemberId>,
     can_react: bool,
     /// The least a control's target measures each way: its face grown about
-    /// its centre to it, the face itself staying compact (0 until a host that
-    /// knows its input says, see [`Self::with_minimum_target`]).
+    /// its centre to it, the face itself staying compact. It starts at the
+    /// theme's `min_pointer_target`, which a coarse pointer raises to a
+    /// finger's, and a host that knows its input raises it further
+    /// ([`Self::with_minimum_target`]).
     minimum_target: f64,
     /// How the faces of who reacted stand at the end of each pill, when they show.
     faces: Option<FaceStack>,
@@ -239,7 +245,7 @@ pub fn layout(
         bounds: Rect::new(origin.x, origin.y, x_max, bottom),
         me: me.cloned(),
         can_react,
-        minimum_target: 0.0,
+        minimum_target: metrics.min_target,
         faces: metrics.faces,
         face_pad: metrics.pad_x,
     }
@@ -294,10 +300,11 @@ impl StripLayout {
     }
 
     /// The layout whose controls are targets of at least `side` each way
-    /// (the input's minimum: 48 on touch), their faces unchanged.
+    /// (the input's minimum: 48 on touch), their faces unchanged, never
+    /// smaller than the theme's own minimum it already carries.
     #[must_use]
     pub fn with_minimum_target(mut self, side: f64) -> Self {
-        self.minimum_target = side;
+        self.minimum_target = self.minimum_target.max(side);
         self
     }
 

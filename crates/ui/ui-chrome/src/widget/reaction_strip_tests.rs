@@ -425,6 +425,52 @@ fn the_widget_toggles_your_reaction_from_a_click_and_the_keyboard() {
     );
 }
 
+/// A strip built by a window that composed after telling its tree the pointer
+/// reads the minimum target off the theme it is laid out with: its pills and
+/// add button expose a finger's target while their painted faces stay compact.
+#[test]
+fn a_strip_laid_out_for_a_finger_exposes_fingers_targets_from_the_theme() {
+    let theme =
+        Theme::light().for_pointer(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    let side = f64::from(theme.tokens.metrics.min_pointer_target);
+    assert!(side >= 48.0 - 0.5, "a finger's target: {side}");
+    // The widget is never told its input: what a component built after the
+    // tree was told reaches it.
+    let mut widget = ReactionStripWidget::new(
+        vec![group("👍", &["bo"])],
+        Some(tilo_actions::MemberId::person("ada")),
+    );
+    lay_out_and_draw(&mut widget, 320.0, &theme);
+    let laid = widget.strip().laid_out();
+    let add = laid.add_rect().expect("the add button");
+    assert!(
+        add.height() < side,
+        "the painted plate stays compact: {add:?}"
+    );
+
+    let access = widget.accessibility().expect("the strip's node");
+    let targets = |role: Role, name: Option<&str>| -> Rect {
+        let node = access
+            .children
+            .iter()
+            .find(|node| {
+                node.role == role && name.is_none_or(|name| node.name.as_deref() == Some(name))
+            })
+            .unwrap_or_else(|| panic!("a {role:?} named {name:?}"));
+        node.bounds.expect("its bounds").to_rect()
+    };
+    let add_target = targets(Role::Button, Some("Add reaction"));
+    assert!(
+        add_target.width() >= side - 0.5 && add_target.height() >= side - 0.5,
+        "the add button is a finger's target: {add_target:?}"
+    );
+    let pill_target = targets(Role::ToggleButton, None);
+    assert!(
+        pill_target.width() >= side - 0.5 && pill_target.height() >= side - 0.5,
+        "a pill is a finger's target: {pill_target:?}"
+    );
+}
+
 /// On touch a pill's face stays compact while its target grows about its
 /// centre to the touch minimum: assistive technology and layout audits see
 /// the target, and a press just above the face toggles it.
