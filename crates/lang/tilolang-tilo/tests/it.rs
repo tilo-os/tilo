@@ -168,6 +168,7 @@ mod shell_workspace_settings;
 mod shortcuts_draft;
 mod shortcuts_parity;
 mod slides_agent_words;
+mod slides_present;
 mod slides_search;
 mod spaces;
 mod staging;

@@ -2410,6 +2410,7 @@ impl Instance {
             self.try_again();
             return;
         }
+        let message = self.pressed_where_it_stands(message);
         let pressed = matches!(message, ToApp::Fire { .. });
         self.carried(message);
         if pressed {
@@ -2425,6 +2426,53 @@ impl Instance {
             self.press_ran(self.last_fire);
             self.tell_took();
         }
+    }
+
+    /// `message` as the press of the control the window's view runs its action from, where the
+    /// window asked for an action (a control bound to it, the palette) that a control of the view
+    /// runs and then does more of the view's own (`begin_presenting(d).then(set(presenting,
+    /// true))`): the person asked for what the control does, all of it, and an action run alone
+    /// would leave the window as it was. Any other message is the window's as it came.
+    fn pressed_where_it_stands(&self, message: ToApp) -> ToApp {
+        let ToApp::Invoke {
+            address,
+            argument: None,
+        } = &message
+        else {
+            return message;
+        };
+        let Some(host) = self.host() else {
+            return message;
+        };
+        for level in [Level::Root, Level::Detail] {
+            let Some(view) = self.view(level) else {
+                continue;
+            };
+            let view = view.borrow();
+            let mut pending = vec![view.tree()];
+            while let Some(node) = pending.pop() {
+                for event in node.events.keys() {
+                    let chained = view
+                        .event_action(&node.key, event)
+                        .is_some_and(|aref| aref.action == crate::runtime::value::THEN_ACTION);
+                    if chained
+                        && convert::invokes(&host, &view, &node.key, event).is_some_and(|invoked| {
+                            invoked.resource == address.resource && invoked.action == address.action
+                        })
+                    {
+                        return ToApp::Fire {
+                            level,
+                            key: node.key.clone(),
+                            event: event.clone(),
+                            value: None,
+                            gesture: None,
+                        };
+                    }
+                }
+                pending.extend(&node.children);
+            }
+        }
+        message
     }
 
     /// Carry out one of the person's acts and say what followed it: its refusal in the bar
