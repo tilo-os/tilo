@@ -32,10 +32,12 @@ pub struct Case {
 /// The resource and the field an action toggles.
 pub type Toggled = Option<(ResourceRef, String)>;
 
-/// What an event runs: the resource the app publishes it on, and the action as the app publishes
-/// it there.
+/// What an event runs: the resource the app publishes it on, the action as the app publishes it
+/// there, and what tells it apart from another control of the same action (`approve` or
+/// `decline`, for an answer to a question).
 pub struct Invoked {
     pub resource: String,
+    pub key: Option<String>,
     pub action: String,
     /// The one call a press of the control makes ([`super::press::call`]).
     pub press: Option<String>,
@@ -123,6 +125,7 @@ impl Convert<'_> {
                     let invokes =
                         (self.invokes)(&node.key, event).map(|invoked| wire::Invocation {
                             resource: invoked.resource,
+                            key: invoked.key,
                             action: invoked.action,
                             press: invoked.press,
                         });

@@ -363,7 +363,22 @@ impl Published {
             .events
             .values()
             .find_map(|event| event.invokes.as_ref())?;
-        Some(self.naming(&invoked.resource, &invoked.action))
+        Some(self.naming_keyed(&invoked.resource, &invoked.action, invoked.key.as_deref()))
+    }
+
+    /// [`Self::naming`], with what tells this control apart from another that runs the same action
+    /// (`key`): it stands between the resource and the action, so the action stays the identity's
+    /// end and one that names a control by what it does reaches the answer it means.
+    fn naming_keyed(&self, resource: &str, action: &str, key: Option<&str>) -> String {
+        let address = self.naming(resource, action);
+        let Some(key) = key.filter(|key| !key.is_empty() && !key.chars().any(char::is_control))
+        else {
+            return address;
+        };
+        match address.rsplit_once('\u{1f}') {
+            Some((resource, action)) => format!("{resource}\u{1f}{key}\u{1f}{action}"),
+            None => address,
+        }
     }
 
     /// The one call a press of the control `node` makes, as the interpreter that laid its view out

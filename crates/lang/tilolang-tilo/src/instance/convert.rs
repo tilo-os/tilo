@@ -510,6 +510,7 @@ pub(crate) fn invokes(
         .and_then(|pressed| super::press::call(host, &pressed));
     Some(wire::Invoked {
         resource: on?,
+        key: None,
         action: published,
         press,
     })
@@ -532,9 +533,36 @@ fn invocation_record_action(aref: &crate::runtime::ActionRef) -> Option<wire::In
         // An invocation is published by the id its record is listed under, which is the item of
         // the address a view names it by (`<workspace>/<record>`).
         resource: target.item.clone().unwrap_or_else(|| target.doc.clone()),
+        // The answer itself, after the record it is on (`exec` reads it there too): the card's
+        // Allow and Don't allow are two controls that run one action on one record, and what
+        // tells them apart is which answer each is, with the choice where one is picked.
+        key: answer_key(aref),
         action: aref.action.clone(),
         press: None,
     })
+}
+
+/// What tells an answer to an invocation apart from another on the same record: its resolution
+/// (`approve`, `decline`, `approve_and_grant`), with the choice it picks where it picks one
+/// (`approve:2`). What the person types or picks along with it is theirs while the card stands,
+/// so it is no part of the control's name.
+fn answer_key(aref: &crate::runtime::ActionRef) -> Option<String> {
+    let Some(Value::Text(resolution)) = aref.args.get(1) else {
+        return None;
+    };
+    let choice = match aref.args.get(2) {
+        Some(Value::Int(choice)) => Some(*choice),
+        Some(Value::Opt(Some(choice))) => match &**choice {
+            Value::Int(choice) => Some(*choice),
+            _ => None,
+        },
+        _ => None,
+    };
+    let key = choice.map_or_else(
+        || resolution.clone(),
+        |choice| format!("{resolution}:{choice}"),
+    );
+    (!key.is_empty() && !key.chars().any(char::is_control)).then_some(key)
 }
 
 /// The window's message of rows `requested` of the list `list` of the view `view` of `level`.
@@ -556,5 +584,57 @@ pub(crate) fn rows_message(
         start: u32::try_from(requested.start).unwrap_or(u32::MAX),
         keys: requested.keys,
         rows,
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a failed assertion is the test"
+)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+
+    /// The action a card's answer runs: the record it is on, the resolution, and the choice it
+    /// picks where one is chosen.
+    fn answer(resolution: &str, choice: Option<i64>) -> wire::Invoked {
+        let target =
+            crate::runtime::ResourceRef::parse_id("studio/share-1", tilolang::INVOCATION_TYPE)
+                .expect("an invocation record");
+        let choice = choice.map_or(Value::Opt(None), |choice| {
+            Value::Opt(Some(Box::new(Value::Int(choice))))
+        });
+        let aref = crate::runtime::ActionRef::new(
+            "resolve",
+            vec![
+                Value::Ref(crate::runtime::RefValue {
+                    target: Rc::new(target),
+                    author: None,
+                }),
+                Value::text(resolution),
+                choice,
+            ],
+        );
+        invocation_record_action(&aref).expect("an answer to a record")
+    }
+
+    /// The card's answers run one action on one record: what says which answer a control is,
+    /// which is its resolution and the choice it picks, so a caller that names one by what it
+    /// does reaches that one.
+    #[test]
+    fn the_cards_answers_are_controls_of_their_own() {
+        let approve = answer("approve", None);
+        let decline = answer("decline", None);
+        assert_eq!(approve.resource, decline.resource);
+        assert_eq!(approve.action, decline.action);
+        assert_eq!(approve.key.as_deref(), Some("approve"));
+        assert_eq!(decline.key.as_deref(), Some("decline"));
+        assert_eq!(
+            answer("approve", Some(2)).key.as_deref(),
+            Some("approve:2"),
+            "a question's choices are answers of their own"
+        );
     }
 }

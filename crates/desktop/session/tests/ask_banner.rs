@@ -122,6 +122,25 @@ fn until_control(session: &mut Session, name: &str) {
     });
 }
 
+/// The identity of the control `name`, once the shell draws it: what it does, as a caller names
+/// it ([`tilo_session::Session::controls`]).
+#[track_caller]
+fn identity_of(session: &mut Session, name: &str) -> String {
+    crate::common::wait_for(
+        session,
+        format!("the control {name:?}'s identity"),
+        |session| {
+            session.settle_services();
+            session.step(REFRESH).expect("step");
+            session
+                .controls()
+                .into_iter()
+                .find(|control| control.name == name && control.identity.is_some())
+                .and_then(|control| control.identity)
+        },
+    )
+}
+
 /// Run frames until the question `handle` has reached the session that raises it: the program's
 /// side of the channel says so, whatever the shell has drawn yet.
 #[track_caller]
@@ -487,11 +506,12 @@ fn an_app_networks_question_is_allowed_through_the_banner_and_the_action_goes_th
 }
 
 /// A tilolang view's control says what it presses, and a test or an agent presses it by that:
-/// the question's answer is listed by the action it runs (`<record>#resolve`), activating it by
-/// that action answers the call through the same dispatch a person's press takes, and a second
-/// activation of an answer the card no longer offers comes back refused.
+/// the question's answers are listed by the action they run (`<record>#resolve`), each answer
+/// carrying which one it is, so activating Allow's identity approves the call and activating
+/// Don't allow's declines it. A second activation of an answer the card no longer offers comes
+/// back refused.
 #[test]
-fn the_questions_answer_is_pressed_by_the_action_it_runs() {
+fn each_answers_control_is_pressed_by_what_it_does() {
     let (width, height) = display();
     let root = crate::common::private_home();
     let socket = root.path().join("test-control.sock");
@@ -512,71 +532,99 @@ fn the_questions_answer_is_pressed_by_the_action_it_runs() {
     let mut program = asks.in_workspace(&workspace).ask(network_question(handle));
     until_raised(&mut session, &raised, handle);
     until_control(&mut session, YES);
+    until_control(&mut session, NO);
 
-    // What the answer says it does: the asked record's own `resolve`, as the workspace's
-    // invocations provider publishes it, which is the identity an agent names.
-    let identity = crate::common::wait_for(&mut session, "the answer's action", |session| {
-        session.settle_services();
-        session.step(REFRESH).expect("step");
-        session
-            .controls()
-            .into_iter()
-            .find(|control| {
-                control.name == YES
-                    && control
-                        .identity
-                        .as_deref()
-                        .is_some_and(|identity| identity.ends_with("\u{1f}resolve"))
-            })
-            .and_then(|control| control.identity)
-    });
+    // Each answer runs the asked record's own `resolve`, the action an agent names, and says
+    // which answer it is: the card draws two of them, and they are two controls.
+    let allow = identity_of(&mut session, YES);
+    let decline = identity_of(&mut session, NO);
+    assert_ne!(
+        allow, decline,
+        "the card's answers are controls of their own"
+    );
+    for identity in [&allow, &decline] {
+        assert!(
+            identity.ends_with("\u{1f}resolve"),
+            "an answer names the action it runs: {identity:?}"
+        );
+    }
     assert!(
-        !identity.starts_with("record:") && !identity.starts_with("tl:"),
-        "the identity is the settled address form: {identity:?}"
+        !allow.starts_with("record:") && !allow.starts_with("tl:"),
+        "the identity is the settled address form: {allow:?}"
     );
 
-    // The session lists it among the controls that answer a record.
+    // The session lists both among the controls that answer a record.
     let listed = crate::common::control(
         &mut session,
         &socket,
         &json!({"op": "list_targets", "doing": "resolve"}),
     );
-    assert!(
-        listed["targets"].as_array().is_some_and(|targets| targets
-            .iter()
-            .any(|target| target["identity"] == json!(identity))),
-        "the card's answer is listed by what it does: {listed}"
-    );
+    for identity in [&allow, &decline] {
+        assert!(
+            listed["targets"].as_array().is_some_and(|targets| targets
+                .iter()
+                .any(|target| target["identity"] == json!(identity))),
+            "the answer {identity:?} is listed by what it does: {listed}"
+        );
+    }
 
-    // Activating it by that action answers the call, as a press does.
+    // Activating Allow by what it does approves the call, as a press does.
     assert_eq!(
         crate::common::control(
             &mut session,
             &socket,
-            &json!({"op": "click_named", "identity": identity}),
+            &json!({"op": "click_named", "identity": allow}),
         ),
         json!({"ok": {}}),
-        "the answer is activated by the action it runs"
+        "the Allow answer is activated by the action it runs"
     );
-    // The identity is the record's answer, and the card draws two of them (the primary and the
-    // way out), so activating it takes the one the window reads first, as a press by name does:
-    // run the session until the card goes — which is the record answered — and the program hears
-    // its resolution through the dispatch.
     until_gone(&mut session, YES);
-    program
+    let approved = program
         .until(Some(tilo_clock::now() + Duration::from_secs(30)))
-        .expect("the question is answered through the dispatch");
+        .expect("the call is answered through the dispatch");
+    assert!(
+        matches!(approved, Some(Some(_))),
+        "Allow approves the call the program waits on"
+    );
 
     // The card no longer offers that answer: the session refuses a second activation rather than
     // answering the record again.
     let again = crate::common::control(
         &mut session,
         &socket,
-        &json!({"op": "click_named", "identity": identity}),
+        &json!({"op": "click_named", "identity": allow}),
     );
     assert!(
         again.get("err").is_some(),
         "an answer it no longer offers is refused: {again}"
+    );
+
+    // A second question: activating Don't allow by what it does declines the call.
+    let second = "app.network:identity:so.tilo.tube:2";
+    let mut refused = asks.in_workspace(&workspace).ask(network_question(second));
+    until_raised(&mut session, &raised, second);
+    until_control(&mut session, NO);
+    let way_out = identity_of(&mut session, NO);
+    assert_ne!(
+        way_out, decline,
+        "each question's way out names its own record"
+    );
+    assert_eq!(
+        crate::common::control(
+            &mut session,
+            &socket,
+            &json!({"op": "click_named", "identity": way_out}),
+        ),
+        json!({"ok": {}}),
+        "the Don't allow answer is activated by the action it runs"
+    );
+    until_gone(&mut session, NO);
+    let declined = refused
+        .until(Some(tilo_clock::now() + Duration::from_secs(30)))
+        .expect("the call is answered through the dispatch");
+    assert!(
+        matches!(declined, Some(None)),
+        "Don't allow declines the call the program waits on"
     );
 }
 

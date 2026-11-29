@@ -303,6 +303,13 @@ pub struct Event {
 pub struct Invocation {
     /// The resource the action runs on, by the id the app publishes it under.
     pub resource: String,
+    /// What tells controls of one action apart, where the view gives them different arguments
+    /// that say what they do (an answer to a question: `approve` or `decline`). It stands
+    /// between the resource and the action in the identity, so a caller that names a control by
+    /// what it does reaches the one it means, and the action stays the address's end. Every field
+    /// is written, `None` included: the batch is postcard, which cannot skip one.
+    #[serde(default)]
+    pub key: Option<String>,
     /// The action as the app publishes it there (`new_note`).
     pub action: String,
     /// The one call a press of the control makes, as the interpreter that laid the view out reads
