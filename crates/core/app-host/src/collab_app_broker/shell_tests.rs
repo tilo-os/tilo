@@ -383,19 +383,6 @@ fn echoed_live() -> crate::shell::LiveLinks {
 async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
     let dir = tempfile::tempdir().unwrap();
     super::tests::secure_socket_parent(dir.path()).unwrap();
-    let mut workspace = crate::test_support::Workspace::new(
-        crate::test_support::WorkspaceId::from_u128(41),
-        "Shelves",
-    );
-    workspace.policy.add_member(
-        person_id_for_root(root(3).verifying_key().to_bytes()),
-        crate::test_support::Role::Editor,
-    );
-    let id = workspace.id().to_string();
-    let mut tree = crate::test_support::WorkspaceTree::default();
-    tree.workspaces.push(workspace);
-    let membership = tree.shared();
-    let trusted = || Some(Arc::new(vec![device(3).verifying_key().to_bytes()]));
     let (key, cert) = tilo_workspace_service::workspaces::fixtures::hosting_device();
     let host = tilo_workspace_service::workspaces::fixtures::test_host(
         &dir.path().join("host"),
@@ -403,6 +390,21 @@ async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
         &cert,
     )
     .await;
+    // The workspace the device keeps, as its daemon keeps the ones its person is in: a call
+    // that waits for them is kept in the workspace's own record of the calls that wait.
+    let id = host.workspaces().create("Shelves").await.unwrap().workspace;
+    let mut workspace = crate::test_support::Workspace::new(
+        crate::test_support::WorkspaceId::parse(&id).unwrap(),
+        "Shelves",
+    );
+    workspace.policy.add_member(
+        person_id_for_root(root(3).verifying_key().to_bytes()),
+        crate::test_support::Role::Editor,
+    );
+    let mut tree = crate::test_support::WorkspaceTree::default();
+    tree.workspaces.push(workspace);
+    let membership = tree.shared();
+    let trusted = || Some(Arc::new(vec![device(3).verifying_key().to_bytes()]));
 
     let daemon_socket = dir.path().join("daemon.sock");
     let links = Arc::new(ShellLinks::default());
