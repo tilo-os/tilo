@@ -299,3 +299,8 @@ On Android the daemon leaves out what a phone has no use for: the workspace
 folder's FUSE mount (`tilo-fs` keeps the tree and its sync, and a mount's FUSE
 adapter is built only for Linux and macOS) and native app launch, which it
 refuses, since there is no app sandbox there.
+
+The phone app itself is walked against a server on this computer: a ticket,
+then what a person does with Notes, notifications and the widget.
+[`tools/android-walk/README.md`](../tools/android-walk/README.md) has the
+image, the emulator and the host that prints the ticket.
