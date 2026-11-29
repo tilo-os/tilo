@@ -1146,8 +1146,9 @@ pub fn build(options: &BuildOptions, identity: &SigningIdentity) -> Result<Vec<B
 }
 
 /// The signed `.tapp`s of the tilolang apps `app_dir`'s manifest declares, packed into `out` the
-/// way the fleet packs them: what an APK carries for its store to install at first start. Empty
-/// for an app that declares none.
+/// way the fleet packs them, each named `<package root>.tapp`: what an APK carries for its store
+/// to install at first start, which holds each package to the root its name gives. Empty for an
+/// app that declares none.
 ///
 /// # Errors
 /// The declaration does not read, or a package does not build or pack.
@@ -1174,6 +1175,9 @@ pub fn carried_apps(
     };
     let version = carried_version(app_dir);
     std::fs::create_dir_all(out).map_err(io(out))?;
+    // The builds write each package by its name, the packages an app is made with beside it: only
+    // the apps go into `out`, under their roots.
+    let builds = tempfile::tempdir_in(out).map_err(io(out))?;
     let mut packed = Vec::new();
     for dir in dirs {
         let built = build(
@@ -1183,7 +1187,7 @@ pub fn carried_apps(
                     .parent()
                     .map(|parent| vec![parent.to_path_buf()])
                     .unwrap_or_default(),
-                out: out.to_path_buf(),
+                out: builds.path().to_path_buf(),
                 tilo_runtime: DEFAULT_TILO_RUNTIME.to_owned(),
                 tilolang_runtime: default_tilolang_runtime(),
                 version: version.clone(),
@@ -1194,7 +1198,15 @@ pub fn carried_apps(
         let app = built
             .last()
             .ok_or_else(|| format!("{}: nothing was built", dir.display()))?;
-        packed.push(app.tapp.clone());
+        let bytes = std::fs::read(&app.tapp).map_err(io(&app.tapp))?;
+        let package = tilo_app_package::tapp::read(
+            bytes.as_slice(),
+            &mut tilo_app_package::blobs::DiscardBlobs,
+        )
+        .map_err(|error| format!("{}: {error}", app.tapp.display()))?;
+        let carried = out.join(format!("{}.tapp", hex::encode(package.meta.id.0)));
+        std::fs::write(&carried, &bytes).map_err(io(&carried))?;
+        packed.push(carried);
     }
     Ok(packed)
 }

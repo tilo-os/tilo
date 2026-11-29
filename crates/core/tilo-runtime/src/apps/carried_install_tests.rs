@@ -318,3 +318,36 @@ fn a_carried_runtime_is_installed_once() {
         .collect::<Vec<_>>();
     assert_eq!(before, after);
 }
+
+/// A package carried under its app's name rather than its root is refused by that name, never
+/// skipped: a skip would leave the program carrying a package nothing installs.
+#[test]
+fn a_package_named_by_no_root_is_refused_by_its_file_name() {
+    let fixture = fixture();
+    std::fs::write(
+        fixture.carried.join("notes.tapp"),
+        b"a package under its app's name",
+    )
+    .unwrap();
+    std::fs::write(fixture.carried.join("files.txt"), b"version 0").unwrap();
+    let mut refused = Vec::new();
+    super::install_carried_in(
+        &fixture.catalog,
+        &fixture.store,
+        &fixture.carried,
+        "Tilo.app",
+        false,
+        |name, why| refused.push((name.to_owned(), why)),
+    );
+    assert_eq!(
+        refused.len(),
+        1,
+        "only the misnamed package is refused: {refused:?}"
+    );
+    assert_eq!(refused[0].0, "notes.tapp");
+    assert!(
+        refused[0].1.contains("<package root>.tapp"),
+        "{}",
+        refused[0].1
+    );
+}

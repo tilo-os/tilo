@@ -15,8 +15,9 @@ fn root_of(path: &std::path::Path) -> Option<&str> {
 /// Install the packages `folder` carries into `store`, as `from` handed them over and a first
 /// start does, through the one installer: each must be the exact package its sealed name says and
 /// its bundle signed by a publisher the app lists. A package the store refuses goes to `refused`,
-/// with the root its name gave and why in words; `ignore_missing_runtime` takes a package whose
-/// runtime this device carries itself, as its own signed manifest names it.
+/// with the root its name gave and why in words, as does a `.tapp` named by no root, with its file
+/// name; `ignore_missing_runtime` takes a package whose runtime this device carries itself, as its
+/// own signed manifest names it.
 pub(super) fn install_carried_in(
     catalog: &package_store::Catalog,
     store: &package_store::PackageStore,
@@ -34,6 +35,23 @@ pub(super) fn install_carried_in(
         .unwrap_or_default();
     for path in entries.flatten().map(|entry| entry.path()) {
         let Some(root) = root_of(&path) else {
+            // A package carried under another name is a packaging mistake, said by its file name:
+            // skipped quietly, nothing it carries would ever install. Other files (an index) are
+            // not packages.
+            if path.extension().is_some_and(|ext| ext == "tapp") {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                refused(
+                    &name,
+                    format!(
+                        "{} is no carried package's name: a program carries each as `<package \
+                         root>.tapp`, its root 64 hex digits",
+                        path.display()
+                    ),
+                );
+            }
             continue;
         };
         if installed.iter().any(|id| id.eq_ignore_ascii_case(root)) {

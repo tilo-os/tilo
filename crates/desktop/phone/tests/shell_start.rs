@@ -40,23 +40,28 @@ fn the_phone_shows_its_installed_shell_without_compiling_it() {
     // The runtime the shell runs on is the one the APK carries in itself.
     carried::declare();
     let scratch = tempfile::tempdir().unwrap();
-    // What the APK carries: the shell as `tilolang build` packs it, installed at first start.
-    let shell = server::built("shell", scratch.path());
+    // What the APK carries, packed as `tilolang build --platform android` packs it for this
+    // crate, and installed as its first start installs it: every package installs, the shell
+    // among them.
     let carried = scratch.path().join("carried");
-    std::fs::create_dir_all(&carried).unwrap();
-    // The APK names each carried package by its root, which the install holds it to.
-    let bytes = std::fs::read(&shell.tapp).unwrap();
-    let package =
-        tilo_app_package::tapp::read(bytes.as_slice(), &mut tilo_app_package::blobs::DiscardBlobs)
-            .unwrap();
-    let root = hex::encode(package.meta.id.0);
-    std::fs::write(carried.join(format!("{root}.tapp")), &bytes).unwrap();
+    let packed = tilolang_cli::package::carried_apps(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+        Some(&scratch.path().join("publisher.json")),
+        &carried,
+    )
+    .unwrap();
     let refused = tilo_runtime::device::packages::install_carried_apps(&carried);
     assert!(
         refused.is_empty(),
-        "the carried shell installs: {refused:?}"
+        "the carried packages install: {refused:?}"
     );
-    let installed = tilolang_tilo::bundle::Bundle::read(&shell.payload).unwrap();
+    let installed = tilo_phone::view::bundle_of(tilolang_tilo::shell::SHELL_APP)
+        .unwrap_or_else(|why| panic!("the carried shell is installed: {why}"));
+    let listed = tilo_runtime::device::package_runs::verified_payload(server::NOTES);
+    assert!(
+        listed.is_ok() && packed.len() > 1,
+        "every carried app installs, not only the shell: {listed:?}"
+    );
 
     let launched = Instant::now();
     tilo_phone::start().expect("the phone's device starts as its launch starts it");
@@ -97,9 +102,6 @@ fn the_phone_shows_its_installed_shell_without_compiling_it() {
     );
 
     // What it runs is the installed package, as its bundle holds it compiled.
-    if let Err(why) = tilo_phone::view::bundle_of(tilolang_tilo::shell::SHELL_APP) {
-        panic!("the phone holds no verified install of the shell: {why}");
-    }
     let packages = tilo_phone::view::shell_packages().expect("the shell reads");
     let shown = packages.last().expect("the shell is last");
     assert_eq!(
