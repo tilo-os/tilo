@@ -1128,11 +1128,20 @@ view poker_table(t: Table) {
     }
 }
 
-/// Three seats side by side, centred; on a window too narrow for three, they flow one to a line.
+/// Three seats side by side, centred; on a window too narrow for three they stand one to a line,
+/// each centred, so a seat keeps the room its cards need.
 view seat_row(t: Table, places: List<Int>) {
-    row(gap: .sibling, distribute: .center, align: .stretch, wrap: true) {
-        for place in places {
-            seat_view(t, place)
+    if space.compact {
+        stack(gap: .sibling) {
+            for place in places {
+                seat_view(t, place)
+            }
+        }
+    } else {
+        row(gap: .sibling, distribute: .center, align: .stretch, wrap: true) {
+            for place in places {
+                seat_view(t, place)
+            }
         }
     }
 }
@@ -1295,13 +1304,16 @@ view card_slot(big: Bool) {
 
 /// The board, the pot and where the hand is.
 view middle(t: Table) {
+    // A phone's window gives the board less room than five full cards need: the cards stand at
+    // the size it can hold rather than running under the edge.
+    let big = not space.compact
     stack(gap: .related) {
         row(gap: .related, distribute: .center) {
             for at in [0, 1, 2, 3, 4] {
                 if let card = t.hand.board.at(at) {
-                    card_face(card, true)
+                    card_face(card, big)
                 } else {
-                    card_slot(true)
+                    card_slot(big)
                 }
             }
         }
