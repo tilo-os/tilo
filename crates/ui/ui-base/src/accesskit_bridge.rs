@@ -751,7 +751,7 @@ fn build_tree_update_with_resources_impl<S: BuildHasher, const BOUND: bool>(
     let mut root_node = AkNode::new(AkRole::Window);
     root_node.set_label(crate::i18n::widget_format("window-root-name", &[]));
 
-    let mut top = AkScope::under(ROOT_ID, false);
+    let mut top = AkScope::under(ROOT_ID, false, None);
     for root in roots {
         walk::<BOUND, _>(&mut tree_walk, *root, None, &mut top);
     }
@@ -899,15 +899,19 @@ struct AkScope {
     /// windows names each window's control alike ("Show sidebar" in every window), and the second of a
     /// key takes its place among the children instead, so both keep a node a reader reaches.
     keys: std::collections::HashSet<u64>,
+    /// The part of the window this scope's children are seen in: the intersection of the clips
+    /// of the containers they stand in, as each node's bounds are cut to it.
+    clip: Option<vello::kurbo::Rect>,
 }
 
 impl AkScope {
-    fn under(id: AkNodeId, in_focused_widget: bool) -> Self {
+    fn under(id: AkNodeId, in_focused_widget: bool, clip: Option<vello::kurbo::Rect>) -> Self {
         Self {
             id,
             in_focused_widget,
             children: Vec::new(),
             keys: std::collections::HashSet::new(),
+            clip,
         }
     }
 }
@@ -916,6 +920,30 @@ struct PendingWidget {
     ak: AkNode,
     access: AccessNode,
     taffy_id: Option<TaffyNodeId>,
+    /// The part of the window the widget's node may be seen in: the clip of the containers it
+    /// stands in, which its own bounds are cut to ([`clipped`]).
+    clip: Option<vello::kurbo::Rect>,
+}
+
+/// `bounds` as far as the containers around it let it be seen: the part of a control drawn
+/// inside the scroll or column it stands in, and nothing of one drawn wholly outside. A control
+/// with no bounds stays without one, and one with no clip keeps the bounds it says.
+fn clipped(
+    bounds: Option<vello::kurbo::Rect>,
+    clip: Option<vello::kurbo::Rect>,
+) -> Option<vello::kurbo::Rect> {
+    let (Some(bounds), Some(clip)) = (bounds, clip) else {
+        return bounds;
+    };
+    let inside = bounds.intersect(clip);
+    (inside.width() > 0.0 && inside.height() > 0.0).then_some(inside)
+}
+
+/// Whether a node of `role` is a row of a list or tree: the part a scroll or column cuts, and
+/// what a tool or a reader aims at. A menu, a field or a container is drawn where it is and not
+/// cut by the column its list stands in.
+fn row_role(role: Role) -> bool {
+    matches!(role, Role::ListItem | Role::TreeItem | Role::Row)
 }
 
 impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
@@ -927,7 +955,7 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
         &mut self,
         w: &dyn Widget,
         slot: Option<(&dyn Widget, usize)>,
-        _parent: &mut AkScope,
+        parent: &mut AkScope,
     ) -> Visit<PendingWidget, AkScope> {
         let taffy_id = self.ptr_to_taffy.get(w);
         let route = self.routes.enter(w, taffy_id);
@@ -944,15 +972,23 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
         };
         self.walk_counter = self.walk_counter.saturating_add(1);
 
+        // A row stands in the part of the window its containers leave it, and they cut it there;
+        // a menu, a field or a container keeps the bounds it draws, wherever they reach.
+        let clip = parent.clip.filter(|_| row_role(access.role));
+        let children_clip = match (parent.clip, w.child_clip_rect()) {
+            (Some(outer), Some(inner)) => Some(outer.intersect(inner)),
+            (outer, inner) => outer.or(inner),
+        };
         let mut ak = AkNode::new(map_role(access.role));
-        apply_semantics(&mut ak, &access, w, self.scale);
+        apply_semantics(&mut ak, &access, w, self.scale, clip);
         Visit::Node(
             PendingWidget {
                 ak,
                 access,
                 taffy_id,
+                clip,
             },
-            AkScope::under(id, false),
+            AkScope::under(id, false, children_clip),
         )
     }
 
@@ -963,6 +999,7 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
             mut ak,
             access,
             taffy_id,
+            clip,
         }: PendingWidget,
         mut scope: AkScope,
         hosted: HostedByIndex<'w>,
@@ -986,7 +1023,13 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
             ..
         } = scope;
         let run_id = text_run_node_id(id);
-        if let Some(run) = text_run_for(&mut ak, &access, run_id, Some(w.get_rect()), self.scale) {
+        if let Some(run) = text_run_for(
+            &mut ak,
+            &access,
+            run_id,
+            clipped(Some(w.get_rect()), clip),
+            self.scale,
+        ) {
             my_children.insert(0, run_id);
             self.nodes.push((run_id, run));
         }
@@ -1019,7 +1062,8 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
 
         let mut ak = AkNode::new(map_role(access.role));
         apply_semantics_common(&mut ak, access);
-        apply_synthetic_bounds(&mut ak, access, owner, path, self.scale);
+        let clip = parent.clip.filter(|_| row_role(access.role));
+        apply_synthetic_bounds(&mut ak, access, owner, path, self.scale, clip);
 
         let in_focused_widget = parent.in_focused_widget;
         if in_focused_widget && access.state.focused && self.active_descendant.is_none() {
@@ -1031,7 +1075,7 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
         {
             self.owned_active_descendant = Some(id);
         }
-        (ak, AkScope::under(id, in_focused_widget))
+        (ak, AkScope::under(id, in_focused_widget, parent.clip))
     }
 
     fn close_synthetic(
@@ -1048,10 +1092,13 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
         parent: &mut AkScope,
     ) {
         let run_id = synthetic_text_run_node_id(id);
-        let run_bounds = access
-            .bounds
-            .map(crate::a11y::AccessBounds::to_rect)
-            .or_else(|| owner.synthetic_accessibility_rect(path));
+        let run_bounds = clipped(
+            access
+                .bounds
+                .map(crate::a11y::AccessBounds::to_rect)
+                .or_else(|| owner.synthetic_accessibility_rect(path)),
+            parent.clip.filter(|_| row_role(access.role)),
+        );
         if let Some(run) = text_run_for(&mut ak, access, run_id, run_bounds, self.scale) {
             my_children.insert(0, run_id);
             self.nodes.push((run_id, run));
@@ -1065,15 +1112,27 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
         parent.children.push(id);
     }
 }
-fn apply_semantics(ak: &mut AkNode, access: &AccessNode, w: &dyn Widget, scale: f64) {
+fn apply_semantics(
+    ak: &mut AkNode,
+    access: &AccessNode,
+    w: &dyn Widget,
+    scale: f64,
+    clip: Option<vello::kurbo::Rect>,
+) {
     apply_semantics_common(ak, access);
 
     // A widget that names where its node is (the one control it
-    // paints inside a larger box) is taken at its word; otherwise its box.
-    let r = access
-        .bounds
-        .map_or_else(|| w.get_rect(), crate::a11y::AccessBounds::to_rect);
-    if r.width() > 0.0 || r.height() > 0.0 {
+    // paints inside a larger box) is taken at its word; otherwise its box. Either is cut to
+    // the part of the window the containers around it show.
+    let r = clipped(
+        Some(
+            access
+                .bounds
+                .map_or_else(|| w.get_rect(), crate::a11y::AccessBounds::to_rect),
+        ),
+        clip,
+    );
+    if let Some(r) = r.filter(|r| r.width() > 0.0 || r.height() > 0.0) {
         ak.set_bounds(AkRect::new(
             r.x0 * scale,
             r.y0 * scale,
@@ -1089,8 +1148,13 @@ fn apply_synthetic_bounds(
     owner: &dyn Widget,
     ordinal_path: &[usize],
     scale: f64,
+    clip: Option<vello::kurbo::Rect>,
 ) {
-    if let Some(bounds) = crate::a11y::synthetic_bounds(access, owner, ordinal_path) {
+    if let Some(bounds) = clipped(
+        crate::a11y::synthetic_bounds(access, owner, ordinal_path)
+            .map(crate::a11y::AccessBounds::to_rect),
+        clip,
+    ) {
         ak.set_bounds(AkRect::new(
             bounds.x0 * scale,
             bounds.y0 * scale,

@@ -22,6 +22,8 @@ struct TestWidget {
     kids: Vec<Box<dyn Widget>>,
     name: String,
     represents: Vec<usize>,
+    /// The part of the window this widget's children are drawn in, where it clips them.
+    clip: Option<vello::kurbo::Rect>,
 }
 
 impl TestWidget {
@@ -32,10 +34,15 @@ impl TestWidget {
             kids: vec![],
             name: "test".into(),
             represents: vec![],
+            clip: None,
         }
     }
     fn with_rect(mut self, x0: f64, y0: f64, x1: f64, y1: f64) -> Self {
         self.rect = vello::kurbo::Rect::new(x0, y0, x1, y1);
+        self
+    }
+    fn with_clip(mut self, x0: f64, y0: f64, x1: f64, y1: f64) -> Self {
+        self.clip = Some(vello::kurbo::Rect::new(x0, y0, x1, y1));
         self
     }
     fn with_child(mut self, c: Box<dyn Widget>) -> Self {
@@ -79,6 +86,9 @@ impl Widget for TestWidget {
     }
     fn accessibility_represents_child(&self, child_index: usize) -> bool {
         self.represents.contains(&child_index)
+    }
+    fn child_clip_rect(&self) -> Option<vello::kurbo::Rect> {
+        self.clip
     }
 }
 
@@ -1698,4 +1708,65 @@ fn label_id(update: &TreeUpdate, label: &str) -> AkNodeId {
             || panic!("no node labelled {label} in the update"),
             |(id, _)| *id,
         )
+}
+
+/// A row's area is published as the part of it the column that draws it shows: a list's rows are
+/// laid out as wide as its content, and a narrow column cuts them, so a tool or a reader that
+/// aims at the row's area lands on the row and never beside it.
+#[test]
+fn a_rows_area_is_cut_to_the_column_that_draws_it() {
+    let row = TestWidget::new(Some(
+        AccessNode::new(Role::ListItem)
+            .with_name("Call the landlord")
+            .with_bounds(vello::kurbo::Rect::new(10.0, 40.0, 600.0, 68.0)),
+    ))
+    .with_rect(10.0, 40.0, 600.0, 68.0);
+    let list = TestWidget::new(Some(AccessNode::new(Role::List)))
+        .with_rect(0.0, 30.0, 600.0, 400.0)
+        .with_child(Box::new(row));
+    let mut column = TestWidget::new(Some(AccessNode::new(Role::Generic)))
+        .with_rect(0.0, 0.0, 200.0, 400.0)
+        .with_clip(0.0, 0.0, 200.0, 400.0)
+        .with_child(Box::new(list));
+    let (_taffy, node_map, _root) = lay_out(&mut column);
+    let update = build_tree_update(&column, &node_map, None, 1.0);
+    let bounds = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Call the landlord"))
+        .expect("the row has a node")
+        .1
+        .bounds()
+        .expect("the row is placed");
+    assert_eq!(
+        (bounds.x0, bounds.x1),
+        (10.0, 200.0),
+        "the row's area stops at the column's edge"
+    );
+
+    // A row the column does not show at all stands nowhere: an agent that aims at its area must
+    // not press where the row is not drawn.
+    let mut hidden = TestWidget::new(Some(AccessNode::new(Role::Generic)))
+        .with_rect(0.0, 0.0, 200.0, 20.0)
+        .with_clip(0.0, 0.0, 200.0, 20.0)
+        .with_child(Box::new(
+            TestWidget::new(Some(
+                AccessNode::new(Role::ListItem)
+                    .with_name("Below the fold")
+                    .with_bounds(vello::kurbo::Rect::new(10.0, 40.0, 600.0, 68.0)),
+            ))
+            .with_rect(10.0, 40.0, 600.0, 68.0),
+        ));
+    let (_taffy, node_map, _root) = lay_out(&mut hidden);
+    let update = build_tree_update(&hidden, &node_map, None, 1.0);
+    let node = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Below the fold"))
+        .expect("the row still has a node");
+    assert!(
+        node.1.bounds().is_none(),
+        "a row wholly outside the column's clip is no place to press: {:?}",
+        node.1.bounds()
+    );
 }
