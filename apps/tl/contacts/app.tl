@@ -2135,8 +2135,7 @@ view phones(c: Contact) {
                     ui.Autocomplete(
                         bind: p.label,
                         placeholder: "Home",
-                        open_list: true,
-                        filter: true,
+                        filter: false,
                         max_visible: 5,
                     ) {
                         for kind in reach_kinds() {
@@ -2182,8 +2181,7 @@ view emails(c: Contact) {
                     ui.Autocomplete(
                         bind: e.label,
                         placeholder: "Work",
-                        open_list: true,
-                        filter: true,
+                        filter: false,
                         max_visible: 5,
                     ) {
                         for kind in reach_kinds() {
@@ -2225,8 +2223,7 @@ view addresses(c: Contact) {
                     ui.Autocomplete(
                         bind: a.label,
                         placeholder: "Home",
-                        open_list: true,
-                        filter: true,
+                        filter: false,
                         max_visible: 5,
                     ) {
                         for kind in reach_kinds() {
@@ -2467,6 +2464,35 @@ scenario "a shared address book" {
     )
     grace.emails.insert(Labeled(label: "work", value: "grace@example.org"))
     book.contacts.insert(Contact(name: "Sam Okafor", notes: RichText("Met at the market.")))
+}
+
+/// A book that keeps Ada, and a file's card that says more about her: the card waits for
+/// someone to say which of the two is hers.
+scenario "a card that says more about a contact" -> Book {
+    let ada = book.contacts.insert(
+        Contact(name: "Ada Lovelace", org: "Analytical Engines", role: "Mathematician"),
+    )
+    ada.emails.insert(Labeled(label: "work", value: "ada@example.org"))
+    book.review.insert(
+        ImportCard(
+            card: "VERSION:3.0\nFN:Ada Lovelace\nORG:Analytical Engines\nTITLE:Countess of Lovelace\nEMAIL;TYPE=work:ada@example.org\nTEL;TYPE=cell:+44 20 7946 0018\nEND:VCARD",
+            name: "Ada Lovelace",
+            uid: ada.uid,
+            existing: .some(ada),
+        ),
+    )
+    book
+}
+
+/// Two cards of one person, written apart: the book marks each as possibly the other.
+scenario "two cards of one person" -> Book {
+    let ada = book.contacts.insert(
+        Contact(name: "Ada Lovelace", org: "Analytical Engines", role: "Mathematician"),
+    )
+    ada.emails.insert(Labeled(label: "work", value: "ada@example.org"))
+    let other = book.contacts.insert(Contact(name: "Ada Lovelace", org: "Analytical Engines"))
+    other.emails.insert(Labeled(label: "home", value: "ada@example.org"))
+    book
 }
 
 /// A book nobody has written in yet, as the window opens on it for the first time.
