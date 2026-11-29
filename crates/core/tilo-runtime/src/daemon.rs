@@ -1063,9 +1063,12 @@ fn serve_device(
         session.end_shell_dispatch();
         native.forget_the_person();
         if stop.told() {
-            // The part ended because it was told to stop: the device's endpoint closes while the
-            // part's connections on it still run, and what the part served is let go with its
-            // runtime rather than closed for a start that will not come.
+            // The part ended because it was told to stop: each connection it served is closed
+            // and the session it admitted dropped with it, then the device's endpoint closes
+            // while the part's connections on it still run, and what the part served is let go
+            // with its runtime rather than closed for a start that will not come.
+            let closed = session.connections().end();
+            tracing::info!(closed, "the person's part closed the connections it served");
             drop(DeviceEndpoint(endpoint.0.take()));
             drop(session);
             part.end(PART_ENDS);
@@ -2797,6 +2800,10 @@ struct Open {
     stream: Stream,
     /// The key it acts as, once that is known ([`HeldConnection::acts_as`]).
     acting: Option<Acting>,
+    /// The session this connection admitted, kept under it: the part's stop drops it with the
+    /// connection, whatever the client does, rather than leaving its provider to answer a part
+    /// that is gone.
+    session: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 /// The key a connection acts as, and how it ends once that key's person revokes it
@@ -2884,13 +2891,15 @@ impl Connections {
             Open {
                 stream: kept,
                 acting: None,
+                session: None,
             },
         );
         Some(HeldConnection(Arc::downgrade(self), number))
     }
 
     /// Close every connection the part serves: what each is reading ends and what it writes
-    /// fails, so its serving ends and lets go of the part's services. The number closed.
+    /// fails, and the session it admitted is dropped with it, so its serving ends and lets go of
+    /// the part's services however the client behaves. The number closed.
     pub(crate) fn end(&self) -> usize {
         let open = std::mem::take(&mut *self.open.lock_recover());
         for open in open.values() {
@@ -2898,7 +2907,11 @@ impl Connections {
             // closed already.
             let _ = open.stream.shutdown(std::net::Shutdown::Both);
         }
-        open.len()
+        let closed = open.len();
+        // The sessions go with their connections, on this thread: what each reached of the
+        // part is let go of here.
+        drop(open);
+        closed
     }
 
     /// End every connection that acts as the key `device` of the person `user`, as its person
@@ -2984,6 +2997,17 @@ impl HeldConnection {
                 told,
                 ended: None,
             });
+        }
+    }
+
+    /// Keep `session`, the session this connection admitted, under it: the part's stop drops
+    /// it with the connection, whatever the client does.
+    pub(crate) fn admit(&self, session: Arc<dyn std::any::Any + Send + Sync>) {
+        let Some(connections) = self.0.upgrade() else {
+            return;
+        };
+        if let Some(open) = connections.open.lock_recover().get_mut(&self.1) {
+            open.session = Some(session);
         }
     }
 
@@ -3363,6 +3387,9 @@ fn serve_connection<H: tilo_actions::remote::ActionProvider + Send + Sync + 'sta
                             KEY_REVOKED.to_owned()
                         };
                         held.acts_as(user, device, Some(told));
+                    }
+                    if let Some(held) = held {
+                        held.admit(Arc::clone(&admitted) as Arc<dyn std::any::Any + Send + Sync>);
                     }
                     session = Some(Arc::clone(&admitted));
                     admitted
