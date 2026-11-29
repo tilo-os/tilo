@@ -58,27 +58,60 @@ pub type Fields = BTreeMap<String, Cell>;
 /// of its versions held, oldest first ([`read`]).
 pub type Records = BTreeMap<String, (Option<Fields>, Vec<Fields>)>;
 
+/// What [`read`] read of each app's record last, by id: the changes of the versions it read, and
+/// the fields the record held at each. A record whose versions are the same changes as when it
+/// was last read held the same fields at each: what each version held is read once, not on every
+/// read of the apps.
+#[derive(Clone, Debug, Default)]
+pub struct Read {
+    records: BTreeMap<String, (Vec<String>, Vec<Fields>)>,
+}
+
 /// The record of each app the store holds or held, by id: the fields it holds now (`None` for an
 /// app uninstalled since), and the fields each of its versions held, oldest first. What the
 /// workspace runs, and every release it ran each app with.
 ///
+/// What each version held is read only for a record whose versions moved since the last read: a
+/// read of the apps after a write of one app reads that app's history, not every app's.
+///
 /// # Errors
 /// A document holding one does not read.
 pub fn read(store: &mut Store) -> Result<Records, String> {
+    let mut last = std::mem::take(&mut store.apps_read);
+    let read = read_since(store, &mut last);
+    store.apps_read = last;
+    read
+}
+
+/// [`read`], reading again only the records whose versions moved since `last`, and keeping in
+/// it what this read.
+fn read_since(store: &mut Store, last: &mut Read) -> Result<Records, String> {
     let mut ids: Vec<String> = store.ids_of(KIND).map(str::to_owned).collect();
     ids.extend(store.removed(KIND, None, &|_| true));
     ids.sort_unstable();
     ids.dedup();
+    last.records.retain(|id, _| ids.binary_search(id).is_ok());
     let mut apps = BTreeMap::new();
     for id in ids {
         let versions = store
             .read_versions(KIND, &id, None, &|_| true)
             .map_err(|error| error.to_string())?;
-        let ran = versions
+        let changes: Vec<String> = versions
             .iter()
-            .filter_map(|version| store.at_change(KIND, &id, &version.change, true))
-            .filter_map(|(held, _)| held.map(|held| held.fields))
+            .map(|version| version.change.clone())
             .collect();
+        let ran = match last.records.get(&id) {
+            Some((read, ran)) if *read == changes => ran.clone(),
+            _ => {
+                let ran: Vec<Fields> = versions
+                    .iter()
+                    .filter_map(|version| store.at_change(KIND, &id, &version.change, true))
+                    .filter_map(|(held, _)| held.map(|held| held.fields))
+                    .collect();
+                last.records.insert(id.clone(), (changes, ran.clone()));
+                ran
+            }
+        };
         let now = store
             .get(KIND, &id, &|_| true)
             .map(|held| held.fields.clone());

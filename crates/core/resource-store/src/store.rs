@@ -319,6 +319,9 @@ pub struct Store {
     /// none of its records again. A record of the kind taken in that holds one of the fields (an
     /// older build's write) forgets it, so the next pass looks again.
     retired_clean: BTreeMap<(String, String), Vec<String>>,
+    /// What the last read of the apps the workspace runs read of each app's record
+    /// ([`crate::apps::read`]): a record whose versions did not move since is not read again.
+    pub(crate) apps_read: crate::apps::Read,
 }
 
 /// What dropping retired fields from one kind takes: the kind, the retired field names, and the
@@ -380,6 +383,7 @@ impl Store {
             called: None,
             calls: tilo_actions::stamp::KeptCalls::default(),
             retired_clean: BTreeMap::new(),
+            apps_read: crate::apps::Read::default(),
         }
     }
 

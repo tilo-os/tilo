@@ -6657,3 +6657,67 @@ fn a_time_the_index_reflects_is_not_reflected_again() {
         "a time of a time is no field of the resource: {times:?}"
     );
 }
+
+/// What the apps a workspace runs read as, read again after each install, is what a store that
+/// took the same installs reads at the end in one read: each read reads again only the records
+/// whose versions moved, and keeps the versions of the rest as it read them.
+#[test]
+fn the_apps_read_after_each_install_are_what_one_read_at_the_end_finds() {
+    use tilo_resource_store::apps;
+    let install = |store: &mut tilo_resource_store::Store, app: &str, version: &str, at: usize| {
+        let fields = BTreeMap::from([
+            (apps::ID.to_owned(), Cell::One(app.into())),
+            (apps::VERSION.to_owned(), Cell::One(version.into())),
+            (apps::INSTALLED_BY.to_owned(), Cell::One("someone".into())),
+        ]);
+        let resource = collab_types::store::Resource {
+            readers: "*".to_owned(),
+            parent: None,
+            order: None,
+            fields,
+        };
+        let stamp = tilo_resource_store::Stamp {
+            verb: apps::INSTALL.to_owned(),
+            invocation: format!("install-{at}"),
+            ..tilo_resource_store::Stamp::default()
+        };
+        store
+            .put(apps::KIND, &apps::id_of(app), resource, &stamp)
+            .expect("the install is written");
+    };
+    let installs = [
+        ("so.tilo.notes", "1.0.0"),
+        ("so.tilo.chat", "1.0.0"),
+        ("so.tilo.notes", "1.1.0"),
+        ("so.tilo.mail", "2.0.0"),
+        ("so.tilo.chat", "1.2.0"),
+        ("so.tilo.notes", "1.2.0"),
+    ];
+    let mut read_each_time = tilo_resource_store::Store::new(WORKSPACE);
+    read_each_time.declare(apps::schema()).unwrap();
+    let mut read_once = tilo_resource_store::Store::new(WORKSPACE);
+    read_once.declare(apps::schema()).unwrap();
+    for (at, (app, version)) in installs.iter().enumerate() {
+        install(&mut read_each_time, app, version, at);
+        install(&mut read_once, app, version, at);
+        let read = apps::read(&mut read_each_time).unwrap();
+        assert_eq!(
+            apps::read(&mut read_each_time).unwrap(),
+            read,
+            "a read with nothing written since reads the same"
+        );
+    }
+    let each = apps::read(&mut read_each_time).unwrap();
+    assert_eq!(each, apps::read(&mut read_once).unwrap());
+    let notes = &each[&apps::id_of("so.tilo.notes")];
+    let versions: Vec<String> = notes
+        .1
+        .iter()
+        .map(|fields| apps::text(fields, apps::VERSION))
+        .collect();
+    assert_eq!(
+        versions,
+        ["1.0.0", "1.1.0", "1.2.0"],
+        "every release notes ran"
+    );
+}
