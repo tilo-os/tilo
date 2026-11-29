@@ -4267,6 +4267,104 @@ fn the_shell_links_own_call_reaches_the_providers_the_device_serves() {
 const SHELL_AGENT_TEST: &str =
     "device::services::tests::an_agent_the_shell_names_lists_in_a_run_of_its_own";
 
+const INVOCATIONS_READ_TEST: &str =
+    "device::services::tests::a_call_of_the_invocations_read_or_of_nothing_leaves_no_run_running";
+
+/// The workspace's invocations are read through the record API: an agent's call of a `read` on
+/// them names no action, and is refused before it is kept as a run, so reading the listing
+/// never lists the read itself. A call the workspace refuses where it was sent ran nothing
+/// either: kept, its record reads it ended, never running on.
+#[test]
+fn a_call_of_the_invocations_read_or_of_nothing_leaves_no_run_running() {
+    use tilo_action_services::workspace_invocations;
+    use tilo_actions::remote::{
+        ActionCallError, ActionProvider as _, WORKSPACE_GOVERNANCE_PROVIDER,
+        workspace_governance_child,
+    };
+
+    let Some(root) = isolated_root(INVOCATIONS_READ_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let person = daemon.person().unwrap();
+    let persons = person.provider(&workspace).unwrap();
+    let person_caller = persons.admission_caller().unwrap();
+    let person_id = person_caller
+        .acting()
+        .person_id()
+        .expect("the person's run names its person")
+        .to_owned();
+    let root = daemon.workspaces.device_cert().user_public_key;
+    let name = "invocations reader";
+    let id = tilo_actions::remote::device_agent_id(&root, name);
+    let listed_as = Caller::delegated_agent(id.clone(), root, [7; 32]).named(name);
+    tilo_rt::app()
+        .handle()
+        .block_on(tilo_app_host::agents::workspace_agent(
+            daemon.workspaces.copies(),
+            WorkspaceId::parse(&workspace).unwrap(),
+            &listed_as,
+            &person_caller,
+        ));
+    let keys = tilo_app_host::agents::agent_keys::this_device().unwrap();
+    let (_, agent) = tilo_app_host::agents::agent_keys::AgentSigner::grant(
+        keys,
+        &workspace,
+        (&id, name),
+        &person_id,
+    )
+    .unwrap();
+    let caller = agent
+        .in_agent_session("so.tilo.session/agent-session/test")
+        .kept()
+        .carried()
+        .in_new_execution()
+        .in_workspace(workspace.clone());
+    let run = person.agent_provider(&workspace, &caller).unwrap();
+    let call = |provider: &str, resource: String, action: &str| {
+        InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: provider.to_owned(),
+                address: tilo_actions::ActionAddress::new(resource, action),
+            },
+            serde_json::Map::new(),
+        )
+    };
+
+    let read = call(workspace_invocations::PROVIDER, "workspace".into(), "read");
+    let read_id = read.invocation;
+    assert!(
+        matches!(
+            answered(run.invoke(&caller, read)),
+            Err(ActionCallError::UnknownAction)
+        ),
+        "the invocations take no read as an action"
+    );
+    assert!(
+        daemon.invocations.get(&caller, &read_id).is_none(),
+        "the refused read is no run of the agent's"
+    );
+
+    let nothing = call(
+        WORKSPACE_GOVERNANCE_PROVIDER,
+        workspace_governance_child(&workspace, Some("nothing-here")),
+        "read",
+    );
+    let nothing_id = nothing.invocation;
+    let _ = answered(run.invoke(&caller, nothing));
+    if daemon.invocations.get(&caller, &nothing_id).is_some() {
+        let state = daemon
+            .invocations
+            .observe(&caller, &nothing_id)
+            .expect("a kept call reads how it stands");
+        assert!(
+            state.update.is_terminal(),
+            "a call refused where it was sent reads ended: {state:?}"
+        );
+    }
+}
+
 /// An agent the person admitted on their shell, under the key this device made it, reaches the
 /// device's dispatch through the shell's link, which names it as each call's caller: in its
 /// session on the shell, each call in an execution of its own. The person's own run takes no

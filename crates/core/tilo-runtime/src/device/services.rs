@@ -8454,6 +8454,13 @@ impl ActionProvider for RuntimeActionProvider {
                 }),
             });
         }
+        // The workspace's invocations take no other action: they are read through the record
+        // API, and a call of anything else names nothing, refused before it is kept as a run.
+        if request.target.provider == tilo_action_services::workspace_invocations::PROVIDER
+            && !tilo_actions::remote::asked::is_resolve(&request.target)
+        {
+            return Pending::ready(Err(ActionCallError::UnknownAction));
+        }
         // An approve only the device hands back: one a caller writes into its own call is
         // refused whole, nothing of it run.
         if let Err(forged) = tilo_actions::remote::asked::admit_frame(
