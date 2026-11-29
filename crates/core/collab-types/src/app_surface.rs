@@ -32,6 +32,9 @@ struct Named {
     hash: [u8; 32],
     bytes: &'static [u8],
     file: Option<Arc<crate::surface::SurfaceFile>>,
+    /// The surface is the host's own ([`Surfaces::register_built_in`]), not a package's: the
+    /// workspaces it keeps declare its types whatever version they run, as it has none.
+    built_in: bool,
 }
 
 impl Named {
@@ -40,6 +43,7 @@ impl Named {
         hash: [u8; 32],
         bytes: &'static [u8],
         parsed: Result<crate::surface::SurfaceFile, String>,
+        built_in: bool,
     ) -> Self {
         let file = match parsed {
             Ok(file) => Some(Arc::new(file)),
@@ -48,7 +52,12 @@ impl Named {
                 None
             }
         };
-        Self { hash, bytes, file }
+        Self {
+            hash,
+            bytes,
+            file,
+            built_in,
+        }
     }
 }
 
@@ -105,7 +114,7 @@ impl Surfaces {
             self.named.lock_recover().entry(app_id.to_owned())
         {
             let parsed = crate::surface::SurfaceFile::from_json(json);
-            entry.insert(Named::new(app_id, hash, json.as_bytes(), parsed));
+            entry.insert(Named::new(app_id, hash, json.as_bytes(), parsed, true));
             self.arrived();
         }
     }
@@ -161,10 +170,21 @@ impl Surfaces {
         }
         // Kept for the process's life, once per distinct surface.
         let bytes = held_bytes(hash, bytes);
+        self.named.lock_recover().insert(
+            app_id.to_owned(),
+            Named::new(app_id, hash, bytes, Ok(file), false),
+        );
+        self.arrived();
+    }
+
+    /// Whether `app`'s surface is the host's own ([`Self::register_built_in`]), with no package
+    /// and so no version to pin: every workspace declares its types.
+    #[must_use]
+    pub fn is_built_in(&self, app: &str) -> bool {
         self.named
             .lock_recover()
-            .insert(app_id.to_owned(), Named::new(app_id, hash, bytes, Ok(file)));
-        self.arrived();
+            .get(app)
+            .is_some_and(|named| named.built_in)
     }
 
     /// The hash of the surface `app_id`'s changes are decided against.

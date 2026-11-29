@@ -1482,7 +1482,10 @@ impl HostedWorkspace {
                 .filter(|(app, surface)| {
                     surface.kind != tilo_resource_store::apps::KIND
                         && (system_app(app)
-                            || surfaces.system_resource(app, &surface.kind).is_some())
+                            || surfaces.system_resource(app, &surface.kind).is_some()
+                            // The host's own app ships no package and so runs at no version: its
+                            // types are the same in every workspace, which declares them all.
+                            || surfaces.is_built_in(app))
                 })
                 .collect();
             let mut unresolvable: BTreeMap<String, [u8; 32]> = BTreeMap::new();

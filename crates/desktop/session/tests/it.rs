@@ -304,6 +304,10 @@ mod shell_people;
 mod shell_platform;
 #[path = "shell_screen.rs"]
 mod shell_screen;
+#[path = "shell_theme_live_device.rs"]
+mod shell_theme_live_device;
+#[path = "shell_theme_on_daemon.rs"]
+mod shell_theme_on_daemon;
 #[path = "shell_themes.rs"]
 mod shell_themes;
 #[path = "shortcut_effects.rs"]
