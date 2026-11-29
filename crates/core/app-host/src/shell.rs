@@ -567,6 +567,29 @@ pub type LiveLinks = Arc<
 mod tests {
     use super::*;
 
+    /// A shell's call that has not been answered for long tells who watches the stalls once, not
+    /// on every wait it says it still runs through: one stall is one thread dump.
+    #[test]
+    fn a_stall_is_told_once() {
+        let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&told);
+        watch_stuck_calls(Arc::new(move |_asking: &str| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }));
+        dumped_stall("a read of the workspace's layout");
+        assert_eq!(
+            told.load(std::sync::atomic::Ordering::Acquire),
+            1,
+            "the stall is told where the daemon waits"
+        );
+        dumped_stall("the same stall, still running");
+        assert_eq!(
+            told.load(std::sync::atomic::Ordering::Acquire),
+            1,
+            "a stall that keeps saying it still runs is one stall"
+        );
+    }
+
     /// A seat has one shell: its link is admitted once, and a second link for the same seat is
     /// refused until the first ends.
     #[test]
