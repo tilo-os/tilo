@@ -154,16 +154,11 @@ impl Workspaces {
         }
     }
 
-    /// Run `app` in `workspace` before anything of it is written there: where the workspace runs
-    /// no version of it, the release this device can install it at (`releases`) goes in through
-    /// the workspace's own install, as this device's person, if they may add apps. Otherwise
-    /// nothing of the app is written, and the reason names it.
-    pub(super) async fn runs_or_installs(
-        &self,
-        workspace: &str,
-        app: &str,
-        releases: fn(&str) -> Option<AppRelease>,
-    ) -> Result<(), String> {
+    /// Whether `workspace` runs a version of `app` now, none of it still to come.
+    ///
+    /// # Errors
+    /// This device does not keep the workspace.
+    pub(super) async fn runs_app(&self, workspace: &str, app: &str) -> Result<bool, String> {
         let state = self
             .workspace(workspace)
             .await
@@ -175,7 +170,43 @@ impl Workspaces {
             .governance()
             .app_version(app)
             .is_some_and(|installed| installed.release.pending.is_none());
-        if runs {
+        Ok(runs)
+    }
+
+    /// Whether `workspace` has a member besides this device's person, who would find an app in
+    /// it they did not add.
+    ///
+    /// # Errors
+    /// This device does not keep the workspace, or its member list does not read.
+    pub(super) async fn shared_with_others(&self, workspace: &str) -> Result<bool, String> {
+        let state = self
+            .workspace(workspace)
+            .await
+            .map_err(|error| error.to_string())?;
+        let person = self.signing_device().cert.user_public_key;
+        let members = state
+            .lock()
+            .await
+            .peer()
+            .governance()
+            .member_list(tilo_clock::wall())?;
+        Ok(members
+            .members
+            .iter()
+            .any(|member| !member.removed && member.root().is_some_and(|root| root != person)))
+    }
+
+    /// Run `app` in `workspace` before anything of it is written there: where the workspace runs
+    /// no version of it, the release this device can install it at (`releases`) goes in through
+    /// the workspace's own install, as this device's person, if they may add apps. Otherwise
+    /// nothing of the app is written, and the reason names it.
+    pub(super) async fn runs_or_installs(
+        &self,
+        workspace: &str,
+        app: &str,
+        releases: fn(&str) -> Option<AppRelease>,
+    ) -> Result<(), String> {
+        if self.runs_app(workspace, app).await? {
             return Ok(());
         }
         let not_added = || {

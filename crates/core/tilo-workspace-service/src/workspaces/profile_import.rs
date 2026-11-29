@@ -28,6 +28,12 @@
 //! later ask, by this device's start or anyone's invocation, is answered with that. The service
 //! asks for the turn at each start and each join; a workspace this service does not hold yet
 //! keeps its files until a start, or a join, that holds it.
+//!
+//! A record of an app goes only into a workspace that runs the app. A person who asks for the
+//! import adds the apps it needs, where they may add apps. A start, which nobody asked, adds an
+//! app only to a workspace nobody else is a member of: in a shared one, the files of an app it
+//! does not run wait, and the person is asked whether to add it ([`Workspaces::offer_import`]).
+//! Their yes is the import asked again, as theirs.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -397,8 +403,12 @@ impl Workspaces {
     ) -> Result<serde_json::Value, String> {
         let _importing = self.inner.host.app_files.importing.lock().await;
         let mut kept = self.app_files_kept().await;
-        self.import_once(workspace, kept.remove(workspace).unwrap_or_default())
-            .await
+        self.import_once(
+            workspace,
+            kept.remove(workspace).unwrap_or_default(),
+            Adds::Asked,
+        )
+        .await
     }
 
     /// Ask for the import of this device's files ([`Self::import_app_files`]) in each workspace
@@ -415,7 +425,9 @@ impl Workspaces {
             if !held.contains(&workspace) {
                 continue;
             }
-            let answer = self.import_once(&workspace, documents).await;
+            let answer = self
+                .import_once(&workspace, documents, Adds::WhereAlone)
+                .await;
             match &answer {
                 Ok(moved) => {
                     tracing::info!(%workspace, %moved, "what native apps kept in files on this device is in the workspace");
@@ -464,6 +476,7 @@ impl Workspaces {
         &self,
         workspace: &str,
         documents: Vec<Kept>,
+        adds: Adds,
     ) -> Result<serde_json::Value, String> {
         use crate::work::NotTaken;
         let device = self.lease_device(workspace).await;
@@ -480,16 +493,24 @@ impl Workspaces {
         // An app the workspace runs no version of goes in first, through the workspace's own
         // install, where this device's person may add apps: no record of an app the workspace
         // does not run is written. Where the app cannot go in, its documents wait, and the
-        // reason names it.
+        // reason names it. A start adds no app to a workspace others are members of: it asks
+        // the person instead.
         let releases = self.inner.host.app_files.releases;
+        let shared = adds == Adds::WhereAlone && self.shared_with_others(workspace).await?;
         let mut runs: BTreeMap<String, Result<(), String>> = BTreeMap::new();
+        let mut offered = Vec::new();
         let mut left = Vec::new();
         for document in documents {
             let app = document.app.clone();
             let goes_in = if let Some(ran) = runs.get(&app) {
                 ran.is_ok()
             } else {
-                let ran = Box::pin(self.runs_or_installs(workspace, &app, releases)).await;
+                let ran = if shared && !self.runs_app(workspace, &app).await? {
+                    offered.push(app.clone());
+                    Err(not_offered_yet(&app))
+                } else {
+                    Box::pin(self.runs_or_installs(workspace, &app, releases)).await
+                };
                 let goes_in = ran.is_ok();
                 runs.insert(app.clone(), ran);
                 goes_in
@@ -512,6 +533,9 @@ impl Workspaces {
         let refused: Vec<String> = runs.into_values().filter_map(Result::err).collect();
         if !refused.is_empty() || !left.is_empty() {
             claim.release().await;
+            if !offered.is_empty() {
+                Box::pin(self.offer_import(workspace, &offered)).await;
+            }
             let mut reasons = refused;
             if !left.is_empty() {
                 reasons.push(format!(
@@ -533,6 +557,49 @@ impl Workspaces {
         .await;
         claim.release().await;
         kept.map(|()| answer)
+    }
+
+    /// Ask this device's person whether to add `apps`, which `workspace` does not run, so that
+    /// what they kept in files on this device moves in: the [`IMPORT`] they would ask for
+    /// themselves, kept as an asked call of theirs that waits for their yes. Their yes runs it,
+    /// which adds the apps as their install does, where they may add apps, and moves the files.
+    /// One question waits at a time: a start while it waits asks nothing more.
+    pub(crate) async fn offer_import(&self, workspace: &str, apps: &[String]) {
+        let device = self.lease_device(workspace).await;
+        let resource = device_resource(&device);
+        let invocation = offer_invocation(workspace, &resource);
+        if self.asked_record(workspace, invocation).await.is_some() {
+            return;
+        }
+        let caller =
+            crate::service::local_caller(&self.signing_device().cert).in_workspace(workspace);
+        let request = tilo_actions::remote::InvokeRequest {
+            asks: false,
+            invocation,
+            target: tilo_actions::remote::RemoteActionTarget {
+                provider: PROVIDER.to_owned(),
+                address: tilo_actions::ActionAddress::new(resource.clone(), IMPORT),
+            },
+            argument: tilo_actions::remote::InvokeArgument::None,
+            context: None,
+            confirmation: None,
+            revision: None,
+            wait_ms: None,
+            on_behalf_of: None,
+            appearance: None,
+            signed: None,
+        };
+        let mut args = tilo_history::FluentArgs::new();
+        args.set("apps", apps.join(", "));
+        let facts = tilo_actions::remote::asked::AskedFacts {
+            words: crate::i18n::message(None, OFFER, &args),
+            on: Some(resource),
+            verb: IMPORT.to_owned(),
+            ..tilo_actions::remote::asked::AskedFacts::by(super::asking::asked_by(&caller))
+        };
+        if let Err(error) = self.inner.jobs.keep_asked(&caller, request, facts).await {
+            tracing::warn!(%workspace, ?apps, %error, "the person could not be asked to add the apps their files on this device wait for");
+        }
     }
 
     /// Answer `resource`'s [`IMPORT`], asked on this device's action service in `workspace`: the
@@ -574,6 +641,38 @@ impl Workspaces {
         self.found_record(workspace, (&app, &kind, &id), (&document, view))
             .await
     }
+}
+
+/// Who an import adds the apps its files belong to for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Adds {
+    /// A person asked for it: it adds them where they may add apps.
+    Asked,
+    /// A start, which nobody asked: it adds them only where nobody else is a member, and asks
+    /// the person elsewhere ([`Workspaces::offer_import`]).
+    WhereAlone,
+}
+
+/// What the person is asked when a start finds files of apps a shared workspace does not run.
+const OFFER: &str = "app-import-offer";
+/// Why the files of an app a shared workspace does not run wait after a start.
+const OFFERED: &str = "app-import-offered";
+
+/// Why the files of `app` wait: the workspace is shared and does not run it, and the person was
+/// asked whether to add it.
+fn not_offered_yet(app: &str) -> String {
+    let mut args = tilo_history::FluentArgs::new();
+    args.set("app", app.to_owned());
+    crate::i18n::message(None, OFFERED, &args)
+}
+
+/// The one call that asks the person to import this device's files into `workspace`, by the
+/// device's `resource`: the same at every start, so a question that waits is not asked twice.
+fn offer_invocation(workspace: &str, resource: &str) -> tilo_actions::InvocationId {
+    tilo_actions::InvocationId(uuid::Uuid::new_v5(
+        &uuid::Uuid::NAMESPACE_OID,
+        format!("{PROVIDER}/{resource}#{IMPORT} in {workspace}").as_bytes(),
+    ))
 }
 
 /// Where this device's apps kept their files, and the one import that reads them at a time.

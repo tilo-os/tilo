@@ -425,3 +425,159 @@ async fn a_person_who_may_not_add_the_app_is_told_which_app_their_files_wait_for
     drop(workspaces);
     host.shutdown().await;
 }
+
+/// What waits for the person's answer in `workspace`.
+fn waiting(workspaces: &Workspaces, workspace: &str) -> Vec<tilo_remote_actions::asked::Waiting> {
+    workspaces
+        .asked_store()
+        .expect("the host keeps the calls that wait")
+        .waiting_in(workspace)
+}
+
+/// A device that starts with pages of a notebook kept for a workspace somebody else is a member
+/// of, which runs no notebook: the start adds nothing and writes nothing there, and asks the
+/// person once whether to add the notebook, however often the device starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_asks_before_adding_an_app_to_a_shared_workspace() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("data");
+    let (host, cert, workspace) = device_without_the_app(scratch.path(), &home).await;
+    let workspaces = host.workspaces().clone();
+    crate::workspaces::fixtures::admit(&workspaces, &workspace, &cert, 7).await;
+    let page = DocumentId::minted();
+    kept_page(&home, &workspace, &page);
+
+    let started = workspaces.import_held_app_files().await;
+    let mut args = tilo_history::FluentArgs::new();
+    args.set("app", APP);
+    let reason = crate::i18n::message(None, "app-import-offered", &args);
+    assert!(
+        matches!(started.get(&workspace), Some(Err(given)) if given.contains(&reason)),
+        "the page waits for the person's answer: {started:?}"
+    );
+    assert_eq!(
+        runs(&workspaces, &workspace).await,
+        None,
+        "nothing is added"
+    );
+    assert_eq!(
+        held(&workspaces, &workspace, page.as_str(), "title").await,
+        None,
+        "no page of an app the workspace does not run is written"
+    );
+    let asked = waiting(&workspaces, &workspace);
+    assert_eq!(asked.len(), 1, "the person is asked once: {asked:?}");
+    assert_eq!(asked[0].person, hex::encode(cert.user_public_key));
+    assert!(
+        asked[0].asked.facts.words.contains(APP),
+        "the question names the app: {}",
+        asked[0].asked.facts.words
+    );
+
+    workspaces.import_held_app_files().await;
+    assert_eq!(
+        waiting(&workspaces, &workspace).len(),
+        1,
+        "a second start asks nothing more while the question waits"
+    );
+    drop(workspaces);
+    host.shutdown().await;
+}
+
+/// The person's yes to what a start asked adds the notebook to the shared workspace as their
+/// install, and the page the start left goes in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_persons_yes_adds_the_app_and_moves_its_files_in() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("data");
+    let (host, cert, workspace) = device_without_the_app(scratch.path(), &home).await;
+    let workspaces = host.workspaces().clone();
+    crate::workspaces::fixtures::admit(&workspaces, &workspace, &cert, 7).await;
+    let page = DocumentId::minted();
+    kept_page(&home, &workspace, &page);
+    workspaces.import_held_app_files().await;
+    let asked = waiting(&workspaces, &workspace);
+    let [asked] = asked.as_slice() else {
+        panic!("the start asks the person once: {asked:?}");
+    };
+
+    let mut approve = serde_json::Map::new();
+    approve.insert("resolution".into(), json!("approve"));
+    let answer = InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: tilo_action_services::workspace_invocations::PROVIDER.into(),
+            address: tilo_actions::ActionAddress::new(
+                asked.asked.record.record.clone(),
+                tilo_actions::remote::asked::RESOLVE,
+            ),
+        },
+        approve,
+    );
+    let person = crate::service::local_caller(&cert).in_workspace(workspace.clone());
+    crate::workspaces::fixtures::settled(workspaces.resolve_asked(&person, &answer))
+        .await
+        .expect("the person answers what they were asked");
+
+    tilo_test_env::within("the page goes in", async {
+        while held(&workspaces, &workspace, page.as_str(), "title")
+            .await
+            .is_none()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        held(&workspaces, &workspace, page.as_str(), "title")
+            .await
+            .as_deref(),
+        Some("Field notes")
+    );
+    assert_eq!(
+        runs(&workspaces, &workspace).await.as_deref(),
+        Some("1.0.0"),
+        "the workspace runs the notebook the person said yes to"
+    );
+    assert!(
+        waiting(&workspaces, &workspace).is_empty(),
+        "nothing waits once they answered"
+    );
+    drop(workspaces);
+    host.shutdown().await;
+}
+
+/// A start adds the notebook to a workspace nobody but the person is a member of, and moves its
+/// page in, asking nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_adds_an_app_to_a_workspace_of_the_persons_alone() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("data");
+    let (host, _, workspace) = device_without_the_app(scratch.path(), &home).await;
+    let workspaces = host.workspaces().clone();
+    let page = DocumentId::minted();
+    kept_page(&home, &workspace, &page);
+
+    let started = workspaces.import_held_app_files().await;
+    let moved = started
+        .get(&workspace)
+        .cloned()
+        .expect("the start imports into the workspace")
+        .expect("the start adds the notebook and moves its page");
+    assert_eq!(moved["apps"], json!({ APP: 1 }));
+    assert_eq!(
+        runs(&workspaces, &workspace).await.as_deref(),
+        Some("1.0.0")
+    );
+    assert_eq!(
+        held(&workspaces, &workspace, page.as_str(), "title")
+            .await
+            .as_deref(),
+        Some("Field notes")
+    );
+    assert!(
+        waiting(&workspaces, &workspace).is_empty(),
+        "nothing is asked"
+    );
+    drop(workspaces);
+    host.shutdown().await;
+}

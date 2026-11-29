@@ -58,6 +58,11 @@ app-records-not-installed = { $app } ist in diesem Arbeitsbereich nicht installi
 app-open-not-added = { $app } ist noch nicht in diesem Arbeitsbereich, und nur seine Eigentümer können hier Apps hinzufügen. Bitte einen Eigentümer, { $app } hinzuzufügen.
 app-import-not-added = { $app } ist noch nicht in diesem Arbeitsbereich, darum bleibt, was es auf diesem Gerät gespeichert hat, hier, bis es hinzugefügt ist. Bitte einen Eigentümer, { $app } hinzuzufügen.
 
+# Asked of a person when their device starts and finds files their apps kept for a workspace
+# shared with others that doesn't run those apps yet: their yes adds them and moves the files in.
+app-import-offer = Dieses Gerät hat Dateien von { $apps } für diesen Arbeitsbereich, in dem es { $apps } noch nicht gibt. { $apps } hier hinzufügen und die Dateien übernehmen?
+app-import-offered = { $app } ist noch nicht in diesem Arbeitsbereich, darum bleibt, was es auf diesem Gerät gespeichert hat, hier, bis du es hinzufügst.
+
 # Why a person's own model gave no answer to work done for them, said where
 # they read it, with what they can do about it.
 model-none-linked = Für diese Art von Arbeit ist kein Modell verknüpft. Wähle eines in den Einstellungen unter Agentenmodelle.
