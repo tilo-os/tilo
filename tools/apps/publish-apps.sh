@@ -297,9 +297,10 @@ fi
 
 (( ${#failed[@]} == 0 )) || die "the registry did not take: ${failed[*]}"
 if (( ${#failed_rows[@]} > 0 )); then
-  printf 'not published this run; these apps stay on their last good release:\n' >&2
+  # One `error:` line per app, so the run's failure names the app and why wherever it is read.
   for row in "${failed_rows[@]}"; do
-    printf '  %s: %s\n' "${row%%$'\t'*}" "${row#*$'\t'}" >&2
+    printf 'error: %s is not published and stays on its last good release: %s\n' \
+      "${row%%$'\t'*}" "${row#*$'\t'}" >&2
   done
   exit 1
 fi
