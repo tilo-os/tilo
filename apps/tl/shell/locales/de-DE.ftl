@@ -796,8 +796,6 @@ d-7nxhynyj = Bild
 
 d-nxpbvfox = Fensterplatz
 
-d-6l3wldtm = Fenstermenü
-
 d-6nn35yb7 = Gefunden
     .w-nothing-matches = Nichts passt
     .w-windows = Fenster
@@ -2166,10 +2164,6 @@ d-jdungghl = Darstellungseinstellungen
     .w-accent-follow-the-theme = Akzent: dem Thema folgen
     .w-window-corners = Fensterecken
     .w-refraction = Brechung
-
-d-65ugxki4 = Fenstermenü-Karte
-
-d-vhbxgivv = Fenstermenü-Zeile
 
 d-5myqhmsc = Was eine Leserin über eine Person hört
     .w-now = Jetzt: { $place }
