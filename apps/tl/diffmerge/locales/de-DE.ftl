@@ -392,7 +392,6 @@ d-wfaxbaim = Ihre
 d-vs7efbe6 = Sammlung
     .w-diff-merge = Vergleichen und Zusammenführen
     .w-compare-files = Dateien vergleichen
-    .w-more = Mehr
     .w-load-sample = Beispiel laden
     .w-open-two-files-to-compare-them = Öffne zwei Dateien, um sie zu vergleichen
     .w-start-a-comparison-then-choose-the = Beginne einen Vergleich und wähle dann die beiden Dateien in seinem Fenster; oder lade ein Beispiel, um zu sehen, wie einer sich liest.

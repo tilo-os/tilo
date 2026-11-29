@@ -60,6 +60,10 @@ pub struct NavShellProps {
     /// every column. An app that shows a player puts it here, as the native shell did.
     #[component(part)]
     pub band: Option<Element>,
+    /// The app's own rows for the window's More: a `ui.ContextMenu` whose items stand before the
+    /// header actions that did not fit, a divider between them, so a window keeps one More.
+    #[component(part)]
+    pub menu: Option<Element>,
     /// The overview's actions, in its header: what the list's owner offers.
     #[component(part)]
     pub overview_actions: Vec<Element>,
@@ -237,6 +241,7 @@ impl Described for NavShell {
             actions,
             overview_actions,
             band,
+            menu,
             pane,
             sidebar_collapse,
             inspector_collapse,
@@ -276,6 +281,7 @@ impl Described for NavShell {
         if let Some(band) = band {
             shell = shell.bottom_band(band);
         }
+        shell.menu = menu;
         if sidebar_title.is_some() || !sidebar_actions.is_empty() {
             shell = shell.sidebar_header(sidebar_title.unwrap_or_default(), sidebar_actions);
         }
@@ -346,6 +352,10 @@ impl Described for NavShell {
             self.part_edit = Some(PartEdit::Band);
             return Some(self);
         }
+        if part == "menu" {
+            self.part_edit = Some(PartEdit::Menu);
+            return Some(self);
+        }
         let column = match part {
             "sidebar" => Some(Column::Sidebar),
             "overview" => Some(Column::Overview),
@@ -385,6 +395,8 @@ pub(super) enum PartEdit {
     Actions(Column, Vec<Element>, ActionsEdit),
     /// The band across the window's foot: one view, or none.
     Band,
+    /// The app's own rows for the window's More: one view, or none.
+    Menu,
 }
 
 #[derive(Clone, Copy)]
@@ -469,6 +481,7 @@ impl PartViews for NavShell {
             Some(PartEdit::Actions(_, actions, _)) => actions.len(),
             Some(PartEdit::Column(column)) => usize::from(self.has_column_body(*column)),
             Some(PartEdit::Band) => usize::from(self.band.is_some()),
+            Some(PartEdit::Menu) => usize::from(self.menu.is_some()),
             None => 0,
         }
     }
@@ -485,6 +498,7 @@ impl PartViews for NavShell {
             }
             Some(PartEdit::Actions(..)) => self.edit_actions()?.get_mut(index),
             Some(PartEdit::Band) => (index == 0).then_some(self.band.as_mut()).flatten(),
+            Some(PartEdit::Menu) => (index == 0).then_some(self.menu.as_mut()).flatten(),
             None => None,
         }
     }
@@ -492,6 +506,11 @@ impl PartViews for NavShell {
     fn insert(&mut self, index: usize, view: Element) {
         if matches!(self.part_edit, Some(PartEdit::Band)) {
             self.band = Some(view);
+            self.structure_dirty = true;
+            return;
+        }
+        if matches!(self.part_edit, Some(PartEdit::Menu)) {
+            self.menu = Some(view);
             self.structure_dirty = true;
             return;
         }
@@ -511,6 +530,11 @@ impl PartViews for NavShell {
     fn remove(&mut self, index: usize) {
         if matches!(self.part_edit, Some(PartEdit::Band)) {
             self.band = None;
+            self.structure_dirty = true;
+            return;
+        }
+        if matches!(self.part_edit, Some(PartEdit::Menu)) {
+            self.menu = None;
             self.structure_dirty = true;
             return;
         }

@@ -673,7 +673,6 @@ d-bbuecgsi = Unterhaltung
     .w-move-to-inbox = In den Posteingang
     .w-mark-as-read = Als gelesen markieren
     .w-mark-as-unread = Als ungelesen markieren
-    .w-more = Mehr
     .w-snooze-an-hour = Eine Stunde zurückstellen
     .w-snooze-until-tomorrow = Bis morgen zurückstellen
     .w-bring-back = Zurückholen

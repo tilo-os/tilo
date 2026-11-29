@@ -547,6 +547,9 @@ struct Inputs {
     /// The host lists the window's actions where the person reaches them; actions that do not fit
     /// give way with no other API.
     actions_listed: bool,
+    /// The app declared its own rows for the window's More: the More stands whether or not an
+    /// action of the header had to fold into it.
+    app_menu: bool,
     titled: [bool; 4],
     actions: [usize; 4],
     leading: [bool; 4],
@@ -630,6 +633,7 @@ impl Default for Inputs {
             window_controls: None,
             toggle_in_bar: false,
             actions_listed: false,
+            app_menu: false,
             titled: [false; 4],
             actions: [0; 4],
             leading: [false; 4],
@@ -888,6 +892,9 @@ pub struct NavShell {
     status_span: Rect,
     status_action: Option<Button>,
     band: Option<Element>,
+    /// The app's own rows for the window's More: a `ui.ContextMenu` whose items stand before the
+    /// actions that did not fit, one More per window.
+    pub(crate) menu: Option<Element>,
     status_action_spec: Option<tilo_ui_chrome::widget::StatusAction>,
     retired_status_actions: Vec<Button>,
     /// Whether Back goes back now, for a shell made from its description with a `back`
@@ -1018,6 +1025,7 @@ impl NavShell {
             status_span: Rect::ZERO,
             status_action: None,
             band: None,
+            menu: None,
             status_action_spec: None,
             retired_status_actions: Vec::new(),
             can_back: None,
@@ -1071,6 +1079,14 @@ impl NavShell {
     #[must_use]
     pub fn inspector(mut self, inspector: Element) -> Self {
         self.set_inspector(Some(inspector));
+        self
+    }
+
+    /// The app's own rows for the window's More: a `ui.ContextMenu` whose items stand before the
+    /// header actions that did not fit, a divider between them, so a window keeps one More.
+    #[must_use]
+    pub fn menu(mut self, menu: Element) -> Self {
+        self.menu = Some(menu);
         self
     }
 
@@ -2175,7 +2191,8 @@ impl NavShell {
             Part::Action(column, i) => self.action_in_menu(column, i),
             Part::More(column) => {
                 self.inputs.borrow().actions_listed
-                    || self.shown_actions(column) >= at(&self.headers, column).actions.len()
+                    || (!self.inputs.borrow().app_menu
+                        && self.shown_actions(column) >= at(&self.headers, column).actions.len())
             }
             _ => false,
         }
@@ -2255,8 +2272,36 @@ impl NavShell {
         }
     }
 
+    /// The app's own rows for the window's More, as the `ui.ContextMenu` it declared them in
+    /// offers them: the rows come first in the window's menu, before the actions that did not
+    /// fit the header.
+    fn app_menu_items(&self) -> Vec<tilo_ui_controls::widget::MenuItem> {
+        fn find(
+            widget: &dyn tilo_ui_base::widget::Widget,
+        ) -> Option<Vec<tilo_ui_controls::widget::MenuItem>> {
+            if let Some(area) = widget
+                .as_any()
+                .and_then(|any| any.downcast_ref::<tilo_ui::widget::ContextMenuArea>())
+                && let Some(parts) = area.menu_parts()
+            {
+                return Some(tilo_ui::widget::menu_items(parts));
+            }
+            for child in widget.children() {
+                if let Some(found) = find(child) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        self.menu
+            .as_deref()
+            .and_then(|menu| find(menu))
+            .unwrap_or_default()
+    }
+
     fn open_more_menus(&mut self) {
         let viewport = self.rect;
+        let app = self.app_menu_items();
         for column in Column::ALL {
             let count = at(&self.headers, column).actions.len();
             let (shown, control_only) = self.row_actions(column);
@@ -2308,7 +2353,7 @@ impl NavShell {
                     (index, item)
                 })
                 .collect();
-            header.more.open_numbered(items, viewport);
+            header.more.open_with(app.clone(), items, viewport);
             self.paint_dirty = true;
         }
     }
@@ -2323,6 +2368,9 @@ impl NavShell {
         let mut acted = false;
         for column in Column::ALL {
             let header = at_mut(&mut self.headers, column);
+            if header.more.take_app_choice() {
+                acted = true;
+            }
             if let Some(row) = header.more.take_choice()
                 && let Some(action) = header.actions.get_mut(row)
             {
@@ -2716,7 +2764,9 @@ impl NavShell {
                 Some(_) => 1,
                 None => shown.min(count),
             };
-            header.more.set_shown(!listed && standing < count);
+            header
+                .more
+                .set_shown((!listed && standing < count) || self.menu.is_some());
             for (i, action) in header.actions.iter_mut().enumerate() {
                 if !part.capable.get(i).copied().unwrap_or(false) {
                     continue;
@@ -3213,6 +3263,7 @@ impl Widget for NavShell {
         let (parts, sidebar_width) = {
             let mut inputs = self.inputs.borrow_mut();
             (inputs.metrics, inputs.adaptive) = (metrics, adaptive);
+            inputs.app_menu = self.menu.is_some();
             let g = plan(&inputs, size.0, size.1);
             if self.last_stack.is_none() {
                 self.planned = Some((g.stack.clone(), inputs.pane));
@@ -3363,6 +3414,9 @@ impl Widget for NavShell {
             .collect();
         // Always listed, with or without text: the status changes by paint
         // alone, so its coming and going must not change the tree's shape.
+        if let Some(menu) = self.menu.as_deref() {
+            children.push(menu);
+        }
         children.push(&self.sync_status);
         children
     }
@@ -3372,6 +3426,9 @@ impl Widget for NavShell {
             if let Some(widget) = self.exposed(part) {
                 visitor(widget);
             }
+        }
+        if let Some(menu) = self.menu.as_deref() {
+            visitor(menu);
         }
         visitor(&self.sync_status);
     }

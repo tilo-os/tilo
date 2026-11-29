@@ -1075,10 +1075,14 @@ view library(lib: Library) {
                 ui.Button("Load sample", icon: .sparkles) {
                     on press: load_sample(lib)
                 }
-                ui.MenuButton("More", icon: .ellipsis, icon_only: true) {
-                    ui.MenuItem("Load sample", icon: .sparkles) {
-                        on choose: load_sample(lib)
-                    }
+            }
+        }
+        // The sample stays reachable behind the window's one More where the row's
+        // buttons fold to their icons.
+        menu: {
+            ui.ContextMenu {
+                ui.MenuItem("Load sample", icon: .sparkles) {
+                    on choose: load_sample(lib)
                 }
             }
         }

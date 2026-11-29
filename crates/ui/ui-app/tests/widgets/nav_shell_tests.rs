@@ -1939,3 +1939,31 @@ fn a_compact_bar_keeps_its_title_and_lets_a_long_status_go() {
         "a phrase that would read as a fragment moves out of the row: {status:?}"
     );
 }
+
+// The app's own More rows stand in the window's one More: the header keeps a More even when
+// every action it declares fits, because the app's rows wait behind it.
+#[test]
+fn an_app_s_menu_rows_keep_the_window_its_one_more() {
+    use tilo_ui_app::widget::{ContextMenuArea, MenuItemProps, MenuPart};
+    let rows = vec![MenuPart::Item(MenuItemProps {
+        label: "Copy link".to_owned(),
+        ..MenuItemProps::default()
+    })];
+    let menu = ContextMenuArea::of_menu(TestLeaf::fill("menu").boxed().0, rows);
+    let shell = NavShell::new()
+        .content_kind(ContentKind::Page)
+        .content(TestLeaf::fill("content").boxed().0)
+        .content_header("Launch plan for the autumn release", Vec::new())
+        .menu(Box::new(menu));
+    let mut h = harness(shell, 320, 568, Theme::dark());
+    h.present_in_window_bar();
+    settle(&mut h, 320, 568);
+    let more = h
+        .root::<NavShell>()
+        .test_part(Part::More(Column::Content))
+        .map_or(Rect::ZERO, Widget::get_rect);
+    assert!(
+        more.width() > 0.0,
+        "the window keeps one More for the app's rows: {more:?}"
+    );
+}

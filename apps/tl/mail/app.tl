@@ -2892,7 +2892,11 @@ view conversation(t: Thread) {
             ) {
                 on press: mark_read(t, not t.unread)
             }
-            ui.MenuButton("More", icon: .ellipsis, icon_only: true) {
+        }
+        // The conversation's own commands wait behind the window's one More: its rows
+        // stand first, the header's overflow under them.
+        menu: {
+            ui.ContextMenu {
                 let mail = root Mail
                 if let a = mail.accounts.find(x -> x.key == t.account) {
                     if not a.mailboxes.is_empty() {

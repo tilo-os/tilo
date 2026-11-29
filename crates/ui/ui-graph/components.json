@@ -8864,6 +8864,11 @@
           "accepts": "view"
         },
         {
+          "name": "menu",
+          "doc": "The app's own rows for the window's More: a `ui.ContextMenu` whose items stand before the header actions that did not fit, a divider between them, so a window keeps one More.",
+          "accepts": "view"
+        },
+        {
           "name": "overview_actions",
           "doc": "The overview's actions, in its header: what the list's owner offers.",
           "accepts": "view",

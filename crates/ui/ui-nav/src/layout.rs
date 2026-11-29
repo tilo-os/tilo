@@ -163,7 +163,7 @@ impl NavGeometry {
                 for action in 0..actions {
                     parts.push(Part::Action(column, action));
                 }
-                if actions > 0 {
+                if actions > 0 || inputs.app_menu {
                     parts.push(Part::More(column));
                 }
             }
