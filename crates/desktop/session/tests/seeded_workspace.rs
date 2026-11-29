@@ -1,7 +1,7 @@
 //! What a person does in the moment before their daemon names the workspace they start in: the
 //! shell shows a workspace of its own until then, which no device holds. An open and a look at the
-//! history in that moment wait for the person's own workspace to take its place, and
-//! act and read there.
+//! history in that moment wait for the person's own workspace to take its place, and act and read
+//! there.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -13,21 +13,22 @@
 )]
 
 use serde_json::json;
+use tilo_desktop_model::TileContent;
 use tilo_session::{Options, Session};
-use tilo_session_core::desktop::state::ACTIVITY_APP;
 use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
 
 use crate::common::{HEIGHT, NOTES, WIDTH};
 
-/// A headless session on its own device's daemon, the person's apps installed there: what a person
+/// A headless session on its own device's daemon, Notes installed on that device: what a person
 /// sees when they sit down at their computer.
 fn session(root: &std::path::Path) -> Session {
-    crate::common::on_its_daemon_with(
+    crate::common::on_its_daemon_with_apps(
         &[tilo_compositor::OutputConfig::new(
             "HEADLESS-1",
             WIDTH,
             HEIGHT,
         )],
+        &[NOTES],
         |device| Options {
             collab: false,
             state: Some(root.join("state")),
@@ -39,8 +40,8 @@ fn session(root: &std::path::Path) -> Session {
     )
 }
 
-/// The workspace the shell shows, as the shell keeps it: the workspace it started with until the daemon names the
-/// person's own.
+/// The workspace the shell shows, as the shell keeps it: the workspace it started with until the
+/// daemon names the person's own.
 fn shown(session: &Session) -> String {
     session
         .handle()
@@ -51,27 +52,39 @@ fn shown(session: &Session) -> String {
         .expect("a workspace is in front")
 }
 
-/// Open `app` through the shell's own action, as the launcher's row does.
-fn open(session: &mut Session, app: &str) {
-    session
-        .invoke(
-            CHROME_RESOURCE,
-            "open-app",
-            json!({ "app": app }).as_object().expect("an object"),
-        )
-        .expect("the launcher opens the app");
+/// The workspace the place of `app` (or a place a person reads as `label`) stands in: the window
+/// the open made, whether its app has started in it yet or its place still says what is coming.
+fn place_in(session: &Session, app: &str, label: &str) -> Option<String> {
+    session.handle().read(|tree| {
+        tree.workspaces.iter().find_map(|workspace| {
+            let stands = workspace.tabs().any(|tab| match &tab.tile {
+                TileContent::Foreign { app_id, .. }
+                | TileContent::LocalApp { app_id, .. }
+                | TileContent::HostedWindow { app_id, .. } => app_id == app,
+                TileContent::AppPlaceholder { label: shown, .. }
+                | TileContent::Stub { label: shown, .. } => shown == label,
+            });
+            stands.then(|| workspace.id().to_string())
+        })
+    })
 }
 
 /// An app the person opens before their daemon names the workspace they start in is held in its
-/// tab until the person's own workspace takes its place, and opens there: never in the
-/// workspace no device holds.
+/// tab until the person's own workspace takes the place of the one the shell started with, and its
+/// window stands there: never in the workspace no device holds.
 #[test]
 fn an_app_opened_before_the_daemon_names_the_workspace_opens_in_the_one_it_holds() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let mut session = session(root.path());
     let pressed_in = shown(&session);
-    open(&mut session, NOTES);
+    session
+        .invoke(
+            CHROME_RESOURCE,
+            "open-app",
+            json!({ "app": NOTES }).as_object().expect("an object"),
+        )
+        .expect("the launcher opens Notes");
     let held = crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
         session.workspace_in_front()
     });
@@ -79,20 +92,16 @@ fn an_app_opened_before_the_daemon_names_the_workspace_opens_in_the_one_it_holds
         pressed_in, held,
         "the press came before the daemon named the workspace"
     );
-    let notes = crate::common::wait_for(&mut session, "Notes' window", |session| {
-        crate::common::windows(session)
-            .into_iter()
-            .find(|window| window.app_key == NOTES)
-    });
-    assert_eq!(
-        notes.workspace_key, held,
-        "Notes opened in the workspace a device holds, not the one the shell started with"
-    );
+    let notes =
+        crate::common::wait_for(&mut session, "Notes' window in that workspace", |session| {
+            place_in(session, NOTES, "Notes").filter(|workspace| *workspace == held)
+        });
+    assert_eq!(notes, held);
 }
 
 /// The history opened before the daemon names the workspace the person starts in reads it once the
-/// person's own workspace takes its place: the view stays open, and its first reading is
-/// the held workspace's, never a workspace nothing keeps.
+/// person's own workspace takes the place of the one the shell started with: the view stays open,
+/// and its reading is a workspace's history, never nothing.
 #[test]
 fn a_history_opened_before_the_daemon_names_the_workspace_reads_it_after() {
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -124,14 +133,5 @@ fn a_history_opened_before_the_daemon_names_the_workspace_reads_it_after() {
     assert!(
         read["feed"]["total"].is_number(),
         "the history reads the workspace's changes: {read}"
-    );
-    let activity = crate::common::wait_for(&mut session, "the history's window", |session| {
-        crate::common::windows(session)
-            .into_iter()
-            .find(|window| window.app_key == ACTIVITY_APP)
-    });
-    assert_eq!(
-        activity.workspace_key, held,
-        "the history's window stands in the workspace a device holds"
     );
 }

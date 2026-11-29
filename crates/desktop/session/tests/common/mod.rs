@@ -939,10 +939,31 @@ pub fn on_its_daemon_with(
     outputs: &[OutputConfig],
     options: impl FnOnce(&Device) -> Options,
 ) -> Session {
+    on_its_daemon_with_apps(outputs, &[], options)
+}
+
+/// [`on_its_daemon_with`] with `apps` installed in the device's store before its daemon starts:
+/// the store its person's apps are installed in is the one the daemon reads once, so an app a
+/// person opens starts from what is installed here.
+///
+/// # Panics
+/// The home, the daemon or the session does not start.
+#[track_caller]
+pub fn on_its_daemon_with_apps(
+    outputs: &[OutputConfig],
+    apps: &[&str],
+    options: impl FnOnce(&Device) -> Options,
+) -> Session {
     // What the daemon says of the writes it refuses, at `RUST_LOG`'s word (warnings by default).
     people::install_log();
     let within = tilo_test_env::hang_bound();
-    let device = device_daemon(device_home(), None);
+    let home = device_home();
+    if !apps.is_empty() {
+        let store = home.data().join("tilo-apps");
+        dev_apps::install_named(&store, apps);
+        dev_apps::install_runtimes(&store.join("runtimes"));
+    }
+    let device = device_daemon(home, None);
     let options = options(&device);
     let Device {
         daemon,
