@@ -732,8 +732,8 @@ mod cases {
                 dump(shown.tree())
             );
             assert!(
-                shows(&shown, "never sent"),
-                "and that its desktop is never sent: {}",
+                shows(&shown, "never streamed"),
+                "and that its screen is never streamed: {}",
                 dump(shown.tree())
             );
             // A device that is not one of the person's says so in words: roles never reach it.

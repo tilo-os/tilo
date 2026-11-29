@@ -562,7 +562,7 @@ d-tilodevw = Ansicht eines Tilo-Geräts
     .w-over-the-internet = Über das Internet
     .w-away = Nicht erreichbar
     .w-screens = Bildschirme
-    .w-its-windows-open-here-as-your = Seine Fenster öffnen sich hier als deine eigenen, gezeichnet aus dem, was das Gerät synchronisiert; eine App ohne eigene Tilo-Ansicht wird Fenster für Fenster geteilt. Sein ganzer Desktop wird nie gesendet.
+    .w-remote-shows-what-the-device-says = Remote zeigt, was das Gerät über sich sagt. Sein Bildschirm und Desktop werden nie an ein anderes Gerät gestreamt.
     .w-this-device-isn-t-one-of = Dieses Gerät gehört nicht dir
     .w-add-it-from-settings-devices-or = Füge es unter Einstellungen ▸ Geräte hinzu, oder sein Zugang wurde dort entfernt. Die Rollen eines Arbeitsbereichs erreichen ein Gerät nie.
 

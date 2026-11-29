@@ -1492,7 +1492,7 @@ view tilo_device_view(c: Connection) {
                 }
             }
             ui.Text(
-                "Its windows open here as your own, drawn from what the device syncs; an app with no Tilo view of its own is shared one window at a time. Its whole desktop is never sent.",
+                "Remote shows what the device says of itself. Its screen and desktop are never streamed to another device.",
                 role: .caption,
                 secondary: true,
             )
