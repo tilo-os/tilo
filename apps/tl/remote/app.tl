@@ -8,6 +8,7 @@ app so.tilo.remote "Remote Desktop" (
 )
 
 use so.tilo.device as device
+use tilo.actions as actions
 use tilo.workspace as workspace
 
 op "keep-secret"
@@ -94,6 +95,37 @@ type Seen {
     online: Bool = false
 }
 
+/// What another of the person's devices last answered of what only it has.
+type Visited {
+    /// The device, by its key.
+    device: Text
+    /// Its answer as it gave it ([`Offers`]).
+    offers: Text
+    /// Why it answered nothing, in its words.
+    problem: Text
+}
+
+/// What only one device has: the programs installed on it that are no Tilo app, and the actions it
+/// offers on its own hardware. A Tilo app is the workspace's and opens on any device.
+type Offers {
+    programs: List<Program>
+    actions: List<HardwareAction>
+}
+
+/// One program installed on a device.
+type Program {
+    id: Text = ""
+    name: Text = ""
+    about: Text = ""
+}
+
+/// One action a device offers on its own hardware.
+type HardwareAction {
+    resource: Text = ""
+    step: Text = ""
+    label: Text = ""
+}
+
 /// An SSH key this device trusted for one machine, after its person checked it.
 type TrustedKey {
     host: Text
@@ -108,6 +140,7 @@ type Here {
     sessions: Collection<Session>
     seen: Collection<Seen>
     trusted: Collection<TrustedKey>
+    visited: Collection<Visited>
 }
 
 device root here: Here
@@ -1510,6 +1543,9 @@ view connection_page(c: Connection) {
 view device_page(c: Connection) {
     device.device_view(device.devices, key: c.host, place: "page")
     drive_section(c)
+    if let granted = drive_of(c) {
+        offers_section(c)
+    }
 }
 
 /// The grant letting Remote use the device `c` names, in the workspace in front, when it has one.
@@ -1551,6 +1587,93 @@ view drive_section(c: Connection) {
                 role: .caption,
                 secondary: true,
             )
+        }
+    }
+}
+
+/// Asks the device `c` names what only it has, and keeps its answer, or why it gave none, for the
+/// page. The device decides by the grant letting Remote use it.
+action read_offers(c: Connection) (icon: .refresh, label: "Read what the device has") {
+    let offers = ""
+    let problem = ""
+    match json.parse("\{\}") {
+        .err(why) => {
+            problem = why
+        }
+        .ok(empty) => {
+            match try actions.call(
+                address: "so.tilo.device/device#offers",
+                arguments: empty,
+                device: c.host,
+            ) {
+                .err(why) => {
+                    problem = why
+                }
+                .ok(answer) => {
+                    if answer.status == .ended {
+                        offers = if let out = answer.output { json.encode(out) } else { "" }
+                    } else {
+                        problem = answer.failure ?? "The device didn't answer"
+                    }
+                }
+            }
+        }
+    }
+    if let v = here.visited.find(x -> x.device == c.host) {
+        if v.offers != offers or v.problem != problem {
+            v.offers = offers
+            v.problem = problem
+        }
+    } else {
+        here.visited.insert(Visited(device: c.host, offers: offers, problem: problem))
+    }
+}
+
+/// What the device last answered it has; nothing before it answered.
+fn offers_of(v: Visited) -> Offers {
+    if v.offers == "" {
+        Offers()
+    } else {
+        match json.decode<Offers>(v.offers) {
+            .ok(offers) => offers,
+            .err(why) => Offers(),
+        }
+    }
+}
+
+/// What only the device `c` names has, as it last answered: the programs installed there and the
+/// actions on its own hardware. A Tilo app is the workspace's, so it opens here and isn't listed.
+view offers_section(c: Connection) {
+    let visit = here.visited.find(v -> v.device == c.host)
+    ui.Section("On this device") {
+        if let v = visit {
+            if v.problem != "" {
+                ui.Banner("Remote couldn’t read this device", message: v.problem, kind: .error)
+            } else {
+                let offers = offers_of(v)
+                if offers.programs.is_empty() and offers.actions.is_empty() {
+                    ui.Text(
+                        "It has no programs or hardware of its own to show. Its Tilo apps are yours here too.",
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
+                for p in offers.programs {
+                    ui.ListRow(p.name, icon: .app_window, secondary: p.about)
+                }
+                for a in offers.actions {
+                    ui.ListRow(a.label, icon: .cpu)
+                }
+            }
+        } else {
+            ui.Text(
+                "Its programs and hardware show once it answers. Its Tilo apps are yours here too.",
+                role: .caption,
+                secondary: true,
+            )
+        }
+        ui.Button("See what it has", icon: .refresh) {
+            on press: read_offers(c)
         }
     }
 }

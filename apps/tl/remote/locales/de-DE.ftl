@@ -600,3 +600,68 @@ d-64wgm7nd = Ein weiteres Tilo-Gerät der Person: seine Ansicht wird über das S
 
 d-pct2lsa5 = Ein Tilo-Gerät meldet sich als es selbst an, mit der Identität, die dieses Gerät hält.
     .doc = Es nutzt die Identität, die dieses Gerät hält, niemals ein Passwort.
+
+d-45fxzdyi = Besuch
+    .doc = Was ein anderes Gerät der Person zuletzt darauf antwortete, was nur es hat.
+    .noun = { $count ->
+        [one] Besuch
+       *[other] Besuche
+    }
+
+d-jqbolslq = Gerät
+    .doc = Das Gerät, nach seinem Schlüssel.
+
+d-igh7izum = Angebot
+    .doc = Seine Antwort, wie es sie gab ([`Offers`]).
+
+d-oovejg6p = Problem
+    .doc = Warum es nichts antwortete, in seinen Worten.
+
+d-ug4tpkwl = Angebot
+    .doc = Was nur ein Gerät hat: die darauf installierten Programme, die keine Tilo-App sind, und die Aktionen, die es auf seiner eigenen Hardware anbietet.
+    .noun = { $count ->
+        [one] Angebot
+       *[other] Angebote
+    }
+
+d-kpss2wn2 = Programme
+
+d-ls4g6twa = Aktionen
+
+d-75gxyjv6 = Programm
+    .doc = Ein auf einem Gerät installiertes Programm.
+    .noun = { $count ->
+        [one] Programm
+       *[other] Programme
+    }
+
+d-poo4wvis = ID
+
+d-uc5zpfoz = Name
+
+d-6sehyg7v = Beschreibung
+
+d-spo6t2gf = Hardware-Aktion
+    .doc = Eine Aktion, die ein Gerät auf seiner eigenen Hardware anbietet.
+    .noun = { $count ->
+        [one] Hardware-Aktion
+       *[other] Hardware-Aktionen
+    }
+
+d-hc6h4yoc = Ressource
+
+d-adippi4d = Schritt
+
+d-gmzhljgk = Bezeichnung
+
+d-k2ljxr65 = Besucht
+
+d-3nx6d5jp = Lesen, was das Gerät hat
+    .doc = Fragt das Gerät, das `c` nennt, was nur es hat, und behält seine Antwort oder den Grund, warum es keine gab, für die Seite.
+
+d-y3tcfwce = Bereich mit dem Angebot des Geräts
+    .w-on-this-device = Auf diesem Gerät
+    .w-remote-couldn-t-read-this-device = Remote konnte dieses Gerät nicht lesen
+    .w-it-has-no-programs-or-hardware = Es hat keine eigenen Programme oder Hardware zum Anzeigen. Seine Tilo-Apps hast du auch hier.
+    .w-its-programs-and-hardware-show-once = Seine Programme und Hardware erscheinen, sobald es antwortet. Seine Tilo-Apps hast du auch hier.
+    .w-see-what-it-has = Zeigen, was es hat
