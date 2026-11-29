@@ -2024,3 +2024,62 @@ fn a_look_never_waits_on_a_busy_daemon_and_writes_nothing_over_what_it_has_not_r
         here.read_through(std::time::Duration::from_secs(1));
     }
 }
+
+/// A shell starts on one empty strip in the person's workspace, before the workspace's layout
+/// reached it. When the layout arrives, its own strip is the row: the empty one stays behind
+/// rather than standing beside it, and the strip in front is one the workspace holds.
+#[test]
+fn the_empty_strip_a_shell_started_on_is_no_second_row_once_the_layout_arrives() {
+    use tilo_desktop_model::{Strip, StripId};
+
+    let service = crate::daemon_fixture::TestDaemon::start();
+    let cert = service.certificate();
+    let person = hex::encode(cert.user_public_key);
+    let salt = tilo_desktop_model::ids::device_salt_of_key(&cert.device_public_key);
+    let workspace = WorkspaceId::new();
+    service.found(workspace, "Studio");
+    let session = || {
+        let (wake, _heard) = woken();
+        let layouts = Layouts::new(
+            Arc::new(crate::continuations::Continuations::default()),
+            wake,
+            person.clone(),
+            None,
+        );
+        service.attach(&layouts);
+        layouts
+    };
+    // Another session lays the workspace out: one strip with a window in it.
+    let writer = session();
+    let mut laid = one_window_of_notes(workspace, salt);
+    look(&writer, &mut laid);
+    laid.external_revision += 1;
+    writer.capture(&laid);
+    writer.finish_writes(&laid, std::time::Duration::from_secs(30));
+    let held = laid.workspaces[0].strips[0].id;
+
+    // A fresh shell shows the workspace with the one empty strip it starts on.
+    let mut ids = tilo_desktop_model::IdMinter::new(salt);
+    let started = StripId(std::iter::repeat_with(|| ids.mint()).nth(8).expect("an id"));
+    let mut shown = Workspace::new(workspace, "");
+    shown.strips = vec![Strip::new(started, "")];
+    let mut tree = Layout {
+        workspaces: vec![shown],
+        active: workspace,
+        salt,
+        ..Layout::default()
+    };
+    tree.active_strip.insert(workspace, started);
+    assert!(look(&session(), &mut tree), "the layout is laid in");
+    let strips: Vec<StripId> = tree.workspaces[0]
+        .strips
+        .iter()
+        .map(|strip| strip.id)
+        .collect();
+    assert_eq!(strips, vec![held], "one row, the workspace's own");
+    assert_ne!(
+        tree.active_strip.get(&workspace),
+        Some(&started),
+        "the strip in front is none the workspace dropped"
+    );
+}

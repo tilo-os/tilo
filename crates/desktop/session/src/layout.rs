@@ -1246,6 +1246,7 @@ impl Layouts {
         let salt = tree.salt;
         let at = self.standing();
         let mut changed = false;
+        let mut started_on = Vec::new();
         for workspace in &mut tree.workspaces {
             let workspace_id = workspace.id();
             if workspace_id.is_nil() {
@@ -1302,6 +1303,7 @@ impl Layouts {
             // finds it here counts what it already holds as somebody's step, not as its own open
             // change.
             let folding = self.held(&key, |held| {
+                let first = held.folded.is_none();
                 held.read = true;
                 held.revision = Some(revision);
                 if held.undo.is_none() {
@@ -1314,12 +1316,16 @@ impl Layouts {
                     return None;
                 }
                 held.folded = Some(heads);
-                Some(doc.clone())
+                Some((doc.clone(), first))
             });
-            let Some(doc) = folding else {
+            let Some((doc, first)) = folding else {
                 continue;
             };
             let layout = shared_resource::read(&doc, None).unwrap_or_default();
+            if first && Self::leave_start_strip(workspace, &layout.tree) {
+                started_on.push(workspace_id);
+                changed = true;
+            }
             self.opened_by
                 .borrow_mut()
                 .insert(workspace_id, layout.opened_by);
@@ -1330,7 +1336,39 @@ impl Layouts {
             changed |= self.fold_into(workspace_id, &doc, &layout.tree, workspace, salt, device);
             changed |= self.owed(workspace_id, workspace);
         }
+        // The strip in front of a workspace whose empty start strip stayed behind is the one its
+        // layout puts in front.
+        for workspace_id in started_on {
+            let shown = tree
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.id() == workspace_id)
+                .is_some_and(|workspace| {
+                    tree.active_strip
+                        .get(&workspace_id)
+                        .is_some_and(|strip| workspace.strips.iter().any(|kept| kept.id == *strip))
+                });
+            if !shown {
+                tree.active_strip.remove(&workspace_id);
+            }
+        }
         changed
+    }
+
+    /// Leave behind the one empty strip a shell starts `workspace` on, once its layout `laid`
+    /// arrives with strips of its own: those are the rows, and the empty one would stand beside
+    /// them. One the person opened a window in before then is theirs and stays. Whether it left.
+    fn leave_start_strip(workspace: &mut Workspace, laid: &Layout) -> bool {
+        let started =
+            matches!(workspace.strips.as_slice(), [only] if only.window_groups.is_empty());
+        let arrived = laid
+            .workspaces
+            .iter()
+            .any(|held| held.id() == workspace.id() && !held.strips.is_empty());
+        if started && arrived {
+            workspace.strips.clear();
+        }
+        started && arrived
     }
 
     /// Show in `workspace` what this device could not write of it before this session: its last
