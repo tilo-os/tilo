@@ -18449,6 +18449,7 @@ dependencies = [
  "moq-net",
  "n0-future",
  "opus",
+ "opusic-sys",
  "postcard",
  "serde",
  "serde_json",

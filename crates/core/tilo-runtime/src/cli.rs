@@ -174,8 +174,9 @@ pub fn host(program: &str) -> std::process::ExitCode {
         return std::process::ExitCode::from(code);
     }
     // A workspace's render service is this executable in its own mode, started by the render
-    // broker this daemon serves while no session does.
-    #[cfg(target_os = "linux")]
+    // broker this daemon serves while no session does. A static musl build carries none of it:
+    // a Linux machine's libgbm is the distribution's, never a static one.
+    #[cfg(all(target_os = "linux", not(target_env = "musl")))]
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if let Some(code) = tilo_render_service::dispatch(&args) {

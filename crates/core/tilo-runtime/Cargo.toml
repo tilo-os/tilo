@@ -307,9 +307,11 @@ workspace-hack = { version = "0.1" }
 # it hands modules to link wasmtime's runtime alone.
 tilo-wasm-aot = { path = "../../platform/tilo-wasm-aot", features = ["compile"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(all(target_os = "linux", not(target_env = "musl")))'.dependencies]
 # The render broker this daemon serves while no session does, and the render service its
-# executable runs as: a tilolang window draws through it on another desktop's display too.
+# executable runs as: a tilolang window draws through it on another desktop's display too. The
+# static musl release links no libgbm (a Linux machine's is the distribution's, not a static
+# one), so there it serves no render broker and starts no windowless render service.
 tilo-render-service = { path = "../../desktop/render-service" }
 fuser.workspace = true
 # The desktop's daemon runs the checks its projects' hosts approved, and a check's commands are

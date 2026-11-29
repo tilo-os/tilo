@@ -21,14 +21,17 @@ use std::{
 
 /// The program a workspace's render service runs as: this daemon's executable, once its entry
 /// point named it ([`render_services_run_as`]). A daemon a test runs in-process names none, and
-/// serves no render broker.
+/// serves no render broker. A static musl build carries no render service, so none is named.
+#[cfg(not(target_env = "musl"))]
 static RENDER_PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// The render broker this daemon serves, once a window needed it with no session serving one.
+#[cfg(not(target_env = "musl"))]
 static RENDERS_SERVED: std::sync::Mutex<Option<tilo_render_service::host::Broker>> =
     std::sync::Mutex::new(None);
 
 /// A workspace's render service runs as `program` in its own mode ([`tilo_render_service::dispatch`]).
+#[cfg(not(target_env = "musl"))]
 pub(crate) fn render_services_run_as(program: PathBuf) {
     let _ = RENDER_PROGRAM.set(program);
 }
@@ -38,6 +41,7 @@ pub(crate) fn render_services_run_as(program: PathBuf) {
 /// workspace's render service exactly as under a session. Its services draw on the GPU the
 /// firmware brought the display up on ([`tilo_render_service::host::boot_render_node`]), the
 /// one a desktop composites on, and on the CPU where there is none.
+#[cfg(not(target_env = "musl"))]
 pub(super) fn serve_renders() {
     use tilo_lock::MutexRecover as _;
     let Some(program) = RENDER_PROGRAM.get() else {
