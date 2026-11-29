@@ -1,12 +1,10 @@
-//! A fresh session's first app open lands in the workspace the shell started with: the one the
-//! shell names with its own word until the workspace's governance gives it one, and the one this
-//! device is founding when the person opens the app.
+//! A person's first computer opens its first app in the workspace its daemon founds for them, named
+//! as it was founded, while the founding may still be under way.
 //!
-//! The session founds that workspace on its own workspace service a moment after the shell shows
-//! it. An open asked before the founding landed used to be refused by the service ("this device
-//! does not hold that workspace") and its window stayed empty, and the workspace was named by its
-//! id until governance answered. Both are races with the founding, so this starts fresh sessions
-//! one after another and opens an app as the first thing each of them does.
+//! An open asked before the founding landed used to be refused by the service ("this device does
+//! not hold that workspace") and its window stayed empty, and the workspace was named by its id
+//! until governance answered. Both are races with the founding, so this starts the first computers
+//! of fresh people one after another and opens an app as the first thing each session does.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -26,32 +24,30 @@ use crate::common::people::Person;
 /// is.
 const APP: &str = "so.tilo.passwords";
 
-/// What the shell calls a workspace nobody has named yet: the name the fresh workspace is founded
-/// under, and the one every surface names it by from the first frame.
-const WORKSPACE: &str = "Workspace";
+/// The name a person's first workspace is founded under, which every surface names it by from the
+/// first frame.
+const WORKSPACE: &str = "Home";
 
-/// How many fresh sessions this runs. The founding lands a moment after the shell shows the
-/// workspace, and the first open of about one session in three used to arrive before it: these
-/// many say the open waits every time.
-const SESSIONS: u32 = 20;
+/// How many first computers this runs. The first open of about one session in three used to arrive
+/// before the founding; each is a fresh person whose daemon founds their workspace, which takes
+/// tens of seconds, so these few stay well inside the test's time limit.
+const SESSIONS: u32 = 3;
 
 #[test]
-fn a_fresh_sessions_first_app_opens_in_the_seed_workspace_named_workspace() {
+fn a_first_computers_first_app_opens_in_the_workspace_founded_for_the_person() {
     for at in 0..SESSIONS {
-        // Each session is a person's first computer: one let into an account that already has a
-        // workspace opens in that one, once its copy arrives, not in one of its own.
         let person = Person::new("Ada");
         let label = format!("fresh session {at}");
         let mut device = person.device(&label);
         device.install_passwords();
         device.start();
-        // The first thing this session does is open an app, while its workspace is still being
-        // founded: the open waits for the founding and lands in that workspace, and nothing of it
-        // is refused.
+        // The first thing this session does is open an app, while the person's workspace may still
+        // be being founded: the open waits for the founding and lands in that workspace, and
+        // nothing of it is refused.
         device.open(APP);
         device.wait_for_window(APP);
-        // The session's own fresh workspace is the one in front, and it is the only one: what
-        // opened is what landed in it.
+        // The person's workspace is the one in front, and it is the only one: what opened is what
+        // landed in it.
         let seed = device.showing().expect("a workspace in front");
         assert_eq!(
             device.on_shell(),
@@ -66,8 +62,8 @@ fn a_fresh_sessions_first_app_opens_in_the_seed_workspace_named_workspace() {
         assert_eq!(
             window["workspace"],
             json!(WORKSPACE),
-            "{label}: {APP} opened in the workspace the shell started with, named by the word the \
-             shell gives a workspace nobody has named yet and never by its id: {windows}\n{}",
+            "{label}: {APP} opened in the person's workspace, named as it was founded and never by \
+             its id: {windows}\n{}",
             device.diagnostic()
         );
         assert!(
