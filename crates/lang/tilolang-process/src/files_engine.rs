@@ -35,9 +35,13 @@ struct Transfers;
 
 impl tilolang_engine::Provider for Transfers {
     /// A transfer reads and writes the files of the device the app's window is on, so it runs in
-    /// the app's own process.
+    /// the app's own process. A cloud import reads a connected account's own files through the
+    /// cloud service and writes them here, so it runs here too.
     fn jobs(&self) -> &'static [JobOp] {
-        const JOBS: &[JobOp] = &[JobOp::new("transfer", Needs::APP_STATE)];
+        const JOBS: &[JobOp] = &[
+            JobOp::new("transfer", Needs::APP_STATE),
+            JobOp::new("cloud-import", Needs::APP_STATE),
+        ];
         JOBS
     }
 
@@ -46,6 +50,7 @@ impl tilolang_engine::Provider for Transfers {
             "facts" => facts(Path::new(input)),
             "empty-trash" => crate::files::empty_trash()
                 .map(|emptied| serde_json::json!({ "emptied": emptied }).to_string()),
+            "cloud-browse" => cloud_browse(input),
             other => Err(format!("`{other}` is no op this device runs for {APP}")),
         }
     }
@@ -56,12 +61,345 @@ impl tilolang_engine::Provider for Transfers {
                 let ask: Ask = serde_json::from_str(input).map_err(|error| error.to_string())?;
                 transfer(job, ask, moved)
             }
+            "cloud-import" => {
+                let ask: CloudAsk =
+                    serde_json::from_str(input).map_err(|error| error.to_string())?;
+                cloud_import(job, ask, moved)
+            }
             other => Err(format!("`{other}` is no op this device runs for {APP}")),
         }
     }
 
     fn cancel(&self, job: &str) -> bool {
         cancel(job)
+    }
+}
+
+/// What a cloud browse asks: the account, and the folder in it to list (`None` for its top).
+#[derive(Debug, Deserialize)]
+struct CloudBrowseAsk {
+    account: String,
+    #[serde(default)]
+    folder: Option<String>,
+}
+
+/// What a cloud import is asked: the account and the folder in it the person browsed, the entries
+/// they chose there, and the folder on this computer they land in.
+#[derive(Debug, Deserialize)]
+struct CloudAsk {
+    account: String,
+    #[serde(default)]
+    folder: Option<String>,
+    items: Vec<String>,
+    to: String,
+}
+
+/// The folder `ask` names as browsing it answers it, as JSON: each entry's id, name, whether it is
+/// a folder, how much it holds, and the extension a document that lives in the provider lands
+/// under.
+fn cloud_browse(input: &str) -> Result<String, String> {
+    let ask: CloudBrowseAsk = serde_json::from_str(input).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    {
+        let socket = cloud_socket()?;
+        cloud_browse_at(&socket, &ask)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ask;
+        Err("a cloud account comes over on a Linux computer for now".to_owned())
+    }
+}
+
+/// The folder `ask` names, as browsing it through the service at `socket` answers it.
+#[cfg(unix)]
+fn cloud_browse_at(socket: &Path, ask: &CloudBrowseAsk) -> Result<String, String> {
+    browse_with(ask, &mut cloud_client_at(socket)?)
+}
+
+/// The folder `ask` names, as browsing it through `client` answers it.
+#[cfg(unix)]
+fn browse_with(
+    ask: &CloudBrowseAsk,
+    client: &mut tilo_fs_client::cloud::CloudClient,
+) -> Result<String, String> {
+    let entries = client
+        .browse(&ask.account, ask.folder.clone())
+        .map_err(|error| error.to_string())?;
+    let listed: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|entry| {
+            serde_json::json!({
+                "key": entry.id,
+                "name": entry.name,
+                "folder": entry.folder,
+                "size": entry.size.unwrap_or(0),
+                "exported_as": entry.exported_as,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "entries": listed }).to_string())
+}
+
+/// A connection to the cloud service's file socket, which answers an account's browsing and its
+/// items' bytes.
+#[cfg(unix)]
+fn cloud_client_at(socket: &Path) -> Result<tilo_fs_client::cloud::CloudClient, String> {
+    tilo_fs_client::cloud::CloudClient::connect(socket).map_err(|error| error.to_string())
+}
+
+/// Where this computer's cloud service answers the file socket.
+#[cfg(unix)]
+fn cloud_socket() -> Result<PathBuf, String> {
+    tilo_fs_client::cloud::default_files_socket()
+        .ok_or_else(|| "no cloud service is running on this computer".to_owned())
+}
+
+/// The cloud imports under way, each with the flag that stops it.
+fn cloud_jobs() -> &'static Mutex<BTreeMap<String, Arc<AtomicBool>>> {
+    static JOBS: OnceLock<Mutex<BTreeMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// What a cloud import has done so far, as the window reads it: bytes written of how many, the
+/// entry it is on, and each entry it put in place, by where it came from and where it landed.
+#[derive(Default)]
+struct CloudSaid {
+    done: u64,
+    total: u64,
+    count: usize,
+    current: String,
+    placed: Vec<(String, String)>,
+    error: Option<String>,
+    cancelled: bool,
+}
+
+impl CloudSaid {
+    /// The fields the device's job record carries as a transfer's: the same names, so the window
+    /// reads a cloud import's progress and a copy's alike.
+    fn detail(&self, started: std::time::Instant) -> serde_json::Value {
+        let placed: Vec<serde_json::Value> = self
+            .placed
+            .iter()
+            .map(|(from, to)| serde_json::json!({ "from": from, "to": to }))
+            .collect();
+        serde_json::json!({
+            "done": self.done,
+            "total": self.total.max(self.done),
+            "items": self.placed.len(),
+            "count": self.count,
+            "current": self.current,
+            "placed": placed,
+            "visible": started.elapsed() >= SHOW_AFTER,
+            "why": self.error.clone().unwrap_or_default(),
+        })
+    }
+}
+
+/// Starts the cloud import `id` on a thread of its own: the entries the person chose in `ask` are
+/// read through the cloud service into `ask.to`, a folder on this computer, keeping a name the
+/// folder holds already both. It says how far it got as it writes, and can be stopped.
+fn cloud_import(id: &str, ask: CloudAsk, moved: JobSink) -> Result<(), String> {
+    if ask.items.is_empty() {
+        return Err("there is nothing to import".to_owned());
+    }
+    #[cfg(unix)]
+    let socket = Some(cloud_socket()?);
+    #[cfg(not(unix))]
+    let socket = None;
+    cloud_import_at(id, ask, socket, moved)
+}
+
+/// Starts the cloud import `id` against the service at `socket`.
+fn cloud_import_at(
+    id: &str,
+    ask: CloudAsk,
+    socket: Option<PathBuf>,
+    moved: JobSink,
+) -> Result<(), String> {
+    let to = local(&ask.to);
+    if !to.is_dir() {
+        return Err(format!("{} is not a folder", to.display()));
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    cloud_jobs()
+        .lock()
+        .map_err(|_| "the cloud jobs are unreadable".to_owned())?
+        .insert(id.to_owned(), Arc::clone(&stop));
+    let id = id.to_owned();
+    std::thread::Builder::new()
+        .name("files-cloud-import".to_owned())
+        .spawn(move || {
+            let started = std::time::Instant::now();
+            let mut said = CloudSaid {
+                count: ask.items.len(),
+                ..CloudSaid::default()
+            };
+            moved.moved(State::Running, said.detail(started));
+            #[cfg(unix)]
+            let outcome = match socket.as_deref() {
+                Some(socket) => import_chosen(&ask, &to, &stop, &mut said, &moved, started, socket),
+                None => Err("a cloud account comes over on a Linux computer for now".to_owned()),
+            };
+            #[cfg(not(unix))]
+            let outcome = {
+                let _ = socket;
+                import_chosen(&ask, &to, &stop, &mut said, &moved, started)
+            };
+            let state = match outcome {
+                Err(error) => {
+                    said.error = Some(error);
+                    State::Failed
+                }
+                Ok(()) if stop.load(Ordering::Relaxed) || said.cancelled => State::Cancelled,
+                Ok(()) => State::Done,
+            };
+            if let Ok(mut jobs) = cloud_jobs().lock() {
+                jobs.remove(&id);
+            }
+            moved.moved(state, said.detail(started));
+        })
+        .map_err(|error| format!("the import did not start: {error}"))?;
+    Ok(())
+}
+
+/// Imports the entries the person chose from `ask`'s folder into `to`.
+#[cfg(unix)]
+fn import_chosen(
+    ask: &CloudAsk,
+    to: &Path,
+    stop: &AtomicBool,
+    said: &mut CloudSaid,
+    moved: &JobSink,
+    started: std::time::Instant,
+    socket: &Path,
+) -> Result<(), String> {
+    let mut client = cloud_client_at(socket)?;
+    let entries = client
+        .browse(&ask.account, ask.folder.clone())
+        .map_err(|error| error.to_string())?;
+    // How much the chosen files hold, where the provider states it: a folder's content counts as
+    // it is walked, so the bar never runs past its end.
+    for entry in entries.iter().filter(|entry| ask.items.contains(&entry.id)) {
+        said.total = said.total.saturating_add(entry.size.unwrap_or(0));
+    }
+    for entry in entries.iter().filter(|entry| ask.items.contains(&entry.id)) {
+        if stop.load(Ordering::Relaxed) {
+            said.cancelled = true;
+            return Ok(());
+        }
+        said.current.clone_from(&entry.name);
+        if entry.folder {
+            let into = free_path(to, &entry.name);
+            std::fs::create_dir_all(&into)
+                .map_err(|error| format!("{}: {error}", into.display()))?;
+            said.placed.push((
+                format!("cloud:{}:{}", ask.account, entry.id),
+                into.display().to_string(),
+            ));
+            let mut walk = Walk {
+                account: ask.account.clone(),
+                stop,
+                said: &mut *said,
+                moved,
+                started,
+            };
+            walk.folder(&mut client, &entry.id, &into)?;
+        } else {
+            let target = free_path(to, &landing_name(entry));
+            let landed = client
+                .fetch(&ask.account, &entry.id, &target.to_string_lossy())
+                .map_err(|error| error.to_string())?;
+            said.done = said.done.saturating_add(entry.size.unwrap_or(0));
+            said.placed
+                .push((format!("cloud:{}:{}", ask.account, entry.id), landed));
+        }
+        moved.moved(State::Running, said.detail(started));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn import_chosen(
+    _ask: &CloudAsk,
+    _to: &Path,
+    _stop: &AtomicBool,
+    _said: &mut CloudSaid,
+    _moved: &JobSink,
+    _started: std::time::Instant,
+) -> Result<(), String> {
+    Err("a cloud account comes over on a Linux computer for now".to_owned())
+}
+
+/// A cloud import's walk through one account's folders: what it reports into as it goes.
+#[cfg(unix)]
+struct Walk<'a> {
+    account: String,
+    stop: &'a AtomicBool,
+    said: &'a mut CloudSaid,
+    moved: &'a JobSink,
+    started: std::time::Instant,
+}
+
+#[cfg(unix)]
+impl Walk<'_> {
+    /// Imports everything the folder `folder` of the walk's account holds into `to`, walking the
+    /// folders in it.
+    fn folder(
+        &mut self,
+        client: &mut tilo_fs_client::cloud::CloudClient,
+        folder: &str,
+        to: &Path,
+    ) -> Result<(), String> {
+        let entries = client
+            .browse(&self.account, Some(folder.to_owned()))
+            .map_err(|error| error.to_string())?;
+        let account = self.account.clone();
+        for entry in &entries {
+            if self.stop.load(Ordering::Relaxed) {
+                self.said.cancelled = true;
+                return Ok(());
+            }
+            self.said.current.clone_from(&entry.name);
+            if entry.folder {
+                let into = free_path(to, &entry.name);
+                std::fs::create_dir_all(&into)
+                    .map_err(|error| format!("{}: {error}", into.display()))?;
+                self.said.placed.push((
+                    format!("cloud:{account}:{}", entry.id),
+                    into.display().to_string(),
+                ));
+                self.folder(client, &entry.id, &into)?;
+            } else {
+                let target = free_path(to, &landing_name(entry));
+                let landed = client
+                    .fetch(&account, &entry.id, &target.to_string_lossy())
+                    .map_err(|error| error.to_string())?;
+                self.said.done = self.said.done.saturating_add(entry.size.unwrap_or(0));
+                self.said
+                    .placed
+                    .push((format!("cloud:{account}:{}", entry.id), landed));
+            }
+            self.moved
+                .moved(State::Running, self.said.detail(self.started));
+        }
+        Ok(())
+    }
+}
+
+/// The name an entry lands under: its own, with the extension a document that lives in the
+/// provider is exported as.
+#[cfg(unix)]
+fn landing_name(entry: &tilo_fs_client::cloud::CloudEntry) -> String {
+    match &entry.exported_as {
+        Some(extension) if !extension.is_empty() => {
+            let stem = entry
+                .name
+                .rsplit_once('.')
+                .map_or(entry.name.as_str(), |(stem, _)| stem);
+            format!("{stem}.{extension}")
+        }
+        _ => entry.name.clone(),
     }
 }
 
@@ -187,7 +525,7 @@ fn transfer(id: &str, ask: Ask, moved: JobSink) -> Result<(), String> {
     if ask.paths.is_empty() {
         return Err("there is nothing to put there".to_owned());
     }
-    let folder = PathBuf::from(&ask.folder);
+    let folder = local(&ask.folder);
     if !folder.is_dir() {
         return Err(format!("{} is not a folder", folder.display()));
     }
@@ -212,7 +550,7 @@ fn transfer(id: &str, ask: Ask, moved: JobSink) -> Result<(), String> {
     std::thread::Builder::new()
         .name("files-transfer".to_owned())
         .spawn(move || {
-            let sources: Vec<PathBuf> = ask.paths.iter().map(PathBuf::from).collect();
+            let sources: Vec<PathBuf> = ask.paths.iter().map(|path| local(path)).collect();
             let clash = Clash::of(&ask.clash);
             job.total.store(
                 sources.iter().map(|path| size_of(path)).sum(),
@@ -420,17 +758,39 @@ fn said(job: &Job) -> (State, serde_json::Value) {
 /// Stops a transfer between chunks: the entry it was on is taken away. False when it is not
 /// this device's or it had finished.
 pub fn cancel(job: &str) -> bool {
-    let Ok(known) = jobs().lock() else {
-        return false;
-    };
-    let Some(state) = known.get(job) else {
-        return false;
-    };
-    if state.finished.load(Ordering::Relaxed) {
-        return false;
+    if let Ok(known) = jobs().lock()
+        && let Some(state) = known.get(job)
+    {
+        if state.finished.load(Ordering::Relaxed) {
+            return false;
+        }
+        state.stopped.store(true, Ordering::Relaxed);
+        return true;
     }
-    state.stopped.store(true, Ordering::Relaxed);
-    true
+    // A cloud import stops the same way, between the entries it writes.
+    if let Ok(known) = cloud_jobs().lock()
+        && let Some(stop) = known.get(job)
+    {
+        stop.store(true, Ordering::Relaxed);
+        return true;
+    }
+    false
+}
+
+/// `path` as a path on this computer, as the window names it: `~` and `~/...` are the person's home
+/// folder.
+fn local(path: &str) -> PathBuf {
+    if let Some(rest) = path.strip_prefix('~')
+        && let Some(home) = tilo_paths::home()
+    {
+        let rest = rest.trim_start_matches('/');
+        return if rest.is_empty() {
+            home
+        } else {
+            home.join(rest)
+        };
+    }
+    PathBuf::from(path)
 }
 
 #[cfg(test)]
@@ -703,5 +1063,119 @@ mod tests {
     #[test]
     fn an_unknown_job_is_refused() {
         assert!(!cancel("transfer-none"));
+    }
+
+    #[cfg(unix)]
+    mod cloud {
+        use super::super::*;
+        use std::os::unix::net::UnixListener;
+        use tilo_fs_client::cloud::{CLOUD_FRAMING, CloudEntry, CloudRequest, CloudResponse};
+
+        fn entry(id: &str, name: &str, folder: bool, size: Option<u64>) -> CloudEntry {
+            CloudEntry {
+                id: id.into(),
+                name: name.into(),
+                folder,
+                size,
+                modified: None,
+                exported_as: None,
+            }
+        }
+
+        /// A cloud service answering what an account holds: a folder `Trip` with a ticket in it,
+        /// and a `notes.txt` beside it, whose bytes are written where a fetch names.
+        fn service(path: &Path) -> std::thread::JoinHandle<()> {
+            let listener = UnixListener::bind(path).expect("the service's socket");
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { return };
+                    while let Ok(Some(request)) =
+                        CLOUD_FRAMING.read_value::<_, CloudRequest>(&mut stream)
+                    {
+                        let response = match request {
+                            CloudRequest::Browse { folder, .. } => {
+                                CloudResponse::Entries(match folder.as_deref() {
+                                    None => vec![
+                                        entry("trip", "Trip", true, None),
+                                        entry("notes", "notes.txt", false, Some(5)),
+                                    ],
+                                    Some("trip") => {
+                                        vec![entry("ticket", "ticket.pdf", false, Some(8))]
+                                    }
+                                    Some(_) => Vec::new(),
+                                })
+                            }
+                            CloudRequest::Fetch { item, to, .. } => {
+                                let bytes = if item == "ticket" { 8 } else { 5 };
+                                std::fs::write(&to, vec![b'x'; bytes]).expect("a fetched file");
+                                CloudResponse::Fetched(to)
+                            }
+                            other => CloudResponse::Error(format!("unexpected {other:?}")),
+                        };
+                        CLOUD_FRAMING
+                            .write_value(&mut stream, &response)
+                            .expect("an answer");
+                    }
+                }
+            })
+        }
+
+        #[test]
+        fn a_cloud_folder_is_browsed_and_its_entries_imported_under_their_names() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let socket = dir.path().join("cloud.sock");
+            let _service = service(&socket);
+            let ask = CloudBrowseAsk {
+                account: "a".into(),
+                folder: None,
+            };
+            let listed: serde_json::Value =
+                serde_json::from_str(&cloud_browse_at(&socket, &ask).expect("it browses"))
+                    .expect("json");
+            assert_eq!(listed["entries"][0]["name"], "Trip");
+            assert_eq!(listed["entries"][0]["folder"], true);
+            assert_eq!(listed["entries"][1]["size"], 5);
+
+            let to = dir.path().join("Downloads");
+            std::fs::create_dir_all(&to).expect("a folder");
+            let ask = CloudAsk {
+                account: "a".into(),
+                folder: None,
+                items: vec!["notes".into(), "trip".into()],
+                to: to.display().to_string(),
+            };
+            let (tell, told) = std::sync::mpsc::channel();
+            let tell = Mutex::new(tell);
+            let moved = JobSink::new(move |state, mut detail| {
+                if state.ended() {
+                    detail["state"] = state.word().into();
+                    let _ = tell.lock().unwrap().send(detail);
+                }
+            });
+            cloud_import_at("cloud-1", ask, Some(socket), moved).expect("it starts");
+            let said = told
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .expect("the import ends");
+            assert_eq!(said["state"], "done", "{said}");
+            assert_eq!(
+                std::fs::read(to.join("notes.txt")).expect("the imported file"),
+                vec![b'x'; 5]
+            );
+            assert_eq!(
+                std::fs::read(to.join("Trip/ticket.pdf"))
+                    .expect("the imported document")
+                    .len(),
+                8
+            );
+            assert_eq!(
+                said["placed"].as_array().expect("placed").len(),
+                3,
+                "the folder, the file beside it, and the document inside it: {said}"
+            );
+            assert_eq!(
+                said["visible"], false,
+                "a quick import is done before a row is worth one"
+            );
+        }
     }
 }

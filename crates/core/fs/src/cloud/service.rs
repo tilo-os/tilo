@@ -481,6 +481,52 @@ impl CloudService {
                     Err(error) => CloudResponse::Error(error),
                 }
             }
+            // Browsing and fetching an account that may never mount are the provider's own work,
+            // a network round trip: they run on a thread of their own, so the mounts' progress
+            // and their health keep being answered meanwhile.
+            CloudRequest::Browse { account, folder } => {
+                let Some(found) = self.account(&account) else {
+                    let _ = reply.send(CloudResponse::Error("no such account".into()));
+                    return;
+                };
+                let credentials = self.config.accounts.credential(&found);
+                let answer = reply.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("cloud-browse".into())
+                    .spawn(move || {
+                        let response = match browse(&found, credentials, folder) {
+                            Ok(entries) => CloudResponse::Entries(entries),
+                            Err(error) => CloudResponse::Error(error),
+                        };
+                        let _ = answer.send(response);
+                    });
+                if let Err(error) = spawned {
+                    let _ = reply.send(CloudResponse::Error(error.to_string()));
+                }
+                return;
+            }
+            CloudRequest::Fetch { account, item, to } => {
+                let Some(found) = self.account(&account) else {
+                    let _ = reply.send(CloudResponse::Error("no such account".into()));
+                    return;
+                };
+                let credentials = self.config.accounts.credential(&found);
+                let mounts = self.config.mounts_root.clone();
+                let answer = reply.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("cloud-fetch".into())
+                    .spawn(move || {
+                        let response = match fetch(&found, credentials, &item, &to, &mounts) {
+                            Ok(at) => CloudResponse::Fetched(at),
+                            Err(error) => CloudResponse::Error(error),
+                        };
+                        let _ = answer.send(response);
+                    });
+                if let Err(error) = spawned {
+                    let _ = reply.send(CloudResponse::Error(error.to_string()));
+                }
+                return;
+            }
         };
         let _ = reply.send(response);
     }
@@ -629,6 +675,161 @@ impl CloudService {
 /// Serve the control protocol on `path`: each request is handled on the service's own
 /// loop, like an account change. The socket is the user's alone (0600 in a 0700
 /// directory) and answers only what `kind` serves.
+/// What `account`'s folder `folder` holds, read from the provider without mounting the account:
+/// what an account the person imports from once browses. `None` is its top.
+fn browse(
+    account: &Account,
+    credentials: Arc<dyn CredentialSource>,
+    folder: Option<String>,
+) -> Result<Vec<runtime_fs::cloud::CloudEntry>, String> {
+    let source = open_source(account, credentials)?;
+    let id = folder.map_or_else(|| source.root(), cloud_source::ItemId::new);
+    let mut items = source.list(&id).map_err(|error| error.to_string())?;
+    // The person reads a folder before its files, each by name, as a folder on this device does.
+    items.sort_by(|a, b| {
+        b.is_folder()
+            .cmp(&a.is_folder())
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(items.iter().map(entry_of).collect())
+}
+
+/// One provider item, as browsing names it.
+fn entry_of(item: &cloud_source::Item) -> runtime_fs::cloud::CloudEntry {
+    let (folder, exported_as) = match &item.kind {
+        cloud_source::ItemKind::Folder => (true, None),
+        cloud_source::ItemKind::Native(document) => (
+            false,
+            document
+                .exports
+                .first()
+                .map(|export| export.extension.clone()),
+        ),
+        cloud_source::ItemKind::File => (false, None),
+    };
+    runtime_fs::cloud::CloudEntry {
+        id: item.id.as_str().to_owned(),
+        name: item.name.clone(),
+        folder,
+        size: item.size,
+        modified: item.modified.and_then(|when| {
+            when.duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|since| i64::try_from(since.as_secs()).ok())
+        }),
+        exported_as,
+    }
+}
+
+/// Copy the item `item` of `account` to `to`, a path on this computer named whole, answering where
+/// it landed: a name the folder holds already is kept both, as a paste keeps one. The copy is
+/// written beside its name and renamed into place, so a fetch that stops leaves nothing behind.
+fn fetch(
+    account: &Account,
+    credentials: Arc<dyn CredentialSource>,
+    item: &str,
+    to: &str,
+    mounts_root: &Path,
+) -> Result<String, String> {
+    let source = open_source(account, credentials)?;
+    let id = cloud_source::ItemId::new(item);
+    let found = source.stat(&id).map_err(|error| error.to_string())?;
+    if found.is_folder() {
+        return Err("a folder is imported by the entries it holds".into());
+    }
+    let to = local_path(to)?;
+    if to.starts_with(mounts_root) {
+        return Err("a cloud account is imported into a folder on this computer".into());
+    }
+    let parent = to
+        .parent()
+        .ok_or_else(|| "the destination names no folder".to_owned())?;
+    fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    let name = to
+        .file_name()
+        .ok_or_else(|| "the destination names no file".to_owned())?;
+    let to = free_path(parent, &name.to_string_lossy());
+    let temp = parent.join(format!(".{}.tilo-part", name.to_string_lossy()));
+    let written = (|| -> Result<(), String> {
+        let mut file =
+            fs::File::create(&temp).map_err(|error| format!("{}: {error}", temp.display()))?;
+        match &found.kind {
+            cloud_source::ItemKind::Native(document) => {
+                let export = document.exports.first().ok_or_else(|| {
+                    format!("“{}” has no copy this computer can hold", found.name)
+                })?;
+                let mut download = source
+                    .export(&id, export)
+                    .map_err(|error| error.to_string())?;
+                io::copy(&mut download.body, &mut file).map_err(|error| error.to_string())?;
+            }
+            _ => {
+                let mut download = source
+                    .read(&id, None, None)
+                    .map_err(|error| error.to_string())?;
+                io::copy(&mut download.body, &mut file).map_err(|error| error.to_string())?;
+            }
+        }
+        file.sync_all().map_err(|error| error.to_string())
+    })();
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    fs::rename(&temp, &to).map_err(|error| {
+        let _ = fs::remove_file(&temp);
+        format!("{}: {error}", to.display())
+    })?;
+    Ok(to.display().to_string())
+}
+
+/// The provider `account` reads through, opened with `credentials`.
+fn open_source(
+    account: &Account,
+    credentials: Arc<dyn CredentialSource>,
+) -> Result<Arc<dyn cloud_source::CloudSource>, String> {
+    let spec = providers::source_spec(account)
+        .ok_or_else(|| format!("{} holds no files", account.display_name))?;
+    providers::open(&spec, credentials).map_err(|error| error.to_string())
+}
+
+/// `to` as a path on this computer: `~` and `~/…` are the person's home.
+fn local_path(to: &str) -> Result<PathBuf, String> {
+    if let Some(rest) = to.strip_prefix('~') {
+        let home =
+            tilo_paths::home().ok_or_else(|| "this computer has no home folder".to_owned())?;
+        let rest = rest.trim_start_matches('/');
+        return Ok(if rest.is_empty() {
+            home
+        } else {
+            home.join(rest)
+        });
+    }
+    let path = PathBuf::from(to);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err("the destination is a path on this computer".into())
+    }
+}
+
+/// `name` in `folder`, or the first of "name (2).ext", "name (3).ext"… the folder does not hold.
+fn free_path(folder: &Path, name: &str) -> PathBuf {
+    let taken = |path: &Path| path.symlink_metadata().is_ok();
+    let first = folder.join(name);
+    if !taken(&first) {
+        return first;
+    }
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (name, String::new()),
+    };
+    (2..u32::MAX)
+        .map(|n| folder.join(format!("{stem} ({n}){extension}")))
+        .find(|path| !taken(path))
+        .unwrap_or(first)
+}
+
 fn bind_control(path: &Path, kind: CloudSocket, signals: Sender<Signal>) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         prepare_dir(parent)?;

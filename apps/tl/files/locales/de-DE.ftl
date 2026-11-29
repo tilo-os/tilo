@@ -519,6 +519,7 @@ d-z6cheebf = Orte
     .w-places = Orte
     .w-workspaces = Arbeitsbereiche
     .w-cloud = Cloud
+    .w-import-from = Importieren aus
     .w-drives = Laufwerke
     .w-favorites = Favoriten
     .w-folders = Ordner
@@ -1137,3 +1138,158 @@ d-6n56l6hv = Zeile der Kurzbefehle
     .w-run-with = „{ $name_of }“ ausführen mit
     .w-no-shortcut-runs-on-a-file = Kein Kurzbefehl läuft auf einer Datei
     .w-cancel = Abbrechen
+
+d-kiralgn5 = Cloudkonto
+    .noun = { $count ->
+        [one] Cloudkonto
+       *[other] Cloudkonten
+    }
+    .doc = Ein verbundenes Cloudkonto, das im Fenster durchsucht wird: wo im Konto die Person steht, was der Ordner hält, was sie zum Herüberholen gewählt hat und warum das letzte Lesen scheiterte.
+
+d-igitovqo = Konto
+
+d-abuuqr3y = Ausgewählt
+    .doc = Die hier gewählten Einträge, nach ihren Kennungen.
+
+d-qmnjubti = Einträge
+
+d-zq5yn3f6 = Fehler
+    .doc = Warum das letzte Lesen scheiterte; leer, wenn es nicht scheiterte.
+
+d-hsgav6mv = Ordner
+    .doc = Der gezeigte Ordner des Kontos, nach seiner Kennung; leer für die oberste Ebene des Kontos.
+
+d-5ryua326 = Name
+
+d-v7y37wva = Pfad
+    .doc = Die von oben betretenen Ordner, damit Nach oben zurückgeht, wie die Person kam.
+
+d-zwtf4bls = Cloud-Ordnerabfrage
+    .noun = { $count ->
+        [one] Cloud-Ordnerabfrage
+       *[other] Cloud-Ordnerabfragen
+    }
+    .doc = Was das Lesen eines Cloud-Ordners vom Gerät verlangt: das Konto und den Ordner darin (`folder` leer für die oberste Ebene des Kontos).
+
+d-fkqjjmiw = Konto
+
+d-6ohms7k6 = Ordner
+
+d-6isu6zfn = Cloud-Importauftrag
+    .noun = { $count ->
+        [one] Cloud-Importauftrag
+       *[other] Cloud-Importaufträge
+    }
+    .doc = Was das Importieren gewählter Cloud-Einträge vom Gerät verlangt: wo im Konto sie stehen, welche von ihnen und in welchen Ordner auf diesem Computer sie kommen.
+
+d-b5pmr2bu = Konto
+
+d-676aaeol = Ordner
+
+d-434qu2xv = Einträge
+
+d-l7bnpuhq = Ziel
+
+d-g46tepgk = Cloud-Eintrag
+    .noun = { $count ->
+        [one] Cloud-Eintrag
+       *[other] Cloud-Einträge
+    }
+    .doc = Ein Eintrag eines verbundenen Cloudkontos, wie das Lesen seines Ordners ihn zeigte: wie er heißt, ob er ein Ordner ist, wie viel er hält und unter welcher Endung ein Dokument landet, das nur im Anbieter lebt.
+
+d-nalyqoiw = Exportiert als
+    .doc = Die Endung, unter der ein Dokument exportiert wird, das nur im Anbieter lebt; leer für eine Datei.
+
+d-hvqiyvj7 = Ordner
+
+
+d-l6qyu32v = Name
+
+d-zybmzaf7 = Größe
+
+d-bd37ba4i = Cloud-Ordnerinhalt
+    .noun = { $count ->
+        [one] Cloud-Ordnerinhalt
+       *[other] Cloud-Ordnerinhalte
+    }
+    .doc = Was ein Cloud-Ordner hält, wie das Gerät ihn gelesen hat.
+
+d-lcha2vye = Einträge
+
+d-gos4cmy3 = Cloud-Leseergebnis
+    .noun = { $count ->
+        [one] Cloud-Leseergebnis
+       *[other] Cloud-Leseergebnisse
+    }
+    .doc = Was das Lesen eines Cloud-Ordners ergab: was er hält oder warum er nicht gelesen werden konnte.
+
+d-vfv2oula = Einträge
+
+d-vxwjnhfm = Fehler
+
+d-5tjh4t6z = Cloud-Ordner lesen
+    .doc = Liest, was der Cloud-Ordner `folder` hält (`folder` leer für die oberste Ebene des Kontos), und behält den Weg dorthin in `trail`.
+
+d-5tjh4t6z-folder = Ordner
+
+d-5tjh4t6z-trail = Pfad
+
+d-6sisstdu = Cloud-Eintrag wählen
+    .doc = Wählt den Cloud-Eintrag `id` zum Herüberholen oder lässt ihn wieder gehen.
+
+d-6sisstdu-id = Kennung
+
+d-rfcjsejb = Cloudkonto schließen
+    .doc = Legt das Cloudkonto wieder weg.
+
+d-stkoewyn = Nach oben
+    .doc = Geht im Cloudkonto einen Ordner nach oben.
+    .w-this-is-the-top-of-the = Das ist die oberste Ebene des Kontos
+
+d-aychlyf4 = Nach oben~present
+
+d-iq4s7xse = Cloud-Ordner öffnen
+    .doc = Geht in den Cloud-Ordner `item` und liest, was er hält.
+
+d-iq4s7xse-id = Kennung
+
+d-iq4s7xse-name = Name
+
+
+d-cxcdbidf = Importieren
+    .doc = Holt die gewählten Cloud-Einträge in den gezeigten Ordner, als eigene Arbeit des Geräts: jeder Eintrag kommt unter seinem Namen an, und ein Name, den der Ordner schon hält, wird beide behalten.
+    .w-choose-something-to-import-first = Wähle zuerst etwas zum Importieren
+    .w-open-a-folder-on-this-computer = Öffne einen Ordner auf diesem Computer, um hinein zu importieren
+
+d-p5umvtyz = Importieren~present
+
+d-tzv3hney = Cloudkonto öffnen
+    .doc = Öffnet das verbundene Cloudkonto `account` und liest seine oberste Ebene, damit das, was es hält, durchsucht und nach Wahl herübergeholt wird, statt eingebunden zu werden.
+
+d-tzv3hney-account = Konto
+
+d-tzv3hney-name = Name
+
+d-jr6xxdj3 = Cloudkonto
+    .w-import-from = Importieren aus „{ $name }“
+    .w-close = Schließen
+    .w-up = Nach oben
+    .w-the-top-of-the-account = Die oberste Ebene des Kontos
+    .w-inside-a-folder = In einem Ordner
+    .w-this-folder-is-empty = Dieser Ordner ist leer.
+    .w-folder = Ordner
+    .w-imports-into = Importiert nach „{ $name_of }“
+    .w-import = Importieren
+    .w-import-into = { $len } nach „{ $name_of }“ importieren
+
+d-7m4kekjd = Schlüssel
+    .doc = Der Schlüssel des Anbieters, wie das Herüberholen ihn nennt und wie das Lesen eines Ordners ihn nennt.
+
+d-z2jue6l7 = Cloud
+    .doc = Das verbundene Cloudkonto, das die Person durchsucht, um daraus zu importieren; keines, solange sie keines durchsucht.
+
+d-g46tepgk-filter-folder = Ordner
+
+d-g46tepgk-filter-size = Größe
+
+d-rb1nrssu-filter-cloud = Cloud

@@ -97,8 +97,15 @@ impl CloudSocket {
     #[must_use]
     pub fn serves(self, request: &CloudRequest) -> bool {
         match self {
+            // Importing a file needs what the file socket grants: a copy of an account's content
+            // is reachable only through the socket the cloud accounts' own files live at.
             Self::Files => true,
-            Self::Accounts => !matches!(request, CloudRequest::File { .. }),
+            Self::Accounts => !matches!(
+                request,
+                CloudRequest::File { .. }
+                    | CloudRequest::Browse { .. }
+                    | CloudRequest::Fetch { .. }
+            ),
         }
     }
 }
@@ -169,6 +176,24 @@ pub struct CloudMount {
     pub signed_in: bool,
 }
 
+/// One item a cloud account holds, as browsing it answers: what it is called, whether it is a
+/// folder, and the id a fetch names it by.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloudEntry {
+    /// The provider's id, as [`CloudRequest::Fetch`] takes it and a folder's browse names it.
+    pub id: String,
+    pub name: String,
+    /// Whether it is a folder: an import walks it by browsing what it holds.
+    pub folder: bool,
+    /// The bytes it holds; `None` for a folder, or a document that lives only in the provider.
+    pub size: Option<u64>,
+    /// When it last changed, in seconds since the Unix epoch.
+    pub modified: Option<i64>,
+    /// A document that lives only in the provider (a Google Doc): the extension the copy lands
+    /// under, from the provider's first export. `None` for an ordinary file.
+    pub exported_as: Option<String>,
+}
+
 /// An operation on one file of a mounted account. `path` is relative to
 /// the account's folder, `/`-separated.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,11 +259,29 @@ pub enum CloudRequest {
         account: String,
         request: FileRequest,
     },
+    /// What a cloud account's folder holds, browsed without mounting the account: one page of the
+    /// provider's own entries, folders and files alike. `folder` is a [`CloudEntry`] id, or `None`
+    /// for the account's top.
+    Browse {
+        account: String,
+        folder: Option<String>,
+    },
+    /// Copy one item the account holds to `to`, a path on this computer named whole: what an
+    /// import does with each entry it browses. A name taken already is kept both.
+    Fetch {
+        account: String,
+        item: String,
+        to: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CloudResponse {
     Mounts(Vec<CloudMount>),
+    /// What a browsed folder holds, folders first.
+    Entries(Vec<CloudEntry>),
+    /// Where a fetched item landed: what an import records as the entry it put in place.
+    Fetched(String),
     Done,
     File(FileReply),
     Error(String),
@@ -295,6 +338,46 @@ impl CloudClient {
         };
         match self.request(&request)? {
             CloudResponse::File(reply) => Ok(reply),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// What `account`'s folder `folder` holds; `None` browses the account's top.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] if the exchange fails, the account holds no files, or the
+    /// provider refuses the read.
+    pub fn browse(
+        &mut self,
+        account: &str,
+        folder: Option<String>,
+    ) -> std::io::Result<Vec<CloudEntry>> {
+        let request = CloudRequest::Browse {
+            account: account.to_owned(),
+            folder,
+        };
+        match self.request(&request)? {
+            CloudResponse::Entries(entries) => Ok(entries),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// Copy the item `item` of `account` to `to` on this computer, answering where it landed: a
+    /// name the folder holds already is kept both.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] if the exchange fails, the provider refuses the read, or the
+    /// copy cannot be written.
+    pub fn fetch(&mut self, account: &str, item: &str, to: &str) -> std::io::Result<String> {
+        let request = CloudRequest::Fetch {
+            account: account.to_owned(),
+            item: item.to_owned(),
+            to: to.to_owned(),
+        };
+        match self.request(&request)? {
+            CloudResponse::Fetched(at) => Ok(at),
             other => Err(unexpected(other)),
         }
     }
@@ -419,6 +502,66 @@ mod tests {
             worker.join().unwrap();
         }
 
+        phase browsing_and_fetching_round_trip_on_the_file_socket;
+        {
+            let (client_end, mut service) = UnixStream::pair().unwrap();
+            let visitor = CloudEntry {
+                id: "Work".into(),
+                name: "Work".into(),
+                folder: true,
+                size: None,
+                modified: Some(1_700_000_000),
+                exported_as: None,
+            };
+            let essay = CloudEntry {
+                id: "essay".into(),
+                name: "Essay".into(),
+                folder: false,
+                size: Some(2048),
+                modified: None,
+                exported_as: Some("docx".into()),
+            };
+            let entries = vec![visitor, essay];
+            let expected = entries.clone();
+            let worker = std::thread::spawn(move || {
+                let received: CloudRequest = CLOUD_FRAMING.read_value(&mut service).unwrap().unwrap();
+                assert_eq!(
+                    received,
+                    CloudRequest::Browse {
+                        account: "a".into(),
+                        folder: Some("Work".into()),
+                    }
+                );
+                CLOUD_FRAMING
+                    .write_value(&mut service, &CloudResponse::Entries(entries))
+                    .unwrap();
+                let received: CloudRequest = CLOUD_FRAMING.read_value(&mut service).unwrap().unwrap();
+                assert_eq!(
+                    received,
+                    CloudRequest::Fetch {
+                        account: "a".into(),
+                        item: "essay".into(),
+                        to: "/home/ada/Documents/Essay.docx".into(),
+                    }
+                );
+                CLOUD_FRAMING
+                    .write_value(
+                        &mut service,
+                        &CloudResponse::Fetched("/home/ada/Documents/Essay.docx".into()),
+                    )
+                    .unwrap();
+            });
+            let mut client = CloudClient { stream: client_end };
+            assert_eq!(client.browse("a", Some("Work".into())).unwrap(), expected);
+            assert_eq!(
+                client
+                    .fetch("a", "essay", "/home/ada/Documents/Essay.docx")
+                    .unwrap(),
+                "/home/ada/Documents/Essay.docx"
+            );
+            worker.join().unwrap();
+        }
+
     }
 
     tilo_test_env::scenario! {
@@ -451,6 +594,22 @@ mod tests {
             };
             assert!(!CloudSocket::Accounts.serves(&file));
             assert!(CloudSocket::Files.serves(&file));
+            // Browsing an account and reading its items is content, not a listing of mounts: only
+            // the file socket grants it.
+            for request in [
+                CloudRequest::Browse {
+                    account: "a".into(),
+                    folder: None,
+                },
+                CloudRequest::Fetch {
+                    account: "a".into(),
+                    item: "x".into(),
+                    to: "/home/ada/x.txt".into(),
+                },
+            ] {
+                assert!(!CloudSocket::Accounts.serves(&request), "{request:?}");
+                assert!(CloudSocket::Files.serves(&request), "{request:?}");
+            }
             let account = "a".to_owned();
             for request in [
                 CloudRequest::List,

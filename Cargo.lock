@@ -23841,6 +23841,7 @@ dependencies = [
  "tilo-feeds",
  "tilo-files",
  "tilo-formats",
+ "tilo-fs-client",
  "tilo-history",
  "tilo-image-codec",
  "tilo-keyboard-engine",

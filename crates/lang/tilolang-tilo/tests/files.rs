@@ -333,6 +333,24 @@ impl EngineHost for Transfers {
     /// What a file's header states, as the device reads it: a movie plays for a minute and five
     /// seconds, a document has twelve pages, anything else states nothing.
     fn call(&self, app: &str, op: &str, input: &str) -> Result<String, String> {
+        if (app, op) == ("so.tilo.file-explorer", "cloud-browse") {
+            let ask: serde_json::Value =
+                serde_json::from_str(input).map_err(|error| error.to_string())?;
+            let folder = ask["folder"].as_str().unwrap_or_default();
+            let entries = match folder {
+                "" => serde_json::json!([
+                    {"key": "trip", "name": "Trip", "folder": true, "size": 0, "exported_as": ""},
+                    {"key": "notes", "name": "notes.txt", "folder": false, "size": 5,
+                     "exported_as": ""}
+                ]),
+                "trip" => serde_json::json!([
+                    {"key": "ticket", "name": "ticket.pdf", "folder": false, "size": 8,
+                     "exported_as": ""}
+                ]),
+                _ => serde_json::json!([]),
+            };
+            return Ok(serde_json::json!({ "entries": entries }).to_string());
+        }
         if (app, op) == ("so.tilo.file-explorer", "empty-trash") {
             let names: Vec<String> = self.disk.trash.borrow().keys().cloned().collect();
             let mut trash = self.disk.trash.borrow_mut();
@@ -365,6 +383,39 @@ impl EngineHost for Transfers {
         input: &str,
         handlers: &JobHandlers,
     ) -> Result<String, String> {
+        if (app, op) == ("so.tilo.file-explorer", "cloud-import") {
+            let ask: serde_json::Value =
+                serde_json::from_str(input).map_err(|error| error.to_string())?;
+            let to = self.disk.resolve(ask["to"].as_str().expect("a folder"));
+            let held = |id: &str| match id {
+                "notes" => Some(("notes.txt", 5)),
+                "ticket" => Some(("ticket.pdf", 8)),
+                _ => None,
+            };
+            for id in ask["items"].as_array().expect("items") {
+                let Some((name, size)) = held(id.as_str().expect("an id")) else {
+                    continue;
+                };
+                let mut to = to.join(name);
+                if to.exists() {
+                    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+                    let mut number = 2u32;
+                    while to.exists() {
+                        to = self
+                            .disk
+                            .resolve(ask["to"].as_str().expect("a folder"))
+                            .join(format!("{stem} ({number}).{extension}"));
+                        number = number.saturating_add(1);
+                    }
+                }
+                std::fs::write(&to, vec![b'x'; size]).expect("the imported file");
+            }
+            self.handlers.borrow_mut().push(handlers.clone());
+            return Ok(format!(
+                "devices/ab/jobs/transfer-{}",
+                self.handlers.borrow().len()
+            ));
+        }
         if (app, op) != ("so.tilo.file-explorer", "transfer") {
             return Err(format!("{app}'s {op} is not the file explorer's transfer"));
         }
@@ -473,6 +524,7 @@ impl BlobHost for Store {
 /// the type the view reads it by.
 fn reading(kind: &str) -> ResourceRef {
     let (published, ty) = match kind {
+        "accounts" => ("accounts", "tilo.accounts#Accounts"),
         "drives" => ("drives", "so.tilo.device#Drives"),
         "apps" => ("session:apps", "so.tilo.device#Apps"),
         "folders" => ("session:folders", "so.tilo.device#Folders"),
@@ -1707,6 +1759,125 @@ fn a_cloud_folder_whose_sign_in_lapsed_signs_in_again_from_files() {
                 .iter()
                 .any(|(key, value)| key == "account" && value == &Value::text("acct-1"))),
         "the account is signed in again: {calls:?}"
+    );
+}
+
+#[test]
+fn a_cloud_account_brought_over_by_choice_is_browsed_and_imported_where_the_person_stands() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    std::fs::create_dir_all(home.join("Downloads")).expect("a folder");
+    app.host
+        .runtime()
+        .set_reading(
+            &reading("accounts"),
+            r#"{"accounts": [{"id": "acct-1", "kind": "cloud", "name": "Drive",
+                "address": "ada@example.com", "username": "ada@example.com",
+                "provider": "gdrive", "status": "connected", "words": "", "devices": [],
+                "enabled": true, "incoming": "", "outgoing": "", "identities": [],
+                "calendars": [], "services": {"mail": false, "calendar": false, "files": true},
+                "files_mode": "import", "paused": false, "service": "", "scope": ""}],
+                "connected": [], "now_ms": 0}"#,
+        )
+        .expect("the accounts reading is set");
+    app.call("arrive", vec![app.root_value()]);
+
+    // The account the workspace connected to import from stands in the sidebar, and pressing it
+    // browses what it holds instead of mounting it.
+    let mut window = app.window();
+    assert!(has(&mut window, "Drive"), "{:?}", shown(&mut window));
+    app.call(
+        "open_cloud",
+        vec![
+            app.root_value(),
+            Files::text("acct-1"),
+            Files::text("Drive"),
+        ],
+    );
+    let mut window = app.window();
+    let words = shown(&mut window);
+    for wanted in ["Import from “Drive”", "Trip", "notes.txt"] {
+        assert!(
+            words.iter().any(|word| word == wanted),
+            "{wanted} shows: {words:?}"
+        );
+    }
+
+    // Choosing a file and importing it puts it in the folder the person stands in.
+    app.call("go", vec![app.root_value(), Files::text("~/Downloads")]);
+    app.call("choose_cloud", vec![app.root_value(), Files::text("notes")]);
+    app.call("import_cloud", vec![app.root_value()]);
+    let asked = app.transfers.asked.borrow().clone();
+    assert!(asked.is_empty(), "a cloud import is no device transfer");
+    app.transfer_moves(
+        "running",
+        serde_json::json!({"done": 0, "total": 5, "current": "notes.txt", "visible": true}),
+    );
+    assert!(has(
+        &mut app.window(),
+        "Importing “notes.txt” to “Downloads”"
+    ));
+    app.transfer_moves(
+        "done",
+        serde_json::json!({"done": 5, "total": 5, "current": "notes.txt", "visible": true,
+            "placed": [{"from": "cloud:acct-1:notes", "to": "~/Downloads/notes.txt"}]}),
+    );
+    assert_eq!(
+        std::fs::read(home.join("Downloads/notes.txt")).expect("the imported file"),
+        vec![b'x'; 5]
+    );
+
+    // A folder opens, and everything in it is brought over when it is chosen.
+    app.call(
+        "open_cloud",
+        vec![
+            app.root_value(),
+            Files::text("acct-1"),
+            Files::text("Drive"),
+        ],
+    );
+    let mut window = app.window();
+    let trip = nodes_of(&mut window, "ui.ListRow")
+        .into_iter()
+        .find(|row| row.props.get("title") == Some(&Value::text("Trip")))
+        .expect("the folder's row");
+    let fired = window
+        .event_action(&trip.key, "activate")
+        .expect("the folder opens");
+    let ran = crate::fixtures::invoker::invoke_confirmed(
+        &app.host,
+        &me(),
+        (fired.action.as_str(), fired.args.clone()),
+    )
+    .expect("entering the folder runs");
+    assert!(matches!(ran, InvokeOutcome::Done(_)), "{ran:?}");
+    let mut window = app.window();
+    assert!(has(&mut window, "ticket.pdf"), "{:?}", shown(&mut window));
+    app.call(
+        "choose_cloud",
+        vec![app.root_value(), Files::text("ticket")],
+    );
+    app.call("import_cloud", vec![app.root_value()]);
+    app.transfer_n_moves(
+        1,
+        "done",
+        serde_json::json!({"done": 8, "total": 8, "current": "ticket.pdf", "visible": true,
+            "placed": [{"from": "cloud:acct-1:ticket", "to": "~/Downloads/ticket.pdf"}]}),
+    );
+    assert_eq!(
+        std::fs::read(home.join("Downloads/ticket.pdf"))
+            .expect("the imported document")
+            .len(),
+        8
+    );
+
+    // It is put away again.
+    app.call("close_cloud", vec![app.root_value()]);
+    let mut window = app.window();
+    assert!(
+        !has(&mut window, "Import from “Drive”"),
+        "{:?}",
+        shown(&mut window)
     );
 }
 

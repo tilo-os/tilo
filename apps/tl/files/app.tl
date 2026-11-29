@@ -14,6 +14,11 @@ use tilo.workspace as workspace
 op "transfer"
 op "facts"
 
+/// Browsing a connected cloud account's own folders, and importing what it holds: the cloud
+/// account service lists them and reads their bytes, one entry at a time.
+op "cloud-browse"
+op "cloud-import"
+
 /// Emptying this device's trash deletes what it holds for good: no undo brings it back.
 op "empty-trash" changes device
 
@@ -214,6 +219,62 @@ type TransferState {
     placed: Option<List<Placed>> = .none
 }
 
+/// One item a connected cloud account holds, as browsing its folder read it: what it is called,
+/// whether it is a folder, how much it holds, and the extension a document that lives in the
+/// provider lands under.
+type CloudItem {
+    /// The provider's key, as fetching it names it and as a folder's read names it.
+    key: Text = ""
+    name: Text = ""
+    folder: Bool = false
+    size: Int = 0
+    /// The extension a document that lives only in the provider is exported as; empty for a file.
+    exported_as: Text = ""
+}
+
+/// What browsing a cloud folder asks the device: the account, and the folder in it (`folder` none
+/// for the account's top).
+type CloudBrowseAsk {
+    account: Text = ""
+    folder: Option<Text> = .none
+}
+
+/// What a cloud folder holds, as the device browsed it.
+type CloudListing {
+    entries: List<CloudItem>
+}
+
+/// What reading a cloud folder came to: what it holds, or why it could not be read.
+type CloudRead {
+    entries: List<CloudItem>
+    error: Text = ""
+}
+
+/// What importing chosen cloud items asks the device: where in the account they stand, which of
+/// them, and the folder on this computer they land in.
+type CloudImportAsk {
+    account: Text = ""
+    folder: Option<Text> = .none
+    items: List<Text>
+    to: Text = ""
+}
+
+/// A connected cloud account browsed in the window: where in the account the person is, what the
+/// folder holds, what they chose to bring over, and why the last read failed.
+type Cloud {
+    account: Text = ""
+    name: Text = ""
+    /// The folder of the account shown, by its id; empty for the account's top.
+    folder: Text = ""
+    /// The folders entered from the top, so Up goes back the way the person came.
+    trail: List<CloudItem>
+    entries: List<CloudItem>
+    /// The entries chosen here, by their ids.
+    chosen: List<Text>
+    /// Why the last read failed; empty when it did not.
+    error: Text = ""
+}
+
 /// One person's window on this device's files: where they are, how they look, what they marked,
 /// what they carry, and the folders this window has read. It is the reader's own, so two people
 /// at one workspace never turn each other's pages.
@@ -265,6 +326,8 @@ type Session (readers: author) {
     /// A copy, move or paste whose names meet ones the folder holds, waiting for the person's
     /// answer; none while nothing waits.
     clash: Option<Clash> = .none
+    /// The connected cloud account the person is browsing to import from; none while none is.
+    cloud: Option<Cloud> = .none
     /// The entry being shared, by its path; empty while the share sheet is not open.
     sharing: Text = ""
     /// What this window last did that it can take back.
@@ -899,6 +962,155 @@ action stop_transfer(f: Files, transfer: Transfer) uses files, time (icon: .x) {
 /// Takes a transfer that stopped short out of the window.
 action dismiss_transfer(f: Files, transfer: Transfer) {
     if let s = f.sessions.first() { s.transfers.remove(transfer) }
+}
+
+/// Opens the connected cloud account `account`, reading its top, so what it holds is browsed and
+/// brought over by choice rather than mounted.
+action open_cloud(f: Files, account: Text, name: Text) uses files, time {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    s.cloud = .some(Cloud(account: account, name: name))
+    browse_cloud(f, "", [])
+}
+
+/// Reads what the cloud folder `folder` holds (`folder` empty for the account's top), keeping the
+/// way back to it in `trail`.
+action browse_cloud(f: Files, folder: Text, trail: List<CloudItem>) uses files, time {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if let c = s.cloud {
+        let ask = CloudBrowseAsk(
+            account: c.account,
+            folder: if folder == "" { .none } else { .some(folder) },
+        )
+        let answer = match engine.call("cloud-browse", json.encode(ask)) {
+            .ok(text) => match json.decode<CloudListing>(text) {
+                .ok(listed) => CloudRead(entries: listed.entries),
+                .err(refused) => CloudRead(entries: [], error: refused),
+            },
+            .err(error) => CloudRead(entries: [], error: error),
+        }
+        s.cloud = .some(
+            Cloud(
+                account: c.account,
+                name: c.name,
+                folder: folder,
+                trail: trail,
+                entries: answer.entries,
+                chosen: [],
+                error: answer.error,
+            ),
+        )
+    }
+}
+
+/// Goes into the cloud folder `item`, reading what it holds.
+action enter_cloud(f: Files, id: Text, name: Text) uses files, time {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if let c = s.cloud {
+        browse_cloud(f, id, c.trail + [CloudItem(key: id, name: name, folder: true)])
+    }
+}
+
+/// Goes back up to the folder above the one shown in the cloud account.
+action cloud_up(f: Files) uses files, time {
+    require not cloud_at_top(f) "This is the top of the account"
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if let c = s.cloud {
+        let rest = c.trail.take(c.trail.len() - 1)
+        let at = if let last = rest.last() { last.key } else { "" }
+        browse_cloud(f, at, rest)
+    }
+}
+
+/// Whether the cloud panel shows the account's top.
+fn cloud_at_top(f: Files) -> Bool {
+    if let s = f.sessions.first() {
+        if let c = s.cloud { c.trail.is_empty() } else { true }
+    } else { true }
+}
+
+/// Chooses the cloud entry `id` to bring over, or lets it go.
+action choose_cloud(f: Files, id: Text) {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if let c = s.cloud {
+        let chosen = if c.chosen.contains(id) {
+            c.chosen.filter(x -> x != id)
+        } else { c.chosen + [id] }
+        s.cloud = .some(
+            Cloud(
+                account: c.account,
+                name: c.name,
+                folder: c.folder,
+                trail: c.trail,
+                entries: c.entries,
+                chosen: chosen,
+                error: c.error,
+            ),
+        )
+    }
+}
+
+/// Imports the chosen cloud entries into the folder shown, as the device's own work: each entry
+/// arrives under its own name, and a name the folder holds already is kept both.
+action import_cloud(f: Files) uses files, time {
+    require cloud_has_chosen(f) "Choose something to import first"
+    require cloud_into_local(f) "Open a folder on this computer to import into it"
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if let c = s.cloud {
+        let what = if c.chosen.len() == 1 {
+            "“{cloud_chosen_name(c)}”"
+        } else { "{c.chosen.len()} items" }
+        let label = "Importing {what} to “{name_of(s.here)}”"
+        let t = s.transfers.insert(
+            Transfer(label: label, paths: c.chosen, folder: s.here, moving: false),
+        )
+        let ask = CloudImportAsk(
+            account: c.account,
+            folder: if c.folder == "" { .none } else { .some(c.folder) },
+            items: c.chosen,
+            to: s.here,
+        )
+        match engine.start(
+            "cloud-import",
+            json.encode(ask),
+            done: j -> transfer_ended(f, t, j),
+            progress: j -> transfer_moved(t, j),
+        ) {
+            .err(why) => {
+                s.transfers.remove(t)
+                s.notice = "Couldn’t import them: {why}"
+            }
+            .ok(job) => {
+                t.job = job
+            }
+        }
+    }
+}
+
+/// Whether the cloud panel has an entry chosen to bring over.
+fn cloud_has_chosen(f: Files) -> Bool {
+    if let s = f.sessions.first() {
+        if let c = s.cloud { not c.chosen.is_empty() } else { false }
+    } else { false }
+}
+
+/// Whether the folder shown is one on this computer a cloud account may be imported into.
+fn cloud_into_local(f: Files) -> Bool {
+    if let s = f.sessions.first() {
+        folder_place(s.here) and not workspace_place(s.here)
+    } else { false }
+}
+
+/// Puts the cloud account away.
+action close_cloud(f: Files) {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    s.cloud = .none
+}
+
+/// What the one chosen cloud entry is called.
+fn cloud_chosen_name(c: Cloud) -> Text {
+    if let id = c.chosen.first() {
+        if let item = c.entries.find(e -> e.key == id) { item.name } else { id }
+    } else { "" }
 }
 
 /// The files a drag of `e` carries: every chosen entry when `e` is one of them, else `e` alone.
@@ -2223,6 +2435,9 @@ view files(f: Files) {
                     if let c = s.clash {
                         clash_row(f, c)
                     }
+                    if let c = s.cloud {
+                        cloud_panel(f, s, c)
+                    }
                     if s.sharing != "" {
                         share_row(f, s)
                     }
@@ -2361,6 +2576,20 @@ view places(f: Files, s: Session) {
                 for folder in cloud {
                     ui.NavItem(folder.path, cloud_label(folder), icon: .cloud) {
                         on select: go(f, folder.path)
+                    }
+                }
+            }
+        }
+        // The cloud accounts this workspace connected that are brought over by choice rather
+        // than mounted: pressing one browses it here, and what it holds is imported where the
+        // person stands.
+        let all_accounts = accounts.accounts.accounts
+        let imported = all_accounts.filter(a -> a.files_mode == "import" and a.services.files)
+        if not imported.is_empty() {
+            ui.NavSection("Import from") {
+                for a in imported {
+                    ui.NavItem("cloud-account:{a.id}", a.name, icon: .cloud) {
+                        on select: open_cloud(f, a.id, a.name)
                     }
                 }
             }
@@ -3139,6 +3368,75 @@ view entry_card(s: Session, e: Entry) {
         }
         if not e.folder {
             text(size_of(e.size), role: .caption, secondary: true)
+        }
+    }
+}
+
+/// A connected cloud account as a panel over the folder: where in the account the person is, what
+/// the folder holds, the entries chosen to bring over, and the folder on this computer they land
+/// in. A folder opens; a file is chosen, and a press again lets it go.
+view cloud_panel(f: Files, s: Session, c: Cloud) {
+    stack(padding: .related, gap: .related) {
+        row(gap: .related, align: .center, wrap: true) {
+            ui.Icon(.cloud, size: .small, secondary: true)
+            text("Import from “{c.name}”", role: .label, fill: 1.0)
+            ui.Button("Close", icon: .x, role: .plain, size: .small) {
+                on press: close_cloud(f)
+            }
+        }
+        if c.error != "" {
+            ui.Banner(c.error, kind: .warning, icon: .triangle_alert)
+        }
+        row(gap: .tight, align: .center, wrap: true) {
+            ui.Button("Up", icon: .arrow_up, role: .plain, size: .small) {
+                on press: cloud_up(f)
+            }
+            text(
+                if c.folder == "" { "The top of the account" } else { "Inside a folder" },
+                role: .caption,
+                secondary: true,
+            )
+        }
+        if c.entries.is_empty() and c.error == "" {
+            ui.Text("This folder is empty.", role: .caption, secondary: true)
+        }
+        for item in c.entries {
+            if c.chosen.contains(item.key) {
+                ui.ListRow(
+                    title: item.name,
+                    icon: if item.folder { .folder } else { .file },
+                    secondary: if item.folder { "Folder" } else { size_of(item.size) },
+                    mark: .check,
+                ) {
+                    on activate: if item.folder {
+                        enter_cloud(f, item.key, item.name)
+                    } else { choose_cloud(f, item.key) }
+                }
+            } else {
+                ui.ListRow(
+                    title: item.name,
+                    icon: if item.folder { .folder } else { .file },
+                    secondary: if item.folder { "Folder" } else { size_of(item.size) },
+                ) {
+                    on activate: if item.folder {
+                        enter_cloud(f, item.key, item.name)
+                    } else { choose_cloud(f, item.key) }
+                }
+            }
+        }
+        row(gap: .related, align: .center, wrap: true) {
+            text("Imports into “{name_of(s.here)}”", role: .caption, secondary: true, fill: 1.0)
+            ui.Button(
+                if c.chosen.is_empty() {
+                    "Import"
+                } else {
+                    "Import {c.chosen.len()} into “{name_of(s.here)}”"
+                },
+                icon: .download,
+                role: .primary,
+            ) {
+                on press: import_cloud(f)
+            }
         }
     }
 }

@@ -271,6 +271,11 @@ workspace = true
 # The host's wake and stop, events its wait watches beside its pipes.
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }
 
+[target.'cfg(unix)'.dependencies]
+# The cloud accounts' file service: a cloud import lists a connected account's own folders and
+# reads each item through it, as the account's mount does.
+tilo-fs-client = { version = "0.1.0", path = "../../core/tilo-fs-client" }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The window plays a playback's outputs through the one host, so the cast stacks link here.
 media = { package = "tilo-media", path = "../../engines/tilo-media", features = ["cast"], optional = true }
