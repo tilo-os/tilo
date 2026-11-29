@@ -14,7 +14,7 @@ use tilo_actions::remote::{
 use tilo_actions::{ActionAddress, ActionOutput};
 
 use crate::language::files_support::{
-    Session, content_at, content_bytes, keeps, kept_when, put, said, tree_if_kept, varied,
+    Session, content_at, content_bytes, keeps, put, said, tree_if_kept, varied,
 };
 use crate::language::host::{self, Host};
 
