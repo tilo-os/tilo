@@ -82,13 +82,19 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
             }
             if dock_takes_room {
                 // The dock's own height, under the band: `fill` here would share the shell's
-                // height between the dock and the windows.
-                row(
-                    align: .center,
-                    distribute: .center,
-                    padding: if s.dock_fit == .floating { .related } else { .none },
-                ) {
-                    dock_ground(s, .bottom)
+                // height between the dock and the windows. The readout rides its column, a
+                // related gap above it, so it answers over the dock's real height.
+                stack(gap: .related) {
+                    if device.osd.placement != "top" {
+                        osd_pill()
+                    }
+                    row(
+                        align: .center,
+                        distribute: .center,
+                        padding: if s.dock_fit == .floating { .related } else { .none },
+                    ) {
+                        dock_ground(s, .bottom)
+                    }
                 }
             }
         }
@@ -105,14 +111,19 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
             and not dock_takes_room
             and (not side_takes_room or s.dock_edge == .bottom or s.dock_edge == .top) {
             if s.dock_edge == .bottom {
-                row(
-                    at: .bottom,
-                    fill,
-                    align: .center,
-                    distribute: .center,
-                    padding: if s.dock_fit == .floating { .related } else { .none },
-                ) {
-                    dock_ground(s, .bottom)
+                stack(at: .bottom, fill, gap: .related) {
+                    if device.osd.placement != "top" {
+                        osd_pill()
+                    }
+                    row(
+                        at: .bottom,
+                        fill,
+                        align: .center,
+                        distribute: .center,
+                        padding: if s.dock_fit == .floating { .related } else { .none },
+                    ) {
+                        dock_ground(s, .bottom)
+                    }
                 }
             } else if s.dock_edge == .top {
                 row(
@@ -150,10 +161,12 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
         if device.overlays.here == "people" and space.compact and sheet_here() {
             people(fill)
         }
-        // The hardware keys' answer stands over all of it, at the foot of the screen, for the
-        // moment after the last key. The call carries the anchor: a view call is a layer of its
-        // own, so where its foot sits is the caller's to say, not the view's root.
-        osd_readout(at: if device.osd.placement == "top" { .top } else { .bottom })
+        // The hardware keys' answer stands over all of it, where a dock does not take the foot:
+        // at the foot of the screen, or at the top while the person types where it would stand.
+        // A bottom dock keeps its own column, above.
+        if not dock_shows(s) or s.dock_edge != .bottom or device.osd.placement == "top" {
+            osd_readout(at: if device.osd.placement == "top" { .top } else { .bottom })
+        }
         // A tablet pad's map, while the person holds the button that shows it: over everything
         // and in the way of nothing, so the pen goes on drawing where it was.
         pad_map_card()
