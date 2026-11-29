@@ -1696,17 +1696,24 @@ pub(crate) fn own_lines(session: &Arc<Daemon>) -> crate::device::processes::OwnL
 fn watch_shell_stalls() {
     tilo_liveness::install_capture_handler();
     tilo_app_host::shell::watch_stuck_calls(std::sync::Arc::new(|asking: &str| {
-        let mut shown = String::new();
-        for thread in tilo_liveness::dump_threads() {
-            let _ = std::fmt::Write::write_fmt(
-                &mut shown,
-                format_args!(
-                    "\nthread {} {} {} waits in {}:\n{}",
-                    thread.tid, thread.name, thread.state, thread.wait, thread.backtrace
-                ),
+        // One line a thread, so every stack stands as a line a reader of a failed test's log
+        // keeps, rather than lines of a block whose head alone reads.
+        let threads = tilo_liveness::dump_threads();
+        tracing::warn!(
+            asking,
+            threads = threads.len(),
+            "a shell's call is stuck: the daemon's threads"
+        );
+        for thread in threads {
+            tracing::warn!(
+                tid = thread.tid,
+                name = %thread.name,
+                state = %thread.state,
+                wait = %thread.wait,
+                backtrace = %thread.backtrace,
+                "a daemon thread while the call is stuck"
             );
         }
-        tracing::warn!(asking, threads = %shown, "a shell's call is stuck: the daemon's threads");
     }));
 }
 

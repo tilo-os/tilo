@@ -186,6 +186,51 @@ pub(super) async fn sleep_until(deadline: Option<std::time::Instant>) {
     }
 }
 
+/// Say where the broker's local set waits: a task of its own beats five times a second, and a
+/// thread beside it dumps every thread of the daemon when the beat stops for long. A call the
+/// daemon owes an answer for is not always the one that parks the set: this names the set's own
+/// stall, wherever it is.
+fn beat_beside_the_local_set(quit: &Arc<std::sync::atomic::AtomicBool>) {
+    /// How often the local set says it still runs.
+    const BEAT: Duration = Duration::from_millis(250);
+    /// How often the thread beside it looks.
+    const WATCH: Duration = Duration::from_secs(1);
+    /// How long the beat may stop before the daemon says where it waits.
+    const STALLED: Duration = Duration::from_secs(4);
+    let beat = Arc::new(std::sync::Mutex::new(tilo_clock::now()));
+    {
+        let beat = Arc::clone(&beat);
+        tokio::task::spawn_local(async move {
+            loop {
+                *beat
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = tilo_clock::now();
+                tokio::time::sleep(BEAT).await;
+            }
+        });
+    }
+    let quit = Arc::clone(quit);
+    let watched = std::thread::Builder::new()
+        .name("tilo-broker-watch".to_owned())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(WATCH);
+                if quit.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+                let last = *beat
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if tilo_clock::now().saturating_duration_since(last) >= STALLED {
+                    crate::shell::dumped_stall("the broker's local set has not moved");
+                }
+            }
+        });
+    if let Err(error) = watched {
+        tracing::warn!(%error, "the broker's local set has no thread beside it to say where it waits");
+    }
+}
+
 /// One run of the broker thread: start the broker's own services, then
 /// accept and drive connections until asked to quit.
 #[expect(
@@ -213,6 +258,7 @@ pub(super) async fn serve_broker_thread(
     // an input announces a change or a registered expiry comes due, not on a
     // clock. The watch wakes this turn for the first announcement
     // after it is armed; the schedule coalesces the rest.
+    beat_beside_the_local_set(&quit);
     let policy_turn = Arc::new(tokio::sync::Notify::new());
     let policy_watch = {
         let turn = Arc::clone(&policy_turn);
