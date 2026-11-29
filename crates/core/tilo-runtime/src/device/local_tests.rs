@@ -1775,6 +1775,86 @@ fn a_launched_apps_line_watches_the_workspace_as_the_persons_session_does() {
     app.wait().unwrap();
 }
 
+const OTHERS_CALLS_TEST: &str =
+    "device::local::tests::a_launched_apps_watch_never_carries_a_call_on_records_it_may_not_read";
+
+/// What the event stream `answer` says until `seen` holds of what it said so far, or `quiet`
+/// passes with nothing more said: everything it said.
+fn heard_until(
+    answer: &std::sync::mpsc::Receiver<tilo_action_line::ApiHeard>,
+    quiet: std::time::Duration,
+    seen: impl Fn(&str) -> bool,
+) -> String {
+    let mut heard = String::new();
+    while let Ok(tilo_action_line::ApiHeard::Piece(piece)) = answer.recv_timeout(quiet) {
+        heard.push_str(&String::from_utf8_lossy(&piece));
+        if seen(&heard) {
+            break;
+        }
+    }
+    heard
+}
+
+/// A launched app watches the workspace with its own grants, never its person's: the person's
+/// call on records the app holds no grant for reaches the person's watch, and the app's watch
+/// says nothing of it, neither the call nor what it was asked with.
+#[test]
+fn a_launched_apps_watch_never_carries_a_call_on_records_it_may_not_read() {
+    const ASKED_WITH: &str = "asked-with-words-only-its-person-reads";
+    let Some(root) = isolated_root(OTHERS_CALLS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the workspace");
+    let probe = probe(tilo_actions::ConfirmationPolicy::default());
+    daemon.provide(ASKS, Arc::clone(&probe) as _);
+    let socket = native_endpoint(&daemon, &root);
+    let person = session_client(&daemon, &socket, 4100);
+    let mut app = a_process();
+    daemon.apps().record_started(app.id(), APP, &workspace);
+    let apps = own_line(&daemon, (app.id(), APP, &workspace));
+
+    let watch = format!("/v1/workspaces/{workspace}/events");
+    let (_, theirs) = person
+        .api_request("GET", &watch, Vec::new(), b"")
+        .expect("the person's session watches");
+    let (_, its) = apps
+        .api_request("GET", &watch, Vec::new(), b"")
+        .expect("the app's line watches");
+    let quiet = std::time::Duration::from_secs(3);
+    heard_until(&theirs, quiet, |_| false);
+    heard_until(&its, quiet, |_| false);
+
+    let publish = format!("/v1/workspaces/{workspace}/resources/probe/actions/publish");
+    let body = serde_json::json!({ "note": ASKED_WITH }).to_string();
+    let (status, called) = api_bytes(&person, "POST", &publish, Vec::new(), body.as_bytes());
+    let called: Value = serde_json::from_slice(&called).unwrap_or(Value::Null);
+    assert_eq!(status, 200, "the person's call runs: {called}");
+    assert_eq!(probe.asked().len(), 1);
+    let invocation = called["invocation"]
+        .as_str()
+        .expect("the call names its invocation")
+        .to_owned();
+
+    let told = heard_until(&theirs, tilo_test_env::hang_bound(), |heard| {
+        heard.contains(&invocation)
+    });
+    assert!(
+        told.contains(&invocation),
+        "the person's watch carries their call: {told}"
+    );
+    let told = heard_until(&its, quiet, |_| false);
+    for secret in [invocation.as_str(), ASKED_WITH, "publish"] {
+        assert!(
+            !told.contains(secret),
+            "the app's watch carries nothing of a call on records it may not read ({secret}): {told}"
+        );
+    }
+
+    app.kill().unwrap();
+    app.wait().unwrap();
+}
+
 const DEVICES_TEST: &str =
     "device::local::tests::a_daemon_founds_its_person_workspace_and_lists_itself_in_their_devices";
 
