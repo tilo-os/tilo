@@ -1849,7 +1849,9 @@ view book_window(book: Book) {
         // the rows list in.
         content: {
             if let c = opened {
-                contact_page(c)
+                std.document_page {
+                    contact_page_body(c)
+                }
             }
         }
     }
@@ -2020,112 +2022,117 @@ view contact_row(c: Contact) {
 /// A contact's own page: their name, how to reach them, where they live and what they are part
 /// of, every part of it a control that writes the contact as it is typed.
 view contact_page(c: Contact) {
-    let book = root Book
     std.document(c) {
-        stack(gap: .group) {
-            stack(gap: .related) {
-                row(gap: .related, align: .center) {
-                    ui.Avatar(name: c.name, picture: c.photo)
-                    ui.TextInput(bind: c.name, title: true, placeholder: "Name", fill) {
-                        on blur: refresh_priority(root Book, c)
-                        on submit: refresh_priority(root Book, c)
-                    }
-                    ui.Button(
-                        "Favorite",
-                        icon: .star,
-                        icon_only: true,
-                        role: .plain,
-                        toggled: c.favorite,
-                    ) {
-                        on press: favorite(c)
-                    }
+        contact_page_body(c)
+    }
+}
+
+/// The writing of a contact's page: their name, how to reach them, where they live and what they
+/// are part of, every part of it a control that writes the contact as it is typed. A window of the
+/// card alone gives it a shell (`std.document`); a window that lists the book beside it gives the
+/// card the content column's page, so the list stays where it was.
+view contact_page_body(c: Contact) {
+    let book = root Book
+    stack(gap: .group) {
+        stack(gap: .related) {
+            row(gap: .related, align: .center) {
+                ui.Avatar(name: c.name, picture: c.photo)
+                ui.TextInput(bind: c.name, title: true, placeholder: "Name", fill) {
+                    on blur: refresh_priority(root Book, c)
+                    on submit: refresh_priority(root Book, c)
                 }
-                std.origin(c)
+                ui.Button(
+                    "Favorite",
+                    icon: .star,
+                    icon_only: true,
+                    role: .plain,
+                    toggled: c.favorite,
+                ) {
+                    on press: favorite(c)
+                }
             }
-            std.body() {
-                field("Organization") {
-                    ui.TextInput(bind: c.org, placeholder: "Where they work")
+            std.origin(c)
+        }
+        std.body() {
+            field("Organization") {
+                ui.TextInput(bind: c.org, placeholder: "Where they work")
+            }
+            field("Job title") {
+                ui.TextInput(bind: c.role, placeholder: "What they do there")
+            }
+            field("Website") {
+                row(gap: .tight, align: .center) {
+                    ui.TextInput(bind: c.website, placeholder: "https://", fill)
+                    // The address is a link where it stands, so a person opens the page
+                    // from the field that holds it rather than a second line repeating it.
+                    if not c.website.trim().is_empty() {
+                        ui.Link(c.website, label: "Open")
+                    }
                 }
-                field("Job title") {
-                    ui.TextInput(bind: c.role, placeholder: "What they do there")
-                }
-                field("Website") {
-                    row(gap: .tight, align: .center) {
-                        ui.TextInput(bind: c.website, placeholder: "https://", fill)
-                        // The address is a link where it stands, so a person opens the page
-                        // from the field that holds it rather than a second line repeating it.
-                        if not c.website.trim().is_empty() {
-                            ui.Link(c.website, label: "Open")
+            }
+            field("Birthday") {
+                ui.DatePicker(bind: c.birthday)
+            }
+            // A birthday many address books keep without its year: the day is the person's,
+            // and it falls on that day every year.
+            if c.birthday != .none {
+                stack(gap: .tight) {
+                    ui.ToggleGroup(
+                        selected: if c.birthday_year { 0 } else { 1 },
+                        caption: "The year",
+                    ) {
+                        ui.Segment("Part of it") {
+                            on press: keep_birthday_year(c, true)
+                        }
+                        ui.Segment("Left out") {
+                            on press: keep_birthday_year(c, false)
+                        }
+                    }
+                    // A day kept without its year reads as the day it falls on every year.
+                    if not c.birthday_year {
+                        if let day = c.birthday {
+                            let month = month_word(day.month())
+                            let on = day.day().to_text()
+                            text("{month} {on}", role: .caption, secondary: true)
                         }
                     }
                 }
-                field("Birthday") {
-                    ui.DatePicker(bind: c.birthday)
+            }
+            section("Phones") {
+                phones(c)
+            }
+            section("Email") {
+                emails(c)
+            }
+            section("Addresses") {
+                addresses(c)
+            }
+            section("Groups") {
+                groups(book, c)
+            }
+            // Who this card is in the workspace's directory, and the accounts the apps reach
+            // them on: the review that binds one is the directory's own.
+            section("Connected accounts") {
+                associations(c)
+            }
+            if not twins(book, c).is_empty() {
+                // A merge takes the review away and moves the card's rows: the section
+                // leaves at the calm pace, and the list follows the rows at its own.
+                section("Possibly the same person", motion: .calm) {
+                    duplicates(book, c)
                 }
-                // A birthday many address books keep without its year: the day is the person's,
-                // and it falls on that day every year.
-                if c.birthday != .none {
-                    stack(gap: .tight) {
-                        ui.ToggleGroup(
-                            selected: if c.birthday_year { 0 } else { 1 },
-                            caption: "The year",
-                        ) {
-                            ui.Segment("Part of it") {
-                                on press: keep_birthday_year(c, true)
-                            }
-                            ui.Segment("Left out") {
-                                on press: keep_birthday_year(c, false)
-                            }
-                        }
-                        // A day kept without its year reads as the day it falls on every year.
-                        if not c.birthday_year {
-                            if let day = c.birthday {
-                                let month = month_word(day.month())
-                                let on = day.day().to_text()
-                                text("{month} {on}", role: .caption, secondary: true)
-                            }
-                        }
+            }
+            section("Notes") {
+                ui.BlockEditor(bind: c.notes, placeholder: "Anything worth remembering about them")
+            }
+            std.after_body {
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.Button("Delete this contact", icon: .trash, role: .destructive) {
+                        on press: delete(book, c, contacts.directory)
                     }
                 }
-                section("Phones") {
-                    phones(c)
-                }
-                section("Email") {
-                    emails(c)
-                }
-                section("Addresses") {
-                    addresses(c)
-                }
-                section("Groups") {
-                    groups(book, c)
-                }
-                // Who this card is in the workspace's directory, and the accounts the apps reach
-                // them on: the review that binds one is the directory's own.
-                section("Connected accounts") {
-                    associations(c)
-                }
-                if not twins(book, c).is_empty() {
-                    // A merge takes the review away and moves the card's rows: the section
-                    // leaves at the calm pace, and the list follows the rows at its own.
-                    section("Possibly the same person", motion: .calm) {
-                        duplicates(book, c)
-                    }
-                }
-                section("Notes") {
-                    ui.BlockEditor(
-                        bind: c.notes,
-                        placeholder: "Anything worth remembering about them",
-                    )
-                }
-                std.after_body {
-                    row(gap: .related, align: .center, wrap: true) {
-                        ui.Button("Delete this contact", icon: .trash, role: .destructive) {
-                            on press: delete(book, c, contacts.directory)
-                        }
-                    }
-                    std.linked(c, compact: true)
-                    std.history(c)
-                }
+                std.linked(c, compact: true)
+                std.history(c)
             }
         }
     }

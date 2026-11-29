@@ -352,6 +352,8 @@ d-6o6vmpkz = Adressbuchfenster
 d-dfmc6gmk = Kontaktzeile
 
 d-nhhj3wnt = Kontaktseite
+
+d-z4nzsmh2 = Kontaktseite
     .w-name = Name
     .w-favorite = Favorit
     .w-organization = Organisation
