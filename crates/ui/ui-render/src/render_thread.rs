@@ -2343,13 +2343,59 @@ mod retained_damage_tests {
 }
 
 fn startup_app_name() -> String {
-    std::env::var("TILO_PACKAGE_ID").ok().unwrap_or_else(|| {
-        std::env::current_exe()
-            .ok()
-            .and_then(|path| {
-                path.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "unknown".to_owned())
-    })
+    let executable = std::env::current_exe().ok().and_then(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    });
+    startup_app_name_from(
+        std::env::var("TILO_PACKAGE_ID").ok(),
+        tilo_startup_metrics::launched_app(),
+        executable,
+    )
+}
+
+/// The name a startup line gives this process: the launcher's `TILO_PACKAGE_ID` where it set one,
+/// else the app the launch named, else the executable (a developer's build is named after it). A
+/// phone, whose own launch starts it, has neither of the first two but the launch's name.
+fn startup_app_name_from(
+    package: Option<String>,
+    launched: Option<&str>,
+    executable: Option<String>,
+) -> String {
+    package
+        .or_else(|| launched.map(str::to_owned))
+        .or(executable)
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+#[cfg(test)]
+mod startup_name_tests {
+    use super::startup_app_name_from;
+
+    #[test]
+    fn a_startup_line_names_the_app_the_launch_named() {
+        assert_eq!(
+            startup_app_name_from(
+                None,
+                Some("so.tilo.phone"),
+                Some("app_process64".to_owned())
+            ),
+            "so.tilo.phone",
+            "a launch that names its app is named, not the process the platform started"
+        );
+        assert_eq!(
+            startup_app_name_from(
+                Some("dev.example.notes".to_owned()),
+                Some("so.tilo.phone"),
+                Some("app_process64".to_owned())
+            ),
+            "dev.example.notes",
+            "the launcher's package id stands where it set one"
+        );
+        assert_eq!(
+            startup_app_name_from(None, None, Some("tilo-session".to_owned())),
+            "tilo-session",
+            "a launch that names nothing falls back to its executable"
+        );
+    }
 }

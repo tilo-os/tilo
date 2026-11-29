@@ -573,6 +573,7 @@ pub fn bind_window_process(app: &str, title: &str) {
 /// Run the standard app lifecycle using `std::env::args`.
 #[cfg(feature = "host")]
 pub fn run(spec: &LaunchSpec) -> Result<(), LaunchError> {
+    tilo_startup_metrics::name_launched_app(spec.app_id());
     tilo_startup_metrics::init();
     let _startup_metrics = tilo_startup_metrics::ScopedDumper;
     tilo_startup_metrics::mark("app-launch-start");

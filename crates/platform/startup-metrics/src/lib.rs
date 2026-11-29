@@ -866,6 +866,21 @@ pub fn init_in_memory() {
     METRICS.get_or_init(|| Some(Metrics::start(None, None)));
 }
 
+static LAUNCHED_APP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Name the app this process launches: the launch knows it (a `LaunchSpec` carries it), where a
+/// process the platform starts itself has neither the launcher's `TILO_PACKAGE_ID` nor an
+/// executable named after the app. The first name stands; a process launches one app.
+pub fn name_launched_app(app: &str) {
+    let _ = LAUNCHED_APP.set(app.to_owned());
+}
+
+/// The app [`name_launched_app`] named, [`summary_line`]'s name where the caller has no better.
+#[must_use]
+pub fn launched_app() -> Option<&'static str> {
+    LAUNCHED_APP.get().map(String::as_str)
+}
+
 /// Take every mark made so far, and answer those named with `prefix` made at or after
 /// `since_epoch_us`, each with when it was made, in microseconds since the Unix epoch, oldest
 /// first: a process that reads its marks back for each step it says keeps none past it. Empty
