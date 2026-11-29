@@ -60,6 +60,7 @@ fn a_page_that_narrows_lays_its_view_out_again_through_the_daemon() {
                 },
                 signed: None,
                 invoker: None,
+                press: None,
             };
             let narrowed = window.act(&resize()).expect("the window takes the size");
             let again = window.act(&resize()).expect("the window takes it again");

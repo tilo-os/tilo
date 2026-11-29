@@ -25,6 +25,9 @@ use tilo_workspace_service::app_serving::PageAct;
 
 use crate::language::host;
 
+/// A browser's key and the certificate its person gave it.
+type Browser = (ed25519_dalek::SigningKey, tilo_user_identity::DeviceCert);
+
 /// The Migrations app.
 const MIGRATE: &str = "so.tilo.migrate";
 /// The type of the Migrations app's records of one source each.
@@ -140,6 +143,34 @@ pub(crate) async fn answer(host: &host::Host, record: &str, resolution: &str) {
         .await
         .expect("the dispatch answers")
         .unwrap_or_else(|error| panic!("the person's answer is taken: {error:?}"));
+}
+
+/// The person lets Migrate drive this device, as Settings › Access does: a page is shown on
+/// another of her devices, so what its presses ask of this device's engine through the app goes
+/// as far as the workspace's grant naming the app here, as from any other device of hers.
+async fn lets_migrate_drive_this_device(host: &host::Host) {
+    // The engine's resource is this device's: `devices/<key>/migrate`.
+    let engine = engine(host);
+    let device = engine
+        .split('/')
+        .nth(1)
+        .and_then(|key| hex::decode(key).ok())
+        .and_then(|key| <[u8; 32]>::try_from(key).ok())
+        .unwrap_or_else(|| panic!("the engine is a device's: {engine}"));
+    let grant = tilo_action_policy::roles::drive_grant(
+        host.workspace(),
+        MIGRATE,
+        &device,
+        tilo_action_types::KindSet::ALL,
+        tilo_action_policy::Grantee::person(host.person().to_owned()),
+    );
+    tilo_workspace_service::workspaces::fixtures::answer_grant(
+        host.daemon().workspaces(),
+        host.workspace(),
+        grant,
+    )
+    .await
+    .expect("the person lets Migrate drive this device");
 }
 
 /// The invocations the workspace's list holds, as its record reads them.
@@ -269,12 +300,10 @@ impl Window {
         .unwrap()
     }
 
-    /// Wait until the page shows `words`, answering the calls that wait for the person on the
-    /// way: a press that makes a step of the device asks them first.
+    /// Wait until the page shows `words`.
     async fn shows(&self, words: &str) -> String {
-        let deadline = tilo_test_env::hang_deadline();
+        let deadline = std::time::Instant::now() + STEP;
         loop {
-            approve_waiting(&self.host).await;
             let body = self.body().await;
             if body.contains(words) {
                 return body;
@@ -288,33 +317,29 @@ impl Window {
         }
     }
 
-    /// Answer the calls waiting for their person while `press` runs, as they do on their own
-    /// screen: an action the page presses may make a step of the device, which Tilo asks them
-    /// about before it leaves their device.
-    fn answering(
-        host: std::sync::Arc<host::Host>,
-    ) -> (
-        std::sync::Arc<std::sync::atomic::AtomicBool>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let watching = std::sync::Arc::clone(&stop);
-        let answering = tokio::spawn(async move {
-            // The press starts the call the person may be asked about: it is asked once that
-            // call is under way, not before it was made.
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            while !watching.load(std::sync::atomic::Ordering::Relaxed) {
-                if approve_waiting(&host).await {
-                    continue;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        });
-        (stop, answering)
+    /// Act on the control `find` picks on the page, as a click, Space or a screen reader does,
+    /// signed by the browser `signer` holds as its page script signs each act, or unsigned:
+    /// whether the page took it.
+    async fn act(
+        &self,
+        what: &str,
+        action: PageAction,
+        find: fn(&str, &str) -> Option<u32>,
+        signer: Option<Browser>,
+    ) -> Result<(), String> {
+        self.act_for(what, action, find, signer, None).await
     }
 
-    /// Act on the control `find` picks on the page, as a click, Space or a screen reader does.
-    async fn act(&self, what: &str, action: PageAction, find: fn(&str, &str) -> Option<u32>) {
+    /// [`Self::act`], signing the press for the call `call` hashes in place of the one the page
+    /// says the control runs, when it is given.
+    async fn act_for(
+        &self,
+        what: &str,
+        action: PageAction,
+        find: fn(&str, &str) -> Option<u32>,
+        signer: Option<Browser>,
+        call: Option<String>,
+    ) -> Result<(), String> {
         let (daemon, (caller, cert), workspace, migration, what) = (
             self.host.daemon(),
             self.host.browser(),
@@ -322,8 +347,8 @@ impl Window {
             self.migration.clone(),
             what.to_owned(),
         );
-        let (answered, answering) = Self::answering(std::sync::Arc::clone(&self.host));
-        let pressed = tokio::task::spawn_blocking(move || {
+        let host = std::sync::Arc::clone(&self.host);
+        tokio::task::spawn_blocking(move || {
             let pages = daemon
                 .pages()
                 .expect("the daemon serves its workspace's pages");
@@ -337,36 +362,53 @@ impl Window {
                     show: migration,
                 },
             ))
-            .expect("the migration's page opens");
+            // A browser the person revoked opens no page to act on.
+            .map_err(|refused| format!("{refused:?}"))?;
             let control = find(&opened.body, &what)
                 .unwrap_or_else(|| panic!("the window has no {what:?}: {}", opened.body));
-            settled(pages.act(
-                id,
-                opened.page,
-                Some(PageAct {
-                    id: control,
-                    target: None,
-                    action,
-                    signed: None,
-                }),
-            ))
-            .unwrap_or_else(|refused| panic!("{what:?} is taken: {refused:?}"));
+            // The call the control runs, as the page says it (`data-c`), is signed with a press,
+            // as the page script signs it.
+            let mut act = json!({"id": control, "target": null, "action": action});
+            let call = call.or_else(|| {
+                elements(&opened.body)
+                    .find(|(number, _, _)| *number == control)
+                    .and_then(|(_, tag, _)| attribute(tag, "data-c"))
+                    .map(str::to_owned)
+            });
+            if let Some(call) = call {
+                act["call"] = json!(call);
+            }
+            let signed = signer.map(|browser| Box::new(host.signs(&browser, &opened.app, &act)));
+            let act = PageAct {
+                id: control,
+                target: None,
+                action,
+                signed,
+            };
+            let acted = settled(pages.act(id, opened.page, Some(act)));
             pages.close(id, opened.page);
+            acted.map(drop).map_err(|refused| format!("{refused:?}"))
         })
-        .await;
-        answered.store(true, std::sync::atomic::Ordering::Relaxed);
-        let _ = answering.await;
-        pressed.unwrap();
+        .await
+        .expect("the act ends")
     }
 
     /// Press the button labelled `label`.
     async fn press(&self, label: &str) {
-        self.act(label, PageAction::Activate, button_labelled).await;
+        let signer = Some(self.host.browser_key());
+        let pressed = self.act(label, PageAction::Activate, button_labelled, signer);
+        pressed
+            .await
+            .unwrap_or_else(|refused| panic!("{label:?} is taken: {refused}"));
     }
 
     /// Mark or clear the box of the item `title`.
     async fn check(&self, title: &str) {
-        self.act(title, PageAction::Toggle, box_of).await;
+        let signer = Some(self.host.browser_key());
+        let checked = self.act(title, PageAction::Toggle, box_of, signer);
+        checked
+            .await
+            .unwrap_or_else(|refused| panic!("{title:?} is taken: {refused}"));
     }
 }
 
@@ -387,6 +429,7 @@ fn an_agent_and_the_window_drive_one_migration_on_the_device() {
         let home = PathBuf::from(std::env::var_os("HOME").expect("the test's home"));
         tilo_migrate::thunderbird::fixture::write_sample_profile(&home);
         host.daemon().serve_migrations();
+        lets_migrate_drive_this_device(host.as_ref()).await;
         let engine = engine(host.as_ref());
         let agent = host.agent();
 
@@ -470,10 +513,12 @@ fn an_agent_and_the_window_drive_one_migration_on_the_device() {
             if chosen(&status) == [book.clone()] {
                 break;
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the window's choice never reaches the device: {status:#}"
-            );
+            if std::time::Instant::now() >= deadline {
+                let ran = listed(&host).await;
+                panic!(
+                    "the window's choice never reaches the device: {status:#}\nthe workspace ran: {ran:#?}"
+                );
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let body = window.body().await;
@@ -569,6 +614,7 @@ fn a_person_picks_a_source_from_the_list_and_brings_it_in() {
         let home = PathBuf::from(std::env::var_os("HOME").expect("the test's home"));
         tilo_migrate::thunderbird::fixture::write_sample_profile(&home);
         host.daemon().serve_migrations();
+        lets_migrate_drive_this_device(host.as_ref()).await;
 
         let list = Window {
             migration: None,
@@ -672,6 +718,147 @@ fn a_person_picks_a_source_from_the_list_and_brings_it_in() {
     });
 }
 
+/// A press on the page is decided as whoever signed it, on the device they signed it on: the
+/// person's own signed act from her browser chooses at once, asking nothing; another member's is
+/// decided as that member; an unsigned act from the same browser is the app's own call, which
+/// waits for the person; one she signed for another call than the control runs is refused; and
+/// one whose signature does not check, or whose device the person revoked, is refused.
+#[test]
+fn a_press_on_the_page_is_decided_as_whoever_signed_it() {
+    host::run_with(&["migrate"], |host| async move {
+        host.install_app(MIGRATE).await;
+        let home = PathBuf::from(std::env::var_os("HOME").expect("the test's home"));
+        tilo_migrate::thunderbird::fixture::write_sample_profile(&home);
+        host.daemon().serve_migrations();
+        lets_migrate_drive_this_device(host.as_ref()).await;
+        let (engine, agent) = (engine(host.as_ref()), host.agent());
+        let review = json!({"source": "thunderbird"});
+        let found = agent_does_approved(host.as_ref(), &agent, &engine, "review", &review).await;
+        let (calendar, title) = item_of(&found.expect("the agent reviews"), "calendar");
+        let window = Window {
+            migration: Some(migration(host.as_ref()).await),
+            host: std::sync::Arc::clone(&host),
+        };
+        window.shows(&title).await;
+        let status = || agent_does_approved(host.as_ref(), &agent, &engine, "status", &review);
+
+        // Unsigned, the act is the app reaching out by itself: it waits for her, and nothing
+        // is chosen.
+        let asked = waiting(&host).await;
+        let acted = window.act(&title, PageAction::Toggle, box_of, None).await;
+        assert!(acted.is_ok(), "{acted:?}");
+        eventually(&host, "the unsigned act waits for her", async || {
+            waiting(&host).await != asked
+        })
+        .await;
+        assert!(chosen(&status().await.expect("it reads")).is_empty());
+
+        // A signature that does not check is refused at the page.
+        let mut forged = host.browser_key();
+        forged.1.device_label = "Not Ada's browser".to_owned();
+        let acted = window
+            .act(&title, PageAction::Toggle, box_of, Some(forged))
+            .await;
+        assert!(acted.is_err(), "a forged act is refused: {acted:?}");
+
+        // Her own signed press from her browser chooses at once: nothing more waits for her.
+        let asked = waiting(&host).await;
+        window.check(&title).await;
+        eventually(&host, "her press chooses the calendar", async || {
+            chosen(&status().await.expect("the agent reads it")) == [calendar.clone()]
+        })
+        .await;
+        assert_eq!(
+            waiting(&host).await,
+            asked,
+            "her own press asks her nothing"
+        );
+
+        // A press she signed for another call than the one the box runs is spent on that call,
+        // which the device refuses: it neither runs as her nor waits for her. Her next press of
+        // the box, signed for the call it runs, clears it, so the refused one changed nothing.
+        let elsewhere = tilo_actions::remote::press_call(
+            &tilo_actions::ActionAddress::new(&engine, "review"),
+            &tilo_actions::remote::InvokeArgument::None,
+        );
+        let signer = Some(host.browser_key());
+        let acted = window.act_for(&title, PageAction::Toggle, box_of, signer, Some(elsewhere));
+        assert!(
+            acted.await.is_ok(),
+            "the page takes the act, signed as it is"
+        );
+        window.check(&title).await;
+        eventually(&host, "her press clears the calendar", async || {
+            chosen(&status().await.expect("the agent reads it")).is_empty()
+        })
+        .await;
+        assert_eq!(
+            waiting(&host).await,
+            asked,
+            "the refused press asks her nothing"
+        );
+        window.check(&title).await;
+        eventually(&host, "her press chooses the calendar", async || {
+            chosen(&status().await.expect("the agent reads it")) == [calendar.clone()]
+        })
+        .await;
+
+        // Bo's signed press is decided as Bo, on his browser: Migrations drives this computer on
+        // her grant, not his, so what his press asks of it waits for his yes, never hers.
+        let member = tilo_peer_state::join::Role::Editor;
+        let (_, bo, bo_root) = host.other_member("Bo", host.workspace(), member).await;
+        let capabilities = tilo_user_identity::DeviceCapabilities::member();
+        let bos = host::certified(&bo_root, bo.user_public_key, "Bo's browser", capabilities);
+        let bo_id = hex::encode(bo.user_public_key);
+        let acted = window
+            .act(&title, PageAction::Toggle, box_of, Some(bos))
+            .await;
+        assert!(acted.is_ok(), "{acted:?}");
+        eventually(&host, "Bo's press asks Bo", async || {
+            listed(&host).await.iter().any(|invocation| {
+                invocation.status == InvocationStatus::Waiting
+                    && invocation.person.as_deref() == Some(bo_id.as_str())
+            })
+        })
+        .await;
+
+        // Once she revokes her browser, its signed acts are refused.
+        host.revoke(host.browser_key().1.device_public_key).await;
+        let acted = window
+            .act(&title, PageAction::Toggle, box_of, Some(host.browser_key()))
+            .await;
+        assert!(
+            acted.is_err(),
+            "a revoked device's act is refused: {acted:?}"
+        );
+    });
+}
+
+/// Wait until `done` answers true, as one step of a test waits: one that never does fails saying
+/// what never happened and what the workspace ran meanwhile.
+async fn eventually(host: &host::Host, what: &str, mut done: impl AsyncFnMut() -> bool) {
+    let deadline = std::time::Instant::now() + STEP;
+    while !done().await {
+        if std::time::Instant::now() >= deadline {
+            let ran = listed(host).await;
+            panic!("{what} never happened: the workspace ran {ran:#?}");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// How long one step of a test waits for what it did to show: long past what a step takes, and
+/// short enough that a step that never ends says so before the test's own time runs out.
+const STEP: Duration = Duration::from_secs(120);
+
+/// How many calls wait for the person.
+async fn waiting(host: &host::Host) -> usize {
+    let listed = listed(host).await.into_iter();
+    listed
+        .filter(|invocation| invocation.status == InvocationStatus::Waiting)
+        .count()
+}
+
 /// One app, two windows: a window opened after the app's process runs asks the device's engine
 /// as the first did. The process starts with the first window; the second is an instance handed
 /// to it, and what that instance's first call asks of the device must arrive there too.
@@ -682,6 +869,7 @@ fn a_second_window_of_a_started_app_reaches_the_devices_engine() {
         let home = PathBuf::from(std::env::var_os("HOME").expect("the test's home"));
         tilo_migrate::thunderbird::fixture::write_sample_profile(&home);
         host.daemon().serve_migrations();
+        lets_migrate_drive_this_device(host.as_ref()).await;
 
         for window in 1..=2 {
             let list = Window {

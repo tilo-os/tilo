@@ -644,7 +644,7 @@ pub struct Host {
     /// their keys and devices.
     root: tilo_identity::store::SigningIdentity,
     /// The person's browser, certified the first time a page is opened in it.
-    browser: std::sync::OnceLock<DeviceCert>,
+    browser: std::sync::OnceLock<(SigningKey, DeviceCert)>,
 }
 
 impl Host {
@@ -826,16 +826,57 @@ impl Host {
     /// caller the link takes it as, and the certificate it proved.
     #[must_use]
     pub fn browser_in(&self, workspace: &str) -> (Caller, DeviceCert) {
-        let cert = self
-            .browser
-            .get_or_init(|| {
-                self.certify("Ada's browser", DeviceCapabilities::member())
-                    .1
-            })
-            .clone();
+        let cert = self.browser_key().1;
         let caller =
             tilo_workspace_service::service::local_caller(&cert).in_workspace(workspace.to_owned());
         (caller, cert)
+    }
+
+    /// The person's browser's key and certificate: what signs each act on a page, as its page
+    /// script does.
+    pub fn browser_key(&self) -> (SigningKey, DeviceCert) {
+        let made = || self.certify("Ada's browser", DeviceCapabilities::member());
+        self.browser.get_or_init(made).clone()
+    }
+
+    /// The call the browser holding `key` and `cert` signs for `act` (`{id, target, action}`)
+    /// on the page of `app` in the person's workspace, as its page script does (`signedAct`).
+    #[must_use]
+    pub fn signs(
+        &self,
+        (key, cert): &(SigningKey, DeviceCert),
+        app: &str,
+        act: &Value,
+    ) -> tilo_actions::remote::SignedCall {
+        let mut asked = call(app, ActionAddress::new(app, "act"), act);
+        let now = tilo_clock::unix_now_ns();
+        let signed = tilo_server_protocol::invocation::sign_invocation_now(
+            self.workspace(),
+            &asked,
+            cert,
+            key,
+            now,
+        );
+        asked.signed = Some(Box::new(signed.expect("the browser signs its act")));
+        tilo_actions::remote::SignedCall::of(&asked).expect("a signed call")
+    }
+
+    /// The person's root revokes their device `key`, announced from this device as every device
+    /// announces a revocation.
+    pub async fn revoke(&self, key: [u8; 32]) {
+        let mut entry = tilo_user_identity::RevocationEntry {
+            user_public_key: self.root.public_key(),
+            revoked_device_public_key: key,
+            revoked_at_ns: tilo_clock::unix_now_ns(),
+            reason: tilo_user_identity::RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        tilo_user_identity::sign_revocation_entry(&mut entry, &self.root).unwrap();
+        self.daemon()
+            .workspaces()
+            .announce_revocations(vec![entry])
+            .await
+            .unwrap();
     }
 
     /// [`Self::browser_in`] the person's workspace.
