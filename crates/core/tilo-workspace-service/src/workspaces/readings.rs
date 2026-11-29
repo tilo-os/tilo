@@ -38,10 +38,10 @@ pub(super) struct Reading {
     /// The workspace as its document described it last, by that document's heads: what every
     /// command an app sends is admitted against, built again only once the document changes.
     #[cfg_attr(
-        not(any(feature = "apps", test)),
+        not(feature = "apps"),
         expect(
             dead_code,
-            reason = "read by the workspace authority tests build; no app reads it without `apps`"
+            reason = "read by a workspace's authority when it serves apps"
         )
     )]
     described: Arc<std::sync::Mutex<Option<Described>>>,
@@ -49,10 +49,10 @@ pub(super) struct Reading {
 
 /// A workspace's description, and the heads of the document and the apps it was built from.
 #[cfg_attr(
-    not(any(feature = "apps", test)),
+    not(feature = "apps"),
     expect(
         dead_code,
-        reason = "built and read by the workspace authority tests; no app reads it without `apps`"
+        reason = "built and read by a workspace's authority when it serves apps"
     )
 )]
 struct Described {
@@ -255,10 +255,10 @@ impl Reading {
     /// heads are read under the replica's lock; the description is built again only when they
     /// or the apps the copy read it running moved, from the replica borrowed, never a copy of it.
     #[cfg_attr(
-        not(any(feature = "apps", test)),
+        not(feature = "apps"),
         expect(
             dead_code,
-            reason = "read by the workspace authority tests; no app reads it without `apps`"
+            reason = "read by a workspace's authority when it serves apps"
         )
     )]
     fn described(&self, id: WorkspaceId) -> Option<Arc<tilo_desktop_model::Workspace>> {

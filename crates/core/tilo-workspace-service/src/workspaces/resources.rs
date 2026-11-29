@@ -992,6 +992,7 @@ impl HostedWorkspace {
     /// member's surface of another version widens nothing. `surfaces` are the ones every other
     /// declaration of this store reads: a store declared from two registries in turn would find
     /// each one new and declare every type again.
+    #[cfg(feature = "apps")]
     fn ensure_surface(
         &mut self,
         surfaces: &collab_types::app_surface::Surfaces,

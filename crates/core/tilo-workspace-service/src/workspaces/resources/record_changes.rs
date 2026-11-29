@@ -5,7 +5,9 @@
 //! process holds no key and signs nothing; the broker decided the caller's read already.
 
 use automerge::{Change as AmChange, ChangeHash};
-use collab_types::store::wire::{Bytes, Command, Reply};
+use collab_types::store::wire::Command;
+#[cfg(feature = "apps")]
+use collab_types::store::wire::{Bytes, Reply};
 use tilo_resource_store::Stamp;
 
 use super::super::wanted_keys::{KeyWaits, Unkept, write_with_keys};
@@ -131,7 +133,7 @@ impl Workspaces {
     /// bring it to: none of a record the store holds nothing of. A head the record lacks is one
     /// of the app's own changes it has not handed over yet, and says nothing of what it holds
     /// besides.
-    #[cfg(any(feature = "apps", test))]
+    #[cfg(feature = "apps")]
     pub(in crate::workspaces) async fn opened_record_changes(
         &self,
         workspace: &str,

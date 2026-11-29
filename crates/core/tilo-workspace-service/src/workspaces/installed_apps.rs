@@ -159,6 +159,7 @@ impl Workspaces {
     ///
     /// # Errors
     /// This device does not keep the workspace.
+    #[cfg(feature = "apps")]
     pub(super) async fn runs_app(&self, workspace: &str, app: &str) -> Result<bool, String> {
         let state = self
             .workspace(workspace)
@@ -179,6 +180,7 @@ impl Workspaces {
     ///
     /// # Errors
     /// This device does not keep the workspace, or its member list does not read.
+    #[cfg(feature = "apps")]
     pub(super) async fn shared_with_others(&self, workspace: &str) -> Result<bool, String> {
         let state = self
             .workspace(workspace)
