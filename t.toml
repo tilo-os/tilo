@@ -6835,14 +6835,16 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-acceptance-{arch}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
+# The desktop track installs an app from Flathub, which no fixed host list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-acceptance.sh {arch} /target/os/{arch}/image /target/publish/os-dev-disk/{arch} /target/publish/os-acceptance/{arch}"
 needs = ["os-image-{arch}", "os-image-size-{arch}", "os-dev-disk-{arch}", "tilo-vm-binary-{arch}", "signing-tools"]
-image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+# The tracks boot guests through QEMU, which image-os-vm-{arch} carries with its firmware and
+# the tools they drive a disk with, so the check installs nothing at run time.
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
-isolation = "vm"
+isolation = "nested"
 outputs = ["/target/publish/os-acceptance/{arch}/**"]
 git = true
 timeout_secs = 10800
@@ -6856,13 +6858,16 @@ arch = ["x86_64", "aarch64"]
 # os-acceptance-{arch}'s desktop track alone, every four hours.
 [[check]]
 name = "os-acceptance-desktop-{arch}"
+# The track installs an app from Flathub, which no fixed host list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-acceptance.sh {arch} /target/os/{arch}/image /target/publish/os-dev-disk/{arch} /target/publish/os-acceptance-desktop/{arch}"
 needs = ["os-image-{arch}", "os-image-size-{arch}", "os-dev-disk-{arch}", "tilo-vm-binary-{arch}", "signing-tools"]
-image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+# The track boots a guest through QEMU, which image-os-vm-{arch} carries with its firmware and
+# the tools it drives a disk with, so the check installs nothing at run time.
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm", T_INPUT_TRACKS = "desktop" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
-isolation = "vm"
+isolation = "nested"
 git = true
 timeout_secs = 10800
 on = ["dispatch", "idle", "stable", "schedule:0 */4 * * *"]

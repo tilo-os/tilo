@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The OS image and its dev image as devices get them, as root in a micro-VM step with a
-# /dev/kvm of its own. Nothing here holds a secret or publishes. A release's check, and the dev
-# disk's; main's dev images need only os-dev-check-ARCH.
+# The OS image and its dev image as devices get them, in the job sandbox with a /dev/kvm of its
+# own: image-os-vm-ARCH carries the emulator, its firmware and the tools the tracks drive a disk
+# with. Nothing here holds a secret or publishes. A release's check, and the dev disk's; main's
+# dev images need only os-dev-check-ARCH.
 #
 #   os-acceptance.sh ARCH IMAGE DISK OUT   IMAGE: os-image-ARCH's layout, DISK: os-dev-disk-ARCH's
 #                                          output (the dev image installed); reports and logs into
@@ -41,15 +42,15 @@ esac
 [[ -s $disk ]] || die "no installed disk at $disk"
 [[ -c /dev/kvm ]] || die 'no /dev/kvm: the check needs requires = ["/dev/kvm"]'
 
+# image-os-vm-ARCH carries what the tracks drive a disk with, from tools/ci/packages/os-vm.txt
+# and qemu-ARCH.txt; a tool it lacks is a broken check, not a reason to reach a mirror.
 missing=()
 for p in dosfstools btrfs-progs systemd-container binutils socat qemu-img ipxe-roms-qemu sshpass \
   openssh-clients jq cryptsetup mtools zstd procps-ng "${qemu[@]}"; do
   rpm -q "$p" >/dev/null 2>&1 || missing+=("$p")
 done
-command -v podman >/dev/null || missing+=(podman skopeo fuse-overlayfs e2fsprogs util-linux python3)
-((${#missing[@]} == 0)) || dnf install -y --setopt=install_weak_deps=False "${missing[@]}" >/dev/null
-modprobe fuse 2>/dev/null || true
-modprobe loop 2>/dev/null || true
+((${#missing[@]} == 0)) \
+  || die "image-os-vm-$arch lacks ${missing[*]}: the packages are tools/ci/packages/os-vm.txt and qemu-$arch.txt"
 use_cosign
 rm -rf "$out"
 mkdir -p "$out"
