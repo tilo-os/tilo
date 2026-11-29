@@ -142,6 +142,8 @@ const RICHBODY: &str = "so.tilo.lang.richbody";
 const TASKS: &str = "so.tilo.tasks";
 /// The widget gallery, whose sidebar picks one page of many.
 const GALLERY: &str = "so.tilo.lang.gallery";
+/// The calculator, whose expression is a field over the window's own state.
+const CALCULATOR: &str = "so.tilo.calculator";
 /// The conversations the workspace has.
 const CHAT: &str = "so.tilo.chat";
 /// What people said about the workspace's resources.

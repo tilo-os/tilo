@@ -241,3 +241,63 @@ fn title_then_body_is_two_steps(mut session: Session) {
 fn typing_the_title_and_then_the_body_is_two_steps() {
     title_then_body_is_two_steps(Session::notes());
 }
+
+/// The key of the calculator's expression: the view's own state, bound to a field with no
+/// resource behind it, so it is found by what it binds rather than by the field it edits.
+fn expression_key(session: &mut Session) -> String {
+    let view = session.hosted().view().expect("the window is connected");
+    let root = view.root_tree().expect("the window's view");
+    find(&root, &|node| {
+        node.kind.ends_with("TextInput")
+            && node
+                .binding
+                .as_ref()
+                .is_some_and(|binding| binding.field().is_none())
+    })
+    .expect("the calculator's expression field")
+    .key
+    .clone()
+}
+
+/// A string typed in one burst into the calculator's expression reaches the app whole, and the
+/// field the person sees reads it back as typed: the field is bound to the window's own state,
+/// whose write-back is the state's rather than a record's, and every character typed is kept in
+/// it in the order typed.
+fn a_burst_into_the_expression(mut session: Session) {
+    let field = session.named("Type a calculation");
+    session.window.click_at(field.0, field.1);
+    session.settle();
+    session.window.type_text("12*(4+3)");
+    session.settle();
+    let key = expression_key(&mut session);
+    let value = session
+        .hosted()
+        .view()
+        .expect("the window is connected")
+        .bound_value(&key);
+    assert_eq!(
+        value,
+        Some(tilo_app_window::Value::Text("12*(4+3)".to_owned())),
+        "every character typed in the burst is in the field, in order"
+    );
+    let shown: Vec<String> = session
+        .window
+        .a11y()
+        .into_iter()
+        .filter_map(|(_, node)| node.value().map(str::to_owned))
+        .collect();
+    assert!(
+        shown.iter().any(|value| value == "12*(4+3)"),
+        "the field the person sees reads the whole burst: {shown:?}"
+    );
+}
+
+#[test]
+fn a_burst_into_the_calculators_expression_reaches_the_app_whole() {
+    a_burst_into_the_expression(Session::new(CALCULATOR, "ada"));
+}
+
+#[test]
+fn a_burst_into_the_calculators_expression_reaches_the_app_whole_in_the_live_window() {
+    a_burst_into_the_expression(Session::open(CALCULATOR, "ada", Window::live));
+}
