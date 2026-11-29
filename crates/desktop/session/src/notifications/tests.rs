@@ -2005,8 +2005,8 @@ fn the_centre_keeps_the_people_whose_messages_may_break_through() {
         "names": ["Ada Lovelace", "Grace Hopper"],
         "endpoints": ["ada@example.org\n+15550100", "grace@example.org"],
     });
-    rig.bridge
-        .borrow_mut()
+    let mut served = Served::new(rig.bridge.clone());
+    served
         .invoke(
             "notifications",
             "set-priority-contacts",
