@@ -2190,6 +2190,33 @@ class Walk:
             shown = None
             if window is not None and window.get("active") is True and window.get("rect"):
                 shown = window_pixels(path, window["rect"])
+            said = (window or {}).get("app_draws_dark")
+            said = shell_draws_dark if said is None else said
+            if shown is not None and said is not None and said != shown["ground_dark"]:
+                # The display holds the frame the window presented last: an app that took a new
+                # appearance draws it on its next frame, and a shot taken before that frame holds
+                # the appearance before. Wait for that frame — the window's commit, then the
+                # display's compose of it — and look again. A window that keeps drawing the other
+                # appearance is the step's check to fail; this waits for the frame, not past it.
+                committed = (window or {}).get("frames") or 0
+                presented = self.session.presented_frames()
+                try:
+                    until_value(f"{self.v.get('id')} to draw again in the appearance it says",
+                                lambda: ((self.window_of() or {}).get("frames") or 0) > committed,
+                                self.THEME_FRAME_WITHIN, 0.05)
+                except Failed:
+                    pass
+                try:
+                    until_value(f"the display to present {self.v.get('id')}'s frame",
+                                lambda: self.session.presented_frames() > presented, 20, 0.02)
+                except Failed:
+                    pass
+                self.session.snapshot(path)
+                mode, shell_draws_dark = self.dark_now()
+                window = self.window_of()
+                shown = None
+                if window is not None and window.get("active") is True and window.get("rect"):
+                    shown = window_pixels(path, window["rect"])
             self.shots_held.append({"shot": name, "window": window, "pixels": shown,
                                     "mode": mode, "shell_draws_dark": shell_draws_dark,
                                     "app_draws_dark": (window or {}).get("app_draws_dark")})
