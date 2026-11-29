@@ -6455,14 +6455,16 @@ default = false
 # `server.set-default-start`; the owner reads its recovery key back
 # (os/dev/test-server-plan-install-cycle.sh). Two KVM guests: the machine (retained Fedora,
 # an empty second disk staged from a privileged container on it) and the owner (the dev
-# disk's headless session with a throwaway identity).
+# disk's headless session with a throwaway identity). The machine installs the development
+# server image, signed with the development key its medium checks it against: an unsigned
+# image is refused by the installer, and only a release signs the server's own image.
 [[check]]
 name = "server-plan-install-cycle"
 # dnf in the guests installs from Fedora's mirrors, and the enrolment and unlock cross the
 # public iroh relay of two user-mode networks; no fixed host list names either.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash os/dev/test-server-plan-install-cycle.sh --bundle-dir /target/publish/server-installer-bundle/x86_64 --imager /target/server-installer-imager/imager --owner-disk /target/publish/os-dev-disk/x86_64/disk/disk.qcow2 --release-tag imager-v0.0.0 --out /target/server-plan-install-cycle"
-needs = ["server-installer-medium-x86_64", "server-installer-imager-x86_64", "os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
+run = "bash os/dev/test-server-plan-install-cycle.sh --bundle-dir /target/publish/server-installer-bundle-dev/x86_64 --imager /target/server-installer-imager-dev/imager --owner-disk /target/publish/os-dev-disk/x86_64/disk/disk.qcow2 --release-tag imager-v0.0.0 --out /target/server-plan-install-cycle"
+needs = ["server-installer-medium-dev-x86_64", "server-installer-imager-dev-x86_64", "os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
 # QEMU runs in the job sandbox, directly under the worker's VM, so the guests it boots are two
 # virtualisation levels deep and not three: the image carries the emulator and its firmware.
 image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
