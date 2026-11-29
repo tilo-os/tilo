@@ -19,6 +19,10 @@ pub mod remote;
 #[cfg(test)]
 mod surface_lifecycle_tests;
 
+/// Whether this process's frames are drawn on the CPU, by the render service or its own render
+/// thread: a software adapter, or none.
+pub static DRAWS_ON_CPU: AtomicBool = AtomicBool::new(false);
+
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{
     Arc,
@@ -401,6 +405,7 @@ pub fn spawn_render_thread_deferred(
                 &render_cx.devices[surface.dev_id].adapter.get_info(),
             ));
             if raster.on_cpu() {
+                DRAWS_ON_CPU.store(true, Ordering::Relaxed);
                 tracing::info!("tilo-ui: CPU fine rasterization selected for software adapter");
             }
             let mut target_valid = false;

@@ -159,7 +159,9 @@ impl App {
     /// Its frames are drawn on the CPU, where blurring what lies below floating material costs
     /// seconds a frame: the window draws as under Reduce transparency from now on.
     pub fn draw_without_backdrops(&mut self) {
-        self.accessibility.without_backdrops = true;
+        if std::mem::replace(&mut self.accessibility.without_backdrops, true) {
+            return;
+        }
         self.set_theme(self.accessibility.base_theme.clone());
     }
 
