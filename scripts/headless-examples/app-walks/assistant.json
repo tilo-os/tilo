@@ -34,12 +34,11 @@
     },
     {
       "id": "provider",
-      "said": "The person keeps a provider with its key and model in Settings' store, as Settings does: the assistant is made with nothing to press",
+      "said": "The person keeps a provider with its key and model as Settings does, and opens the assistant again: it is made with nothing to press",
       "ops": [
         {
-          "do": {
+          "act": {
             "do": [
-              "tilo.models",
               "models",
               "add-provider",
               {
@@ -51,9 +50,12 @@
             "as": "provider"
           }
         },
-        {"do": ["tilo.models", "models", "set-key", {"provider": {"served": "provider.id"}, "key": "sk-fake"}]},
-        {"do": ["tilo.models", "models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
-        {"do": ["tilo.models", "models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
+        {"act": ["models", "set-key", {"provider": {"served": "provider.id"}, "key": "sk-fake"}]},
+        {"act": ["models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
+        {"act": ["models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
+        {"close_app": "assistant"},
+        {"launch": true},
+        {"wait_for": "window"},
         {
           "must": {
             "see": ["What can I do for you?", "Ask your assistant"],
