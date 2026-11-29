@@ -216,90 +216,82 @@ fn workspace_holds_nothing(a: Layout, workspace: Text) -> Bool {
 /// app in the workspace in front through the same action the launcher, a script and an agent use;
 /// with nothing to show, the shell is a way in rather than a blank band.
 view start_cards() {
-    // The page fills the band, so what it holds scrolls inside it: a phone's screen cannot show
-    // every card and the way in at once.
+    // The page keeps its gutter and stands as tall as what it holds; the band's own scroll moves
+    // it, so a phone scrolls the whole page down to the way in at its foot. A scroll of the page's
+    // own would nest inside that one, and a scroller asked to fill a page that hugs its content
+    // has no room to take.
     page(full) {
-        scroll(axis: .vertical, fill) {
-            stack(gap: .section) {
-                stack(gap: .tight) {
-                    ui.Text("Start something", role: .title)
-                    ui.Text(
-                        "Only you see what you make here until you invite someone.",
-                        role: .caption,
-                        secondary: true,
-                    )
+        stack(gap: .section) {
+            stack(gap: .tight) {
+                ui.Text("Start something", role: .title)
+                ui.Text(
+                    "Only you see what you make here until you invite someone.",
+                    role: .caption,
+                    secondary: true,
+                )
+            }
+            grid(min: 18rem, gap: .sibling) {
+                ui.Card(title: "Notes") {
+                    row(gap: .related, align: .center) {
+                        ui.Icon(.file_text, size: .large)
+                        stack(gap: .tight) {
+                            ui.Text("Notes", role: .label)
+                            ui.Text("Write ideas down", role: .caption, secondary: true)
+                        }
+                    }
+                    on activate: session.launchpad(card: "notes")
                 }
-                grid(min: 18rem, gap: .sibling) {
-                    ui.Card(title: "Notes") {
-                        row(gap: .related, align: .center) {
-                            ui.Icon(.file_text, size: .large)
-                            stack(gap: .tight) {
-                                ui.Text("Notes", role: .label)
-                                ui.Text("Write ideas down", role: .caption, secondary: true)
-                            }
+                ui.Card(title: "Tasks") {
+                    row(gap: .related, align: .center) {
+                        ui.Icon(.list_checks, size: .large)
+                        stack(gap: .tight) {
+                            ui.Text("Tasks", role: .label)
+                            ui.Text("Write down what needs doing", role: .caption, secondary: true)
                         }
-                        on activate: session.launchpad(card: "notes")
                     }
-                    ui.Card(title: "Tasks") {
-                        row(gap: .related, align: .center) {
-                            ui.Icon(.list_checks, size: .large)
-                            stack(gap: .tight) {
-                                ui.Text("Tasks", role: .label)
-                                ui.Text(
-                                    "Write down what needs doing",
-                                    role: .caption,
-                                    secondary: true,
-                                )
-                            }
-                        }
-                        on activate: session.launchpad(card: "tasks")
-                    }
-                    // A person on their own can let an agent in: the launchpad offers this card in
-                    // place of talking and calling, and the empty shell is where they start.
-                    ui.Card(title: "Connect an agent") {
-                        row(gap: .related, align: .center) {
-                            ui.Icon(.bot, size: .large)
-                            stack(gap: .tight) {
-                                ui.Text("Connect an agent", role: .label)
-                                ui.Text("Let an agent work here", role: .caption, secondary: true)
-                            }
-                        }
-                        on activate: session.launchpad(card: "agent")
-                    }
-                    ui.Card(title: "Invite people") {
-                        row(gap: .related, align: .center) {
-                            ui.Icon(.user_plus, size: .large)
-                            stack(gap: .tight) {
-                                ui.Text("Invite people", role: .label)
-                                ui.Text(
-                                    "Work on this with someone",
-                                    role: .caption,
-                                    secondary: true,
-                                )
-                            }
-                        }
-                        on activate: session.launchpad(card: "invite")
-                    }
-                    ui.Card(title: "Catch up") {
-                        row(gap: .related, align: .center) {
-                            ui.Icon(.history, size: .large)
-                            stack(gap: .tight) {
-                                ui.Text("Catch up", role: .label)
-                                ui.Text("See what changed and why", role: .caption, secondary: true)
-                            }
-                        }
-                        on activate: session.launchpad(card: "activity")
-                    }
+                    on activate: session.launchpad(card: "tasks")
                 }
-                row(gap: .section, align: .center, wrap: true) {
-                    ui.KeyHints {
-                        ui.KeyHint(["Arrows"], "Move")
-                        ui.KeyHint(["Enter"], "Open")
-                        ui.KeyHint(["Super", "N"], "Every app")
+                // A person on their own can let an agent in: the launchpad offers this card in
+                // place of talking and calling, and the empty shell is where they start.
+                ui.Card(title: "Connect an agent") {
+                    row(gap: .related, align: .center) {
+                        ui.Icon(.bot, size: .large)
+                        stack(gap: .tight) {
+                            ui.Text("Connect an agent", role: .label)
+                            ui.Text("Let an agent work here", role: .caption, secondary: true)
+                        }
                     }
-                    ui.Button("Open an app", icon: .layout_grid) {
-                        on press: device.show_surface(device.overlays, surface: "launcher")
+                    on activate: session.launchpad(card: "agent")
+                }
+                ui.Card(title: "Invite people") {
+                    row(gap: .related, align: .center) {
+                        ui.Icon(.user_plus, size: .large)
+                        stack(gap: .tight) {
+                            ui.Text("Invite people", role: .label)
+                            ui.Text("Work on this with someone", role: .caption, secondary: true)
+                        }
                     }
+                    on activate: session.launchpad(card: "invite")
+                }
+                ui.Card(title: "Catch up") {
+                    row(gap: .related, align: .center) {
+                        ui.Icon(.history, size: .large)
+                        stack(gap: .tight) {
+                            ui.Text("Catch up", role: .label)
+                            ui.Text("See what changed and why", role: .caption, secondary: true)
+                        }
+                    }
+                    on activate: session.launchpad(card: "activity")
+                }
+            }
+            row(gap: .section, align: .center, wrap: true) {
+                ui.KeyHints {
+                    ui.KeyHint(["Arrows"], "Move")
+                    ui.KeyHint(["Enter"], "Open")
+                    ui.KeyHint(["Super", "N"], "Every app")
+                }
+                ui.Button("Open an app", icon: .layout_grid) {
+                    on press: device.show_surface(device.overlays, surface: "launcher")
                 }
             }
         }
