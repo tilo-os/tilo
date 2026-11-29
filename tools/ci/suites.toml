@@ -717,9 +717,21 @@ readers = [
   "crates/ui/ui-core/src/component/coverage_tests.rs",
   "crates/ui/ui-core/src/theme_bundle/tests.rs",
   "crates/ui/ui-core/src/i18n/tests.rs",
-  "crates/ui/ui-core/src/widget/color_picker.rs",
-  "crates/ui/ui-core/src/widget/floating_window.rs",
 ]
+
+
+[[cargo]]
+package = "tilo-ui-input-widgets"
+# The colour picker's German test reads the base's catalogue.
+inputs = ["crates/ui/ui-base/locales/"]
+readers = ["crates/ui/ui-input-widgets/src/color_picker.rs"]
+
+
+[[cargo]]
+package = "tilo-ui-window-widgets"
+# The floating window's German test reads the base's catalogue.
+inputs = ["crates/ui/ui-base/locales/"]
+readers = ["crates/ui/ui-window-widgets/src/floating_window.rs"]
 
 
 [[cargo]]
@@ -897,6 +909,7 @@ readers = [
   "crates/lang/tilolang-cli/tests/check.rs",
   "crates/lang/tilolang-cli/tests/build.rs",
   "crates/lang/tilolang-cli/src/describe.rs",
+  "crates/lang/tilolang-cli/src/action_routes.rs",
   "crates/lang/tilolang-cli/tests/package_platform.rs",
 ]
 
@@ -1615,18 +1628,6 @@ package = "tilolang-calendar"
 # publishes.
 inputs = ["crates/core/workspace-records/accounts-surface.json"]
 readers = ["crates/integrations/tilolang-calendar/src/sign_ins.rs"]
-
-[[cargo]]
-package = "tilo-session-core"
-# The session's tests name the targets of the workspace's accounts, model providers and vault
-# from the surfaces their service publishes.
-inputs = [
-  "crates/core/workspace-records/accounts-surface.json",
-  "crates/core/workspace-records/models-surface.json",
-  "crates/core/workspace-records/vault-surface.json",
-  "crates/core/person-services/telling-surface.json",
-]
-readers = ["crates/desktop/session-core/src/desktop/session/mcp_server_tests.rs"]
 
 [[cargo]]
 package = "compat-service"
