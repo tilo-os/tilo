@@ -240,7 +240,7 @@ fn place_header(
     };
     let trailing = |widths: &[f64], shown: usize| -> f64 {
         let mut width = run(widths.get(..shown).unwrap_or(&[]));
-        if shown < items.len() {
+        if more_control.is_some() && (shown < items.len() || inputs.app_menu) {
             width += if shown > 0 { gap + more_w } else { more_w };
         }
         width
@@ -439,7 +439,9 @@ fn place_header(
     }
     standing.sort_unstable();
     let overflow = standing.len() < items.len();
-    let more_size = match (overflow, more_control) {
+    // The app's own rows keep the More standing even where every action fits: one More per
+    // window, the app's rows behind it.
+    let more_size = match (overflow || inputs.app_menu, more_control) {
         (true, Some(index)) => Some((index, measure(ctx, index, None)?)),
         _ => None,
     };
