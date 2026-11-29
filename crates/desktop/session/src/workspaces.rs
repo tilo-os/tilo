@@ -500,10 +500,21 @@ impl Personal {
             } else {
                 let mut theirs = tilo_desktop_model::Workspace::new(first, name);
                 if let Some(standing) = tree.workspaces.get_mut(at) {
+                    // A strip the shell's own showed a window in is the person's, and moves with
+                    // it. One standing empty is the shell's shape alone: the workspace's own
+                    // strip stands for it, never beside it.
+                    standing
+                        .strips
+                        .retain(|strip| !strip.window_groups.is_empty());
                     theirs.strips = std::mem::take(&mut standing.strips);
                     *standing = theirs;
                 }
-                if let Some(strip) = tree.active_strip.remove(&seed) {
+                if let Some(strip) = tree.active_strip.remove(&seed)
+                    && tree
+                        .workspaces
+                        .get(at)
+                        .is_some_and(|shown| shown.strips.iter().any(|kept| kept.id == strip))
+                {
                     tree.active_strip.insert(first, strip);
                 }
             }
@@ -1883,8 +1894,85 @@ mod tests {
             assert_eq!(tree.active, theirs, "the person's workspace is in front");
             assert_eq!(tree.workspaces[0].name, "Studio");
             assert!(
-                tree.active_strip.contains_key(&theirs),
-                "the strip the shell showed is the person's workspace's now"
+                tree.workspaces[0].strips.is_empty(),
+                "the empty row the shell started on stays behind, so their workspace's own strip is no second row"
+            );
+        });
+    }
+
+    /// The strip a fresh shell starts on holds no window, and the person's workspace founds a strip
+    /// of its own: the empty row stays behind rather than standing beside it as a second row. A
+    /// strip the shell's own showed a window in is the person's, and arrives with it.
+    #[test]
+    fn an_empty_strip_the_shell_started_on_is_no_row_of_the_persons_workspace() {
+        let shell = session();
+        let [seed] = on_shell(&shell)
+            .try_into()
+            .expect("a fresh shell shows one workspace");
+        let mut personal = Personal::open(identity(1, 0x21, "The laptop"));
+        personal.hold_seed(seed);
+        let theirs = WorkspaceId::new();
+        assert_eq!(
+            personal.settle_seed(&shell, (theirs, "Studio"), true),
+            Some((seed, theirs))
+        );
+        // What founds their workspace gives it a strip of its own: the shell's empty one is no
+        // second row beside it.
+        let mut tree = shell.read(Clone::clone);
+        tree.workspaces[0]
+            .strips
+            .push(tilo_desktop_model::Strip::new(
+                tilo_desktop_model::StripId(1),
+                "Main",
+            ));
+        shell.replace_tree(tree);
+        shell.read(|tree| {
+            assert_eq!(tree.workspaces[0].id(), theirs);
+            assert_eq!(tree.workspaces[0].strips.len(), 1, "one strip, not two");
+        });
+
+        // A window the shell's own showed is the person's: its strip moves with the workspace.
+        let mut minter = IdMinter::new(1);
+        let window = tilo_desktop_model::Tab {
+            id: tilo_desktop_model::TabId::from(7_u64),
+            title: "Notes".to_owned(),
+            tile: tilo_desktop_model::TileContent::LocalApp {
+                app_id: "so.tilo.notes".to_owned(),
+                label: "Notes".to_owned(),
+                note: String::new(),
+            },
+            app_title: None,
+            view: String::new(),
+            pinned: false,
+        };
+        let shell = tilo_desktop_policy::DesktopPolicy::with_tree(
+            seed_tree(&mut minter, "Session", vec![window]),
+            1,
+        )
+        .handle()
+        .clone();
+        let [seed] = on_shell(&shell)
+            .try_into()
+            .expect("a fresh shell shows one workspace");
+        let mut personal = Personal::open(identity(1, 0x22, "The laptop"));
+        personal.hold_seed(seed);
+        let theirs = WorkspaceId::new();
+        assert_eq!(
+            personal.settle_seed(&shell, (theirs, "Studio"), true),
+            Some((seed, theirs))
+        );
+        shell.read(|tree| {
+            let standing = &tree.workspaces[0];
+            assert_eq!(
+                standing.strips.len(),
+                1,
+                "the strip the window stood in arrived"
+            );
+            assert_eq!(standing.strips[0].window_groups.len(), 1);
+            assert_eq!(
+                tree.active_strip.get(&standing.id()),
+                Some(&standing.strips[0].id),
+                "and it is the strip in front"
             );
         });
     }
