@@ -15,6 +15,7 @@ use std::rc::Rc;
 use crate::fixtures::invoker::Answered as _;
 use crate::fixtures::{Sent, labelled, settings_pane as pane, texts};
 use tilo_action_policy::MemberAccess;
+use tilolang_runtime::UiNode;
 use tilolang_runtime::delegate::Invocation;
 use tilolang_tilo::host::Host;
 use tilolang_tilo::runtime::{Actor, ResourceRef, Value, ViewInstance};
@@ -1771,4 +1772,76 @@ fn placed_with(sent: &RefCell<Vec<Invocation>>) -> Vec<(String, Value)> {
             _ => None,
         })
         .expect("the placement's own verb is asked")
+}
+
+/// The window's sidebar holds a row for every pane the app shows: a pane whose row is lost leaves
+/// a part of Settings a person cannot open from here and search only by its own action.
+#[test]
+fn the_sidebar_lists_every_pane_the_window_shows() {
+    let (host, _) = settings();
+    let view = open_window(&host);
+    let places: Vec<String> = view
+        .tree()
+        .of_kind("ui.NavItem")
+        .into_iter()
+        .filter_map(|place| word(place, "label"))
+        .collect();
+    for pane in [
+        "Network",
+        "Bluetooth",
+        "Data usage",
+        "Displays",
+        "Sound",
+        "Speakers",
+        "Power",
+        "Printers",
+        "Drives",
+        "This device's server",
+        "Diagnostics",
+        "Keyboard and pointing",
+        "Appearance",
+        "Themes",
+        "Shell",
+        "Accessibility",
+        "Notifications",
+        "Keyboard shortcuts",
+        "Region and formats",
+        "Spelling and text",
+        "Default apps",
+        "Date and time",
+        "People and access",
+        "Content limits",
+        "Accounts",
+        "Billing",
+        "Users",
+        "Permissions",
+        "Apps",
+        "Agent models",
+        "Devices and access",
+        "Continuity",
+        "Firmware",
+        "Compatibility",
+        "Disk unlock",
+        "Storage",
+        "Updates",
+        "About",
+    ] {
+        assert!(
+            places.iter().any(|place| place == pane),
+            "the sidebar offers {pane}: {places:?}"
+        );
+    }
+}
+
+/// A word a node's prop holds, whether the adapter handed it over as a word or as the option of
+/// one.
+fn word(node: &UiNode, prop: &str) -> Option<String> {
+    match node.props.get(prop) {
+        Some(Value::Text(text)) => Some(text.clone()),
+        Some(Value::Opt(Some(inner))) => match &**inner {
+            Value::Text(text) => Some(text.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
 }
