@@ -771,9 +771,10 @@ fn entry_at(f: Files, s: Session, path: Text) -> Option<Entry> {
     }
 }
 
-/// The workspace in front, as the session names it: what its files are shared and kept in.
+/// The workspace in front, as its governance names it: what its files are shared and kept in.
+/// Never the first workspace the access reading lists, which lists only those holding grants.
 fn workspace_key() -> Text {
-    if let one = workspace.access.workspaces.first() { one.id } else { "" }
+    if let gov = workspace.access.governance { gov.workspace } else { "" }
 }
 
 /// Opens the share panel for the entry at `path`: who in the workspace it is shared with, and

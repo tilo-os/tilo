@@ -1923,16 +1923,27 @@ fn a_cloud_folder_opens_and_everything_in_it_is_imported() {
     );
 }
 
+/// The history is the workspace in front's, as its governance names it, even when the access
+/// reading lists another workspace first: it lists only the workspaces holding grants.
 #[test]
 fn a_files_version_history_asks_the_system_history_for_that_file() {
     let app = Files::new();
+    let access = serde_json::json!({
+        "known": true,
+        "workspaces": [{"id": "w-other", "name": "Elsewhere", "grants": []}],
+        "outside": [], "shares": [],
+        "governance": {
+            "workspace": "w1", "name": "Home", "you": "ada", "owner": "ada",
+            "can_govern": true, "can_administer": true, "can_rename": true, "can_invite": true,
+            "can_grant": true, "can_transfer": true,
+            "roles": [], "custom_roles": [], "people": [], "holders": [],
+            "subjects": [], "permissions": [], "expiries": [],
+            "sole_member": true, "leavable": false, "deletable": false,
+        },
+    });
     app.host
         .runtime()
-        .set_reading(
-            &reading("access"),
-            r#"{"known": true, "workspaces": [{"id": "w1", "name": "Home", "grants": []}],
-                "outside": [], "shares": []}"#,
-        )
+        .set_reading(&reading("access"), &access.to_string())
         .expect("the access reading is set");
     app.host
         .runtime()
@@ -1957,8 +1968,11 @@ fn a_files_version_history_asks_the_system_history_for_that_file() {
         calls.iter().any(|(name, args)| name == "activity"
             && args
                 .iter()
-                .any(|(key, value)| key == "path" && format!("{value:?}").contains("notes.md"))),
-        "the system's history opens on that file: {calls:?}"
+                .any(|(key, value)| key == "path" && format!("{value:?}").contains("notes.md"))
+            && args
+                .iter()
+                .any(|(key, value)| key == "workspace" && format!("{value:?}").contains("\"w1\""))),
+        "the system's history opens on that file, in the workspace in front: {calls:?}"
     );
 }
 
