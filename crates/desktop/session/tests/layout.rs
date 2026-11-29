@@ -412,20 +412,22 @@ fn installed_probe(home: &mut tilo_test_env::TestHome, started: &Path) -> tilo_t
     launcher(home, started)
 }
 
-/// The launcher the session starts packages through: it records the pid of every start and runs, as
-/// the app would, until the test is over.
+/// The launcher the session starts packages through: it records the pid of every start of a
+/// package and runs, as the app would, until the test is over. The spare window process the
+/// session keeps ready for a tilolang app's window (`tilolang-window`) is no start of an app, and
+/// runs unrecorded.
 fn launcher(home: &tilo_test_env::TestHome, started: &Path) -> tilo_test_env::StandIn {
     tilo_test_env::stand_in(
         home.home().join("tilo-launcher"),
         &format!(
-            "printf '%s\\n' \"$$\" >> '{started}'\nhold\n",
+            "if [ \"$1\" = run ]; then printf '%s\\n' \"$$\" >> '{started}'; fi\nhold\n",
             started = started.display(),
         ),
     )
     .unwrap()
 }
 
-/// The same launcher, recording what each start was handed as well.
+/// The same launcher, recording what each start of a package was handed as well.
 fn recording_launcher(
     home: &tilo_test_env::TestHome,
     started: &Path,
@@ -434,8 +436,10 @@ fn recording_launcher(
     tilo_test_env::stand_in(
         home.home().join("tilo-launcher"),
         &format!(
-            "printf '%s\\n' \"$$\" >> '{started}'\n\
+            "if [ \"$1\" = run ]; then\n\
+             printf '%s\\n' \"$$\" >> '{started}'\n\
              printf '%s\\n' \"$*\" >> '{arguments}'\n\
+             fi\n\
              hold\n",
             started = started.display(),
             arguments = arguments.display(),
