@@ -1,0 +1,12 @@
+# The signed app release whose apps speak the process link at version 5 (the
+# first one a daemon on that link can run) measured the x86_64 runtime
+# dirtying 4,202,496 bytes of relocation pages in every app process, 8,192 (two
+# pages) over the 4,194,304-byte budget, while the runtime's file stays within
+# its own budget. Until that release is published, a daemon on the new link has
+# no store apps it can start. The amount is that excess rounded up to one
+# 64 KiB step, with no headroom besides it, measured by t run r633ec408c8.
+reason = "the x86_64 runtime dirties 4,202,496 bytes of relocation pages per app process at the first release whose apps speak process link version 5, two pages over the 4,194,304-byte budget"
+run = "r633ec408c8"
+
+[runtime.x86_64]
+relocated_bytes = 65536
