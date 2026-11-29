@@ -2012,8 +2012,11 @@ impl HostedWorkspace {
         author: [u8; 32],
         now: web_time::SystemTime,
     ) -> VerbGrants {
+        // Judged on a copy: the governance a write names is forked from its history, which takes
+        // long, and every read of the replica, the broker's among them, would wait it out.
         let access = self
-            .peer()
+            .peer
+            .read(tilo_peer_state::StatePeer::clone)
             .permissions_as_written(app, doc, envelope, now)
             .map_err(|error| error.to_string());
         VerbGrants::of(access, app, author, now)

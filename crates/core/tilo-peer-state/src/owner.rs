@@ -50,7 +50,7 @@ pub use write::{DocumentWrites, WorkspaceDocumentWrite, WriteRefusal};
 use crate::replica::Replica;
 use crate::{AdmissionReport, StatePeer, TransportOrigin};
 use neighbour_wire::NeighbourMsg;
-use parking_lot::{Mutex, MutexGuard, RwLock};
+use parking_lot::{Mutex, RwLock};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Weak},
@@ -298,7 +298,7 @@ impl NativeCommittedView {
     }
     /// This device's live replica, held: a caller that reads and changes it as
     /// one step, where a link cannot admit in between.
-    fn live(&self) -> MutexGuard<'_, StatePeer> {
+    fn live(&self) -> crate::replica::PeerGuard<'_> {
         self.replica.lock()
     }
     /// Make one of this device's own changes: `change` sees a copy of the live

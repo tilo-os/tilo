@@ -162,10 +162,11 @@ impl Workspaces {
     pub fn policy_now(&self, workspace: &str) -> Option<tilo_action_policy::WorkspacePolicy> {
         let held = self.inner.readings.held(workspace)?;
         let reader = self.own_reader();
-        let peer = held.replica.lock();
-        peer.permissions(reader, tilo_clock::wall())
-            .ok()
-            .map(|permissions| (*permissions.policy).clone())
+        held.replica.read(|peer| {
+            peer.permissions(reader, tilo_clock::wall())
+                .ok()
+                .map(|permissions| (*permissions.policy).clone())
+        })
     }
 
     /// Every resource `workspace` publishes here, by its app and record: each document it holds,

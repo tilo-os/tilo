@@ -1479,7 +1479,7 @@ impl Workspaces {
 /// A workspace of this server while the host decides, under its lock: whether
 /// its log changed unwritten, and whether a governance change was
 /// committed that its members have not been sent yet.
-pub(super) struct HeldWorkspace<'a> {
+pub(super) struct HeldWorkspace<'a, 'b> {
     key: &'a SigningKey,
     /// The device answering this workspace's joins: this server's own, which
     /// need not be the device that hosts the workspace.
@@ -1487,7 +1487,7 @@ pub(super) struct HeldWorkspace<'a> {
     workspace: &'a mut HostedWorkspace,
     /// The workspace's state, held for the decision: a member's write reaches
     /// the replica over the link it syncs on, without this workspace's lock.
-    replica: &'a mut tilo_peer_state::StatePeer,
+    replica: &'a mut tilo_peer_state::replica::PeerGuard<'b>,
     staged: bool,
     pub(super) committed: bool,
     /// The rows devices signed for themselves that the commit took in, by device, for the
@@ -1495,12 +1495,12 @@ pub(super) struct HeldWorkspace<'a> {
     own_rows: Vec<([u8; 32], Vec<Vec<u8>>)>,
 }
 
-impl<'a> HeldWorkspace<'a> {
+impl<'a, 'b> HeldWorkspace<'a, 'b> {
     pub(super) const fn new(
         key: &'a SigningKey,
         answering: &'a DeviceCert,
         workspace: &'a mut HostedWorkspace,
-        replica: &'a mut tilo_peer_state::StatePeer,
+        replica: &'a mut tilo_peer_state::replica::PeerGuard<'b>,
     ) -> Self {
         Self {
             key,
@@ -1537,7 +1537,7 @@ impl<'a> HeldWorkspace<'a> {
     }
 }
 
-impl WorkspaceTxn for HeldWorkspace<'_> {
+impl WorkspaceTxn for HeldWorkspace<'_, '_> {
     fn workspace(&self) -> &str {
         self.workspace.workspace()
     }

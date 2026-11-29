@@ -890,7 +890,7 @@ impl HostedWorkspace {
     /// the host acts through its own row, as any of their devices does.
     fn keep_held(
         &mut self,
-        replica: &mut StatePeer,
+        replica: &mut PeerGuard<'_>,
         mut candidate: StatePeer,
         (key, now): (&SigningKey, SystemTime),
         state: impl FnOnce(
@@ -928,17 +928,22 @@ impl HostedWorkspace {
         } else {
             own
         };
-        let mut record = self.record.clone();
-        record.peer = self.parts.stage(&candidate)?;
-        record.collaboration = state(&record, &candidate)?;
-        let prior = std::mem::replace(&mut self.record, record);
-        let persisted = self.persist();
-        if let Err(error) = persisted {
-            self.record = prior;
-            return Err(error);
-        }
+        // Written with the replica's state let go and its writers' turn kept: a sync of the
+        // disk can take seconds, and every read of the workspace, the broker's among them,
+        // answers meanwhile from the state as it stood.
+        replica.unlocked(|| {
+            let mut record = self.record.clone();
+            record.peer = self.parts.stage(&candidate)?;
+            record.collaboration = state(&record, &candidate)?;
+            let prior = std::mem::replace(&mut self.record, record);
+            let persisted = self.persist();
+            if persisted.is_err() {
+                self.record = prior;
+            }
+            persisted
+        })?;
         self.kept_heads = candidate.workspace_heads();
-        *replica = candidate;
+        **replica = candidate;
         self.unsent.extend(own);
         self.arriving.extend(arriving);
         // The workspace's governance, which every decision here about who may do what in it
@@ -1789,8 +1794,7 @@ impl Workspaces {
     /// seconds behind them, up to the half minute after which a device takes the server for gone.
     pub async fn records(&self, workspace: &str) -> Option<Vec<(String, String)>> {
         let reading = self.reading(WorkspaceId::parse(workspace)?).await?;
-        let peer = reading.replica.lock();
-        Some(peer.records())
+        Some(reading.replica.read(StatePeer::records))
     }
 
     /// The registries a workspace made here starts with

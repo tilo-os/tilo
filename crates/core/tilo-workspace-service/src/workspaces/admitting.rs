@@ -602,10 +602,6 @@ impl Workspaces {
     ///
     /// Answers each join in order. Fails as a whole when the change cannot
     /// be committed or published.
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the replica stays held until the admission is committed over it"
-    )]
     async fn admit_redemptions(
         &self,
         workspace: &mut HostedWorkspace,

@@ -3,6 +3,7 @@
 use crate::StatePeer;
 use crate::join::WorkspaceId;
 use parking_lot::{Mutex, MutexGuard};
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 /// One workspace's replica, held by the device whose key signs its changes.
@@ -10,33 +11,79 @@ use std::sync::Arc;
 /// Every part of the engine that decides something about the workspace reads
 /// the same replica: the direct link admits frames into it, and the action
 /// action service authorizes the devices asking for its actions against its roster.
-/// The guard a replica's state is read or changed through.
-pub type PeerGuard<'a> = MutexGuard<'a, StatePeer>;
 #[derive(Clone)]
-pub struct Replica(Arc<Mutex<StatePeer>>);
+pub struct Replica(Arc<Shared>);
+
+/// A replica's state, and the turn its writers take one at a time. A reader takes the state
+/// alone; a writer takes its turn first, so a writer that lets the state go while it writes
+/// what it built to disk ([`PeerGuard::unlocked`]) is still the only one writing, and a read
+/// meanwhile answers from the state as it stood.
+pub struct Shared {
+    writers: Mutex<()>,
+    state: Mutex<StatePeer>,
+}
+
+impl Shared {
+    /// The replica, held by its one writer.
+    pub fn lock(&self) -> PeerGuard<'_> {
+        let writing = self.writers.lock();
+        PeerGuard {
+            state: self.state.lock(),
+            _writing: writing,
+        }
+    }
+}
+
+/// The guard a replica's state is read and changed through: the writers' turn and the state.
+pub struct PeerGuard<'a> {
+    // Declared first, so the state is let go before the turn.
+    state: MutexGuard<'a, StatePeer>,
+    _writing: MutexGuard<'a, ()>,
+}
+
+impl PeerGuard<'_> {
+    /// Run `work` with the state let go and the writers' turn kept: a change written to disk
+    /// before it replaces the state is written while reads answer from the state as it stood,
+    /// and no other write lands between the state the change was built from and its
+    /// replacement.
+    pub fn unlocked<T>(&mut self, work: impl FnOnce() -> T) -> T {
+        MutexGuard::unlocked(&mut self.state, work)
+    }
+}
+
+impl Deref for PeerGuard<'_> {
+    type Target = StatePeer;
+
+    fn deref(&self) -> &StatePeer {
+        &self.state
+    }
+}
+
+impl DerefMut for PeerGuard<'_> {
+    fn deref_mut(&mut self) -> &mut StatePeer {
+        &mut self.state
+    }
+}
 
 impl Replica {
     /// Hold `peer` as a replica.
     #[must_use]
     pub fn new(peer: StatePeer) -> Self {
-        Self(Arc::new(Mutex::new(peer)))
-    }
-
-    /// Hold a replica other parts of the engine keep already.
-    #[must_use]
-    pub fn over(peer: Arc<Mutex<StatePeer>>) -> Self {
-        Self(peer)
+        Self(Arc::new(Shared {
+            writers: Mutex::new(()),
+            state: Mutex::new(peer),
+        }))
     }
 
     /// The replica, for another part of the engine to share.
     #[must_use]
-    pub fn shared(&self) -> Arc<Mutex<StatePeer>> {
+    pub fn shared(&self) -> Arc<Shared> {
         Arc::clone(&self.0)
     }
 
-    /// Read the replica.
+    /// Read the replica: no writer's turn is waited for, only a change being applied.
     pub fn read<R>(&self, read: impl FnOnce(&StatePeer) -> R) -> R {
-        read(&self.0.lock())
+        read(&self.0.state.lock())
     }
 
     /// Change the replica: a governance change, or anything else the action service's
@@ -47,7 +94,7 @@ impl Replica {
 
     /// The replica, held: a caller that reads and changes it as one step.
     /// Never hold it across an await.
-    pub fn lock(&self) -> MutexGuard<'_, StatePeer> {
+    pub fn lock(&self) -> PeerGuard<'_> {
         self.0.lock()
     }
 
@@ -68,5 +115,49 @@ impl Replica {
             WorkspaceId::parse(peer.workspace_id())
                 .ok_or_else(|| format!("{} is not a workspace id", peer.workspace_id()))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Replica;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// A writer keeping its change on disk lets the state go: a read answers meanwhile, from the
+    /// state as it stood, and another writer waits until the change replaced it.
+    #[test]
+    fn a_read_answers_while_a_writer_keeps_its_change() {
+        let founding = crate::fixture::Founding::by(&crate::fixture::device(1, 2));
+        let replica = Replica::new(founding.empty());
+        let before = replica.read(crate::StatePeer::workspace_heads);
+        let changed = founding.peer();
+        let mut held = replica.lock();
+        held.unlocked(|| {
+            let (read, answered) = mpsc::channel();
+            let reader = replica.clone();
+            std::thread::spawn(move || read.send(reader.read(crate::StatePeer::workspace_heads)));
+            assert_eq!(
+                answered.recv_timeout(Duration::from_secs(10)).ok(),
+                Some(before),
+                "a read waited for the writer's disk"
+            );
+            let (wrote, written) = mpsc::channel();
+            let writer = replica.clone();
+            std::thread::spawn(move || {
+                writer.write(|_| ());
+                let _ = wrote.send(());
+            });
+            assert!(
+                written.recv_timeout(Duration::from_millis(200)).is_err(),
+                "another write landed between the change's state and its replacement"
+            );
+        });
+        *held = changed.clone();
+        drop(held);
+        assert_eq!(
+            replica.read(crate::StatePeer::workspace_heads),
+            changed.workspace_heads()
+        );
     }
 }

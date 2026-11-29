@@ -262,25 +262,25 @@ impl Reading {
         )
     )]
     fn described(&self, id: WorkspaceId) -> Option<Arc<tilo_desktop_model::Workspace>> {
-        let peer = self.replica.lock();
-        let heads = peer.workspace_heads();
-        let apps = peer.apps();
-        let mut described = self.described.lock_recover();
-        if let Some(kept) = described
-            .as_ref()
-            .filter(|kept| kept.heads == heads && Arc::ptr_eq(&kept.apps, &apps))
-        {
-            return kept.workspace.clone();
-        }
-        let name = peer.governance().workspace_name().unwrap_or_default();
-        let workspace = super::describe(id, &name, &peer).map(Arc::new);
-        drop(peer);
-        *described = Some(Described {
-            heads,
-            apps,
-            workspace: workspace.clone(),
-        });
-        workspace
+        self.replica.read(|peer| {
+            let heads = peer.workspace_heads();
+            let apps = peer.apps();
+            let mut described = self.described.lock_recover();
+            if let Some(kept) = described
+                .as_ref()
+                .filter(|kept| kept.heads == heads && Arc::ptr_eq(&kept.apps, &apps))
+            {
+                return kept.workspace.clone();
+            }
+            let name = peer.governance().workspace_name().unwrap_or_default();
+            let workspace = super::describe(id, &name, peer).map(Arc::new);
+            *described = Some(Described {
+                heads,
+                apps,
+                workspace: workspace.clone(),
+            });
+            workspace
+        })
     }
 
     /// The store's document `doc`, saved as the store holds it now, read without the workspace's
@@ -471,11 +471,12 @@ impl Workspaces {
         answer: impl FnOnce(&Governance<'_>) -> T,
     ) -> Option<T> {
         let reading = self.reading(workspace).await?;
-        let peer = reading.replica.lock();
-        Some(answer(&Governance {
-            peer: &peer,
-            #[cfg(feature = "agents")]
-            workspace: &reading.workspace,
+        Some(reading.replica.read(|peer| {
+            answer(&Governance {
+                peer,
+                #[cfg(feature = "agents")]
+                workspace: &reading.workspace,
+            })
         }))
     }
 }
