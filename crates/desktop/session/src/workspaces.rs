@@ -1407,7 +1407,10 @@ impl crate::Shared {
         // of theirs listed here (as on a device restored from their identity alone) is the
         // daemon's word, with where its host is reached.
         let view = self.view.as_deref();
-        let moved = {
+        // The person's workspaces are held only while they are read and written: showing,
+        // releasing and keeping what the shell shows read the workspace in front, which asks them
+        // whether the shell's own workspace still stands in for the person's.
+        let (adoption, refused_choices) = {
             let mut personal = personal.borrow_mut();
             // Until the list is read nothing says which workspaces are the person's: the shell
             // stays as it is.
@@ -1435,56 +1438,65 @@ impl crate::Shared {
                 self.settle_seed(&mut personal, view);
                 return;
             };
-            if let Some(refused) = &adoption.refused {
-                crate::directory::list_refused_notice(
-                    &*self.telling(),
-                    &refused.why,
-                    refused.moved_to.as_deref(),
-                );
-            }
-            for why in personal.refused_choices() {
-                crate::directory::list_refused_notice(&*self.telling(), &why, None);
-            }
-            for opened in adoption.show {
-                self.show_listed(&opened);
-            }
-            for workspace in adoption.release {
-                self.release_workspace(workspace);
-            }
-            // A workspace on the shell whose host has not taken this device in yet, as the device's
-            // daemon reads it: the person is told once that it waits for its host.
-            if let Some(view) = view {
-                for (workspace, name) in shown(&self.handle) {
-                    if let Some(host) = view.awaited_host(workspace)
-                        && personal.told_awaiting.insert(workspace)
-                    {
-                        crate::directory::awaiting_notice(&*self.telling(), &name, &host);
-                        tracing::info!(
-                            target: JOIN_FLOW_TARGET,
-                            %workspace,
-                            %host,
-                            "the person is told this device waits for the workspace's host to take it in"
-                        );
-                    }
-                }
-            }
-            // A workspace on a host whose roster names this device no more goes the same way: the
-            // person left it, or was taken out of it, and what it holds stays theirs to whom it
-            // belongs.
-            if let Some(view) = view {
-                for workspace in personal.taken_out(view) {
-                    self.release_workspace(workspace);
-                }
-            }
+            (adoption, personal.refused_choices())
+        };
+        if let Some(refused) = &adoption.refused {
+            crate::directory::list_refused_notice(
+                &*self.telling(),
+                &refused.why,
+                refused.moved_to.as_deref(),
+            );
+        }
+        for why in refused_choices {
+            crate::directory::list_refused_notice(&*self.telling(), &why, None);
+        }
+        for opened in &adoption.show {
+            self.show_listed(opened);
+        }
+        for workspace in &adoption.release {
+            self.release_workspace(*workspace);
+        }
+        // A workspace on the shell whose host has not taken this device in yet, as the device's
+        // daemon reads it: the person is told once that it waits for its host. A workspace on a
+        // host whose roster names this device no more goes the same way: the person left it, or
+        // was taken out of it, and what it holds stays theirs to whom it belongs.
+        let (awaited, taken_out) = view.map_or_else(Default::default, |view| {
+            let mut personal = personal.borrow_mut();
+            let awaited: Vec<_> = shown(&self.handle)
+                .into_iter()
+                .filter_map(|(workspace, name)| {
+                    let host = view.awaited_host(workspace)?;
+                    personal
+                        .told_awaiting
+                        .insert(workspace)
+                        .then_some((workspace, name, host))
+                })
+                .collect();
+            (awaited, personal.taken_out(view))
+        });
+        for (workspace, name, host) in awaited {
+            crate::directory::awaiting_notice(&*self.telling(), &name, &host);
+            tracing::info!(
+                target: JOIN_FLOW_TARGET,
+                %workspace,
+                %host,
+                "the person is told this device waits for the workspace's host to take it in"
+            );
+        }
+        for workspace in taken_out {
+            self.release_workspace(workspace);
+        }
+        let moved = {
+            let mut personal = personal.borrow_mut();
             self.settle_seed(&mut personal, view);
             personal.passed(&self.handle);
-            // What this device shows is kept at once; the layouts reach their workspaces as the
-            // looks write them, never waited for on the loop.
-            if adoption.changed {
-                self.keep_layout();
-            }
             personal.moved()
         };
+        // What this device shows is kept at once; the layouts reach their workspaces as the looks
+        // write them, never waited for on the loop.
+        if adoption.changed {
+            self.keep_layout();
+        }
         // The list moved, so what an open sheet says of the person's devices may have too: a device
         // they linked, or a choice made on another one, arrives in the list alone.
         if moved {
