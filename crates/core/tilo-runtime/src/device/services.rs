@@ -5759,6 +5759,17 @@ impl tilo_api::session::Here for Daemon {
             if self.workspaces.keeps(id).await {
                 return Ok(());
             }
+            // The workspace this computer enters through is entered beside its person's part,
+            // from the login that made it one of their devices: a call that arrives as that
+            // entry is under way waits for it, rather than being told it is not here.
+            if workspace == self.workspace
+                && self
+                    .workspaces
+                    .kept_within(id, crate::daemon::WAITED_WITHIN)
+                    .await
+            {
+                return Ok(());
+            }
             // One of the person's list is kept here by showing it here again: this device's
             // follower of the list takes it in.
             let copies = self.workspaces.copies();

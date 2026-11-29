@@ -973,13 +973,28 @@ async fn a_ticket_joined_computer_holds_the_keys_of_the_workspace_it_entered() {
     .await
     .expect("the phone's service opens");
     // The phone's daemon takes the workspace its login named in before it answers anyone, as
-    // every daemon that starts as a login's device does.
-    tilo_test_env::within(
-        "the phone takes the workspace its login named in",
-        crate::device::home::entered_while_running(&service, &phone_login.cert, &phone_login),
-    )
-    .await
-    .expect("the phone takes the workspace its login named in");
+    // every daemon that starts as a login's device does. A command's
+    // `account/workspaces#enter` that arrives as that entry is under way waits for it, rather
+    // than being told the workspace is not here for the moment before it is.
+    assert!(
+        !service.keeps_now(home),
+        "the phone holds nothing of the person's own workspace before it enters it"
+    );
+    let entering = {
+        let (service, login) = (Arc::clone(&service), phone_login.clone());
+        let cert = phone_login.cert.clone();
+        tokio::spawn(async move {
+            crate::device::home::entered_while_running(&service, &cert, &login).await
+        })
+    };
+    assert!(
+        service.kept_within(home, Duration::from_secs(30)).await,
+        "a call that arrives as the phone enters its person's own workspace waits for it"
+    );
+    tilo_test_env::within("the phone takes the workspace its login named in", entering)
+        .await
+        .expect("the phone's entry ends")
+        .expect("the phone takes the workspace its login named in");
     let home_of_phone = crate::device::home::Home::new(
         Arc::clone(&service),
         phone_login.cert.clone(),

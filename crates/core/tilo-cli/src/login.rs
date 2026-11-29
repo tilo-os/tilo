@@ -198,7 +198,7 @@ pub fn login_invited(link: &str, name: Option<&str>, agent: Option<&str>) -> Res
         );
     }
     let agent = agent::given(agent);
-    ensure_daemon()?;
+    ensure_daemon_joining()?;
     let runtime = runtime()?;
     let client = runtime.block_on(calls())?;
     let invite = tilo_workspace_join::encode_invitation_text(&invitation);
@@ -375,7 +375,7 @@ pub fn login(ticket: &str, agent: Option<&str>, named: Option<&str>) -> Result<E
         &agent.name,
         named.map_or_else(hostname, str::to_owned).as_str(),
     );
-    ensure_daemon()?;
+    ensure_daemon_joining()?;
     eprintln!("Asking your device to add this computer; it may ask you to approve it…");
     // This computer's daemon logs in, whether a person's certificate names it already or not, and
     // its person's part starts again as the device the ticket made of it.
@@ -499,6 +499,19 @@ const ANSWERING: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) fn ensure_daemon() -> Result<std::os::unix::net::UnixStream> {
     tilo_api::daemon::this_computer()
         .and_then(|place| place.reach_native(ANSWERING))
+        .map_err(anyhow::Error::msg)
+}
+
+/// [`ensure_daemon`] for a login that makes this computer another person's device: no person is
+/// founded here first. The ticket's person becomes this computer's, and a person founded on the
+/// way would be one it replaced, whose first command's workspace this computer would go on
+/// serving and listing beside the ticket's person's own.
+///
+/// # Errors
+/// The service did not start, or the daemon did not answer in time.
+pub(crate) fn ensure_daemon_joining() -> Result<std::os::unix::net::UnixStream> {
+    tilo_api::daemon::this_computer()
+        .and_then(|place| place.reach_native_joining(ANSWERING))
         .map_err(anyhow::Error::msg)
 }
 

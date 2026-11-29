@@ -495,6 +495,33 @@ impl ServiceWorkspaces {
         self.copies().members_held()
     }
 
+    /// Wait until this device keeps `workspace`, up to `within`: the wait a call that arrives as
+    /// this computer enters the workspace is owed ([`Here::keep`](tilo_api::session::Here::keep)),
+    /// rather than being told the workspace is not here for the moment before it is.
+    pub(crate) async fn kept_within(
+        &self,
+        workspace: WorkspaceId,
+        within: std::time::Duration,
+    ) -> bool {
+        let kept = self.entered();
+        let deadline = std::time::Instant::now()
+            .checked_add(within)
+            .unwrap_or_else(std::time::Instant::now);
+        loop {
+            let heard = kept.notified();
+            tokio::pin!(heard);
+            heard.as_mut().enable();
+            if self.keeps_now(workspace) {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            let _ = tokio::time::timeout(left, heard).await;
+        }
+    }
+
     /// Whether this profile holds `workspace` as a member copy.
     ///
     /// These readers are called synchronously, from the app runtime's one thread too (a search

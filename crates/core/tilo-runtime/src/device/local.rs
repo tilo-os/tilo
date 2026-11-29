@@ -335,6 +335,12 @@ impl Frames {
             if own.1.workspace() == Some(workspace) {
                 return Ok(own.clone());
             }
+            // The person's account is no workspace's: its list, its workspaces and their keys
+            // are answered wherever the connection names, so a device that logged in with a
+            // ticket answers its account as it enters its person's own workspace.
+            if names_the_account(&frame.message) {
+                return Ok(own.clone());
+            }
             if let Some(served) = admitted.get(workspace) {
                 return Ok(served.clone());
             }
@@ -420,6 +426,23 @@ impl Frames {
             ending,
             Some(&lanes as &dyn tilo_action_line_serve::CallLanes),
         );
+    }
+}
+
+/// Whether `message` asks the person's account: its list, its workspaces and their keys, which
+/// no workspace of theirs holds. A call of it names the connection's workspace in its frame, as
+/// every call on a link does, and is answered by the account's own tree wherever it is asked —
+/// so a device that logged in with a ticket answers its account as it enters its person's
+/// workspace.
+fn names_the_account(message: &RemoteActionMessage) -> bool {
+    match message {
+        RemoteActionMessage::Invoke(request) => {
+            request.target.provider == tilo_api::account::PROVIDER
+        }
+        RemoteActionMessage::CatalogueRequest { query, .. } => {
+            query.provider.as_deref() == Some(tilo_api::account::PROVIDER)
+        }
+        _ => false,
     }
 }
 

@@ -236,7 +236,22 @@ impl DaemonPlace {
         &self,
         within: Duration,
     ) -> Result<tilo_files::native::socket::Stream, String> {
-        self.wait_for(within, None)?;
+        self.wait_for(within, Unclaimed::Found(None))?;
+        tilo_files::native::socket::connect(&self.native).map_err(|error| error.to_string())
+    }
+
+    /// [`Self::reach_native`] for a computer about to become another person's device with a
+    /// ticket: the daemon is reached, and no person is founded first. The ticket's person is the
+    /// one this computer becomes; a person founded here would be one it replaced, whose first
+    /// command's workspace it would go on serving and listing beside the ticket's person's own.
+    ///
+    /// # Errors
+    /// The service did not start, or no daemon answered in `within`.
+    pub fn reach_native_joining(
+        &self,
+        within: Duration,
+    ) -> Result<tilo_files::native::socket::Stream, String> {
+        self.wait_for(within, Unclaimed::Joined)?;
         tilo_files::native::socket::connect(&self.native).map_err(|error| error.to_string())
     }
 
@@ -258,7 +273,7 @@ impl DaemonPlace {
         ),
         String,
     > {
-        let answer = self.wait_for(within, Some(founding))?;
+        let answer = self.wait_for(within, Unclaimed::Found(Some(founding)))?;
         let stream =
             tilo_files::native::socket::connect(&self.native).map_err(|error| error.to_string())?;
         Ok((stream, answer))
@@ -273,7 +288,7 @@ impl DaemonPlace {
     /// # Errors
     /// The service did not start, or no daemon answered in `within`.
     pub fn wait_for_native(&self, within: Duration) -> Result<(), String> {
-        self.wait_for(within, None).map(drop)
+        self.wait_for(within, Unclaimed::Found(None)).map(drop)
     }
 
     /// An agent's connection to the daemon ([`Self::connect`]), starting the service when none
@@ -282,7 +297,7 @@ impl DaemonPlace {
     /// # Errors
     /// The service did not start, or no daemon answered in `within`.
     pub fn reach(&self, within: Duration) -> Result<tilo_files::native::socket::Stream, String> {
-        self.wait_for(within, None)?;
+        self.wait_for(within, Unclaimed::Found(None))?;
         self.connect()
             .ok_or_else(|| format!("{} stopped answering", self.native.display()))
     }
@@ -292,11 +307,13 @@ impl DaemonPlace {
     /// for. A person's own computer that no person's certificate names yet founds its person
     /// here, once its daemon answers, as its first command always has; Tilo OS's device waits
     /// for a sign-in. A daemon serving a profile named apart is the host's to start, so it is
-    /// waited for alone, up to `within`.
+    /// waited for alone, up to `within`. `unclaimed` says what a device no person's certificate
+    /// names yet does: found their person, or found none because it is about to become another
+    /// person's device.
     fn wait_for(
         &self,
         within: Duration,
-        founding: Option<&Founding>,
+        when_unclaimed: Unclaimed<'_>,
     ) -> Result<Option<serde_json::Value>, String> {
         let socket = &self.native;
         let mut deadline = Instant::now()
@@ -305,15 +322,19 @@ impl DaemonPlace {
         let (mut started, mut joining) = (false, false);
         loop {
             if tilo_files::native::socket::connect(socket).is_ok() {
-                let unclaimed = (!self.system).then(who::who).and_then(Result::ok);
-                match unclaimed.filter(|who| !who.claimed) {
+                let who = (!self.system).then(who::who).and_then(Result::ok);
+                match who.filter(|who| !who.claimed) {
                     // A device no person's certificate names serves nobody yet: its own account
-                    // founds its person here, as its first command always has.
+                    // founds its person here, as its first command always has, unless it is
+                    // being reached to become another person's device.
                     Some(who) if who.person.is_none() => {
-                        return founding.map_or_else(
-                            || self.found(&Founding::default()),
-                            |founding| self.found(founding),
-                        );
+                        return match when_unclaimed {
+                            Unclaimed::Joined => Ok(None),
+                            Unclaimed::Found(founding) => founding.map_or_else(
+                                || self.found(&Founding::default()),
+                                |founding| self.found(founding),
+                            ),
+                        };
                     }
                     // One their certificate names is still taking it up (a server spending the
                     // ticket it started with): it is waited for, never asked to found a person,
@@ -341,6 +362,16 @@ impl DaemonPlace {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// What reaching a daemon does for a device no person's certificate names yet.
+#[derive(Clone, Copy)]
+enum Unclaimed<'a> {
+    /// Found its person, with these terms.
+    Found(Option<&'a Founding>),
+    /// Found none: the computer is about to become another person's device with a ticket, and a
+    /// person founded here would be the one that ticket replaced.
+    Joined,
 }
 
 /// What founding this account's person asks for beside the person: the name they go by, and the
@@ -679,6 +710,61 @@ mod tests {
             asked.elapsed() < Duration::from_secs(5),
             "the wait ends at its own bound: {:?}",
             asked.elapsed()
+        );
+    }
+
+    /// A computer about to be logged in with a ticket reaches its daemon without founding a
+    /// person: the ticket's person is the one it becomes, and a person founded on the way would
+    /// be one it replaced, whose first command's workspace it would go on serving and listing
+    /// beside the ticket's person's own.
+    #[cfg(unix)]
+    #[test]
+    fn a_computer_about_to_join_reaches_its_daemon_without_founding_a_person() {
+        use std::io::{BufRead as _, Write as _};
+        let mut home = tilo_test_env::TestHome::new().unwrap();
+        let profile = home.state().join("joining");
+        std::fs::create_dir_all(&profile).unwrap();
+        home.env().set(tilo_machine::DAEMON_PROFILE_VAR, &profile);
+        let place = serving_profile(&profile).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(place.native()).unwrap();
+        let answered = std::thread::spawn(move || {
+            // The wait opens a connection to see one answers, asks the daemon who this device
+            // is on a second, and the reach opens the one its caller keeps.
+            let mut asked: Vec<String> = Vec::new();
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut line = String::new();
+                let _ = std::io::BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
+                let line = line.trim().to_owned();
+                if line.contains("account#who") {
+                    writeln!(
+                        stream,
+                        "{}",
+                        serde_json::json!({"device": hex::encode([0x11u8; 32]), "claimed": false})
+                    )
+                    .unwrap();
+                }
+                if !line.is_empty() {
+                    asked.push(line);
+                }
+            }
+            asked
+        });
+        let reached = place
+            .reach_native_joining(Duration::from_secs(5))
+            .expect("the daemon answers");
+        drop(reached);
+        let asked = answered.join().unwrap();
+        assert!(
+            asked.iter().any(|line| line.contains("account#who")),
+            "the daemon is asked who this device is: {asked:?}"
+        );
+        assert!(
+            !asked.iter().any(|line| line.contains("devices#found")),
+            "no person is founded on the way to the ticket's: {asked:?}"
         );
     }
 }
