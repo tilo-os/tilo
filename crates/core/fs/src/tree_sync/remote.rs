@@ -30,7 +30,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -88,6 +88,10 @@ pub enum Ask {
     /// session pushes it to the device serving the workspace, reading its bytes from this
     /// mount's store, which is the only place they are until that device keeps them.
     Wrote { file: u64, version: [u8; 32] },
+    /// This mount is done with the workspace for good: it is unmounted, or the person left the
+    /// workspace. What it showed of the folder goes from this device, rather than waiting for a
+    /// link that will not come.
+    Goodbye { id: u64 },
 }
 
 /// What the session tells the daemon.
@@ -144,6 +148,11 @@ pub enum Told {
     /// The workspace this device's session shows, as its daemon keeps it: the mount serves this
     /// one's files, and opens its tree once it is named.
     Shown(Option<String>),
+    /// The answer to [`Ask::Goodbye`]: the daemon took the mount's word that it is done with the
+    /// workspace.
+    Goodbye {
+        id: u64,
+    },
 }
 
 /// Hold `workspace`'s tree, kept in `kept_at` between runs, as the device whose key is `device`
@@ -322,7 +331,22 @@ impl Service {
     pub fn access(&self) -> tokio::sync::watch::Receiver<Option<String>> {
         self.link.access.subscribe()
     }
+
+    /// Say that this mount is done with the workspace for good (it is unmounted, or the person
+    /// left the workspace), and wait until the device daemon took the word: the folder this mount
+    /// showed leaves the device's published folders rather than waiting for a link that will not
+    /// come. A daemon that is not reachable hears nothing, and its folder waits as any lost
+    /// connection's does.
+    pub async fn goodbye(&self) {
+        if let Some(told) = self.link.ask(|id| Ask::Goodbye { id }) {
+            let _ = tokio::time::timeout(GOODBYE_WITHIN, told).await;
+        }
+        self.link.finished();
+    }
 }
+
+/// How long saying goodbye waits for the device daemon to take the word.
+const GOODBYE_WITHIN: Duration = Duration::from_secs(2);
 
 /// What the session said of the tree's parts, as the sync asks it without waiting.
 #[derive(Default)]
@@ -359,6 +383,8 @@ struct Link {
     /// The newest version of each file written while there was no connection to say it on: said
     /// as the next one starts.
     unsaid: Mutex<BTreeMap<u64, [u8; 32]>>,
+    /// This mount said goodbye: it links no more.
+    done: AtomicBool,
 }
 
 /// What a sync is told when the session is not reachable.
@@ -380,6 +406,7 @@ impl Link {
             shown: Mutex::new(None),
             shown_workspace: tokio::sync::watch::channel(None).0,
             unsaid: Mutex::new(BTreeMap::new()),
+            done: AtomicBool::new(false),
         }
     }
 
@@ -481,7 +508,8 @@ impl Link {
             | Told::Written { id, .. }
             | Told::Served { id, .. }
             | Told::Content { id, .. }
-            | Told::Keys { id, .. } => *id,
+            | Told::Keys { id, .. }
+            | Told::Goodbye { id } => *id,
         };
         let waiting = self.waiting.lock_recover().remove(&id);
         if let Some(waiting) = waiting {
@@ -514,6 +542,13 @@ impl Link {
                 tracing::debug!(%hash, %error, "the session's content for the tree is not kept");
             }
         });
+    }
+
+    /// This mount is done with the workspace for good: it links no more, and the connection, if
+    /// there is one, ends.
+    fn finished(&self) {
+        self.done.store(true, Ordering::SeqCst);
+        self.lost();
     }
 
     /// The connection ended: nothing waits for its answers, and what it said is unsaid.
@@ -573,6 +608,10 @@ async fn keep_linked(link: Arc<Link>, socket: PathBuf, wakes: mpsc::UnboundedSen
     let mut linked_before = false;
     let mut dial_again = DIAL_AGAIN_FROM;
     loop {
+        // The mount said goodbye: nothing of it is dialed again.
+        if link.done.load(Ordering::SeqCst) {
+            return;
+        }
         let dial = tokio::select! {
             dial = linked_once(&link, &socket, &wakes) => dial,
             () = wakes.closed() => Dial { linked: false, ended: Ok(()) },
@@ -685,10 +724,10 @@ async fn served_once(
     // The frames are read on a task of their own, each whole: a read dropped between a frame's
     // length and its body while the sender waits for a workspace, or for an answer, would leave
     // the stream reading an answer as a length.
-    let mut reading = {
+    let mut reading = FrameReader({
         let (link, wakes) = (Arc::clone(link), mpsc::UnboundedSender::clone(wakes));
         tokio::spawn(async move { read_tolds(reader, &link, &wakes).await })
-    };
+    });
     // Which workspace this device's session shows comes first: the daemon keeps it, and the
     // tree this mount serves can only be opened once the session said one.
     FRAMING
@@ -710,7 +749,7 @@ async fn served_once(
         }
         tokio::select! {
             () = &mut chosen => {}
-            read = &mut reading => {
+            read = &mut reading.0 => {
                 read.map_err(|error| error.to_string())??;
                 return Ok(());
             }
@@ -735,7 +774,18 @@ async fn served_once(
     };
     tokio::select! {
         sent = sending => sent,
-        read = &mut reading => read.map_err(|error| error.to_string())?,
+        read = &mut reading.0 => read.map_err(|error| error.to_string())?,
+    }
+}
+
+/// The task reading a connection's frames, aborted when the connection ends. Its half of the
+/// stream is what keeps the socket open: left to itself, a link that ended would leave the device
+/// daemon reading a connection that is still there, and it would never see the folder lost.
+struct FrameReader(tokio::task::JoinHandle<Result<(), String>>);
+
+impl Drop for FrameReader {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

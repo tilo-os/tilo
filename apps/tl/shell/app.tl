@@ -794,7 +794,9 @@ view sync_status() {
         let f = shown
         ui.MenuButton(
             folder_line(f),
-            icon: if f.state == "stuck" {
+            icon: if f.waiting {
+                .hourglass
+            } else if f.state == "stuck" {
                 .triangle_alert
             } else if f.state == "sending" {
                 .refresh
@@ -814,7 +816,9 @@ view sync_status() {
             for f in folders {
                 ui.MenuItem(
                     folder_line(f),
-                    icon: if f.state == "stuck" {
+                    icon: if f.waiting {
+                        .hourglass
+                    } else if f.state == "stuck" {
                         .triangle_alert
                     } else if f.state == "sending" {
                         .refresh
@@ -833,16 +837,19 @@ view sync_status() {
     }
 }
 
-/// Whether a folder needs the person to look: its changes wait, or it is paused. A phone's bar
-/// keeps the folders' glyph only then; the folders that are in sync or sending need no glance.
+/// Whether a folder needs the person to look: its changes wait, it is paused, or it waits for
+/// this computer's files service. A phone's bar keeps the folders' glyph only then; the folders
+/// that are in sync or sending need no glance.
 fn folders_need_person(folders: List<device.Folder>) -> Bool {
-    return folders.any(f -> f.state == "stuck" or f.state == "paused")
+    return folders.any(f -> f.state == "stuck" or f.state == "paused" or f.waiting)
 }
 
-/// The folder a person most needs to hear about: one whose changes wait, then one sending, then
-/// one whose files aren't all on the server yet, then one still opening.
+/// The folder a person most needs to hear about: one whose changes wait, then one waiting for
+/// the files service, then one sending, then one whose files aren't all on the server yet, then
+/// one still opening.
 fn needing_most(folders: List<device.Folder>) -> Option<device.Folder> {
     return folders.find(f -> f.state == "stuck")
+        ?? folders.find(f -> f.waiting)
         ?? folders.find(f -> f.state == "sending")
         ?? folders.find(f -> f.state == "content-going-out")
         ?? folders.find(f -> f.state == "opening" or f.state == "waiting-for-workspace")
@@ -852,7 +859,9 @@ fn needing_most(folders: List<device.Folder>) -> Option<device.Folder> {
 fn folder_line(f: device.Folder) -> Text {
     let name = if f.name != "" { f.name } else { std.say("Your workspace") }
     let server = if f.server != "" { f.server } else { std.say("the server") }
-    if f.state == "paused" {
+    if f.waiting {
+        std.say("{name} is waiting for this computer's files service")
+    } else if f.state == "paused" {
         std.say("{name} is paused")
     } else if f.state == "waiting-for-workspace" {
         std.say("{name} hasn't reached this computer yet")

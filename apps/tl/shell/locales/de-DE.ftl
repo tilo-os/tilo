@@ -528,6 +528,7 @@ d-iwv7cd5i = Netzwerk
 d-4xei7g27 = Ordnerzeile
     .w-your-workspace = Dein Arbeitsbereich
     .w-the-server = den Server
+    .w-is-waiting-for-this-computer-s = { $name } wartet auf den Dateidienst dieses Computers
     .w-is-paused = { $name } ist pausiert
     .w-hasn-t-reached-this-computer-yet = { $name } ist noch nicht auf diesem Computer
     .w-is-waiting-for = { $name } wartet auf { $server }

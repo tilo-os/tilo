@@ -116,6 +116,7 @@ pub fn serve(
             return Serving { task: None };
         }
     };
+    tracing::info!(path = %path.display(), "serving the workspaces' trees to the files daemons");
     let task = sockets.spawn(async move {
         service.installed().await;
         let bound = tilo_files::native::private::bind_socket(&path)
@@ -127,6 +128,7 @@ pub fn serve(
                 return;
             }
         };
+        tracing::info!(path = %path.display(), "the workspaces' trees' socket is bound");
         loop {
             let Ok((stream, _)) = listener.accept().await else {
                 continue;
@@ -287,6 +289,8 @@ async fn serve_one(
         )
     };
     let name = copy.name.clone();
+    // A mount holds the folder again: what was waiting for the files service is linked.
+    folders.linked(&name);
     let served = Connection {
         copy,
         reads: Arc::new(reads),
@@ -303,9 +307,13 @@ async fn serve_one(
     }
     .run(asks, wakes, offers.access)
     .await;
-    // The daemon that held the folder is gone: nothing says where it stands any more.
-    folders.gone(&name);
-    served
+    match &served {
+        // The mount said it was done: nothing of the folder stays shown.
+        Ok(Ended::Gone) => folders.gone(&name),
+        // The connection ended under it: the folder stays listed, waiting for the files service.
+        Ok(Ended::Lost) | Err(_) => folders.waiting(&name),
+    }
+    served.map(|_| ())
 }
 
 /// Whether the process behind `stream` may hold this device's trees: one of this user's, or the
@@ -391,6 +399,17 @@ struct Connection {
     written: super::WrittenPushes,
 }
 
+/// How a mount's connection to its folder ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    /// The mount said it was done with the workspace (it was unmounted, or the person left
+    /// it): the folder goes from what this device shows.
+    Gone,
+    /// The connection ended without that: the mount or this daemon went away, and the folder
+    /// stays shown, waiting for the files service to reach it again.
+    Lost,
+}
+
 impl Connection {
     /// Answer what the daemon asks on `reader`, and tell it what `wakes` brings, until either
     /// ends.
@@ -399,7 +418,7 @@ impl Connection {
         mut asks: mpsc::UnboundedReceiver<Result<Ask, String>>,
         mut wakes: mpsc::UnboundedReceiver<tilo_fs::tree_sync::Wake>,
         mut access: watch::Receiver<Option<String>>,
-    ) -> Result<(), String> {
+    ) -> Result<Ended, String> {
         let mut look = tokio::time::interval(PEER_EVERY);
         // What the mount enforces goes first, before anything of the tree, and the workspace
         // the session shows with it.
@@ -417,7 +436,7 @@ impl Connection {
                     }
                     let now = shown.borrow_and_update().clone();
                     if self.tell.send(Told::Shown(now)).is_err() {
-                        return Ok(());
+                        return Ok(Ended::Lost);
                     }
                 }
                 changed = access.changed(), if deciding => {
@@ -430,21 +449,27 @@ impl Connection {
                     if let Some(now) = now
                         && self.tell.send(Told::Access(now)).is_err()
                     {
-                        return Ok(());
+                        return Ok(Ended::Lost);
                     }
                 }
                 asked = asks.recv() => {
                     match asked.transpose()? {
+                        Some(Ask::Goodbye { id }) => {
+                            // The mount is done with the folder for good: it is told the word
+                            // was taken, and what it showed goes when this returns.
+                            let _ = self.tell.send(Told::Goodbye { id });
+                            return Ok(Ended::Gone);
+                        }
                         Some(ask) => self.take(ask)?,
-                        None => return Ok(()),
+                        None => return Ok(Ended::Lost),
                     }
                 }
                 wake = wakes.recv() => {
-                    let Some(wake) = wake else { return Ok(()) };
+                    let Some(wake) = wake else { return Ok(Ended::Lost) };
                     // What the copy holds goes first: the sync decides on the wake with it.
                     self.peer(true);
                     if self.tell.send(Told::Wake(wake)).is_err() {
-                        return Ok(());
+                        return Ok(Ended::Lost);
                     }
                 }
                 _ = look.tick() => self.peer(false),
@@ -483,6 +508,7 @@ impl Connection {
                 name,
                 server,
                 path: status.path.clone(),
+                waiting: false,
                 status,
             });
         });
@@ -491,6 +517,8 @@ impl Connection {
     fn take(&self, ask: Ask) -> Result<(), String> {
         match ask {
             Ask::Hello { .. } => return Err("a connection names its workspace once".to_owned()),
+            // `run` ends the connection on a goodbye before it reaches here.
+            Ask::Goodbye { .. } => return Err("a goodbye ends the connection".to_owned()),
             Ask::Shown => {
                 let _ = self.tell.send(Told::Shown(self.shown.borrow().clone()));
             }

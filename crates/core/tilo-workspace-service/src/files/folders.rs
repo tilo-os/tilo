@@ -2,7 +2,7 @@
 //! device's resource [`FOLDERS_APP`], so a person's shell (`device.folders`) shows whether what
 //! they put in a folder has reached the workspace before they rely on it being there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -29,6 +29,11 @@ pub struct Folder {
     /// here: the place a person opens to browse them.
     #[serde(default)]
     pub path: String,
+    /// The mount's connection to this device's files service is not up: the folder stays listed
+    /// while that service or the mount restarts, and clears when it links again. A mount that
+    /// says goodbye is gone instead, not waiting.
+    #[serde(default)]
+    pub waiting: bool,
     pub status: Status,
 }
 
@@ -45,6 +50,9 @@ pub struct Folders(Arc<Shown>);
 #[derive(Default)]
 struct Shown {
     folders: Mutex<BTreeMap<String, Folder>>,
+    /// The workspaces whose mounts said goodbye: a status still in flight from one does not
+    /// show the folder again, and the next link does.
+    ended: Mutex<BTreeSet<String>>,
     revision: AtomicU64,
     /// The reads waiting for a folder to move.
     waiting: Mutex<Vec<ResourceWake>>,
@@ -52,8 +60,16 @@ struct Shown {
 
 impl Folders {
     /// Show `folder` as it stands now.
-    pub(crate) fn show(&self, folder: Folder) {
+    pub(crate) fn show(&self, mut folder: Folder) {
+        if self.0.ended.lock_recover().contains(&folder.workspace) {
+            return;
+        }
         let mut folders = self.0.folders.lock_recover();
+        // A status in flight when the mount's connection ended does not end the wait that end
+        // began: only a link does (`linked`).
+        if let Some(shown) = folders.get(&folder.workspace) {
+            folder.waiting = shown.waiting;
+        }
         if folders.get(&folder.workspace) == Some(&folder) {
             return;
         }
@@ -62,11 +78,38 @@ impl Folders {
         self.moved();
     }
 
-    /// The daemon no longer holds `workspace`'s folder.
+    /// The daemon no longer holds `workspace`'s folder: its mount said goodbye, and a status
+    /// still on its way does not show it again.
     pub(crate) fn gone(&self, workspace: &str) {
+        self.0.ended.lock_recover().insert(workspace.to_owned());
         if self.0.folders.lock_recover().remove(workspace).is_some() {
             self.moved();
         }
+    }
+
+    /// The mount that held `workspace` lost its connection without saying goodbye: the folder
+    /// stays listed, waiting for this device's files service to reach it again.
+    pub(crate) fn waiting(&self, workspace: &str) {
+        self.set_waiting(workspace, true);
+    }
+
+    /// A mount holds `workspace`'s folder again.
+    pub(crate) fn linked(&self, workspace: &str) {
+        self.0.ended.lock_recover().remove(workspace);
+        self.set_waiting(workspace, false);
+    }
+
+    fn set_waiting(&self, workspace: &str, waiting: bool) {
+        let mut folders = self.0.folders.lock_recover();
+        let Some(folder) = folders.get_mut(workspace) else {
+            return;
+        };
+        if folder.waiting == waiting {
+            return;
+        }
+        folder.waiting = waiting;
+        drop(folders);
+        self.moved();
     }
 
     fn moved(&self) {

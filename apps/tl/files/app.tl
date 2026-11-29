@@ -2693,7 +2693,9 @@ action reconnect_cloud(f: Files, account: Text) uses files, time {
 /// What a mounted folder is called in the sidebar, with where its sync stands when it is not
 /// plainly in step: a workspace whose server refused the person's changes says so.
 fn folder_label(folder: device.Folder) -> Text {
-    let health = if folder.refused != "" {
+    let health = if folder.waiting {
+        "Waiting for the files service"
+    } else if folder.refused != "" {
         "Sign in again"
     } else if folder.stuck != "" {
         folder.stuck

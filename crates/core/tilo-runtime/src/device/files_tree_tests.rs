@@ -153,7 +153,7 @@ async fn daemon(
 /// every open decided by the mount's own check.
 struct Mount {
     tree: tilo_fs::tree_sync::TreeSync,
-    _service: tilo_fs::tree_sync::remote::Service,
+    service: tilo_fs::tree_sync::remote::Service,
     fs: Arc<tilo_fs::QuickFS>,
     /// The list in force, as the files daemon keeps it.
     caps: Arc<tilo_fs::CapabilityFile>,
@@ -205,7 +205,7 @@ async fn mount(laptop: &Laptop, dir: &Path, workspace: &str) -> Mount {
         .with_written_content(service.written());
     Mount {
         tree,
-        _service: service,
+        service,
         fs: Arc::new(fs),
         caps,
         _follow: follow,
@@ -213,6 +213,12 @@ async fn mount(laptop: &Laptop, dir: &Path, workspace: &str) -> Mount {
 }
 
 impl Mount {
+    /// Say goodbye to the device daemon, as a mount that is unmounted does: the folder it showed
+    /// goes from what the daemon shows, rather than waiting for a link that will not come.
+    async fn goodbye(&self) {
+        self.service.goodbye().await;
+    }
+
     /// Write `bytes` as the whole file at `path`, as a program writing into the folder does: the
     /// mount keeps them, and its tree names them. The address the tree names them by.
     async fn write(&self, path: &str, bytes: &[u8], scratch: &Path) -> iroh_blobs::Hash {
@@ -896,4 +902,110 @@ async fn a_file_only_a_mount_keeps_reaches_the_workspaces_server() {
         .expect("the read ran to its end")
         .expect("the mount's daemon lends what it keeps");
     assert_eq!(blake3::hash(&lent).to_hex().as_str(), address);
+}
+
+/// The daemon's folder for `workspace`, as `caller` reads it in their own workspace.
+async fn shown_folder(
+    own: &ServiceWorkspaces,
+    caller: &Caller,
+    own_workspace: &str,
+    workspace: &str,
+) -> Option<tilo_workspace_service::files::Folder> {
+    folders(own, caller, own_workspace)
+        .await
+        .expect("the person reads their device's folders")
+        .folders
+        .into_iter()
+        .find(|folder| folder.workspace == workspace)
+}
+
+/// A folder whose mount lost its connection without saying goodbye stays in what this device
+/// shows, marked as waiting for the files service, and the mark clears when a mount links
+/// again; a mount that says goodbye leaves nothing of the folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_waits_for_the_files_service_until_a_mount_links_or_says_goodbye() {
+    let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
+    let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server = crate::device::keep::server::KeptServer::start(
+        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+        state.path().join("server"),
+        crate::device::keep::server::ServerIdentity {
+            user_public_key: ada.verifying_key().to_bytes(),
+            device_signing_key: server_key,
+            device_cert: server_cert.clone(),
+            revocations: RevocationList::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let hosted = server
+        .workspaces()
+        .expect("the server has workspaces")
+        .clone();
+    let workspace = hosted.create("Studio").await.unwrap().workspace;
+    hosted
+        .enter(&workspace, (&ada_cert, &ada_key))
+        .await
+        .expect("Ada's laptop lists itself in the workspace");
+    let site = Site {
+        server,
+        cert: server_cert.clone(),
+        workspace: workspace.clone(),
+    };
+    let laptop = laptop(&state.path().join("ada"), (&ada_key, &ada_cert), &site).await;
+    let first = mount(&laptop, &state.path().join("first"), &workspace).await;
+    let (person, device) = (laptop.person, laptop.device);
+    let own_workspace = tilo_server_protocol::servers::person_workspace_id(&person);
+    let me = Caller::authenticated(person, device);
+
+    // The folder is shown while a mount holds it.
+    tilo_test_env::within("the mount's folder is shown", async {
+        while shown_folder(&laptop.own, &me, &own_workspace, &workspace)
+            .await
+            .is_none_or(|folder| folder.waiting)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+
+    // The connection ends without a goodbye, as a mount or daemon that went away does: the
+    // folder stays, waiting for the files service to reach it again.
+    drop(first);
+    tilo_test_env::within("the folder waits for the files service", async {
+        while !shown_folder(&laptop.own, &me, &own_workspace, &workspace)
+            .await
+            .is_some_and(|folder| folder.waiting)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+
+    // A mount links again: the wait is over.
+    let mount = mount(&laptop, &state.path().join("second"), &workspace).await;
+    tilo_test_env::within("the folder links again", async {
+        while shown_folder(&laptop.own, &me, &own_workspace, &workspace)
+            .await
+            .is_none_or(|folder| folder.waiting)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+
+    // A mount that says goodbye is done with the workspace: nothing of the folder stays shown.
+    mount.goodbye().await;
+    drop(mount);
+    tilo_test_env::within("a folder whose mount said goodbye is gone", async {
+        while shown_folder(&laptop.own, &me, &own_workspace, &workspace)
+            .await
+            .is_some()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
 }

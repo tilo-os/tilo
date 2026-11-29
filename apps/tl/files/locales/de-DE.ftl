@@ -1038,6 +1038,7 @@ d-glaogsbv = Aus Zuletzt entfernen
 d-glaogsbv-path = Pfad
 
 d-ih5smaws = Ordnerbeschriftung
+    .w-waiting-for-the-files-service = Wartet auf den Dateidienst
     .w-sign-in-again = Erneut anmelden
 
 d-bqd73x2x = Baumauftrag

@@ -46,7 +46,12 @@ pub(crate) fn serve(
     identity: PathBuf,
     (person, device): (String, [u8; 32]),
 ) -> Option<FilesTree> {
-    let content = workspaces.record_content_service()?;
+    let Some(content) = workspaces.record_content_service() else {
+        tracing::warn!(
+            "the workspaces' trees are not served: this device's record content is not open, so no files daemon reaches its workspaces"
+        );
+        return None;
+    };
     let service = ServiceSlot::default();
     service.install(Arc::clone(workspaces.service()));
     let keys: Keys = Arc::new(move |workspace| {

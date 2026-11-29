@@ -307,6 +307,10 @@ pub struct Folder {
     /// here: the place a person opens to browse them.
     #[serde(default)]
     pub path: String,
+    /// The mount's connection to this computer's files service is not up: the folder stays
+    /// listed, waiting for it to reach the workspace again, and clears when it does.
+    #[serde(default)]
+    pub waiting: bool,
     /// What the folder is doing: `paused`, `waiting-for-workspace`, `opening`, `stuck`,
     /// `sending`, `content-going-out` (every change went out, and the server still lacks some
     /// files' contents) or `in-sync`.
@@ -349,6 +353,7 @@ impl From<tilo_workspace_service::files::Folder> for Folder {
             name: folder.name,
             server: folder.server,
             path: folder.path,
+            waiting: folder.waiting,
             state,
             stuck,
             refused,

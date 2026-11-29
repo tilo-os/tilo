@@ -869,6 +869,11 @@ async fn serve(
     }
     let _ = store.sync_pending();
     trace("content synced; the tree flushed");
+    // This mount is done with the workspace for good: the device daemon takes its folder from
+    // what it shows rather than keeping it waiting for a link that will not come.
+    if let Some(service) = &service {
+        service.goodbye().await;
+    }
     let MountOutcome::Unmounted = mount_outcome;
     Ok(())
 }
