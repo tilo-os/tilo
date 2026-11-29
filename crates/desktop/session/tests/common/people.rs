@@ -2373,9 +2373,11 @@ impl Device {
         let mut line = String::new();
         if let Err(error) = BufReader::new(stream).read_line(&mut line) {
             panic!(
-                "{} did not answer {request}: {error}; its threads:\n{}\nits session last said:\n{}",
+                "{} did not answer {request}: {error}; its threads:\n{}\nits daemon's threads:\n{}\n\
+                 its session last said:\n{}",
                 self.label,
                 threads_of(&self.control),
+                threads_of(&self.native_socket()),
                 self.read_line_of_log(),
             );
         }
@@ -2502,10 +2504,12 @@ impl Device {
             }
             assert!(
                 Instant::now() < until,
-                "{} never kept its apps' resources in the workspace ({}):\n{}",
+                "{} never kept its apps' resources in the workspace ({}):\n{}\n\
+                 its daemon's threads:\n{}",
                 self.label,
                 state["state"]["apps_in_workspace"],
                 self.warnings(),
+                threads_of(&self.native_socket()),
             );
             std::thread::sleep(Duration::from_millis(200));
         }
