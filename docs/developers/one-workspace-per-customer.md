@@ -446,7 +446,7 @@ then `#export_document` as docx). It cannot list, read or act in any other works
 MCP URL answers its token `403`, every `/v1/workspaces/<other>/...` route answers `403 beyond_scope`, a
 tool call naming another workspace reaches nothing, and the account's paths (`account/...` apart from the
 keys its workspace admitted and its list of workspaces: usage, making, deleting, minting) are refused.
-Listing `record:tilo.grants` names the key and the keys it minted there, each a record of the workspace's own. Listing workspaces
+Listing `tilo.grants` names the key and the keys it minted there, each a record of the workspace's own. Listing workspaces
 with it names its own alone. Revoking the key ends its open MCP sessions at once: their next call is
 refused, and the token opens no new one (`401 key_revoked`). Every call that
 changed a resource answers that resource's `link`, and `tilo_link {path}` answers the link to anything a path
@@ -458,7 +458,7 @@ Open the workspace in Tilo, or invite the person who reviews it:
 
 ```sh
 tilo do workspace/invitations#invite role=editor invitee_name=ops@example.com -w "Applicant: Jane Doe"
-tilo read record:tilo.workspace:workspace/members -w "Applicant: Jane Doe"
+tilo read tilo.workspace/workspace/members -w "Applicant: Jane Doe"
 tilo do workspace/invitations#list -w "Applicant: Jane Doe"
 tilo do workspace/members#name name="Jane Doe" -w "Applicant: Jane Doe"   # what its people and your invitations call you
 ```
@@ -509,7 +509,7 @@ tilo -w "Applicant: Jane Doe" do word-processor#export_document format=docx
 tilo files get tilo.content:… -w "Applicant: Jane Doe" -o cover-letter.docx
 tilo do account/keys#mint workspace="Applicant: Jane Doe" name="Jane Doe's agent"
 tilo do workspace/invitations#invite role=editor invitee_name=ops@example.com -w "Applicant: Jane Doe"
-tilo read record:tilo.workspace:workspace/members -w "Applicant: Jane Doe"
+tilo read tilo.workspace/workspace/members -w "Applicant: Jane Doe"
 tilo do "account/keys/<grant>#revoke"
 tilo do account/workspaces#delete workspace="Applicant: Jane Doe"   # when the customer leaves
 ```

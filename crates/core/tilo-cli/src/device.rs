@@ -317,7 +317,7 @@ async fn devices(client: &Calls) -> Result<Vec<FleetDevice>> {
                 .typed(
                     Some(&own),
                     "tilo_read",
-                    json!({ "path": format!("record:{app}:{record}") }),
+                    json!({ "path": format!("{app}/{record}") }),
                     None,
                 )
                 .await

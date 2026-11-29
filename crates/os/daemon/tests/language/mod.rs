@@ -15,6 +15,7 @@ mod install_on_open;
 mod mail_bridge_tests;
 mod moderation_history_tests;
 mod own_agent_tests;
+mod record_directory;
 mod record_roots_tests;
 mod resource_writes_tests;
 mod served_notices_tests;

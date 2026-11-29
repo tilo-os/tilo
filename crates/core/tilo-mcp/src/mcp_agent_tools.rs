@@ -56,15 +56,15 @@ fn tools() -> Vec<Value> {
     [
         (
             "tilo_ls",
-            "List what is in the workspace. No path: the apps. `notes`: an app's resources and actions; `notes/Todo`: a note's children and actions; `notes/Todo#rename`: an action's parameters. A path is app[@window]/resource names (title, kind or key), stable across restarts; or `#12` kind: resources or actions; limit and cursor page.",
+            "List what is in the workspace. No path: the apps. `notes`: an app's resources, records and actions; `notes/Todo`: a note's children and actions; `notes/Todo#rename`: an action's parameters. A path is app[@window]/resource names (title, kind or key), stable across restarts; or `#12` kind: resources or actions; limit and cursor page.",
             json!({"path":string,"kind":{"enum":["resources","actions"]},"limit":integer,"cursor":string}),
             json!([]),
             read.clone(),
         ),
         (
             "tilo_read",
-            "Read a resource as compact text. `notes/Todo`: markdown, each block ending in the id (`^c01e`) block actions take; a long read ends with a cursor to pass back. `notes`: what the app publishes. `record:<app>:<id>`: the record as JSON with its revision; after: a revision to wait past; parts: join its chain (Chat's messages: `record:so.tilo.chat:<id>` of a `chain:<id>` row of `tilo_ls chat`)",
-            json!({"path":string,"cursor":string,"max_chars":integer,"parts":{"type":"boolean"},"after":string}),
+            "Read a resource as compact text. `notes/Todo`: markdown, each block ending in the id (`^c01e`) block actions take; a long read ends with a cursor to pass back. `notes`: what the app publishes. The workspace's own records read the same way, by their app and path (`tilo.invocations/workspace`, `so.tilo.devices/devices`)",
+            json!({"path":string,"cursor":string,"max_chars":integer}),
             json!(["path"]),
             read.clone(),
         ),

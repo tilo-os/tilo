@@ -473,10 +473,7 @@ impl<'a> Caller<'a> {
                     "cursor",
                     self.query("cursor"),
                 );
-                let read = tilo_actions::tree::answers::record_resource(
-                    self.params.get("path"),
-                    self.call("tilo_read", args).await?,
-                );
+                let read = self.call("tilo_read", args).await?;
                 let version = read
                     .get("app")
                     .and_then(Value::as_str)

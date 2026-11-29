@@ -21,7 +21,7 @@
 //! grant as the workspace's governance keeps it, woken when the governance moves. A key reads its
 //! own grant and the grants it minted, a device of a person every grant of theirs, and whoever the
 //! workspace lets revoke its grants every one.
-//! Its members (`record:tilo.workspace:workspace/members`) read as the store answers them on the
+//! Its members (`tilo.workspace/workspace/members`) read as the store answers them on the
 //! device, decided as any record: every member reads them, anyone else is refused as for a
 //! workspace this device does not keep.
 

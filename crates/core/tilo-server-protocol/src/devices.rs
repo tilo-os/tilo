@@ -30,14 +30,16 @@ pub const TAB_GROUPS: (&str, &str) = ("so.tilo.shell", "tab-groups");
 /// since the epoch, little-endian, in hex.
 const SEEN_FACT: &str = "seen";
 
-/// The value of the one record a record read (`{"records":[{"value"}]}`) answered: `null` when
-/// it is absent or still arriving.
+/// The value a read of one record answered: the record API's own answer
+/// (`{"records":[{"value"}]}`) or a walk's reading of it (`{"fields": …}`), whichever the caller
+/// was given; `null` when the record is absent or still arriving.
 #[must_use]
 pub fn record_value(readings: &serde_json::Value) -> serde_json::Value {
     readings
         .get("records")
         .and_then(|records| records.get(0))
         .and_then(|record| record.get("value"))
+        .or_else(|| readings.get("fields"))
         .cloned()
         .unwrap_or(serde_json::Value::Null)
 }

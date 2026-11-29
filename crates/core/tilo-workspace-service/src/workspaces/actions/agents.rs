@@ -371,7 +371,7 @@ const PAGE_ACTIONS: [(&str, bool, &str); 19] = [
     ("EditRoles", false, governance::SET_ROLE),
 ];
 
-/// The read of the workspace's members (`record:tilo.workspace:workspace/members`) as an agent's
+/// The read of the workspace's members (`tilo.workspace/workspace/members`) as an agent's
 /// grants decide it: what the workspace tells its people, and what each may do, are read under it.
 pub(crate) const MEMBERS_READ: Operation<'static> = Operation {
     provider: tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER,

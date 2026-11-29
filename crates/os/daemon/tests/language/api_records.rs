@@ -479,9 +479,9 @@ fn one_key_makes_and_works_in_hundreds_of_workspaces_at_once() {
     });
 }
 
-/// Where the workspace's invocations are read, through the record API.
+/// Where the workspace's invocations are read, through the record API by the app's path.
 fn listing(workspace: &str) -> String {
-    format!("/v1/workspaces/{workspace}/resources/record:tilo.invocations:")
+    format!("/v1/workspaces/{workspace}/resources/tilo.invocations/workspace")
 }
 
 /// The workspace's runs as `key` reads them, whole.

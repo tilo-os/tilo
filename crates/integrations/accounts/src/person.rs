@@ -642,7 +642,7 @@ impl AccountList {
     }
 
     /// The accounts in `value`, the record as any reader of the workspace reads it
-    /// (`record:<app>:<id>`): each account by its id.
+    /// (`<app>/<id>`): each account by its id.
     ///
     /// # Errors
     /// `value` does not read as the workspace's accounts.

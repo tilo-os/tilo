@@ -42,7 +42,7 @@ pub trait Workspace {
     /// The workspace refused it ([`Refused`], by its code) or could not be reached.
     fn ask(&mut self, action: &str, args: Value) -> Result<Answer>;
 
-    /// Read `path` (`record:<app>:<id>`) as its typed answer.
+    /// Read `path` (`<app>/<id>`) as its typed answer.
     ///
     /// # Errors
     /// The workspace refused it or could not be reached.
@@ -315,22 +315,20 @@ impl Refused {
 /// The record could not be read, or this computer does not hold it yet.
 pub fn accounts(workspace: &mut dyn Workspace) -> Result<accounts::person::AccountList> {
     let path = format!(
-        "record:{}:{}",
+        "{}/{}",
         accounts::person::ACCOUNTS_OWNER,
         collab_types::workspace_document_id(accounts::person::AccountList::kind())
     );
     let read = workspace.read(&path)?;
-    let record = read
-        .get("records")
-        .and_then(Value::as_array)
-        .and_then(|records| records.first())
+    let value = read
+        .get("fields")
+        .or_else(|| {
+            read.get("records")
+                .and_then(Value::as_array)
+                .and_then(|records| records.first())
+                .and_then(|record| record.get("value"))
+        })
         .ok_or_else(|| anyhow!("the workspace answered no accounts: {read}"))?;
-    if record.get("absent").and_then(Value::as_bool) == Some(true) {
-        return Ok(accounts::person::AccountList::default());
-    }
-    let value = record.get("value").ok_or_else(|| {
-        anyhow!("the workspace's accounts are still arriving on this computer; try again shortly")
-    })?;
     accounts::person::AccountList::from_readable(value).map_err(|error| anyhow!(error))
 }
 

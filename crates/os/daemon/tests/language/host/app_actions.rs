@@ -5,9 +5,9 @@
 //! record reader. An app whose records no published action changes is a coverage gap and fails
 //! here by name.
 //!
-//! A tilolang app's records are what `tilo_read record:<app>` lists and reads: each root's
-//! document, which the first change to it makes. An app nothing wrote to yet lists none, as a
-//! window of it shows an empty notebook: it starts empty.
+//! A tilolang app's records are what `tilo_ls <app>` lists and `tilo_read <app>/<record>` reads:
+//! each root's document, which the first change to it makes. An app nothing wrote to yet lists
+//! none, as a window of it shows an empty notebook: it starts empty.
 //!
 //! What keeps this honest is the launcher and the broker: each app's instance runs in its
 //! tilolang process under the launcher's sandbox, from the package verified as a launch verifies
@@ -127,7 +127,7 @@ fn every_app_takes_an_edit_through_its_published_actions() {
 
 /// Every app's records read with no window open: once a caller wrote through what the app
 /// publishes, each record it lists answers what it holds through the device's one record reader,
-/// the path `tilo_read record:<app>:<record>` takes. A record that answers nothing, or that the
+/// the path `tilo_read <app>/<record>` takes. A record that answers nothing, or that the
 /// reader refuses, is a gap.
 #[test]
 fn every_apps_record_reads_with_no_window_open() {
@@ -224,7 +224,7 @@ async fn started(host: &Host, app: &App) -> CataloguePage {
 }
 
 /// Every record `app` keeps in the daemon's workspace, each as the device's record reader
-/// answers it: what `tilo_read record:<app>` lists, read one by one.
+/// answers it: what `tilo_ls <app>` lists, read one by one.
 async fn records(host: &Host, app: &str) -> BTreeMap<String, Value> {
     let reads = host
         .dispatch()

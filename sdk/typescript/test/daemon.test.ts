@@ -364,7 +364,7 @@ async function said(prefix: string): Promise<string> {
 
 /** The questions the workspace waits on its person with about the item that belongs to `place`. */
 async function asksAbout(workspace: Workspace, place: string): Promise<string[]> {
-  const read = await workspace.readResource({ path: "record:tilo.invocations:" });
+  const read = await workspace.readResource({ path: "tilo.invocations" });
   const fields = (read.fields ?? {}) as { items?: { asked?: { record?: { record?: string } } }[] };
   return (fields.items ?? [])
     .map((item) => item.asked)

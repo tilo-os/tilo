@@ -39,8 +39,6 @@ use tilo_actions::tree::answers::{Listing, Resource};
 use tilo_actions::tree::{Forms, LsAsk, Unresolved, Walked};
 #[path = "mcp_agent_link.rs"]
 mod link;
-#[path = "mcp_agent_record.rs"]
-mod record;
 #[path = "mcp_render.rs"]
 mod render;
 #[path = "mcp_status.rs"]
@@ -639,10 +637,6 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     }
 
     async fn agent_read(&self, args: ReadArgs, structured: bool) -> Result<Reply, Failure> {
-        if let Some((app, record)) = tilo_actions::tree::read_record(&args.path) {
-            // Boxed: the wait it holds is no part of every agent call's future.
-            return Box::pin(self.agent_record((app, record), args.parts, args.after)).await;
-        }
         // A cursor this tool issued for the rest of a cut answer reads the
         // same page again and answers from where the cut was; any other is
         // the app's own.
@@ -682,9 +676,6 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 other => Failure::from(other),
             })?;
         let (resource, outside) = match reading {
-            tilo_actions::tree::Reading::Record { .. } => {
-                return Err("read a record, not a resource".into());
-            }
             tilo_actions::tree::Reading::Surface { path, app, surface } => {
                 return Ok(Self::app_surface(&path, &app, &surface));
             }
@@ -951,8 +942,6 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                         path: read_path.clone(),
                         cursor: None,
                         max_chars: None,
-                        parts: false,
-                        after: None,
                     };
                     let read = match Box::pin(self.agent_read(args, structured)).await {
                         Ok(read) => read,

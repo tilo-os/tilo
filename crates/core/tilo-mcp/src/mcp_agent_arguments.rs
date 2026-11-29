@@ -17,11 +17,6 @@ pub(super) struct ReadArgs {
     pub(super) path: String,
     pub(super) cursor: Option<String>,
     pub(super) max_chars: Option<usize>,
-    /// A record read (`record:<app>:<id>`) joins the record's chain of parts.
-    #[serde(default)]
-    pub(super) parts: bool,
-    /// A document read waits for the next write past this revision.
-    pub(super) after: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]

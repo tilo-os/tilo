@@ -132,7 +132,7 @@ done
 # Take the invocation back, by any of its calls: exactly what it changed.
 curl -sS --fail-with-body -X POST "$api/workspaces/$workspace/invocations/$invocation/undo" -H "$auth" \
   | jq -r '"status: \(.status)"'
-curl -sS --fail-with-body "$api/workspaces/$workspace/resources/record%3Atilo.invocations%3A" -H "$auth" \
+curl -sS --fail-with-body "$api/workspaces/$workspace/resources/tilo.invocations/workspace" -H "$auth" \
   | jq -r '.fields.items[] | select(.title == "Write the cover letter")
       | "undone: \(.undone) of \(.changes) changes"'
 ```
@@ -144,12 +144,12 @@ made for it, and you), as far as the key asking may read the records they change
 working in a workspace of their own leave one list per workspace of what was invoked, what waits for you,
 and what can still be taken back.
 
-The invocations are a record of the workspace, `record:tilo.invocations:`, read whole through the
-resource API (`ws.readResource({ path: "record:tilo.invocations:" })`; `GET
-/v1/workspaces/{workspace}/resources/record:tilo.invocations:`; over MCP `tilo_read
-record:tilo.invocations:`; `tilo invocations -w <workspace>` pages it). A reader
+The invocations are a record of the workspace, `tilo.invocations/workspace`, read whole through the
+resource API (`ws.readResource({ path: "tilo.invocations/workspace" })`; `GET
+/v1/workspaces/{workspace}/resources/tilo.invocations/workspace`; over MCP `tilo_read
+tilo.invocations/workspace`; `tilo invocations -w <workspace>` pages it). A reader
 pages it itself, 50 unless it says (at most 200), and the record also answers one invocation by its
-id, `record:tilo.invocations:<id>`. Each says:
+id, `tilo.invocations/<id>`. Each says:
 
 - **who made it**: the name of its key or agent, and its kind (`agent` for every key; `person`,
   `bot` or `automation` otherwise), and the title its client gave it with `ws.invocation(title)`;
@@ -208,7 +208,7 @@ async def main() -> None:
             )
 
         # The workspace keeps its invocations as a record; its items are newest first.
-        record = await workspace.read_resource("record:tilo.invocations:")
+        record = await workspace.read_resource("tilo.invocations/workspace")
         fields = record.get("fields") or {}
         items = fields.get("items") or []
         print(fields.get("total", 0), "invocations;", fields.get("waiting", 0), "waiting for you")
@@ -262,7 +262,7 @@ type Listed = {
   undoable?: boolean;
   records?: { app?: string }[];
 };
-const record = await workspace.readResource({ path: "record:tilo.invocations:" });
+const record = await workspace.readResource({ path: "tilo.invocations/workspace" });
 const fields = (record.fields ?? {}) as { total?: number; waiting?: number; items?: Listed[] };
 const items = fields.items ?? [];
 console.log(fields.total ?? 0, "invocations;", fields.waiting ?? 0, "waiting for you");
@@ -298,7 +298,7 @@ curl -sS --fail-with-body "$api/workspaces/$workspace/resources/word-processor/a
   -d '{"text": "Dear Visa Officer,"}' > /dev/null
 
 # Newest first: who made each, how it stands and what it changed.
-curl -sS --fail-with-body "$api/workspaces/$workspace/resources/record%3Atilo.invocations%3A" \
+curl -sS --fail-with-body "$api/workspaces/$workspace/resources/tilo.invocations/workspace" \
   -H "$auth" \
   | jq -e -r '.fields.items[] | select(.title == "Write the cover letter")
       | "\(.status) by \(.by.name): \(.changes) changes, undoable: \(.undoable)"'

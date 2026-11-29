@@ -11,7 +11,7 @@ reads the transcript. Python standard library only (the guest image's).
 
 Scenarios:
   devices     initialize, tools/list, then the person's devices (their record, read with
-              `tilo_read record:so.tilo.devices:devices`, and who is here, from `tilo_watch`)
+              `tilo_read so.tilo.devices/devices`, and who is here, from `tilo_watch`)
               until they list the device E2E_DEVICE (an endpoint id) online, or E2E_WAIT_S passes
   not_accepted  initialize, tools/list, the person's devices, `tilo_ls`, whose answers the
               harness reads
@@ -177,7 +177,7 @@ def person_devices(client: Client) -> dict:
     """The person's devices as every list of them reads them: the record of their own workspace
     and who is here, whose devices are online. Answered as `{devices: [{device, label, online}]}`
     in a tool reply's shape, with the two answers it was read from beside it."""
-    record = client.tool("tilo_read", {"path": "record:so.tilo.devices:devices"})
+    record = client.tool("tilo_read", {"path": "so.tilo.devices/devices"})
     watch = client.tool("tilo_watch", {"wait_ms": 0})
     present = {device for event in structured(watch).get("events") or []
                if isinstance(event, dict) and event.get("kind") == "presence"

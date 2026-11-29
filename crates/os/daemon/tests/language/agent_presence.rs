@@ -321,26 +321,20 @@ fn a_stopped_agent_is_cancelled_refused_and_goes_on() {
     use tilo_action_services::mcp_server;
     use tilo_action_services::workspace_invocations::InvocationStatus;
 
-    host::run(|host| async move {
+    host::run_with(&["terminal"], |host| async move {
         let agent = std::sync::Arc::new(host.agent());
         let (_, failed) = ls(&agent, None).await;
         assert!(!failed, "the agent lists the workspace");
-        // A read of a record past its revision waits until the record moves, and is one of the
-        // agent's runs while it waits (a watch is a read of what moved, never a run of its own).
-        // The workspace's people do not change here: what ends the read is the stop.
-        let members = json!({"path": "record:tilo.workspace:workspace/members"});
-        let read = agent.tool("tilo_read", &members).await;
-        let (holds, failed) = said(&read);
+        // The workspace's own records read through the walk, as its apps' resources do.
+        let members = json!({"path": "tilo.workspace/workspace/members"});
+        let (holds, failed) = said(&agent.tool("tilo_read", &members).await);
         assert!(!failed, "the agent reads the workspace's people: {holds}");
-        let revision = serde_json::from_str::<Value>(&holds)
-            .ok()
-            .and_then(|answered| answered["revision"].as_str().map(str::to_owned))
-            .expect("the read answers the revision to wait past");
+        // A command the agent runs goes on while it is stopped: the device's shell runs it, and
+        // the call is one of the agent's runs while it runs.
         let running = {
             let agent = std::sync::Arc::clone(&agent);
             tokio::spawn(async move {
-                let past = json!({"path": members["path"], "after": revision});
-                said(&agent.tool("tilo_read", &past).await)
+                act(&agent, "terminal#run", json!({"command": "sleep 20"})).await
             })
         };
         let started = Instant::now();

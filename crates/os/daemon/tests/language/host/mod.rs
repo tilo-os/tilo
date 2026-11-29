@@ -1470,7 +1470,7 @@ impl Member {
     }
 }
 
-/// The rows of `workspace`'s members' resource (`record:tilo.workspace:workspace/members`) as
+/// The rows of `workspace`'s members' resource (`tilo.workspace/workspace/members`) as
 /// the device `device` reads them over its link `remote`, or why it may not.
 pub async fn members_over(
     remote: &RemoteDevice,
@@ -1655,7 +1655,7 @@ pub async fn output(
 }
 
 /// The record `app` keeps at `record` in the daemon's workspace, read through the device's one
-/// record reader as `tilo_read record:<app>:<record>` reads it: the record's entry with its
+/// record reader as `tilo_read <app>/<record>` reads it: the record's entry with its
 /// content under `value`, or `absent` when nothing was ever written to it.
 ///
 /// # Panics

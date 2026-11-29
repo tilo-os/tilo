@@ -171,7 +171,7 @@ GUI_ISOLATION_COMMAND = (
 # session write and nothing else. What the session keeps for its next one is
 # there, by the name it has on any device (`settings`, each record under its
 # own name), so the VM's disk keeps nothing a restart needs.
-RESTART_RECORD = "record:so.tilo.browser:environment"
+RESTART_RECORD = "so.tilo.browser/environment"
 # The session's kept wallpapers and what it shows, as every device's session
 # names those records (crates/desktop/session/src/wallpapers.rs, device_state.rs).
 RESTART_WALLPAPERS = "so.tilo.session-wallpapers"

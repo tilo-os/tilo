@@ -46,11 +46,6 @@ pub struct ReadHost<'a> {
 
 /// What reading a path came to.
 pub enum Reading {
-    /// The record the path names (`record:<app>:<record>`), which the record API answers.
-    Record {
-        app: String,
-        record: String,
-    },
     Surface {
         path: String,
         app: String,
@@ -81,12 +76,6 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         forms: Option<&dyn super::Forms>,
         host: &ReadHost<'_>,
     ) -> Result<Reading, Unresolved> {
-        if let Some((app, record)) = read_record(ask.path) {
-            return Ok(Reading::Record {
-                app: app.to_owned(),
-                record: record.to_owned(),
-            });
-        }
         let parsed = Address::parse(ask.path).map_err(Unresolved::Said)?;
         if parsed.action.is_some() {
             return Ok(Reading::NamesAction);
@@ -333,13 +322,4 @@ fn read_arguments(
         }
     }
     Some(arguments)
-}
-
-/// The app and record a read's path `record:<app>:<record>` names. App ids hold no colon; a record
-/// id may (`uuid:…`), and an empty one is the app's own record.
-#[must_use]
-pub fn read_record(path: &str) -> Option<(&str, &str)> {
-    path.strip_prefix("record:")?
-        .split_once(':')
-        .filter(|(app, _)| !app.is_empty())
 }

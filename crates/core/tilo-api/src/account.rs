@@ -1804,7 +1804,7 @@ async fn revoke(
             return failed(
                 "not_found",
                 "no such key of yours",
-                "tilo_ls record:tilo.grants lists them in each workspace",
+                "tilo_ls tilo.grants lists them in each workspace",
             );
         }
         if kept_here.is_some()
@@ -1823,7 +1823,7 @@ async fn revoke(
         return failed(
             "not_found",
             "no such key of this key",
-            "tilo_ls record:tilo.grants lists them in each workspace",
+            "tilo_ls tilo.grants lists them in each workspace",
         );
     }
     // Where the key is recorded: the workspace it reaches, or the calling key's own.
@@ -2030,7 +2030,7 @@ fn refused_key(error: &ActionCallError) -> Outcome {
         ActionCallError::UnknownAction => failed(
             "not_found",
             "the workspace holds no such key, or it is not this key's to revoke",
-            "tilo_ls record:tilo.grants lists the keys this one holds and the keys it minted",
+            "tilo_ls tilo.grants lists the keys this one keeps and the keys it minted",
         ),
         ActionCallError::NotPermitted => failed(
             "not_permitted",

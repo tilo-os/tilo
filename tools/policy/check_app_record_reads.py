@@ -2,7 +2,7 @@
 """Every record an app publishes answers a read.
 
 A record is a resource type, and a resource type is what an agent, a script or
-the SDK addresses by path (`record:<app>:<record>`, `tilo_read`,
+the SDK addresses by path (`<app>/<record>`, `tilo_read`,
 `Document.load()`). Reading one is the framework's `read` action, which a
 resource publishes when its `#[resource(...)]` declaration names a document
 read (`read_content`, or `read_content_in_doc` for a read that looks at the

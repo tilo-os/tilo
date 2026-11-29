@@ -505,7 +505,7 @@ pub fn invocations(
         let client = open(reach).await?;
         let workspace = client.workspace_id(workspace).await?;
         let read = client
-            .read(Some(&workspace), "record:tilo.invocations:", None)
+            .read(Some(&workspace), "tilo.invocations/workspace", None)
             .await?;
         let fields = read.get("fields").cloned().unwrap_or(Value::Null);
         // The record is read whole: the page is cut from it here, by where the cursor left off.

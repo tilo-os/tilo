@@ -15,7 +15,7 @@ use super::{
     action_rank, app_names, app_of, below_app, named_beyond_its_start, names_files, not_allowed,
     only_by_id, pick_action, reads_action, shared_names,
 };
-use crate::remote::{ActionProvider, CatalogueQuery, ReadAnswer, ResourceReadRequest};
+use crate::remote::{ActionProvider, CatalogueQuery};
 use crate::{ActionDescriptor, ActionParam};
 
 /// Rows a listing's page holds when its caller names no limit.
@@ -296,12 +296,6 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         if path.is_empty() {
             return self.apps(cursor.offset, limit).await;
         }
-        if let Some(app) = path
-            .strip_prefix("record:")
-            .filter(|app| !app.contains(':'))
-        {
-            return self.records(app).await;
-        }
         let forms = forms.await;
         self.resources(
             path,
@@ -407,59 +401,6 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             page: None,
             unread: unread.map(|reason| reason.words()),
             unopened,
-            restarted: false,
-        })
-    }
-
-    /// `record:<app>` (`record:` for every app's): the records of the workspace the record API
-    /// lists for the caller, each by the path a read takes it at.
-    async fn records(&self, app: &str) -> Result<Walked, Unresolved> {
-        let reads = self
-            .provider()
-            .resource_reads()
-            .ok_or(crate::remote::RESOURCE_READS_UNAVAILABLE)?;
-        let caller = self.caller();
-        let read = ResourceReadRequest {
-            workspace: caller.workspace().unwrap_or_default().to_owned(),
-            app: app.to_owned(),
-            record: String::new(),
-            joined: false,
-            after: None,
-            wait_ms: None,
-            answer: ReadAnswer::Listing,
-        };
-        let listing = crate::remote::answered(reads, caller, read)
-            .await
-            .map_err(|error| error.to_string())?;
-        let rows: Vec<Row> = listing
-            .get("records")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|listed| {
-                let (app, record) = (listed["app"].as_str()?, listed["record"].as_str()?);
-                let mut row = place(
-                    format!("record:{app}:{record}"),
-                    record.to_owned(),
-                    record.to_owned(),
-                    app.to_owned(),
-                    false,
-                );
-                row.id = Some(row.name.clone());
-                Some(row)
-            })
-            .collect();
-        Ok(Walked {
-            listing: Ok(Listing {
-                path: format!("record:{app}"),
-                rows,
-                ..Listing::default()
-            }),
-            on: None,
-            declared: Vec::new(),
-            page: None,
-            unread: None,
-            unopened: false,
             restarted: false,
         })
     }
@@ -1114,7 +1055,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
     }
 
     /// The app's other documents, where it keeps one per file (a PDF each): a row each, by the
-    /// path that names it (`pdf-viewer@record:…`) and what it holds. Listing the app shows the
+    /// path that names it (`pdf-viewer@4711`) and what it holds. Listing the app shows the
     /// record it acts in; these are the rest, so none of them goes unseen.
     async fn other_resources(&self, parsed: &Address, resolved: &Resolved) -> Vec<Row> {
         if !below_app(parsed).is_empty() || app_of(parsed).contains('@') {

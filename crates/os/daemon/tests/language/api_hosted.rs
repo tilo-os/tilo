@@ -423,7 +423,7 @@ fn a_logged_in_computers_agent_reads_and_invites_people_as_its_grants_let_it() {
             &agent
                 .tool(
                     "tilo_read",
-                    &json!({"path": "record:tilo.workspace:workspace/members"}),
+                    &json!({"path": "tilo.workspace/workspace/members"}),
                 )
                 .await,
         );
