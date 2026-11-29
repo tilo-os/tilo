@@ -101,7 +101,7 @@ fn workspace(answering: Arc<AtomicBool>) -> Replica {
     let (ada, _) = Replica::following("ada", Workspace::new(), &[CHAT, ASSISTANT], move || {
         let ada = MemberAccess::person(policy.clone(), "ada");
         Some(if answering.load(Ordering::Relaxed) {
-            ada.acting_as(assistant().into(), [])
+            ada.acting_as(assistant(), [])
         } else {
             ada
         })
@@ -218,6 +218,52 @@ fn invoked(id: &str, state: &str, action: &str, title: &str, calls: &[&str]) -> 
     }
 }
 
+/// Ada's assistant answers in Chat's conversation, through Chat's own send, with its turn.
+fn answer(ada: &Replica, answering: &AtomicBool, words: &str, turn: &str) {
+    let direct = conversation(ada);
+    let chat_send = ada
+        .host
+        .package(CHAT_APP)
+        .expect("Chat runs here")
+        .meta
+        .actions
+        .iter()
+        .find(|action| action.name == "send")
+        .expect("Chat's send")
+        .id
+        .clone();
+    answering.store(true, Ordering::Relaxed);
+    let answered = ada.host.runtime().invoke_action(
+        &assistant(),
+        (
+            chat_send.as_str(),
+            vec![
+                Value::resource(&direct),
+                Value::Rich(RichValue::from_text(words)),
+                Value::none(),
+                Value::List(Vec::new()),
+                Value::text(turn),
+            ],
+        ),
+    );
+    answering.store(false, Ordering::Relaxed);
+    assert!(
+        matches!(answered, Ok(InvokeOutcome::Done(_))),
+        "the assistant answers: {answered:?}"
+    );
+}
+
+/// The key of the chip labelled `label` the window or its rows draw.
+fn chip_of(view: &mut ViewInstance, label: &str) -> String {
+    let all = drawn_all(view);
+    all.iter()
+        .flat_map(|tree| nodes(tree))
+        .find(|node| node.kind == "ui.Chip" && node.props.get("label") == Some(&Value::text(label)))
+        .unwrap_or_else(|| panic!("a chip {label:?}: {all:#?}"))
+        .key
+        .clone()
+}
+
 #[test]
 fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     let answering = Arc::new(AtomicBool::new(false));
@@ -260,38 +306,7 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     assert_shows(&mut open, "Plan my week");
     assert_shows(&mut open, "Thinking…");
 
-    // The assistant answers in Chat's conversation, through Chat's own send, with its turn.
-    let direct = conversation(&ada);
-    let send = ada
-        .host
-        .package(CHAT_APP)
-        .expect("Chat runs here")
-        .meta
-        .actions
-        .iter()
-        .find(|action| action.name == "send")
-        .expect("Chat's send")
-        .id
-        .clone();
-    answering.store(true, Ordering::Relaxed);
-    let answered = ada.host.runtime().invoke_action(
-        &assistant(),
-        (
-            send.as_str(),
-            vec![
-                Value::resource(&direct),
-                Value::Rich(RichValue::from_text("I added the task.")),
-                Value::none(),
-                Value::List(Vec::new()),
-                Value::text("turn-1"),
-            ],
-        ),
-    );
-    answering.store(false, Ordering::Relaxed);
-    assert!(
-        matches!(answered, Ok(InvokeOutcome::Done(_))),
-        "the assistant answers: {answered:?}"
-    );
+    answer(&ada, &answering, "I added the task.", "turn-1");
     let runtime = ada.host.runtime();
     runtime.set_invoked(
         "turn-1",
@@ -318,16 +333,7 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     assert_shows(&mut open, "I added the task.");
     assert_shows(&mut open, "Added Buy milk");
     // The step names the app it acted in, as a chip that opens it.
-    let all = drawn_all(&mut open);
-    let chip = all
-        .iter()
-        .flat_map(|tree| nodes(tree))
-        .find(|node| {
-            node.kind == "ui.Chip" && node.props.get("label") == Some(&Value::text("Tasks"))
-        })
-        .unwrap_or_else(|| panic!("the step's app: {all:#?}"))
-        .key
-        .clone();
+    let chip = chip_of(&mut open, "Tasks");
     open.fire(&chip, "press").expect("the chip is pressed");
     open.poll_patches().expect("the press runs");
     assert!(
