@@ -1067,6 +1067,7 @@ inputs = [
 readers = [
   "crates/lang/tilolang-tilo/examples/write_rate.rs",
   "crates/lang/tilolang-tilo/src/captures.rs",
+  "crates/lang/tilolang-tilo/src/import_cost.rs",
   "crates/lang/tilolang-tilo/src/keyboard.rs",
   "crates/lang/tilolang-tilo/src/lib.rs",
   "crates/lang/tilolang-tilo/src/lock.rs",
