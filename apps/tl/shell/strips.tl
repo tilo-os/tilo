@@ -513,7 +513,10 @@ view standing_window(a: Layout, s: LayoutStrip, lists: Bool, resizable: Bool) {
             // The window fills the room the drop target around it is given: the target only
             // takes what is dropped on it, and the window keeps the strip's whole height.
             controls: {
-                window_controls(s, shown, lists)
+                // The window's own class, read where the strip is: the bar's view is laid in a
+                // slot one control wide, whose space would fold the bar's controls on every
+                // window.
+                window_controls(s, shown, lists, space.compact)
             }
             tabs: {
                 // The bar's leading area: the window's own find while it is open, taking the
@@ -766,12 +769,13 @@ action bring_forward(a: Layout, s: LayoutStrip) (icon: .app_window, label: "Brin
 /// then maximize or restore and close. A bar shows one "…": every row of the menu is one action of
 /// the session's, so a press and an agent change the shell the same way, and none of them ever
 /// asks for a bar of its own.
-view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool) {
+view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, compact: Bool) {
     // The frame keeps the room for three controls at the bar's trailing end: the window's menu,
-    // the way bigger, and the close. A screen too narrow for a window's whole bar keeps exactly
-    // them: what the app put in its bar, and the share, are listed in that menu, so no control is
-    // laid past the window where nobody can reach it.
-    let compact = space.compact
+    // the way bigger, and the close. A window too narrow for its whole bar keeps exactly them:
+    // what the app put in its bar, and the share, are listed in that menu, so no control is laid
+    // past the window where nobody can reach it. `compact` is the window's own class, read where
+    // the strip stands: this bar view is laid in a slot one control wide, whose space would fold
+    // the bar's controls on every window.
     row(gap: .tight, align: .center) {
         if let p = shown {
             if let w = shown_window(p) {
