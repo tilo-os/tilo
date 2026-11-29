@@ -93,6 +93,8 @@ pub struct RecordingShown {
     pub paused: bool,
     /// Frames the encoder was too far behind to take: what the file is missing.
     pub skipped: u64,
+    /// How long it has recorded, the paused time left out.
+    pub seconds: u64,
 }
 
 /// The recording that ended.
@@ -219,6 +221,7 @@ impl RecordingShown {
         Self {
             paused: recording.paused,
             skipped: recording.skipped,
+            seconds: recording.seconds,
         }
     }
 }
@@ -385,6 +388,7 @@ mod tests {
                 path: PathBuf::from("/home/me/Videos/one.mov"),
                 paused: true,
                 skipped: 12,
+                seconds: 0,
             }),
             finished: Some(Finished {
                 path: Some(PathBuf::from("/home/me/Videos/two.mov")),

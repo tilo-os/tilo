@@ -954,6 +954,26 @@ impl CaptureStudio {
         self.open = true;
     }
 
+    /// Put the screenshot's receipt away once it has been up long enough to
+    /// read, whether or not a frame drew it this time: a host that draws only
+    /// what changed takes it down all the same. Whether it went.
+    pub fn expire_receipt(&mut self) -> bool {
+        let Some(receipt) = self.screenshot_receipt.as_ref() else {
+            return false;
+        };
+        if self.screenshot_pin_pending {
+            return false;
+        }
+        if tilo_ui::time::now().saturating_duration_since(receipt.shown_at)
+            < SCREENSHOT_RECEIPT_DURATION
+        {
+            return false;
+        }
+        self.screenshot_receipt = None;
+        self.open = self.shows_status();
+        true
+    }
+
     pub fn set_screenshot_transition_progress(&mut self, permille: u16) {
         self.dirty = true;
         let Some(receipt) = self.screenshot_receipt.as_mut() else {

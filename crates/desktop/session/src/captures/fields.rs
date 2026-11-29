@@ -95,7 +95,7 @@ pub(crate) fn fields(types: &mut TypeSet) -> Vec<TypeField> {
         types,
         "CapturesRecording",
         "The recording that runs.",
-        vec![flag("paused"), int("skipped")],
+        vec![flag("paused"), int("skipped"), int("seconds")],
     );
     let finished = declare(
         types,

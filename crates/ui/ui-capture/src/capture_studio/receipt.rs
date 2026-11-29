@@ -459,9 +459,7 @@ impl CaptureStudio {
         } else {
             tilo_ui::time::now().saturating_duration_since(receipt.shown_at)
         };
-        if elapsed >= SCREENSHOT_RECEIPT_DURATION && !self.screenshot_pin_pending {
-            self.screenshot_receipt = None;
-            self.open = self.shows_status();
+        if elapsed >= SCREENSHOT_RECEIPT_DURATION && self.expire_receipt() {
             return;
         }
         let p = if theme.reduce_motion {

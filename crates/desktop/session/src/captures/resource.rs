@@ -56,6 +56,12 @@ pub enum CaptureEffect {
         /// The window, by the identifier the compositor lists it under
         /// (the focused one when left out).
         window: Option<String>,
+        /// Whether the pointer is drawn into what is captured.
+        #[param("Whether the pointer is drawn into what is captured")]
+        pointer: Option<bool>,
+        /// Where what is captured goes: `file`, `clipboard` or `both`.
+        #[param("Where what is captured goes: file, clipboard or both")]
+        destination: Option<String>,
     },
     /// Record the screen
     #[effect(kind = "outside")]
@@ -67,6 +73,13 @@ pub enum CaptureEffect {
         /// The window, by the identifier the compositor lists it under
         /// (the focused one when left out).
         window: Option<String>,
+        /// What sound is recorded with it: `none`, `system`, `microphone` or
+        /// `system-and-microphone`.
+        #[param("What sound is recorded: none, system, microphone or system-and-microphone")]
+        audio: Option<String>,
+        /// Whether the pointer is drawn into what is recorded.
+        #[param("Whether the pointer is drawn into what is recorded")]
+        pointer: Option<bool>,
     },
     /// Stop recording
     #[effect(kind = "outside")]
@@ -86,6 +99,56 @@ pub enum CaptureEffect {
     #[effect(kind = "outside")]
     #[effect(own_device, attended, icon = "history")]
     SaveReplay,
+    /// Keep the last half minute
+    ///
+    /// From now on the buffer keeps the last half minute of the desktop ready to
+    /// clip, with the sound named; saving it needs no second encode.
+    #[effect(kind = "outside")]
+    #[effect(own_device, attended, icon = "history")]
+    KeepReplay {
+        /// What sound the buffer records: `none`, `system`, `microphone` or
+        /// `system-and-microphone`.
+        #[param(
+            "What sound the buffer records: none, system, microphone or system-and-microphone"
+        )]
+        audio: Option<String>,
+    },
+    /// Stop keeping the last half minute
+    #[effect(kind = "outside")]
+    #[effect(own_device, icon = "square")]
+    StopReplay,
+    /// Offer the last screenshot to a device, or save it into this workspace's files
+    ///
+    /// `to` is `device:<id>`, as the studio's reading lists the devices, or
+    /// `workspace` for this workspace's `Screenshots` folder.
+    #[effect(kind = "outside")]
+    #[effect(own_device, attended, icon = "send")]
+    Send {
+        /// `device:<id>`, or `workspace`
+        #[param("The device (device:<id>), or workspace")]
+        to: String,
+    },
+    /// Copy the last screenshot to the clipboard again
+    #[effect(kind = "outside")]
+    #[effect(own_device, icon = "copy")]
+    CopyLast,
+    /// Open the last capture in the person's app for it
+    ///
+    /// The last screenshot while its receipt shows, else the recording that
+    /// ended.
+    #[effect(kind = "outside")]
+    #[effect(own_device, icon = "external-link")]
+    OpenLast,
+    /// Show the last capture in Files
+    #[effect(kind = "outside")]
+    #[effect(own_device, icon = "folder")]
+    RevealLast,
+    /// Put the capture studio away
+    ///
+    /// The bar, what it says and its receipts go down, as Escape takes them.
+    #[effect(kind = "outside")]
+    #[effect(own_device, icon = "x")]
+    Dismiss,
     /// Annotate the last screenshot
     ///
     /// Opens the markup editor on the screenshot just taken, where the
@@ -141,15 +204,26 @@ mod tests {
             CaptureEffect::Screenshot {
                 source: None,
                 window: None,
+                pointer: None,
+                destination: None,
             },
             CaptureEffect::Record {
                 source: None,
                 window: None,
+                audio: None,
+                pointer: None,
             },
             CaptureEffect::StopRecording,
             CaptureEffect::PauseRecording,
             CaptureEffect::ResumeRecording,
             CaptureEffect::SaveReplay,
+            CaptureEffect::KeepReplay { audio: None },
+            CaptureEffect::StopReplay,
+            CaptureEffect::Send { to: String::new() },
+            CaptureEffect::CopyLast,
+            CaptureEffect::OpenLast,
+            CaptureEffect::RevealLast,
+            CaptureEffect::Dismiss,
             CaptureEffect::Annotate {
                 shape: None,
                 color: None,
@@ -171,6 +245,13 @@ mod tests {
                 "pause-recording",
                 "resume-recording",
                 "save-replay",
+                "keep-replay",
+                "stop-replay",
+                "send",
+                "copy-last",
+                "open-last",
+                "reveal-last",
+                "dismiss",
                 "annotate"
             ]
         );

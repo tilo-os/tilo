@@ -919,6 +919,7 @@ impl CaptureStudio {
             path,
             paused: false,
             skipped: 0,
+            seconds: 0,
         });
         self.finished = None;
     }
@@ -1219,6 +1220,10 @@ impl CaptureStudio {
             // recording runs and on its receipt.
             recording: self.recording.as_ref().map(|recording| Recording {
                 skipped: self.io.dropped(),
+                seconds: self
+                    .feeding
+                    .as_ref()
+                    .map_or(0, |feeding| feeding.elapsed.as_secs()),
                 ..recording.clone()
             }),
             finished: self.finished.clone(),
@@ -2266,6 +2271,8 @@ mod tests {
         app.effect(CaptureEffect::Screenshot {
             source: Some("display".to_owned()),
             window: None,
+            pointer: None,
+            destination: None,
         })
         .expect("the screenshot action");
         tilo_test_env::wait_until("the shot is kept", || {

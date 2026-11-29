@@ -178,6 +178,9 @@ impl StudioSurface {
     /// Follow the session and the scene: open or close the bar as the
     /// session says, and show what it last handed the studio.
     fn catch_up(&mut self) {
+        // A receipt read long enough goes, whether or not a frame drew it since:
+        // the compositor draws the studio only when something moved.
+        self.widget.expire_receipt();
         let opened = self.follow();
         self.take_scene();
         self.come_back();
@@ -481,6 +484,52 @@ impl StudioSurface {
         self.dirty = true;
     }
 
+    /// The last capture: the screenshot while its receipt shows, else the
+    /// recording that ended and kept a file.
+    fn last_capture(&self) -> Option<std::path::PathBuf> {
+        if let Some(kept) = &self.scene.kept {
+            return Some(kept.path.clone());
+        }
+        self.scene
+            .finished
+            .as_ref()
+            .and_then(|finished| finished.path.clone())
+    }
+
+    /// Offer the last screenshot to `to`: `device:<id>`, as the reading lists
+    /// it, or `workspace` for this workspace's files.
+    fn send(&mut self, to: &str) -> Result<(), String> {
+        let to = to.trim();
+        if to == "workspace" {
+            // The session copies it there, saying so until it says what came of it.
+            self.sending = true;
+            self.saying = Some((i18n::saving(), ui::time::now()));
+            self.dirty = true;
+            self.studio.link().ask(Ask::SendLastToWorkspace);
+            return Ok(());
+        }
+        let Some(id) = to.strip_prefix("device:") else {
+            return Err(format!(
+                "`{to}` names no place to send to: `device:<id>`, or `workspace`"
+            ));
+        };
+        if id.is_empty() {
+            return Err("a send names a device, or the workspace".to_owned());
+        }
+        let label = self
+            .scene
+            .devices
+            .iter()
+            .find(|device| device.id == id)
+            .map_or_else(|| id.to_owned(), |device| device.label.clone());
+        // Say where it is going until the session says what came of it.
+        self.sending = true;
+        self.saying = Some((i18n::sending(&label), ui::time::now()));
+        self.dirty = true;
+        self.studio.link().ask(Ask::SendLastTo(id.to_owned()));
+        Ok(())
+    }
+
     /// Mark the last screenshot up, as the action `effect` names: the editor
     /// opens on it, and the stroke it gives is drawn on it as a drag with
     /// that tool is.
@@ -781,6 +830,27 @@ fn stroke_of(
             .unwrap_or(width_px),
         points,
     })
+}
+
+/// The sound an action names: `none`, `system`, `microphone` or
+/// `system-and-microphone`; the system's own when it names another word.
+fn audio_of(audio: &str) -> AudioCaptureMode {
+    match audio.trim() {
+        "none" => AudioCaptureMode::None,
+        "microphone" => AudioCaptureMode::Microphone,
+        "system-and-microphone" => AudioCaptureMode::SystemAndMicrophone,
+        _ => AudioCaptureMode::System,
+    }
+}
+
+/// Where an action says what it captures goes: `file`, `clipboard` or `both`;
+/// the file's when it names another word.
+fn destination_of(destination: &str) -> CaptureDestination {
+    match destination.trim() {
+        "clipboard" => CaptureDestination::Clipboard,
+        "both" => CaptureDestination::FileAndClipboard,
+        _ => CaptureDestination::File,
+    }
 }
 
 /// The ink an action names, as `#rrggbb`.
@@ -1112,8 +1182,17 @@ impl StudioSurface {
                 }
                 self.catch_up();
             }
-            CaptureEffect::Screenshot { source, window } => {
-                let take = self.take_for(source.as_deref(), window.as_deref());
+            CaptureEffect::Screenshot {
+                source,
+                window,
+                pointer,
+                destination,
+            } => {
+                let mut take = self.take_for(source.as_deref(), window.as_deref());
+                take.include_pointer = pointer.unwrap_or(false);
+                if let Some(destination) = destination.as_deref() {
+                    take.destination = destination_of(destination);
+                }
                 if nothing_in_front(&take) {
                     // No window is in front to take: the person picks one in
                     // the studio, as a shortcut that names no window does.
@@ -1122,8 +1201,17 @@ impl StudioSurface {
                 }
                 self.studio.link().ask(Ask::Screenshot(take));
             }
-            CaptureEffect::Record { source, window } => {
-                let take = self.take_for(source.as_deref(), window.as_deref());
+            CaptureEffect::Record {
+                source,
+                window,
+                audio,
+                pointer,
+            } => {
+                let mut take = self.take_for(source.as_deref(), window.as_deref());
+                take.include_pointer = pointer.unwrap_or(false);
+                if let Some(audio) = audio.as_deref() {
+                    take.audio = audio_of(audio);
+                }
                 if nothing_in_front(&take) {
                     self.choose_a_window();
                     return Ok(());
@@ -1146,6 +1234,35 @@ impl StudioSurface {
                     self.studio.link().open_on(CaptureMode::Recording);
                     self.studio.presentation().open(false);
                 }
+            }
+            CaptureEffect::KeepReplay { audio } => {
+                let mut take = self.take_for(None, None);
+                take.source = SourceMode::Display;
+                take.audio = audio.as_deref().map_or(AudioCaptureMode::System, audio_of);
+                self.studio.link().ask(Ask::StartReplay(take));
+            }
+            CaptureEffect::StopReplay => {
+                self.studio.link().ask(Ask::StopReplay);
+                self.widget.set_replay_active(false, AudioCaptureMode::None);
+            }
+            CaptureEffect::Send { to } => return self.send(&to),
+            CaptureEffect::CopyLast => {
+                if self.scene.kept.is_none() {
+                    return Err("there is no screenshot to copy: take one first".to_owned());
+                }
+                self.studio.link().ask(Ask::CopyLast);
+            }
+            CaptureEffect::OpenLast => match self.last_capture() {
+                Some(path) => self.studio.link().ask(Ask::Open(path)),
+                None => return Err("there is no capture to open: take one first".to_owned()),
+            },
+            CaptureEffect::RevealLast => match self.last_capture() {
+                Some(path) => self.studio.link().ask(Ask::Reveal(path)),
+                None => return Err("there is no capture to show: take one first".to_owned()),
+            },
+            CaptureEffect::Dismiss => {
+                self.widget.close();
+                self.catch_up();
             }
             effect @ CaptureEffect::Annotate { .. } => return self.annotate(effect),
         }
@@ -1588,6 +1705,7 @@ mod capture_tests {
                 path: recording.clone(),
                 paused: false,
                 skipped: 12,
+                seconds: 0,
             }),
             ..Scene::default()
         });
@@ -1640,6 +1758,7 @@ mod capture_tests {
                 path: recording.clone(),
                 paused: false,
                 skipped: 3,
+                seconds: 0,
             }),
             ..Scene::default()
         });
@@ -1708,6 +1827,7 @@ mod capture_tests {
                 path: recording.clone(),
                 paused: false,
                 skipped: 0,
+                seconds: 0,
             }),
             ..Scene::default()
         });

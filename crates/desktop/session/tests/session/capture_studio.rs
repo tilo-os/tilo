@@ -78,6 +78,42 @@ fn run_for(session: &mut Session, time: Duration) {
     }
 }
 
+/// A screenshot's receipt is read and gone: the studio takes itself down once
+/// it has been up long enough, without a press, and the desktop is back. The
+/// compositor draws the studio only when something moved, so the receipt's end
+/// is a frame the studio asks for.
+#[test]
+fn a_receipt_is_read_and_the_studio_goes_away_by_itself() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    let open = |session: &Session| {
+        session
+            .read(STUDIO)
+            .is_some_and(|read| read["open"] == serde_json::json!(true))
+    };
+    ask_studio(&mut session, "open", &serde_json::json!({}));
+    until(&mut session, "the bar is up", |session| open(session));
+    ask_studio(
+        &mut session,
+        "screenshot",
+        &serde_json::json!({"source": "display"}),
+    );
+    until(&mut session, "the shot is kept", |session| {
+        session.read(STUDIO).is_some_and(|read| {
+            read["kept"]["path"]
+                .as_str()
+                .is_some_and(|path| !path.is_empty())
+        })
+    });
+    until(&mut session, "the receipt has been read", |session| {
+        session
+            .read(STUDIO)
+            .is_some_and(|read| read["open"] == serde_json::json!(false))
+    });
+}
+
 /// The studio's reading says what its view shows: the shot it kept, as a path
 /// and its size, and the failure it says nothing of, as a value rather than a
 /// sentence.

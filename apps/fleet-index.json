@@ -10,6 +10,7 @@
   "apps/tl/calendar/fleet.json",
   "apps/tl/camera/fleet.json",
   "apps/tl/canvas/fleet.json",
+  "apps/tl/captures/fleet.json",
   "apps/tl/chat/fleet.json",
   "apps/tl/chip-design/fleet.json",
   "apps/tl/clocks/fleet.json",

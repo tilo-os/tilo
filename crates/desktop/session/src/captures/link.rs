@@ -79,6 +79,8 @@ pub struct Recording {
     /// The file it is written to.
     pub path: PathBuf,
     pub paused: bool,
+    /// How long it has recorded, the paused time left out.
+    pub seconds: u64,
     /// Frames the encoder was too far behind to take so far: the file is
     /// shorter by them, and the person is told.
     pub skipped: u64,
