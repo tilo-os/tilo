@@ -67,10 +67,8 @@
           {
             "scroll_to": {
               "to": "Calendar",
-              "between": [
-                "Choose what to back up",
-                "Cancel"
-              ]
+              "in": "Set up a backup",
+              "above": "Cancel"
             }
           },
           {
@@ -91,10 +89,8 @@
           {
             "scroll_to": {
               "to": "Contacts",
-              "between": [
-                "Choose what to back up",
-                "Cancel"
-              ]
+              "in": "Set up a backup",
+              "above": "Cancel"
             }
           },
           {
@@ -108,24 +104,67 @@
       }
     },
     {
-      "id": "offers-every-app",
-      "said": "The sheet's list holds a row for every app on this device, Notes, Photos and Tasks among them, as the session reads its controls",
+      "id": "offers-notes",
+      "said": "The sheet offers Notes, an app on this device, scrolled to as a person scrolls the list",
       "ops": {
         "tl": [
           {
-            "wait_for": "Calendar"
+            "scroll_to": {
+              "to": "Notes",
+              "in": "Set up a backup",
+              "above": "Cancel"
+            }
           },
           {
-            "wait_for": "Contacts"
+            "must": {
+              "see": [
+                "Notes"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "offers-photos",
+      "said": "The sheet offers Photos, an app on this device, scrolled to as a person scrolls the list",
+      "ops": {
+        "tl": [
+          {
+            "scroll_to": {
+              "to": "Photos",
+              "in": "Set up a backup",
+              "above": "Cancel"
+            }
           },
           {
-            "wait_for": "Notes"
+            "must": {
+              "see": [
+                "Photos"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "offers-tasks",
+      "said": "The sheet offers Tasks, an app on this device, scrolled to as a person scrolls the list",
+      "ops": {
+        "tl": [
+          {
+            "scroll_to": {
+              "to": "Tasks",
+              "in": "Set up a backup",
+              "above": "Cancel"
+            }
           },
           {
-            "wait_for": "Photos"
-          },
-          {
-            "wait_for": "Tasks"
+            "must": {
+              "see": [
+                "Tasks"
+              ]
+            }
           }
         ]
       }

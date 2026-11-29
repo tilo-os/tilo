@@ -1,0 +1,118 @@
+{
+  "app": "backups-phone",
+  "said": "Backups on a phone",
+  "family": "backups",
+  "live": "tl",
+  "packages": [
+    "notes",
+    "tasks",
+    "calendar",
+    "contacts",
+    "photos"
+  ],
+  "tl": {
+    "id": "so.tilo.backups",
+    "package": "backups",
+    "session_args": [
+      "--size",
+      "390x844"
+    ]
+  },
+  "steps": [
+    {
+      "id": "open",
+      "said": "Open Backups on an empty workspace",
+      "ops": [
+        {
+          "theme": false
+        },
+        {
+          "launch": true
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "targets": true
+        }
+      ]
+    },
+    {
+      "id": "empty",
+      "said": "Backups starts empty and offers to set one up",
+      "ops": {
+        "tl": [
+          {
+            "wait_for": "No backups yet"
+          }
+        ]
+      }
+    },
+    {
+      "id": "setup",
+      "said": "The setup sheet fits a phone and its list scrolls to the last app",
+      "ops": {
+        "tl": [
+          {
+            "press_any": [
+              "Set up a backup"
+            ]
+          },
+          {
+            "wait_for": "No keys of devices or people are ever in a backup."
+          },
+          {
+            "must": {
+              "see": [
+                "Choose what to back up"
+              ]
+            }
+          },
+          {
+            "scroll_to": {
+              "to": "Tasks",
+              "in": "Set up a backup",
+              "above": "Cancel"
+            }
+          },
+          {
+            "must": {
+              "see": [
+                "Tasks",
+                "Next",
+                "Cancel"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "setup-dark",
+      "said": "The setup sheet in the dark theme",
+      "ops": {
+        "tl": [
+          {
+            "theme": true
+          },
+          {
+            "scroll_to": {
+              "to": "Calendar",
+              "in": "Set up a backup",
+              "above": "Cancel"
+            }
+          },
+          {
+            "must": {
+              "see": [
+                "Calendar",
+                "Next",
+                "Cancel"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
