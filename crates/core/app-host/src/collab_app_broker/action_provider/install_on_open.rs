@@ -10,7 +10,6 @@
 //! install, the open ends failed with words the person reads, and nothing is installed.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use tilo_action_policy::roles;
 use tilo_actions::remote::{
@@ -31,9 +30,6 @@ use super::super::host_action_admission::AdmittedHostAction;
 use super::super::published_invocation::InvocationCaller;
 use super::{AppBrokerState, LaunchScope};
 use crate::services::{LaunchContent, LaunchPlace, LaunchableApplication};
-
-/// How long a wait on the install's end goes without being woken before it looks again.
-const FOLLOW_LOOK: Duration = Duration::from_secs(1);
 
 /// The failure code of an open whose app the workspace runs no version of, and that could not
 /// be installed for the person opening it.
@@ -211,47 +207,27 @@ impl AppBrokerState {
         receipt: Pending<Result<InvocationReceipt, ActionCallError>>,
         then: impl FnOnce(Result<(), String>) + Send + 'static,
     ) {
-        let state = Arc::clone(self);
-        receipt.then(move |receipt| {
-            let status = match receipt {
-                None => return then(Err("the install was not answered".into())),
-                Some(Err(error)) => return then(Err(error.to_string())),
-                Some(Ok(receipt)) => receipt.status,
-            };
-            match status {
-                ReceiptStatus::Completed { .. } => return then(Ok(())),
-                ReceiptStatus::Failed { error } => return then(Err(error.message)),
-                ReceiptStatus::Rejected { error } => return then(Err(error.to_string())),
-                ReceiptStatus::Cancelled { .. } => {
-                    return then(Err("the install was cancelled".into()));
-                }
-                ReceiptStatus::Accepted => {}
-            }
-            let runtime = match tilo_rt::try_part() {
-                Ok(runtime) => runtime,
-                Err(error) => return then(Err(format!("nothing follows the install: {error}"))),
-            };
-            drop(runtime.spawn(async move {
-                loop {
-                    let change = state.action_next_change_after_now(&caller, &invocation);
-                    match state.action_observe(&caller, &invocation) {
-                        None => return then(Err("the install is no longer known".into())),
-                        Some(observed) if observed.update.is_terminal() => {
-                            return then(match observed.update {
-                                InvocationUpdate::Succeeded { .. } => Ok(()),
-                                InvocationUpdate::Failed { error, .. } => Err(error.message),
-                                other => Err(format!("the install ended as {other:?}")),
-                            });
+        self.until_ended(caller, invocation, receipt)
+            .then(move |ended| {
+                then(
+                    match ended.map(|ended| ended.map(|receipt| receipt.status)) {
+                        None => Err("the install was not answered".into()),
+                        Some(Err(ActionCallError::UnknownInvocation)) => {
+                            Err("the install is no longer known".into())
                         }
-                        Some(_) => {}
-                    }
-                    match change {
-                        Some(change) => drop(change.await),
-                        None => tilo_rt::sleep(FOLLOW_LOOK).await,
-                    }
-                }
-            }));
-        });
+                        Some(Err(error)) => Err(error.to_string()),
+                        Some(Ok(ReceiptStatus::Completed { .. })) => Ok(()),
+                        Some(Ok(ReceiptStatus::Failed { error })) => Err(error.message),
+                        Some(Ok(ReceiptStatus::Rejected { error })) => Err(error.to_string()),
+                        Some(Ok(ReceiptStatus::Cancelled { .. })) => {
+                            Err("the install was cancelled".into())
+                        }
+                        Some(Ok(ReceiptStatus::Accepted)) => {
+                            Err("the install ended without an outcome".into())
+                        }
+                    },
+                );
+            });
     }
 }
 

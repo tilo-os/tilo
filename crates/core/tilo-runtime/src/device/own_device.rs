@@ -86,6 +86,26 @@ impl OwnDeviceActions for AnotherDevice {
             });
         Ok(outcome)
     }
+
+    fn cancel(
+        &self,
+        caller: &Caller,
+        checked: &own_device::Checked,
+        invocation: tilo_actions::InvocationId,
+    ) -> Pending<Result<(), ActionCallError>> {
+        let Some(workspace) = caller.workspace() else {
+            return Pending::ready(Err(ActionCallError::NotPermitted));
+        };
+        let addr = match Self::addr(checked.device) {
+            Ok(addr) => addr,
+            Err(error) => return Pending::ready(Err(error)),
+        };
+        let actions = self.workspaces.copies().action_service();
+        let device = actions.remote(&self.workspaces.endpoint(), &addr, workspace);
+        // The other device knows the invocation by the id it was sent under, and its caller by
+        // the device and person this one signs as.
+        tilo_actions::remote::ActionProvider::cancel(&device, caller, &invocation)
+    }
 }
 
 /// `request`, which `checked` admitted for `caller`, as the other device is sent it: signed by

@@ -115,8 +115,11 @@ impl AppBrokerState {
                 invocation.argument(),
             );
             let who = by(caller);
+            // Work that runs elsewhere answers its caller as work here does: once it ended, with
+            // its output or why it has none, and stopped there when the caller goes away.
+            let receipt = self.action_invoke_with_origin(caller, None, None, None, &inner);
             return Ok(self
-                .action_invoke_with_origin(caller, None, None, None, &inner)
+                .until_ended(caller.clone(), inner.invocation, receipt)
                 .map(move |result| Ok(answered(outer, started_ms, &verb, &who, result))));
         }
         // The row whose target the address names: what the catalogue lists by the app, the
@@ -164,6 +167,76 @@ impl AppBrokerState {
                 });
         });
         Ok(answer)
+    }
+}
+
+/// How long a wait on an invocation's end goes without being woken before it looks again.
+const FOLLOW_LOOK: std::time::Duration = std::time::Duration::from_secs(1);
+
+impl AppBrokerState {
+    /// What `receipt`, the answer to the invocation `invocation` `caller` made, came to once that
+    /// invocation ended: its terminal receipt, the output with it, or why it was refused. Where
+    /// whoever waits for the answer goes away first, the invocation is cancelled, wherever it
+    /// runs.
+    pub(super) fn until_ended(
+        self: &Arc<Self>,
+        caller: Caller,
+        invocation: InvocationId,
+        receipt: Pending<Result<InvocationReceipt, ActionCallError>>,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        let (completer, answer) = pending();
+        let state = Arc::clone(self);
+        receipt.then(move |receipt| {
+            match receipt {
+                None => {
+                    return completer.complete(Err(ActionCallError::Unavailable {
+                        reason: "the call was not answered".to_owned(),
+                    }));
+                }
+                Some(Ok(accepted)) if !accepted.status.is_terminal() => {}
+                Some(ended) => return completer.complete(ended),
+            }
+            let runtime = match tilo_rt::try_part() {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    return completer.complete(Err(ActionCallError::Unavailable {
+                        reason: format!("nothing follows the call to its end: {error}"),
+                    }));
+                }
+            };
+            drop(runtime.spawn(async move {
+                loop {
+                    let change = state.action_next_change_after_now(&caller, &invocation);
+                    match state.action_observe(&caller, &invocation) {
+                        None => {
+                            return completer.complete(Err(ActionCallError::UnknownInvocation));
+                        }
+                        Some(observed) if observed.update.is_terminal() => {
+                            return completer.complete(Ok(observed.receipt()));
+                        }
+                        Some(_) => {}
+                    }
+                    let woken = async move {
+                        match change {
+                            Some(change) => drop(change.await),
+                            None => tilo_rt::sleep(FOLLOW_LOOK).await,
+                        }
+                    };
+                    tokio::select! {
+                        () = woken => {}
+                        () = completer.abandoned() => {
+                            state.action_cancel(&caller, &invocation).then(|cancelled| {
+                                if let Some(Err(error)) = cancelled {
+                                    tracing::warn!(%error, "a call nobody waits for any more did not stop");
+                                }
+                            });
+                            return;
+                        }
+                    }
+                }
+            }));
+        });
+        answer
     }
 }
 

@@ -250,6 +250,9 @@ struct HostStepStop {
     /// The invocation it is a step of, as the dispatch delivered that invocation to the app that
     /// made the call: that invocation waits on it, and its cancel stops it.
     continues: Option<JobKey>,
+    /// For a step whose work runs on another device: telling that device to stop it, which
+    /// setting the flag here cannot.
+    elsewhere: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// A job by its full key: the app it is an action of, the workspace it runs in and its

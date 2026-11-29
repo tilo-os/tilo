@@ -809,6 +809,7 @@ impl AppBrokerState {
                         invocation: request.invocation,
                     },
                     continues: serving.as_deref().map(super::JobKey::of),
+                    elsewhere: None,
                 },
             );
         }
@@ -943,13 +944,16 @@ impl AppBrokerState {
     /// Ask cancellable host step `id` to stop, if it is one: whether it was. The step's caller
     /// cancelled it, and it answers as cancelled when it stops.
     pub(super) fn stop_host_step(&self, id: u64) -> bool {
-        let stop = self
-            .host_step_stops
-            .lock()
-            .ok()
-            .and_then(|stops| stops.get(&id).map(|step| Arc::clone(&step.stop)));
-        stop.is_some_and(|stop| {
+        let stop = self.host_step_stops.lock().ok().and_then(|stops| {
+            stops
+                .get(&id)
+                .map(|step| (Arc::clone(&step.stop), step.elsewhere.clone()))
+        });
+        stop.is_some_and(|(stop, elsewhere)| {
             stop.store(true, std::sync::atomic::Ordering::Release);
+            if let Some(elsewhere) = elsewhere {
+                elsewhere();
+            }
             true
         })
     }

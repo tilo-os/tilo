@@ -198,7 +198,35 @@ impl AppBrokerState {
         })?;
         match service.invoke(caller, &checked, request) {
             Ok(started) => {
-                self.follow_admitted_host_step(admitted, started, Arc::new(AtomicBool::new(false)));
+                // Its caller cancelling it here stops it where it runs: the other device is told,
+                // and answers it as cancelled.
+                let stop = Arc::new(AtomicBool::new(false));
+                if let Ok(mut stops) = self.host_step_stops.lock() {
+                    let (service, caller, checked) =
+                        (Arc::clone(service), caller.clone(), checked.clone());
+                    let invocation = request.invocation;
+                    stops.insert(
+                        id,
+                        super::super::HostStepStop {
+                            stop: Arc::clone(&stop),
+                            owner: admitted.owner.clone(),
+                            key: super::super::JobKey {
+                                app: checked.app.clone(),
+                                workspace: workspace.to_owned(),
+                                invocation,
+                            },
+                            continues: None,
+                            elsewhere: Some(Arc::new(move || {
+                                service.cancel(&caller, &checked, invocation).then(|answer| {
+                                    if let Some(Err(error)) = answer {
+                                        tracing::warn!(%error, "the other device was not told to stop");
+                                    }
+                                });
+                            })),
+                        },
+                    );
+                }
+                self.follow_admitted_host_step(admitted, started, stop);
             }
             Err(error) => {
                 self.complete_host_action(
@@ -270,6 +298,8 @@ mod tests {
         answers: Mutex<Vec<Completer<OwnDeviceOutcome>>>,
         refuse: Option<ActionCallError>,
         admission_check: Mutex<Option<Box<dyn Fn() + Send>>>,
+        /// The invocations the device was told to stop.
+        cancelled: Mutex<Vec<tilo_actions::InvocationId>>,
     }
 
     impl OwnDeviceActions for Network {
@@ -293,6 +323,25 @@ mod tests {
             let (answer, pending) = pending();
             self.answers.lock().unwrap().push(answer);
             Ok(pending)
+        }
+
+        /// The device stops what it runs and says so, as another device does.
+        fn cancel(
+            &self,
+            _caller: &Caller,
+            _checked: &own_device::Checked,
+            invocation: tilo_actions::InvocationId,
+        ) -> Pending<Result<(), ActionCallError>> {
+            self.cancelled.lock().unwrap().push(invocation);
+            if let Some(answer) = self.answers.lock().unwrap().pop() {
+                answer.complete(Err(Box::new(tilo_actions::ActionFailure {
+                    code: "cancelled".into(),
+                    message: "the action was cancelled on that device".into(),
+                    details: None,
+                    retryable: true,
+                })));
+            }
+            Pending::ready(Ok(()))
         }
     }
 
@@ -953,24 +1002,57 @@ mod tests {
             let network = Arc::new(Network::default());
             let (state, owner, workspace) = granting_state(Arc::clone(&network), SETTINGS);
             let person = Caller::local_person(owner).in_workspace(workspace);
-            let asked = by_address();
             let caller = state
-                .app_api(&person, SETTINGS, &RemoteActionMessage::Invoke(asked.clone()))
+                .app_api(&person, SETTINGS, &RemoteActionMessage::Invoke(by_address()))
                 .expect("admitted");
-            let receipt = invoked(&state, &caller, &asked).expect("the grant lets it through");
-            assert!(
-                matches!(
-                    receipt.status,
-                    tilo_actions::remote::ReceiptStatus::Completed { .. }
-                ),
-                "the call answers its invocation record: {receipt:?}"
-            );
+            // The call answers once the device did, with what it answered: the code that made it
+            // reads the output, as it would of an action here.
+            let asked = by_address();
+            let answer = state.action_invoke(&caller, None, None, &asked);
+            tilo_test_env::wait_until("the device is asked", || {
+                !network.answers.lock().unwrap().is_empty()
+            });
             let sent = network.sent.lock().unwrap().clone();
             assert_eq!(sent.len(), 1, "one invocation left this device");
             assert_eq!(sent[0].0.app, "so.tilo.notes");
             assert_eq!(sent[0].0.device, [42; 32]);
             assert_eq!(sent[0].0.address.action, "storage-summary");
             assert_eq!(sent[0].1.target, own_device::target());
+            network.answers.lock().unwrap().pop().unwrap().complete(Ok(
+                tilo_actions::ActionOutput {
+                    value: Some(serde_json::json!({"free": 12})),
+                    resources: Vec::new(),
+                },
+            ));
+            let receipt = answer
+                .wait_timeout(tilo_test_env::hang_bound())
+                .ok()
+                .flatten()
+                .expect("the call answers once the device did")
+                .expect("the grant lets it through");
+            let tilo_actions::remote::ReceiptStatus::Completed { output } = receipt.status else {
+                panic!("the call ended with the device's answer: {receipt:?}");
+            };
+            let record = output.value.expect("the invocation record");
+            assert_eq!(record["status"], "ended", "{record}");
+            assert_eq!(record["output"], serde_json::json!({"free": 12}), "{record}");
+
+            // Whoever made the call going away stops it on the device.
+            let asked = by_address();
+            let answer = state.action_invoke(&caller, None, None, &asked);
+            tilo_test_env::wait_until("the device is asked again", || {
+                !network.answers.lock().unwrap().is_empty()
+            });
+            drop(answer);
+            tilo_test_env::wait_until("the device is told to stop", || {
+                !network.cancelled.lock().unwrap().is_empty()
+            });
+            let sent = network.sent.lock().unwrap().clone();
+            assert_eq!(
+                network.cancelled.lock().unwrap().as_slice(),
+                &[sent[1].1.invocation],
+                "the device stops the invocation it was sent"
+            );
 
             // Without the grant the same call is refused in words naming it; nothing is sent.
             let revoked = Arc::new(Network::default());

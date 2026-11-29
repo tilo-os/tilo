@@ -25,4 +25,14 @@ pub trait OwnDeviceActions: Send + Sync {
         tilo_actions::remote::Pending<OwnDeviceOutcome>,
         tilo_actions::remote::ActionCallError,
     >;
+
+    /// Ask the device `checked` names to stop the invocation `invocation` this device sent it
+    /// for `caller`: what its caller cancelling it here means where it runs. The other device
+    /// answers it as cancelled, and that outcome arrives on [`Self::invoke`]'s answer.
+    fn cancel(
+        &self,
+        caller: &tilo_actions::remote::Caller,
+        checked: &tilo_action_services::own_device::Checked,
+        invocation: tilo_actions::InvocationId,
+    ) -> tilo_actions::remote::Pending<Result<(), tilo_actions::remote::ActionCallError>>;
 }
