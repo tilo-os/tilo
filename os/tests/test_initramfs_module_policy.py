@@ -52,6 +52,8 @@ class InitramfsModulePolicyTests(unittest.TestCase):
                    'Unit=tilo-growfs-sysroot.service\nOnBootSec=5s\n')
         self.write('usr/lib/systemd/system/systemd-growfs-root.service.d/10-tilo-composefs.conf',
                    'ConditionPathIsMountPoint=!/sysroot\n')
+        self.write('usr/lib/systemd/system/bootc-generic-growpart.service.d/10-tilo-live-installer.conf',
+                   '[Unit]\nConditionKernelCommandLine=!tilo.install\n')
         # Isolate module policy from the host's systemd and Windows symlink privileges.
         # The mock accepts only the exact read-only enablement query made by the check.
         self.write('test-bin/systemctl', '''#!/bin/sh

@@ -223,6 +223,13 @@ else
     || bad "stock growfs condition is not the opposite of the replacement (${theirs:-none})"
 fi
 
+# bootc's fallback grows the root partition into a disk's free tail; on the
+# live installer that partition is the one Tilo Imager staged and recorded.
+grep -qx 'ConditionKernelCommandLine=!tilo.install' \
+  "$OS_ROOT/usr/lib/systemd/system/bootc-generic-growpart.service.d/10-tilo-live-installer.conf" \
+  2>/dev/null && ok "the live installer keeps its staged partition" \
+  || bad "bootc-generic-growpart can grow the live installer's staged partition"
+
 if [ -L "$OS_ROOT/etc/systemd/system/systemd-growfs-root.service" ] \
    && [ "$(readlink "$OS_ROOT/etc/systemd/system/systemd-growfs-root.service")" = /dev/null ]; then
   bad "systemd-growfs-root.service is masked, so its composefs drop-in cannot select the layout"

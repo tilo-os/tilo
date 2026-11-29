@@ -2499,6 +2499,8 @@ COPY os/usr/lib/udev/rules.d/90-tilo-backlight.rules os/usr/lib/udev/rules.d/60-
 # targets `/`, which is a composefs overlay here and cannot be grown; the
 # drop-in stands it down on this layout so the two never both apply.
 COPY os/usr/lib/systemd/system/systemd-growfs-root.service.d/10-tilo-composefs.conf /usr/lib/systemd/system/systemd-growfs-root.service.d/10-tilo-composefs.conf
+# The live installer keeps the partition it was staged on (see the drop-in).
+COPY os/usr/lib/systemd/system/bootc-generic-growpart.service.d/10-tilo-live-installer.conf /usr/lib/systemd/system/bootc-generic-growpart.service.d/10-tilo-live-installer.conf
 # The ESP random seed refresh runs only where /boot is writable; Tilo's is not.
 COPY os/usr/lib/systemd/system/systemd-boot-random-seed.service.d/10-tilo-read-only-boot.conf /usr/lib/systemd/system/systemd-boot-random-seed.service.d/10-tilo-read-only-boot.conf
 
