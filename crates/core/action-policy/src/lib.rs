@@ -78,7 +78,7 @@ pub fn session_answers<'g>(
         .filter(move |grant| grant.id.as_str().starts_with(&prefix))
 }
 
-pub use grant::{Answer, Context, Grant, GrantId, Grantee, Role, program_path_may_persist};
+pub use grant::{Answer, Context, Grant, GrantId, Grantee, Role};
 pub use member_access::MemberAccess;
 pub use path::{Level, PathError, Segment, Specificity, TreePath};
 pub use policy_edit::{PolicyEdit, PresetMutationError, sort_presets, until_secs};

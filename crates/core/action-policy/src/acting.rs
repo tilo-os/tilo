@@ -52,14 +52,29 @@ impl ActingPolicy for tilo_member_types::Acting {
 }
 
 impl<'a> Authority<'a> {
-    /// The same authority, knowing the program whose image `grantee` names: a grant to that
-    /// program decides as one naming them, and only while its image is the one the daemon read.
+    /// The same authority, acting through the program whose image `program` names. A program
+    /// names a binary, not who runs it, so it never widens its person: where the person gave a
+    /// program at its path grants, it is a bound of its own, holding only the grants that person
+    /// gave naming this very image. Another build at the path holds none of them, and a grant
+    /// someone else gave the program counts for nobody but them.
     #[must_use]
-    pub fn with_program(mut self, grantee: &Grantee) -> Self {
-        for party in std::iter::once(&mut self.person).chain(self.bounds.iter_mut()) {
-            if !party.grantees.contains(grantee) {
-                party.grantees.push(grantee.clone());
-            }
+    pub fn with_program(mut self, program: &Grantee) -> Self {
+        let Grantee::Program { path, .. } = program else {
+            return self;
+        };
+        let given: Vec<&'a Grant> = self
+            .person
+            .grants
+            .iter()
+            .copied()
+            .filter(|grant| {
+                matches!(&grant.grantee, Grantee::Program { path: named, .. } if named == path)
+                    && grant.granted_by.person_id().is_some()
+                    && self.person.grantees.contains(&grant.granted_by)
+            })
+            .collect();
+        if !given.is_empty() {
+            self.bounds.push(Party::new(vec![program.clone()], given));
         }
         self
     }
@@ -304,54 +319,97 @@ mod tests {
     }
 
     /// A grant to a program names the image the daemon read, by the path the kernel gave it and
-    /// its SHA-256: another binary at the path names no grant, a program under a temporary path
-    /// holds none that lasts, and a caller whose image is not named is refused. The viewer reads
-    /// the workspace by their role already, so the grant is decided on a change, which only it
-    /// allows them.
+    /// its SHA-256, and holds the program to what its person gave it: the owner running the
+    /// granted image gets the grant, while another image at the path, an action beyond it, or a
+    /// program under a temporary path is refused. A program names a binary, not who runs it, so
+    /// the owner's grant gives nothing to a viewer or an editor running the same binary.
     #[test]
     fn a_program_grant_names_the_image_the_daemon_read() {
         let policy = policy();
-        let viewer = Acting::person("viewer");
         let program = |path: &str, sha256: [u8; 32]| Grantee::Program {
             path: path.into(),
             sha256,
         };
+        let governance = roles::governance_actions(WORKSPACE);
         let granted = |grantee: Grantee| {
             Grant::new(
                 "program",
                 grantee,
-                app(),
+                governance.clone(),
                 KindSet::READ_UNDOABLE,
                 Answer::Allow,
                 Grantee::person("owner"),
             )
         };
-        let decide = |grant: &Grant, image: Option<Grantee>| {
-            let mut authority = Authority::of_acting(&viewer, &policy, std::slice::from_ref(grant));
+        let decide = |who: &str,
+                      grant: &Grant,
+                      image: Option<Grantee>,
+                      (node, kind): (&TreePath, ActionKind)| {
+            let acting = Acting::person(who);
+            let mut authority = Authority::of_acting(&acting, &policy, std::slice::from_ref(grant));
             if let Some(image) = image {
                 authority = authority.with_program(&image);
             }
-            authority
-                .decide(&app(), ActionKind::Undoable, &Context::at_secs(1))
-                .answer
+            authority.decide(node, kind, &Context::at_secs(1)).answer
         };
         let grant = granted(program("/bin/sleep", [7; 32]));
+        let granted_image = || Some(program("/bin/sleep", [7; 32]));
+        let change = (&governance, ActionKind::Undoable);
         assert_eq!(
-            decide(&grant, Some(program("/bin/sleep", [7; 32]))),
+            decide("owner", &grant, granted_image(), change),
             Answer::Allow,
-            "the image granted"
+            "the owner running the image they granted gets the grant"
         );
         assert_eq!(
-            decide(&grant, Some(program("/bin/sleep", [8; 32]))),
+            decide(
+                "owner",
+                &grant,
+                Some(program("/bin/sleep", [8; 32])),
+                change
+            ),
             Answer::Deny,
             "another image at the path"
         );
-        assert_eq!(decide(&grant, None), Answer::Deny, "no image names it");
+        assert_eq!(
+            decide(
+                "owner",
+                &grant,
+                granted_image(),
+                (&governance, ActionKind::Outside)
+            ),
+            Answer::Deny,
+            "the granted image holds no more than it was given"
+        );
         let temporary = program("/tmp/tool", [7; 32]);
         assert_eq!(
-            decide(&granted(temporary.clone()), Some(temporary)),
+            decide(
+                "owner",
+                &granted(temporary.clone()),
+                Some(temporary),
+                change
+            ),
             Answer::Deny,
             "a program under a temporary path holds no grant that lasts"
+        );
+        assert_eq!(
+            decide(
+                "viewer",
+                &grant,
+                granted_image(),
+                (&app(), ActionKind::Undoable)
+            ),
+            Answer::Deny,
+            "a viewer running the owner's program is still refused a change"
+        );
+        assert_eq!(
+            decide("editor", &grant, granted_image(), change),
+            Answer::Deny,
+            "the owner's grant gives another member running the binary nothing"
+        );
+        assert_eq!(
+            decide("editor", &grant, None, change),
+            decide("editor", &grant, granted_image(), change),
+            "an editor running the program decides as the editor"
         );
     }
 
