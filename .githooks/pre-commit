@@ -437,6 +437,22 @@ if [ -n "$tl_packages$tl_locked_packages" ]; then
       tl_failed="there is no cargo on PATH to build one with"
     else
       tl_log="$tl_build_state.log"
+      # The target directory this tree builds into. The compiler an earlier
+      # build left there embeds that tree's device surface, session and toolkit,
+      # so it is taken away first: one that answers for an older surface reads a
+      # package against an action the tree has since gained and refuses it, and
+      # a build that fails or is cancelled must leave no binary behind to be
+      # taken for this tree's.
+      tl_target=$(cd "$root" && cargo metadata --no-deps --format-version 1 2>/dev/null \
+        | python3 -c 'import json, sys
+try:
+    print(json.load(sys.stdin)["target_directory"])
+except ValueError:
+    pass' 2>/dev/null | tail -n 1) || tl_target=""
+      if [ -n "$tl_target" ]; then
+        rm -f "$tl_target/debug/tilolang"
+      fi
+      tl_built=1
       tl_fmt=$(
         (cd "$root" && cargo build --locked -p tilolang-cli --bin tilolang --message-format=json) \
           2>"$tl_log" \
@@ -449,19 +465,15 @@ for line in sys.stdin:
     if message.get("reason") == "compiler-artifact" and message.get("executable"):
         print(message["executable"])' \
         | tail -n 1
-      ) || tl_fmt=""
+      ) || tl_built=0
       # A build that failed, or was cancelled, leaves no formatter: the note below says so and
       # the commit goes on, rather than `set -e` ending the hook with no word of why.
-      if [ -z "$tl_fmt" ]; then
+      if [ "$tl_built" -eq 0 ]; then
+        tl_fmt=""
+      elif [ -z "$tl_fmt" ]; then
         # A front end that answers no artifact messages still names the target
-        # directory it builds in; the default profile's binary is the one the
-        # build just checked.
-        tl_target=$(cd "$root" && cargo metadata --no-deps --format-version 1 2>/dev/null \
-          | python3 -c 'import json, sys
-try:
-    print(json.load(sys.stdin)["target_directory"])
-except ValueError:
-    pass' 2>/dev/null | tail -n 1) || tl_target=""
+        # directory it builds in; the binary this build left there is the one it
+        # just checked, since none an earlier build left was there to be taken.
         if [ -n "$tl_target" ] && [ -x "$tl_target/debug/tilolang" ]; then
           tl_fmt="$tl_target/debug/tilolang"
         fi

@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -123,6 +124,117 @@ class PreCommitMergeContentTests(unittest.TestCase):
         result = self.run_hook()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("dbg!", result.stdout + result.stderr)
+
+
+class PreCommitTilolangCompilerTests(unittest.TestCase):
+    """A commit formats and locks the staged tilolang packages with this tree's compiler, and only
+    with one this commit's build made: a binary an earlier build left in `target/` embeds an
+    earlier device surface, so a package calling an action the tree has since gained is refused
+    as one that does not exist."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.git("init", "-q", "-b", "main")
+        hooks = self.root / "empty-hooks"
+        hooks.mkdir()
+        self.git("config", "core.hooksPath", str(hooks))
+        self.git("config", "commit.gpgsign", "false")
+        hook = HOOK.read_text(encoding="utf-8")
+        for name in re.findall(r'python3 "\$root/([^"]+)"', hook):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# Unrelated domain policy fixture.\n", encoding="utf-8")
+        workspace = self.root / "scripts/check-workspace-complete.sh"
+        workspace.parent.mkdir(parents=True, exist_ok=True)
+        workspace.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        workspace.chmod(0o755)
+        installed = self.root / ".githooks/pre-commit"
+        installed.parent.mkdir()
+        shutil.copy2(HOOK, installed)
+        shutil.copy2(HOOK.parent / "python.sh", installed.parent / "python.sh")
+        self.cargo = self.root / "fake-bin/cargo"
+        self.cargo.parent.mkdir(exist_ok=True)
+        self.marked = self.root / "marked"
+        # The binary an earlier build left: if the hook runs it, it leaves a mark.
+        self.stale = self.root / "target/debug/tilolang"
+        self.stale.parent.mkdir(parents=True)
+        self.script(self.stale, f"touch '{self.marked}'\n")
+        self.commit("test: establish the tree")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.root), *args],
+                              capture_output=True, text=True, check=True)
+
+    def script(self, path, body):
+        path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+        path.chmod(0o755)
+
+    def commit(self, message):
+        self.git("add", "--", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                 "commit", "-qm", message)
+
+    def cargo_saying(self, build):
+        """A `cargo` that answers the target directory, and whose `build` is `build`'s body."""
+        target = json.dumps({"target_directory": str(self.root / "target")})
+        self.script(self.cargo, "if [ \"$1\" = metadata ]; then\n"
+                                f"  printf '%s\\n' '{target}'\n"
+                                "  exit 0\n"
+                                "fi\n" + build)
+
+    def run_hook(self):
+        environment = dict(os.environ)
+        environment["PATH"] = f"{self.cargo.parent}:{environment['PATH']}"
+        return subprocess.run(["bash", str(self.root / ".githooks/pre-commit")],
+                              cwd=self.root, capture_output=True, text=True,
+                              env=environment)
+
+    def commit_staged(self):
+        """Run the real hook over the staged package, as a commit would."""
+        return self.run_hook()
+
+    def stage_package(self):
+        package = self.root / "apps/tl/thing/app.tl"
+        package.parent.mkdir(parents=True)
+        package.write_text('app so.tilo.thing "Thing"\n', encoding="utf-8")
+        self.git("add", "--", "apps/tl/thing")
+
+    def test_a_build_that_fails_uses_no_binary_an_earlier_build_left(self):
+        self.cargo_saying("printf '%s\\n' 'error: the build cannot run' >&2\nexit 1\n")
+        self.stage_package()
+        result = self.commit_staged()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertFalse(self.marked.exists(),
+                         "the hook ran a compiler its own build did not make")
+        self.assertIn("no formatter for the staged .tl files", result.stderr)
+
+    def test_a_build_that_names_no_binary_leaves_none_to_be_taken_for_one(self):
+        # A front end may answer a cached build without artifact messages; the binary an earlier
+        # build left is not this build's, and is gone before this one runs.
+        self.cargo_saying("printf '%s\\n' '{\"reason\":\"build-finished\",\"success\":true}'\n"
+                          "exit 0\n")
+        self.stage_package()
+        result = self.commit_staged()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertFalse(self.marked.exists(),
+                         "the hook ran a compiler its own build did not make")
+        self.assertIn("no formatter for the staged .tl files", result.stderr)
+
+    def test_the_binary_the_build_names_is_the_one_that_runs(self):
+        fresh = self.root / "fresh/tilolang"
+        fresh.parent.mkdir()
+        self.script(fresh, f"touch '{self.root / 'fresh-marked'}'\n")
+        self.cargo_saying(
+            "printf '%s\\n' '{\"reason\":\"compiler-artifact\",\"executable\":\""
+            f"{fresh}" + "\"}'\n"
+            "exit 0\n")
+        self.stage_package()
+        result = self.commit_staged()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertTrue((self.root / "fresh-marked").exists())
+        self.assertFalse(self.marked.exists())
 
 
 if __name__ == "__main__":
