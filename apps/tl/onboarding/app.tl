@@ -202,7 +202,7 @@ view setup(s: session.Setup) {
             ui.Backdrop(ground: .trusted)
         }
         row(fill, align: .center, distribute: .center) {
-            stack(height: height * 1dp) {
+            stack(height: height * 1dp, align: .center) {
                 setup_card(
                     s,
                     width,

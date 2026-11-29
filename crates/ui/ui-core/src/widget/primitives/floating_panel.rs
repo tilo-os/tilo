@@ -61,9 +61,11 @@ impl FloatingPanelFace {
         f64::from(theme.tokens.spacing.rhythm.related)
     }
 
+    /// The room between the panel's edge and what its body and its ways hold: a panel is a card
+    /// over the desktop, so it keeps the padding a card keeps rather than a menu's.
     #[must_use]
     pub fn body_inset(theme: &Theme) -> f64 {
-        tilo_ui_controls::widget::floating_surface::menu_inset(theme)
+        f64::from(theme.tokens.spacing.rhythm.section)
     }
 
     #[must_use]
