@@ -778,6 +778,16 @@ fn is_container(kind: &str) -> bool {
     )
 }
 
+/// Whether a node a described component's part holds has a width of its own: one it fixes, one it
+/// fills, or the width a component's layout stretches a layout container across. A call of a view
+/// (a fragment) and a control stand at their own size unless they fill or fix one, so a component
+/// whose body hugs its content gives the row it holds no room ([`Reconciler::part_view`]).
+fn part_holds_width(node: &UiNode, fit: &Fit) -> bool {
+    let fixed = fit.width.min.is_some() && fit.width.min == fit.width.max;
+    let container = (is_container(&node.kind) && node.kind != "fragment") || node.kind == "scroll";
+    fixed || fit.width.fill.is_some() || container
+}
+
 /// Container widgets, whatever their layout, as the keyed reconciler reaches their children: each
 /// change through the container's part operations, which describe it to the window.
 trait PartContainer {
@@ -1547,13 +1557,19 @@ impl Reconciler {
     /// [`ui::widget::Fitted`] carrying the fit its node wrote, so a view that says `fill` fills the
     /// part the component puts it in ([`ui::widget::arrange::Part::new`] takes the fit).
     pub(crate) fn part_view(&mut self, node: &UiNode) -> Element {
+        let fit = fit_of(node);
+        // What a component lays out in a part it holds has the width the component's own layout
+        // gives it: the layout containers a view is made of are stretched across, a call of a view
+        // stands where the component puts it and takes a width only where it fills or fixes one,
+        // and a node with a width of its own keeps it ([`part_holds_width`]).
+        self.widths
+            .insert(node.key.clone(), part_holds_width(node, &fit));
         let built = self.build(node);
         let pane: Element = if crate::adapter::description_of(node).is_some() {
             built
         } else {
             Box::new(Pane::new(built))
         };
-        let fit = fit_of(node);
         if fit == Fit::hug() {
             return pane;
         }
@@ -3743,26 +3759,34 @@ mod tests {
             block("short", "Short"),
             block("long", "A considerably longer label"),
         ];
-        // A rounded chrome is the toolkit's body that hugs what it holds.
+        // A call of a view whose body is the row, held by a rounded chrome: the toolkit's body
+        // that hugs what it holds (the dock's own shape).
+        let mut body = node("fragment", "body");
+        body.children = vec![row];
         let mut chrome = node("ui.Chrome", "chrome");
         chrome
             .props
             .insert("shape".to_owned(), Value::text("rounded"));
-        chrome.children = vec![row];
+        chrome.children = vec![body];
         let nodes = widgets_laid_out(&chrome, (320, 200));
-        let widths: Vec<f64> = nodes
+        let stacks: Vec<f64> = nodes
             .iter()
             .filter(|(name, _)| name == "Stack")
             .map(|(_, rect)| rect[2])
             .collect();
-        assert_eq!(widths.len(), 2, "both blocks are laid out");
+        // The call of a view draws a stack of its own around the row; its two children come last.
         assert!(
-            widths.iter().all(|width| *width < 300.0),
-            "neither block takes room the row was not given: {widths:?}"
+            stacks.len() >= 2,
+            "the row's blocks are laid out: {stacks:?}"
+        );
+        let blocks = &stacks[stacks.len() - 2..];
+        assert!(
+            blocks.iter().all(|width| *width < 300.0),
+            "neither block takes room the row was not given: {blocks:?}"
         );
         assert!(
-            (widths[0] - widths[1]).abs() > 10.0,
-            "each block stands at its content's width: {widths:?}"
+            (blocks[0] - blocks[1]).abs() > 10.0,
+            "each block stands at its content's width: {blocks:?}"
         );
     }
 
