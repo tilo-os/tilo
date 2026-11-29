@@ -5027,6 +5027,45 @@ fn a_context_menus_rows_bind_the_actions_offered_after_the_first_frame() {
     );
 }
 
+/// A control the page itself holds runs at once, before any action is offered: its event is the
+/// app's to answer as it stands, and the window holds nothing.
+#[test]
+fn a_page_buttons_press_goes_at_once_before_any_actions() {
+    use wire::Event;
+    let mut button = UiNode::empty(&kind("Button"), "go");
+    button.props.insert("label".to_owned(), Value::text("Go"));
+    button.events.insert(
+        "press".to_owned(),
+        Event {
+            invokes: Some(crate::Invocation {
+                resource: "tl:test.tasks:root-Workspace".to_owned(),
+                action: "go".to_owned(),
+            }),
+            ..Event::default()
+        },
+    );
+    let (mut app, mut harness) = drawn(&page_of(vec![button]));
+    let bounds = harness
+        .a11y_node(node_named(&harness, "Go"))
+        .and_then(|node| node.bounds())
+        .expect("the button is drawn");
+    harness.click_at(
+        f64::midpoint(bounds.x0, bounds.x1),
+        f64::midpoint(bounds.y0, bounds.y1),
+    );
+    drawn_window(&mut harness).flush();
+    assert!(
+        drawn_window(&mut harness).held_answer.is_none(),
+        "the window holds nothing the page itself answers"
+    );
+    assert!(
+        fired(&mut app)
+            .iter()
+            .any(|message| matches!(message, ToApp::Fire { key, .. } if key == "go")),
+        "the press reaches the app at once"
+    );
+}
+
 /// A component that holds its own content (a card, a section) is no layout: a menu standing in its
 /// view is not the card's, and the window says where a menu may stand instead of calling the
 /// component undescribed.

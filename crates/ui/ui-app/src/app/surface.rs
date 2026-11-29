@@ -282,7 +282,9 @@ impl App {
     /// assistive technology's activation hears the same refusal a person sees.
     #[cfg(feature = "model")]
     fn refuse_unanswered_press(&mut self, pressed: bool, handled: bool, scale: f64) {
-        if let Some((words, rect)) = tilo_ui_base::widget::controls::take_unanswered_press() {
+        if let Some((_control, _event, words, rect)) =
+            tilo_ui_base::widget::controls::take_unanswered_press()
+        {
             let reason = answered_nothing(&format!("\"{words}\""));
             self.actions.press_refusal = Some(reason.clone());
             self.refuse_press_at(reason, Some(rect));

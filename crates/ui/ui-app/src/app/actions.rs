@@ -2189,6 +2189,17 @@ impl App {
     fn service_local_control_history(&mut self) -> bool {
         #[cfg(test)]
         let probe = crate::frame_probe::span("idle.controls");
+        // A press a control answered nothing to may be said between inputs: a window that held it
+        // while its app published no actions yet gives it up when the wait runs out, and the person
+        // reads the refusal then, not at their next press.
+        if let Some((_control, _event, words, rect)) =
+            tilo_ui_base::widget::controls::take_unanswered_press()
+        {
+            self.refuse_press_at(
+                crate::app::surface::answered_nothing(&format!("\"{words}\"")),
+                Some(rect),
+            );
+        }
         // Input framework chrome took (a press on the window's own History) runs no control a
         // widget queued, here or in the model pass: the entry it asks for seals what was queued
         // before it instead, and the frame after it finds the queue empty. Neither does a window

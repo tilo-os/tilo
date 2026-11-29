@@ -90,6 +90,21 @@ impl Rows {
     }
 }
 
+/// A press on a control that answered nothing while the window had no catalogue yet: the app
+/// publishes its actions a moment after its first frame, and the control the press stood on is
+/// built again when they land. The press waits that short while and is then delivered to the
+/// control's own view event; one the catalogue never makes answerable is refused where it stood.
+struct HeldAnswer {
+    /// The key of the control the press stood on.
+    control: String,
+    /// The words the control answers to, for the refusal said at it.
+    words: String,
+    /// Where it stood, for a refusal said there.
+    rect: ui::kurbo::Rect,
+    /// The event the press made, delivered when the actions land.
+    event: String,
+}
+
 /// One of the window's two views, as the app last sent it.
 struct View {
     target: ResourceRef,
@@ -514,6 +529,9 @@ pub struct AppWindow {
     /// Counts the frames published for the call's slots: a frame newer than the one a tile kept
     /// is decoded afresh.
     call_generation: u64,
+    /// The press a control answered nothing to while the window had no catalogue: delivered when
+    /// the app's actions land, or refused if they never make it answerable ([`HeldAnswer`]).
+    held_answer: Option<HeldAnswer>,
 }
 
 /// What signs one press of the person at a window: handed what was pressed ([`press_of`]), the
@@ -711,6 +729,7 @@ impl AppWindow {
             call_pictures: CallPictures::detached(),
             call_shown: std::collections::BTreeSet::new(),
             call_generation: 0,
+            held_answer: None,
         }
     }
 
@@ -1251,7 +1270,10 @@ impl AppWindow {
                     self.structure_dirty = true;
                 }
                 // The app closed its window: it goes as the person closing it does.
-                ToUi::CloseWindow => ui::shell_tabs::close_this(),
+                ToUi::CloseWindow => {
+                    self.held_answer = None;
+                    ui::shell_tabs::close_this();
+                }
             }
         }
         self.check_budget()?;
@@ -1381,6 +1403,9 @@ impl AppWindow {
             self.reconciler.borrow_mut().rebound(changed);
             self.compose();
         }
+        // A press that waited for these actions is delivered to the control built again with
+        // them, as the person made it.
+        self.deliver_held_answer();
     }
 
     /// Rows of a virtual list, or what changed of them, into the list that shows them.
@@ -2241,6 +2266,63 @@ impl AppWindow {
         if ui::pointer_replay::PointerReplay::ends_press(event) {
             self.pointer_replay.end_press();
         }
+        // A control that answered nothing says so from the gesture that answered it. While the
+        // app has not published its actions yet, the press waits for them: the control is built
+        // again when they land ([`Self::bind_published`]), and the press is delivered then. A
+        // window that already has the catalogue refuses the press at the control instead.
+        if let Some((control, event, words, rect)) =
+            tilo_ui_base::widget::controls::take_unanswered_press()
+        {
+            if self.catalogue().is_empty() {
+                self.held_answer = Some(HeldAnswer {
+                    control,
+                    words,
+                    rect,
+                    event,
+                });
+            } else {
+                tilo_ui_base::widget::controls::note_unanswered_press(
+                    &control, &event, &words, rect,
+                );
+            }
+        }
+    }
+
+    /// Deliver the press held on a control that answered nothing, once the window draws that
+    /// control with a press of its own: the app's action landing rebuilds it in its place, and
+    /// the person's gesture is the one it would have taken then.
+    fn deliver_held_answer(&mut self) {
+        let Some(held) = self.held_answer.as_ref() else {
+            return;
+        };
+        if self.catalogue().is_empty() {
+            return;
+        }
+        let (level, key) = level_of(&held.control);
+        let pressable = match level {
+            Level::Root => self.root.as_ref(),
+            Level::Detail => self.detail.as_ref(),
+        }
+        .is_some_and(|view| {
+            node_at(&view.tree, &key)
+                .is_some_and(|node| node.events.contains_key(held.event.as_str()))
+        });
+        let Some(held) = self.held_answer.take() else {
+            return;
+        };
+        if !pressable {
+            // The app's actions are here and none makes this control answer: the window says so
+            // at the control the press stood on, as any refused press is said.
+            tilo_ui_base::widget::controls::note_unanswered_press(
+                &held.control,
+                &held.event,
+                &held.words,
+                held.rect,
+            );
+            return;
+        }
+        self.event(UiEvent::Fire(held.control, held.event, None, None));
+        self.take_events();
     }
 
     /// Send the app what the window holds for it, and take up what the person did and what the

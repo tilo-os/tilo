@@ -2735,7 +2735,9 @@ impl Driver {
         // A control the app answered with nothing to run says so itself
         // ([`tilo_ui_base::widget::controls::note_unanswered_press`]): its activation is refused
         // in the window's own words at it, never reported as acted on.
-        if let Some((words, rect)) = tilo_ui_base::widget::controls::take_unanswered_press() {
+        if let Some((_control, _event, words, rect)) =
+            tilo_ui_base::widget::controls::take_unanswered_press()
+        {
             let reason = super::surface::answered_nothing(&format!("\"{words}\""));
             #[cfg(feature = "model")]
             self.app.refuse_press_at(reason.clone(), Some(rect));
