@@ -784,6 +784,18 @@ tilo_test_env::scenario! {
     }
 }
 
+/// An app id is names: a segment that spells a keyword (`my-app`, `.type`) is still part of the
+/// id, so `tilolang new my-app` makes an app that parses.
+#[test]
+fn an_app_id_segment_may_spell_a_keyword() {
+    for id in ["local.dev.my-app", "so.tilo.type", "so.tilo.view-action"] {
+        let src = format!("app {id} \"X\"\n");
+        let parsed = tilolang::parse(&src).unwrap_or_else(|d| panic!("{id}: {d:#?}"));
+        let printed = tilolang::print_module(&parsed);
+        assert!(printed.starts_with(&format!("app {id} \"X\"")), "{printed}");
+    }
+}
+
 /// Surfaces name cases with hyphens (a speaker's `.surround-left`, a phase's
 /// `.waiting-for-microphones`): a hyphen that follows the name after `.` with no space is part of
 /// it, and one with a space around it stays a subtraction.

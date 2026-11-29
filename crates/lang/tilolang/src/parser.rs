@@ -482,12 +482,17 @@ impl<'a> Parser<'a> {
             } else {
                 break;
             };
-            if !matches!(self.peek_at(1), Tok::Ident(_)) {
-                break;
-            }
+            // A segment after the first is only a name: one that spells a keyword
+            // (`local.dev.my-app`, `so.tilo.type`) is still that name.
+            let segment = match self.peek_at(1) {
+                Tok::Ident(name) => name.clone(),
+                Tok::Kw(word) => (*word).to_owned(),
+                _ => break,
+            };
+            self.bump();
             self.bump();
             out.push(separator);
-            out.push_str(&self.ident("an app id segment")?.name);
+            out.push_str(&segment);
         }
         Ok(out)
     }
