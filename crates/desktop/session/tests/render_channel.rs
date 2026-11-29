@@ -1,11 +1,14 @@
-//! A tilolang window keeps the render channel it opens with, and a screenshot taken right after
-//! it opens is prompt.
+//! A tilolang window keeps the render channel it opens with, takes a screenshot promptly, and
+//! draws the appearance the person chose.
 //!
 //! A window process connects to its workspace's render service before it is bound to an app. When
 //! the broker moves the window to another service — a workspace whose membership settles after
 //! the window did — the old channel is closed and the window draws its first frame again on a new
 //! one. A screenshot settles every surface's draws before it reads back, so a draw that does not
-//! finish can hold the picture for as long as the surface takes to draw again.
+//! finish can hold the picture.
+//!
+//! The appearance is switched as a person presses it, without waiting for the call's receipt: the
+//! window draws the new theme on its next frame, with the session's store the record of it.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -82,14 +85,20 @@ fn window_frames(device: &Device) -> u64 {
         .unwrap_or_else(|| panic!("{APP}'s window is in {}'s list: {answer}", device.label))
 }
 
-/// Choose the person's appearance, dark or light, as Settings' setter does: the mode every window
-/// and the shell read.
-fn choose(device: &Device, dark: bool) {
-    let target = tilo_test_env::wait_for(
+/// The appearance setter, as the catalogue offers it: read once, so a switch later in the test
+/// needs no another listing of everything the session offers.
+fn appearance_setter(device: &Device) -> tilo_actions::remote::RemoteActionTarget {
+    tilo_test_env::wait_for(
         format!("{} to publish the appearance's set-dark-mode", device.label),
         || device.offered("settings/appearance", "set-dark-mode"),
-    );
-    let answer = device.act_wait(&target, &json!({ "on": dark }));
+    )
+}
+
+/// Choose the person's appearance, dark or light, as Settings' setter does: the mode every window
+/// and the shell read. The call is not held for its receipt: a person's press does not wait for
+/// the record of it, and the window must draw the theme they chose either way.
+fn choose(device: &Device, setter: &tilo_actions::remote::RemoteActionTarget, dark: bool) {
+    let answer = device.act(setter, &json!({ "on": dark }));
     assert!(
         answer.get("err").is_none(),
         "{} switches the appearance: {answer}\n{}",
@@ -169,8 +178,9 @@ fn a_screenshot_after_a_theme_switch_shows_the_new_theme() {
     device.open(APP);
     device.wait_for_window(APP);
 
+    let appearance = appearance_setter(&device);
     // The walk's shots are of the light theme unless a step says dark.
-    choose(&device, false);
+    choose(&device, &appearance, false);
     let light = screenshot(&device, "theme-light");
     let light_ground = ground(&device, "theme-light");
     eprintln!("theme: light shot {light:?}, ground {light_ground:?}");
@@ -180,46 +190,39 @@ fn a_screenshot_after_a_theme_switch_shows_the_new_theme() {
         device.warnings()
     );
 
+    // The press is not held for its receipt: the window draws the change on its next frame,
+    // never when the device's daemon records the call.
     let before = window_frames(&device);
     let switched = Instant::now();
-    choose(&device, true);
-    // How long the shell took to wear the new theme, and the window to draw it: the two answer
-    // whether a slow shot is the shell's settings or the window's own redraw.
-    tilo_test_env::wait_for("the person's settings to name the dark mode", || {
-        let settings = device.ask(&json!({"op": "settings"}));
-        (settings["answer"]["appearance"]["mode"].as_str() == Some("dark")).then_some(())
-    });
-    let settings_latency = switched.elapsed();
-    // The window draws the dark theme on its next frame; a screenshot taken when it has must
-    // show it, not the theme before the switch.
+    choose(&device, &appearance, true);
     tilo_test_env::wait_for(
         format!("{APP}'s window to draw again in the dark theme"),
         || (window_frames(&device) > before).then_some(()),
     );
-    let redrawn = switched.elapsed();
-    eprintln!(
-        "theme: settings named dark after {settings_latency:?}, the window drew it after {redrawn:?}"
-    );
+    let dark_at = switched.elapsed();
     let dark_shot = screenshot(&device, "theme-dark");
     let dark_ground = ground(&device, "theme-dark");
-    eprintln!("theme: redraw {redrawn:?}, dark shot {dark_shot:?}, ground {dark_ground:?}");
+    eprintln!("theme: dark drawn at {dark_at:?}, shot {dark_shot:?}, ground {dark_ground:?}");
     assert!(
         dark(dark_ground),
-        "the screenshot after the switch shows the dark theme, and its redraw took {redrawn:?}: \
-         {dark_ground:?}\n{}",
+        "the screenshot after the switch shows the dark theme: {dark_ground:?}\n{}",
         device.warnings()
     );
 
     // Back to light: the other direction must land too.
     let before = window_frames(&device);
-    choose(&device, false);
+    let switched = Instant::now();
+    choose(&device, &appearance, false);
     tilo_test_env::wait_for(
         format!("{APP}'s window to draw again in the light theme"),
         || (window_frames(&device) > before).then_some(()),
     );
+    let back_at = switched.elapsed();
     let light_again = screenshot(&device, "theme-light-again");
     let light_again_ground = ground(&device, "theme-light-again");
-    eprintln!("theme: light again {light_again:?}, ground {light_again_ground:?}");
+    eprintln!(
+        "theme: light again drawn at {back_at:?}, shot {light_again:?}, ground {light_again_ground:?}"
+    );
     assert!(
         !dark(light_again_ground),
         "the screenshot after switching back shows the light theme: {light_again_ground:?}\n{}",
