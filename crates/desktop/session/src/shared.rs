@@ -314,14 +314,14 @@ impl Shared {
     }
 
     /// The workspace in front, when it is one a device holds: the shell shows a workspace of its
-    /// own until the daemon names the one the person starts in, and that stand-in is no workspace
+    /// own until the daemon names the one the person starts in, and that workspace is no workspace
     /// to act in. `None` while it stands, and when no workspace is in front.
     pub(crate) fn workspace_in_front(&self) -> Option<tilo_desktop_model::WorkspaceId> {
         let active = self.handle.read(|tree| {
             tree.active_workspace()
                 .map(tilo_desktop_model::Workspace::id)
         })?;
-        if active.is_nil() || self.stand_in() == Some(active) {
+        if active.is_nil() || self.seed_workspace() == Some(active) {
             return None;
         }
         let held = self.view.as_ref().is_none_or(|view| view.holds(active));
@@ -332,7 +332,7 @@ impl Shared {
     /// ([`crate::workspaces::Personal::seed`]): no device holds it until the person's own takes
     /// its place.
     #[cfg(target_os = "linux")]
-    fn stand_in(&self) -> Option<tilo_desktop_model::WorkspaceId> {
+    pub(crate) fn seed_workspace(&self) -> Option<tilo_desktop_model::WorkspaceId> {
         self.personal
             .as_ref()
             .and_then(|personal| personal.borrow().seed())
@@ -340,7 +340,7 @@ impl Shared {
 
     /// A page keeps no workspaces of its own, so it shows none that stands in for one.
     #[cfg(not(target_os = "linux"))]
-    fn stand_in(&self) -> Option<tilo_desktop_model::WorkspaceId> {
+    pub(crate) fn seed_workspace(&self) -> Option<tilo_desktop_model::WorkspaceId> {
         None
     }
 

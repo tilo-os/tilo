@@ -293,6 +293,8 @@ mod shell_displays;
 #[path = "shell_navigation.rs"]
 mod shell_navigation;
 
+#[path = "seeded_workspace.rs"]
+mod seeded_workspace;
 mod shell_people;
 #[path = "shell_platform.rs"]
 mod shell_platform;

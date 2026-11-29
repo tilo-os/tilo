@@ -184,6 +184,12 @@ struct State {
     /// The window links of the apps this session starts, once it lent them: one process per app per
     /// workspace opens that app's later windows itself.
     links: Option<Rc<Links>>,
+    /// The workspace the shell started with while it stands for the person's own
+    /// ([`crate::Shared::seed_workspace`]): no device holds it, so a launch into it waits.
+    seed_workspace: Option<tilo_desktop_model::WorkspaceId>,
+    /// The launches held while their workspace is the one the shell started with, in the order they were asked:
+    /// each starts, in the tab the shell held for it, once a device holds the workspace in front.
+    deferred: Vec<tilo_desktop_policy::LaunchAsk>,
     /// This session, while the links are lent: a window that must start a process of its own starts
     /// it here.
     me: Weak<Apps>,
@@ -435,6 +441,8 @@ impl Apps {
                 software: false,
                 launches: None,
                 links: None,
+                seed_workspace: None,
+                deferred: Vec::new(),
                 me: Weak::new(),
                 held: BTreeMap::new(),
                 tickets: BTreeMap::new(),
@@ -952,6 +960,17 @@ impl Apps {
         self.state.borrow_mut().view = Some(view);
     }
 
+    /// The workspace the shell started with while it stands for the person's own
+    /// ([`crate::Shared::seed_workspace`]), as the pass last read it: a launch into that workspace waits
+    /// in the tab the shell held for it, and starts once the person's own takes its place. `None`
+    /// once it stands, when the person's own is named or founded.
+    pub(crate) fn follow_seed_workspace(
+        &self,
+        seed_workspace: Option<tilo_desktop_model::WorkspaceId>,
+    ) {
+        self.state.borrow_mut().seed_workspace = seed_workspace;
+    }
+
     /// What the person gave `app` a choice on in `workspace`: the workspace file nodes its grants
     /// reach, and the files it chose outside one, each at the reference the app was answered with.
     fn granted_for(
@@ -1344,11 +1363,24 @@ impl Apps {
         let Some(desktop) = self.desktop.borrow().clone() else {
             return;
         };
-        let asked = desktop.take_launches();
+        let mut asked = desktop.take_launches();
+        let held = std::mem::take(&mut self.state.borrow_mut().deferred);
+        asked.extend(held);
         if asked.is_empty() {
             return;
         }
         for asked in asked {
+            // A launch into the workspace the shell started with, while it stands for the
+            // person's own: no device holds it, and the tab the shell held for this window moves
+            // to the person's own when the daemon names it. The open waits for that one pass
+            // rather than starting the app in a workspace that refuses it.
+            let seed_workspace = self.state.borrow().seed_workspace;
+            if seed_workspace.is_some_and(|seed_workspace| {
+                self.workspace_of(asked.tab).id == seed_workspace.to_string()
+            }) {
+                self.state.borrow_mut().deferred.push(asked);
+                continue;
+            }
             // A tab the shell holds for a window an app asked its session for: the session planned
             // that window, and starts it in the tab, whether it is a hosted app's window or one of
             // the machine's own.
