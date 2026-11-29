@@ -1722,9 +1722,12 @@ impl AppBrokerState {
         });
         let (state, caller) = (Arc::clone(self), caller.clone());
         let unavailable_only = query.unavailable_only;
+        let by_resource = query.by_resource;
         Some(asked.map(move |page| {
             let mut page = page?;
-            let listed = std::mem::take(&mut page.rows);
+            // A page asked a resource at a time comes compact, its actions named by id: each is
+            // checked as a row of its own, and the page goes on as compact as it came.
+            let listed = tilo_actions::remote::expand(std::mem::take(&mut page.rows));
             state.offer_registered(
                 (&here, &actor, now),
                 (&registered, unavailable_only),
@@ -1732,6 +1735,9 @@ impl AppBrokerState {
                 listed,
                 &mut page.rows,
             );
+            if by_resource {
+                page.rows = tilo_actions::remote::compact(std::mem::take(&mut page.rows));
+            }
             Ok(page)
         }))
     }

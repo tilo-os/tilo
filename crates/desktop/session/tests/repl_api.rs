@@ -323,11 +323,21 @@ fn a_record_the_sessions_services_publish_is_found_through_the_server() {
     // The app's own record, at the session's top level, named by its type as a program types it.
     let tasks = path_of(&listed, "tasks.Tasks");
     // A record of the app's, a level down: listed the same way, and its path walks back to it.
-    let inside = repl.ls(&mut session, &tasks);
+    // The seeded tasks are written after the bar is drawn, and the app's record moves into the
+    // workspace then, so the listing is read until they are; a listing the workspace has not
+    // answered yet is asked again, as its refusal says.
+    let mut inside = Err(String::new());
+    crate::common::reached(&mut session, |session| {
+        inside = repl.listing(session, &tasks, None);
+        inside
+            .as_ref()
+            .is_ok_and(|inside| Api::rows(inside).any(|row| row["kind"] == "tasks.Task"))
+    });
+    let inside = inside.unwrap_or_else(|why| panic!("{tasks} lists: {why}"));
     let task = Api::rows(&inside)
         .find(|row| row["kind"] == "tasks.Task")
         .and_then(|row| row["path"].as_str())
-        .unwrap_or_else(|| panic!("{tasks} lists a tasks.Task: {inside}"))
+        .unwrap_or_else(|| panic!("{tasks} lists a tasks.Task once they are seeded: {inside}"))
         .to_owned();
     let task_at = repl.ls(&mut session, &task);
     assert_eq!(

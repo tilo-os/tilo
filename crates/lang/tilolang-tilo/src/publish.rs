@@ -2200,6 +2200,21 @@ impl Publications {
                 runs,
             };
         };
+        self.held_level(host, planner, parent)
+            .unwrap_or_else(|| Level {
+                parent: parent.to_owned(),
+                runs: Vec::new(),
+            })
+    }
+
+    /// [`Self::level`] under the published resource `parent`, or `None` when the whole
+    /// publication holds no resource `parent`: another publication may hold it.
+    pub fn held_level(
+        &mut self,
+        host: &crate::host::Host,
+        planner: &Arc<dyn Planner>,
+        parent: &str,
+    ) -> Option<Level> {
         let runs = self
             .published_at(host, planner, parent)
             .map(|(at, types)| {
@@ -2216,12 +2231,11 @@ impl Publications {
                     types: Arc::clone(&types),
                 })
                 .collect()
-            })
-            .unwrap_or_default();
-        Level {
+            })?;
+        Some(Level {
             parent: parent.to_owned(),
             runs,
-        }
+        })
     }
 
     /// The resource the whole publication publishes as `published` (`tl:<app>:<doc>` or

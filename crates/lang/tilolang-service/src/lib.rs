@@ -1530,8 +1530,8 @@ impl Service for ResourceService {
     }
 
     fn keeps_items(&self, parent: &str) -> bool {
-        tilolang_tilo::publish::app_of(parent)
-            .is_some_and(|app| self.answers_for(app) && !self.each_members_own(app))
+        tilolang_tilo::publish::split_published(parent)
+            .is_some_and(|(app, _)| self.answers_for(app) && !self.each_members_own(app))
     }
 
     /// A record's items, a level at a time: [`Service::resources`] publishes each document
@@ -1543,13 +1543,14 @@ impl Service for ResourceService {
         every: bool,
         admit: &mut dyn FnMut(&tilo_actions::api::PlacedAction) -> bool,
     ) -> Option<(Vec<tilo_actions::api::PlacedAction>, bool)> {
-        let app = tilolang_tilo::publish::app_of(parent)?;
+        // A level under an app's own id holds its documents, which the page lists whole.
+        let (app, _) = tilolang_tilo::publish::split_published(parent)?;
         if !self.answers_for(app) || self.each_members_own(app) {
             return None;
         }
         let level = self
             .publications
-            .level(&self.host, &self.planner, Some(parent));
+            .held_level(&self.host, &self.planner, parent)?;
         Some(level.page(&self.host, page, every, &mut |placed| {
             admit(&placed).then_some(placed)
         }))

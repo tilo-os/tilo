@@ -946,10 +946,10 @@ fn services_page(
     }
 }
 
-/// The page `query` asks of the level under its parent, one of the services' records whose items
-/// its service keeps apart ([`tilo_service::Service::level`]): what the device's dispatch reads a
-/// level of the session's services by, through the seat, where the page it was offered lists
-/// only each record itself. A parent no service keeps so lists nothing.
+/// The page `query` asks of the level under its parent: what the device's dispatch reads a level
+/// of the session's services by, through the seat. A record whose items its service keeps apart
+/// ([`tilo_service::Service::level`]) is read a level at a time; any other parent is listed from
+/// the page the services offer, which holds all of it.
 pub(crate) fn level_page(
     services: &mut Services,
     query: &tilo_actions::remote::CatalogueQuery,
@@ -961,14 +961,16 @@ pub(crate) fn level_page(
     let parent = query.parent_resource.as_deref().unwrap_or_default();
     let every =
         query.needle.is_empty() && query.resource_name.is_none() && query.view_resource.is_none();
-    let (placed, more) = services
-        .level(
-            parent,
-            (query.offset(), query.page_size()),
-            every,
-            &mut |placed| query.admits(&row(placed)),
-        )
-        .unwrap_or_default();
+    let Some((placed, more)) = services.level(
+        parent,
+        (query.offset(), query.page_size()),
+        every,
+        &mut |placed| query.admits(&row(placed)),
+    ) else {
+        // Only a seat's session is asked a level, so its page is the seat's.
+        let offered = services_page(services, true);
+        return CataloguePage::from_rows(offered.revision, offered.rows, query);
+    };
     let rows = placed.iter().map(row).collect();
     CataloguePage::window(String::new(), rows, query, more)
 }

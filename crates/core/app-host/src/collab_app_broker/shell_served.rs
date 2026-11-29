@@ -443,19 +443,18 @@ impl ActionProvider for LinkProvider {
         if self.kept_from(caller) {
             return Pending::ready(Err(ActionCallError::NotPermitted));
         }
-        let offered = self.catalogue.read_recover();
-        // A level the offered page names no resource in (a record's tasks: the page carries the
-        // record's own actions, never what it holds) is the services' to list, a page at a time.
+        // A level under one of the services' records is theirs to list, a page at a time: the
+        // page they offer names each record and leaves out the items a service keeps apart (a
+        // task list's tasks), so only the session knows what a level holds.
         if let Some(listing) = &self.listing
-            && let Some(parent) = query.parent_resource.as_deref()
-            && !parent.is_empty()
-            && !offered
-                .rows
-                .iter()
-                .any(|row| row.parent_resource == parent && row.resource.id != parent)
+            && query
+                .parent_resource
+                .as_deref()
+                .is_some_and(|parent| !parent.is_empty())
         {
             return listing.level(caller, &query);
         }
+        let offered = self.catalogue.read_recover();
         // Only the rows the query admits are copied out: the shell offers about a thousand, and
         // a window asks for the few that cannot run now every few seconds.
         let admitted = offered
