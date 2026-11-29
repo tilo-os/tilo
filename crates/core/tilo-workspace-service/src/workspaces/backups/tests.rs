@@ -599,35 +599,41 @@ async fn backs_up_and_restores(setup: &Setup, at_ms: i64, name: &str) {
     assert_eq!(setup.names(&restored, "a").await, Some(then));
 }
 
-/// A backup kept on a drive is made and restored where the drive is plugged in, and waits while
-/// it is not; one kept in a folder of this device is made and restored here, and one in a folder
-/// of another device is that device's to run.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_backup_on_a_drive_or_a_device_folder_is_made_and_restored() {
-    let dir = tempfile::tempdir().unwrap();
-    let setup = Setup::new(dir.path(), None).await;
-    let drive = tempfile::tempdir().unwrap();
-    let place = |place: &str, account: &str, folder: &str| {
-        BackupPlans::SET_PLACE.with((
-            Id::from_raw(PLAN.to_owned()),
-            place.to_owned(),
-            account.to_owned(),
-            "Backup drive".to_owned(),
-            folder.to_owned(),
-        ))
-    };
+/// The plan's place set to `place` (`drive`, `folder`), `account` there and its `folder`.
+fn placed(place: &str, account: &str, folder: &str) -> tilo_resource::Invoke<BackupPlans> {
+    BackupPlans::SET_PLACE.with((
+        Id::from_raw(PLAN.to_owned()),
+        place.to_owned(),
+        account.to_owned(),
+        "Backup drive".to_owned(),
+        folder.to_owned(),
+    ))
+}
 
-    setup
-        .apply(place("drive", "4C3A-91F2", "Tilo backups/Studio"))
-        .await;
+/// A person asks for a backup at `at_ms`.
+async fn back_up_now(setup: &Setup, at_ms: i64) {
     setup
         .apply(BackupPlans::BACK_UP_NOW.with((
             Id::from_raw(PLAN.to_owned()),
-            night(0),
+            at_ms,
             String::new(),
             false,
         )))
         .await;
+}
+
+/// A backup kept on a drive is made and restored where the drive is plugged in; while it is not,
+/// or nobody is signed in to reach it, the plan says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_on_a_drive_is_made_where_it_is_plugged_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new(dir.path(), None).await;
+    let drive = tempfile::tempdir().unwrap();
+
+    setup
+        .apply(placed("drive", "4C3A-91F2", "Tilo backups/Studio"))
+        .await;
+    back_up_now(&setup, night(0)).await;
     // Nothing runs while the drive is away, and the plan says why, once.
     waits_as(&setup, night(0).saturating_add(1), "unplugged", "").await;
     waits_as(&setup, night(0).saturating_add(5_000), "unplugged", "").await;
@@ -637,7 +643,7 @@ async fn a_backup_on_a_drive_or_a_device_folder_is_made_and_restored() {
         "said once"
     );
     setup
-        .apply(place("drive", SESSIONLESS, "Tilo backups/Studio"))
+        .apply(placed("drive", SESSIONLESS, "Tilo backups/Studio"))
         .await;
     waits_as(
         &setup,
@@ -647,7 +653,7 @@ async fn a_backup_on_a_drive_or_a_device_folder_is_made_and_restored() {
     )
     .await;
     setup
-        .apply(place("drive", "4C3A-91F2", "Tilo backups/Studio"))
+        .apply(placed("drive", "4C3A-91F2", "Tilo backups/Studio"))
         .await;
     setup
         .account
@@ -669,21 +675,22 @@ async fn a_backup_on_a_drive_or_a_device_folder_is_made_and_restored() {
         waiting(&setup.plan().await).is_empty(),
         "a run that began ends the wait"
     );
+    setup.host.shutdown().await;
+}
 
+/// A backup kept in a folder of this device is made and restored here, one in a folder of
+/// another device is that device's to run, and a folder that is gone is said so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_in_a_device_folder_is_made_on_that_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new(dir.path(), None).await;
     let folder = tempfile::tempdir().unwrap();
     let here = hex::encode(setup.workspaces().device_cert().device_public_key);
     let path = folder.path().display().to_string();
     setup
-        .apply(place("folder", &hex::encode([9; 32]), &path))
+        .apply(placed("folder", &hex::encode([9; 32]), &path))
         .await;
-    setup
-        .apply(BackupPlans::BACK_UP_NOW.with((
-            Id::from_raw(PLAN.to_owned()),
-            night(1),
-            String::new(),
-            false,
-        )))
-        .await;
+    back_up_now(&setup, night(1)).await;
     let elsewhere = setup.runner.tick(night(1).saturating_add(1)).await;
     assert!(
         elsewhere.is_empty(),
@@ -694,14 +701,14 @@ async fn a_backup_on_a_drive_or_a_device_folder_is_made_and_restored() {
         "that device says why, not this one"
     );
     let gone = folder.path().join("gone").display().to_string();
-    setup.apply(place("folder", &here, &gone)).await;
+    setup.apply(placed("folder", &here, &gone)).await;
     setup.runner.tick(night(1).saturating_add(1)).await;
     let refused = waiting(&setup.plan().await);
     assert!(
         refused.len() == 1 && refused[0].1 == "refused" && !refused[0].2.is_empty(),
         "a folder that is gone is said in its own words: {refused:?}"
     );
-    setup.apply(place("folder", &here, &path)).await;
+    setup.apply(placed("folder", &here, &path)).await;
     backs_up_and_restores(
         &setup,
         night(1).saturating_add(2),
@@ -718,7 +725,7 @@ async fn a_backup_on_a_drive_or_a_device_folder_is_made_and_restored() {
         setup.workspaces(),
         &setup.workspace,
         PLANS,
-        place("folder", &here, "Backups"),
+        placed("folder", &here, "Backups"),
     )
     .await;
     assert!(refused.is_err(), "{refused:?}");
