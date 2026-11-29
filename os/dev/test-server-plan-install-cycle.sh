@@ -716,7 +716,9 @@ answer_owner allow "$certify_invocation" "$certify_workspace"
 mark_step 08-sibling ok
 
 phase=first-boot
-read -r unlock_invocation unlock_workspace <<<"$(await_owner_unlock_ask first-boot)"
+# The wait's own failure ends the cycle here: a here-string would hand `read` an empty line.
+unlock_ask="$(await_owner_unlock_ask first-boot)"
+read -r unlock_invocation unlock_workspace <<<"$unlock_ask"
 note "the owner releases the first boot's half: $unlock_invocation"
 answer_owner allow "$unlock_invocation" "$unlock_workspace"
 mark_step 09-first-unlock ok
@@ -776,7 +778,9 @@ owner_cmd tilo server set-default-start "$server_name" \
 owner_cmd tilo server reboot "$server_name" > "$evidence/10-reboot.txt" 2>&1 \
   || { cat "$evidence/10-reboot.txt" >&2; die 'the machine did not take a restart'; }
 phase=restart
-read -r second_invocation second_workspace <<<"$(await_owner_unlock_ask restart)"
+# The wait's own failure ends the cycle here: a here-string would hand `read` an empty line.
+second_ask="$(await_owner_unlock_ask restart)"
+read -r second_invocation second_workspace <<<"$second_ask"
 note "the owner releases the restarted boot's half: $second_invocation"
 answer_owner allow "$second_invocation" "$second_workspace"
 await_server_status "$first_opened" 11-status || die 'the machine did not come up unlocked after the restart'
