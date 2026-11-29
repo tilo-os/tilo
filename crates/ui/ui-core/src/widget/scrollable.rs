@@ -2065,9 +2065,17 @@ impl Widget for Scrollable {
             }
             // A non-nav key (guard true, `on_navigation_key` false) falls
             // through to the child below, same as an unfocused/released one.
+            // A page key is the innermost scroller's first: it falls through to
+            // the child, and this view pages only if the child does not move.
             WindowEvent::KeyboardInput { event: ke, .. }
                 if self.focused
                     && ke.state == ElementState::Pressed
+                    && !matches!(
+                        ke.logical_key,
+                        winit::keyboard::Key::Named(
+                            winit::keyboard::NamedKey::PageUp | winit::keyboard::NamedKey::PageDown
+                        )
+                    )
                     && self.on_navigation_key(&ke.logical_key) =>
             {
                 *ctx.handled = true;
@@ -2181,10 +2189,11 @@ impl Widget for Scrollable {
                     | winit::keyboard::ModifiersState::ALT
                     | winit::keyboard::ModifiersState::SUPER,
             )
-            && self
-                .child
-                .as_deref()
-                .is_some_and(crate::widget::context_menu_area::focus_within)
+            && (self.focused
+                || self
+                    .child
+                    .as_deref()
+                    .is_some_and(crate::widget::context_menu_area::focus_within))
         {
             let before = (self.offset_x, self.offset_y);
             self.on_navigation_key(&ke.logical_key);
