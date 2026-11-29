@@ -453,6 +453,14 @@ impl DeviceAsked {
                     &call,
                     facts,
                 ),
+                // Refused where it was sent: it ran nothing, and its record ends with why, here,
+                // rather than reading on at a provider that never took it.
+                _ if refused(&answered).is_some() => {
+                    if let Some(error) = refused(&answered) {
+                        me.ended_refused(&caller, &route.1, &call, &run, error);
+                    }
+                    answered
+                }
                 // Taken, it may yet stop for its person's yes: an app's action finds that it
                 // needs it as it runs. It is read here while it runs, so that it is asked.
                 _ => {
@@ -475,6 +483,25 @@ impl DeviceAsked {
                     answered
                 }
             })
+    }
+
+    /// End `call`, refused with `error` where it was sent: its record reads it failed, here.
+    fn ended_refused(
+        &self,
+        caller: &Caller,
+        acting: &Caller,
+        call: &InvokeRequest,
+        run: &Run,
+        error: &ActionCallError,
+    ) {
+        Standing::stand(&self.standing, acting, failed(call.invocation, error));
+        self.invocations.record(
+            caller,
+            acting,
+            call,
+            Some(run.workspace()),
+            self.route(acting),
+        );
     }
 
     /// Read `followed`, a call sent on and taken, here while it runs.
@@ -766,6 +793,18 @@ fn refused_for_a_yes(answered: &Result<InvocationReceipt, ActionCallError>) -> O
             ..
         }) => Some(facts.as_ref().clone()),
         _ => None,
+    }
+}
+
+/// Why `answered` refused its call, when it did: it ran nothing.
+fn refused(answered: &Result<InvocationReceipt, ActionCallError>) -> Option<&ActionCallError> {
+    match answered {
+        Err(error)
+        | Ok(InvocationReceipt {
+            status: ReceiptStatus::Rejected { error },
+            ..
+        }) => Some(error),
+        Ok(_) => None,
     }
 }
 
