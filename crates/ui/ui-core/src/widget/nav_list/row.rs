@@ -442,6 +442,7 @@ impl NavRow {
     ) {
         let NavRowKind::Section {
             title,
+            tone,
             collapsible,
             open,
             action,
@@ -455,6 +456,9 @@ impl NavRow {
         let mut face = NavSectionFace::new(self.rect, title)
             .hovered(pointer.is_some())
             .focused(paint.focused.as_deref() == Some(self.row.key.as_str()));
+        if let Some(tone) = tone {
+            face = face.swatch(tone.color(theme));
+        }
         if *collapsible {
             face = face.collapsible(*open);
         }
@@ -536,8 +540,12 @@ impl NavRow {
         let theme = &paint.theme;
         let row = self.rect;
         tilo_ui_base::text_render::with_layout_renderer(theme, |text| match &self.row.kind {
-            NavRowKind::Section { title, .. } if !paint.rail => {
-                let layout = nav_section_layout(theme, &NavSectionFace::new(row, title));
+            NavRowKind::Section { title, tone, .. } if !paint.rail => {
+                let mut face = NavSectionFace::new(row, title);
+                if let Some(tone) = tone {
+                    face = face.swatch(tone.color(theme));
+                }
+                let layout = nav_section_layout(theme, &face);
                 let style = theme.text(TextRole::Subheading);
                 let (width, _) = text.measure_style(title, None, &style);
                 (f64::from(width) > layout.title_x1 - layout.title_x0 + 0.5).then(|| title.clone())
@@ -595,8 +603,16 @@ impl RowRenameField for NavRow {
                     TextRole::Body,
                 ))
             }
-            NavRowKind::Section { title, action, .. } => {
+            NavRowKind::Section {
+                title,
+                tone,
+                action,
+                ..
+            } => {
                 let mut face = NavSectionFace::new(self.rect, title);
+                if let Some(tone) = tone {
+                    face = face.swatch(tone.color(theme));
+                }
                 if let Some(icon) = action {
                     face = face.action(*icon);
                 }

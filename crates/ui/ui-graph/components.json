@@ -11853,6 +11853,28 @@
           "positional": true
         },
         {
+          "name": "tone",
+          "doc": "The colour the group is marked in, from the theme's series: a dot before its heading, where the group has a colour of its own (a calendar account's group, a notebook's).",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "SeriesTone",
+                "cases": [
+                  "first",
+                  "second",
+                  "third",
+                  "fourth",
+                  "fifth",
+                  "sixth",
+                  "seventh",
+                  "eighth",
+                  "neutral"
+                ]
+              }
+            }
+          }
+        },
+        {
           "name": "collapsible",
           "doc": "Whether its heading folds it away.",
           "type": "bool"

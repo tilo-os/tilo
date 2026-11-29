@@ -49,6 +49,8 @@ pub enum NavRowKind {
     Section {
         id: String,
         title: String,
+        /// The colour the group is marked in, when it has one of its own.
+        tone: Option<tilo_ui_base::chart_palette::SeriesTone>,
         collapsible: bool,
         open: bool,
         action: Option<Icon>,
@@ -414,6 +416,7 @@ pub(crate) fn build(sections: &[NavSection], query: &str, state: &NavState) -> N
                 kind: NavRowKind::Section {
                     id: section.id.clone(),
                     title: section.title.clone(),
+                    tone: section.tone,
                     collapsible: section.collapsible,
                     open: open && section.collapsible,
                     action: section.trailing_action.as_ref().map(|action| action.icon),

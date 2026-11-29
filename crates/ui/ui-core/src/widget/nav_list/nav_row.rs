@@ -1112,6 +1112,29 @@ pub fn paint_nav_row(
     }
 }
 
+/// A heading's colour dot: small enough to read as a mark beside the words, tilted into the
+/// line they stand on.
+fn paint_section_swatch(
+    scene: &mut Scene,
+    transform: Affine,
+    theme: &Theme,
+    slot: Rect,
+    color: Color,
+) {
+    let side = f64::from(theme.tokens.spacing.s2);
+    let rect = Rect::from_center_size(slot.center(), (side, side));
+    let radius = side / 2.0;
+    let shape = RoundedRect::from_rect(rect, radius);
+    scene.fill(Fill::NonZero, transform, color, None, &shape);
+    scene.stroke(
+        &Stroke::new(f64::from(theme.tokens.metrics.chrome_rule_px)),
+        transform,
+        tilo_ui_base::surface::edge_on(color),
+        None,
+        &tilo_ui_base::surface::edge_outline(rect, radius),
+    );
+}
+
 fn paint_swatch(scene: &mut Scene, transform: Affine, theme: &Theme, slot: Rect, color: Color) {
     let side = f64::from(theme.tokens.metrics.icon_sm);
     let rect = Rect::from_center_size(slot.center(), (side, side));
@@ -1221,6 +1244,8 @@ pub struct NavSectionFace<'a> {
     pub collapsible: Option<bool>,
     /// A trailing action (usually [`Icon::Plus`] for "new …").
     pub action: Option<Icon>,
+    /// The colour dot that stands before the heading, when the group has a colour of its own.
+    pub swatch: Option<Color>,
     /// The pointer is over the header; a collapsible section shows its chevron then.
     pub hover: bool,
     pub action_hover: bool,
@@ -1235,6 +1260,7 @@ impl<'a> NavSectionFace<'a> {
             title,
             collapsible: None,
             action: None,
+            swatch: None,
             hover: false,
             action_hover: false,
             focused: false,
@@ -1250,6 +1276,13 @@ impl<'a> NavSectionFace<'a> {
     #[must_use]
     pub fn action(mut self, icon: Icon) -> Self {
         self.action = Some(icon);
+        self
+    }
+
+    /// The colour dot before the heading, from the theme's series.
+    #[must_use]
+    pub fn swatch(mut self, color: Color) -> Self {
+        self.swatch = Some(color);
         self
     }
 
@@ -1271,6 +1304,8 @@ impl<'a> NavSectionFace<'a> {
 pub struct NavSectionLayout {
     /// The header's line, below its leading space.
     pub band: Rect,
+    /// The colour dot before the heading, where the group has one.
+    pub swatch: Option<Rect>,
     pub title_x0: f64,
     pub title_x1: f64,
     pub disclosure: Option<Rect>,
@@ -1307,8 +1342,20 @@ pub fn nav_section_layout(theme: &Theme, face: &NavSectionFace<'_>) -> NavSectio
         rect
     });
     let title_x0 = band.x0 + s2;
+    // A group's own colour stands in a dot before its heading, on the line the title reads on.
+    let swatch = face.swatch.map(|_| {
+        let side = f64::from(tokens.metrics.icon_sm);
+        Rect::new(
+            title_x0,
+            mid - side / 2.0,
+            title_x0 + side,
+            mid + side / 2.0,
+        )
+    });
+    let title_x0 = swatch.map_or(title_x0, |swatch| swatch.x1 + s1);
     NavSectionLayout {
         band,
+        swatch,
         title_x0,
         title_x1: trailing.max(title_x0),
         disclosure,
@@ -1331,6 +1378,9 @@ pub fn paint_nav_section(
     let colors = &theme.tokens.colors;
     if face.focused {
         paint_focus(scene, transform, theme, layout.band);
+    }
+    if let (Some(color), Some(slot)) = (face.swatch, layout.swatch) {
+        paint_section_swatch(scene, transform, theme, slot, color);
     }
     let style = theme.text(TextRole::Subheading);
     let max_w = (layout.title_x1 - layout.title_x0).max(0.0);
@@ -1380,6 +1430,33 @@ pub fn paint_nav_section(
             } else {
                 colors.text_dim
             },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_ui_base::chart_palette::SeriesTone;
+    use tilo_ui_base::widget::Theme;
+
+    #[test]
+    fn a_sections_tone_stands_a_dot_before_its_heading() {
+        let theme = Theme::dark();
+        let row = Rect::new(0.0, 0.0, 240.0, 40.0);
+        let plain = nav_section_layout(&theme, &NavSectionFace::new(row, "Work"));
+        let toned = nav_section_layout(
+            &theme,
+            &NavSectionFace::new(row, "Work").swatch(SeriesTone::Third.color(&theme)),
+        );
+        assert!(plain.swatch.is_none(), "a plain heading marks no colour");
+        let dot = toned.swatch.expect("a toned heading marks its colour");
+        assert!(dot.width() > 0.0 && row.contains(dot.center()));
+        assert!(
+            toned.title_x0 > plain.title_x0,
+            "the heading stands clear of its dot: {} of {}",
+            toned.title_x0,
+            plain.title_x0
         );
     }
 }

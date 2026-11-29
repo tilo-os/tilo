@@ -37,6 +37,9 @@ pub struct NavSection {
     pub empty_caption: Option<String>,
     pub pending: u8,
     pub filterable: bool,
+    /// The colour the section is marked in, from the theme's series: a dot before its heading,
+    /// where the account a group of calendars comes from has a colour, or a notebook's own.
+    pub tone: Option<tilo_ui_base::chart_palette::SeriesTone>,
     /// The title can be renamed in place ([`NavList::on_rename_action`]).
     pub editable_title: bool,
     /// The header has a menu ([`NavList::on_context_menu`]).
@@ -62,6 +65,7 @@ impl NavSection {
             empty_caption: None,
             pending: 0,
             filterable: false,
+            tone: None,
             editable_title: false,
             menu: false,
             items,
@@ -122,6 +126,15 @@ impl NavSection {
     #[must_use]
     pub fn editable_title(mut self) -> Self {
         self.editable_title = true;
+        self
+    }
+
+    /// A dot in the theme's series place `tone`, before the section's heading: the colour the
+    /// group has of its own (the account a set of calendars comes from), kept as the palette's
+    /// name so it follows the theme it is drawn on.
+    #[must_use]
+    pub fn tone(mut self, tone: tilo_ui_base::chart_palette::SeriesTone) -> Self {
+        self.tone = Some(tone);
         self
     }
 

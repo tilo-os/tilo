@@ -43,6 +43,9 @@ pub struct NavSectionProps {
     /// The heading over the places.
     #[component(required, positional)]
     pub title: String,
+    /// The colour the group is marked in, from the theme's series: a dot before its heading,
+    /// where the group has a colour of its own (a calendar account's group, a notebook's).
+    pub tone: Option<tilo_ui_base::chart_palette::SeriesTone>,
     /// Whether its heading folds it away.
     pub collapsible: bool,
     /// The resource the group is, when it is one (a category of channels): the group is kept by
@@ -343,6 +346,9 @@ fn place(key: &str, title: Option<String>, items: Vec<NavEntry>, select: Event) 
                 }
                 let places = nested(section.items);
                 let mut built = NavSection::new(id.clone(), section.title, places);
+                if let Some(tone) = section.tone {
+                    built = built.tone(tone);
+                }
                 if section.collapsible {
                     built = built.collapsible();
                 }
