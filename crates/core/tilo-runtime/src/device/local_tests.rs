@@ -1159,7 +1159,10 @@ fn an_apps_api_requests_are_decided_with_its_own_grants_and_never_its_persons() 
     let socket = native_endpoint(&daemon, &root);
     let publish = format!("/v1/workspaces/{workspace}/resources/probe/actions/publish");
 
-    let person = line_client(&socket, OWN);
+    // The person's own act is their session's connection, the one holding their shell's link: a
+    // process of theirs that dialled this socket itself is a program, and a program's frames
+    // answer nothing of the person's over `/v1`.
+    let person = session_client(&daemon, &socket, 4100);
     let (status, answer) = api(&person, "POST", &publish);
     assert_eq!(status, 200, "the person's call runs: {answer}");
     assert_eq!(probe.asked().len(), 1);
