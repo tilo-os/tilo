@@ -196,7 +196,8 @@ view setup(a: Assistant, p: models.ModelProviders) {
     state note: Text = ""
     let keyless = p.providers.find(x -> not x.signs_in and not x.configured)
     ui.Scroll(fill_height: true) {
-        stack(gap: .group, padding: .group, align: .center) {
+        stack(gap: .group, padding: .group, align: .center, fill: 1.0) {
+            spacer()
             ui.EmptyState(
                 "Choose the AI your assistant uses",
                 icon: .sparkles,
@@ -287,11 +288,17 @@ view setup(a: Assistant, p: models.ModelProviders) {
                             }
                         }
                     }
-                    ui.Button("More choices in Settings", role: .plain, size: .small) {
+                    ui.Button(
+                        "More choices in Settings",
+                        icon: .settings,
+                        role: .plain,
+                        size: .small,
+                    ) {
                         on press: open_model_settings(a)
                     }
                 }
             }
+            spacer()
         }
     }
 }
