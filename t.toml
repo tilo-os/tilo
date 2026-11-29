@@ -4128,6 +4128,23 @@ requires = ["arch=x86_64"]
 outputs = ["/target/app-open/tilolang/**"]
 timeout_secs = 5400
 default = false
+# The test binaries app-open-budget runs, built as its build builds them and of main's newest head
+# (`warm`), so that a run of the family after main moved starts on a build holding them. The
+# family's build is of `workspace-unify`'s features, which only builds of a unified family share,
+# and the `test` family that also makes them runs only when t is idle: after a move of main its
+# build started on none of the builds a node kept and placed some 1,900 compiles from the cache.
+# Built through the family's wrapper, with no environment of its own, as the family's build is: a
+# variable a build script reads would key it apart and make the family's cargo run it again.
+[[check]]
+name = "app-open-tests"
+run = "bash tools/ci/nextest.sh cargo test --no-run --locked --tests -p tilo-session -p tilo-daemon -p workspace-unify"
+cargo = "test --no-run --locked --tests -p tilo-session -p tilo-daemon -p workspace-unify"
+needs = ["font-seed", "test-assets"]
+on = ["warm"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+requires = ["arch=x86_64"]
+timeout_secs = 5400
+default = false
 [[check]]
 name = "session-cli"
 # The development session's cli piece: the `tilolang` CLI and `tilolang-std`.
