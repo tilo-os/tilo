@@ -199,12 +199,33 @@ fn send<T: Packet>(socket: &Descriptor, message: &T) -> io::Result<()> {
             .unwrap_or_default();
         let encoded =
             encoded.map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        // What does not fit is refused by name: a sender reading "invalid input parameter" of no
+        // message cannot tell a packet over its size from one over its descriptors.
+        let too_large = encoded.len().saturating_add(2) > MAX_PACKET;
         // An empty packet with no descriptors is how the socket reads its end.
-        if (encoded.is_empty() && raw.is_empty())
-            || encoded.len().saturating_add(2) > MAX_PACKET
-            || raw.len() > MAX_FDS
-        {
-            return Err(io::ErrorKind::InvalidInput.into());
+        if encoded.is_empty() && raw.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "an empty packet with no descriptors reads as the socket's end",
+            ));
+        }
+        if too_large {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "a packet of {} bytes is over the {MAX_PACKET} bytes a message may carry",
+                    encoded.len().saturating_add(2)
+                ),
+            ));
+        }
+        if raw.len() > MAX_FDS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "a packet carrying {} descriptors is over the {MAX_FDS} a message may carry",
+                    raw.len()
+                ),
+            ));
         }
         let mut packet = Vec::with_capacity(encoded.len().saturating_add(2));
         packet.extend_from_slice(&[VERSIONED, VERSION]);
