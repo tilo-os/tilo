@@ -51,14 +51,14 @@ fn first_action(app: &str) -> (&'static str, serde_json::Value) {
     }
 }
 
-/// Whether the workspace's record of `app` offers its first action on a root, as a record with
-/// one offers it and a record without one does not.
-fn rooted(
+/// The address `app`'s first action is offered at on a root of `workspace`'s record of it, as
+/// the record with a root offers it and the record without one does not.
+fn rooted_address(
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
     workspace: &str,
     app: &str,
     person: &str,
-) -> bool {
+) -> Option<ActionAddress> {
     let (action, _) = first_action(app);
     let root = format!("tl:{app}:root-");
     let route = tilo_peer_state::document_frame::DocumentRoute {
@@ -72,15 +72,22 @@ fn rooted(
         ..tilo_actions::remote::CatalogueQuery::default()
     };
     workspaces
-        .record_page(workspace, &route, person, &query)
-        .is_some_and(|page| {
-            page.rows
-                .iter()
-                .filter_map(|row| row.action.as_ref())
-                .any(|offered| {
-                    offered.address.action == action && offered.address.resource.starts_with(&root)
-                })
-        })
+        .record_page(workspace, &route, person, &query)?
+        .rows
+        .iter()
+        .filter_map(|row| row.action.as_ref())
+        .map(|offered| offered.address.clone())
+        .find(|address| address.action == action && address.resource.starts_with(&root))
+}
+
+/// Whether the workspace's record of `app` offers its first action on a root.
+fn rooted(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    workspace: &str,
+    app: &str,
+    person: &str,
+) -> bool {
+    rooted_address(workspaces, workspace, app, person).is_some()
 }
 
 /// The address `app` offers its first action at on the person's own dispatch now, or `None` while
@@ -272,6 +279,12 @@ fn a_workspace_whose_apps_have_no_root_heals_as_the_keeping_device_reads_its_app
                 .await
                 .expect("the workspace runs the app");
         }
+        // The device reads the workspaces it keeps again when one of them is held that was not:
+        // founding another here is that change, and the read covers this workspace's apps.
+        workspaces
+            .create("Another")
+            .await
+            .expect("another workspace is founded");
         // The daemon's dispatch answers a built-in app's record through the provider the agent
         // side registers, as it does on a computer serving its person's agent: served here, so
         // the person's own dispatch answers the first action below.
@@ -295,6 +308,7 @@ fn a_workspace_whose_apps_have_no_root_heals_as_the_keeping_device_reads_its_app
         for app in [CLOCKS, CONTACTS] {
             let address = first_offered(&host, app)
                 .await
+                .or_else(|| rooted_address(workspaces, &workspace, app, host.person()))
                 .expect("the app offers its first action");
             let target = RemoteActionTarget {
                 provider: app.to_owned(),
