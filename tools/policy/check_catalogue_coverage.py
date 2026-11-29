@@ -308,8 +308,12 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
     fails here as it does in the whole tree.
 
     A tilolang package's source catalogue is not a file, so its keys are read
-    from the compiler: at `head` (the sources on disk when that is `None`) and
-    at `base`, rather than from `after` and `before`."""
+    from the compiler at `head` (the sources on disk when that is `None`),
+    rather than from `after` and `before`. It is not read at `base`: the one
+    compiler is this tree's, and sources written before a wire type changed
+    would name fields this tree no longer holds. The words the change leaves are
+    judged whole, so a package the change stages is translated for every word it
+    holds."""
     problems: list[str] = []
     for relative in touched:
         first: dict[str, int] = {}
@@ -340,7 +344,12 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
                     derived_catalogue.catalogue(root / unit, TILOLANG, root=ROOT))
             else:
                 now[SOURCE_LOCALE] = package_at(root, unit, head)
-            was[SOURCE_LOCALE] = package_at(root, unit, base)
+            # The change's before-side is not compiled: there is only this tree's compiler, and
+            # a base whose source reads a name this tree's schema has since changed (a wire field
+            # another kind took, say) would be read as an error that never was. The side the
+            # change leaves is judged alone, which asks every word it holds to be translated and
+            # every translation it adds to have a source; a word the change removes drifts
+            # nothing.
             source_name = f"{unit.as_posix()}/{PACKAGE_SOURCE}"
         else:
             source_name = f"{unit.as_posix()}/locales/{SOURCE_LOCALE}.ftl"

@@ -17,6 +17,7 @@ proves, for one check:
 
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,33 @@ def load(name: str):
 
 
 judged_module = load("judged")
+
+# A tilolang that answers a package's source catalogue and records the sources it was given:
+# what a check asks it to read is what a commit's judgement compiled.
+FAKE_TILOLANG = '''#!/usr/bin/env python3
+import os
+import sys
+
+
+def main(argv):
+    if argv[:2] == ["catalogue", "--help"]:
+        print("usage: tilolang catalogue PACKAGE [--path DIR]")
+        return 0
+    if argv[:1] == ["catalogue"] and len(argv) >= 2:
+        try:
+            with open(os.path.join(argv[1], "app.tl"), encoding="utf-8") as source:
+                text = source.read()
+        except OSError:
+            text = ""
+        with open(os.environ["FAKE_TILOLANG_LOG"], "a", encoding="utf-8") as log:
+            log.write(" ".join(text.splitlines()) + "\\n")
+        print("d-one = One")
+        return 0
+    return 2
+
+
+sys.exit(main(sys.argv[1:]))
+'''
 
 
 class Repository:
@@ -317,6 +345,51 @@ class StagedJudgementTests(unittest.TestCase):
                     "the commit's run read Rust files the commit does not stage",
                 )
 
+
+    def fake_compiler(self, repository: Repository) -> Path:
+        """A tilolang inside `repository` whose readings this test keeps."""
+        compiler = repository.root / "fake-tilolang"
+        compiler.write_text(FAKE_TILOLANG, encoding="utf-8")
+        compiler.chmod(0o755)
+        module = load("check_catalogue_coverage")
+        self.addCleanup(setattr, module, "TILOLANG", module.TILOLANG)
+        module.TILOLANG = str(compiler)
+        log = repository.root / "compiled.txt"
+        self.addCleanup(os.environ.pop, "FAKE_TILOLANG_LOG", None)
+        os.environ["FAKE_TILOLANG_LOG"] = str(log)
+        return log, module
+
+    def test_a_packages_words_are_never_compiled_at_the_changes_base(self):
+        """The commit's run compiles the sources it stages and nothing older: a base that names a
+        field this tree's schema has since changed would be read as an error that never was."""
+        repository = Repository({
+            "apps/tl/one/app.tl": "view one() { device.problem }\n",
+            "apps/tl/one/locales/de-DE.ftl": "d-one = Eins\n",
+        })
+        log, module = self.fake_compiler(repository)
+        repository.stage({"apps/tl/one/app.tl": "view staged() { device.problem }\n"})
+        self.assertEqual([], module.staged_drift(repository.root))
+        self.assertEqual(
+            ["view staged() { device.problem }"], log.read_text().splitlines(),
+            "the commit's run compiled sources the commit does not stage",
+        )
+
+    def test_a_ranges_words_are_compiled_at_its_head_alone(self):
+        """A push judges a range: the head's sources are compiled, the base's never."""
+        repository = Repository({
+            "apps/tl/one/app.tl": "view one() { device.problem }\n",
+            "apps/tl/one/locales/de-DE.ftl": "d-one = Eins\n",
+        })
+        base = repository.git("rev-parse", "HEAD").strip()
+        repository.stage({"apps/tl/one/app.tl": "view pushed() { device.problem }\n"})
+        repository.git("-c", "user.name=Policy Test", "-c", "user.email=policy@example.org",
+                       "commit", "-qm", "the change")
+        log, module = self.fake_compiler(repository)
+        self.assertEqual([], module.range_drift(repository.root, base, "HEAD"))
+        self.assertEqual(
+            ["view pushed() { device.problem }"], log.read_text().splitlines(),
+            "the push compiled the base's sources with this tree's compiler",
+        )
 
 def counting_reads(read: list[Path]):
     """A ``judged`` factory whose judgement records the files it reads."""
