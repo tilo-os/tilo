@@ -583,11 +583,11 @@ fn agents_are_added_managed_and_limited_from_the_page() {
     );
 }
 
-/// An invitation is made through the session's own invite: the link the workspace's holder
-/// signed, to hand to whoever is invited, shown on the page once it answers.
+/// An invitation is made through the invite resource's own verb, and its link comes back on the
+/// invite reading: the page never carries the window into a press.
 #[test]
 fn an_invitation_is_made_through_the_sessions_invite() {
-    let (host, mut view) = access_page();
+    let (host, view) = access_page();
     let link = "https://tilo.sh/join/abc";
     let sent = Rc::new(std::cell::RefCell::new(Vec::new()));
     host.runtime().set_foreign_invoker(Answers {
@@ -608,13 +608,47 @@ fn an_invitation_is_made_through_the_sessions_invite() {
     assert!(
         asked
             .iter()
-            .any(|invocation| invocation.contains("session:invite")),
-        "the session's invite is asked: {asked:?}"
+            .any(|invocation| invocation.contains("issue-invitation")),
+        "the invite resource's own verb is asked: {asked:?}"
+    );
+}
+
+/// The link the last invitation made here carries is the invite reading's own field, shown on
+/// the page where a person hands it over.
+#[test]
+fn the_invitation_link_is_shown_from_the_invites_reading() {
+    let (host, _) = settings();
+    crate::fixtures::set_reading(
+        &host,
+        "workspace/access",
+        &serde_json::from_str(ACCESS).expect("the access reading reads"),
+    );
+    crate::fixtures::set_reading(
+        &host,
+        "workspace:tilo.workspace.agent",
+        &serde_json::from_str(AGENTS).expect("the agents reading reads"),
+    );
+    crate::fixtures::set_reading(
+        &host,
+        "session:invite",
+        &serde_json::json!({
+            "workspace": "ws-1",
+            "ticket": "",
+            "link": "tilo://join/harbour-abc",
+        }),
+    );
+    invoke(&host, "open_pane", vec![Value::text("workspace")]);
+    let mut view = open_window(&host);
+    let link = "tilo://join/harbour-abc";
+    let shown = texts(&view);
+    assert!(
+        shown.iter().any(|text| text.contains(link)),
+        "the invitation's link is shown: {shown:?}"
     );
     view.poll_patches().expect("the page draws");
     assert!(
         texts(&view).iter().any(|text| text.contains(link)),
-        "the page shows the link the invitation answered: {:?}",
+        "the page still shows the link the invite reading carries: {:?}",
         texts(&view)
     );
 }

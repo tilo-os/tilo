@@ -3,7 +3,7 @@
 /// read from the workspace's own governance (`workspace.access`, the session's reading), and every
 /// choice is that resource's own verb: a change here is the change an agent, a script and another
 /// device make, decided by the workspace's rules whatever this page offered.
-view workspace_pane(s: Settings) {
+view workspace_pane() {
     state name: Text = ""
     state new_role: Text = ""
     state new_agent: Text = ""
@@ -67,14 +67,27 @@ view workspace_pane(s: Settings) {
                             role: .primary,
                             size: .small,
                         ) {
-                            on press: make_invite(s, invite_role, invite_name, gov.workspace)
+                            on press: device.issue_invitation(
+                                device.invite,
+                                role: .some(invite_role),
+                                invitee_name: if invite_name == "" {
+                                    .none
+                                } else { .some(invite_name) },
+                                workspace: .some(gov.workspace),
+                            )
                         }
                     }
-                    if s.invite_link != "" {
-                        ui.ListRow("The invitation", secondary: s.invite_link, icon: .link) {
-                            trailing: {
-                                ui.Button("Copy the link", size: .small) {
-                                    on press: copy_invite(s.invite_link)
+                    read_pane(of: device.invite, what: "The invitation") {
+                        if device.invite.link != "" {
+                            ui.ListRow(
+                                "The invitation",
+                                secondary: device.invite.link,
+                                icon: .link,
+                            ) {
+                                trailing: {
+                                    ui.Button("Copy the link", size: .small) {
+                                        on press: copy_invite(device.invite.link)
+                                    }
                                 }
                             }
                         }
@@ -323,7 +336,7 @@ view workspace_pane(s: Settings) {
             if emoji.can_add {
                 ui.Button("Add a picture", icon: .image_plus) {
                     on press: file.choose(
-                        add_emoji_picture(s),
+                        add_emoji_picture(),
                         accept: ["image/png", "image/jpeg", "image/webp"],
                     )
                 }
@@ -651,65 +664,6 @@ fn agent_name(id: Text) -> Text {
     } else { short_id(id) }
 }
 
-/// What asking the session to make an invitation takes: the part it brings the person in at,
-/// what the invitation calls them, and the workspace.
-type InviteAsk {
-    role: Option<Text>
-    invitee_name: Option<Text>
-    workspace: Option<Text>
-}
-
-/// Make an invitation into the workspace in front, as the person at this desktop: the link the
-/// workspace's holder signed, which their device joins with.
-action make_invite(s: Settings, role: Text, name: Text, workspace: Text) (
-    icon: .user_plus,
-    label: "Invite someone",
-) {
-    let text = json.encode(
-        InviteAsk(
-            role: .some(role),
-            invitee_name: if name == "" { .none } else { .some(name) },
-            workspace: .some(workspace),
-        ),
-    )
-    match json.parse(text) {
-        .ok(ask) => {
-            let answer = actions.call(address: "session:invite#issue-invitation", arguments: ask)
-            if answer.status == .ended {
-                if let out = answer.output {
-                    let link = invitation_link(out)
-                    if link != "" {
-                        s.invite_link = link
-                    }
-                }
-            }
-        }
-        .err(why) => {}
-    }
-}
-
-/// The link an invitation answer carries.
-fn invitation_link(value: json.Value) -> Text {
-    match value {
-        .object(fields) => match fields.get("link") {
-            .some(found) => match found {
-                .string(text) => text,
-                .object(inner) => "",
-                .array(items) => "",
-                .number(number) => "",
-                .bool(flag) => "",
-                .null => "",
-            },
-            .none => "",
-        },
-        .string(text) => "",
-        .array(items) => "",
-        .number(number) => "",
-        .bool(flag) => "",
-        .null => "",
-    }
-}
-
 /// Put an invitation's link on the clipboard, to hand to whoever is being invited.
 action copy_invite(link: Text) uses clipboard (icon: .copy, label: "Copy the invitation link") {
     clipboard.copy(link)
@@ -717,7 +671,7 @@ action copy_invite(link: Text) uses clipboard (icon: .copy, label: "Copy the inv
 
 /// Add the picture `file` holds to the workspace's emoji: the session reads it on this device,
 /// makes it small and adds it under a name from its file name.
-action add_emoji_picture(s: Settings, file: File) (
+action add_emoji_picture(file: File) (
     icon: .image_plus,
     label: "Add a picture to the workspace's emoji",
 ) {

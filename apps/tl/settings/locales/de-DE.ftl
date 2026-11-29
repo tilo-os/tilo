@@ -3082,6 +3082,7 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-added-by-someone-here = Von jemandem hier hinzugefügt
     .w-data-image-png-base64 = data:image/png;base64,
     .w-yours-2 = Deins
+    .w-could-not-be-read = { $what } konnte nicht gelesen werden
 
 
 
@@ -3110,31 +3111,6 @@ d-gueg4qbq = Antwortmenü
     .w-allow = Erlauben
     .w-ask-first = Erst fragen
     .w-not-allowed = Nicht erlauben
-
-d-2s2ow5sz = Einladungslink
-    .doc = Der Link, den die letzte hier gemachte Einladung trägt, bis eine andere gemacht wird.
-
-d-xe2nwf2d = Einladungsanfrage
-    .doc = Was es braucht, die Sitzung um eine Einladung zu bitten: der Teil, in den sie die Person bringt, wie die Einladung sie nennt, und der Arbeitsbereich.
-    .noun = { $count ->
-        [one] Einladungsanfrage
-       *[other] Einladungsanfragen
-    }
-
-d-2by6lbya = Rolle
-
-d-trnzgagk = Name der eingeladenen Person
-
-d-j5civxc7 = Arbeitsbereich
-
-d-uu5e3dnp = Jemanden einladen
-    .doc = Eine Einladung in den Arbeitsbereich im Vordergrund machen, als die Person an diesem Desktop: der Link, den der Halter des Arbeitsbereichs signiert hat und mit dem ihr Gerät beitritt.
-
-d-uu5e3dnp-role = Rolle
-
-d-uu5e3dnp-name = Name
-
-d-uu5e3dnp-workspace = Arbeitsbereich
 
 d-y6o7yd4n = Den Einladungslink kopieren
     .doc = Den Link einer Einladung in die Zwischenablage legen, um ihn der eingeladenen Person zu geben.
@@ -3274,7 +3250,7 @@ d-hmvh4xel-publisher = Herausgeber
 
 d-hmvh4xel-surface = Oberfläche
 
-d-nqhhqesz = Ein Bild zu den Emoji des Arbeitsbereichs hinzufügen
+d-req4ezvp = Ein Bild zu den Emoji des Arbeitsbereichs hinzufügen
     .doc = Das Bild aus `file` zu den Emoji des Arbeitsbereichs hinzufügen: die Sitzung liest es auf diesem Gerät, macht es klein und fügt es unter einem Namen aus seinem Dateinamen hinzu.
-d-nqhhqesz-file = Datei
+d-req4ezvp-file = Datei
 

@@ -520,6 +520,9 @@ pub struct Invite {
     /// The one-use code a new computer of the person's joins with (`tilo1…`), as this device
     /// last printed it: empty until one is asked for here.
     pub ticket: String,
+    /// The link the last invitation made here carries, until another is made: a page shows it
+    /// and hands it to whoever is being invited.
+    pub link: String,
 }
 
 /// What inviting offers: the links into a workspace, the invite sheet, and adding another device or

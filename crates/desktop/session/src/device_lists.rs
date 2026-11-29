@@ -558,6 +558,9 @@ pub(crate) struct DeviceLists {
     /// The ticket this device last printed for a new device of the person's, as the daemon issued
     /// it: what Settings' devices page shows and copies. Empty until one is asked for here.
     pub(crate) pair_ticket: Arc<Mutex<String>>,
+    /// The link the last invitation made here carries, as its answer gave it: what the invite
+    /// reading shows and a page hands to whoever is being invited. Empty until one is made.
+    pub(crate) invite_link: Arc<Mutex<String>>,
     /// The workspaces' folders on this computer, as the device's daemon last said each stands.
     pub(crate) folders: Followed<tilo_workspace_service::files::FolderList>,
     /// The apps this device lists, whose generation says which welcome cards stand here.
@@ -586,6 +589,8 @@ pub(crate) struct Shared {
     pub(crate) lists: crate::lists::Lists,
     /// The ticket the session last asked the device's daemon for, which its invite reading shows.
     pub(crate) pair_ticket: Arc<Mutex<String>>,
+    /// The link the last invitation made here carries, which its invite reading shows.
+    pub(crate) invite_link: Arc<Mutex<String>>,
     /// The pictures the workspaces show, as the person chose them: what the shell's wallpaper is.
     pub(crate) wallpapers: std::sync::Arc<crate::wallpapers::Wallpapers>,
     /// The content a chosen file's address names, kept on the device's one shelf.
@@ -608,6 +613,7 @@ pub(crate) fn device_lists_from(shared: Shared) -> impl Fn() -> DeviceLists {
         styles: shared.styles.clone(),
         failed_styles: Rc::clone(&failed_styles),
         pair_ticket: Arc::clone(&shared.pair_ticket),
+        invite_link: Arc::clone(&shared.invite_link),
         folders: shared.folders.clone(),
         lists_source: shared.lists.clone(),
         wallpapers: std::sync::Arc::clone(&shared.wallpapers),
@@ -749,6 +755,11 @@ impl DeviceLists {
                     .pair_ticket
                     .lock()
                     .map(|ticket| ticket.clone())
+                    .unwrap_or_default(),
+                link: self
+                    .invite_link
+                    .lock()
+                    .map(|link| link.clone())
                     .unwrap_or_default(),
             })),
 
@@ -1049,6 +1060,7 @@ impl DeviceLists {
             )
             .ok_or_else(no_holder)?;
         let role = role.key();
+        let kept = std::sync::Arc::clone(&self.invite_link);
         Ok(answered_by_service(asked, move |issued| {
             let signed = issued
                 .get("invitation")
@@ -1065,6 +1077,9 @@ impl DeviceLists {
                     || tilo_peer_state::join::native_invitation_link(&signed),
                     str::to_owned,
                 );
+            if let Ok(mut held) = kept.lock() {
+                held.clone_from(&link);
+            }
             Ok(serde_json::json!({
                 "invite": issued.get("invite"),
                 "link": link,
