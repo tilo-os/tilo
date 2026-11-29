@@ -922,19 +922,14 @@ fn services_page(
         resources.retain(|resource| resource.id.as_str() != crate::activity_service::RESOURCE);
     }
     resources.retain(|resource| resource.id.as_str() != tilo_app_host::nearby_send::RESOURCE);
-    // A record whose items its service keeps apart ([`tilo_service::Service::level`]) holds rows
-    // below it when its first item is there: a listing reads them a level at a time.
-    let mut holds: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    // A record whose items its service keeps apart ([`tilo_service::Service::keeps_items`]) has
+    // a level below it, which a listing reads a level at a time: told without reading the items,
+    // as this page is made again whenever what the services publish moves.
     let rows: Vec<tilo_actions::remote::CatalogueRow> =
         tilo_actions::api::survey_placed(&resources)
             .into_iter()
             .map(|mut placed| {
-                let id = placed.action.address.resource.clone();
-                placed.has_children |= *holds.entry(id).or_insert_with_key(|id| {
-                    services
-                        .level(id, (0, 1), true, &mut |_| true)
-                        .is_some_and(|(first, _)| !first.is_empty())
-                });
+                placed.has_children |= services.keeps_items(&placed.action.address.resource);
                 tilo_actions::remote::CatalogueRow::for_placed_action(
                     SERVICES_PROVIDER,
                     SERVICES_PROVIDER,

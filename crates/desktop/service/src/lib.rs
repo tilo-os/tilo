@@ -125,6 +125,14 @@ pub trait Service {
         Vec::new()
     }
 
+    /// Whether `parent`, a resource it publishes, keeps its items apart from
+    /// [`Self::resources`], read a level at a time through [`Self::level`]: told from what the
+    /// service is, never by reading the items, so a page naming thousands of records costs no
+    /// read of what they hold.
+    fn keeps_items(&self, _parent: &str) -> bool {
+        false
+    }
+
     /// The rows of the level directly under `parent`, a resource it publishes whose items
     /// [`Self::resources`] leaves out (a record's tasks, a notebook's notes): the `size` rows
     /// `admit` admits from the `offset`th on, as [`tilo_actions::api::survey_placed`] would list
@@ -805,6 +813,14 @@ impl Services {
             .collect()
     }
 
+    /// Whether a service keeps the items of `parent` apart ([`Service::keeps_items`]).
+    #[must_use]
+    pub fn keeps_items(&self, parent: &str) -> bool {
+        self.started
+            .iter()
+            .any(|service| service.keeps_items(parent))
+    }
+
     /// The rows of the level directly under `parent`, from the service publishing it whose items
     /// it keeps apart ([`Service::level`]); `None` when none does.
     pub fn level(
@@ -1013,6 +1029,10 @@ impl Service for Services {
         admit: &mut dyn FnMut(&tilo_actions::api::PlacedAction) -> bool,
     ) -> Option<(Vec<tilo_actions::api::PlacedAction>, bool)> {
         Self::level(self, parent, page, every, admit)
+    }
+
+    fn keeps_items(&self, parent: &str) -> bool {
+        Self::keeps_items(self, parent)
     }
 
     fn invoke(

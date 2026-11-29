@@ -1529,6 +1529,11 @@ impl Service for ResourceService {
         reading_of(&self.host, resource)
     }
 
+    fn keeps_items(&self, parent: &str) -> bool {
+        tilolang_tilo::publish::app_of(parent)
+            .is_some_and(|app| self.answers_for(app) && !self.each_members_own(app))
+    }
+
     /// A record's items, a level at a time: [`Service::resources`] publishes each document
     /// without them, so a listing of ten thousand tasks costs the page it reads.
     fn level(
