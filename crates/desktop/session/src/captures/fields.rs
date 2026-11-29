@@ -18,6 +18,7 @@ pub(crate) fn fields(types: &mut TypeSet) -> Vec<TypeField> {
         name: name.to_owned(),
         ty,
         title: String::new(),
+        merges: false,
     };
     let text = |name: &str| field(name, FieldType::Text);
     let int = |name: &str| field(name, FieldType::Int);
