@@ -20,6 +20,7 @@ use crate::documents::sealed::DocumentKeyAsk;
 
 /// The keys of a group a write needs and this device does not hold yet: `readers`' group `group`
 /// ([`GroupKeys::group_keys`](super::GroupKeys::group_keys)).
+#[derive(Clone)]
 pub(in crate::workspaces) struct WantedKeys {
     device: DeviceKeys,
     group: String,
@@ -33,6 +34,11 @@ impl WantedKeys {
             group,
             readers,
         }
+    }
+
+    /// The group the keys open, and the reader set it is of.
+    pub(in crate::workspaces) fn names(&self) -> (&str, &str) {
+        (&self.group, &self.readers)
     }
 
     /// Wait for the keys, opening the group when it has none yet: called with no workspace's

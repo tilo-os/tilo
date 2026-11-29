@@ -370,6 +370,9 @@ pub struct HostedWorkspace {
     /// ([`Workspaces::join_soon`]).
     #[cfg(feature = "device-keys")]
     asking: std::collections::BTreeSet<(String, String)>,
+    /// The groups, with their readers, whose keys this copy asked for because it took in a
+    /// write sealed under them it could not open ([`HostedWorkspace::ask_to_read`]): asked once.
+    asked_keys: std::collections::BTreeSet<(String, String)>,
     /// Where the workspace's own document stood when its file was last
     /// written, or it was opened. The workspace's link takes a member's change
     /// into the replica without the workspace's lock, so the replica moves past
@@ -684,6 +687,7 @@ impl HostedWorkspace {
             keeping: false,
             #[cfg(feature = "device-keys")]
             asking: std::collections::BTreeSet::new(),
+            asked_keys: std::collections::BTreeSet::new(),
             kept_heads,
             unsent: Vec::new(),
             arriving: Vec::new(),

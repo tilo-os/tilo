@@ -595,6 +595,98 @@ async fn a_computer_seals_its_person_s_records_across_a_restart() {
     }
 }
 
+/// The person's laptop takes their own workspace in and only reads it, its keys its own key
+/// service's as on any device: it opens the record of their devices that the desktop wrote before
+/// it came, sealed to the person's devices alone, and what the desktop writes there after. Nothing
+/// the laptop writes asks for that record's keys: reading the record does, and the desktop's key
+/// service lets it in with the keys of every write before.
+#[cfg(feature = "device-keys")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_only_reads_opens_its_person_s_records_written_before_it_came() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (desk_key, desk_cert) = hosting_device();
+    let (desk, _desk_keys) =
+        super::super::fixtures::test_host_keyed(one.path(), &desk_key, &desk_cert).await;
+    let own = person_workspace::found_named_by_the_fixture(desk.workspaces())
+        .await
+        .expect("the desktop founds the person's own workspace");
+    apply_on(
+        desk.workspaces(),
+        &own,
+        DEVICES,
+        Devices::keeping(&desk_cert).unwrap(),
+    )
+    .await
+    .expect("the desktop is among the person's devices");
+
+    let (laptop_key, laptop_cert) = device_cert(
+        &ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
+        "laptop",
+        DeviceCapabilities::member(),
+    );
+    let invited = invitation(&desk, &desk_cert, &own, 52, &laptop_cert).await;
+    let (laptop, _laptop_keys) =
+        super::super::fixtures::test_host_keyed_as_member(two.path(), &laptop_key, &laptop_cert)
+            .await;
+    let joined = laptop
+        .workspaces()
+        .join_member(&invited)
+        .await
+        .expect("the laptop takes the person's workspace in");
+    catching_up(laptop.workspaces(), joined).await;
+    holds_devices(
+        laptop.workspaces(),
+        &own,
+        "the laptop opens what the desktop wrote before it came",
+        &[&desk_cert],
+    )
+    .await;
+
+    let (_, phone) = device_cert(
+        &ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
+        "phone",
+        DeviceCapabilities::member(),
+    );
+    apply_on(
+        desk.workspaces(),
+        &own,
+        DEVICES,
+        Devices::keeping(&phone).unwrap(),
+    )
+    .await
+    .expect("the desktop keeps the phone");
+    holds_devices(
+        laptop.workspaces(),
+        &own,
+        "the laptop opens what the desktop writes after",
+        &[&desk_cert, &phone],
+    )
+    .await;
+    laptop.shutdown().await;
+    desk.shutdown().await;
+}
+
+/// Wait until `reader`'s record of the person's devices in `workspace` keeps every one of `kept`.
+#[cfg(feature = "device-keys")]
+async fn holds_devices(reader: &Workspaces, workspace: &str, what: &str, kept: &[&DeviceCert]) {
+    let ids: Vec<Id> = kept
+        .iter()
+        .map(|cert| Id::from_raw(hex::encode(cert.device_public_key)))
+        .collect();
+    tilo_test_env::within(what, async {
+        loop {
+            if read_on::<Devices>(reader, workspace, DEVICES)
+                .await
+                .is_ok_and(|devices| ids.iter().all(|id| devices.devices.get(id).is_some()))
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
 /// A write to the record of the person's devices after the one that founded it names the app
 /// whose record it is: every device decides a change of a document against that app's surface,
 /// and a change naming no app has one guessed from the kind's id, which the app publishes no

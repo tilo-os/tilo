@@ -1126,6 +1126,37 @@ pub async fn test_host_keyed_with_registers(
     cert: &DeviceCert,
     registers: Vec<crate::workspaces::Register>,
 ) -> (TestHost, crate::own_device::KeyService) {
+    keyed(state_root, (key, cert), registers, None).await
+}
+
+/// [`test_host_keyed`] that holds the workspaces it joins as member copies acting as its device,
+/// as a person's further device does.
+///
+/// # Panics
+///
+/// The key service or the host cannot open.
+#[cfg(feature = "device-keys")]
+pub async fn test_host_keyed_as_member(
+    state_root: &Path,
+    key: &SigningKey,
+    cert: &DeviceCert,
+) -> (TestHost, crate::own_device::KeyService) {
+    let member = Arc::new(MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    });
+    keyed(state_root, (key, cert), Vec::new(), Some(member)).await
+}
+
+/// `cert`'s device hosting under `state_root` with its own key service, its member copies acting
+/// as `member`.
+#[cfg(feature = "device-keys")]
+async fn keyed(
+    state_root: &Path,
+    (key, cert): (&SigningKey, &DeviceCert),
+    registers: Vec<crate::workspaces::Register>,
+    member: Option<Arc<MemberDevice>>,
+) -> (TestHost, crate::own_device::KeyService) {
     let signer: Arc<dyn collab_types::signer::DeviceSigner> = Arc::new(key.clone());
     let keys = crate::own_device::KeyService::open(
         "test-groups",
@@ -1141,7 +1172,7 @@ pub async fn test_host_keyed_with_registers(
         registers,
         keys.groups(),
         None,
-        None,
+        member,
         Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
         None,

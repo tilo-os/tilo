@@ -1433,6 +1433,9 @@ enum OpenedWrite {
     Payload(Vec<u8>),
     /// What taking it answers for now: the keys are not here, or the write is not whole.
     Waiting(Taken),
+    /// The group this device takes part in holds no keys here yet: the write waits, as one not
+    /// whole does, and the keys are asked for ([`HostedWorkspace::ask_to_read`]).
+    Unread(WantedKeys),
 }
 
 /// What taking one message of a resource write answered.
@@ -1579,6 +1582,26 @@ impl HostedWorkspace {
         }
     }
 
+    /// Ask to be let into the group of `readers` that seals `group`'s writes this device holds
+    /// none of the keys of, once: reading a sealed write asks for nothing, and only the
+    /// workspace's own group is asked for as its copy is held ([`Workspaces::take_part_in_keys`]).
+    /// A device of a reader that only reads a record sealed to its readers, such as the person's
+    /// own records on another of their devices, would otherwise never hold its keys. Asked with
+    /// the lock let go; the key holders admit it with every key of the group's past, and the
+    /// writes kept meanwhile are taken in once they are here
+    /// ([`Workspaces::take_in_what_keys_open`]). A device that is no reader is let into nothing.
+    fn ask_to_read(&mut self, wanted: &WantedKeys) {
+        let (group, readers) = wanted.names();
+        if (group == self.workspace() && readers == collab_types::EVERY_MEMBER)
+            || !self
+                .asked_keys
+                .insert((group.to_owned(), readers.to_owned()))
+        {
+            return;
+        }
+        wanted.clone().ask_later();
+    }
+
     /// Takes `author`'s write `envelope` of the store document `doc` of `app` into the
     /// workspace's store, `named` the reader set the write names in the clear. A sealed write is
     /// read with its reader set's keys, under the scope the document's id derives; a device that
@@ -1622,7 +1645,16 @@ impl HostedWorkspace {
             .await?
         {
             OpenedWrite::Payload(payload) => payload,
-            OpenedWrite::Waiting(taken) => return Ok(taken),
+            OpenedWrite::Waiting(taken) => {
+                if let Taken::Keys(wanted) = &taken {
+                    self.ask_to_read(wanted);
+                }
+                return Ok(taken);
+            }
+            OpenedWrite::Unread(wanted) => {
+                self.ask_to_read(&wanted);
+                return Ok(Taken::Partial);
+            }
         };
         let (payload, action) =
             collab_types::WorkspaceCommit::split(&payload).map_err(|error| error.to_string())?;
@@ -1728,7 +1760,11 @@ impl HostedWorkspace {
             return Ok(OpenedWrite::Waiting(wanted()));
         };
         let Ok(keys) = keys else {
-            return Ok(OpenedWrite::Waiting(Taken::Partial));
+            return Ok(OpenedWrite::Unread(WantedKeys::new(
+                device,
+                group.clone(),
+                readers.to_owned(),
+            )));
         };
         let ciphertext =
             collab_types::sealed_ciphertext(envelope).map_err(|error| error.to_string())?;

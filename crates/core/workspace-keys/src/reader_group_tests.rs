@@ -229,6 +229,70 @@ fn only_the_readers_devices_hold_their_groups_keys_and_one_that_leaves_reads_not
     ));
 }
 
+/// A device revoked from a reader set's group reads on, and so asks for the group's keys again
+/// as any reader's device that reads its records does: no key holder lets it back in, and nothing
+/// it holds opens what is sealed after it left, while the set's other devices go on reading.
+#[test]
+fn a_device_that_left_asks_again_and_opens_nothing_sealed_after() {
+    let workspace = Arc::new(Workspace::default());
+    let workspace_id = WorkspaceId::new();
+    let policy = people_policy([1, 2, 3, 4]);
+    let dirs = [(); 4].map(|()| tempfile::tempdir().unwrap());
+    let mut now = Instant::now();
+    let mut ada = device(&workspace, workspace_id, 0, 1, &policy, dirs[0].path());
+    let mut bob = device(&workspace, workspace_id, 1, 2, &policy, dirs[1].path());
+    let mut cleo = device(&workspace, workspace_id, 2, 3, &policy, dirs[2].path());
+    let mut phone = device(&workspace, workspace_id, 3, 4, &policy, dirs[3].path());
+    let readers = two_read(
+        &mut [&mut ada, &mut phone],
+        &mut bob,
+        &mut cleo,
+        workspace_id,
+        &mut now,
+    );
+    let group = collab_types::reader_group(workspace_id, &readers).unwrap();
+    let held = reader_keys(&mut phone, workspace_id, &readers, now);
+
+    leaves(
+        &policy,
+        4,
+        &mut [&mut ada, &mut bob, &mut cleo, &mut phone],
+        &mut now,
+    );
+    let after = reader_keys(&mut ada, workspace_id, &readers, now);
+    assert!(after.epoch() > held.epoch());
+    let id = workspace_id.to_string();
+    let artifact = collab_types::content_artifact_id(&id, &readers, "plans/budget#0");
+    let (metadata, payload) = after
+        .seal_content(artifact, ContentRetention::Delta, b"after the phone")
+        .unwrap();
+
+    for _ in 0..3 {
+        reader_access(&mut phone, workspace_id, &readers, now);
+        pump_for(
+            &mut [&mut ada, &mut bob, &mut cleo, &mut phone],
+            &mut now,
+            20,
+        );
+    }
+    assert!(!matches!(
+        reader_access(&mut phone, workspace_id, &readers, now),
+        KeyAccess::Ready(_)
+    ));
+    assert!(
+        !matches!(phone.service.record_keys(group), Some(Ok(keys))
+            if keys.open_content(artifact, &metadata, &payload).is_ok()),
+        "the phone opens nothing sealed after it left"
+    );
+    assert_eq!(
+        reader_keys(&mut bob, workspace_id, &readers, now)
+            .open_content(artifact, &metadata, &payload)
+            .unwrap()
+            .as_slice(),
+        b"after the phone"
+    );
+}
+
 /// Ada and Bob read a group of their own beside the workspace's, which Cleo reads too; Ada's
 /// devices are `ada_devices`. Answers the group's readers.
 fn two_read(
