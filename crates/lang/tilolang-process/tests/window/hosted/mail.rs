@@ -4675,7 +4675,8 @@ fn a_conversation_offers_its_actions_at_its_window() {
         "Archive",
         "Flag",
         "Mark as unread",
-        "More",
+        // The rarer presses wait in the window's one More, as the app's own rows of it.
+        "Snooze an hour",
     ] {
         assert!(
             texts.iter().any(|text| text == offered),
