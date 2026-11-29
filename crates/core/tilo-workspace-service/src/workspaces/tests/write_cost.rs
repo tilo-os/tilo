@@ -424,6 +424,76 @@ async fn a_frame_the_exact_index_holds_is_the_only_one_let_go() {
     fixture.server.shutdown().await;
 }
 
+/// The exact index answers for the write's author, never for whose hands it came in: a sender
+/// that is not the author of a frame the index holds is refused through the follow, and the host
+/// files its verdict.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_strangers_frame_the_exact_index_holds_is_refused_and_filed() {
+    let mut fixture = fixture().await;
+    let frames = fixture.frames_of(3);
+    let link = fixture
+        .workspaces
+        .direct()
+        .link(collab_types::WorkspaceId::parse(&fixture.workspace).unwrap())
+        .expect("the host serves the workspace");
+    for (message, body) in &frames {
+        link.admit_one(fixture.author, message.clone()).await;
+        fixture
+            .workspaces
+            .absorb_member_write(&fixture.workspace, fixture.author, body)
+            .await
+            .expect("the workspace follows the write");
+    }
+    drop(link);
+    let message = frames[2].0.clone();
+    {
+        let held = fixture
+            .workspaces
+            .workspace(&fixture.workspace)
+            .await
+            .unwrap();
+        let hosted = held.lock().await;
+        assert!(
+            hosted
+                .peer()
+                .holds_recorded_write(APP, RECORD, fixture.author, &envelope(&frames[2])),
+            "the frame is the one the exact index holds"
+        );
+        assert!(
+            hosted
+                .follow(fixture.stranger, message.clone())
+                .refused
+                .is_some(),
+            "a sender that is not the write's author is refused, not let go as a duplicate"
+        );
+    }
+    fixture
+        .workspaces
+        .absorb_member_write(
+            &fixture.workspace,
+            fixture.stranger,
+            &postcard::to_stdvec(&message).unwrap(),
+        )
+        .await
+        .expect("the workspace files its verdict on the write");
+    {
+        let held = fixture
+            .workspaces
+            .workspace(&fixture.workspace)
+            .await
+            .unwrap();
+        let hosted = held.lock().await;
+        assert!(
+            hosted
+                .peer()
+                .workspace()
+                .files_write_refusal(&fixture.host_cert, &message),
+            "the host filed why the write is not there"
+        );
+    }
+    fixture.server.shutdown().await;
+}
+
 /// A forged frame at a folded number is refused by the full admission, and the host files its
 /// verdict where its author reads why it is not there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
