@@ -37,6 +37,13 @@ view workspace_pane() {
                 )
                 ui.Property("Its agents", "{access.agent_answers.len()} answered")
             }
+            if not gov.holders.is_empty() {
+                ui.Section("Where it is kept") {
+                    for holder in gov.holders {
+                        ui.ListRow(holder.name, secondary: holder_words(holder), icon: .hard_drive)
+                    }
+                }
+            }
             if gov.can_invite {
                 ui.Section("Invite someone") {
                     ui.Text(
@@ -373,7 +380,7 @@ view workspace_pane() {
             }
         }
     }
-    if not access.agent_answers.is_empty() {
+    if not access.agent_answers.is_empty() or not access.agent_exceptions.is_empty() {
         ui.Section("What agents may do") {
             ui.Text(
                 "What one of the workspace's people answered for an agent, app by app. An answer follows the agent's admission until one is given here; taking them back follows it again.",
@@ -384,19 +391,49 @@ view workspace_pane() {
                 ui.ListRow(
                     "{agent_name(answer.agent)} in {answer.app}",
                     secondary: "Read: {answer_said(answer.read)} · Change: {answer_said(answer.change)} · Outside: {answer_said(answer.outside)}",
+                    note: answer_narrowed(answer),
+                    description: answer_effects(answer.app),
+                    badge: answer_set_here(answer),
                     icon: .bot,
                 ) {
                     trailing: {
                         row(gap: .tight, align: .center, wrap: true) {
-                            answer_menu(answer, "Read", "read")
-                            answer_menu(answer, "Change", "change")
-                            answer_menu(answer, "Outside", "outside")
+                            answer_menu(answer, "Read", "read", answer.read_choices)
+                            answer_menu(answer, "Change", "change", answer.change_choices)
+                            answer_menu(answer, "Outside", "outside", answer.outside_choices)
                             ui.Button("Follow its admission", icon: .undo_2, size: .small) {
                                 on press: workspace.access.reset_agent_answers(
                                     agent: answer.agent,
                                     person: answer.person,
                                     app: answer.app,
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+            if not access.agent_exceptions.is_empty() {
+                ui.Section("Always allowed") {
+                    ui.Text(
+                        "Actions its person always allowed it, without asking first.",
+                        role: .caption,
+                        secondary: true,
+                    )
+                    for one in access.agent_exceptions {
+                        ui.ListRow(
+                            "{agent_name(one.agent)}: {one.action} in {one.app}",
+                            icon: .zap,
+                        ) {
+                            trailing: {
+                                ui.Button("Ask again", size: .small) {
+                                    on press: workspace.access.reset_agent_exception(
+                                        agent: one.agent,
+                                        person: one.person,
+                                        app: one.app,
+                                        kind: one.kind,
+                                        action: one.action,
+                                    )
+                                }
                             }
                         }
                     }
@@ -623,37 +660,80 @@ fn answer_said(answer: Text) -> Text {
     } else if answer == "deny" { "Not allowed" } else { "Its admission's" }
 }
 
-/// One menu of answers for an agent in an app.
-view answer_menu(answer: workspace.AgentAnswer, what: Text, kind: Text) {
+/// One menu of answers for an agent in an app: the answers its person may give there, in the
+/// workspace's own order, so a control never offers one the workspace refuses.
+view answer_menu(answer: workspace.AgentAnswer, what: Text, kind: Text, choices: List<Text>) {
     ui.MenuButton(what, icon: .ellipsis) {
-        ui.MenuItem("Allow") {
-            on choose: workspace.access.set_agent_answer(
-                agent: answer.agent,
-                person: answer.person,
-                app: answer.app,
-                kind: kind,
-                answer: "allow",
-            )
+        if choices.contains("allow") {
+            ui.MenuItem("Allow") {
+                on choose: workspace.access.set_agent_answer(
+                    agent: answer.agent,
+                    person: answer.person,
+                    app: answer.app,
+                    kind: kind,
+                    answer: "allow",
+                )
+            }
         }
-        ui.MenuItem("Ask first") {
-            on choose: workspace.access.set_agent_answer(
-                agent: answer.agent,
-                person: answer.person,
-                app: answer.app,
-                kind: kind,
-                answer: "ask",
-            )
+        if choices.contains("ask") {
+            ui.MenuItem("Ask first") {
+                on choose: workspace.access.set_agent_answer(
+                    agent: answer.agent,
+                    person: answer.person,
+                    app: answer.app,
+                    kind: kind,
+                    answer: "ask",
+                )
+            }
         }
-        ui.MenuItem("Not allowed") {
-            on choose: workspace.access.set_agent_answer(
-                agent: answer.agent,
-                person: answer.person,
-                app: answer.app,
-                kind: kind,
-                answer: "deny",
-            )
+        if choices.contains("deny") {
+            ui.MenuItem("Not allowed") {
+                on choose: workspace.access.set_agent_answer(
+                    agent: answer.agent,
+                    person: answer.person,
+                    app: answer.app,
+                    kind: kind,
+                    answer: "deny",
+                )
+            }
         }
     }
+}
+
+/// Whether the workspace keeps an answer here, rather than following the agent's admission.
+fn answer_set_here(answer: workspace.AgentAnswer) -> Text {
+    if answer.read_explicit or answer.change_explicit or answer.outside_explicit {
+        return "Set here"
+    }
+    return ""
+}
+
+/// What the person's own account rows reach outside the apps, where their name does not say it.
+fn answer_effects(package: Text) -> Text {
+    if package == "tilo.host" {
+        return "Creating, branching, entering and deleting your workspaces."
+    }
+    if package == "tilo.workspace" {
+        return "Inviting and removing people, their roles and bans, and the workspace's settings."
+    }
+    return ""
+}
+
+/// What an agent's row says where its person's answers for other apps refuse it here.
+fn answer_narrowed(answer: workspace.AgentAnswer) -> Text {
+    if answer.read_narrowed or answer.change_narrowed or answer.outside_narrowed {
+        return "Not allowed here: its person answered for other apps and none here."
+    }
+    return ""
+}
+
+/// What a device holding the workspace reads of it, in the person's words.
+fn holder_words(holder: workspace.Holder) -> Text {
+    if not holder.reads {
+        "Keeps an encrypted copy and reads none of it"
+    } else if holder.cloud {
+        "Reads the workspace, and so can the cloud provider"
+    } else { "Reads the workspace" }
 }
 
 /// An agent's name, by the id the answers name it with.

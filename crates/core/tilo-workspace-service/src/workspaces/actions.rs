@@ -5231,6 +5231,17 @@ mod surface_tests {
                 ],
             },
             {
+                "id": "reset-agent-exception",
+                "kind": "outside",
+                "params": [
+                    { "name": "agent", "required": true, "schema": { "type": "string" } },
+                    { "name": "person", "required": true, "schema": { "type": "string" } },
+                    { "name": "app", "required": true, "schema": { "type": "string" } },
+                    { "name": "kind", "required": true, "schema": { "type": "string" } },
+                    { "name": "action", "required": true, "schema": { "type": "string" } },
+                ],
+            },
+            {
                 "id": "add-emoji",
                 "kind": "outside",
                 "params": [
@@ -5286,6 +5297,11 @@ mod surface_tests {
             {
                 "path": "agent_answers",
                 "type": { "list": { "named": "AgentAnswer" } },
+                "readonly": true,
+            },
+            {
+                "path": "agent_exceptions",
+                "type": { "list": { "named": "AgentException" } },
                 "readonly": true,
             },
             {
@@ -5422,9 +5438,20 @@ mod surface_tests {
                     { "name": "roles", "type": { "list": { "named": "RoleChoice" } }, "title": "The roles a member may be given, least to most." },
                     { "name": "custom_roles", "type": { "list": { "named": "CustomRole" } }, "title": "The roles this workspace defines for itself." },
                     { "name": "people", "type": { "list": { "named": "Person" } }, "title": "Everyone in the workspace, owner first." },
+                    { "name": "holders", "type": { "list": { "named": "Holder" } }, "title": "Where the workspace is kept: each device holding it, and what each reads of it." },
                     { "name": "sole_member", "type": "bool", "title": "Whether the person reading it is the only one in the workspace." },
                     { "name": "leavable", "type": "bool", "title": "Whether it may be left here: there is another workspace to go to and someone to stay for." },
                     { "name": "deletable", "type": "bool", "title": "Whether it may be deleted from here: it is the person's own, alone, and on no other device." },
+                ],
+            },
+            {
+                "name": "Holder",
+                "doc": "One device that holds the workspace, and what it reads of it.",
+                "fields": [
+                    { "name": "device", "type": "text", "title": "Its device key, hex." },
+                    { "name": "name", "type": "text", "title": "What it calls itself: its server's name, its site's, or its device's label." },
+                    { "name": "reads", "type": "bool", "title": "Whether it holds the workspace's keys and reads it; a store holds its ciphertext and reads none of it." },
+                    { "name": "cloud", "type": "bool", "title": "Whether the machine under it is rented from a cloud provider, whose operator can read what it holds." },
                 ],
             },
             {
@@ -5515,6 +5542,26 @@ mod surface_tests {
                     { "name": "read", "type": "text", "title": "What it may do of reading there: allow, ask or deny." },
                     { "name": "change", "type": "text", "title": "What it may do of changes there." },
                     { "name": "outside", "type": "text", "title": "What it may do of outside effects there." },
+                    { "name": "read_explicit", "type": "bool", "title": "Whether the workspace keeps this answer for reading, rather than following the agent's admission." },
+                    { "name": "change_explicit", "type": "bool", "title": "Whether it keeps this answer for changes." },
+                    { "name": "outside_explicit", "type": "bool", "title": "Whether it keeps this answer for outside effects." },
+                    { "name": "read_narrowed", "type": "bool", "title": "Whether the agent's person answered for other apps and none here, so reading is refused here." },
+                    { "name": "change_narrowed", "type": "bool", "title": "Whether changes are refused here for the same reason." },
+                    { "name": "outside_narrowed", "type": "bool", "title": "Whether outside effects are refused here for the same reason." },
+                    { "name": "read_choices", "type": { "list": "text" }, "title": "The answers the person may give reading here: allow, ask or deny." },
+                    { "name": "change_choices", "type": { "list": "text" }, "title": "The answers they may give changes here." },
+                    { "name": "outside_choices", "type": { "list": "text" }, "title": "The answers they may give outside effects here." },
+                ],
+            },
+            {
+                "name": "AgentException",
+                "doc": "One action the workspace always allows an agent, without asking first.",
+                "fields": [
+                    { "name": "agent", "type": "text", "title": "The agent, by its id." },
+                    { "name": "person", "type": "text", "title": "The person it works for, by their person id." },
+                    { "name": "app", "type": "text", "title": "The app whose action it is." },
+                    { "name": "kind", "type": "text", "title": "The kind of the action: read, change or outside." },
+                    { "name": "action", "type": "text", "title": "The action, by its id." },
                 ],
             },
         ])

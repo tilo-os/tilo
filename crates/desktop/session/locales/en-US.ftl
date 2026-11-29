@@ -220,6 +220,7 @@ session-access-remove-custom-role = Remove a role of the workspace's own
 session-access-set-document-access = Set who may read a document
 session-access-set-agent-answer = Answer what an agent may do in an app
 session-access-reset-agent-answers = Return an agent's answers to its admission
+session-access-reset-agent-exception = Ask again before an action it was always allowed
 session-access-add-emoji = Add a picture to the workspace's emoji
 session-access-remove-emoji = Remove one of the workspace's emoji
 session-workspace-access-no-workspace = No workspace is open here

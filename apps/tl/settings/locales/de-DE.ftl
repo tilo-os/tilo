@@ -3083,6 +3083,26 @@ d-6cpnqhk5 = Arbeitsbereichsseite
     .w-data-image-png-base64 = data:image/png;base64,
     .w-yours-2 = Deins
     .w-could-not-be-read = { $what } konnte nicht gelesen werden
+    .w-where-it-is-kept = Wo er aufbewahrt wird
+    .w-always-allowed = Immer erlaubt
+    .w-actions-its-person-always-allowed-it = Aktionen, die seine Person ihm immer erlaubt hat, ohne vorher zu fragen.
+    .w-in-2 = { $agent_name }: { $action } in { $app }
+    .w-ask-again = Wieder fragen
+
+d-fcqtve2r = Antwort hier gesetzt
+    .w-set-here = Hier gesetzt
+
+d-pwlvyix5 = Was eine Antwort reicht
+    .w-creating-branching-entering-and-deleting-your = Erstellt, verzweigt, betritt und löscht deine Arbeitsbereiche.
+    .w-inviting-and-removing-people-their-roles = Lädt Personen ein und entfernt sie, ändert ihre Rollen und Sperren sowie die Einstellungen des Arbeitsbereichs.
+
+d-23mrsf4j = Eingeengte Antwort
+    .w-not-allowed-here-its-person-answered = Hier nicht erlaubt: seine Person hat für andere Apps geantwortet und für keine hier.
+
+d-35gk5ezb = Worte eines Aufbewahrers
+    .w-keeps-an-encrypted-copy-and-reads = Hält eine verschlüsselte Kopie und liest nichts davon
+    .w-reads-the-workspace-and-so-can = Liest den Arbeitsbereich, und der Cloud-Anbieter kann es auch
+    .w-reads-the-workspace = Liest den Arbeitsbereich
 
 
 

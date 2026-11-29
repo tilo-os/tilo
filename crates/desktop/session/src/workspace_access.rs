@@ -259,6 +259,26 @@ pub enum AccessEffect {
         #[param("The app, by its package id.")]
         app: String,
     },
+    /// Stop always allowing an agent one action, so it asks the person first again.
+    #[effect(kind = "outside")]
+    #[effect(label = "session-access-reset-agent-exception")]
+    ResetAgentException {
+        /// The agent, by its id.
+        #[param("The agent, by its id.")]
+        agent: String,
+        /// The person it works for, by their person id.
+        #[param("The person it works for, by their person id.")]
+        person: String,
+        /// The app, by its package id.
+        #[param("The app, by its package id.")]
+        app: String,
+        /// The kind of the action it always may do: `read`, `change` or `outside`.
+        #[param("read, change or outside")]
+        kind: String,
+        /// The action, by its id.
+        #[param("The action, by its id.")]
+        action: String,
+    },
 }
 
 /// The workspace's grants, as the session publishes them: its declared type.
@@ -1104,6 +1124,76 @@ impl Served {
         )
     }
 
+    /// Stop always allowing `agent` the action `action` of `app`, so it asks the person first
+    /// again: the answers the workspace keeps for that action at any of its resources go, and
+    /// the admission and the broader answers decide there again.
+    fn reset_agent_exception(
+        &self,
+        agent: &str,
+        person: &str,
+        app: &str,
+        kind: &str,
+        action: &str,
+    ) -> Result<Started, ApiError> {
+        use tilo_action_policy::Grantee;
+        use tilo_action_policy::agent_answers::AnswerScope;
+        use tilo_session_core::desktop::workspace_settings::agent_access::kind_from_key;
+        let Some(kind_of_action) = kind_from_key(kind) else {
+            return Err(ApiError::InvalidArguments(
+                "an answer is for reading, changes or outside effects".to_owned(),
+            ));
+        };
+        let (agent, person, app, action) = (
+            agent.to_owned(),
+            person.to_owned(),
+            app.to_owned(),
+            action.to_owned(),
+        );
+        let reply = serde_json::json!({
+            "agent": agent,
+            "person": person,
+            "app": app,
+            "kind": kind,
+            "action": action,
+        });
+        self.change_in_front(
+            move |workspace, writer| {
+                let mut answers = Vec::new();
+                for grant in &workspace.policy.grants {
+                    if !tilo_action_policy::agent_answers::is_answer(grant)
+                        || grant.grantee != Grantee::agent(&agent, &person)
+                        || !grant.kinds.contains(kind_of_action)
+                    {
+                        continue;
+                    }
+                    let Some(scope) = AnswerScope::of_node(&grant.node) else {
+                        continue;
+                    };
+                    let AnswerScope::Action {
+                        app: named,
+                        action: named_action,
+                        ..
+                    } = &scope
+                    else {
+                        continue;
+                    };
+                    if named == &app && named_action == &action {
+                        answers.push((scope.clone(), kind_of_action, None));
+                    }
+                }
+                Ok(
+                    tilo_session_core::desktop::workspace_settings::agent_access::answers_set(
+                        workspace,
+                        (&agent, &person),
+                        writer,
+                        &answers,
+                    ),
+                )
+            },
+            reply,
+        )
+    }
+
     /// Return an agent's answers in `app` to its admission's.
     fn reset_agent_answers(
         &self,
@@ -1335,6 +1425,13 @@ impl Service for Served {
             AccessEffect::ResetAgentAnswers { agent, person, app } => {
                 self.reset_agent_answers(&agent, &person, &app)
             }
+            AccessEffect::ResetAgentException {
+                agent,
+                person,
+                app,
+                kind,
+                action,
+            } => self.reset_agent_exception(&agent, &person, &app, &kind, &action),
             AccessEffect::AddEmoji { name, path } => self.add_emoji(&name, &path),
             AccessEffect::RemoveEmoji { name } => self.remove_emoji(&name),
         }
@@ -1460,6 +1557,7 @@ fn reading_of_view(
         .active_workspace()
         .and_then(|workspace| documents_of(workspace, view));
     let agent_answers = tree.active_workspace().map(agent_answers_of);
+    let agent_exceptions = tree.active_workspace().map(agent_exceptions_of);
     serde_json::json!({
         "known": !tree.workspaces.is_empty(),
         "workspaces": workspaces,
@@ -1470,6 +1568,7 @@ fn reading_of_view(
         "defaults": defaults,
         "documents": documents,
         "agent_answers": agent_answers,
+        "agent_exceptions": agent_exceptions,
     })
 }
 
@@ -1536,6 +1635,22 @@ fn governance_of(
         .iter()
         .map(|(id, name)| serde_json::json!({"id": id, "name": name}))
         .collect();
+    // Where the workspace is kept: each holder of it, and what each reads of it. The view keeps
+    // them from the workspace's keeper, so a page says where the workspace lives without asking
+    // the keeper itself.
+    let holders: Vec<Value> = view
+        .map(|view| view.holders(&workspace.id().to_string()))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|holder| {
+            serde_json::json!({
+                "device": holder.device,
+                "name": holder.label,
+                "reads": holder.reads,
+                "cloud": holder.cloud,
+            })
+        })
+        .collect();
     serde_json::json!({
         "workspace": workspace.id().to_string(),
         "name": workspace.name,
@@ -1548,6 +1663,7 @@ fn governance_of(
         "roles": roles,
         "custom_roles": custom_roles,
         "people": people,
+        "holders": holders,
         "sole_member": sole_member,
         "leavable": tree.workspaces.len() > 1 && !sole_member,
         "deletable": deletable,
@@ -1597,7 +1713,7 @@ fn documents_of(workspace: &Workspace, view: Option<&WorkspaceView>) -> Option<V
 /// it, where they answered anything.
 fn agent_answers_of(workspace: &Workspace) -> Value {
     use tilo_action_policy::agent_answers::AnswerScope;
-    use tilo_session_core::desktop::workspace_settings::agent_access::{KINDS, answer_at};
+    use tilo_session_core::desktop::workspace_settings::agent_access::{ANSWERS, KINDS, answer_at};
     let mut pairs: Vec<(String, String)> = workspace
         .policy
         .grants
@@ -1637,9 +1753,26 @@ fn agent_answers_of(workspace: &Workspace) -> Value {
             let scope = AnswerScope::app(&app);
             let cells =
                 KINDS.map(|kind| answer_at(workspace, (&agent, &person), &[], &scope, kind));
-            if !cells.iter().any(|cell| cell.explicit) {
+            // An app whose answers are all admission's and none narrowed says nothing the page
+            // has to show: it is listed once the person answers for it, or where their answers
+            // elsewhere refuse it.
+            if !cells.iter().any(|cell| cell.explicit || cell.narrowed) {
                 continue;
             }
+            let choices = |kind, answer| -> Vec<String> {
+                ANSWERS
+                    .into_iter()
+                    .filter(|choice| {
+                        *choice == answer
+                            || tilo_action_policy::agent_answers::may_give(
+                                Some(&scope),
+                                kind,
+                                *choice,
+                            )
+                    })
+                    .map(|choice| choice.to_string())
+                    .collect()
+            };
             rows.push(serde_json::json!({
                 "agent": agent,
                 "person": person,
@@ -1647,6 +1780,47 @@ fn agent_answers_of(workspace: &Workspace) -> Value {
                 "read": cells[0].answer.to_string(),
                 "change": cells[1].answer.to_string(),
                 "outside": cells[2].answer.to_string(),
+                "read_explicit": cells[0].explicit,
+                "change_explicit": cells[1].explicit,
+                "outside_explicit": cells[2].explicit,
+                "read_narrowed": cells[0].narrowed,
+                "change_narrowed": cells[1].narrowed,
+                "outside_narrowed": cells[2].narrowed,
+                "read_choices": choices(KINDS[0], cells[0].answer),
+                "change_choices": choices(KINDS[1], cells[1].answer),
+                "outside_choices": choices(KINDS[2], cells[2].answer),
+            }));
+        }
+    }
+    Value::Array(rows)
+}
+
+/// The actions the workspace always allows each agent, without asking first: the answers its
+/// people gave one action at its action scope, which the person takes back from the agent's row.
+fn agent_exceptions_of(workspace: &Workspace) -> Value {
+    use tilo_action_policy::agent_answers::AnswerScope;
+    use tilo_session_core::desktop::workspace_settings::agent_access::{KINDS, kind_key};
+    let mut rows = Vec::new();
+    for grant in &workspace.policy.grants {
+        if !tilo_action_policy::agent_answers::is_answer(grant)
+            || grant.answer != tilo_action_policy::Answer::Allow
+        {
+            continue;
+        }
+        let Some((agent, person)) = grant.grantee.as_agent() else {
+            continue;
+        };
+        let Some(AnswerScope::Action { app, action, .. }) = AnswerScope::of_node(&grant.node)
+        else {
+            continue;
+        };
+        for kind in KINDS.iter().filter(|kind| grant.kinds.contains(**kind)) {
+            rows.push(serde_json::json!({
+                "agent": agent,
+                "person": person.to_string(),
+                "app": app,
+                "kind": kind_key(*kind),
+                "action": action,
             }));
         }
     }
@@ -2175,6 +2349,17 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["app"], serde_json::json!("so.tilo.mail"));
         assert_eq!(rows[0]["read"], serde_json::json!("deny"));
+        assert_eq!(
+            rows[0]["read_explicit"],
+            serde_json::json!(true),
+            "the answer is the workspace's own, not its admission's"
+        );
+        assert_eq!(rows[0]["read_narrowed"], serde_json::json!(false));
+        let choices = rows[0]["read_choices"].as_array().expect("its choices");
+        assert!(
+            choices.contains(&serde_json::json!("deny")),
+            "the answer it holds is offered: {choices:?}"
+        );
 
         let reset = Map::from_iter([
             ("agent".to_owned(), serde_json::json!("a1")),
@@ -2186,6 +2371,61 @@ mod tests {
             .expect("the answers go back");
         let read = served.read(RESOURCE).expect("the reading");
         assert_eq!(read["agent_answers"], serde_json::json!([]));
+    }
+
+    /// An action the person always allows the agent is listed as an exception, and taking it
+    /// back removes the answer the workspace kept for that action.
+    #[test]
+    fn an_always_allowed_action_is_listed_and_taken_back() {
+        let mut tree = workspace_owned_by("ada");
+        tree.active = tree.workspaces[0].id();
+        let handle = DesktopHandle::new(tree, 1);
+        let mut served = Served::new(
+            handle,
+            "ada".to_owned(),
+            None,
+            None,
+            no_outside(),
+            MountMoves::default(),
+            None,
+            test_wake(),
+        );
+        let scope = tilo_action_policy::agent_answers::AnswerScope::action(
+            "so.tilo.mail",
+            "message",
+            "send",
+        );
+        let granted = tilo_action_policy::agent_answers::grant(
+            &served
+                .handle
+                .read(|tree| tree.workspaces[0].policy.workspace.clone()),
+            ("a1", "ada"),
+            (&scope, tilo_action_types::ActionKind::Outside),
+            tilo_action_policy::Answer::Allow,
+            Grantee::person("ada"),
+        );
+        let mut tree = served.handle.read(Clone::clone);
+        tree.workspaces[0].policy.grants.push(granted);
+        served.handle.replace_tree(tree);
+        let read = served.read(RESOURCE).expect("the reading");
+        let exceptions = read["agent_exceptions"].as_array().expect("the exceptions");
+        assert_eq!(exceptions.len(), 1, "{read}");
+        assert_eq!(exceptions[0]["app"], serde_json::json!("so.tilo.mail"));
+        assert_eq!(exceptions[0]["action"], serde_json::json!("send"));
+        assert_eq!(exceptions[0]["kind"], serde_json::json!("outside"));
+
+        let reset = Map::from_iter([
+            ("agent".to_owned(), serde_json::json!("a1")),
+            ("person".to_owned(), serde_json::json!("ada")),
+            ("app".to_owned(), serde_json::json!("so.tilo.mail")),
+            ("kind".to_owned(), serde_json::json!("outside")),
+            ("action".to_owned(), serde_json::json!("send")),
+        ]);
+        served
+            .invoke(RESOURCE, "reset-agent-exception", &reset)
+            .expect("the exception goes back to asking");
+        let read = served.read(RESOURCE).expect("the reading");
+        assert_eq!(read["agent_exceptions"], serde_json::json!([]));
     }
 
     /// A role change and a removal are the workspace's own: the reading shows the change, and a

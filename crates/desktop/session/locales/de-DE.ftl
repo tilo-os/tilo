@@ -229,6 +229,7 @@ session-access-remove-custom-role = Eine eigene Rolle des Arbeitsbereichs entfer
 session-access-set-document-access = Festlegen, wer ein Dokument lesen darf
 session-access-set-agent-answer = Beantworten, was ein Agent in einer App tun darf
 session-access-reset-agent-answers = Die Antworten eines Agenten auf seine Zulassung zurückstellen
+session-access-reset-agent-exception = Vor einer immer erlaubten Aktion wieder fragen
 session-access-add-emoji = Ein Bild zu den Emoji des Arbeitsbereichs hinzufügen
 session-access-remove-emoji = Eines der Emoji des Arbeitsbereichs entfernen
 session-workspace-access-no-workspace = Hier ist kein Arbeitsbereich geöffnet

@@ -62,6 +62,10 @@ const ACCESS: &str = r#"{
     "can_rename": true,
     "can_invite": true,
     "sole_member": false,
+    "holders": [
+      {"device": "aa11", "name": "Kitchen NAS", "reads": true, "cloud": false},
+      {"device": "bb22", "name": "tilo.sh", "reads": true, "cloud": true}
+    ],
     "leavable": true,
     "deletable": false,
     "custom_roles": [{"id": "planner", "name": "Planner"}],
@@ -98,8 +102,14 @@ const ACCESS: &str = r#"{
   },
   "agent_answers": [
     {"agent": "a1", "person": "ada", "app": "so.tilo.mail",
-     "read": "allow", "change": "ask", "outside": "deny"}
-  ]
+     "read": "allow", "change": "ask", "outside": "deny",
+     "read_explicit": true, "change_explicit": true, "outside_explicit": true,
+     "read_narrowed": false, "change_narrowed": false, "outside_narrowed": false,
+     "read_choices": ["allow", "ask", "deny"],
+     "change_choices": ["allow", "ask", "deny"],
+     "outside_choices": ["allow", "ask", "deny"]}
+  ],
+  "agent_exceptions": []
 }"#;
 
 /// The workspace's agents, as its record keeps them: one at work, one retired.
