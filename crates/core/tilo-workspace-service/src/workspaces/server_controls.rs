@@ -17,7 +17,6 @@ use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand as Command
 use tilo_server_protocol::servers::person_workspace_id;
 
 use super::Workspaces;
-use super::collaboration::request_digest;
 
 /// The ids of the grants this module writes start with this, so the ones `servers add` wrote are
 /// told apart from grants a person wrote themselves beside them.
@@ -227,7 +226,13 @@ impl Workspaces {
 
     /// Make `command` in the person's own `workspace`, as this device.
     async fn own_control_change(&self, workspace: &str, command: Command) -> Result<(), String> {
-        let request = request_digest(&("servers", &command)).map_err(|error| error.to_string())?;
+        // Each change is a request of its own: a grant taken back and given again is the same
+        // command as the one before it, and a request named by what it changes would be answered
+        // as a repeat of that one, leaving the grant ungiven.
+        let (first, second) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let mut request = [0u8; 32];
+        request[..16].copy_from_slice(first.as_bytes());
+        request[16..].copy_from_slice(second.as_bytes());
         let cert = self.inner.host.cert.clone();
         self.change(workspace, (&cert, request), command)
             .await
