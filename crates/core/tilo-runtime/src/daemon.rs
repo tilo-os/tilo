@@ -1828,12 +1828,16 @@ impl Native {
         let frames = Frames::of_the_device(answers.clone());
         Endpoint {
             session_factory: Arc::new(move |_| {
-                Ok(McpServer::for_agent(
-                    answers.clone(),
-                    String::new(),
-                    "agent",
-                    "",
-                ))
+                // The device's own actions are the calls a person's first command, a
+                // development session's start and a server's setup make: each makes one call
+                // and reads its answer, so one that names no wait is held for it rather than
+                // told the call is pending and sent to ask again. Founding answered so is the
+                // person, made and serving, in the call that founded them.
+                let held = std::time::Duration::from_millis(tilo_mcp::MAX_WAIT_MS);
+                Ok(
+                    McpServer::for_agent(answers.clone(), String::new(), "agent", "")
+                        .holding_calls_for(held),
+                )
             }),
             // No workspace is served on it.
             status: Arc::new(|| Status {

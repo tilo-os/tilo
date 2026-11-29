@@ -455,8 +455,10 @@ pub(super) fn outcome(value: &Value) -> Reply {
     if let Some(adjusted) = value.get("adjusted").and_then(Value::as_str) {
         let _ = write!(text, "\n(adjusted: {adjusted})");
     }
+    // A call still running is not one that failed: its caller reads that it is under way and
+    // how to follow it. Only an action that says it failed, or was cancelled, answers an error.
     Reply {
-        failed: state != "succeeded" && !asked,
+        failed: matches!(state, "failed" | "cancelled"),
         text,
         structured: None,
         images: Vec::new(),

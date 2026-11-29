@@ -26,6 +26,23 @@ pub(crate) fn held_until_ended(tools: &mut [Value]) {
     }
 }
 
+/// `tools` as a server tells them whose calls that name no wait are held for `wait` at most:
+/// what its callers read, rather than the default it does not keep.
+pub(crate) fn holding_calls_for(tools: &mut [Value], wait: std::time::Duration) {
+    let told_of_it = format!(
+        "past wait_ms (default {}), `pending <id>` for tilo_status",
+        wait.as_millis()
+    );
+    for tool in tools {
+        if let Some(description) = tool.get_mut("description")
+            && let Some(told) = description.as_str()
+            && told.contains(PENDING_BY_DEFAULT)
+        {
+            *description = told.replace(PENDING_BY_DEFAULT, &told_of_it).into();
+        }
+    }
+}
+
 fn tools() -> Vec<Value> {
     let string = json!({"type":"string"});
     let integer = json!({"type":"integer"});

@@ -171,7 +171,9 @@ impl Reply {
 mod mcp_agent_paths;
 mod mcp_agent_tools;
 
-pub(super) use mcp_agent_tools::{earlier_tool, held_until_ended, tool_definitions};
+pub(super) use mcp_agent_tools::{
+    earlier_tool, held_until_ended, holding_calls_for, tool_definitions,
+};
 use tilo_actions::tree::{
     Address, AppRef, Levels, Resolved, TypeNames, app_names, app_of, below_app, is_program_form,
     list_names, path_name, reads_action,

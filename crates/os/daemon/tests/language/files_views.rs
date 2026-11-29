@@ -24,19 +24,18 @@ async fn view(session: &Session<'_>, workspace: &str) -> String {
     // read again, as an agent does, while a device under load takes its time to start the app.
     let deadline = Instant::now() + std::time::Duration::from_secs(60);
     loop {
-        let (lines, failed) = said(
+        let (lines, _failed) = said(
             &session
                 .tool(workspace, "tilo_view", &json!({"path": "file-explorer"}))
                 .await,
         );
         let starting = lines.contains("Files is starting");
-        if !failed && !starting {
+        // A read still under way is no failure: it says so in its words, and is read again.
+        let under_way = lines.contains("not finished yet");
+        if !under_way && !starting {
             return lines;
         }
-        assert!(
-            failed && lines.contains("not finished yet") || starting,
-            "{lines}",
-        );
+        assert!(under_way || starting, "the window never reads: {lines}");
         assert!(Instant::now() < deadline, "the window never reads: {lines}");
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
@@ -293,7 +292,7 @@ async fn tried(
                 .tool(workspace, "tilo_do", &json!({"path": action, "args": args}))
                 .await,
         );
-        if !failed || !said.contains("not finished yet") {
+        if !said.contains("not finished yet") {
             return (said, failed);
         }
         assert!(

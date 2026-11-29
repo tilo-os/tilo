@@ -1934,3 +1934,86 @@ fn an_initialize_language_names_the_listings_verbs() {
         assert!(text.contains("Rename note"), "the app's own words: {text}");
     });
 }
+
+/// A call whose action is still running when its wait is over is answered as under way, not as
+/// a failure: its caller reads that it runs and how to follow it, and no `isError` says the call
+/// did not happen.
+#[test]
+fn a_call_still_running_is_answered_under_way_not_failed() {
+    let notes = Notes::new(true);
+    let (text, failed) = waited(async {
+        tool(
+            &agent(&notes),
+            "tilo_do",
+            json!({"path": "notes/Todo#slow", "wait_ms": 20}),
+        )
+        .await
+    });
+    assert!(text.starts_with("pending "), "{text}");
+    assert!(!failed, "a call under way is no failure: {text}");
+}
+
+/// A server that holds its calls for their answers answers a call that named no wait when its
+/// action ends, rather than after the default wait and only to say the call is pending.
+#[test]
+fn a_server_holding_calls_answers_them_when_their_action_ends() {
+    use crate::test_hosts::HeldHost;
+    use tilo_actions::InvocationId;
+    let host = HeldHost::default();
+    // What the device's own endpoint holds for the calls a person's first command makes.
+    let server =
+        agent(&host).holding_calls_for(std::time::Duration::from_millis(crate::MAX_WAIT_MS));
+    let invocation = InvocationId::new();
+    let finishing = host;
+    let ended = invocation;
+    let (text, failed, held) = waited(async move {
+        let started = tokio::time::Instant::now();
+        // The action ends past the default wait, inside the one the server holds.
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+            finishing.finish(ended);
+        });
+        let (text, failed) = tool(
+            &server,
+            "tilo_do",
+            json!({"path": "test/Note#apply", "args": {},
+                   "invocation_id": invocation.0.to_string()}),
+        )
+        .await;
+        (text, failed, started.elapsed())
+    });
+    assert_eq!(text, "ok", "the call was not held to its end: {text}");
+    assert!(!failed);
+    assert!(
+        held >= std::time::Duration::from_secs(6),
+        "answered after {held:?}"
+    );
+}
+
+/// A call held by its server's own wait that outlasts it is answered `pending` then: not at
+/// once, and not after the default wait.
+#[test]
+fn a_server_holding_calls_answers_pending_past_its_own_wait() {
+    use crate::test_hosts::{HeldHost, run};
+    use tilo_actions::InvocationId;
+    let host = HeldHost::default();
+    let server = agent(&host).holding_calls_for(std::time::Duration::from_millis(120));
+    let invocation = InvocationId::new();
+    let (text, failed, held) = run(async move {
+        let started = tokio::time::Instant::now();
+        let (text, failed) = tool(
+            &server,
+            "tilo_do",
+            json!({"path": "test/Note#apply", "args": {},
+                   "invocation_id": invocation.0.to_string()}),
+        )
+        .await;
+        (text, failed, started.elapsed())
+    });
+    assert!(text.starts_with("pending "), "{text}");
+    assert!(!failed, "a call under way is no failure: {text}");
+    assert!(
+        held >= std::time::Duration::from_millis(110) && held < std::time::Duration::from_secs(1),
+        "answered after {held:?}"
+    );
+}

@@ -208,8 +208,13 @@ pub struct McpServer<H> {
     pub(crate) unfollowed: std::sync::Arc<std::sync::Mutex<Vec<agent::watch::Unfollowed>>>,
     /// Whether a call that names no wait is held until its action has ended, however long
     /// that takes ([`McpServer::for_turn`]). Any other server answers such a call `pending`
-    /// after [`DEFAULT_WAIT_MS`].
+    /// after [`DEFAULT_WAIT_MS`], or after `default_wait` where the server holds calls longer
+    /// ([`McpServer::holding_calls_for`]).
     until_ended: bool,
+    /// How long a call that names no wait is held for its answer, where that is longer than
+    /// [`DEFAULT_WAIT_MS`]: what a server whose callers make one call waits, as the device's own
+    /// endpoint does for the calls a person's first command is answered ([`MAX_WAIT_MS`]).
+    default_wait: Option<std::time::Duration>,
     /// Whether each tool call this session runs is recorded at the host as an invocation of the
     /// agent's ([`ActionProvider::tool_started`]): what its person reads and may stop. False for
     /// a session whose steps the host already took as invocations of their own.
@@ -655,6 +660,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             invocation_waiters: std::sync::Mutex::default(),
             unfollowed: std::sync::Arc::default(),
             until_ended: false,
+            default_wait: None,
             records_tools: true,
         }
     }
@@ -2539,14 +2545,28 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     }
     /// How long a call that named `wait_ms`, or none, is held for its action. A caller that
     /// named a wait asked to be answered `pending` after it. One that named none is answered
-    /// so after [`DEFAULT_WAIT_MS`], except on a turn's own server, whose call waits for its
+    /// so after [`DEFAULT_WAIT_MS`], or after the server's own wait where it holds calls longer
+    /// ([`Self::holding_calls_for`]), except on a turn's own server, whose call waits for its
     /// tool until the tool has ended.
     fn held_for(&self, wait_ms: Option<u64>) -> Hold {
         match wait_ms {
             Some(wait_ms) => Hold::For(std::time::Duration::from_millis(wait_ms.min(MAX_WAIT_MS))),
             None if self.until_ended => Hold::UntilEnded,
-            None => Hold::For(std::time::Duration::from_millis(DEFAULT_WAIT_MS)),
+            None => Hold::For(
+                self.default_wait
+                    .unwrap_or(std::time::Duration::from_millis(DEFAULT_WAIT_MS)),
+            ),
         }
+    }
+
+    /// Hold every call of this session that names no wait for its answer, up to `wait`: what a
+    /// server whose callers make one call waits, so it answers them rather than telling them to
+    /// ask again. A call that names `wait_ms` keeps its own, and a turn's own server still holds
+    /// its calls until they end.
+    #[must_use]
+    pub fn holding_calls_for(mut self, wait: std::time::Duration) -> Self {
+        self.default_wait = Some(wait.min(std::time::Duration::from_millis(MAX_WAIT_MS)));
+        self
     }
     /// The session's tools as it is told them: a server that holds a call until its action
     /// has ended says so of `tilo_do`.
@@ -2554,6 +2574,8 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         let mut tools = self.tools();
         if self.until_ended {
             agent::held_until_ended(&mut tools);
+        } else if let Some(wait) = self.default_wait {
+            agent::holding_calls_for(&mut tools, wait);
         }
         tools
     }
@@ -2636,7 +2658,8 @@ const OPENED_NO_ACTION: &str = "the app offers no open action taking a path, so 
 /// (`Prefer: wait=60`), so a caller that asks for that is held for it rather
 /// than told the run is still pending after 30.
 const DEFAULT_WAIT_MS: u64 = 5_000;
-const MAX_WAIT_MS: u64 = 60_000;
+/// The longest a call is held for one answer, and the longest wait a caller may name.
+pub const MAX_WAIT_MS: u64 = 60_000;
 /// Whether `update` says that its invocation's person is asked to allow it: nothing of it
 /// happened yet, and nothing will for as long as they take to answer. The call waits in its
 /// asked record, which a progress of the asked phase names.
