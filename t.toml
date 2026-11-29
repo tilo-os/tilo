@@ -3722,7 +3722,13 @@ export CARGO_PROFILE_RELEASE_LTO=thin
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 export CARGO_BUILD_JOBS=$(bash -c 'source tools/apps/release-lib.sh; cargo_jobs')
 export CARGO_TARGET_DIR=/target/apps-build/{arch}
-export TILO_RELEASE_APPS=$(python3 -I tools/ci/python.py tools/apps/app_release.py --collection default | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)["apps"]))')
+# `--input apps=tl-chat` (release names, comma- or space-separated, as publish-apps-{arch}
+# takes them) compiles and signs those apps alone; the runtime is resolved against the whole
+# default collection either way (package-apps.sh), so it is the same runtime as a full build's.
+apps=${T_INPUT_APPS:-}
+TILO_RELEASE_APPS=${apps//,/ }
+[ -n "$TILO_RELEASE_APPS" ] || TILO_RELEASE_APPS=$(python3 -I tools/ci/python.py tools/apps/app_release.py --collection default | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)["apps"]))')
+export TILO_RELEASE_APPS
 export TILO_APP_COMPILE_ONLY=1
 dist/apps/package-apps.sh'''
 needs = ["test-assets"]
@@ -3730,6 +3736,7 @@ requires = ["arch={arch}"]
 env = { TILO_TEST_ASSET_SEED = "/target/test-assets" }
 outputs = ["/target/apps-build/{arch}/**"]
 on = ["dispatch"]
+dispatch_inputs = { apps = "" }
 timeout_secs = 10800
 [check.matrix]
 arch = ["x86_64", "aarch64"]
@@ -3753,7 +3760,13 @@ export RUNTIME_BUNDLE_IDENTITY_FILE="$work/runtime-publisher.json"
 export CARGO_INCREMENTAL=0
 export CARGO_PROFILE_RELEASE_LTO=thin
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-export TILO_RELEASE_APPS=$(python3 -I tools/ci/python.py tools/apps/app_release.py --collection default | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)["apps"]))')
+# `--input apps=tl-chat` (release names, comma- or space-separated, as publish-apps-{arch}
+# takes them) compiles and signs those apps alone; the runtime is resolved against the whole
+# default collection either way (package-apps.sh), so it is the same runtime as a full build's.
+apps=${T_INPUT_APPS:-}
+TILO_RELEASE_APPS=${apps//,/ }
+[ -n "$TILO_RELEASE_APPS" ] || TILO_RELEASE_APPS=$(python3 -I tools/ci/python.py tools/apps/app_release.py --collection default | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)["apps"]))')
+export TILO_RELEASE_APPS
 export TILO_APP_PREBUILT=/target/apps-build/{arch}
 export TILO_APP_TOOLS_BUILT=1
 export TILO_APP_RELEASE_OUT=/target/app-release/{arch}
@@ -3768,6 +3781,7 @@ secrets = ["TAPP_PUBLISHER_IDENTITY", "RUNTIME_BUNDLE_SIGNING_KEY"]
 git = true
 outputs = ["/target/app-release/{arch}/**"]
 on = ["dispatch"]
+dispatch_inputs = { apps = "" }
 heavy = true
 timeout_secs = 5400
 [check.matrix]
