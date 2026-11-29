@@ -24,7 +24,7 @@ default view board for Board
 /// tall as the pane and their cards scroll under the heading that offers to add another.
 view board(b: Board) {
     std.page(b, canvas: true, fill: true) {
-        ui.Scroll(across: true) {
+        ui.Scroll(across: true, fill_height: true) {
             ui.Board {
                 for col in b.columns {
                     let title: Option<Text> = if col.title == "" { .none } else { .some(col.title) }
