@@ -88,7 +88,7 @@ impl Seen {
 }
 
 /// One client with one toplevel of a solid colour.
-struct TestClient {
+pub(crate) struct TestClient {
     connection: Connection,
     queue: EventQueue<Seen>,
     seen: Seen,
@@ -284,7 +284,7 @@ fn session_with_lists(lists: tilo_session::AppLists) -> Session {
 
 /// Connect a client and open a toplevel of `app_id` , drawn at the size it was configured to, and
 /// wait until it is mapped.
-fn mapped(session: &mut Session, app_id: &str) -> TestClient {
+pub(crate) fn mapped(session: &mut Session, app_id: &str) -> TestClient {
     let mut client = TestClient::connect(session.compositor());
     pump(session, &mut [&mut client], |_, clients| {
         clients[0].seen.wm_base.is_some() && clients[0].seen.seat.is_some()

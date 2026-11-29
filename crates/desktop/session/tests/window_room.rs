@@ -25,6 +25,7 @@ use tilo_compositor::{InputEvent, OutputConfig};
 use tilo_session::{Options, Session};
 
 use crate::common::{HEIGHT, WIDTH, on_screen, until};
+use crate::session::{TestClient, mapped};
 
 /// One display's refresh.
 const REFRESH: Duration = Duration::from_millis(16);
@@ -39,10 +40,10 @@ const GAP: f64 = RELATED + TIGHT;
 const SLACK: f64 = 2.0;
 
 /// A headless session on this device's own state: the tilolang shell as the whole screen, drawn
-/// from this build (it is the session's own package), over the layout the person's document
-/// keeps there. The room its chrome leaves is the shell's, so these tests read it without a
-/// development session's apps.
-fn session() -> Session {
+/// from this build (it is the session's own package), with one window of Notes on the strip the
+/// shell opens on. The window is a client of the session's compositor, as a person's app is, so
+/// the room its frame is given is the room the chrome leaves it.
+fn session() -> (Session, TestClient) {
     let root = crate::common::private_home();
     let mut session = Session::headless(
         Options {
@@ -53,11 +54,9 @@ fn session() -> Session {
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
     )
     .expect("a session");
-    // One window on the strip the shell opens on, as the person's document keeps it, and the
-    // desktop's chrome: its bar lists the window in front's commands and its dock rides the foot.
-    session
-        .handle()
-        .replace_tree(crate::common::tree::layout_tree());
+    // One window on the strip the shell opens on, as the person's app opens it, and the desktop's
+    // chrome: its bar lists the window in front's commands and its dock rides the foot.
+    let client = mapped(&mut session, "so.tilo.notes");
     until(&mut session, "the shell to draw", |session| {
         !session.shell_parts().is_empty()
     });
@@ -67,33 +66,67 @@ fn session() -> Session {
     until(&mut session, "the traditional desktop", |session| {
         on_screen(session, "Dock").is_some() && crate::common::preset_menu(session).is_none()
     });
-    session
+    (session, client)
 }
 
 fn step(session: &mut Session) {
     session.step(REFRESH).expect("a turn of the session");
 }
 
-/// Where the shell draws the window in front's frame on the display, while it draws one: the
-/// frame a person sees, whose body the app's window fills.
-fn frame(session: &Session) -> Option<ui::kurbo::Rect> {
-    session
-        .controls()
-        .into_iter()
-        .find(|control| control.name.ends_with("/WindowFrame[0]"))
-        .map(|control| {
-            let (x, y, width, height) = control.rect;
-            ui::kurbo::Rect::new(x, y, x + width, y + height)
+/// What the layout calls the window in front: the name the shell's frame is described by, as its
+/// bar's title is.
+fn place_title(session: &Session) -> Option<String> {
+    crate::common::layout(session)
+        .places
+        .iter()
+        .find(|place| !place.leaving)
+        .map(|place| {
+            if place.name.is_empty() {
+                place.title.clone()
+            } else {
+                place.name.clone()
+            }
         })
+        .filter(|title| !title.is_empty())
+}
+
+/// Where the shell draws the window in front's frame on the display, while it draws one: the
+/// frame a person sees, whose body the app's window fills. A frame is the shell's group named
+/// after its window, as assistive technology reads it.
+fn frame(session: &Session) -> Option<ui::kurbo::Rect> {
+    let title = place_title(session)?;
+    session
+        .a11y_windows()
+        .into_iter()
+        .flat_map(|(_, _, tree)| tree.nodes)
+        .filter(|(_, node)| {
+            node.role() == ui::accesskit::Role::Group && node.label() == Some(title.as_str())
+        })
+        .filter_map(|(_, node)| node.bounds())
+        .map(|bounds| ui::kurbo::Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1))
+        .max_by(|one, other| one.area().total_cmp(&other.area()))
 }
 
 /// The window in front, once the shell has laid it out and it stands still: the shell measures the
 /// room its chrome leaves on one frame, and the window takes it on a later one, so a single frame
 /// of the same rect is not the shell's answer yet.
 fn front_window(session: &mut Session) -> ui::kurbo::Rect {
-    until(session, "the window's frame", |session| {
-        frame(session).is_some()
-    });
+    let title = place_title(session).expect("a window stands on the layout");
+    let deadline = tilo_test_env::hang_deadline();
+    while frame(session).is_none() {
+        let named: Vec<(ui::accesskit::Role, String)> = session
+            .a11y_windows()
+            .into_iter()
+            .flat_map(|(_, _, tree)| tree.nodes)
+            .filter(|(_, node)| node.label().is_some_and(|label| label.contains(&title)))
+            .map(|(_, node)| (node.role(), node.label().unwrap_or_default().to_owned()))
+            .collect();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no frame for the place {title:?}; the shell's nodes named it: {named:?}"
+        );
+        session.step(REFRESH).expect("a turn of the session");
+    }
     let mut before = frame(session).expect("the window's frame");
     let mut still = 0;
     until(session, "the shell's room", |session| {
@@ -227,7 +260,7 @@ fn capture(session: &mut Session, name: &str) {
 /// the row's whole width.
 #[test]
 fn a_window_fills_the_room_the_bar_and_dock_leave_on_the_foot() {
-    let mut session = session();
+    let (mut session, _client) = session();
 
     let window = front_window(&mut session);
     let (_, bar_bottom) = bar_band(&session);
@@ -269,7 +302,7 @@ fn a_window_fills_the_room_the_bar_and_dock_leave_on_the_foot() {
 /// at the bottom, fills the row to the trailing edge, and stands no wallpaper band from the dock.
 #[test]
 fn a_window_fills_the_room_a_dock_beside_it_leaves() {
-    let mut session = session();
+    let (mut session, _client) = session();
 
     dock_on(&mut session, "left");
     let window = front_window(&mut session);
@@ -313,7 +346,7 @@ fn a_window_fills_the_room_a_dock_beside_it_leaves() {
 /// for the dock draws it over the window without moving it.
 #[test]
 fn a_hidden_dock_leaves_the_window_the_whole_display() {
-    let mut session = session();
+    let (mut session, _client) = session();
     let docked = on_screen(&session, "Dock").expect("the dock rides the foot");
     session
         .run_shell_action("set_dock_showing", vec![Value::from("edge_reveal")])
