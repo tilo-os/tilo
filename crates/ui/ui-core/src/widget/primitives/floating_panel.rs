@@ -649,6 +649,10 @@ impl FloatingPanel {
             self.body = Box::new(
                 crate::widget::Scrollable::new_vertical()
                     .fill_parent_height()
+                    // What the body holds stands in the room the panel took, not at the height
+                    // of what it says: a page that fills the height it is offered takes the
+                    // card's, and its ways forward stand at the card's foot.
+                    .with_content_min_viewport_height()
                     .with_child(body),
             );
         }

@@ -1469,7 +1469,10 @@ impl tilo_ui_base::widget::Decorator for ViewportContent {
                 grid_template_columns: vec![minmax(length(0.0_f32), fr(1.0_f32))],
                 size: Size {
                     width: Dimension::percent(1.0),
-                    height: Dimension::auto(),
+                    // The room the viewport gives it: short content fills it, and content
+                    // taller than it keeps its own height through the row's intrinsic
+                    // minimum, so the viewport scrolls.
+                    height: Dimension::percent(1.0),
                 },
                 min_size: Size {
                     width: Dimension::length(0.0),

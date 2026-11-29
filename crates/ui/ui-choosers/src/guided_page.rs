@@ -359,6 +359,13 @@ impl GuidedPage {
             };
         } else if self.fills_height {
             style.size.height = percent(1.0_f32);
+            // What takes the height it is offered clips to it: the page it shows scrolls
+            // inside the room, and the ways forward stand at its foot. A part that clips and
+            // asks for its whole height takes the height the container gives its parts.
+            style.overflow = taffy::Point {
+                x: taffy::Overflow::Visible,
+                y: taffy::Overflow::Hidden,
+            };
         }
         style
     }

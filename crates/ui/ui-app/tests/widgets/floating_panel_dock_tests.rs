@@ -546,3 +546,67 @@ fn a_filling_panel_stands_as_tall_as_a_column_that_fixes_its_height() {
         "a press where the control stands takes it: {bounds:?}"
     );
 }
+
+/// A card whose page takes the height it is offered puts its ways forward at the card's foot, in
+/// the room the person reaches, rather than under a page that stopped at its content.
+#[test]
+fn a_filling_cards_ways_forward_stand_at_its_foot() {
+    use std::{cell::Cell, rc::Rc};
+    use tilo_ui_app::widget::arrange::{Part, Stack};
+    use tilo_ui_app::widget::{Button, Column, Container};
+    use tilo_ui_choosers::GuidedPage;
+    use vello::kurbo::Rect;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let pressed = Rc::new(Cell::new(false));
+    let connect = {
+        let pressed = Rc::clone(&pressed);
+        Button::new("connect", "Connect your accounts").on_click(move || pressed.set(true))
+    };
+    let mut tall = Column::new().with_intrinsic_height();
+    for index in 0..30 {
+        tall = tall.push(Box::new(Text::new(&format!("line {index}"))));
+    }
+    let page = GuidedPage::new(tall)
+        .embedded()
+        .fills_height()
+        .actions(connect);
+    let panel = DeclaredPanel::from_props(
+        "card",
+        FloatingPanelProps {
+            width: Some(320.0),
+            fill_height: true,
+            body: vec![Box::new(page)],
+            ..FloatingPanelProps::default()
+        },
+    );
+    let column = Stack::stack()
+        .fill_width()
+        .fill_height()
+        .push_part(Part::new(Box::new(panel)));
+    let place = Container::new()
+        .with_no_padding()
+        .with_id("place")
+        .with_height(420.0)
+        .with_child(Box::new(column));
+    let mut driver = Driver::new(tilo_ui_app::State::new(), Box::new(place), (380, 500));
+    driver.relayout();
+    let id = driver
+        .a11y_node_named("Connect your accounts")
+        .expect("the way forward is read");
+    let bounds = driver
+        .a11y_node(id)
+        .and_then(|node| node.bounds())
+        .expect("its bounds");
+    let bounds = Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1);
+    assert!(
+        bounds.y1 > 340.0 && bounds.y1 <= 420.0,
+        "the way forward stands at the card's foot, in the room it takes: {bounds:?}"
+    );
+    let centre = bounds.center();
+    driver.hover_at(centre.x, centre.y);
+    driver.click_at(centre.x, centre.y);
+    assert!(
+        pressed.get(),
+        "a press where it stands takes it: {bounds:?}"
+    );
+}
