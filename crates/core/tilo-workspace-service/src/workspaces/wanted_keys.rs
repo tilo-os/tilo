@@ -166,25 +166,6 @@ where
     }
 }
 
-/// [`write_with_keys`] that answers `None` instead of waiting when the write needs keys this
-/// device does not hold yet: for a caller that may leave the write to the next one that comes to
-/// the workspace, so the key service's own time is not its answer's.
-pub(in crate::workspaces) async fn write_with_keys_now<T, F, Fut>(
-    state: &Arc<tokio::sync::Mutex<HostedWorkspace>>,
-    mut write: F,
-) -> Result<Option<T>, String>
-where
-    F: FnMut(tokio::sync::OwnedMutexGuard<HostedWorkspace>) -> Fut,
-    Fut: Future<Output = Result<T, Unkept>>,
-{
-    let hosted = Arc::clone(state).lock_owned().await;
-    match write(hosted).await {
-        Ok(written) => Ok(Some(written)),
-        Err(Unkept::Refused(why)) => Err(why),
-        Err(Unkept::Keys(_)) => Ok(None),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;

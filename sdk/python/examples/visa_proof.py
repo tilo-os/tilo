@@ -278,16 +278,18 @@ async def make_workspaces(backend: Tilo) -> list[Mapping[str, Any]]:
         answer = await act(backend, "account/workspaces#create", {"name": name})
         made.append(answer["workspace"])
         timings.append(time.perf_counter() - began)
+    p50, p95 = quantile(timings, 0.5), quantile(timings, 0.95)
+    # Said before the list is read: a list that fails still says how the makes went.
+    say(
+        "   timings",
+        f"create p50 {p50 * 1000:.0f} ms, p95 {p95 * 1000:.0f} ms, max {max(timings) * 1000:.0f} ms, "
+        f"mean {statistics.mean(timings) * 1000:.0f} ms",
+    )
     began = time.perf_counter()
     listing = await workspaces_of(backend)
     listed = time.perf_counter() - began
     ids = {workspace["id"] for workspace in listing}
-    p50, p95 = quantile(timings, 0.5), quantile(timings, 0.95)
-    say(
-        "   timings",
-        f"create p50 {p50 * 1000:.0f} ms, p95 {p95 * 1000:.0f} ms, max {max(timings) * 1000:.0f} ms, "
-        f"mean {statistics.mean(timings) * 1000:.0f} ms; list of {len(ids)} in {listed * 1000:.0f} ms",
-    )
+    say("   listing", f"{len(ids)} in {listed * 1000:.0f} ms")
     check(len({workspace["id"] for workspace in made}) == APPLICANTS, f"{APPLICANTS} distinct workspaces, no cap")
     check(all(workspace["id"] in ids for workspace in made), "every one of them is listed")
     check(p95 < 2.0, f"making one stays fast (p95 {p95 * 1000:.0f} ms < 2 s)")

@@ -589,48 +589,6 @@ impl Workspaces {
             .await
     }
 
-    /// [`Self::write_app_records`] that answers `None`, writing nothing, when the records need
-    /// keys this device does not hold yet: for a make, which answers with the workspace that
-    /// runs its apps and leaves the records to the next serve that finds the keys.
-    async fn write_app_records_now(
-        &self,
-        workspace: &str,
-        apps: Vec<(String, Option<InstalledApp>)>,
-    ) -> Result<Option<String>, String> {
-        let state = self
-            .workspace(workspace)
-            .await
-            .map_err(|error| error.to_string())?;
-        let device = self.signing_device();
-        let invoker = hex::encode(device.cert.user_public_key);
-        let invocation = uuid::Uuid::new_v4().to_string();
-        let moment = tilo_clock::unix_now_ms();
-        let stamp = |verb: &str| Stamp {
-            verb: verb.to_owned(),
-            invoker: invoker.clone(),
-            invocation: invocation.clone(),
-            moment,
-            ..Stamp::default()
-        };
-        let (device, apps, stamp) = (&device, &apps, &stamp);
-        let wrote = super::wanted_keys::write_with_keys_now(&state, move |mut hosted| async move {
-            let command = apps_command(&self.store_of(&mut hosted), apps, stamp);
-            let Some(command) = command else {
-                return Ok(());
-            };
-            let writes = tilo_resource_store::wire::draft(&mut self.store_of(&mut hosted), command)
-                .map_err(|refused| refused.error.to_string())?;
-            if writes.is_empty() {
-                return Ok(());
-            }
-            self.keep_writes(hosted, Arc::clone(device), apps::APP, writes, None)
-                .await
-                .map(drop)
-        })
-        .await?;
-        Ok(wrote.map(|()| invocation))
-    }
-
     /// Take back `invocation`, an install or uninstall of `workspace`'s apps, as this device's
     /// person: the apps it changed run as they did before it. Answers the undo's own invocation.
     ///
@@ -702,23 +660,6 @@ impl Workspaces {
     ///
     /// Kept while the oldest supported build is 61782b0f16a, which reads it.
     pub(super) async fn bring_apps_over(&self, workspace: &str) -> Result<(), String> {
-        self.bring_apps_over_where(workspace, true).await
-    }
-
-    /// [`Self::bring_apps_over`] that does not wait for the workspace's content keys: a make
-    /// answers with the workspace that runs its apps, and the records land once the keys that
-    /// seal them are here, which the next serve of the workspace brings over.
-    pub(super) async fn bring_apps_over_soon(&self, workspace: &str) -> Result<(), String> {
-        self.bring_apps_over_where(workspace, false).await
-    }
-
-    /// [`Self::bring_apps_over`], waiting for the records' keys (`wait_for_keys`) or writing them
-    /// only if the keys are here already.
-    async fn bring_apps_over_where(
-        &self,
-        workspace: &str,
-        wait_for_keys: bool,
-    ) -> Result<(), String> {
         let state = self
             .workspace(workspace)
             .await
@@ -735,18 +676,17 @@ impl Workspaces {
             .iter()
             .map(|(app, installed)| (app.clone(), Some(installed.clone())))
             .collect();
-        let written = if wait_for_keys {
-            self.write_app_records(workspace, records).await.map(Some)
-        } else {
-            self.write_app_records_now(workspace, records).await
-        }
-        .inspect_err(|error| tracing::error!(%workspace, %error, "the apps the workspace runs were not brought into its store"))?;
-        if written.is_some() {
+        let written = self
+            .write_app_records(workspace, records)
+            .await
+            .map(drop)
+            .inspect_err(|error| tracing::error!(%workspace, %error, "the apps the workspace runs were not brought into its store"));
+        if written.is_ok() {
             // The apps are installed here now, as an install would leave them: each app the
             // workspace runs has its root from this bring-over on, as it has from an install.
             self.root_brought_over(workspace).await;
         }
-        Ok(())
+        written
     }
 }
 
