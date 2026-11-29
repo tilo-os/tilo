@@ -950,3 +950,60 @@ fn the_window_controls_follow_the_row_a_capture_changes_size_under() {
         );
     }
 }
+
+/// A sidebar's rows stand under the window's bar and under the sidebar's own title row: a window
+/// that draws its bar holds no row of a list under it, at a laptop's size or at a phone's.
+#[test]
+fn the_sidebar_rows_stand_under_the_windows_bar() {
+    use crate::testing::TestLeaf;
+    use crate::widget::NavList;
+    use tilo_ui::widget::nav_list::{NavItem, NavSection};
+
+    let sections: Vec<NavSection> = (0..6)
+        .map(|section| {
+            NavSection::new(
+                format!("section {section}"),
+                format!("Section {section}"),
+                (0..8)
+                    .map(|row| NavItem::new(format!("{section}-{row}"), format!("Row {row}")))
+                    .collect(),
+            )
+        })
+        .collect();
+    for (wide, high) in [(1280u32, 800u32), (390, 844)] {
+        let shell = tilo_ui_nav::NavShell::new()
+            .sidebar(Box::new(NavList::new(sections.clone())) as crate::widget::Element)
+            .content(TestLeaf::fill("content").boxed().0)
+            .sidebar_header("Settings", Vec::new())
+            .content_header("Appearance", Vec::new());
+        let mut driver = Driver::for_root(
+            crate::State::new(),
+            shell,
+            (wide, high),
+            tilo_ui_base::theme::Theme::dark().with_reduce_motion(true),
+        );
+        driver.present_in_window_bar();
+        driver.resize((wide, high)).expect("layout");
+        let g = driver.root::<tilo_ui_nav::NavShell>().geometry().clone();
+        let Some(list) = tilo_ui_base::widget::find::<NavList>(driver.root_widget()) else {
+            // A window too narrow for the sidebar folds it away: there is no row to hold back.
+            assert_eq!(g.sidebar_column.width(), 0.0, "{wide}: no sidebar stands");
+            continue;
+        };
+        let rows = Widget::get_rect(list);
+        assert!(
+            rows.height() > 0.0 && rows.width() > 0.0,
+            "{wide}x{high}: the sidebar shows its rows"
+        );
+        assert!(
+            rows.y0 >= g.window_row.y1,
+            "{wide}x{high}: the rows stand under the window's bar: rows {rows:?}, bar {:?}",
+            g.window_row
+        );
+        assert!(
+            rows.y0 >= g.sidebar_header().y1,
+            "{wide}x{high}: the rows stand under the sidebar's title row: rows {rows:?}, header {:?}",
+            g.sidebar_header()
+        );
+    }
+}
