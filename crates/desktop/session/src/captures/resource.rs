@@ -91,6 +91,34 @@ pub enum CaptureEffect {
         #[param("Whether the pointer is drawn into what is recorded")]
         pointer: Option<bool>,
     },
+    /// Choose what the bar makes
+    ///
+    /// What the person picked on the bar, as the keys that take it read it: a view of the studio
+    /// asks it as the person changes the bar, and the session keeps it so Enter and the arrow
+    /// keys act on what the bar shows.
+    #[effect(kind = "outside")]
+    #[effect(own_device, icon = "camera")]
+    Choose {
+        /// What to make: `screenshot`, `recording` or `picture_in_picture`.
+        output: Option<String>,
+        /// What of the desktop: `display`, `window`, `region` or `strip`.
+        source: Option<String>,
+        /// The areas, each `x,y,width,height` in the display's pixels.
+        regions: Option<Vec<String>>,
+        /// How `regions` changes what the bar holds: `set` replaces them all, `add` appends, and
+        /// `replace-last` replaces the last drawn; `none` changes nothing.
+        mode: Option<String>,
+        /// Whether the pointer is drawn into what is captured.
+        pointer: Option<bool>,
+        /// What sound a recording takes: `none`, `system`, `microphone` or
+        /// `system-and-microphone`.
+        audio: Option<String>,
+        /// Where a screenshot goes: `file`, `clipboard` or `both`.
+        destination: Option<String>,
+        /// Whether the bar waits on the person to pick where a screenshot goes: its receipt stays
+        /// while it does.
+        busy: Option<bool>,
+    },
     /// Stop recording
     #[effect(kind = "outside")]
     #[effect(own_device, icon = "square")]
@@ -225,6 +253,16 @@ mod tests {
                 audio: None,
                 pointer: None,
             },
+            CaptureEffect::Choose {
+                output: None,
+                source: None,
+                regions: None,
+                mode: None,
+                pointer: None,
+                audio: None,
+                destination: None,
+                busy: None,
+            },
             CaptureEffect::StopRecording,
             CaptureEffect::PauseRecording,
             CaptureEffect::ResumeRecording,
@@ -253,6 +291,7 @@ mod tests {
                 "open",
                 "screenshot",
                 "record",
+                "choose",
                 "stop-recording",
                 "pause-recording",
                 "resume-recording",

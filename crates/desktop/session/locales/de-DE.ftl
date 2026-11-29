@@ -1567,6 +1567,7 @@ capture-failed-not-opened = { $path } konnte nicht geöffnet werden: { $why }
 
 captures = Aufnahmestudio
 so-tilo-captures-annotate = Das letzte Bildschirmfoto markieren
+so-tilo-captures-choose = Wählen, was die Leiste aufnimmt
 so-tilo-captures-open = Das Aufnahmestudio öffnen
 so-tilo-captures-pause-recording = Die Aufnahme pausieren
 so-tilo-captures-record = Den Bildschirm aufnehmen

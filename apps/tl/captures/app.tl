@@ -22,7 +22,7 @@ view bar(c: session.Captures) {
     state output: Int = if c.opens_on == "recording" {
         1
     } else if c.opens_on == "picture_in_picture" { 2 } else { 0 }
-    state target: Int = 0
+    state target: Int = 2
     state options: Bool = false
     state sending: Bool = false
     state picked: Text = ""
@@ -32,22 +32,21 @@ view bar(c: session.Captures) {
     state microphone: Bool = false
     state clipboard: Bool = false
     // The rectangle the person drags on the display, in fractions of it: where the
-    // drag began and where it is now, and whether it is going on.
+    // drag began and where it is now, whether it is going on, and what it does — a new
+    // area, a move, or one of the last area's handles.
     state from_x: Float = -1.0
     state from_y: Float = -1.0
     state to_x: Float = -1.0
     state to_y: Float = -1.0
     state dragging: Bool = false
-    // The areas the person drew, as the capture takes them: `x,y,width,height` in the
-    // display's own pixels.
-    state areas: List<Text> = []
+    state drag_kind: Text = "new"
     layers {
         // What the person is choosing: the display dimmed around the rectangle they drag,
         // the windows to pick outlined, and the area a recording takes outlined while it
         // runs.
         if c.open and (c.asking != "" or target == 0 and output != 2) {
             ui.Drawing(
-                chooser(c, dragging, from_x, from_y, to_x, to_y),
+                chooser(c, dragging, from_x, from_y, to_x, to_y, drag_kind),
                 meaning: .decoration,
                 width: .some(dimension(c, 2)),
                 height: .some(dimension(c, 3)),
@@ -56,11 +55,13 @@ view bar(c: session.Captures) {
                     .then(set(from_y, y))
                     .then(set(to_x, x))
                     .then(set(to_y, y))
+                    .then(set(drag_kind, kind_at(c, x, y)))
                     .then(set(dragging, true))
                 on drag_at(at: List<Float>): set(to_x, at.at(0) ?? -1.0)
                     .then(set(to_y, at.at(1) ?? -1.0))
-                // The drag ended where the last move stood: what the person drew is taken,
-                // when they asked an app for it, or kept for the studio's own Take button.
+                // Where the drag ended is the studio's selection, for the keys that take it, or
+                // the app's when it asked for an area: a new area, one moved, or one resized by
+                // a handle.
                 on release_at: set(dragging, false)
                     .then(
                         if c.asking == "window" {
@@ -75,32 +76,11 @@ view bar(c: session.Captures) {
                                     destination: "file",
                                 )
                             }
-                        } else if selection_small(c, dragged(from_x, from_y, to_x, to_y)) {
-                            set(from_x, -1.0)
-                        } else if c.asking == "area" {
-                            session.screenshot(
-                                c,
-                                source: "region",
-                                regions: [
-                                    region_text(
-                                        dragged(from_x, from_y, to_x, to_y),
-                                        dimension(c, 2),
-                                        dimension(c, 3),
-                                    ),
-                                ],
-                                pointer: false,
-                                destination: "file",
-                            )
                         } else {
-                            set(
-                                areas,
-                                [
-                                    region_text(
-                                        dragged(from_x, from_y, to_x, to_y),
-                                        dimension(c, 2),
-                                        dimension(c, 3),
-                                    ),
-                                ],
+                            session.choose(
+                                c,
+                                mode: drawn_mode(drag_kind),
+                                regions: drawn_list(c, drag_kind, from_x, from_y, to_x, to_y),
                             )
                         },
                     )
@@ -208,26 +188,47 @@ view bar(c: session.Captures) {
                                 ui.ToggleGroup(selected: .some(output), label: "What to capture") {
                                     ui.Segment("Screenshot", icon: .camera) {
                                         on press: set(output, 0)
+                                            .then(
+                                                session.choose(c, output: "screenshot"),
+                                            )
                                     }
                                     ui.Segment("Recording", icon: .circle_dot) {
                                         on press: set(output, 1)
+                                            .then(
+                                                session.choose(c, output: "recording"),
+                                            )
                                     }
                                     ui.Segment("Picture in picture", icon: .picture_in_picture_2) {
                                         on press: set(output, 2)
+                                            .then(
+                                                session.choose(c, output: "picture_in_picture"),
+                                            )
                                     }
                                 }
                                 ui.ToggleGroup(selected: .some(target), label: "What of") {
                                     ui.Segment("Selection", icon: .square_dashed) {
                                         on press: set(target, 0)
+                                            .then(
+                                                session.choose(c, source: "region"),
+                                            )
                                     }
                                     ui.Segment("Window", icon: .app_window) {
                                         on press: set(target, 1)
+                                            .then(
+                                                session.choose(c, source: "window"),
+                                            )
                                     }
                                     ui.Segment("Screen", icon: .monitor) {
                                         on press: set(target, 2)
+                                            .then(
+                                                session.choose(c, source: "display"),
+                                            )
                                     }
                                     ui.Segment("Strip", icon: .gallery_horizontal) {
                                         on press: set(target, 3)
+                                            .then(
+                                                session.choose(c, source: "strip"),
+                                            )
                                     }
                                 }
                                 spacer()
@@ -240,7 +241,6 @@ view bar(c: session.Captures) {
                                         on press: session.record(
                                             c,
                                             source: source_word(target),
-                                            regions: areas,
                                             audio: audio_word(sound, microphone),
                                             pointer: pointer,
                                         )
@@ -250,7 +250,6 @@ view bar(c: session.Captures) {
                                         on press: session.screenshot(
                                             c,
                                             source: source_word(target),
-                                            regions: areas,
                                             pointer: pointer,
                                             destination: destination_word(clipboard),
                                         )
@@ -330,17 +329,24 @@ view bar(c: session.Captures) {
                                 on press: session.reveal_last(c)
                             }
                             ui.Button("Send…", icon: .send) {
-                                on press: set(sending, true)
+                                on press: set(sending, true).then(session.choose(c, busy: true))
                             }
                             spacer()
                             ui.Button("Done") {
-                                on press: set(sending, false).then(session.dismiss(c))
+                                on press: set(sending, false)
+                                    .then(
+                                        session.choose(c, busy: false),
+                                    )
+                                    .then(session.dismiss(c))
                             }
                         }
                         if sending {
                             stack(gap: .tight) {
                                 ui.Button("Save to this workspace's files", icon: .folder) {
                                     on press: set(sending, false)
+                                        .then(
+                                            session.choose(c, busy: false),
+                                        )
                                         .then(
                                             session.send(c, to: "workspace"),
                                         )
@@ -355,6 +361,9 @@ view bar(c: session.Captures) {
                                 for device in c.devices {
                                     ui.Button("Send to {device.label}", icon: .send) {
                                         on press: set(sending, false)
+                                            .then(
+                                                session.choose(c, busy: false),
+                                            )
                                             .then(
                                                 session.send(c, to: "device:" + device.id),
                                             )
@@ -442,6 +451,136 @@ fn dragged(from_x: Float, from_y: Float, to_x: Float, to_y: Float) -> List<Float
     [left, top, right, bottom]
 }
 
+/// Whether the rectangle the person drew is too small to be a selection: a press is no
+/// area.
+fn selection_small(c: session.Captures, area: List<Float>) -> Bool {
+    let width = ((area.at(2) ?? 0.0) - (area.at(0) ?? 0.0)) * dimension(c, 2)
+    let height = ((area.at(3) ?? 0.0) - (area.at(1) ?? 0.0)) * dimension(c, 3)
+    width < 2.0 or height < 2.0
+}
+
+/// What the person drew, in the display's own pixels, as the capture takes it.
+fn region_text(area: List<Float>, width: Float, height: Float) -> Text {
+    let x = ((area.at(0) ?? 0.0) * width).round()
+    let y = ((area.at(1) ?? 0.0) * height).round()
+    let w = (((area.at(2) ?? 0.0) - (area.at(0) ?? 0.0)) * width).round()
+    let h = (((area.at(3) ?? 0.0) - (area.at(1) ?? 0.0)) * height).round()
+    "{x},{y},{w},{h}"
+}
+
+/// The last area drawn, as left, top, right and bottom in fractions of the display.
+fn selection_last(c: session.Captures) -> List<Float> {
+    let count = c.selection.len() / 4
+    if count == 0 { [] } else { selection_at(c, count - 1) }
+}
+
+fn selection_at(c: session.Captures, index: Int) -> List<Float> {
+    let width = dimension(c, 2)
+    let height = dimension(c, 3)
+    let at = index * 4
+    let x = (c.selection.at(at) ?? 0).to_float()
+    let y = (c.selection.at(at + 1) ?? 0).to_float()
+    let w = (c.selection.at(at + 2) ?? 0).to_float()
+    let h = (c.selection.at(at + 3) ?? 0).to_float()
+    [x / width, y / height, (x + w) / width, (y + h) / height]
+}
+
+/// What a press at `(x, y)` does to the last area: a move, one of its eight handles, or a
+/// new area on bare display.
+fn kind_at(c: session.Captures, x: Float, y: Float) -> Text {
+    let region = selection_last(c)
+    if region.len() == 0 {
+        "new"
+    } else {
+        let left = region.at(0) ?? 0.0
+        let top = region.at(1) ?? 0.0
+        let right = region.at(2) ?? 0.0
+        let bottom = region.at(3) ?? 0.0
+        let reach = 0.02
+        let on_left = (x - left).abs() <= reach
+        let on_right = (x - right).abs() <= reach
+        let on_top = (y - top).abs() <= reach
+        let on_bottom = (y - bottom).abs() <= reach
+        if on_left and on_top {
+            "nw"
+        } else if on_right and on_top {
+            "ne"
+        } else if on_right and on_bottom {
+            "se"
+        } else if on_left and on_bottom {
+            "sw"
+        } else if on_left {
+            "w"
+        } else if on_right {
+            "e"
+        } else if on_top {
+            "n"
+        } else if on_bottom {
+            "s"
+        } else if x > left and x < right and y > top and y < bottom { "move" } else { "new" }
+    }
+}
+
+/// The last area moved or resized by the handle `kind`, in fractions of the display.
+fn moved_region(
+    start: List<Float>,
+    kind: Text,
+    from_x: Float,
+    from_y: Float,
+    to_x: Float,
+    to_y: Float,
+) -> List<Float> {
+    let left = start.at(0) ?? 0.0
+    let top = start.at(1) ?? 0.0
+    let right = start.at(2) ?? 0.0
+    let bottom = start.at(3) ?? 0.0
+    if kind == "move" {
+        let across = (left + to_x - from_x).clamp(0.0, 1.0 - (right - left))
+        let down = (top + to_y - from_y).clamp(0.0, 1.0 - (bottom - top))
+        [across, down, across + (right - left), down + (bottom - top)]
+    } else {
+        let west = if kind.contains("w") { to_x.clamp(0.0, right - 0.002) } else { left }
+        let east = if kind.contains("e") { to_x.clamp(left + 0.002, 1.0) } else { right }
+        let north = if kind.contains("n") { to_y.clamp(0.0, bottom - 0.002) } else { top }
+        let south = if kind.contains("s") { to_y.clamp(top + 0.002, 1.0) } else { bottom }
+        [west, north, east, south]
+    }
+}
+
+/// How the drag that ended changes what the bar holds: a new area is added, and one moved or
+/// resized replaces the last.
+fn drawn_mode(kind: Text) -> Text {
+    if kind == "new" { "add" } else { "replace-last" }
+}
+
+/// The area the drag that ended adds or changes, as the capture takes it, in the display's own
+/// pixels: one area, or none when a press drew nothing.
+fn drawn_list(
+    c: session.Captures,
+    kind: Text,
+    from_x: Float,
+    from_y: Float,
+    to_x: Float,
+    to_y: Float,
+) -> List<Text> {
+    let width = dimension(c, 2)
+    let height = dimension(c, 3)
+    if kind == "new" {
+        let area = dragged(from_x, from_y, to_x, to_y)
+        if selection_small(c, area) { [] } else { [region_text(area, width, height)] }
+    } else if selection_last(c).len() == 0 {
+        []
+    } else {
+        [
+            region_text(
+                moved_region(selection_last(c), kind, from_x, from_y, to_x, to_y),
+                width,
+                height,
+            ),
+        ]
+    }
+}
+
 /// The window under the point `(x, y)` of the display, as its identifier, or empty for
 /// none.
 fn window_at(c: session.Captures, x: Float, y: Float) -> Text {
@@ -459,24 +598,8 @@ fn window_holds(w: session.CapturesWindow, x: Float, y: Float) -> Bool {
     x >= left and x <= left + width and y >= top and y <= top + height
 }
 
-/// What the person drew, in the display's own pixels, as the capture takes it.
-fn region_text(area: List<Float>, width: Float, height: Float) -> Text {
-    let x = ((area.at(0) ?? 0.0) * width).round()
-    let y = ((area.at(1) ?? 0.0) * height).round()
-    let w = (((area.at(2) ?? 0.0) - (area.at(0) ?? 0.0)) * width).round()
-    let h = (((area.at(3) ?? 0.0) - (area.at(1) ?? 0.0)) * height).round()
-    "{x},{y},{w},{h}"
-}
-
-/// Whether the rectangle a person drew is too small to be a selection: a press is no area.
-fn selection_small(c: session.Captures, area: List<Float>) -> Bool {
-    let width = ((area.at(2) ?? 0.0) - (area.at(0) ?? 0.0)) * dimension(c, 2)
-    let height = ((area.at(3) ?? 0.0) - (area.at(1) ?? 0.0)) * dimension(c, 3)
-    width < 2.0 or height < 2.0
-}
-
-/// What the person choosing sees: the display dimmed around the rectangle they drag, the
-/// windows to pick outlined, or the area a recording takes outlined while it runs.
+/// What the person choosing sees: the display dimmed around the areas they drew, the
+/// windows to pick outlined, and the area a recording takes outlined while it runs.
 fn chooser(
     c: session.Captures,
     dragging: Bool,
@@ -484,34 +607,97 @@ fn chooser(
     from_y: Float,
     to_x: Float,
     to_y: Float,
+    kind: Text,
 ) -> List<ui.Shape> {
     if c.asking == "window" {
         windows_choice(c)
-    } else if from_x < 0.0 and not dragging {
-        [
-            ui.Shape.area(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.0, colour: "#00000066"),
-            ui.Shape.text(
-                x: 0.5,
-                y: 0.5,
-                text: "Drag to choose the area to capture",
-                role: .heading,
-                ink: .ink,
-                anchor: .middle,
-            ),
-        ]
     } else {
-        selection_choice(c, dragged(from_x, from_y, to_x, to_y))
+        let clear = clear_rect(c, dragging, from_x, from_y, to_x, to_y, kind)
+        if clear.len() == 0 {
+            [
+                ui.Shape.area(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.0, colour: "#00000066"),
+                ui.Shape.text(
+                    x: 0.5,
+                    y: 0.5,
+                    text: "Drag to choose the area to capture",
+                    role: .heading,
+                    ink: .ink,
+                    anchor: .middle,
+                ),
+            ]
+        } else {
+            selection_choice(c, clear, dragging, kind, from_x, from_y, to_x, to_y)
+        }
     }
 }
 
-/// The dimmed display with the rectangle the person chose clear, and the area a recording
-/// takes outlined.
-fn selection_choice(c: session.Captures, area: List<Float>) -> List<ui.Shape> {
-    let left = area.at(0) ?? 0.0
-    let top = area.at(1) ?? 0.0
-    let right = area.at(2) ?? 1.0
-    let bottom = area.at(3) ?? 1.0
+/// The area kept clear of the dim: every area drawn, and what the drag going on makes.
+fn clear_rect(
+    c: session.Captures,
+    dragging: Bool,
+    from_x: Float,
+    from_y: Float,
+    to_x: Float,
+    to_y: Float,
+    kind: Text,
+) -> List<Float> {
+    let drawn = selection_union(c)
+    if not dragging {
+        drawn
+    } else if kind == "new" {
+        combine(drawn, dragged(from_x, from_y, to_x, to_y))
+    } else {
+        combine(drawn, moved_region(selection_last(c), kind, from_x, from_y, to_x, to_y))
+    }
+}
+
+fn selection_union(c: session.Captures) -> List<Float> {
+    union_upto(c, 0, [])
+}
+
+fn union_upto(c: session.Captures, at: Int, bounds: List<Float>) -> List<Float> {
+    if at + 3 >= c.selection.len() {
+        bounds
+    } else {
+        union_upto(c, at + 4, combine(bounds, selection_at(c, at / 4)))
+    }
+}
+
+fn combine(a: List<Float>, b: List<Float>) -> List<Float> {
+    if a.len() == 0 {
+        b
+    } else if b.len() == 0 {
+        a
+    } else {
+        [
+            (a.at(0) ?? 0.0).min(b.at(0) ?? 0.0),
+            (a.at(1) ?? 0.0).min(b.at(1) ?? 0.0),
+            (a.at(2) ?? 0.0).max(b.at(2) ?? 0.0),
+            (a.at(3) ?? 0.0).max(b.at(3) ?? 0.0),
+        ]
+    }
+}
+
+/// The dimmed display around `clear`, every area drawn outlined, the drag going on
+/// outlined, and the last area's handles.
+fn selection_choice(
+    c: session.Captures,
+    clear: List<Float>,
+    dragging: Bool,
+    kind: Text,
+    from_x: Float,
+    from_y: Float,
+    to_x: Float,
+    to_y: Float,
+) -> List<ui.Shape> {
+    let left = clear.at(0) ?? 0.0
+    let top = clear.at(1) ?? 0.0
+    let right = clear.at(2) ?? 1.0
+    let bottom = clear.at(3) ?? 1.0
     let dim = "#00000066"
+    let dragged_outline = if dragging and kind == "new" {
+        [outline_rect(dragged(from_x, from_y, to_x, to_y))]
+    } else { [] }
     [
         ui.Shape.area(x: 0.0, y: 0.0, w: 1.0, h: top.max(0.0), round: 0.0, colour: dim),
         ui.Shape.area(
@@ -538,17 +724,72 @@ fn selection_choice(c: session.Captures, area: List<Float>) -> List<ui.Shape> {
             round: 0.0,
             colour: dim,
         ),
-        ui.Shape.rect(
-            x: left,
-            y: top,
-            w: (right - left).max(0.0),
-            h: (bottom - top).max(0.0),
-            round: 0.0,
-            stroke: .some(.accent),
-            weight: .strong,
-        ),
     ]
+        + selection_outlines(c)
+        + dragged_outline
+        + handles(c)
         + scope_shapes(c)
+}
+
+fn selection_outlines(c: session.Captures) -> List<ui.Shape> {
+    outlines_upto(c, 0)
+}
+
+fn outlines_upto(c: session.Captures, at: Int) -> List<ui.Shape> {
+    if at + 3 >= c.selection.len() {
+        []
+    } else {
+        [outline_rect(selection_at(c, at / 4))] + outlines_upto(c, at + 4)
+    }
+}
+
+fn outline_rect(area: List<Float>) -> ui.Shape {
+    ui.Shape.rect(
+        x: area.at(0) ?? 0.0,
+        y: area.at(1) ?? 0.0,
+        w: ((area.at(2) ?? 0.0) - (area.at(0) ?? 0.0)).max(0.0),
+        h: ((area.at(3) ?? 0.0) - (area.at(1) ?? 0.0)).max(0.0),
+        round: 0.0,
+        stroke: .some(.accent),
+        weight: .strong,
+    )
+}
+
+/// The eight handles of the last area drawn.
+fn handles(c: session.Captures) -> List<ui.Shape> {
+    let area = selection_last(c)
+    if area.len() == 0 {
+        []
+    } else {
+        let left = area.at(0) ?? 0.0
+        let top = area.at(1) ?? 0.0
+        let right = area.at(2) ?? 0.0
+        let bottom = area.at(3) ?? 0.0
+        let across = (left + right) / 2.0
+        let down = (top + bottom) / 2.0
+        let side = 0.012
+        [
+            handle(left, top, side),
+            handle(across, top, side),
+            handle(right, top, side),
+            handle(right, down, side),
+            handle(right, bottom, side),
+            handle(across, bottom, side),
+            handle(left, bottom, side),
+            handle(left, down, side),
+        ]
+    }
+}
+
+fn handle(x: Float, y: Float, side: Float) -> ui.Shape {
+    ui.Shape.area(
+        x: x - side / 2.0,
+        y: y - side / 2.0,
+        w: side,
+        h: side,
+        round: 0.5,
+        colour: "#ffffff",
+    )
 }
 
 /// The display dimmed, with each window a capture may take outlined: the person presses

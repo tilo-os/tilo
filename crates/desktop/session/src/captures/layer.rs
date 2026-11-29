@@ -41,7 +41,7 @@ use tilo_ui_capture::{
 use ui::tilo_actions::{ActionAddress, ApiError, ResourceSpec};
 use ui::vello::kurbo::{Point, Rect};
 
-use crate::captures::link::{Ask, Selection, Studio, Take};
+use crate::captures::link::{Ask, Output, Selection, Studio, Take};
 use crate::captures::presentation::Phase;
 use crate::captures::resource::{CaptureEffect, resource_spec};
 use crate::captures::shown::shown;
@@ -214,6 +214,7 @@ impl Layer {
         tilo_service::reading(&shown(
             &self.state.link().scene(),
             self.state.presentation(),
+            &self.state.link().choice(),
         ))
         .to_string()
     }
@@ -366,6 +367,89 @@ impl Layer {
         self.state.link().ask(Ask::Screenshot(take));
     }
 
+    /// Take what the bar shows, as Enter does on the bar this build drew itself: a
+    /// screenshot of every area it chose, or a recording of it.
+    fn commit_choice(&self) {
+        let choice = self.state.link().choice();
+        match choice.output {
+            Output::Screenshot => {
+                let mut take = self.take_for(Some(source_word(choice.source)), None, None);
+                take.include_pointer = choice.pointer;
+                take.destination = CaptureDestination::FileAndClipboard;
+                if nothing_in_front(&take) {
+                    self.choose_a_window();
+                    return;
+                }
+                self.state.link().ask(Ask::Screenshot(take));
+            }
+            Output::Recording => {
+                let mut take = self.take_for(Some(source_word(choice.source)), None, None);
+                take.include_pointer = choice.pointer;
+                take.audio = choice.audio;
+                if nothing_in_front(&take) {
+                    self.choose_a_window();
+                    return;
+                }
+                if take.source == SourceMode::Region && take.regions.is_empty() {
+                    return;
+                }
+                self.state.link().ask(Ask::StartRecording(take));
+            }
+            // A live picture in a picture is a share stream of the same source, which the
+            // share stack owns.
+            Output::Pip => {}
+        }
+    }
+
+    /// Take the areas an app asked for, as Enter does when the selector is up: what the
+    /// person drew, one or several.
+    fn commit_asked_area(&self) {
+        if self.state.link().choice().regions.is_empty() {
+            return;
+        }
+        let take = self.take_for(Some("region"), None, None);
+        self.state.link().ask(Ask::Screenshot(take));
+    }
+
+    /// Move the last area the person drew by `(dx, dy)`, kept on the display: what the
+    /// arrow keys do.
+    fn nudge_last(&self, dx: f64, dy: f64) {
+        let choice = self.state.link().choice();
+        if choice.source != SourceMode::Region {
+            return;
+        }
+        let (width, height) = (
+            f64::from(self.placement.size.0),
+            f64::from(self.placement.size.1),
+        );
+        let Some(region) = choice.regions.last() else {
+            return;
+        };
+        let x = (region.x0 + dx).clamp(0.0, (width - region.width()).max(0.0));
+        let y = (region.y0 + dy).clamp(0.0, (height - region.height()).max(0.0));
+        let moved = Rect::new(x, y, x + region.width(), y + region.height());
+        self.state.link().update_choice(|choice| {
+            if let Some(last) = choice.regions.last_mut() {
+                *last = moved;
+            }
+        });
+    }
+
+    /// Take the last area the person drew away: what Backspace does.
+    fn pop_last(&self) {
+        self.state.link().update_choice(|choice| {
+            if choice.source == SourceMode::Region {
+                choice.regions.pop();
+            }
+        });
+    }
+
+    /// Whether the bar waits on the person to pick where a screenshot goes: its receipt stays
+    /// while it does.
+    pub(crate) fn receipt_held(&self) -> bool {
+        self.state.link().choice().busy
+    }
+
     /// The take `source` names, as a view asked for it: the window it named, the
     /// selections it drew, and what it keeps with it.
     fn take_for(
@@ -375,6 +459,7 @@ impl Layer {
         regions: Option<&[String]>,
     ) -> Take {
         let scene = self.state.link().scene();
+        let choice = self.state.link().choice();
         let source = match source.map(str::trim) {
             Some("window") => SourceMode::Window,
             Some("region") => SourceMode::Region,
@@ -394,7 +479,7 @@ impl Layer {
         Take {
             source,
             regions: if source == SourceMode::Region {
-                regions.map(regions_of).unwrap_or_default()
+                regions.map_or_else(|| choice.regions.clone(), regions_of)
             } else {
                 Vec::new()
             },
@@ -410,6 +495,10 @@ impl Layer {
     ///
     /// # Errors
     /// Why it could not be done, in the caller's words.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm for each action the studio publishes, each a few lines"
+    )]
     pub(crate) fn effect(&mut self, effect: CaptureEffect) -> Result<(), String> {
         match effect {
             CaptureEffect::Open { mode } => {
@@ -460,6 +549,54 @@ impl Layer {
                     return Err("a region recording needs a selection made in the studio".into());
                 }
                 self.state.link().ask(Ask::StartRecording(take));
+            }
+            CaptureEffect::Choose {
+                output,
+                source,
+                regions,
+                mode,
+                pointer,
+                audio,
+                destination,
+                busy,
+            } => {
+                self.state.link().update_choice(|choice| {
+                    if let Some(output) = output.as_deref() {
+                        choice.output = output_of(output);
+                    }
+                    if let Some(source) = source.as_deref() {
+                        choice.source = source_of(source);
+                    }
+                    if let Some(regions) = regions.as_deref() {
+                        let changed = regions_of(regions);
+                        match mode.as_deref() {
+                            Some("add") => choice.regions.extend(changed),
+                            Some("replace-last") => {
+                                if let Some(last) = choice.regions.last_mut() {
+                                    if let Some(one) = changed.into_iter().next() {
+                                        *last = one;
+                                    }
+                                } else {
+                                    choice.regions = changed;
+                                }
+                            }
+                            Some("none") => {}
+                            _ => choice.regions = changed,
+                        }
+                    }
+                    if let Some(pointer) = pointer {
+                        choice.pointer = pointer;
+                    }
+                    if let Some(audio) = audio.as_deref() {
+                        choice.audio = audio_of(audio);
+                    }
+                    if let Some(destination) = destination.as_deref() {
+                        choice.destination = destination_of(destination);
+                    }
+                    if let Some(busy) = busy {
+                        choice.busy = busy;
+                    }
+                });
             }
             CaptureEffect::StopRecording => self.state.link().ask(Ask::StopRecording),
             CaptureEffect::PauseRecording => self.state.link().ask(Ask::PauseRecording),
@@ -677,6 +814,36 @@ impl Layer {
     /// Whether the markup editor stands over the studio.
     fn marking(&self) -> bool {
         self.markup.is_some()
+    }
+}
+
+/// What the bar makes, as its view names it: `screenshot`, `recording` or
+/// `picture_in_picture`; a screenshot when it names another word.
+fn output_of(output: &str) -> Output {
+    match output.trim() {
+        "recording" => Output::Recording,
+        "picture_in_picture" => Output::Pip,
+        _ => Output::Screenshot,
+    }
+}
+
+/// What of the desktop a capture takes, as its view names it.
+fn source_of(source: &str) -> SourceMode {
+    match source.trim() {
+        "window" => SourceMode::Window,
+        "region" => SourceMode::Region,
+        "strip" => SourceMode::Strip,
+        _ => SourceMode::Display,
+    }
+}
+
+/// What a take of `source` captures, as the studio's verbs name it.
+fn source_word(source: SourceMode) -> &'static str {
+    match source {
+        SourceMode::Display => "display",
+        SourceMode::Window => "window",
+        SourceMode::Region => "region",
+        SourceMode::Strip => "strip",
     }
 }
 
@@ -902,25 +1069,32 @@ impl ShellSurface for Layer {
             // selection, Enter keeps what it drew.
             return tilo_session_core::surface::KeyClaim::Take;
         }
-        // Escape while the studio stands is the studio's: it puts the bar away
-        // rather than reaching what lies under it, as a press beside the bar is
-        // the bar's. Enter and Space settle a choice the bar is making for an app,
-        // as they did on the bar the session drew itself.
+        if !self.drawn() {
+            return tilo_session_core::surface::KeyClaim::Pass;
+        }
+        // Escape puts the bar away; Enter and Space take what it shows; the arrow
+        // keys move the area drawn and Backspace takes it away, as they did on the
+        // bar this build drew itself.
+        let region_key = matches!(
+            key.keysym,
+            xkeysym::key::Left
+                | xkeysym::key::Right
+                | xkeysym::key::Up
+                | xkeysym::key::Down
+                | xkeysym::key::BackSpace
+                | xkeysym::key::Delete
+        ) && self.state.link().choice().source == SourceMode::Region;
         if key.pressed
-            && self.drawn()
-            && matches!(
+            && (matches!(
                 key.keysym,
                 xkeysym::key::Escape | xkeysym::key::Return | xkeysym::key::space
-            )
+            ) || region_key)
         {
             return tilo_session_core::surface::KeyClaim::Take;
         }
-        if self.drawn() {
-            // What a field the view draws answers — its text, the keys that move
-            // in one — is the view's, as any part's is.
-            return ShellSurface::claim_key(&mut self.part, key, locked, inhibited);
-        }
-        tilo_session_core::surface::KeyClaim::Pass
+        // What a field the view draws answers — its text, the keys that move in
+        // one — is the view's, as any part's is.
+        ShellSurface::claim_key(&mut self.part, key, locked, inhibited)
     }
 
     fn key(&mut self, key: &SurfaceKey) {
@@ -930,23 +1104,42 @@ impl ShellSurface for Layer {
             return;
         }
         if key.pressed && self.drawn() {
-            // Escape while the studio stands puts it away: the session's layer is
-            // what the view's Escape means.
-            if key.keysym == xkeysym::key::Escape {
-                self.state.presentation().close();
-                return;
-            }
-            // Enter or Space takes what an app asked the person to pick when they
-            // pressed nothing themselves: the window in front, as the bar this
-            // build drew itself did. An area nobody drew is no selection.
-            if matches!(key.keysym, xkeysym::key::Return | xkeysym::key::space) {
-                if self.state.link().scene().asking == Some(Selection::Window) {
-                    self.take_asked_window();
+            match key.keysym {
+                xkeysym::key::Escape => {
+                    self.state.presentation().close();
                     return;
                 }
-                if self.state.link().scene().asking == Some(Selection::Area) {
+                xkeysym::key::Return | xkeysym::key::space => {
+                    match self.state.link().scene().asking {
+                        Some(Selection::Window) => self.take_asked_window(),
+                        Some(Selection::Area) => self.commit_asked_area(),
+                        None => self.commit_choice(),
+                    }
                     return;
                 }
+                xkeysym::key::Left
+                | xkeysym::key::Right
+                | xkeysym::key::Up
+                | xkeysym::key::Down
+                    if self.state.link().choice().source == SourceMode::Region =>
+                {
+                    let step = if key.modifiers.shift { 10.0 } else { 1.0 };
+                    let (dx, dy) = match key.keysym {
+                        xkeysym::key::Left => (-step, 0.0),
+                        xkeysym::key::Right => (step, 0.0),
+                        xkeysym::key::Up => (0.0, -step),
+                        _ => (0.0, step),
+                    };
+                    self.nudge_last(dx, dy);
+                    return;
+                }
+                xkeysym::key::BackSpace | xkeysym::key::Delete
+                    if self.state.link().choice().source == SourceMode::Region =>
+                {
+                    self.pop_last();
+                    return;
+                }
+                _ => {}
             }
         }
         // A press that began before the studio was shown is not the person's

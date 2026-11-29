@@ -635,7 +635,12 @@ impl CaptureStudio {
         let Some(at) = self.receipt_at else {
             return;
         };
-        if self.asking.is_some() || self.recording.is_some() || !self.presentation().is_open() {
+        if self.asking.is_some()
+            || self.recording.is_some()
+            || !self.presentation().is_open()
+            // The person is choosing where the shot goes: its receipt waits for them.
+            || self.layer.borrow().receipt_held()
+        {
             return;
         }
         let shown = if self.receipt_long {

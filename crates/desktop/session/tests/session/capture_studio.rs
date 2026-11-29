@@ -934,3 +934,219 @@ fn a_request_the_app_closes_takes_the_studio_down_and_leaves_nothing_behind() {
         "the next request is answered"
     );
 }
+
+/// The keys the person presses to adjust a selection, as the compositor names them.
+fn keysym(session: &mut Session, keysym: u32) -> u32 {
+    session
+        .compositor()
+        .keycode_for_keysym(keysym)
+        .expect("the layout has the key")
+}
+
+/// The studio's selection, as its reading says what the view draws.
+fn selection(session: &Session) -> serde_json::Value {
+    session
+        .read(STUDIO)
+        .map_or(serde_json::Value::Null, |read| read["selection"].clone())
+}
+
+/// The arrow keys move the area the person drew, a held Shift by ten pixels, and Backspace
+/// takes it away, as they did on the bar this build drew itself.
+#[test]
+fn the_arrow_keys_move_the_area_and_backspace_takes_it_away() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    ask_studio(&mut session, "open", &serde_json::json!({}));
+    until(&mut session, "the bar is up", |session| {
+        session
+            .read(STUDIO)
+            .is_some_and(|read| read["open"] == serde_json::json!(true))
+    });
+    ask_studio(
+        &mut session,
+        "choose",
+        &serde_json::json!({ "source": "region", "regions": ["100,100,200,100"] }),
+    );
+    until(&mut session, "the area is the selection", |session| {
+        selection(session) == serde_json::json!([100, 100, 200, 100])
+    });
+
+    let right = keysym(&mut session, 0xff53);
+    tap(&mut session, right);
+    until(&mut session, "right moves it one pixel", |session| {
+        selection(session) == serde_json::json!([101, 100, 200, 100])
+    });
+    key(&mut session, super::keys::LEFT_SHIFT, true);
+    tap(&mut session, right);
+    key(&mut session, super::keys::LEFT_SHIFT, false);
+    until(&mut session, "Shift and right move it ten", |session| {
+        selection(session) == serde_json::json!([111, 100, 200, 100])
+    });
+    let down = keysym(&mut session, 0xff54);
+    tap(&mut session, down);
+    until(&mut session, "down moves it one pixel", |session| {
+        selection(session) == serde_json::json!([111, 101, 200, 100])
+    });
+    let backspace = keysym(&mut session, 0xff08);
+    tap(&mut session, backspace);
+    until(&mut session, "Backspace takes it away", |session| {
+        selection(session) == serde_json::json!([])
+    });
+}
+
+/// Enter on the person's own bar takes the display, as it did before, whether or not the
+/// person pressed a button.
+#[test]
+fn enter_takes_the_display_on_the_studios_own_bar() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    ask_studio(&mut session, "open", &serde_json::json!({}));
+    until(&mut session, "the bar is up", |session| {
+        session
+            .read(STUDIO)
+            .is_some_and(|read| read["open"] == serde_json::json!(true))
+    });
+    tap(&mut session, super::keys::ENTER);
+    until(&mut session, "the screenshot is kept", |_| {
+        !kept(pictures.path(), "png").is_empty()
+    });
+}
+
+/// A screenshot's receipt stays while the person is choosing where it goes, and goes once
+/// they have, as the bar this build drew itself kept it.
+#[test]
+fn the_receipt_waits_while_the_person_picks_where_it_goes() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    ask_studio(&mut session, "open", &serde_json::json!({}));
+    until(&mut session, "the bar is up", |session| {
+        session
+            .read(STUDIO)
+            .is_some_and(|read| read["open"] == serde_json::json!(true))
+    });
+    ask_studio(
+        &mut session,
+        "screenshot",
+        &serde_json::json!({ "source": "display" }),
+    );
+    until(&mut session, "the shot is kept", |session| {
+        session
+            .read(STUDIO)
+            .is_some_and(|read| !read["kept"].is_null())
+    });
+    ask_studio(&mut session, "choose", &serde_json::json!({ "busy": true }));
+    // Long enough that a receipt nobody is choosing over would have gone.
+    run_for(&mut session, Duration::from_secs(6));
+    assert!(
+        session
+            .read(STUDIO)
+            .is_some_and(|read| read["open"] == serde_json::json!(true)),
+        "the receipt waits while the person picks where the shot goes"
+    );
+    ask_studio(
+        &mut session,
+        "choose",
+        &serde_json::json!({ "busy": false }),
+    );
+    until(
+        &mut session,
+        "the studio goes once the receipt is read",
+        |session| {
+            session
+                .read(STUDIO)
+                .is_some_and(|read| read["open"] == serde_json::json!(false))
+        },
+    );
+}
+
+/// Taking a screenshot, marking it up and keeping the marked picture through the actions
+/// leaves the desktop back, as the capture walk's last step asks: the marked receipt, and the
+/// editor with it, are read and gone.
+#[test]
+fn keeping_a_marked_picture_takes_the_studio_away() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+
+    // The shot is taken from the shell, so its card offers to mark it up.
+    ask_studio(
+        &mut session,
+        "screenshot",
+        &serde_json::json!({ "source": "display" }),
+    );
+    until(&mut session, "the shot's card offers to mark it up", |s| {
+        published_control(s, "Mark up").is_some()
+    });
+    ask_studio(&mut session, "annotate", &serde_json::json!({}));
+    until(&mut session, "the editor shows its toolbar", |s| {
+        published_control(s, "Save copy").is_some() && published_control(s, "Pen tools").is_some()
+    });
+    ask_studio(
+        &mut session,
+        "annotate",
+        &serde_json::json!({
+            "shape": "pen",
+            "color": "#ff0000",
+            "width": 6,
+            "points": ["40,40", "400,40"],
+            "keep": true,
+        }),
+    );
+    until(
+        &mut session,
+        "the studio goes once the marked picture is kept",
+        |s| {
+            s.read(STUDIO)
+                .is_some_and(|read| read["open"] == serde_json::json!(false))
+        },
+    );
+}
+
+/// Choosing adds an area, replaces the last, or sets them all, as the bar's view says what the
+/// person drew.
+#[test]
+fn choosing_adds_and_replaces_the_areas() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    ask_studio(&mut session, "open", &serde_json::json!({}));
+    until(&mut session, "the bar is up", |session| {
+        session
+            .read(STUDIO)
+            .is_some_and(|read| read["open"] == serde_json::json!(true))
+    });
+    ask_studio(
+        &mut session,
+        "choose",
+        &serde_json::json!({ "source": "region", "regions": ["100,100,50,50"], "mode": "set" }),
+    );
+    until(&mut session, "one area is set", |session| {
+        selection(session) == serde_json::json!([100, 100, 50, 50])
+    });
+    ask_studio(
+        &mut session,
+        "choose",
+        &serde_json::json!({ "regions": ["200,100,50,50"], "mode": "add" }),
+    );
+    until(&mut session, "an area is added", |session| {
+        selection(session) == serde_json::json!([100, 100, 50, 50, 200, 100, 50, 50])
+    });
+    ask_studio(
+        &mut session,
+        "choose",
+        &serde_json::json!({ "regions": ["300,100,50,50"], "mode": "replace-last" }),
+    );
+    until(&mut session, "the last area is replaced", |session| {
+        selection(session) == serde_json::json!([100, 100, 50, 50, 300, 100, 50, 50])
+    });
+}

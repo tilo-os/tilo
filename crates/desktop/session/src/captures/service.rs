@@ -38,7 +38,11 @@ impl CapturesService {
 
     /// What the studio shows now.
     fn shown(&self) -> Shown {
-        shown(&self.studio.link().scene(), self.studio.presentation())
+        shown(
+            &self.studio.link().scene(),
+            self.studio.presentation(),
+            &self.studio.link().choice(),
+        )
     }
 }
 

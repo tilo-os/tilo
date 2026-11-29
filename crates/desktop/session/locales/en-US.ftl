@@ -1552,6 +1552,7 @@ capture-failed-not-opened = { $path } could not be opened: { $why }
 
 captures = Capture studio
 so-tilo-captures-annotate = Annotate the last screenshot
+so-tilo-captures-choose = Choose what the bar makes
 so-tilo-captures-open = Open Capture studio
 so-tilo-captures-pause-recording = Pause recording
 so-tilo-captures-record = Record the screen

@@ -19,6 +19,52 @@ use tilo_ui_capture::{
 };
 use ui::vello::kurbo::Rect;
 
+/// What the bar is making.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Output {
+    /// A screenshot.
+    #[default]
+    Screenshot,
+    /// A recording.
+    Recording,
+    /// A live picture in a picture, which the share stack owns.
+    Pip,
+}
+
+/// What the person picked on the bar, as the view last said it: what the keys that take a
+/// capture act on, and the areas the selector outlines.
+#[derive(Clone, Debug)]
+pub struct Choice {
+    /// What to make.
+    pub output: Output,
+    /// What of the desktop.
+    pub source: SourceMode,
+    /// Every area drawn, in the display's logical pixels.
+    pub regions: Vec<Rect>,
+    /// Whether the pointer is drawn into what is captured.
+    pub pointer: bool,
+    /// What sound a recording takes.
+    pub audio: AudioCaptureMode,
+    /// Where a screenshot goes.
+    pub destination: CaptureDestination,
+    /// The bar waits on the person to pick where a screenshot goes.
+    pub busy: bool,
+}
+
+impl Default for Choice {
+    fn default() -> Self {
+        Self {
+            output: Output::Screenshot,
+            source: SourceMode::Display,
+            regions: Vec::new(),
+            pointer: false,
+            audio: AudioCaptureMode::None,
+            destination: CaptureDestination::File,
+            busy: false,
+        }
+    }
+}
+
 /// How a capture is made: what of the desktop, and which parts of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Take {
@@ -443,6 +489,8 @@ struct Shared {
     /// The picture the markup editor draws on, once: the session reads it
     /// back off the last screenshot's file.
     markup: Option<MarkupImage>,
+    /// What the person picked on the bar, as the view last said it.
+    choice: Choice,
     /// What says the studio's layer owes a frame: a new scene, a picture to
     /// mark up, or the bar put up.
     dirty: Option<Rc<std::cell::Cell<bool>>>,
@@ -520,6 +568,18 @@ impl Link {
     #[must_use]
     pub fn open_on_mode(&self) -> Option<CaptureMode> {
         self.shared.borrow().opens_on
+    }
+
+    /// What the person picked on the bar.
+    #[must_use]
+    pub fn choice(&self) -> Choice {
+        self.shared.borrow().choice.clone()
+    }
+
+    /// Change what the person picked on the bar: the keys that take a capture act on it.
+    pub fn update_choice(&self, change: impl FnOnce(&mut Choice)) {
+        change(&mut self.shared.borrow_mut().choice);
+        self.changed();
     }
 
     /// Hand the markup editor the picture `image` draws on, and wake the

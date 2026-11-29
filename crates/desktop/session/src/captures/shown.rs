@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::captures::link::{Failure, Finished, Kept, Recording, Refusal, Scene, Sent};
+use crate::captures::link::{Choice, Failure, Finished, Kept, Recording, Refusal, Scene, Sent};
 use crate::captures::presentation::Presentation;
 
 /// What the capture studio shows now, as its view reads it.
@@ -39,6 +39,9 @@ pub struct Shown {
     /// The area a recording takes, as `x, y, width, height` in turn for each, in the
     /// desktop's logical pixels: empty while nothing records.
     pub scope: Vec<i32>,
+    /// The areas the person drew on the bar, as `x, y, width, height` in turn for each, in
+    /// the display's own logical pixels: what the selector outlines and the keys adjust.
+    pub selection: Vec<i32>,
     /// Whether the machine's own sound and a microphone may be taken.
     pub system_audio: bool,
     pub microphone: bool,
@@ -165,7 +168,7 @@ pub struct FailedShown {
 }
 
 /// The studio as `scene` says it, shown now by `presentation`.
-pub(crate) fn shown(scene: &Scene, presentation: &Presentation) -> Shown {
+pub(crate) fn shown(scene: &Scene, presentation: &Presentation, choice: &Choice) -> Shown {
     Shown {
         open: presentation.is_drawn(),
         opening: presentation.openings(),
@@ -184,6 +187,18 @@ pub(crate) fn shown(scene: &Scene, presentation: &Presentation) -> Shown {
             None => String::new(),
         },
         scope: scene.scope.iter().flatten().copied().collect(),
+        selection: choice
+            .regions
+            .iter()
+            .flat_map(|region| {
+                [
+                    region.x0 as i32,
+                    region.y0 as i32,
+                    region.width() as i32,
+                    region.height() as i32,
+                ]
+            })
+            .collect(),
         windows: scene
             .windows
             .iter()
@@ -383,7 +398,7 @@ mod tests {
     fn reading(scene: &Scene) -> Shown {
         let studio = Studio::default();
         studio.presentation().open(false);
-        shown(scene, studio.presentation())
+        shown(scene, studio.presentation(), &Choice::default())
     }
 
     /// The reading says what the bar shows: the shot it kept, the recording that
