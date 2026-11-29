@@ -1,0 +1,11 @@
+reason = "Calendar is a tilolang package: the Rust app that ran from libtilo_calendar_engine.so left, and its first budget is the tapp the app-sizes runs measured, plus headroom (3,069,440 bytes on x86_64 and 3,069,952 on aarch64). Remote Desktop grew past its budget by 24,064 bytes on both architectures, the same bytes in each build."
+run = "r99490c3fbe"
+
+[ported."so.tilo.calendar"]
+x86_64 = 3069440
+aarch64 = 3069952
+engine = "libtilo_calendar_engine.so"
+
+[apps."so.tilo.remote"]
+x86_64 = 65536
+aarch64 = 65536

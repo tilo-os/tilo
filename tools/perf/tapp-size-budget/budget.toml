@@ -84,8 +84,8 @@ x86_64 = 720896
 aarch64 = 720896
 
 [apps."so.tilo.calendar"]
-x86_64 = 2621440
-aarch64 = 2031616
+x86_64 = 3145728
+aarch64 = 3145728
 
 [apps."so.tilo.camera"]
 x86_64 = 1703936
