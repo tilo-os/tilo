@@ -2431,8 +2431,6 @@ impl Daemon {
         if let Some(account) = cached {
             return Some(account);
         }
-        let person = tilo_server_protocol::servers::person_workspace_id(&self.cert.user_public_key);
-        let person_key = self.cert.user_public_key;
         let home = self.home.get().await?;
         let server = home.server_address.as_ref()?;
         let account = Arc::new(super::account::Account::at(
@@ -2441,79 +2439,9 @@ impl Daemon {
             &home.workspace,
         ));
         // The person's own workspace, whose roster lists every device of theirs, is the first
-        // this device keeps: their home takes it in at the server that login names, by the
-        // certificate their root signed, so it is here already on a device that just joined.
-        // Where it is kept on another of their devices, their list says where; a device that
-        // keeps none of it reads none of the list, so the entry above is what this asks for
-        // first. The device that keeps that list may not answer yet (it starts beside this one,
-        // or is away), so it is asked again, less often each time, for as long as this account
-        // is the one this part asks.
-        let (own, asked) = (Arc::downgrade(&self.workspaces), Arc::downgrade(&account));
-        tilo_rt::part().handle().spawn(async move {
-            let Some(own_workspace) = WorkspaceId::parse(&person) else {
-                return;
-            };
-            let mut pause = PERSONS_WORKSPACE_FIRST_PAUSE;
-            loop {
-                let (Some(own), Some(asked)) = (own.upgrade(), asked.upgrade()) else {
-                    return;
-                };
-                // A device confined to one workspace keeps no copy of its person's own.
-                if own.confined().is_some() || own.keeps(own_workspace).await {
-                    return;
-                }
-                // The part's stop ends an ask on its way too: a host that is away holds the
-                // answer, and the part that starts next asks again.
-                let mut stops = own.copies().stops_changed();
-                if *stops.borrow() {
-                    return;
-                }
-                let attempt = async {
-                    match asked
-                        .listed(&person_key, &WorkspaceLabels::new(), Some(&person))
-                        .await
-                    {
-                        Ok(listed) => match listed
-                            .workspaces
-                            .first()
-                            .map(tilo_server_protocol::workspaces::ListedWorkspace::entered_at)
-                        {
-                            Some(Ok(hint)) => own
-                                .copies()
-                                .hold_as_member(own_workspace, &hint)
-                                .await
-                                .map(drop),
-                            Some(Err(why)) => Err(why),
-                            None => Err("the person's list does not name it yet".to_owned()),
-                        },
-                        Err(why) => Err(why),
-                    }
-                };
-                let entered = tokio::select! {
-                    entered = attempt => entered,
-                    _ = stops.changed() => return,
-                };
-                let Err(why) = entered else {
-                    return;
-                };
-                tracing::warn!(
-                    %why,
-                    retry_in_s = pause.as_secs(),
-                    "the person's own workspace is not kept here yet"
-                );
-                drop(asked);
-                // Waited out, ending at once when the part stops.
-                tokio::select! {
-                    () = tokio::time::sleep(pause) => {}
-                    _ = stops.changed() => {}
-                }
-                if own.copies().stopped() {
-                    return;
-                }
-                drop(own);
-                pause = pause.saturating_mul(2).min(PERSONS_WORKSPACE_LONGEST_PAUSE);
-            }
-        });
+        // this device keeps: the home takes it in at the server that login names, by the
+        // certificate their root signed, and the enter that takes it in asks again until it is
+        // here (`super::home::entered_while_running`).
         Some(Arc::clone(
             self.account.lock_recover().get_or_insert(account),
         ))
