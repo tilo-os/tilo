@@ -2027,6 +2027,13 @@ impl Namespace {
         self.entry(id).filter(|_| self.reaches_root(id))
     }
 
+    /// The content hash and size of node `id` when [`Self::entry_for_node`] has it a file: read
+    /// without its name, parent and author, which a count of the tree's files does not need.
+    pub fn file_for_node(&self, id: &str) -> Option<(Option<Hash>, u64)> {
+        let meta = self.node_meta(id)?;
+        (meta.kind == NodeKind::File && self.reaches_root(id)).then_some((meta.hash, meta.size))
+    }
+
     /// Resolve the current kernel inode for a stable CRDT node identity.
     pub fn inode_for_node(&mut self, id: &str) -> Option<u64> {
         self.entry_for_node(id)?;

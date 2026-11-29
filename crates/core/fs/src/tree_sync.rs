@@ -1809,10 +1809,7 @@ async fn files_of(
     in_turns(namespace, ids, COUNT_BATCH, |namespace, id| {
         // A text document (a `.md`, an `.odt`) is a file whose content the tree holds itself,
         // by no hash: a file all the same.
-        namespace
-            .entry_for_node(&id)
-            .filter(|entry| entry.kind == crate::namespace::NodeKind::File)
-            .map(|entry| (entry.hash, entry.size))
+        namespace.file_for_node(&id)
     })
     .await
 }
