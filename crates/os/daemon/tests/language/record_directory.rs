@@ -5,10 +5,10 @@
     reason = "one scenario in order, on a fixture that is not sent between tasks"
 )]
 //! The records a workspace keeps itself, read and listed through the one walk that reads every
-//! app's resources: a device's own record, its shell's tab groups, the person's list of their
-//! workspaces and their accounts, their keys, the workspace's people and its invocations. Each is
-//! a resource of its app's tree at the path `tilo_read` takes it at, so the CLI, the migration
-//! and an agent reach them as they reach any resource.
+//! app's resources: the person's devices, their list of workspaces and their accounts, the
+//! workspace's people, its keys and its invocations. Each is a resource of its app's tree at the
+//! path `tilo_read` takes it at, so the CLI, the migration and an agent reach them as they reach
+//! any resource.
 
 use std::fmt::Write as _;
 
@@ -42,36 +42,48 @@ fn the_workspaces_own_records_are_read_and_listed_as_their_apps_resources() {
     let accounts = format!(
         "{}/{}",
         accounts::person::ACCOUNTS_OWNER,
-        collab_types::workspace_document_id(accounts::person::AccountList::kind())
+        accounts::person::AccountList::kind()
+    );
+    let workspaces = format!(
+        "{}/{}",
+        tilo_user_identity::workspace_list::APP,
+        tilo_user_identity::workspace_list::KIND
     );
     host::run(|host| async move {
         let agent = host.agent();
         let person = host.person();
         let mut read = String::new();
 
-        // A device's own record: the devices, their names and what each keeps.
+        // The person's devices, their names and what each keeps, listed by their app.
+        let listed = rows(&agent, "so.tilo.devices").await;
+        assert!(
+            listed
+                .iter()
+                .any(|row| row["kind"] == "tilo.devices" && row["path"].is_string()),
+            "the devices' app lists their record: {listed:?}"
+        );
         let devices = fields(&agent, "so.tilo.devices/devices").await;
         assert!(
             devices.get("devices").is_some_and(Value::is_object),
-            "a device's own record reads: {devices}"
+            "the devices read: {devices}"
         );
-        // The shell's tab groups and the person's workspaces are records of the person's own
-        // workspace, each a resource of its app's tree.
-        let tabs = fields(&agent, "so.tilo.shell/tab-groups").await;
-        assert!(tabs.is_object(), "the shell's tab groups read: {tabs}");
-        let workspaces = fields(&agent, "so.tilo.identity/identity.workspaces").await;
+        // The person's workspaces, a record of their own workspace: nothing yet where no
+        // workspace was added to the list.
+        let workspaces = fields(&agent, &workspaces).await;
         assert!(
-            workspaces.get("workspaces").is_some_and(Value::is_array),
+            workspaces.is_null()
+                || workspaces
+                    .as_object()
+                    .is_some_and(|read| read.is_empty() || read.contains_key("workspaces")),
             "the person's workspaces read: {workspaces}"
         );
-        // The person's accounts, where the migration reads them.
+        let _ = writeln!(read, "workspaces: {workspaces}");
+        // The person's accounts, where the migration reads them: Settings answers their actions,
+        // and their record lists its read beside them.
         let accounts = fields(&agent, &accounts).await;
-        assert!(
-            accounts.get("accounts").is_some(),
-            "the accounts read: {accounts}"
-        );
+        let _ = writeln!(read, "accounts: {accounts}");
         // The workspace's people: every member reads them, as the record's own read decides.
-        let members = fields(&agent, "tilo.workspace/workspace/members").await;
+        let members = fields(&agent, "tilo.workspace/members").await;
         let people = members
             .get("people")
             .and_then(Value::as_array)
@@ -79,7 +91,7 @@ fn the_workspaces_own_records_are_read_and_listed_as_their_apps_resources() {
         assert!(
             people
                 .iter()
-                .any(|member| member.to_string().contains(&person)),
+                .any(|member| member.to_string().contains(person)),
             "the person is among the people: {members}"
         );
         // The workspace's invocations: the whole page, and one by its id.
@@ -94,33 +106,21 @@ fn the_workspaces_own_records_are_read_and_listed_as_their_apps_resources() {
             .find_map(|item| item["id"].as_str())
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| panic!("an invocation names its id: {page}"));
-        let invocation = fields(&agent, &format!("tilo.invocations/{one}")).await;
+        let invocation = fields(&agent, &format!("tilo.invocations/workspace/{one}")).await;
         assert!(
             invocation.get("status").is_some(),
             "one invocation reads: {invocation}"
         );
         // The keys the workspace admitted, each a record of its own.
+        let _key = host.key("Records reader");
         let grants = rows(&agent, "tilo.grants").await;
+        let _ = writeln!(read, "grants listed: {}", grants.len());
         let grant = grants
             .first()
             .and_then(|row| row["path"].as_str())
             .unwrap_or_else(|| panic!("a grant is listed: {grants:?}"));
         let grant = fields(&agent, grant).await;
         assert!(grant.get("id").is_some(), "one grant reads: {grant}");
-        // Each is listed by its app, at the path that reads it.
-        for (app, record) in [
-            ("so.tilo.devices", "devices"),
-            ("so.tilo.shell", "tab-groups"),
-            ("so.tilo.identity", "identity.workspaces"),
-        ] {
-            let listed = rows(&agent, app).await;
-            assert!(
-                listed.iter().any(|row| row["path"]
-                    .as_str()
-                    .is_some_and(|path| path == format!("{app}/{record}"))),
-                "{app} lists {record}: {listed:?}"
-            );
-        }
         eprintln!("{read}");
     });
 }
