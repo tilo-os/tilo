@@ -3929,7 +3929,9 @@ fn fit_of(header: &Header) -> HeaderFit {
         .actions
         .iter()
         .enumerate()
-        .filter_map(|(index, action)| button_of(&**action).is_none().then_some(index))
+        .filter_map(|(index, action)| {
+            (button_of(&**action).is_none() || change_mark(&**action)).then_some(index)
+        })
         .collect();
     HeaderFit {
         capable,
@@ -3979,6 +3981,28 @@ pub fn hosted_toolbar(action: &dyn Widget) -> bool {
     let mut children = action.children().into_iter();
     match (children.next(), children.next()) {
         (Some(only), None) => hosted_toolbar(only),
+        _ => false,
+    }
+}
+
+/// Whether a header action is a window's change mark: a control the row cannot fold what it
+/// holds, since what its faces count and open has no row of a menu's. It keeps its place, as a
+/// view switch does, whatever room the row has.
+pub fn change_mark(action: &dyn Widget) -> bool {
+    if action
+        .as_any()
+        .is_some_and(|any| any.is::<tilo_ui::widget::ChangeMark>())
+    {
+        return true;
+    }
+    if tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::Decorated>(action)
+        .is_some_and(|inner| change_mark(inner.decorated()))
+    {
+        return true;
+    }
+    let mut children = action.children().into_iter();
+    match (children.next(), children.next()) {
+        (Some(only), None) => change_mark(only),
         _ => false,
     }
 }

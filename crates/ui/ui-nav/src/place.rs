@@ -191,7 +191,9 @@ fn place_header(
         if let Some(index) = index_of(Part::Action(column, i)) {
             let widget = ctx.widget(index);
             let strip = widget.is_some_and(super::hosted_toolbar);
-            let control = widget.is_some_and(|action| super::button_of(action).is_none());
+            let control = widget.is_some_and(|action| {
+                super::button_of(action).is_none() || super::change_mark(action)
+            });
             let (w, h) = measure(ctx, index, Some(avail))?;
             // A control the row cannot fold (a File menu) stands at least the row's own square: a
             // bound narrower than its button would cut the button the row stands, and a press
