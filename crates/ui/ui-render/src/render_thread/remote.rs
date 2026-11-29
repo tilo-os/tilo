@@ -152,7 +152,7 @@ impl Session {
             return Err("the render service did not welcome this app".to_owned());
         };
         tilo_startup_metrics::mark("remote-render-connect-done");
-        super::DRAWS_ON_CPU.store(renderer.device_type == "Cpu", Ordering::Relaxed);
+        tilo_ui_base::gpu::DRAWS_ON_CPU.store(renderer.device_type == "Cpu", Ordering::Relaxed);
         tilo_ui_base::diag!(
             "{} window adapter {:?} type={} backend={} driver={:?} via=render-service",
             tilo_ui_base::gpu::ADAPTER_LINE_PREFIX,

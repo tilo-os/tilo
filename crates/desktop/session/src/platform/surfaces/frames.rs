@@ -752,12 +752,13 @@ fn covered(regions: &[Region]) -> Option<Region> {
 /// and it is the machine's answer rather than any one surface's: said once,
 /// where a surface built on a machine without a GPU to draw on would otherwise
 /// repeat it for every surface and every resize.
-fn draws_on_gpu() -> bool {
+pub(crate) fn draws_on_gpu() -> bool {
     static DRAWS_ON_GPU: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *DRAWS_ON_GPU.get_or_init(|| {
         let gpu = tilo_ui_base::offscreen::shared_adapter_info()
             .is_some_and(|adapter| !tilo_ui_base::gpu::rasterizes_on_cpu(&adapter));
         if !gpu {
+            tilo_ui_base::gpu::DRAWS_ON_CPU.store(true, std::sync::atomic::Ordering::Relaxed);
             tracing::info!(
                 "surface apps' frames are drawn on the CPU: this machine has no GPU to draw them on"
             );

@@ -1685,7 +1685,8 @@ impl App {
                 .with_reduce_motion(self.accessibility.a11y.reduce_motion)
             }
         };
-        self.theme.reduce_transparency |= self.accessibility.without_backdrops;
+        self.theme.reduce_transparency |= self.accessibility.without_backdrops
+            || tilo_ui_base::gpu::DRAWS_ON_CPU.load(std::sync::atomic::Ordering::Relaxed);
         self.theme = self.theme.clone().for_pointer(self.input.interaction);
         if crate::window_toolbar::floats() {
             self.theme = self.theme.clone().as_card();

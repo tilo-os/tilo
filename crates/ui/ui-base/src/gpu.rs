@@ -181,6 +181,11 @@ pub fn requested_texture_limit() -> u32 {
     Limits::default().max_texture_dimension_2d
 }
 
+/// Whether this process's frames are drawn on the CPU (by its render thread, the render service
+/// or the session's compositor): every window it draws then draws as under Reduce transparency,
+/// since blurring what lies below floating material there costs seconds a frame.
+pub static DRAWS_ON_CPU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Whether a host on this adapter rasterizes its frames on the CPU (`tilo_ui_render::cpu_raster`) and uploads
 /// the pixels, instead of running vello's compute pipelines on an emulated GPU: a SwiftShader page
 /// draws its first frame this way before any pipeline compiles.

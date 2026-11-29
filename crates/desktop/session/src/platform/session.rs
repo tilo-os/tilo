@@ -305,6 +305,9 @@ impl Session {
         })
         .map_err(|error| tracing::warn!(%error, "settings are not watched"))
         .ok();
+        // The session's own surfaces draw on the CPU where it has no GPU, and then as under Reduce
+        // transparency: known before the first theme its parts wear is built.
+        crate::platform::surfaces::draws_on_gpu();
         let mut presentation = (options.presentation)();
         tilo_startup_metrics::mark("session-presentation-done");
         let overview: Rc<Cell<bool>> = Rc::default();

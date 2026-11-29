@@ -634,7 +634,10 @@ pub fn resolve_theme_layers(stack: &ThemeLayerStack) -> Theme {
         .with_ui_scale(access.ui_scale)
         .with_text_scale(access.text_scale)
         .with_reduce_motion(access.reduce_motion)
-        .with_reduce_transparency(access.reduce_transparency)
+        .with_reduce_transparency(
+            access.reduce_transparency
+                || crate::gpu::DRAWS_ON_CPU.load(std::sync::atomic::Ordering::Relaxed),
+        )
 }
 
 /// The person's finish over the resolved theme: their face for the theme's, their accent

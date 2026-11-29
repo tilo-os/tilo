@@ -3,14 +3,10 @@
 //! asks the same question on every target.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use winit::window::Window;
 
 use super::RenderThreadHandle;
-
-/// Never: no render service exists on this target, so no service draws a frame on its CPU either.
-pub static DRAWS_ON_CPU: AtomicBool = AtomicBool::new(false);
 
 /// Never: no render service exists on this target.
 pub fn requested() -> bool {

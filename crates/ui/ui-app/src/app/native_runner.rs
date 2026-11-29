@@ -5129,7 +5129,7 @@ impl AppHandler {
                 window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
-                if tilo_ui_render::render_thread::DRAWS_ON_CPU.load(Ordering::Relaxed) {
+                if tilo_ui_base::gpu::DRAWS_ON_CPU.load(Ordering::Relaxed) {
                     self.app.draw_without_backdrops();
                 }
                 self.handle_redraw_requested(window);
