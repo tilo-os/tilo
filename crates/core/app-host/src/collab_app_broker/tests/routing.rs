@@ -166,6 +166,100 @@ async fn an_effects_follow_up_names_the_root_its_window_published_under_an_alias
         .await;
 }
 
+/// A press the window composed before it mounted the component again goes to the broker after
+/// the remount moved the resource's alias: the action is found on the alias the window publishes
+/// now, and is delivered there, not refused as an action nobody offers.
+#[tokio::test(flavor = "current_thread")]
+async fn a_press_composed_before_a_remount_reaches_the_alias_published_now() {
+    use tilo_actions::remote::{
+        Caller, InvokeArgument, InvokeRequest, OWN_PROVIDER, RemoteActionTarget,
+    };
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = local_directory_fixture();
+            let logical = "workspace:atlas";
+            let alias = |mount: &str| {
+                format!(
+                    "{}fixture-host:{mount}:{}",
+                    tilo_actions::BOUND_RESOURCE_PREFIX,
+                    hex::encode(logical)
+                )
+            };
+            let (before, now) = (alias("root-1"), alias("root-2"));
+            let action_at = |resource: &str| {
+                let mut published =
+                    published_directory_action(&fixture.directory_state.borrow().row())
+                        .expect("the directory's row names an action");
+                published.resource = resource.to_owned();
+                published.semantic_identity = tilo_actions::ResourceSemanticIdentity::new(
+                    published.resource_kind.clone(),
+                    logical,
+                );
+                published
+            };
+            let publish = |actions| PublishedSurface {
+                peer_id: fixture.peer_id,
+                app_id: fixture.route.app_id.clone(),
+                route: fixture.route.clone(),
+                actions,
+                live: true,
+            };
+            // The window mounted the component again: the alias carrying its action moved.
+            fixture
+                .state
+                .publishers
+                .surfaces
+                .lock()
+                .unwrap()
+                .insert(fixture.peer_id, publish(vec![action_at(&before)]));
+            fixture
+                .state
+                .publishers
+                .surfaces
+                .lock()
+                .unwrap()
+                .insert(fixture.peer_id, publish(vec![action_at(&now)]));
+            // The press carries the address its control was composed with, before the remount.
+            let press = |resource: &str| InvokeRequest {
+                asks: false,
+                invocation: tilo_actions::InvocationId::new(),
+                target: RemoteActionTarget {
+                    provider: OWN_PROVIDER.into(),
+                    address: tilo_actions::ActionAddress::new(resource, "open"),
+                },
+                argument: InvokeArgument::None,
+                context: None,
+                confirmation: None,
+                revision: None,
+                on_behalf_of: None,
+                wait_ms: None,
+                appearance: None,
+                signed: None,
+            };
+            let caller =
+                Caller::local_person("fixture-owner").in_workspace(fixture.cluster_id.clone());
+            let request = press(&before);
+            let pending =
+                fixture
+                    .state
+                    .action_invoke(&caller, Some(fixture.peer_id), None, &request);
+            let receipt = fixture
+                .drive(pending)
+                .await
+                .expect("the press composed before the remount is admitted");
+            assert_eq!(receipt.invocation, request.invocation);
+            let delivered = fixture
+                .take_invocation()
+                .expect("the app's connection is sent the press");
+            assert_eq!(
+                delivered.resource, now,
+                "the app receives the resource under the alias it publishes now"
+            );
+            assert_eq!(delivered.action, "open");
+        })
+        .await;
+}
+
 /// The workspace's membership for a native subscriber is its `workspace/members` resource, kept
 /// by the store: the context tells it when that resource may have moved and never carries the
 /// members itself, and app-authored context never reaches a native subscriber.
