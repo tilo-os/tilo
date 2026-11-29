@@ -306,7 +306,7 @@ impl FirstWorkspace {
 /// The name the person's own workspace is founded with: the name their identity goes by, and,
 /// before they gave one, their account's, which a new person takes as theirs. Never no name: the
 /// workspace is theirs to rename like any other.
-fn founded_name() -> String {
+pub(super) fn founded_name() -> String {
     super::services::device_root_record().map_or_else(
         |_| tilo_identity::provisioning::login_account_display_name(),
         |record| tilo_identity::store::person_display_name(&record),

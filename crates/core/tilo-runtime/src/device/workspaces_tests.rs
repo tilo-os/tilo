@@ -688,7 +688,14 @@ async fn the_computer_that_made_the_root_founds_the_persons_workspace_once() {
         .iter()
         .map(|held| (held.id().to_string(), held.name.clone()))
         .collect();
-    assert_eq!(listed, [(founded.clone(), "Home".to_owned())]);
+    assert_eq!(
+        listed,
+        [(
+            founded.clone(),
+            crate::device::first_workspace::founded_name()
+        )],
+        "it is named as its person goes by"
+    );
     let started_again = FirstWorkspace::open(own, None);
     assert_eq!(started_again.get(), Some(founded.as_str()));
 }
