@@ -389,9 +389,14 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
         test_host_holding_as_member(dir.path(), &phone_key, &phone_cert, keys.clone()).await;
     let phone = phone_host.workspaces();
     assert!(sealed(phone.clone()).await, "the list is still arriving");
-    // A workspace kept here that the person did not join here, as one entered at someone's site
-    // is: their list never names it.
-    let site = workspaces.create("Elsewhere").await.unwrap().workspace;
+    // A workspace kept here that the person did not join here, as one made at a site of theirs
+    // is: their list never names it. It is founded without the list, which only the device that
+    // founded their own workspace writes, and this is not it.
+    let site = workspaces
+        .create_workspace("Elsewhere", None)
+        .await
+        .unwrap()
+        .workspace;
     workspaces
         .enter(&site, (&phone_cert, &phone_key))
         .await
