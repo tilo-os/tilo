@@ -208,16 +208,25 @@ pub fn answer(
         .ok()
         .flatten()
         .ok_or_else(|| Asked::Offline("the daemon did not answer".to_owned()))?
-        .map_err(|error| match error {
-            ActionCallError::Unavailable { reason } => Asked::Offline(reason),
-            other => Asked::Refused(other.own_words()),
-        })?;
+        .map_err(not_answered)?;
     match receipt.status {
         ReceiptStatus::Completed { output } => Ok(output.value.unwrap_or_default()),
         ReceiptStatus::Failed { error } => Err(Asked::Refused(error.message)),
-        ReceiptStatus::Rejected { error } => Err(Asked::Refused(error.own_words())),
+        // A call the daemon could not take now is asked again, on a new connection, however it
+        // was told: a connection opened before this computer had its person is told so once it
+        // has one, and the connection made again reaches them.
+        ReceiptStatus::Rejected { error } => Err(not_answered(error)),
         ReceiptStatus::Cancelled { .. } => Err(Asked::Refused("The call was stopped".to_owned())),
         ReceiptStatus::Accepted => Err(Asked::Offline("the daemon did not answer yet".to_owned())),
+    }
+}
+
+/// Why a call was not answered: the daemon could not take it now ([`Asked::Offline`]), or refused
+/// it.
+fn not_answered(error: ActionCallError) -> Asked {
+    match error {
+        ActionCallError::Unavailable { reason } => Asked::Offline(reason),
+        other => Asked::Refused(other.own_words()),
     }
 }
 
@@ -524,5 +533,37 @@ fn credential_of(answered: &Value) -> cloud_source::Result<Credential> {
             expires,
         }),
         _ => Err(cloud_source::Error::Unauthorized),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Asked, answer};
+    use tilo_actions::InvocationId;
+    use tilo_actions::remote::{ActionCallError, InvocationReceipt, Pending, ReceiptStatus};
+
+    fn rejected(error: ActionCallError) -> Result<serde_json::Value, Asked> {
+        answer(Pending::ready(Ok(InvocationReceipt {
+            invocation: InvocationId::new(),
+            status: ReceiptStatus::Rejected { error },
+        })))
+    }
+
+    /// A call the daemon could not take now is asked again on a new connection, whether it was
+    /// told so as the call's error or in its rejected receipt: a connection the daemon opened
+    /// before this computer had its person is told so once it has one, in a receipt.
+    #[test]
+    fn a_call_the_daemon_could_not_take_now_is_asked_again() {
+        let unavailable = rejected(ActionCallError::Unavailable {
+            reason: "connect again".to_owned(),
+        });
+        assert!(
+            matches!(unavailable, Err(Asked::Offline(ref reason)) if reason == "connect again"),
+            "{unavailable:?}"
+        );
+        let refused = rejected(ActionCallError::Refused {
+            reason: "not yours".to_owned(),
+        });
+        assert!(matches!(refused, Err(Asked::Refused(_))), "{refused:?}");
     }
 }
