@@ -1196,15 +1196,16 @@ fn drop_unreadable_certificates_of_held_root(identity_dir: &Path, paths: &Identi
 /// The owner key is shared by every OS user on a machine.  An `exists` check
 /// followed by a normal write lets two first logins both observe an empty path
 /// and lets the later write replace the first owner's key.  Write the complete
-/// candidate to a same-directory temporary file, then hard-link it into its
-/// final name: link creation is an atomic no-clobber claim on the target
-/// directory entry.  A competing caller reads (and therefore validates) the
-/// winner rather than ever replacing it.
+/// candidate to a same-directory temporary file, then move it into its final
+/// name without replacing one: the no-replace move is an atomic claim on the
+/// target directory entry.  A competing caller reads (and therefore validates)
+/// the winner rather than ever replacing it.
 ///
-/// A hard link is deliberately used instead of `rename`: `rename` atomically
-/// replaces an existing target, which is exactly the election race we must
-/// avoid.  Tilo stores this identity tree on a local Linux filesystem, where
-/// hard links are available and both paths share a directory/filesystem.
+/// A plain `rename` is deliberately not used: it replaces an existing target,
+/// which is exactly the election race we must avoid.  Neither is a hard link,
+/// which claims the name the same way but is refused on some systems Tilo runs
+/// on: a phone's `SELinux` policy denies `link` on the app's own files, so a
+/// claim published that way is a founding that cannot finish there.
 fn claim_device_owner(path: &Path, root_public: &[u8; 32]) -> io::Result<bool> {
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(
@@ -1223,15 +1224,18 @@ fn claim_device_owner(path: &Path, root_public: &[u8; 32]) -> io::Result<bool> {
     }
 
     let temp = create_owner_claim_temp(parent, root_public)?;
-    let claim = fs::hard_link(&temp, path);
-    // The final path is the claim.  The temp link contains no secret and is
-    // removed in all outcomes; a removal error must not obscure a successful
-    // (or failed) election result.
+    // The temporary file is complete and synced; moving it publishes the claim.  A competing
+    // claim that took the name first answers `AlreadyExists` below, and is read rather than
+    // replaced.
+    let claim = tilo_files::native::rename_file_noreplace(&temp, path).map(drop);
+    // Renamed, the temporary name is gone; when the claim lost or failed it is removed.  The
+    // temporary file contains no secret, and a removal error must not obscure the election's
+    // result.
     let _ = fs::remove_file(&temp);
 
     match claim {
         Ok(()) => {
-            // `hard_link` made the complete, synced file visible.  Sync its
+            // The no-replace move made the complete, synced file visible.  Sync its
             // parent before treating the election as successful, so the
             // winner's directory entry survives a sudden power loss.
             tilo_files::native::atomic::sync_directory(parent)?;
