@@ -658,7 +658,7 @@ pub(crate) mod tests;
 /// " (deleted)" kept) and the SHA-256 of the bytes running there, cached by the identity the
 /// image's file has, `(device, inode, mtime, mtime's nanoseconds, size)`: another binary at the
 /// same path is another image, hashed anew.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub(crate) fn image_of(pid: u32) -> Option<(String, [u8; 32])> {
     use sha2::Digest as _;
     use std::os::unix::fs::MetadataExt as _;
@@ -702,7 +702,7 @@ pub(crate) fn image_of(pid: u32) -> Option<(String, [u8; 32])> {
 
 /// No kernel here names a running process's image: a program is known by the path it was started
 /// from, and a grant or seat that binds its bytes refuses it.
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn image_of(_pid: u32) -> Option<(String, [u8; 32])> {
     None
 }
