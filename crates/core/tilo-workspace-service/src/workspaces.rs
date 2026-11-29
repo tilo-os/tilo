@@ -1223,6 +1223,11 @@ struct WorkspacesInner {
     /// Whether this server is about to restart and hands its work to the
     /// other holders: it takes and renews no lease ([`Workspaces::drain`]).
     draining: std::sync::atomic::AtomicBool,
+    /// How many passes this host made over its person's list ([`servers::keeping::keep_listed`]),
+    /// for the test that a burst of writes is read by a pass per pass it spans, not one each: a
+    /// count of the process's passes would take in the passes of every other test's host.
+    #[cfg(test)]
+    list_passes: std::sync::atomic::AtomicU64,
     /// Whether the part that served on this service has ended: every copy of it a task still
     /// holds builds, numbers and keeps no change any more, and the part that starts next opens
     /// these stores as the device's one writer ([`Workspaces::stop`]).
@@ -1840,6 +1845,8 @@ impl Workspaces {
                 #[cfg(any(test, feature = "test-support"))]
                 frame_piece_bytes: std::sync::atomic::AtomicUsize::new(0),
                 draining: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                list_passes: std::sync::atomic::AtomicU64::new(0),
                 stopped: std::sync::atomic::AtomicBool::new(false),
                 stops: tokio::sync::watch::channel(false).0,
                 kept_workspaces: tokio::sync::watch::channel(0).0,

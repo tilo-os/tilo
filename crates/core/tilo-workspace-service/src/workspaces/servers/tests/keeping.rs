@@ -13,7 +13,7 @@ use ed25519_dalek::SigningKey;
 use tilo_resource::Id;
 use tilo_user_identity::{DeviceCapabilities, RevocationList, WorkspaceList};
 
-use super::super::keeping::{PASSES, keep_listed};
+use super::super::keeping::keep_listed;
 use super::super::{Servers, apply, device_id, read};
 use crate::workspaces::fixtures::{
     TestGroupKeys, TestHost, device_cert, hosting_device, invitation_by, list_workspace, lists,
@@ -291,7 +291,7 @@ async fn a_device_that_is_no_server_enters_what_the_list_shows_on_it() {
         "the workspace stays"
     );
 
-    let passes = PASSES.load(Ordering::Relaxed);
+    let passes = workspaces.inner.list_passes.load(Ordering::Relaxed);
     let person = &crate::workspaces::person_workspace::workspace_id(workspaces);
     let write = |n: u64| async move {
         let record = format!("probe-{n}");
@@ -308,12 +308,12 @@ async fn a_device_that_is_no_server_enters_what_the_list_shows_on_it() {
     write(0).await;
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     assert!(
-        PASSES.load(Ordering::Relaxed) > passes,
+        workspaces.inner.list_passes.load(Ordering::Relaxed) > passes,
         "one write is read at once"
     );
     futures::future::join_all((1..17).map(&write)).await;
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    let read = PASSES.load(Ordering::Relaxed) - passes;
+    let read = workspaces.inner.list_passes.load(Ordering::Relaxed) - passes;
     assert!(
         (1..=6).contains(&read),
         "sixteen writes cost one pass per pass they span, not one for each: {read}"

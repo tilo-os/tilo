@@ -73,8 +73,6 @@ const FIRST_RETRY: Duration = Duration::from_millis(250);
 /// answers again is tried again within it, so an attempt still in flight when it answers is the
 /// only one that takes longer.
 const LAST_RETRY: Duration = Duration::from_secs(5);
-#[cfg(test)]
-pub(crate) static PASSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// How long a join waits for this device's follower of the person's list to hold what it joined
 /// ([`Workspaces::take_in_joined`]) before it answers why it is not here yet.
 pub const JOINED_WITHIN: Duration = Duration::from_secs(30);
@@ -103,7 +101,10 @@ impl Kept {
 /// not be let go of or taken up again from its files.
 pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
     #[cfg(test)]
-    PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    workspaces
+        .inner
+        .list_passes
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let own = workspaces.device_cert().clone();
     let person = person_workspace_id(&own.user_public_key);
     // What this device holds as the device it was copied from it enters as itself, at the device
