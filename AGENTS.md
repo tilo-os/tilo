@@ -151,6 +151,15 @@ ask whether the larger thing could be done a better way; if it could, say so bef
   Prefer actions to pointer input (`tilo mcp`, `tilo do`; `--help` on each);
   `cargo headless --check --apps notes` is the smoke test. Use `cargo desktop`
   for a window on the developer's desktop.
+- A daemon or CLI to copy onto a VM or machine: `t build --locked --profile
+  lounge-local -p tilo-daemon -p tilo-cli --bin tilo-runtime --bin tilo`. It
+  starts on main's kept build and rebuilds only what you changed (minutes);
+  `--release` builds everything again.
+- An app's end-to-end walk: `t test app-walk/apps/NAME`. It reuses main's
+  session build and rebuilds only the programs you changed.
+- Anything timed on a shared machine runs under `cargo measure COMMAND`
+  (`cargo headless` does this itself): it gets whole cores no one else runs on,
+  so the same run gives the same time.
 - Use `cargo web` and headless Chromium only when changing web/WASM code, never
   as a substitute for native headless testing. Never leave persistent browser
   driver servers running; always close browsers on exit with a short timeout.
