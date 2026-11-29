@@ -1855,6 +1855,105 @@ fn a_launched_apps_watch_never_carries_a_call_on_records_it_may_not_read() {
     app.wait().unwrap();
 }
 
+/// `workspace` lets `app` do `kinds` on what `node` names, as its person decides it: the grant
+/// committed as the person's own governance change, the change every place a person gives an app
+/// a grant writes, kept by the workspace and revoked there.
+pub(crate) fn grant_app(
+    daemon: &Daemon,
+    workspace: &str,
+    app: &str,
+    (node, kinds): (tilo_action_policy::TreePath, tilo_action_types::KindSet),
+) {
+    let person = daemon.person_id();
+    let grant = tilo_action_policy::Grant::new(
+        format!("{app}:{node}"),
+        tilo_action_policy::Grantee::app(app),
+        node,
+        kinds,
+        tilo_action_policy::Answer::Allow,
+        tilo_action_policy::Grantee::person(person),
+    );
+    tilo_rt::app()
+        .block_on(daemon.workspaces().commit_own_change(
+            workspace,
+            tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Grant { grant },
+            None,
+        ))
+        .expect("the runtime runs the change")
+        .expect("the workspace takes the grant its person gives");
+}
+
+const ANOTHER_APPS_GRANT_TEST: &str =
+    "device::local::tests::a_grant_to_another_app_lets_a_launched_app_see_no_call";
+
+/// A grant the person gave one app reads nothing for another: with Reader let read probe's
+/// records, a launched Chat, granted nothing, still hears nothing of the person's call there.
+#[test]
+fn a_grant_to_another_app_lets_a_launched_app_see_no_call() {
+    const ASKED_WITH: &str = "asked-with-words-only-its-person-reads";
+    const READER: &str = "so.tilo.reader";
+    let Some(root) = isolated_root(ANOTHER_APPS_GRANT_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the workspace");
+    let probe = probe(tilo_actions::ConfirmationPolicy::default());
+    daemon.provide(ASKS, Arc::clone(&probe) as _);
+    grant_app(
+        &daemon,
+        &workspace,
+        READER,
+        (
+            tilo_action_policy::TreePath::workspace(&workspace).app(ASKS),
+            tilo_action_types::KindSet::READ,
+        ),
+    );
+    let socket = native_endpoint(&daemon, &root);
+    let person = session_client(&daemon, &socket, 4100);
+    let mut app = a_process();
+    daemon.apps().record_started(app.id(), APP, &workspace);
+    let apps = own_line(&daemon, (app.id(), APP, &workspace));
+
+    let watch = format!("/v1/workspaces/{workspace}/events");
+    let (_, theirs) = person
+        .api_request("GET", &watch, Vec::new(), b"")
+        .expect("the person's session watches");
+    let (_, its) = apps
+        .api_request("GET", &watch, Vec::new(), b"")
+        .expect("the app's line watches");
+    let quiet = std::time::Duration::from_secs(3);
+    heard_until(&theirs, quiet, |_| false);
+    heard_until(&its, quiet, |_| false);
+
+    let publish = format!("/v1/workspaces/{workspace}/resources/probe/actions/publish");
+    let body = serde_json::json!({ "note": ASKED_WITH }).to_string();
+    let (status, called) = api_bytes(&person, "POST", &publish, Vec::new(), body.as_bytes());
+    let called: Value = serde_json::from_slice(&called).unwrap_or(Value::Null);
+    assert_eq!(status, 200, "the person's call runs: {called}");
+    let invocation = called["invocation"]
+        .as_str()
+        .expect("the call names its invocation")
+        .to_owned();
+
+    let told = heard_until(&theirs, tilo_test_env::hang_bound(), |heard| {
+        heard.contains(&invocation)
+    });
+    assert!(
+        told.contains(&invocation),
+        "the person's watch carries their call: {told}"
+    );
+    let told = heard_until(&its, quiet, |_| false);
+    for secret in [invocation.as_str(), ASKED_WITH, "publish"] {
+        assert!(
+            !told.contains(secret),
+            "Reader's grant reads nothing for Chat ({secret}): {told}"
+        );
+    }
+
+    app.kill().unwrap();
+    app.wait().unwrap();
+}
+
 const DEVICES_TEST: &str =
     "device::local::tests::a_daemon_founds_its_person_workspace_and_lists_itself_in_their_devices";
 
