@@ -677,12 +677,13 @@ fn dispatch_command(command: Cmd) -> ExitCode {
             capabilities,
             no_services,
         } => {
-            let app = manifest.zip(payload_root).map(|(manifest, payload_root)| {
-                launcher::run::AppSandbox {
-                    manifest,
-                    payload_root,
-                }
-            });
+            let app =
+                manifest
+                    .zip(payload_root)
+                    .map(|(manifest, payload_root)| launcher::AppSandbox {
+                        manifest,
+                        payload_root,
+                    });
             let launch = launcher::run::tilolang_window::WindowLaunch {
                 runtime,
                 app_runtime,
@@ -701,12 +702,13 @@ fn dispatch_command(command: Cmd) -> ExitCode {
             payload_root,
             capabilities,
         } => {
-            let app = manifest.zip(payload_root).map(|(manifest, payload_root)| {
-                launcher::run::AppSandbox {
-                    manifest,
-                    payload_root,
-                }
-            });
+            let app =
+                manifest
+                    .zip(payload_root)
+                    .map(|(manifest, payload_root)| launcher::AppSandbox {
+                        manifest,
+                        payload_root,
+                    });
             tilolang_process(
                 runtime,
                 app_runtime,
@@ -771,7 +773,7 @@ fn tilolang_process(
     page: bool,
     named_storage: Option<std::path::PathBuf>,
     own_storage: Option<&str>,
-    app: Option<launcher::run::AppSandbox>,
+    app: Option<launcher::AppSandbox>,
     capabilities: Option<PathBuf>,
 ) -> ExitCode {
     use launcher::run::tilolang_process::{ProcessLaunch, launch_tilolang_process};

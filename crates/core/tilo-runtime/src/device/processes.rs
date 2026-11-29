@@ -1571,7 +1571,7 @@ impl Processes {
         // The window shows the app's page, so it runs in the app's own sandbox: the installation
         // it was verified from is the manifest the launcher reads the profile, network and
         // `/proc` rule from.
-        let sandbox = launcher::run::AppSandbox {
+        let sandbox = launcher::AppSandbox {
             manifest: verified.manifest,
             payload_root: verified.payload_root,
         };
@@ -1665,7 +1665,7 @@ impl Processes {
         self: &Arc<Self>,
         key: &HostKey,
         page: Option<(Descriptor, Descriptor)>,
-        sandbox: Option<&launcher::run::AppSandbox>,
+        sandbox: Option<&launcher::AppSandbox>,
     ) -> std::io::Result<Host> {
         // An app's process is the spare ready on its runtimes, when one is: the next start there
         // finds another, started off its path.
@@ -2146,7 +2146,7 @@ fn spawn_host(
     key: &HostKey,
     storage: &Path,
     page: Option<(Descriptor, Descriptor)>,
-    sandbox: Option<&launcher::run::AppSandbox>,
+    sandbox: Option<&launcher::AppSandbox>,
     _revoked: &tilo_app_package::RevocationList,
 ) -> std::io::Result<(runtime_portal::process_link::Descriptor, Started)> {
     use std::os::fd::AsRawFd as _;
@@ -2295,7 +2295,7 @@ fn spawn_host(
     _key: &HostKey,
     _storage: &Path,
     _page: Option<(Descriptor, Descriptor)>,
-    _sandbox: Option<&launcher::run::AppSandbox>,
+    _sandbox: Option<&launcher::AppSandbox>,
     _revoked: &tilo_app_package::RevocationList,
 ) -> std::io::Result<(runtime_portal::process_link::Descriptor, Started)> {
     Err(std::io::Error::new(
@@ -2316,7 +2316,7 @@ fn spawn_host(
     key: &HostKey,
     storage: &Path,
     page: Option<(Descriptor, Descriptor)>,
-    _sandbox: Option<&launcher::run::AppSandbox>,
+    _sandbox: Option<&launcher::AppSandbox>,
     revoked: &tilo_app_package::RevocationList,
 ) -> std::io::Result<(runtime_portal::process_link::Descriptor, Started)> {
     use runtime_portal::process_link::{FD_ENV, PAGE_ENV, STORAGE_ENV};
@@ -2384,7 +2384,7 @@ fn spawn_host(
     key: &HostKey,
     storage: &Path,
     page: Option<(Descriptor, Descriptor)>,
-    _sandbox: Option<&launcher::run::AppSandbox>,
+    _sandbox: Option<&launcher::AppSandbox>,
     revoked: &tilo_app_package::RevocationList,
 ) -> std::io::Result<(runtime_portal::process_link::Descriptor, Started)> {
     if page.is_some() {

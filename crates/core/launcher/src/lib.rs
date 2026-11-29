@@ -15,6 +15,16 @@ pub const BUILD: &str = env!("TILO_LAUNCHER_BUILD");
 /// The subcommand that prints [`BUILD`].
 pub const BUILD_SUBCOMMAND: &str = "build";
 
+/// An app's signed manifest and the payload it is verified against: the sandbox a window opened
+/// for the app runs in, read by the launcher as the app's own launch reads it. It is plain data,
+/// so a device that starts no launcher still names it: what a start reads a sandbox from is the
+/// same everywhere, and only [`run`] turns it into one.
+#[derive(Clone, Debug)]
+pub struct AppSandbox {
+    pub manifest: std::path::PathBuf,
+    pub payload_root: std::path::PathBuf,
+}
+
 pub mod app_cgroup;
 pub mod appdir;
 #[cfg(target_os = "linux")]

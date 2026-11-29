@@ -33,13 +33,7 @@ pub(crate) use verified_installation::{
 pub mod tilolang_process;
 pub mod tilolang_window;
 
-/// An app's signed manifest and the payload it is verified against: the sandbox a window opened
-/// for the app runs in, read by the launcher as the app's own launch reads it.
-#[derive(Clone, Debug)]
-pub struct AppSandbox {
-    pub manifest: PathBuf,
-    pub payload_root: PathBuf,
-}
+pub use crate::AppSandbox;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
