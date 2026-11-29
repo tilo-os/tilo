@@ -30,7 +30,6 @@ app-launch = [
     "ui-core/local-daemons",
     "dep:tilo-app-window",
     "dep:media",
-    "dep:tilo-failure",
     "dep:tilo-app-module",
     "dep:tilolang-music",
     "dep:tilolang-youtube",
@@ -192,7 +191,9 @@ tilo-ui-model = { path = "../../ui/ui-model", default-features = false }
 # reaches every host service through a connection, never a portal of its own.
 ui = { package = "tilo-app", path = "../../sdk/tilo-app", optional = true, default-features = false }
 tilo-app-window = { path = "../../sdk/tilo-app-window", optional = true }
-tilo-failure = { path = "../../platform/tilo-failure", optional = true }
+# A failure the process means to let pass is said by name (`tilo_failure::ignored!`), in the
+# folder watches every build of it runs as much as in its windows.
+tilo-failure = { path = "../../platform/tilo-failure" }
 # The device's own folders, watched the way the platform watches them: inotify, FSEvents or
 # ReadDirectoryChangesW where it has one, and a poll only where it has not.
 tilo-files = { path = "../../platform/tilo-files", features = ["watch"] }
