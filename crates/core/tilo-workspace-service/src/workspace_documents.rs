@@ -243,9 +243,67 @@ impl WorkspaceDocuments {
         author: [u8; 32],
         messages: &[NeighbourMsg],
     ) -> Result<(), String> {
+        let staged = self.stage_carry(workspace_id, author, messages)?;
+        staged.map_or(Ok(()), |carrying| self.carried(carrying))
+    }
+
+    /// The first half of [`Self::carry_all`]: `messages` appended to the store, none synced or
+    /// gone out yet, for [`Self::carried`] to finish apart from whatever the caller held while it
+    /// staged them, as the store's sync waits for the disk. Messages among which some are kept
+    /// apart from the store's frames (a workspace's own changes, without a link) are carried
+    /// whole here, and nothing is left.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::commit`].
+    pub(crate) fn stage_carry(
+        &self,
+        workspace_id: WorkspaceId,
+        author: [u8; 32],
+        messages: &[NeighbourMsg],
+    ) -> Result<Option<Carrying>, String> {
         if let Some(link) = self.direct.link(workspace_id) {
-            return link.carry_all(author, messages).map(drop);
+            let staged = link.stage_carry(author, messages);
+            return Ok(Some(Carrying::Link(link, staged)));
         }
+        let frames: Vec<tilo_peer_state::store::Frame> = messages
+            .iter()
+            .map_while(|message| tilo_peer_state::store::Frame::of(message).ok())
+            .collect();
+        if frames.len() == messages.len() {
+            return Ok(Some(Carrying::Store(
+                self.store.stage_all(workspace_id, frames),
+            )));
+        }
+        self.carry_apart(workspace_id, author, messages)?;
+        Ok(None)
+    }
+
+    /// Finish what [`Self::stage_carry`] staged: synced, served, and sent to the devices linked
+    /// now.
+    ///
+    /// # Errors
+    ///
+    /// The store could not keep them.
+    pub(crate) fn carried(&self, carrying: Carrying) -> Result<(), String> {
+        match carrying {
+            Carrying::Link(link, staged) => link.carried(staged).map(drop),
+            Carrying::Store(staged) => self
+                .store
+                .kept(staged)
+                .map(drop)
+                .map_err(|error| error.to_string()),
+        }
+    }
+
+    /// [`Self::carry_all`] of messages some of which are kept apart from the store's frames,
+    /// on a workspace no link serves.
+    fn carry_apart(
+        &self,
+        workspace_id: WorkspaceId,
+        author: [u8; 32],
+        messages: &[NeighbourMsg],
+    ) -> Result<(), String> {
         let mut frames = Vec::new();
         for message in messages {
             if let Ok(frame) = tilo_peer_state::store::Frame::of(message) {
@@ -263,6 +321,28 @@ impl WorkspaceDocuments {
             .retain_all(workspace_id, &frames)
             .map_err(|error| error.to_string())?;
         Ok(())
+    }
+}
+
+/// What [`WorkspaceDocuments::stage_carry`] staged: at a link, which sends what it keeps to
+/// the devices on it, or at the store alone.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use = "staged messages are kept once they are carried"]
+pub(crate) enum Carrying {
+    Link(
+        tilo_peer_state::direct::DirectSync,
+        tilo_peer_state::direct::Carrying,
+    ),
+    Store(tilo_peer_state::store::StagedFrames),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::fmt::Debug for Carrying {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Link(_, staged) => f.debug_tuple("Link").field(staged).finish(),
+            Self::Store(staged) => f.debug_tuple("Store").field(staged).finish(),
+        }
     }
 }
 

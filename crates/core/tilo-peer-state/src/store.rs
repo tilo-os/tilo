@@ -347,6 +347,25 @@ impl Entry {
 /// ([`Store::retain_all`]).
 type SyncFailure = Option<(io::ErrorKind, String)>;
 
+/// Frames [`Store::stage_all`] appended for a workspace, each to be synced and served by
+/// [`Store::kept`]: until then the store serves none of them, and a restart may read them back.
+pub struct StagedFrames {
+    workspace: WorkspaceId,
+    staged: Vec<(Frame, Staging)>,
+    /// What a frame met that kept it and every frame after it from being appended.
+    failed: Option<StoreError>,
+}
+
+impl std::fmt::Debug for StagedFrames {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StagedFrames")
+            .field("workspace", &self.workspace)
+            .field("frames", &self.staged.len())
+            .field("failed", &self.failed)
+            .finish()
+    }
+}
+
 /// What staging a frame did: nothing more to do, or a record to sync.
 enum Staging {
     Done(Retained),
@@ -910,10 +929,18 @@ impl Store {
         workspace: WorkspaceId,
         frames: &[Frame],
     ) -> Result<Vec<Retained>, StoreError> {
+        self.kept(self.stage_all(workspace, frames.to_vec()))
+    }
+
+    /// The first half of [`Self::retain_all`]: each of `frames` appended, in order, and none
+    /// synced or served yet. [`Self::kept`] finishes them, apart from whatever the caller held
+    /// while it staged them: a sync waits for the disk.
+    #[must_use]
+    pub fn stage_all(&self, workspace: WorkspaceId, frames: Vec<Frame>) -> StagedFrames {
         let mut staged = Vec::with_capacity(frames.len());
         let mut failed = None;
         for frame in frames {
-            match self.stage(workspace, frame, false, true) {
+            match self.stage(workspace, &frame, false, true) {
                 Ok(staging) => staged.push((frame, staging)),
                 Err(error) => {
                     failed = Some(error);
@@ -921,6 +948,25 @@ impl Store {
                 }
             }
         }
+        StagedFrames {
+            workspace,
+            staged,
+            failed,
+        }
+    }
+
+    /// Sync what [`Self::stage_all`] appended, one sync for each segment it went to, and serve
+    /// each frame that sync covers: what keeping each did.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::retain_all`].
+    pub fn kept(&self, staged: StagedFrames) -> Result<Vec<Retained>, StoreError> {
+        let StagedFrames {
+            workspace,
+            staged,
+            failed,
+        } = staged;
         // A writer synced to its last staged end covers every record staged before it.
         let mut ends: Vec<(Arc<Writer>, u64)> = Vec::new();
         for (_, staging) in &staged {
@@ -956,7 +1002,7 @@ impl Store {
                         .map_or(Ok(()), |(kind, error)| {
                             Err(io::Error::new(*kind, error.clone()))
                         });
-                    kept.push(self.settle(workspace, frame, appended, sync));
+                    kept.push(self.settle(workspace, &frame, appended, sync));
                 }
             }
         }

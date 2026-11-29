@@ -828,6 +828,26 @@ fn decode_authored(bytes: &[u8]) -> Result<([u8; 32], NeighbourMsg), postcard::E
 #[derive(Clone)]
 pub struct DirectSync(Arc<Inner>);
 
+/// Messages [`DirectSync::stage_carry`] staged, for [`DirectSync::carried`] to keep and send
+/// out: until then none of them is served or has gone out.
+#[derive(Debug)]
+#[must_use = "staged messages go out once they are carried"]
+pub struct Carrying {
+    from: [u8; 32],
+    messages: Vec<NeighbourMsg>,
+    #[cfg(not(target_arch = "wasm32"))]
+    staged: StagedKeep,
+}
+
+/// What [`DirectSync::stage_keep`] appended: which messages are frames, and the frames staged
+/// at the store, none without a store.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct StagedKeep {
+    frames: Vec<bool>,
+    staged: Option<crate::store::StagedFrames>,
+}
+
 /// A frame a link brought into this device's engine, as its engine sees it.
 #[derive(Clone)]
 pub struct Heard {
@@ -2248,8 +2268,38 @@ impl DirectSync {
         from: [u8; 32],
         messages: &[NeighbourMsg],
     ) -> Result<Vec<bool>, String> {
+        self.carried(self.stage_carry(from, messages))
+    }
+
+    /// The first half of [`Self::carry_all`]: `messages` appended to the store, in order, none
+    /// synced or gone out yet. [`Self::carried`] finishes them, apart from whatever the caller
+    /// held while it staged them: the store's sync waits for the disk.
+    pub fn stage_carry(&self, from: [u8; 32], messages: &[NeighbourMsg]) -> Carrying {
+        Carrying {
+            from,
+            messages: messages.to_vec(),
+            #[cfg(not(target_arch = "wasm32"))]
+            staged: self.stage_keep(messages),
+        }
+    }
+
+    /// Finish what [`Self::stage_carry`] staged: kept at the store with one sync, then each it
+    /// did not hold already goes out, in the order given. Returns whether each went out.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::carry_all`].
+    pub fn carried(&self, carrying: Carrying) -> Result<Vec<bool>, String> {
+        let Carrying {
+            from,
+            messages,
+            #[cfg(not(target_arch = "wasm32"))]
+            staged,
+        } = carrying;
         #[cfg(not(target_arch = "wasm32"))]
-        let kept = self.keep_all(messages).map_err(|error| error.to_string())?;
+        let kept = self
+            .keep_staged(staged)
+            .map_err(|error| error.to_string())?;
         #[cfg(target_arch = "wasm32")]
         let kept = vec![true; messages.len()];
         for (message, kept) in messages.iter().zip(&kept) {
@@ -5222,27 +5272,39 @@ impl DirectSync {
         })
     }
 
-    /// [`Self::keep`] each of `messages`, this device's own, with one sync for all of their
-    /// frames. Returns, for each, whether the store did not hold it already.
+    /// The frames among `messages`, this device's own, appended to the store, to be kept with
+    /// one sync for all of them ([`Self::keep_staged`]).
     #[cfg(not(target_arch = "wasm32"))]
-    fn keep_all(&self, messages: &[NeighbourMsg]) -> Result<Vec<bool>, StoreError> {
-        let Some(store) = &self.0.store else {
-            return Ok(vec![true; messages.len()]);
-        };
-        let Ok(workspace) = self.0.replica.id() else {
-            return Ok(vec![true; messages.len()]);
-        };
-        self.retire_checked(store, workspace);
-        let frames: Vec<Option<Frame>> = messages
+    fn stage_keep(&self, messages: &[NeighbourMsg]) -> StagedKeep {
+        let frames: Vec<bool> = messages
             .iter()
-            .map(|message| Frame::of(message).ok())
+            .map(|message| Frame::of(message).is_ok())
             .collect();
-        let kept: Vec<Frame> = frames.iter().flatten().cloned().collect();
-        let mut retained = store.retain_all(workspace, &kept)?.into_iter();
+        let staged = self.0.store.as_ref().and_then(|store| {
+            let workspace = self.0.replica.id().ok()?;
+            self.retire_checked(store, workspace);
+            let kept: Vec<Frame> = messages
+                .iter()
+                .filter_map(|message| Frame::of(message).ok())
+                .collect();
+            Some(store.stage_all(workspace, kept))
+        });
+        StagedKeep { frames, staged }
+    }
+
+    /// Sync and serve what [`Self::stage_keep`] appended: whether each message is new to the
+    /// store, which a message that is no frame always is.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn keep_staged(&self, staged: StagedKeep) -> Result<Vec<bool>, StoreError> {
+        let StagedKeep { frames, staged } = staged;
+        let (Some(store), Some(staged)) = (&self.0.store, staged) else {
+            return Ok(vec![true; frames.len()]);
+        };
+        let mut retained = store.kept(staged)?.into_iter();
         Ok(frames
             .iter()
             .map(|frame| {
-                frame.is_none()
+                !*frame
                     || retained.next().is_some_and(|retained| {
                         matches!(
                             retained,

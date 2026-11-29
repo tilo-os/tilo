@@ -3801,7 +3801,7 @@ impl Workspaces {
         // process, and a write waits out the key service or a link there without the thread
         // that asked ([`Workspaces::carry_write`]).
         let retained = tilo_peer_state::reach::carrying(async move {
-            let result = workspaces
+            let (result, carrying) = workspaces
                 .keep_batches(&mut hosted, &device, &app, (&writes, &requests), whole)
                 .await;
             hosted.resources.batch_kept();
@@ -3826,6 +3826,7 @@ impl Workspaces {
             } else {
                 kept
             };
+            let kept = kept.and(workspaces.carry_staged(carrying).await);
             let result = result.and_then(|reply| kept.map(|()| reply).map_err(Unkept::Refused));
             workspaces.wrote_action(&workspace, &app, &writes);
             let _ = complete.send(result);
@@ -3857,10 +3858,28 @@ impl Workspaces {
         }
     }
 
+    /// Keep and send out what an action staged at the store ([`Self::keep_batches`]), with nobody
+    /// waiting on the workspace for the store's disk. It is kept whatever became of the rest of
+    /// the action, as it would have been under the workspace's lock.
+    async fn carry_staged(
+        &self,
+        carrying: Option<crate::workspace_documents::Carrying>,
+    ) -> Result<(), String> {
+        let Some(carrying) = carrying else {
+            return Ok(());
+        };
+        let carrier = self.clone();
+        tokio::task::spawn_blocking(move || carrier.inner.records.carried(carrying))
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()))
+    }
+
     /// Keep `writes`, sorted by document ([`by_document`]), one document's at a time with the
-    /// frames `requests` drafted for them, and carry each once it is kept: one the store or the
-    /// workspace refuses leaves no bytes on the wire, under the numbers its store's next draft
-    /// takes again. The batch was checked whole before.
+    /// frames `requests` drafted for them, and stage each to be carried once it is kept: one the
+    /// store or the workspace refuses leaves no bytes on the wire, under the numbers its store's
+    /// next draft takes again. The batch was checked whole before. What is staged is carried
+    /// once the workspace is let go ([`crate::workspace_documents::WorkspaceDocuments::carried`]),
+    /// whether or not the batch was kept whole.
     async fn keep_batches(
         &self,
         hosted: &mut HostedWorkspace,
@@ -3871,7 +3890,10 @@ impl Workspaces {
             &[Vec<neighbour_wire::NeighbourMsg>],
         ),
         whole: bool,
-    ) -> Result<collab_types::store::wire::Reply, Unkept> {
+    ) -> (
+        Result<collab_types::store::wire::Reply, Unkept>,
+        Option<crate::workspace_documents::Carrying>,
+    ) {
         let author = device.device();
         let batches: Vec<&[tilo_resource_store::Written]> =
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
@@ -3914,20 +3936,38 @@ impl Workspaces {
         // What the store kept goes out together, behind one barrier for the action's frames
         // instead of one for each document it wrote; what was kept before a document was
         // refused goes out too, as it would have one document at a time.
-        let carried = self
-            .inner
-            .records
-            .carry_all(hosted.workspace_id(), author, &kept);
-        taken?;
-        carried.map_err(Unkept::Refused)?;
+        #[cfg_attr(
+            not(feature = "device-keys"),
+            expect(unused_mut, reason = "nothing compacts")
+        )]
+        let mut carrying =
+            match self
+                .inner
+                .records
+                .stage_carry(hosted.workspace_id(), author, &kept)
+            {
+                Ok(carrying) => carrying,
+                Err(error) => return (Err(taken.err().unwrap_or(Unkept::Refused(error))), None),
+            };
+        if let Err(unkept) = taken {
+            return (Err(unkept), carrying);
+        }
         // A member copy compacts nothing: the device serving it does.
         #[cfg(feature = "device-keys")]
-        if hosted.member.is_none()
-            && let Err(error) = self.compact_sealed_histories(hosted).await
-        {
-            tracing::warn!(workspace = %hosted.workspace(), %error, "hosted workspace did not compact a sealed record");
+        if hosted.member.is_none() {
+            // A compaction is kept at the store at once, and retires the writes it covers that
+            // the store serves then: what the action carried is kept before it.
+            if self.compacts_sealed_now(hosted)
+                && let Some(carrying) = carrying.take()
+                && let Err(error) = self.inner.records.carried(carrying)
+            {
+                return (Err(Unkept::Refused(error)), None);
+            }
+            if let Err(error) = self.compact_sealed_histories(hosted).await {
+                tracing::warn!(workspace = %hosted.workspace(), %error, "hosted workspace did not compact a sealed record");
+            }
         }
-        Ok(collab_types::store::wire::Reply::Written)
+        (Ok(collab_types::store::wire::Reply::Written), carrying)
     }
 
     /// Hand back the numbers of `requests`, the drafted writes of `batches` (one document's

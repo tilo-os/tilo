@@ -823,6 +823,25 @@ impl Workspaces {
         Ok(())
     }
 
+    /// Whether [`Self::compact_sealed_histories`] compacts a record of `workspace` now, rather
+    /// than finding none due or waiting out a retry.
+    #[cfg_attr(
+        not(feature = "device-keys"),
+        allow(
+            dead_code,
+            reason = "sealed histories are followed only where they are read"
+        )
+    )]
+    pub(super) fn compacts_sealed_now(&self, workspace: &HostedWorkspace) -> bool {
+        workspace.compaction_wait == 0
+            && !workspace
+                .peer()
+                .publication()
+                .sealed_to_compact()
+                .is_empty()
+            && !self.holds_as_store(workspace)
+    }
+
     /// Compact every sealed record history of `workspace` that has used most of
     /// its bound into one sealed checkpoint, and commit and publish the
     /// compactions. A record whose history does not merge yet (a write it
