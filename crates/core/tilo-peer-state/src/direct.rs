@@ -299,12 +299,11 @@ fn reads_named(peer: &StatePeer, readers: &str, device: [u8; 32]) -> bool {
         return false;
     };
     let now = tilo_clock::wall();
-    peer.certificates().iter().any(|certificate| {
-        certificate.device_public_key == device
-            && peer
-                .governance()
-                .reads_named(&named, &certificate.user_public_key, now)
-    })
+    // The person the workspace names `device` as a device of, whether or not a link brought
+    // its certificate yet: a device's link opens with the catch-up before its own hello is
+    // read, and the records its person reads reach it all the same.
+    peer.person_of_device(&device)
+        .is_some_and(|person| peer.governance().reads_named(&named, &person, now))
 }
 
 impl StatePeer {

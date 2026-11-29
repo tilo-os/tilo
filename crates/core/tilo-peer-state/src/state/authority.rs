@@ -347,6 +347,31 @@ impl StatePeer {
             .map(|cert| cert.as_ref().clone())
     }
 
+    /// The person `device` is a device of, as this copy has met it: the
+    /// certificate a link's hello brought, the workspace's own roster row for
+    /// it, or the signed address naming it among those keeping the workspace.
+    /// `None` for a device this copy has met nowhere.
+    #[must_use]
+    pub fn person_of_device(&self, device: &[u8; 32]) -> Option<[u8; 32]> {
+        if let Some(certificate) = self.core.certificates.get(device) {
+            return Some(certificate.user_public_key);
+        }
+        if let Some(identity) = self
+            .core
+            .workspace_doc
+            .as_ref()
+            .and_then(|doc| doc.identities().get(&hex::encode(device)))
+            .and_then(|identity| identity.as_ref().ok())
+        {
+            return Some(identity.device_cert.user_public_key);
+        }
+        self.governance()
+            .keeping_devices()
+            .into_iter()
+            .find(|hint| hint.host.device_public_key == *device)
+            .map(|hint| hint.host.user_public_key)
+    }
+
     /// Whether `person` is a member of this workspace, at any role: the owner,
     /// or anyone the governance this replica holds names as a member.
     #[must_use]
