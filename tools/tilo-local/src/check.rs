@@ -147,7 +147,14 @@ pub fn stop_group(child: &mut Child) {
             .stderr(Stdio::null())
             .status();
     };
-    for pid in descendants(child.id()).into_iter().skip(1) {
+    // Every process below the child now, each by its start too: one that ignores the stop and
+    // is handed to init when the script ends is no longer below the child, and is killed by this.
+    let below: Vec<(u32, Option<String>)> = descendants(child.id())
+        .into_iter()
+        .skip(1)
+        .map(|pid| (pid, started_at(pid)))
+        .collect();
+    for (pid, _) in &below {
         send("-TERM", &pid.to_string());
     }
     send("-TERM", &group);
@@ -161,8 +168,23 @@ pub fn stop_group(child: &mut Child) {
     for pid in descendants(child.id()) {
         send("-KILL", &pid.to_string());
     }
+    for (pid, started) in below {
+        // The same process, not another that took its number since.
+        if started.is_some() && started_at(pid) == started {
+            send("-KILL", &pid.to_string());
+        }
+    }
     send("-KILL", &group);
     let _ = child.wait();
+}
+
+/// When process `pid` started, as `/proc/PID/stat` counts it: `None` once it has gone.
+fn started_at(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The fields after the command's name, which may hold spaces and parentheses itself; the
+    // start is the 22nd field of the line, the 20th after the name.
+    let (_, after) = stat.rsplit_once(')')?;
+    after.split_whitespace().nth(19).map(str::to_owned)
 }
 
 /// `pid` and every process below it, each before its own children.
@@ -644,5 +666,52 @@ impl Drop for Guard {
         if let Some(host) = self.0.as_mut() {
             stop_group(&mut host.child);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// A session's script sets its services apart with `setsid`, and one of them may not stop
+    /// when it is asked to: it is stopped all the same, though the script's end hands it to init
+    /// before the last pass, and outlives no check.
+    #[test]
+    fn a_process_that_ignores_the_stop_and_outlives_the_script_is_stopped_too() {
+        let mut child = Command::new("bash")
+            .args([
+                "-c",
+                // The service, set apart and deaf to the stop, says its number; the script
+                // ends as soon as it is asked to, leaving the service to init.
+                "setsid bash -c 'trap \"\" TERM; echo $$; exec sleep 600' & wait",
+            ])
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut said = String::new();
+        let mut out = child.stdout.take().unwrap();
+        let began = Instant::now();
+        while !said.ends_with('\n') && began.elapsed() < Duration::from_secs(10) {
+            let mut byte = [0u8; 1];
+            if std::io::Read::read(&mut out, &mut byte).unwrap() == 0 {
+                break;
+            }
+            said.push(char::from(byte[0]));
+        }
+        let service: u32 = said.trim().parse().expect("the service says its number");
+        let alive = || std::path::Path::new(&format!("/proc/{service}")).exists();
+        assert!(alive(), "the service runs");
+        super::stop_group(&mut child);
+        let began = Instant::now();
+        while alive() && began.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !alive(),
+            "the service that ignored the stop was stopped too"
+        );
     }
 }
