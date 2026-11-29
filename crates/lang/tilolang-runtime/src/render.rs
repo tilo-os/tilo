@@ -81,6 +81,9 @@ pub struct Rendered {
     /// When the time it read next reads differently (seconds since 1970, UTC); `None` when it
     /// read no time.
     pub changes_at: Option<i64>,
+    /// The resources the tree draws through their own view (`show(r)`), by id: what the window
+    /// shows, published with it.
+    pub shown: Vec<String>,
     /// Where the person looking is in a document the view draws, as it declared with `presence`:
     /// the resource, and the point and what they selected, in the document's own units.
     pub spot: Option<(crate::value::ResourceRef, [f64; 6])>,
@@ -95,6 +98,9 @@ pub(crate) struct Acc {
     pub state_reads: Vec<(StateKey, u64)>,
     pub state_seen: Vec<(StateKey, Value)>,
     pub changes_at: Option<i64>,
+    /// The resources the tree draws through their own view (`show(r)`), by
+    /// [`ResourceRef::id_string`]: what the window shows, and what its host publishes.
+    pub shown: Vec<String>,
 }
 
 /// The earlier of two instants at which something read changes; `None` stands for never.
@@ -284,6 +290,7 @@ impl Acc {
         self.state_reads.extend(nested.state_reads);
         self.state_seen.extend(nested.state_seen);
         self.changes_at = earliest(self.changes_at, nested.changes_at);
+        self.shown.extend(nested.shown);
         nested.root
     }
 }
@@ -424,6 +431,7 @@ impl Core {
             state_reads: state.state_reads,
             state_seen: state.state_seen,
             changes_at: state.changes_at,
+            shown: Vec::new(),
         };
         if let Some((key, generation, seen)) = chosen_state {
             acc.state_reads.push((key.clone(), generation));
@@ -462,6 +470,7 @@ impl Core {
             state_reads: acc.state_reads,
             state_seen: acc.state_seen,
             changes_at: acc.changes_at,
+            shown: acc.shown,
             spot: state_spot,
         })
     }
@@ -550,6 +559,7 @@ impl Core {
             state_reads: Vec::new(),
             state_seen: Vec::new(),
             changes_at: None,
+            shown: Vec::new(),
         };
         // The call runs again when the reading it waited on comes, or when the package of the
         // app whose type no loaded package declared arrives ([`crate::foreign::packages_key`]).
@@ -586,6 +596,7 @@ impl Core {
             state_reads: acc.state_reads,
             state_seen: acc.state_seen,
             changes_at: acc.changes_at,
+            shown: acc.shown,
             spot: None,
         }
     }
@@ -605,6 +616,7 @@ impl Core {
             state_reads: Vec::new(),
             state_seen: Vec::new(),
             changes_at: None,
+            shown: Vec::new(),
         };
         let state_key = crate::foreign::packages_key();
         let generation = self.view_states.borrow().generation(&state_key);
@@ -647,6 +659,7 @@ impl Core {
             state_reads: acc.state_reads,
             state_seen: acc.state_seen,
             changes_at: acc.changes_at,
+            shown: acc.shown,
             spot: None,
         }
     }
@@ -1087,7 +1100,15 @@ impl Core {
         if let Some(target) = kind.strip_prefix(FOREIGN_VIEW) {
             return Some(self.call_of(target, props));
         }
-        (kind == SHOW).then(|| self.shown_view(props, offer, acc))
+        if kind == SHOW {
+            // What the tree draws through its own view is what the window shows: the resource
+            // is recorded with the call, so the window's host publishes it and its actions.
+            if let Some(Value::Ref(held)) = props.get(SHOWN) {
+                acc.shown.push(held.target.id_string());
+            }
+            return Some(self.shown_view(props, offer, acc));
+        }
+        None
     }
 
     /// The view a `show` node draws its resource through, called on it: the one its `view`

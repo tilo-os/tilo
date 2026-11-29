@@ -3261,7 +3261,10 @@ fn epoch(seconds: Float) -> Time {
 view page_window(b: Browser) {
     let first = b.pages.find(p -> true)
     if let p = first {
-        page_view(p)
+        // The page the window draws is drawn through its own view (`show`), so what the window
+        // shows is published with it: the page's address, its back and forward and its own
+        // actions are callable by the person, an agent and a walk alike.
+        show(p)
     } else {
         ui.NavShell(content_kind: .document, title: "Browser") {
             content: {

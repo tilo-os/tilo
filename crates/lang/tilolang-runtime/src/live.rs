@@ -72,6 +72,9 @@ pub(crate) struct Bound {
     /// When the time it read next reads differently (seconds since 1970, UTC): it runs again
     /// then. `None` when it read no time.
     pub changes_at: Option<i64>,
+    /// The resources the call's tree draws through their own view (`show(r)`), by id: what the
+    /// window shows, published with it while the tree draws them.
+    pub shown: Vec<String>,
     /// Where the person looking is in a document this boundary draws, as the view declared it
     /// with `presence`: the resource, and the place in the document's own units.
     pub spot: Option<(crate::value::ResourceRef, [f64; 6])>,
@@ -110,6 +113,7 @@ impl Bound {
             state_reads: Vec::new(),
             state_seen: Vec::new(),
             changes_at: None,
+            shown: Vec::new(),
             spot: None,
             says_new: false,
             open: stub.open,
@@ -570,6 +574,7 @@ impl Live {
             state_reads: Vec::new(),
             state_seen: Vec::new(),
             changes_at: None,
+            shown: Vec::new(),
             spot: None,
             says_new: false,
             open: false,
@@ -739,6 +744,13 @@ impl Live {
                 if let Value::Ref(held) = &item {
                     out.insert(held.target.id_string());
                 }
+            }
+        }
+        // What a call's tree draws through its own view is shown too: the page a window draws
+        // in its body belongs to the window, not only the resource the window itself is on.
+        for bound in self.bounds.iter().flatten() {
+            if bound.rendered {
+                out.extend(bound.shown.iter().cloned());
             }
         }
         out.into_iter().collect()
@@ -1245,6 +1257,7 @@ impl Live {
             state_reads,
             state_seen,
             changes_at,
+            shown,
             spot,
         } = rendered;
         // A view over a list reads each item's fields once per expression that uses them (a
@@ -1266,6 +1279,7 @@ impl Live {
             b.state_reads = state_reads;
             b.state_seen = state_seen;
             b.changes_at = changes_at;
+            b.shown = shown;
             b.spot = spot;
             b.retained = retained;
             b.says_new = says_new;

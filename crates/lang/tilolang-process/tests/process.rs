@@ -58,6 +58,10 @@ mod registry;
 /// What an action returns reaches its invoker over its connection.
 #[path = "process/results.rs"]
 mod results;
+/// What a window draws through its view (`show`) is published, and let go when it stops drawing
+/// it or closes.
+#[path = "process/shown_pages.rs"]
+mod shown_pages;
 /// Tasks in a hosted window, and Today reading Tasks' resources from the workspace's store.
 #[path = "process/tasks.rs"]
 mod tasks;
