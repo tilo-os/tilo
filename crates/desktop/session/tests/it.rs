@@ -317,6 +317,8 @@ mod shell_themes;
 mod shortcut_effects;
 #[path = "shortcut_guide.rs"]
 mod shortcut_guide;
+#[path = "slides_presenting.rs"]
+mod slides_presenting;
 #[path = "speaker_groups.rs"]
 mod speaker_groups;
 #[path = "startup_timeline.rs"]

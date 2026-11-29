@@ -1417,6 +1417,7 @@ impl Device {
             session: None,
             seeds: std::cell::Cell::new(false),
             extra_env: Vec::new(),
+            extra_args: Vec::new(),
         }
     }
 
@@ -1715,6 +1716,8 @@ pub struct Device {
     /// [`Self::env`]: what a session needs to find the runtimes and the publishers its installed
     /// apps name.
     extra_env: Vec<(String, std::ffi::OsString)>,
+    /// What this device's session is started with beside the flags every test device's carries.
+    extra_args: Vec<String>,
 }
 
 impl Device {
@@ -1743,6 +1746,13 @@ impl Device {
     /// it trusts, which it forwards to the apps and the launcher it starts.
     pub fn env(&mut self, key: &str, value: impl Into<std::ffi::OsString>) {
         self.extra_env.push((key.to_owned(), value.into()));
+    }
+
+    /// Start this device's session with `args` beside the flags every test device's session is
+    /// started with: the displays a headless session shows (`--connector`, `--size`, `--output`).
+    pub fn session_args(&mut self, args: &[&str]) {
+        self.extra_args
+            .extend(args.iter().map(|arg| (*arg).to_owned()));
     }
 
     /// The process of the session this device runs, while it runs: the shell its daemon started.
@@ -2207,6 +2217,7 @@ impl Device {
         if SEED_APPS.get().is_some() {
             command.arg("--seed-apps");
         }
+        command.args(&self.extra_args);
         self.device_env(&mut command, &logs);
         if let Some(invitation) = invitation {
             let path = root.join("invitation.txt");
