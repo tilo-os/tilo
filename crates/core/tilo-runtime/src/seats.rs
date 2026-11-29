@@ -1241,6 +1241,22 @@ impl Seats {
         if seat.uid != ROOT {
             return Err(ROOT_ALONE.to_owned());
         }
+        // How long a sign-in took to answer, and whether it answered: a first login founds an
+        // account's key and a later one does not, and a login waiting on either says so here
+        // rather than only on the screen that never paints.
+        if action == SIGNED_IN {
+            let began = std::time::Instant::now();
+            let answer = self.signed_in(seat, args, handed);
+            tracing::info!(
+                ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+                founding = answer.as_ref().is_ok_and(|value| {
+                    value.get("founding").and_then(serde_json::Value::as_bool) == Some(true)
+                }),
+                ok = answer.is_ok(),
+                "a sign-in was answered"
+            );
+            return answer;
+        }
         match action {
             SIGNED_IN => self.signed_in(seat, args, handed),
             LEFT => uid_in(args).and_then(|uid| {
