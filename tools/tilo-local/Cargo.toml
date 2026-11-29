@@ -23,5 +23,10 @@ tilo-socket = { version = "0.1.0", path = "../../crates/platform/tilo-socket" }
 # file-lock guard, rather than a lock of this launcher's own.
 tilo-advisory-lock = { version = "0.1.0", path = "../../crates/platform/advisory-lock" }
 
+[dev-dependencies]
+# The tests hold the session's stop and start, so they start processes under the environment
+# lock the way every test in the tree does.
+tilo-test-env = { path = "../test-env" }
+
 [lints]
 workspace = true

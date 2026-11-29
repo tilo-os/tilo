@@ -674,6 +674,7 @@ mod tests {
     use std::os::unix::process::CommandExt as _;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
+    use tilo_test_env::SpawnUnderEnvLock as _;
 
     /// A session's script sets its services apart with `setsid`, and one of them may not stop
     /// when it is asked to: it is stopped all the same, though the script's end hands it to init
@@ -689,7 +690,7 @@ mod tests {
             ])
             .stdout(Stdio::piped())
             .process_group(0)
-            .spawn()
+            .spawn_locked()
             .unwrap();
         let mut said = String::new();
         let mut out = child.stdout.take().unwrap();
