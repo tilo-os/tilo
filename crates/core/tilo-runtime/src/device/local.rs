@@ -108,24 +108,18 @@ impl Frames {
     pub(crate) fn for_a_program(&self, pid: Option<u32>) -> Option<Self> {
         let daemon = self.programs.clone()?;
         // The program's path, the kernel's " (deleted)" kept, names it on a card: never an
-        // authority, only what the person reads.
-        let program = pid
-            .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).ok())
-            .map_or_else(
-                || crate::i18n::t("asked-by-a-program"),
-                |exe| {
-                    crate::i18n::t_args(
-                        "asked-by-program",
-                        &[("path", exe.display().to_string().into())],
-                    )
-                },
-            );
+        // authority, only what the person reads. The image it runs identifies it to a grant.
+        let image = pid.and_then(image_of);
+        let program = image.as_ref().map_or_else(
+            || crate::i18n::t("asked-by-a-program"),
+            |(exe, _)| crate::i18n::t_args("asked-by-program", &[("path", exe.clone().into())]),
+        );
         Some({
             let mut frames = Self::new(move |workspace| {
                 let daemon = daemon
                     .upgrade()
                     .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
-                daemon.program_tree_from(workspace, &program)
+                daemon.program_tree_from(workspace, &program, image.as_ref())
             });
             // The uploads are the device's, begun on any of its connections: a program that lost
             // its connection takes its upload up on the next, as the person's own connection does.
@@ -636,3 +630,137 @@ pub(crate) fn refuse(mut stream: Stream, why: &str) {
 #[cfg(test)]
 #[path = "local_tests.rs"]
 pub(crate) mod tests;
+
+/// The image process `pid` runs: the path the kernel gives it (`/proc/<pid>/exe`, its
+/// " (deleted)" kept) and the SHA-256 of the bytes running there, cached by the identity the
+/// image's file has, `(device, inode, mtime, mtime's nanoseconds, size)`: another binary at the
+/// same path is another image, hashed anew.
+pub(crate) fn image_of(pid: u32) -> Option<(String, [u8; 32])> {
+    use sha2::Digest as _;
+    use std::os::unix::fs::MetadataExt as _;
+    use std::sync::{Mutex, OnceLock};
+    use tilo_lock::MutexRecover as _;
+
+    /// What one image's file was when it was hashed, and its hash.
+    type Identity = (u64, u64, i64, i64, u64);
+    /// A chunk of the image read at a time: a stack-sized read never holds the binary.
+    const CHUNK: usize = 8 * 1024;
+    static IMAGES: OnceLock<Mutex<HashMap<Identity, [u8; 32]>>> = OnceLock::new();
+    let exe = format!("/proc/{pid}/exe");
+    let path = std::fs::read_link(&exe).ok()?.display().to_string();
+    let mut file = std::fs::File::open(&exe).ok()?;
+    let meta = file.metadata().ok()?;
+    let identity = (
+        meta.dev(),
+        meta.ino(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.size(),
+    );
+    let cache = IMAGES.get_or_init(Mutex::default);
+    if let Some(sha256) = cache.lock_recover().get(&identity) {
+        return Some((path, *sha256));
+    }
+    let mut hasher = sha2::Sha256::new();
+    let mut chunk = [0_u8; CHUNK];
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => hasher.update(chunk.get(..read)?),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    let sha256: [u8; 32] = hasher.finalize().into();
+    cache.lock_recover().insert(identity, sha256);
+    Some((path, sha256))
+}
+
+/// Why process `pid` runs no image of the program a signed package installs.
+#[derive(Debug)]
+pub struct ProgramMismatch {
+    /// The program the package signed: the path it installs at, and the SHA-256 of its bytes.
+    pub expected: (std::path::PathBuf, [u8; 32]),
+    /// The image the process runs now; `None` where the kernel names none, or the package's
+    /// entry is not one of its signed files.
+    pub ran: Option<(String, [u8; 32])>,
+}
+
+impl std::fmt::Display for ProgramMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (path, sha256) = &self.expected;
+        write!(
+            f,
+            "{} does not run {}",
+            self.ran.as_ref().map_or_else(
+                || "this process".to_owned(),
+                |(ran, sha256)| format!("{ran} ({})", hex::encode(sha256)),
+            ),
+            path.display()
+        )?;
+        write!(f, " ({})", hex::encode(sha256))
+    }
+}
+
+/// Whether process `pid` runs the program `installed` signed for its app: the entry the signed
+/// manifest names, by the path it is installed at and the SHA-256 of the bytes the package
+/// signed, matched against the image the daemon reads from `/proc/<pid>/exe`. A seat binds a
+/// session surface's ticket only on `Ok`.
+///
+/// # Errors
+/// The process runs another image, the entry is not among the package's signed files, or the
+/// kernel names no image for the process: why, and both sides.
+pub fn program_matches(
+    pid: u32,
+    installed: &package_store::registry::InstalledPackage,
+) -> Result<(), ProgramMismatch> {
+    match expected_image(installed) {
+        Ok(expected) => matches_image(pid, &expected),
+        Err(error) => Err(ProgramMismatch {
+            expected: (installed.payload_root.clone(), [0; 32]),
+            ran: Some((error, [0; 32])),
+        }),
+    }
+}
+
+/// [`program_matches`] against the program `expected` names directly, for a caller that already
+/// holds the path and the signed hash.
+fn matches_image(
+    pid: u32,
+    expected: &(std::path::PathBuf, [u8; 32]),
+) -> Result<(), ProgramMismatch> {
+    let ran = image_of(pid);
+    let matches = ran.as_ref().is_some_and(|(ran, sha256)| {
+        std::path::Path::new(ran) == expected.0 && *sha256 == expected.1
+    });
+    if matches {
+        return Ok(());
+    }
+    Err(ProgramMismatch {
+        expected: expected.clone(),
+        ran,
+    })
+}
+
+/// The program `installed` signs: its manifest's entry, at the path the payload installs it and
+/// with the SHA-256 of the bytes the package's record signed for it.
+fn expected_image(
+    installed: &package_store::registry::InstalledPackage,
+) -> Result<(std::path::PathBuf, [u8; 32]), String> {
+    use sha2::Digest as _;
+    let manifest = launcher::manifest::read_manifest(&installed.manifest_path)
+        .map_err(|error| format!("its manifest does not read: {error}"))?;
+    let entry = manifest.entrypoint.bin;
+    let bytes = package_store::integrity::signed_files(installed, &[entry.as_str()])
+        .map_err(|error| format!("its signed files do not read: {error}"))?
+        .into_iter()
+        .next()
+        .flatten()
+        .ok_or_else(|| format!("{entry} is not one of its signed files"))?;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(&bytes);
+    Ok((
+        installed.payload_root.join(&entry),
+        hasher.finalize().into(),
+    ))
+}

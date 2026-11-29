@@ -1769,3 +1769,83 @@ fn a_daemon_founds_its_person_workspace_and_lists_itself_in_their_devices() {
         "a later write of the record of the person's devices finds the record its founding placed"
     );
 }
+
+/// A grant to a program names the image it runs: the path the kernel gave it and the SHA-256 of
+/// the bytes there. Another binary later at the same path is not that program, so the grant is
+/// refused and the person is asked again.
+#[test]
+fn a_grant_to_a_program_names_the_image_it_runs_not_its_path_alone() {
+    use tilo_action_policy::Grantee;
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("tool");
+    // A binary whose bytes are ours to change, and that stays running while it is asked about.
+    let copied = |tail: &[u8]| {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut bytes = std::fs::read("/bin/sleep").unwrap();
+        bytes.extend_from_slice(tail);
+        std::fs::write(&program, bytes).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = std::process::Command::new(&program)
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let image = image_of(child.id()).expect("the running image");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        image
+    };
+    let first = copied(&[]);
+    let second = copied(&[0_u8]);
+    assert_eq!(first.0, second.0, "the kernel names one path for both");
+    assert_ne!(first.1, second.1, "another image at the same path");
+    let granted = Grantee::Program {
+        path: first.0.clone(),
+        sha256: first.1,
+    };
+    assert!(granted.is_program(&first.0, &first.1), "the image granted");
+    let caller = |image: &(String, [u8; 32])| {
+        tilo_actions::remote::Caller::local_person(String::from("person"))
+            .from_program("a program")
+            .with_program_image(image.0.clone(), image.1)
+    };
+    let replaced = caller(&second);
+    assert!(
+        !replaced
+            .program_image()
+            .is_some_and(|(path, sha256)| granted.is_program(path, &sha256)),
+        "another binary at the path is no program the grant names"
+    );
+}
+
+/// A session surface whose binary differs from its installed record is refused: the seat binds
+/// its ticket only on the image the record signs.
+#[test]
+fn the_seat_refuses_a_session_surface_running_another_binary_at_the_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("surface");
+    let copied = |tail: &[u8]| {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut bytes = std::fs::read("/bin/sleep").unwrap();
+        bytes.extend_from_slice(tail);
+        std::fs::write(&program, bytes).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let child = std::process::Command::new(&program)
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let image = image_of(child.id()).expect("the running image");
+        (image, child)
+    };
+    let (installed, mut first) = copied(&[]);
+    assert!(matches_image(first.id(), &(installed.0.clone().into(), installed.1)).is_ok());
+    first.kill().unwrap();
+    first.wait().unwrap();
+    let (other, mut second) = copied(&[0_u8]);
+    let refused = matches_image(second.id(), &(installed.0.clone().into(), installed.1));
+    assert!(refused.is_err(), "another binary at the path is refused");
+    let ran = refused.unwrap_err().ran.expect("the image it runs");
+    assert_eq!(ran.0, other.0);
+    assert_ne!(ran.1, installed.1);
+    second.kill().unwrap();
+    second.wait().unwrap();
+}

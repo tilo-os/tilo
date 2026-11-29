@@ -291,3 +291,5 @@ pub(crate) async fn peer_status(presence: &presence::Presence) -> Value {
         "failed": failed.into_iter().map(|(workspace, why)| json!({"workspace": workspace, "why": why})).collect::<Vec<_>>(),
     })
 }
+
+pub use local::{ProgramMismatch, program_matches};

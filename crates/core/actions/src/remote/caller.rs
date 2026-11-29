@@ -129,6 +129,11 @@ pub struct Caller {
     // (`Self::handed_by_seat`): what History and the person's questions name its calls by.
     // Display only: it grants nothing.
     program: Option<String>,
+    // The image a program that dialled this daemon runs, by the path the kernel gave it and the
+    // SHA-256 of the bytes running there (`Self::with_program_image`): what a grant to that
+    // program is matched on, never a name the program says about itself. Set only by the daemon
+    // that took the connection.
+    program_image: Option<(String, [u8; 32])>,
 }
 
 /// The key one of a person's calls came in on, beside the person it acts as
@@ -227,6 +232,7 @@ impl Caller {
             consented: false,
             shortcut_grant: None,
             program: None,
+            program_image: None,
         }
     }
 
@@ -405,6 +411,25 @@ impl Caller {
     #[must_use]
     pub fn handed_program(&self) -> Option<&str> {
         self.program.as_deref()
+    }
+
+    /// The same caller, its program identified by the image it runs: the path the kernel gave
+    /// it and the SHA-256 of the bytes running there, read by the daemon itself
+    /// ([`tilo_action_policy::Grant::names_program`] matches a grant on both). Only the daemon
+    /// that took the connection sets this, never a frame.
+    #[must_use]
+    pub fn with_program_image(mut self, path: impl Into<String>, sha256: [u8; 32]) -> Self {
+        self.program_image = Some((path.into(), sha256));
+        self
+    }
+
+    /// The image this caller's program runs, by the path the kernel gave it and the SHA-256 the
+    /// daemon read there: what a grant to that program names it by.
+    #[must_use]
+    pub fn program_image(&self) -> Option<(&str, [u8; 32])> {
+        self.program_image
+            .as_ref()
+            .map(|(path, sha256)| (path.as_str(), *sha256))
     }
 
     /// The seat whose shell handed this caller's program over ([`Self::handed_by_seat`]), where
@@ -1311,6 +1336,7 @@ impl KeptCaller {
             consented: false,
             shortcut_grant,
             program: self.program,
+            program_image: None,
         }
     }
 }

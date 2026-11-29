@@ -2188,15 +2188,20 @@ impl Daemon {
         self: &Arc<Self>,
         workspace: Option<&str>,
         program: &str,
+        image: Option<&(String, [u8; 32])>,
     ) -> io::Result<(tilo_api::session::Provider, Caller)> {
         if super::confined::workspace_of(&self.cert).is_some() {
             return self.tenant_tree_in(workspace);
         }
         let caller = Caller::local_person(&self.actor).from_program(program);
+        let caller = match image {
+            Some((path, sha256)) => caller.with_program_image(path.clone(), *sha256),
+            None => caller,
+        };
         let Some(workspace) = workspace else {
             let own = self.workspace.clone();
             return self
-                .program_tree_from(Some(&own), program)
+                .program_tree_from(Some(&own), program, image)
                 .or_else(|_| self.account_tree_for(caller));
         };
         if workspace == self.workspace {

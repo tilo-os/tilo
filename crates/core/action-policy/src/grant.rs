@@ -191,7 +191,27 @@ pub enum Grantee {
     Program { path: String, sha256: [u8; 32] },
 }
 
+impl Grant {
+    /// Whether this grant is the one `path`'s image `sha256` runs: a grant to a program names it
+    /// by the path the kernel gave it and the SHA-256 of the bytes running there, so another
+    /// binary later at the same path is not it.
+    #[must_use]
+    pub fn names_program(&self, path: &str, sha256: &[u8; 32]) -> bool {
+        self.grantee.is_program(path, sha256)
+    }
+}
+
 impl Grantee {
+    /// Whether this grantee is the program running `path`'s image `sha256`: both, so another
+    /// binary later at the same path is no program it names.
+    #[must_use]
+    pub fn is_program(&self, path: &str, sha256: &[u8; 32]) -> bool {
+        matches!(
+            self,
+            Self::Program { path: named, sha256: program } if named == path && program == sha256
+        )
+    }
+
     #[must_use]
     pub fn member(member: tilo_member_types::MemberId) -> Self {
         Self::Member(member)
