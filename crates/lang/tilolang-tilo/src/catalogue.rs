@@ -1136,6 +1136,12 @@ impl Reader<'_> {
                 match self.declared.get(&name) {
                     Some((_, true)) => format!("enum {name}"),
                     Some((_, false)) => self.own(&name),
+                    // A value the host holds (a folder's entry, a filter) is the language's own
+                    // wherever a surface names it: the surface describes its fields, and the
+                    // view reads the value the host declares.
+                    None if tilolang::host::value_type(&name).is_some() => {
+                        format!("{}.{name}", tilolang::HOST_APP)
+                    }
                     None => return None,
                 }
             }

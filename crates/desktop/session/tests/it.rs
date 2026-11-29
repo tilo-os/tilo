@@ -113,6 +113,8 @@ mod displays;
 mod do_action;
 #[path = "file_clipboard.rs"]
 mod file_clipboard;
+#[path = "file_question.rs"]
+mod file_question;
 #[path = "find_off_loop.rs"]
 mod find_off_loop;
 #[path = "find_records.rs"]

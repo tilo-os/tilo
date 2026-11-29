@@ -140,6 +140,8 @@ mod boot_join;
 #[cfg(target_os = "linux")]
 mod broker_services;
 #[cfg(target_os = "linux")]
+mod browse;
+#[cfg(target_os = "linux")]
 mod call_card;
 #[cfg(target_os = "linux")]
 mod call_move;

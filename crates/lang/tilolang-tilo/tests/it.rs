@@ -149,7 +149,6 @@ mod shell_compiles;
 mod shell_display_sheet;
 mod shell_displays_shot;
 mod shell_magnify_shot;
-mod shell_media;
 mod shell_menus;
 mod shell_power_hold;
 mod shell_staged;

@@ -165,6 +165,8 @@ const DEVICE_ROOTS: &[(&str, &str, &str)] = &[
     ("tray", "Tray", "session:tray"),
     ("agents", "Agents", "session:agents"),
     ("folders", "Folders", "session:folders"),
+    // The folder a file question's card shows, while the question waits.
+    ("browse", "Browse", "desktop:browse"),
     ("live", "Live", "session:live"),
     ("search", "Search", "session:search"),
     ("launchpad", "Launchpad", "session:launchpad"),

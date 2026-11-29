@@ -1210,6 +1210,9 @@ impl Decoder<'_> {
                 }
                 Ok(Value::Tuple(values))
             }
+            // A value the host declares (`host.FileEntry`) is held as its fields, in the order
+            // its type names them: the reading spells it by name, as any record.
+            Ty::Record(key) if tilolang::host::is_value(key) => self.value(json, key),
             Ty::Record(key) => self.record(json, key),
             Ty::Union(keys) => one_of(json, keys, self.author),
             Ty::Enum(key) => match json {
@@ -1271,6 +1274,26 @@ impl Decoder<'_> {
         let value = self.read(json, ty);
         self.steps.pop();
         value
+    }
+
+    /// A value of the host's own (`host.FileEntry`), as a reading spells it: its fields by name,
+    /// in the order the value type declares them, as the language holds the value.
+    fn value(&mut self, json: &Json, key: &TypeKey) -> Result<Value, String> {
+        let Some(declared) = tilolang::host::value_type(&key.name) else {
+            return Err(format!("`{}` is no value the host declares", key.name));
+        };
+        let Json::Object(spelled) = json else {
+            return Err(format!("{json} is not a {0} of its fields", key.name));
+        };
+        let mut values = Vec::with_capacity(declared.fields.len());
+        for (name, field, _) in declared.fields {
+            let ty = crate::meta::parse_ty(field, tilolang::HOST_APP)?;
+            let Some(value) = spelled.get(*name) else {
+                return Err(format!("`{name}` of a {} is missing", key.name));
+            };
+            values.push(self.read(value, &ty)?);
+        }
+        Ok(Value::Tuple(values))
     }
 
     /// A record of `key`'s type: the reference to it, once every field it declares is a value

@@ -4,6 +4,7 @@
 session-night-light-toggle = Nachtlicht ein- oder ausschalten
 session-notice-press = Die Schaltfläche des Hinweises drücken
 session-notice-hide = Den Hinweis verwerfen
+session-browse-to = Einen Ordner zeigen
 session-answer-ask = Antworten
 session-ask-later = Später fragen
 session-tray-open = Öffnen

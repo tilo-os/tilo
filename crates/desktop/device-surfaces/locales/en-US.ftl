@@ -4,6 +4,7 @@
 session-night-light-toggle = Turn the night light on or off
 session-notice-press = Press the notice's button
 session-notice-hide = Dismiss the notice
+session-browse-to = Show a folder
 session-answer-ask = Answer
 session-ask-later = Ask me later
 session-tray-open = Open

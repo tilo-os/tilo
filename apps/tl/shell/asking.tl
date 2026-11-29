@@ -13,41 +13,6 @@ use tilo.invocations as invocations
 /// it, so it is admitted, attributed and kept in history like every other action; a question
 /// answered on another device, or by someone else, leaves this view as its record stops waiting.
 ///
-/// The folder a question that asks for files shows, as this device reads it: the shell's own
-/// look at the disk while the person chooses, never what they chose.
-type Picking {
-    /// The folder shown, by its path; empty until a question asks for files.
-    folder: Text = ""
-    /// What the folder holds, as it was last read.
-    entries: List<host.FileEntry>
-    /// The places the picker offers beside the folder: removable media, where a drive plugged
-    /// in now is mounted, so a person can choose a folder on it.
-    places: List<host.FileEntry>
-}
-
-root picking: Picking
-
-default view picking_folder for picking
-
-/// The folder a question that asks for files shows, as opening the picking state shows it: what
-/// it holds, folders first. Answering happens in the question's own card (`files_asked`).
-view picking_folder(p: Picking) {
-    if p.folder == "" {
-        ui.EmptyState(
-            "No folder open",
-            message: "A question that asks for files opens one here",
-            icon: .folder,
-            inline: true,
-        )
-    } else {
-        ui.Section(p.folder) {
-            for e in p.entries.sort_by(e -> if e.folder { 0 } else { 1 }) {
-                ui.ListRow(e.name, icon: if e.folder { .folder } else { .file })
-            }
-        }
-    }
-}
-
 /// Every call that waits for the person looking, newest first.
 fn waiting() -> List<invocations.Invocation> {
     return query(invocations.Invocation, status: .waiting, person: me)
@@ -263,10 +228,18 @@ view asked_banners(roomy: Bool) {
 }
 
 /// One question standing with the banners: a banner's width in the corner, or across a display
-/// too narrow to keep it there, and rising from the edge it stands by as a notice does.
+/// too narrow to keep it there, and rising from the edge it stands by as a notice does. A
+/// question that asks for a file is wider: its card shows the folder's own list beside its
+/// places.
 view asked_banner(q: invocations.Invocation, roomy: Bool, more: Int) {
     if let a = q.asked {
-        ui.FloatingPanel(width: if roomy { 360.0 }, fill: not roomy, slide: true) {
+        ui.FloatingPanel(
+            width: if roomy {
+                if a.files == .none { 360.0 } else { 720.0 }
+            },
+            fill: not roomy,
+            slide: true,
+        ) {
             footer: {
                 if more > 0 {
                     more_asked(more)
@@ -526,41 +499,42 @@ view question_body(key: Text, here: Bool, a: invocations.Asked, headline: Text) 
     }
 }
 
-/// The files a question asks for, chosen in the system's file picker among the folders this
-/// device holds; choosing answers the question at `key`, and closing the picker declines it.
+/// The files a question asks for, chosen in the system's file picker among the folder the session
+/// reads for this question: it opens in the folder the question opened in, and the person goes
+/// down into a subfolder and back up to that one (`device.browse`, filled by the session while
+/// the question waits, and cleared when it stops). Choosing answers the question at `key`;
+/// closing the picker declines it. A folder the session could not open says why above the list.
 view files_asked(key: Text, files: invocations.FilesAsked, typed: List<Text>) {
-    let p = root Picking
-    let start = files.folder ?? "~"
-    if p.folder == "" {
-        ui.Button("Choose", size: .small, role: .primary) {
-            on press: open_folder(p, start)
-        }
-    } else {
-        std.file_picker(
-            folder: p.folder,
-            entries: p.entries,
-            go: path -> open_folder(p, path),
-            pick: chosen -> host
-                .resolve(
+    let b = device.browse
+    // The reading is of one question at a time: this card draws the picker only for its own, and
+    // the question it shows is answered as this one stops waiting.
+    if b.question == key {
+        stack(gap: .related) {
+            if b.notice != "" {
+                ui.Banner(b.notice, kind: .warning)
+            }
+            std.file_picker(
+                folder: b.folder,
+                entries: b.entries,
+                go: path -> device.browse_to(b, folder: path),
+                pick: chosen -> host.resolve(
                     resource(key, of: host.Invocation),
                     resolution: "approve",
                     typed: .some(typed),
                     files: .some(chosen),
-                )
-                .then(close_folder(p)),
-            cancel: host
-                .resolve(resource(key, of: host.Invocation), resolution: "decline")
-                .then(close_folder(p)),
-            mode: if files.mode == .save {
-                "save"
-            } else if files.mode == .folder { "folder" } else { "open" },
-            multiple: files.many,
-            types: files.types.map(t -> t.patterns),
-            name: files.name ?? "",
-            places: p.places,
-            roots: p.places.map(place -> place.path),
-            home: "~",
-        )
+                ),
+                cancel: host.resolve(resource(key, of: host.Invocation), resolution: "decline"),
+                mode: if files.mode == .save {
+                    "save"
+                } else if files.mode == .folder { "folder" } else { "open" },
+                multiple: files.many,
+                types: files.types.map(t -> t.patterns),
+                name: files.name ?? "",
+                places: b.places,
+                roots: [b.root] + b.places.map(place -> place.path),
+                home: b.home,
+            )
+        }
     }
 }
 
@@ -673,30 +647,4 @@ view asker(a: invocations.Asked) {
 /// caller calls it.
 action decline(key: Text) (label: "Don't allow") {
     host.resolve(resource(key, of: host.Invocation), resolution: "decline")
-}
-
-/// Show the folder `path` to choose files in, as this device reads it now, with removable
-/// media as a place the picker offers.
-action open_folder(p: Picking, path: Text) uses files {
-    match File.list(path) {
-        .ok(found) => {
-            p.folder = path
-            p.entries = found
-        }
-        .err(_) => {}
-    }
-    match File.stat("/media") {
-        .ok(held) => {
-            p.places = if let mount = held { [mount] } else { [] }
-        }
-        .err(_) => {
-            p.places = []
-        }
-    }
-}
-
-/// Stop showing a folder: the question that asked for files is answered.
-action close_folder(p: Picking) {
-    p.folder = ""
-    p.entries = []
 }

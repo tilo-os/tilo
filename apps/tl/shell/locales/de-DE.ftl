@@ -629,7 +629,6 @@ d-u2tma44r = Gerätebereich
     .w-use-its-scanner-here = Den Scanner des Geräts hier nutzen
     .w-play-on-it-with-this-game = Damit mit diesem Gamecontroller spielen
 
-
 d-2abiywd2 = Kachel-Editor
     .w-customise-the-panel = Bedienfeld anpassen
     .w-panel-controls = Kacheln des Bedienfelds
@@ -936,7 +935,6 @@ d-thduakjg = Netzwerkbereich
     .w-join-by-itself = Von selbst beitreten
     .w-forget-this-network = Dieses Netzwerk vergessen
     .w-a-switch-on-this-device-holds = Ein Schalter auf diesem Gerät hält WLAN aus
-
 
 d-lcjohgdk = Akkulinie
     .w-battery-settings = Akku-Einstellungen
@@ -1824,22 +1822,6 @@ d-nynnosmh-display = Bildschirm
 
 d-dk2iupmd = Erkennungskarte
 
-d-ndaefmcq = Wartet auf Antwort
-    .doc = Was auf das Ja der Person wartet: jeder Aufruf, der es braucht, gelesen aus seinem eigenen Eintrag in den Aufrufen des Arbeitsbereichs.
-    .noun = { $count ->
-        [one] Wartet auf Antwort
-       *[other] Wartet auf Antwort
-    }
-
-d-5xjx7oct = Ordner
-    .doc = Der gezeigte Ordner, nach seinem Pfad; leer, bis eine Frage nach Dateien fragt.
-
-d-5esxwq2o = Einträge
-    .doc = Was der Ordner enthält, wie zuletzt gelesen.
-
-d-xifz6fny = Orte
-    .doc = Die Orte, die die Auswahl neben dem Ordner bietet: Wechselmedien, wo ein jetzt angeschlossenes Laufwerk eingehängt ist, damit eine Person einen Ordner darauf wählen kann.
-
 d-tlhktser = Aufruf ändern
     .doc = Eine Änderung, die die Person am Aufruf machte, bevor sie ihn zustimmte: ein Feld, nach seinem Pfad in den Argumenten des Aufrufs, und was sie hineinschrieb.
     .noun = { $count ->
@@ -1875,14 +1857,6 @@ d-aegu5nc6 = Nicht erlauben
 
 d-aegu5nc6-key = Schlüssel
 
-d-4pwuckls = Ordner öffnen
-    .doc = Zeigt den Ordner `path`, um Dateien darin zu wählen, wie dieses Gerät ihn gerade liest, mit Wechselmedien als einem Ort, den die Auswahl bietet.
-
-d-4pwuckls-path = Pfad
-
-d-lqtiqtq2 = Ordner schließen
-    .doc = Hört auf, einen Ordner zu zeigen: die Frage, die nach Dateien fragte, ist beantwortet.
-
 d-jid2lypn = Karten andocken
     .doc = Dockt die Karten des Live-Inhalts in der Ecke `corner` des benutzten Bildschirms an.
 
@@ -1907,10 +1881,6 @@ d-x6ly4cml = Gleiche Breiten
     .doc = Gibt jedem Fenster der Reihe denselben Anteil: was „alle Fenster gleich“ tut, wo eine Person ihre Fenster nebeneinander in einem Band sieht.
 
 d-x6ly4cml-w = Das Fenster
-
-d-o4f6z532 = Ordner wählen
-    .w-no-folder-open = Kein Ordner offen
-    .w-a-question-that-asks-for-files = Eine Frage, die nach Dateien fragt, öffnet hier einen
 
 d-buc46sub = Gefragt vorbei
 
@@ -1944,7 +1914,6 @@ d-d4a7v5zp = Fragetext
     .w-don-t-allow = Nicht erlauben
 
 d-wo44tm5w = Dateien gefragt
-    .w-choose = Wählen
     .w-save = speichern
     .w-folder = Ordner
     .w-open = öffnen
@@ -2637,7 +2606,6 @@ d-zmfop5wt = Fortsetzen-Angebot
     .w-continue-from = { $running } von { $elsewhere } fortsetzen
     .w-dismiss-from = { $running } von { $elsewhere } wegwischen
 
-
 d-4sj6y354 = Behaltene Liste
     .w-people = Personen
     .w-who-is-here-where-they-are = { $named }. Wer hier ist, wo und was sie gerade tun
@@ -2680,7 +2648,6 @@ d-racosa5u = Suche bestätigen
 d-racosa5u-w = Fenster
 
 d-racosa5u-text = Text
-
 
 d-frnkdv3w = Dein Winken ist angekommen
     .w-someone = Jemand

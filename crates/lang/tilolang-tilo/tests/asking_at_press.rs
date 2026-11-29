@@ -8,7 +8,9 @@ use tilolang_runtime::Value;
 use tilolang_runtime::delegate::Invocation;
 use tilolang_tilo::host::Host;
 
+use crate::fixtures::browse_reading as browse;
 use crate::fixtures::given;
+use crate::fixtures::set_reading;
 use crate::fixtures::texts_walked as texts;
 use crate::shell_staged::{Called, desktop, staged};
 
@@ -260,6 +262,133 @@ fn confirm_button(desktop: &tilolang_runtime::ViewInstance, label: &str) -> Stri
         .flat_map(|confirm| confirm.of_kind("ui.Button"))
         .find(|node| node.props.get("label") == Some(&Value::text(label)))
         .unwrap_or_else(|| panic!("the confirm's {label}"))
+        .key
+        .clone()
+}
+
+tilo_test_env::scenario! {
+    fn a_file_question_lists_its_folder_and_choosing_answers_with_the_file;
+
+    phase the_card_lists_the_folder_the_session_reads;
+    {
+        let (host, _) = staged("an app asks for a file");
+        set_reading(&host, "desktop:browse", &browse("studio/invocations/files-1", ""));
+        let mut desktop = desktop(&host);
+        desktop
+            .set_lazy_rows(false)
+            .unwrap_or_else(|why| panic!("the folder's rows show: {why}"));
+        let tree = desktop.tree();
+        let shown = texts(tree);
+        for name in ["Drafts", "Plan.md"] {
+            assert!(
+                shown.iter().any(|text| text == name),
+                "the card lists what the question's folder holds ({name}): {shown:?}"
+            );
+        }
+        assert!(
+            shown.iter().any(|text| text == "media"),
+            "and the places offered beside it: {shown:?}"
+        );
+        assert!(
+            shown.iter().any(|text| text == "Notes"),
+            "the list says which folder it is in: {shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|text| text == "Choose"),
+            "there is no second way into the folder: {shown:?}"
+        );
+    }
+
+    phase going_down_asks_the_session_for_that_folder;
+    {
+        let (host, called) = staged("an app asks for a file");
+        set_reading(&host, "desktop:browse", &browse("studio/invocations/files-1", ""));
+        let mut desktop = desktop(&host);
+        desktop
+            .set_lazy_rows(false)
+            .unwrap_or_else(|why| panic!("the folder's rows show: {why}"));
+        desktop
+            .fire(&row(&desktop, "Drafts"), "activate")
+            .unwrap_or_else(|why| panic!("the folder opens: {why}"));
+        let calls = called.calls();
+        assert!(
+            calls.iter().any(|(name, arguments)| {
+                name == "browse-to"
+                    && arguments.iter().any(|(named, value)| {
+                        named == "folder" && value == &Value::text("/home/ada/Notes/Drafts")
+                    })
+            }),
+            "the session reads the folder the person opened: {calls:?}"
+        );
+    }
+
+    phase choosing_a_file_answers_the_question_with_it;
+    {
+        let (host, called) = staged("an app asks for a file");
+        set_reading(&host, "desktop:browse", &browse("studio/invocations/files-1", ""));
+        let mut desktop = desktop(&host);
+        desktop
+            .set_lazy_rows(false)
+            .unwrap_or_else(|why| panic!("the folder's rows show: {why}"));
+        desktop
+            .fire(&row(&desktop, "Plan.md"), "activate")
+            .unwrap_or_else(|why| panic!("the file is taken: {why}"));
+        assert_eq!(
+            answers_of(&called, "studio/files-1"),
+            ["approve"],
+            "the file taken is the question's own resolve"
+        );
+        let chosen = called
+            .all()
+            .into_iter()
+            .find_map(|call| match call {
+                Invocation::Action { name, args, .. } if name.as_str() == "resolve" => args
+                    .into_iter()
+                    .find(|(named, _)| named == "files")
+                    .map(|(_, value)| value),
+                _ => None,
+            })
+            .expect("the answer carries the file chosen");
+        assert_eq!(
+            chosen,
+            Value::some(Value::List(vec![Value::text("/home/ada/Notes/Plan.md")])),
+            "exactly the file the person chose"
+        );
+    }
+
+    phase a_folder_that_cannot_be_opened_says_so;
+    {
+        let (host, _) = staged("an app asks for a file");
+        set_reading(
+            &host,
+            "desktop:browse",
+            &browse("studio/invocations/files-1", "That folder can't be opened."),
+        );
+        let desktop = desktop(&host);
+        let tree = desktop.tree();
+        let banner = tree
+            .of_kind("ui.Banner")
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("the refusal stands over the list: {tree:#?}"));
+        assert!(
+            texts(banner)
+                .iter()
+                .any(|text| text.contains("can't be opened")),
+            "the refusal is worded for the person: {:?}",
+            texts(banner)
+        );
+    }
+}
+
+/// The key of the picker's row showing `title`.
+fn row(desktop: &tilolang_runtime::ViewInstance, title: &str) -> String {
+    desktop
+        .tree()
+        .of_kind("ui.ListRow")
+        .into_iter()
+        .find(|node| node.props.get("title") == Some(&Value::text(title)))
+        .unwrap_or_else(|| panic!("the picker's {title}"))
         .key
         .clone()
 }

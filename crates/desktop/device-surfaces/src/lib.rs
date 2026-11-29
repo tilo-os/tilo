@@ -14,6 +14,7 @@
 use tilo_resource::surface::Surface;
 
 pub mod agents;
+pub mod browse;
 pub mod clipboard;
 pub mod clock;
 pub mod continuity;
@@ -102,6 +103,9 @@ pub fn device_surfaces() -> Vec<Surface> {
         lists::tray_surface(),
         lists::agents_surface(),
         lists::folders_surface(),
+        // The folder a file question shows its card, filled by the session that runs the
+        // question: the shell's card draws the entries without reaching the disk itself.
+        browse::surface(),
         lists::search_surface(),
         lists::launchpad_surface(),
         lists::wallpaper_surface(),

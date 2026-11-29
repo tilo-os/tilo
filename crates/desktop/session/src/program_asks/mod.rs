@@ -86,6 +86,18 @@ struct Raised {
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// A question that asks the person for a file, as the pass filling the folder its card shows
+/// reads it: the asked record it waits under, the workspace it is asked in, and the folder it
+/// opens in (the workspace's folder when the question names none).
+pub(crate) struct FileQuestion {
+    /// The asked record's address, `<workspace>/<record>`: what the card answering it names.
+    pub key: String,
+    /// The workspace the question is asked in.
+    pub workspace: String,
+    /// The folder the question opens in.
+    pub folder: String,
+}
+
 #[derive(Default)]
 struct Inner {
     raised: Mutex<BTreeMap<String, Raised>>,
@@ -515,6 +527,28 @@ impl ProgramAsks {
             .get(handle)
             .filter(|was| was.invocation == invocation)
             .map(|was| was.facts.clone())
+    }
+
+    /// The questions that ask the person for files, while they wait, oldest first by the record
+    /// they wait under: their cards show the folder each opened in.
+    pub(crate) fn file_questions(&self) -> Vec<FileQuestion> {
+        let mut asked: Vec<FileQuestion> = self
+            .inner
+            .raised
+            .lock_recover()
+            .values()
+            .filter_map(|was| {
+                let files = was.facts.files.as_ref()?;
+                let workspace = was.caller.workspace()?.to_owned();
+                Some(FileQuestion {
+                    key: format!("{workspace}/{}", was.invocation.0),
+                    folder: files.folder.clone().unwrap_or_default(),
+                    workspace,
+                })
+            })
+            .collect();
+        asked.sort_by(|one, two| one.key.cmp(&two.key));
+        asked
     }
 
     /// What shows now with nothing to answer, by handle.

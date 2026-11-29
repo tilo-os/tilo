@@ -1132,6 +1132,47 @@ pub fn set_reading(host: &Host, published: &str, reading: &serde_json::Value) {
         .expect("the reading is set");
 }
 
+/// The reading the session publishes for the file question `question` (`desktop:browse`): the
+/// folder it opened in, what it holds, the places beside it, and what went wrong (`notice`, empty
+/// for none).
+pub fn browse_reading(question: &str, notice: &str) -> serde_json::Value {
+    serde_json::json!({
+        "question": question,
+        "folder": "/home/ada/Notes",
+        "root": "/home/ada/Notes",
+        "home": "/home/ada",
+        "entries": [
+            {
+                "name": "Drafts",
+                "path": "/home/ada/Notes/Drafts",
+                "folder": true,
+                "size": 0,
+                "modified": "2026-11-01T09:00:00Z",
+                "hidden": false
+            },
+            {
+                "name": "Plan.md",
+                "path": "/home/ada/Notes/Plan.md",
+                "folder": false,
+                "size": 1200,
+                "modified": "2026-11-02T10:00:00Z",
+                "hidden": false
+            }
+        ],
+        "places": [
+            {
+                "name": "media",
+                "path": "/media",
+                "folder": true,
+                "size": 0,
+                "modified": "",
+                "hidden": false
+            }
+        ],
+        "notice": notice
+    })
+}
+
 /// What the view drew, kind by kind, for a failing assertion to read.
 pub fn drawn(tree: &UiNode) -> String {
     let mut lines = Vec::new();

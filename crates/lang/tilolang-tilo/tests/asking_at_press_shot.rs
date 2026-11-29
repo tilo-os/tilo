@@ -8,7 +8,9 @@
 
 use tilolang_runtime::Value;
 
+use crate::fixtures::browse_reading;
 use crate::fixtures::given;
+use crate::fixtures::set_reading;
 use crate::fixtures::texts_walked as texts;
 use crate::shell_staged::StagedWindow;
 
@@ -18,6 +20,10 @@ const SCENARIO: &str = "a press that needs a yes";
 /// The scenario staged: Mail's Send, pressed at its button in the letter's window, waits for
 /// Ada, and nothing of it leaves before her yes.
 const SEND: &str = "a send that needs a yes";
+
+/// The scenario staged: Notes' Import waits for Ada, and the folder the session read for it is
+/// what she chooses in.
+const FILE: &str = "an app asks for a file";
 
 /// The directory a capture is written to: beside the test's built binary, as the other shots
 /// are, since a source tree read from a test may be read-only.
@@ -109,6 +115,33 @@ fn a_question_nothing_here_started_in_both_themes() {
         "nothing here started the call, so the keyboard starts on declining it"
     );
     capture(&mut shell, "asked-unpressed");
+}
+
+/// An app asks the person for a file, in both themes: the card shows the session's folder in the
+/// system's picker, its list and places between the question's words and its way out.
+#[test]
+fn a_file_question_in_both_themes() {
+    let mut dark = tilo_ui_base::Theme::dark();
+    dark.reduce_motion = true;
+    let mut shell = StagedWindow::staged(FILE, (1280, 800), dark);
+    let host = shell.instance.host().expect("the shell's host");
+    set_reading(
+        &host,
+        "desktop:browse",
+        &browse_reading("studio/invocations/files-1", ""),
+    );
+    shell.exchange();
+    let tree = shell.instance.root_tree().expect("the window's tree");
+    let shown = texts(&tree);
+    for text in ["Import Markdown", "Notes", "Drafts", "Plan.md", "media"] {
+        assert!(
+            shown
+                .iter()
+                .any(|drawn| drawn == text || drawn.contains(text)),
+            "the card shows the question and its folder ({text}): {shown:?}"
+        );
+    }
+    capture(&mut shell, "asking-at-file");
 }
 
 /// `shell` drawn in the dark theme it was staged in and again in the light one, saved as

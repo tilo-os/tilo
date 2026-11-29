@@ -1823,8 +1823,14 @@ impl Session {
         let catalogue: std::sync::Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync> =
             catalogue_host;
         search.serve_catalogue(catalogue);
+        // The folder a file question's card shows, filled by the pass below while a question asks
+        // for files: the shell draws the entries the session reads, never the disk itself.
+        let browse = crate::browse::BrowseFolder::default();
+        services
+            .borrow_mut()
+            .add(Box::new(crate::browse::Served::new(browse.clone())));
         let program_notices =
-            crate::program_asks::ProgramNotices::new(program_asks, Rc::clone(&services));
+            crate::program_asks::ProgramNotices::new(program_asks, Rc::clone(&services), browse);
         let workspace_tabs = crate::workspace_settings::WorkspaceTabs::new(
             &daemon,
             service_root,

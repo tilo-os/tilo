@@ -30,6 +30,9 @@ pub(crate) struct ProgramNotices {
     asks: ProgramAsks,
     /// What the session publishes: an allowance is taken back through the portal's own action.
     services: Rc<RefCell<Services>>,
+    /// The folder a file question's card shows, filled while one asks for files and cleared when
+    /// none does.
+    browse: crate::browse::BrowseFolder,
     notices: OnceCell<Rc<dyn Notices>>,
     /// The codes shown now, by handle, as they were told.
     shown: RefCell<BTreeMap<String, Shown>>,
@@ -43,10 +46,15 @@ impl ProgramNotices {
         self.asks.in_front(workspace);
     }
 
-    pub(crate) fn new(asks: ProgramAsks, services: Rc<RefCell<Services>>) -> Self {
+    pub(crate) fn new(
+        asks: ProgramAsks,
+        services: Rc<RefCell<Services>>,
+        browse: crate::browse::BrowseFolder,
+    ) -> Self {
         Self {
             asks,
             services,
+            browse,
             notices: OnceCell::new(),
             shown: RefCell::default(),
             granted: RefCell::default(),
@@ -58,6 +66,10 @@ impl ProgramNotices {
         &self,
         notifications: &Rc<RefCell<crate::notifications::SessionNotifications>>,
     ) {
+        // The folder a file question's card shows is the one its question opened in, read while
+        // that question waits: a question that stops waiting leaves nothing to read.
+        let open = self.asks.file_questions();
+        self.browse.follow(open.first());
         let notices = self
             .notices
             .get_or_init(|| crate::notifications::RoleNotices::tagged(notifications, TAG));
