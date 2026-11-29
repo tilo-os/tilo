@@ -12,9 +12,9 @@ use std::sync::Arc;
 use super::super::PreAdmitRequest;
 use super::super::WorkspaceContent;
 use super::super::fixtures::{
-    TestHost, declare_naming_kind, device_cert, group_keys, hosting_device, invited, laptop,
-    member_service, names_content, shared, signed_pre_admission, test_host, test_host_holding,
-    write_store,
+    TestHost, commit_member_change, declare_naming_kind, device_cert, group_keys, hosting_device,
+    invited, laptop, member_service, names_content, runs_app, shared, signed_pre_admission,
+    test_host, test_host_holding, write_store,
 };
 use super::MemberDevice;
 use ed25519_dalek::SigningKey;
@@ -626,6 +626,123 @@ async fn a_members_write_reaches_the_device_serving_the_workspace() {
         }
     })
     .await;
+}
+
+/// A role the owner takes back between two of a member's writes: the write that follows it is
+/// refused on the member's own next write, and the permission is read from the workspace's
+/// governance as it stands rather than kept from the write before it.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one workspace, the app it runs, two writes and the change the member's copy reads between them"
+)]
+async fn a_role_taken_back_between_two_writes_refuses_the_members_next() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, (key, cert), created, invitation) =
+        shared(serving_state.path(), "Yard", 24).await;
+    let workspace = created.workspace.clone();
+    let member = test_host_holding(member_state.path(), &key, &cert, group_keys()).await;
+    member
+        .workspaces()
+        .set_member_device(Arc::new(MemberDevice {
+            cert: cert.clone(),
+            signer: Arc::new(key.clone()),
+        }));
+    member
+        .workspaces()
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    let kind = declare_naming_kind(member.workspaces(), "test.content");
+    declare_naming_kind(serving.workspaces(), "test.content");
+    // The workspace runs the app, and the member's copy reads that it does: a store admits a
+    // write of a surface the workspace runs, and one it does not sees every write refused.
+    runs_app(serving.workspaces(), &workspace, "test.content")
+        .await
+        .expect("the workspace runs the app");
+    let copies = member.workspaces().clone();
+    let copy = workspace.clone();
+    tilo_test_env::within(
+        "the member's copy reads the app the workspace runs",
+        async move {
+            loop {
+                let running = copies.app_versions(&copy).await.unwrap_or_default();
+                if running
+                    .iter()
+                    .any(|installed| installed.release.app == "test.content")
+                {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
+    let writer = hex::encode(cert.user_public_key);
+    let blob = blake3::hash(b"kept").to_hex();
+    let write = |record: &str| {
+        names_content(
+            &kind,
+            record,
+            "blob",
+            blob.as_str(),
+            collab_types::EVERY_MEMBER,
+            &writer,
+        )
+    };
+    write_store(
+        member.workspaces(),
+        &workspace,
+        "test.content",
+        write("first"),
+    )
+    .await
+    .expect("the member writes while they are an editor");
+    // A permission taken back between the two writes: the owner keeps the member as a viewer.
+    commit_member_change(
+        serving.workspaces(),
+        &workspace,
+        tilo_action_policy::Change::SetRole {
+            person: writer.clone(),
+            role: tilo_action_policy::Role::Viewer,
+        },
+    )
+    .await
+    .expect("the owner takes the member's writing back");
+    // The member's copy takes the change in, as it takes any change of the workspace.
+    let copies = member.workspaces().clone();
+    let copy = workspace.clone();
+    let waited = cert.clone();
+    let person = writer.clone();
+    tilo_test_env::within("the member's copy reads the role taken back", async move {
+        loop {
+            let seen = copies.state(&copy).await.is_some_and(|state| {
+                state
+                    .permissions(waited.device_public_key, tilo_clock::wall())
+                    .is_ok_and(|access| {
+                        access.policy.role_of(&person) == Some(tilo_action_policy::Role::Viewer)
+                    })
+            });
+            if seen {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let refused = write_store(
+        member.workspaces(),
+        &workspace,
+        "test.content",
+        write("second"),
+    )
+    .await;
+    assert!(
+        refused.is_err(),
+        "the member's next write is refused: {refused:?}"
+    );
+    drop(serving);
 }
 
 /// A document holding `value` under `key`.

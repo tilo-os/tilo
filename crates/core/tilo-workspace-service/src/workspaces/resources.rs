@@ -155,6 +155,17 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::rename(&partial, path)
 }
 
+/// The versions of the apps the workspace runs, as the heads of the apps it keeps: an install, an
+/// update or going back a version moves them, and what the store declares is read again. Nothing
+/// moves them, and there is nothing new to declare.
+fn apps_heads_hash(peer: &tilo_peer_state::StatePeer) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    for head in peer.apps().heads() {
+        hasher.update(head);
+    }
+    *hasher.finalize().as_bytes()
+}
+
 /// One workspace's store, and where it keeps its documents.
 pub(super) struct Resources {
     /// Behind a lock of its own: the store reads documents through a source no two threads
@@ -169,9 +180,9 @@ pub(super) struct Resources {
     unsnapshotted: BTreeSet<String>,
     /// The surface each app the workspace runs is declared at, by app.
     declared: BTreeMap<String, [u8; 32]>,
-    /// The surfaces named and arrived on this device, and the versions the workspace ran, when
-    /// the store last looked for the types to declare: unchanged, there is nothing new to find.
-    looked: (u64, BTreeMap<String, [u8; 32]>),
+    /// The surfaces named and arrived on this device, and the heads of the apps whose versions
+    /// the store last read to declare their types: unchanged, there is nothing new to find.
+    looked: (u64, [u8; 32]),
     /// Whom a resource's people field names reads it as, by the workspace's policy as this
     /// device last read it: the store places reader sets by it.
     readers: Option<std::sync::Arc<PolicyReaders>>,
@@ -345,7 +356,7 @@ impl Resources {
             used,
             unsnapshotted,
             declared: BTreeMap::new(),
-            looked: (u64::MAX, BTreeMap::new()),
+            looked: (u64::MAX, [0; 32]),
             readers: None,
             opened: BTreeMap::new(),
             workspace: id.to_string(),
@@ -914,11 +925,6 @@ impl HostedWorkspace {
         let named = surfaces
             .registered()
             .wrapping_add(*crate::surfaces::arrivals().borrow());
-        let running: BTreeMap<String, [u8; 32]> = (self.peer().governance().app_versions())
-            .into_iter()
-            .filter_map(|installed| Some((installed.release.surface_hash()?, installed.release)))
-            .map(|(hash, release)| (release.app, hash))
-            .collect();
         // The system's own kind, which no app declares: a reference to another workspace's
         // record, whichever app's it is.
         {
@@ -939,7 +945,17 @@ impl HostedWorkspace {
                 let _ = store.declare(tilo_resource_store::apps::schema());
             }
         }
-        if self.resources.looked != (named, running.clone()) {
+        // Read from the apps' heads, and the versions read only when they move: a write of a
+        // record costs a heads read, not every app's version built into a map again.
+        let heads = apps_heads_hash(&self.peer());
+        if self.resources.looked != (named, heads) {
+            let running: BTreeMap<String, [u8; 32]> = (self.peer().governance().app_versions())
+                .into_iter()
+                .filter_map(|installed| {
+                    Some((installed.release.surface_hash()?, installed.release))
+                })
+                .map(|(hash, release)| (release.app, hash))
+                .collect();
             let mut types: Vec<(String, tilo_actions::surface::Surface)> = surfaces
                 .resources()
                 .into_iter()
@@ -957,7 +973,7 @@ impl HostedWorkspace {
                     types.extend(resources.into_iter().map(|surface| (app.clone(), surface)));
                 }
             }
-            self.resources.looked = (named, running);
+            self.resources.looked = (named, heads);
             {
                 let mut store = self.resources.store_mut();
                 for (app, surface) in types {
