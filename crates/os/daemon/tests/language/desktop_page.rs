@@ -270,20 +270,35 @@ fn labelled_words(html: &str, words: &str) -> Option<u32> {
     enclosing_id(html, at.saturating_add(1))
 }
 
-/// The number of the launcher's row for the app `id`, whose description is the app's id
-/// (`ui.Suggestion(label: name, subtitle: id)`): neither the dock's tile nor a window's frame.
+/// Where the launcher's apps stand in `html`, and the part of it they fill: the rows under its
+/// "All apps" heading, up to the next heading (the windows'), each a row whose detail is the
+/// app's id (`ui.Suggestion(label: name, subtitle: id)`). Neither the dock's tiles nor a window's
+/// row are in it.
+fn apps_section(html: &str) -> Option<(usize, &str)> {
+    let start = html.find(">All apps</h3>")?;
+    let rest = html.get(start..)?;
+    let end = rest.get(1..)?.find("<h3").map_or(rest.len(), |at| at + 1);
+    Some((start, rest.get(..end)?))
+}
+
+/// The number of the launcher's row for the app `id`.
 fn listed_app(html: &str, id: &str) -> Option<u32> {
-    let at = html.rfind(&format!("aria-description=\"{id}\""))?;
-    enclosing_id(html, at)
+    let (start, section) = apps_section(html)?;
+    let at = section.find(&format!("<span class=\"tilo-detail\">{id}<"))?;
+    enclosing_id(html, start + at)
 }
 
 /// The apps a page's launcher lists, by their own ids: exactly the rows of the apps it may open.
 fn launcher_apps(html: &str) -> Vec<String> {
-    let mut apps: Vec<String> = html
-        .match_indices("aria-description=\"so.tilo.")
+    let Some((_, section)) = apps_section(html) else {
+        return Vec::new();
+    };
+    let detail = "class=\"tilo-detail\">";
+    let mut apps: Vec<String> = section
+        .match_indices(detail)
         .filter_map(|(at, _)| {
-            let rest = html.get(at + "aria-description=\"".len()..)?;
-            rest.split('"').next().map(str::to_owned)
+            let rest = section.get(at + detail.len()..)?;
+            rest.split('<').next().map(str::to_owned)
         })
         .collect();
     apps.sort();

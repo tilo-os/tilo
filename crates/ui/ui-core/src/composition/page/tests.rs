@@ -215,6 +215,68 @@ fn a_text_field_is_an_input() {
     assert!(input.contains("aria-label=\"Title\""), "{input}");
 }
 
+/// A field whose list stands open (a launcher's apps under its search) is its input with the
+/// list's rows after it, each a row a press opens: an `<input>` holds nothing of its own.
+#[test]
+fn a_fields_open_list_follows_its_input() {
+    let mut composition = window("Launcher");
+    let mut field = Composed::new(
+        "Root[0]/Autocomplete[0]".to_owned(),
+        "Autocomplete",
+        [0.0, 100.0, 300.0, 32.0],
+    );
+    field.layout = Some("flex-grow:1;width:100%;height:32px;".to_owned());
+    field.semantics = Some(
+        AccessNode::new(Role::TextInput)
+            .with_name("Search apps".to_owned())
+            .with_state(AccessState {
+                expanded: Some(true),
+                ..AccessState::default()
+            })
+            .with_children(
+                [("Notes", "so.tilo.notes"), ("Tasks", "so.tilo.tasks")]
+                    .into_iter()
+                    .map(|(name, id)| {
+                        AccessNode::new(Role::ListBoxOption)
+                            .with_name(name.to_owned())
+                            .with_description(id.to_owned())
+                            .with_action_target(format!("app:{id}"))
+                    })
+                    .collect(),
+            ),
+    );
+    composition.root.children.push(field);
+    let html = Page::new().render(&composition);
+    let input = html
+        .split('<')
+        .find(|tag| tag.starts_with("input"))
+        .unwrap_or_else(|| panic!("the field is an <input>: {html}"));
+    assert!(
+        input.contains("data-w=\"Autocomplete\"") && input.contains("height:32px;"),
+        "{input}"
+    );
+    let after = html
+        .split_once(input)
+        .map(|(_, after)| after)
+        .unwrap_or_default();
+    for id in ["so.tilo.notes", "so.tilo.tasks"] {
+        let row = after
+            .split('<')
+            .find(|tag| tag.contains(&format!("data-t=\"app:{id}\"")))
+            .unwrap_or_else(|| panic!("{id} is a row after the field: {html}"));
+        assert!(row.contains("data-a=\"activate\""), "{row}");
+        assert!(
+            after.contains(&format!(">{id}<")),
+            "its row says {id}: {html}"
+        );
+    }
+    // The box holding both stands where the field does, growing past its height for the list.
+    assert!(
+        html.contains("display:flex;flex-direction:column;flex-grow:1;width:100%;min-height:32px;"),
+        "{html}"
+    );
+}
+
 #[test]
 fn a_canvas_places_what_it_holds_and_a_host_fills_its_wells() {
     let mut page = Page::new();

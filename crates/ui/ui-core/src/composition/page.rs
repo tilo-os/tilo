@@ -753,7 +753,28 @@ impl Page {
             // What it places stands at its own size, which a flow around it does not give it.
             let _ = write!(css, "min-height:{}px;", node.rect[3]);
         }
-        if !css.is_empty() {
+        // A field that publishes nodes of its own (an autocomplete's open list, the chips that
+        // narrow it) holds them after its input, which holds nothing: a box stands where the field
+        // does, its input as tall as the field is laid out, and the rest flows under it.
+        let parts = shows == Shows::Field
+            && matches!(element.tag, "input" | "textarea")
+            && semantics.is_some_and(|access| !access.children.is_empty());
+        let holder = parts.then(|| {
+            let mut holder = Element::new("div");
+            holder.id = Some(self.id(&format!("{}#parts", node.path)));
+            holder.attr(
+                "style",
+                &format!("display:flex;flex-direction:column;{}", grown(&css)),
+            );
+            holder
+        });
+        if holder.is_some() {
+            let height = node.rect[3];
+            element.attr(
+                "style",
+                &format!("width:100%;height:{height}px;min-width:0;flex:none;"),
+            );
+        } else if !css.is_empty() {
             element.attr("style", &css);
         }
         if let Some(access) = semantics {
@@ -846,7 +867,17 @@ impl Page {
                 element.children.push(self.node(child, place, context));
             }
         }
-        element
+        match (holder, semantics) {
+            (Some(mut holder), Some(access)) => {
+                holder.children.push(element);
+                for (index, child) in access.children.iter().enumerate() {
+                    let key = format!("{}#{}", node.path, synthetic_key(child, index));
+                    holder.children.push(self.synthetic(&key, child, context));
+                }
+                holder
+            }
+            _ => element,
+        }
     }
 
     /// A node a widget publishes with no widget of its own (a list's row, a document's block), at
@@ -1481,6 +1512,17 @@ fn aria_role(role: Role) -> Option<&'static str> {
 
 /// A leaf's own size from its layout node's style: what it asks of its parent,
 /// never how the parent lays it out (a leaf has nothing to lay out).
+/// `css` for a box that holds more than its laid-out height: its fixed height the least it is.
+fn grown(css: &str) -> String {
+    css.split(';')
+        .filter(|declaration| !declaration.is_empty())
+        .map(|declaration| match declaration.split_once(':') {
+            Some(("height", value)) => format!("min-height:{value};"),
+            _ => format!("{declaration};"),
+        })
+        .collect()
+}
+
 fn sizing(layout: &str) -> String {
     layout
         .split(';')
