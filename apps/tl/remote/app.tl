@@ -794,7 +794,13 @@ view window(r: Remote) {
                 } else if place == "session" {
                     if let c = shown {
                         if c.kind == .tilo {
-                            tilo_device_view(c)
+                            // A device's page stands longer than a phone's window: it scrolls as
+                            // one, its address and facts inside the content's own gutter.
+                            ui.Scroll {
+                                stack(padding: .section) {
+                                    device_page(c)
+                                }
+                            }
                         } else if let s = session {
                             session_view(c, s, actual_size, full, asking, asked)
                         } else {
@@ -1426,7 +1432,7 @@ view connection_page(c: Connection) {
     std.page(c) {
         stack(gap: .related, fill) {
             if c.kind == .tilo {
-                tilo_device_view(c)
+                device_page(c)
             } else {
                 row(gap: .tight, wrap: true, align: .center) {
                     ui.Text(address(c), role: .code)
@@ -1467,42 +1473,16 @@ view connection_page(c: Connection) {
     }
 }
 
-/// A Tilo device's resource view: what the system says of the device, never a stream of its
-/// screen. Its windows open here as the person's own when their apps draw from synced state; an
+/// A Tilo device's page: what the system says of the device, drawn by the device's own view —
+/// the same one Settings shows a device's row with — and Remote's word on what it never does
+/// with it. Its windows open here as the person's own when their apps draw from synced state; an
 /// app with no Tilo view of its own is shared one window at a time, never the whole desktop.
-view tilo_device_view(c: Connection) {
-    let held = device.devices.devices.find(d -> d.id == c.host)
-    stack(gap: .related, fill) {
-        row(gap: .tight, wrap: true, align: .center) {
-            ui.Text(c.host, role: .code)
-        }
-        if let d = held {
-            ui.Section("This device") {
-                ui.Property("Name", d.label)
-                ui.Property(
-                    "Here now",
-                    if d.local {
-                        "This device"
-                    } else if d.nearby {
-                        "On your network"
-                    } else if d.online { "Over the internet" } else { "Away" },
-                )
-                if d.display {
-                    ui.Property("Screens", "{d.displays.len()}")
-                }
-            }
-            ui.Text(
-                "Remote shows what the device says of itself. Its screen and desktop are never streamed to another device.",
-                role: .caption,
-                secondary: true,
-            )
-        } else {
-            ui.EmptyState(
-                "This device isn't one of yours",
-                icon: .monitor_smartphone,
-                message: "Add it from Settings ▸ Devices, or its access was removed there. A workspace's roles never reach a device.",
-                error: true,
-            )
-        }
-    }
+view device_page(c: Connection) {
+    ui.Text(c.host, role: .code)
+    device.device_view(device.devices, key: c.host, place: "page")
+    ui.Text(
+        "Remote shows what the device says of itself. Its screen and desktop are never streamed to another device.",
+        role: .caption,
+        secondary: true,
+    )
 }

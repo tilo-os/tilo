@@ -50,6 +50,7 @@ mod contacts_export;
 mod containers;
 mod db_client_search;
 mod device_roots;
+mod device_view;
 mod discord;
 mod discussion;
 mod disks;
