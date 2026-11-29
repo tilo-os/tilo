@@ -562,6 +562,7 @@ d-tntic6tx = Buchseite
     .w-previous = Zurück
     .w-page-of = Seite { $value } von { $pages }
     .w-next = Weiter
+    .w-reading-options = Leseoptionen
     .w-smaller-text = Kleinerer Text
     .w-larger-text = Größerer Text
     .w-change-the-page-palette = Seitenfarben wechseln

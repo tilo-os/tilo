@@ -1376,6 +1376,95 @@ template view find_line(b: Book, chapter: Int, find: Text, hit: State<Int>, reve
 
 /// A book's page: its contents and marks down the side, the open chapter set a page at a time,
 /// the controls a reader needs, and what a selected passage can become.
+/// How the page reads: the text size, the palette, the face, the page's shape and its marks,
+/// in one menu for a window too narrow to hold them.
+view screen_options(b: Book, lib: Library, chapter: Int, mode: State<Text>) {
+    ui.MenuButton("Reading options", icon: .sliders_horizontal, icon_only: true) {
+        ui.MenuItem("Smaller text", icon: .a_large_small) {
+            on choose: set_text_size(lib, lib.text_size - 0.1)
+        }
+        ui.MenuItem("Larger text", icon: .a_arrow_up) {
+            on choose: set_text_size(lib, lib.text_size + 0.1)
+        }
+        ui.MenuItem("Change the page palette", icon: .palette) {
+            on choose: cycle_scheme(lib)
+        }
+        for f in shown_fonts(lib) {
+            ui.MenuItem(font_title(f), checked: lib.face == f.family, sample: f.family) {
+                on choose: set_face(lib, f.family)
+            }
+        }
+        if mode == "continuous" {
+            ui.MenuItem("Pages", icon: .columns_2) {
+                on choose: set(mode, "paged")
+            }
+        } else if mode == "two_up" {
+            ui.MenuItem("One page", icon: .file_text) {
+                on choose: set(mode, "paged")
+            }
+        } else {
+            ui.MenuItem("Two pages", icon: .columns_2) {
+                on choose: set(mode, "two_up")
+            }
+        }
+        if mode != "continuous" {
+            ui.MenuItem("Scrolled", icon: .list) {
+                on choose: set(mode, "continuous")
+            }
+        }
+        ui.MenuItem("Bookmark this page", icon: .bookmark) {
+            on choose: toggle_bookmark(b, chapter, my_block(b, invoker))
+        }
+        ui.MenuItem("Finished", icon: .circle_check, checked: finished_by(b, invoker)) {
+            on choose: set_finished(b, invoker, not finished_by(b, invoker))
+        }
+    }
+}
+
+/// The reading controls a window with the room shows in its row.
+view page_options(b: Book, lib: Library, chapter: Int, mode: State<Text>) {
+    ui.Button("Smaller text", icon: .a_large_small, icon_only: true) {
+        on press: set_text_size(lib, lib.text_size - 0.1)
+    }
+    ui.Button("Larger text", icon: .a_arrow_up, icon_only: true) {
+        on press: set_text_size(lib, lib.text_size + 0.1)
+    }
+    ui.Button("Change the page palette", icon: .palette, icon_only: true) {
+        on press: cycle_scheme(lib)
+    }
+    ui.MenuButton("Face", icon: .type, icon_only: true) {
+        for f in shown_fonts(lib) {
+            ui.MenuItem(font_title(f), checked: lib.face == f.family, sample: f.family) {
+                on choose: set_face(lib, f.family)
+            }
+        }
+    }
+    if mode == "continuous" {
+        ui.Button("Pages", icon: .columns_2, icon_only: true) {
+            on press: set(mode, "paged")
+        }
+    } else if mode == "two_up" {
+        ui.Button("One page", icon: .file_text, icon_only: true) {
+            on press: set(mode, "paged")
+        }
+    } else {
+        ui.Button("Two pages", icon: .columns_2, icon_only: true) {
+            on press: set(mode, "two_up")
+        }
+    }
+    if mode != "continuous" {
+        ui.Button("Scrolled", icon: .list, icon_only: true) {
+            on press: set(mode, "continuous")
+        }
+    }
+    ui.Button("Bookmark this page", icon: .bookmark, icon_only: true) {
+        on press: toggle_bookmark(b, chapter, my_block(b, invoker))
+    }
+    ui.Button("Finished", icon: .circle_check, icon_only: true, toggled: finished_by(b, invoker)) {
+        on press: set_finished(b, invoker, not finished_by(b, invoker))
+    }
+}
+
 view book_page(b: Book) {
     state chapter: Int = my_chapter(b, invoker)
     state page: Int = my_page(b, invoker)
@@ -1566,7 +1655,10 @@ view book_page(b: Book) {
                             }
                         }
                     }
-                    row(gap: .related, align: .center) {
+                    // Nine reading controls need a wide column: a narrower one holds the way
+                    // through the book and one menu for how it reads, wrapping the menu under
+                    // the page's controls where even those do not fit.
+                    row(gap: .related, align: .center, wrap: space.width < 38.0) {
                         if mode != "continuous" {
                             ui.Button("Previous", icon: .chevron_left) {
                                 on press: set(page, (page - 1).max(0))
@@ -1576,55 +1668,11 @@ view book_page(b: Book) {
                                 on press: set(page, (page + 1).min(pages - 1))
                             }
                         }
-                        spacer()
-                        ui.Button("Smaller text", icon: .a_large_small, icon_only: true) {
-                            on press: set_text_size(lib, lib.text_size - 0.1)
-                        }
-                        ui.Button("Larger text", icon: .a_arrow_up, icon_only: true) {
-                            on press: set_text_size(lib, lib.text_size + 0.1)
-                        }
-                        ui.Button("Change the page palette", icon: .palette, icon_only: true) {
-                            on press: cycle_scheme(lib)
-                        }
-                        ui.MenuButton("Face", icon: .type, icon_only: true) {
-                            for f in shown_fonts(lib) {
-                                ui.MenuItem(
-                                    font_title(f),
-                                    checked: lib.face == f.family,
-                                    sample: f.family,
-                                ) {
-                                    on choose: set_face(lib, f.family)
-                                }
-                            }
-                        }
-                        if mode == "continuous" {
-                            ui.Button("Pages", icon: .columns_2, icon_only: true) {
-                                on press: set(mode, "paged")
-                            }
-                        } else if mode == "two_up" {
-                            ui.Button("One page", icon: .file_text, icon_only: true) {
-                                on press: set(mode, "paged")
-                            }
+                        if space.width < 38.0 {
+                            screen_options(b, lib, chapter, mode)
                         } else {
-                            ui.Button("Two pages", icon: .columns_2, icon_only: true) {
-                                on press: set(mode, "two_up")
-                            }
-                        }
-                        if mode != "continuous" {
-                            ui.Button("Scrolled", icon: .list, icon_only: true) {
-                                on press: set(mode, "continuous")
-                            }
-                        }
-                        ui.Button("Bookmark this page", icon: .bookmark, icon_only: true) {
-                            on press: toggle_bookmark(b, chapter, my_block(b, invoker))
-                        }
-                        ui.Button(
-                            "Finished",
-                            icon: .circle_check,
-                            icon_only: true,
-                            toggled: finished_by(b, invoker),
-                        ) {
-                            on press: set_finished(b, invoker, not finished_by(b, invoker))
+                            spacer()
+                            page_options(b, lib, chapter, mode)
                         }
                     }
                     ui.ProgressBar(

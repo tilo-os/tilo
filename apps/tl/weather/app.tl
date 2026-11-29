@@ -1239,35 +1239,58 @@ view day_row(day: Day, low: Float, high: Float, imperial: Bool, today: Text, tom
 /// old the reading is.
 view hero(place: Place, here: PlaceReading, imperial: Bool) {
     let reading = here.current
-    row(gap: .group, align: .center) {
-        ui.Icon(reading.icon, size: .large, description: condition(reading.code))
-        stack(gap: .tight) {
-            ui.Text(degree_words(reading.temperature, imperial), role: .display, numeric: true)
-            ui.Text(condition(reading.code), role: .heading)
-            if let today = here.days.first() {
-                row(gap: .tight, align: .center) {
-                    ui.Text("High {degrees(today.high, imperial)}°", role: .body, secondary: true)
-                    ui.Text("Low {degrees(today.low, imperial)}°", role: .body, secondary: true)
-                }
+    // A phone's column has the room for the sky and the numbers, not for the clock beside them:
+    // there it stands under them, on its own line.
+    if space.compact {
+        stack(gap: .related) {
+            row(gap: .group, align: .center) {
+                ui.Icon(reading.icon, size: .large, description: condition(reading.code))
+                hero_words(place, here, imperial)
             }
-            ui.Text(subtitle(place), role: .caption, secondary: true)
+            hero_clock(place)
+        }
+    } else {
+        row(gap: .group, align: .center) {
+            ui.Icon(reading.icon, size: .large, description: condition(reading.code))
+            hero_words(place, here, imperial)
+            spacer()
+            hero_clock(place)
+        }
+    }
+}
+
+/// The temperature, what it is doing, the day's span and where this is.
+view hero_words(place: Place, here: PlaceReading, imperial: Bool) {
+    let reading = here.current
+    stack(gap: .tight) {
+        ui.Text(degree_words(reading.temperature, imperial), role: .display, numeric: true)
+        ui.Text(condition(reading.code), role: .heading)
+        if let today = here.days.first() {
             row(gap: .tight, align: .center) {
-                if let fetched = here.fetched {
-                    ui.Time(fetched, role: .caption, past: true, secondary: true)
-                }
-                if here.stale {
-                    ui.Icon(.triangle_alert, size: .small, tone: .warning)
-                    ui.Text("Out of date", role: .caption)
-                }
+                ui.Text("High {degrees(today.high, imperial)}°", role: .body, secondary: true)
+                ui.Text("Low {degrees(today.low, imperial)}°", role: .body, secondary: true)
             }
         }
-        spacer()
-        ui.Clock(
-            zone: if place.timezone == "auto" { .none } else { .some(place.timezone) },
-            facts: true,
-            secondary: true,
-        )
+        ui.Text(subtitle(place), role: .caption, secondary: true)
+        row(gap: .tight, align: .center) {
+            if let fetched = here.fetched {
+                ui.Time(fetched, role: .caption, past: true, secondary: true)
+            }
+            if here.stale {
+                ui.Icon(.triangle_alert, size: .small, tone: .warning)
+                ui.Text("Out of date", role: .caption)
+            }
+        }
     }
+}
+
+/// The time where the place is, with what the reading knows of the day.
+view hero_clock(place: Place) {
+    ui.Clock(
+        zone: if place.timezone == "auto" { .none } else { .some(place.timezone) },
+        facts: true,
+        secondary: true,
+    )
 }
 
 /// The readings beside the hero's temperature.

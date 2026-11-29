@@ -3676,7 +3676,7 @@ view overview(w: Workbench) {
             for problem in made.problems {
                 text(problem, role: .caption, secondary: true)
             }
-            row(gap: .related, align: .center) {
+            row(gap: .related, align: .center, wrap: true) {
                 ui.Button("Open as a draft", icon: .arrow_right, role: .primary) {
                     on press: open_suggested(w, made)
                 }
@@ -3715,7 +3715,7 @@ view overview(w: Workbench) {
 view editor(w: Workbench, d: Draft) {
     ui.TextInput(bind: d.name, placeholder: "Name", title: true)
     text(problems_line(d), role: .caption, secondary: true)
-    row(gap: .related, align: .center) {
+    row(gap: .related, align: .center, wrap: true) {
         ui.Toggle(bind: d.as_text, label: "Show program text")
         ui.Button("Add step", icon: .plus) {
             on press: open_picker(w, d, "")
@@ -3790,7 +3790,7 @@ view grant_section(w: Workbench, d: Draft) {
 view inputs_section(w: Workbench, d: Draft) {
     ui.Section(title: "Inputs") {
         for i in d.program.inputs {
-            row(gap: .related, align: .center) {
+            row(gap: .related, align: .center, wrap: true) {
                 ui.TextInput(bind: i.name, placeholder: "Name")
                 ui.EnumField(bind: i.ty, label: "Type")
                 ui.Toggle(bind: i.required, label: "Required")
@@ -3805,7 +3805,7 @@ view inputs_section(w: Workbench, d: Draft) {
                 }
             }
         }
-        row(gap: .related, align: .center) {
+        row(gap: .related, align: .center, wrap: true) {
             ui.TextInput(bind: w.new_input_name, placeholder: "Name")
             ui.EnumField(bind: w.new_input_type, label: "Type")
             ui.Button("Add input", icon: .plus) {
@@ -4003,84 +4003,86 @@ view step_card(w: Workbench, d: Draft, s: Step) {
     let shut = is_folded(d.folded, path)
     ui.Card(title: "{number}. {step_words(d.program, s)}") {
         body: {
-            row(gap: .related, align: .center) {
-                if is_block(s) {
+            stack(gap: .sibling) {
+                row(gap: .related, align: .center, wrap: true) {
+                    if is_block(s) {
+                        ui.Button(
+                            "Show its steps",
+                            icon: if shut { .chevron_right } else { .chevron_down },
+                            icon_only: true,
+                            size: .small,
+                            description: "Fold",
+                        ) {
+                            on press: toggle_fold(w, d, path)
+                        }
+                    }
                     ui.Button(
-                        "Show its steps",
-                        icon: if shut { .chevron_right } else { .chevron_down },
+                        "Move up",
+                        icon: .chevron_up,
                         icon_only: true,
                         size: .small,
-                        description: "Fold",
+                        description: "Move up",
                     ) {
-                        on press: toggle_fold(w, d, path)
+                        on press: move_step(w, d, s, true)
                     }
-                }
-                ui.Button(
-                    "Move up",
-                    icon: .chevron_up,
-                    icon_only: true,
-                    size: .small,
-                    description: "Move up",
-                ) {
-                    on press: move_step(w, d, s, true)
-                }
-                ui.Button(
-                    "Move down",
-                    icon: .chevron_down,
-                    icon_only: true,
-                    size: .small,
-                    description: "Move down",
-                ) {
-                    on press: move_step(w, d, s, false)
-                }
-                if let place = nest_place(d.program, s) {
                     ui.Button(
-                        "Into the step above",
-                        icon: .arrow_right,
+                        "Move down",
+                        icon: .chevron_down,
                         icon_only: true,
                         size: .small,
-                        description: "Move into the step above",
+                        description: "Move down",
                     ) {
-                        on press: nest_step(w, d, s)
+                        on press: move_step(w, d, s, false)
                     }
-                }
-                if let place = lift_place(d.program, s) {
+                    if let place = nest_place(d.program, s) {
+                        ui.Button(
+                            "Into the step above",
+                            icon: .arrow_right,
+                            icon_only: true,
+                            size: .small,
+                            description: "Move into the step above",
+                        ) {
+                            on press: nest_step(w, d, s)
+                        }
+                    }
+                    if let place = lift_place(d.program, s) {
+                        ui.Button(
+                            "Out of its step",
+                            icon: .arrow_left,
+                            icon_only: true,
+                            size: .small,
+                            description: "Move out of its step",
+                        ) {
+                            on press: lift_step(w, d, s)
+                        }
+                    }
+                    if is_block(s) {
+                        ui.Button(
+                            "Add inside",
+                            icon: .plus,
+                            icon_only: true,
+                            size: .small,
+                            description: "Add a step inside",
+                        ) {
+                            on press: open_picker(w, d, inside_address(d, s))
+                        }
+                    }
                     ui.Button(
-                        "Out of its step",
-                        icon: .arrow_left,
+                        "Remove",
+                        icon: .trash,
                         icon_only: true,
                         size: .small,
-                        description: "Move out of its step",
+                        description: "Remove",
                     ) {
-                        on press: lift_step(w, d, s)
+                        on press: remove_step(w, d, s)
                     }
                 }
-                if is_block(s) {
-                    ui.Button(
-                        "Add inside",
-                        icon: .plus,
-                        icon_only: true,
-                        size: .small,
-                        description: "Add a step inside",
-                    ) {
-                        on press: open_picker(w, d, inside_address(d, s))
-                    }
+                for problem in problem_at(d, path) {
+                    ui.Banner(problem.message, kind: .warning)
                 }
-                ui.Button(
-                    "Remove",
-                    icon: .trash,
-                    icon_only: true,
-                    size: .small,
-                    description: "Remove",
-                ) {
-                    on press: remove_step(w, d, s)
+                if not shut {
+                    step_fields(w, d, s)
                 }
-            }
-            for problem in problem_at(d, path) {
-                ui.Banner(problem.message, kind: .warning)
-            }
-            if not shut {
-                step_fields(w, d, s)
             }
         }
     }
@@ -4258,7 +4260,7 @@ view saved_page(w: Workbench, s: Shortcut) {
         caption: if s.paused { "Paused" } else { "Saved shortcut" },
         icon: .play,
     )
-    row(gap: .related, align: .center) {
+    row(gap: .related, align: .center, wrap: true) {
         ui.Button("Run", icon: .play, role: .primary) {
             on press: run(w, s)
         }
@@ -4293,7 +4295,7 @@ view saved_page(w: Workbench, s: Shortcut) {
     if not s.program.inputs.is_empty() {
         ui.Section(title: "Inputs") {
             for i in s.program.inputs {
-                row(gap: .related, align: .center) {
+                row(gap: .related, align: .center, wrap: true) {
                     text(i.name, role: .label)
                     ui.TextInput(bind: i.value, placeholder: i.description)
                 }

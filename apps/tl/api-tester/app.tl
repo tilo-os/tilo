@@ -1281,14 +1281,18 @@ view tester(w: Workspace) {
             request_menu(w, sheet, typed_name, target_sent)
         }
         content: {
-            stack(gap: .tight) {
-                url_bar(w)
-                let hint = variable_hint(w)
-                if hint != "" {
-                    ui.Text(hint, role: .caption, secondary: true)
+            // The column scrolls as one: on a phone the editor, the answer and its controls
+            // stand longer than the window.
+            ui.Scroll {
+                stack(gap: .tight) {
+                    url_bar(w)
+                    let hint = variable_hint(w)
+                    if hint != "" {
+                        ui.Text(hint, role: .caption, secondary: true)
+                    }
+                    request_panel(w, tab)
+                    response_pane(w, response_view)
                 }
-                request_panel(w, tab)
-                response_pane(w, response_view)
             }
         }
     }
@@ -1499,7 +1503,7 @@ view request_panel(w: Workspace, tab: State<Int>) {
 /// One query parameter: switched on or off, its key, its value, and the control that takes it
 /// off.
 view parameter_row(r: Request, entry: Row) {
-    row(gap: .related, align: .center) {
+    row(gap: .related, align: .center, wrap: true) {
         ui.Checkbox(bind: entry.enabled, label: "Use this parameter")
         ui.TextInput(bind: entry.key, placeholder: "Key", fill)
         ui.TextInput(bind: entry.value, placeholder: "Value", fill)
@@ -1511,7 +1515,7 @@ view parameter_row(r: Request, entry: Row) {
 
 /// One header: switched on or off, its name, its value, and the control that takes it off.
 view header_row(r: Request, entry: Row) {
-    row(gap: .related, align: .center) {
+    row(gap: .related, align: .center, wrap: true) {
         ui.Checkbox(bind: entry.enabled, label: "Use this header")
         ui.TextInput(bind: entry.key, placeholder: "Header name", fill)
         ui.TextInput(bind: entry.value, placeholder: "Value", fill)
@@ -1523,7 +1527,7 @@ view header_row(r: Request, entry: Row) {
 
 /// One form field: switched on or off, its key, its value, and the control that takes it off.
 view form_row(r: Request, entry: Row) {
-    row(gap: .related, align: .center) {
+    row(gap: .related, align: .center, wrap: true) {
         ui.Checkbox(bind: entry.enabled, label: "Use this field")
         ui.TextInput(bind: entry.key, placeholder: "Key", fill)
         ui.TextInput(bind: entry.value, placeholder: "Value", fill)

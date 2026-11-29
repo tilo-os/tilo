@@ -297,9 +297,13 @@ d-5je2us5k = Tageszeile
     .w-to-degrees = { $coldest } bis { $warmest } Grad
 
 d-muxhyqlx = Kopf
+
+d-lvlbdyzw = Kopfwerte
     .w-high = Höchstwert { $degrees }°
     .w-low = Tiefstwert { $degrees }°
     .w-out-of-date = Nicht mehr aktuell
+
+d-65ktmcja = Wetteruhr
 
 d-ejanp5lv = Messwerte
     .w-feels-like = Gefühlt
