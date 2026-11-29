@@ -1,7 +1,7 @@
 {
   "app": "backups-phone",
   "said": "Backups on a phone",
-  "family": "backups",
+  "family": "backups-phone",
   "live": "tl",
   "packages": [
     "notes",

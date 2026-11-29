@@ -25,7 +25,7 @@
             "app": "so.tilo.settings",
             "operation": "open-pane",
             "args": {
-              "pane": "displays"
+              "page": "displays"
             }
           }
         },
@@ -134,7 +134,7 @@
             "app": "so.tilo.settings",
             "operation": "read",
             "args": {
-              "item": "settings.power"
+              "field": "settings.power"
             },
             "is": {
               "suspend_minutes": 30,
@@ -147,7 +147,7 @@
             "app": "so.tilo.settings",
             "operation": "read",
             "args": {
-              "item": "power"
+              "field": "power"
             },
             "is": {
               "suspend_minutes": 30,
@@ -183,7 +183,7 @@
             "app": "so.tilo.settings",
             "operation": "read",
             "args": {
-              "item": "settings.power"
+              "field": "settings.power"
             },
             "is": {
               "suspend_minutes": 30,

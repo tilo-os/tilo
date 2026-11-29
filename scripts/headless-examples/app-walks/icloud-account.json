@@ -37,7 +37,7 @@
             "app": "so.tilo.settings",
             "operation": "open-pane",
             "args": {
-              "pane": "external_accounts"
+              "page": "external_accounts"
             }
           }
         },

@@ -45,6 +45,12 @@
           "targets": true
         },
         {
+          "scroll": {
+            "dy": 700,
+            "at": "Appearance"
+          }
+        },
+        {
           "must": [
             "Appearance",
             "Accessibility",
@@ -322,7 +328,9 @@
           ]
         }
       ],
-      "budget_ms": 20000,
+      "budget_ms": 20000
+    },
+    {
       "id": "themes-contrast",
       "said": "Start a theme of your own and see its contrast findings while it is edited",
       "ops": [
