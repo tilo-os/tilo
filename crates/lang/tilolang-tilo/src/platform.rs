@@ -17,6 +17,11 @@
 //! One table ([`PUBLISHED`]) maps each app to the committed surface files it is read from, so a
 //! new one is a row, and `tilolang check` and a task's host read the same packages.
 //!
+//! A package here may also publish views of its resources, as the declarations they are written
+//! in (`templates`): they are templates, expanded where an app calls them, so the app draws the
+//! package's resources, words and actions and the package needs no module of its own. The
+//! device publishes the view of a device's facts that Settings and Remote both draw.
+//!
 //! Who is here, the windows this device shares and the invitations into a workspace are the
 //! shell's to draw as `device.people`, `device.shares` and `device.invite`, beside the sound and
 //! the rest.
@@ -404,6 +409,34 @@ struct Published {
     /// fields.
     listed: &'static [(&'static str, &'static str)],
 }
+
+/// One view a published package offers other apps, as it is written: the name a caller writes
+/// after the package's alias, the file it is declared in, and the declaration itself.
+struct ViewSource {
+    name: &'static str,
+    file: &'static str,
+    source: &'static str,
+}
+
+/// The views the platform's packages offer other apps to draw, by app, as the declarations they
+/// are written in: a template expands where an app calls it, so a package whose resources a
+/// session publishes — one this runtime never runs — still offers the views of them that its apps
+/// share, without a module of its own.
+const VIEWS: &[(&str, &[ViewSource])] = &[(
+    DEVICE_APP,
+    &[
+        ViewSource {
+            name: "device_view",
+            file: "crates/desktop/device-surfaces/views/device_view.tl",
+            source: include_str!("../../../desktop/device-surfaces/views/device_view.tl"),
+        },
+        ViewSource {
+            name: "device_work",
+            file: "crates/desktop/device-surfaces/views/device_work.tl",
+            source: include_str!("../../../desktop/device-surfaces/views/device_work.tl"),
+        },
+    ],
+)];
 
 /// The apps the platform publishes to programs, one row each: where an app keeps the surface
 /// it publishes, which a program naming it compiles against and the host reads its readings
@@ -925,6 +958,18 @@ fn package(published: &Published) -> Result<PackageMeta, String> {
     }
     if published.app == SECTIONS_APP {
         name_settings(&mut meta, &surfaces)?;
+    }
+    // The views the app publishes for other apps to draw through it: a template another package's
+    // view calls, expanded where it is called, so an app of the device's or a workspace's is drawn
+    // with the package's own words, types and actions and needs no module of the package's.
+    for (_, views) in VIEWS.iter().filter(|(app, _)| *app == published.app) {
+        for view in *views {
+            meta.templates.push(tilolang::meta::TemplateMeta {
+                name: view.name.to_owned(),
+                file: view.file.to_owned(),
+                source: view.source.to_owned(),
+            });
+        }
     }
     Ok(meta)
 }

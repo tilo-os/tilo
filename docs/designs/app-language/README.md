@@ -711,6 +711,12 @@ Every view of `std` is one, so `std.list(...)` inside a view is that view's own 
 a template when it is written `template view`, or when it takes type parameters or takes view
 state, a function or a view (`template.rs`).
 
+A package this runtime does not run — the platform's device, a native app — publishes views
+too: each is a template, declared beside the resources it publishes and expanded where an app
+calls it, so the view draws the package's resources, words and actions with no module of the
+package's own. The device's facts are one such view: Settings draws a device's row with it and
+Remote the device's page, so what a device does for a person reads the same in both.
+
 A view that shows a secret or a code heads its body with `protect capture`:
 
 ```
