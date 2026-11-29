@@ -1891,6 +1891,10 @@ impl Workspaces {
     /// Send `message`, this device's write, to the device serving `workspace_id`: now while the
     /// link is up, else the moment it is, after the writes made before it.
     pub(super) fn forward_member_document(&self, workspace_id: WorkspaceId, message: NeighbourMsg) {
+        // The write is this copy's own until the device serving the workspace answers it, and the
+        // store keeps it pending: a link brings it from there, so a copy that stops before its
+        // link carried it sends it when it starts again rather than losing it with this run.
+        self.inner.store.note_own_write(workspace_id, &message);
         let link = self.member_link(workspace_id);
         // Under the queue's lock, as the link drains it when it comes up: no write slips between.
         let Ok(mut away) = self.inner.member.away.lock() else {

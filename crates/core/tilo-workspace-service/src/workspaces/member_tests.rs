@@ -1236,6 +1236,69 @@ async fn a_change_saved_before_a_restart_reaches_the_serving_device() {
     serving.shutdown().await;
 }
 
+/// A record write this device made before it stopped reaches the device serving the workspace
+/// once the reopened copy makes its link: the store keeps it pending, not only the queue a run
+/// keeps, so a copy that stops before its link carried it sends it when it starts again.
+#[tokio::test]
+async fn a_record_write_saved_before_a_restart_reaches_the_serving_device() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) =
+        shared(serving_state.path(), "Restarted", 52).await;
+    let workspace = created.workspace.clone();
+    serving_writes_record(
+        &serving,
+        &workspace,
+        ("test.app", "record"),
+        ("value", "by-the-serving-device"),
+    )
+    .await;
+    let held = device.clone();
+    let member = member_service(member_state.path(), device).await;
+    let copies = member.workspaces().clone();
+    let kind = super::super::fixtures::declare_record_kind(&copies, "test.app");
+    let workspace_id = copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    catching_up(&copies, workspace_id).await;
+    // The link is not made yet: what this device writes is kept here alone.
+    let _link = copies
+        .take_member_link(workspace_id)
+        .expect("the copy has a link to take out");
+    let change = record_change_of(
+        &copies,
+        &workspace,
+        ("test.app", "record"),
+        ("value", "written-before-the-restart"),
+    )
+    .await;
+    copies
+        .own_record_write(
+            &workspace,
+            ("test.app", Some(kind.as_str()), "record"),
+            &change,
+        )
+        .await
+        .expect("the write is kept while no link is made");
+    drop(copies);
+    member.shutdown().await;
+
+    // The device starts again on what it kept, without the queue the run held: the write it
+    // made reaches the serving device from the store once the reopened copy makes its link.
+    let member = member_service(member_state.path(), held).await;
+    served_value_became(
+        serving.workspaces(),
+        &workspace,
+        ("test.app", "record"),
+        "value",
+        "written-before-the-restart",
+    )
+    .await;
+    member.shutdown().await;
+    serving.shutdown().await;
+}
+
 /// The device's own change, sent to the device serving the workspace, is still this copy's after
 /// the device stops at once and starts again: its next change follows it in the device's history
 /// rather than taking its place, so the serving device takes that one too. A copy that came back
