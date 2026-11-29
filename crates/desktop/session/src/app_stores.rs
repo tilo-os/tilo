@@ -243,6 +243,7 @@ pub(crate) fn held_stores(
             daemon: daemon.clone(),
             view: std::sync::Arc::clone(view.as_ref()?),
             workspace,
+            asked: std::sync::Mutex::default(),
         }))
     })
 }
@@ -255,6 +256,63 @@ struct HeldStore {
     /// action the session's apps run into it.
     view: std::sync::Arc<tilo_session_client::workspace_view::WorkspaceView>,
     workspace: String,
+    /// The commands the daemon is answering now, by app and command: each is asked for on a
+    /// thread of its own, and the service that asked reads the answer when it asks again, so the
+    /// session's loop never waits on its device.
+    asked: std::sync::Mutex<Asked>,
+}
+
+/// How long a command waits for the daemon before the loop goes on without it: a device that
+/// answers at once answers within this, and one that does not costs the pass no more.
+const COMMAND_WAIT: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// The answers the daemon is giving, by app and command: each asked once, read by the pass that
+/// asks again.
+#[derive(Default)]
+struct Asked {
+    pending: std::collections::HashMap<String, std::sync::mpsc::Receiver<Result<Vec<u8>, String>>>,
+}
+
+/// The answer `ask` brings, if it comes within a pass's patience; else the ask is left running on
+/// a thread of its own, and the pass that asks for the same `key` again reads it there. The
+/// session's loop never waits on its device: a daemon slow to answer costs a pass, never the
+/// desktop.
+fn answered_within(
+    asked: &std::sync::Mutex<Asked>,
+    key: String,
+    ask: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+) -> Result<Vec<u8>, String> {
+    let mut held = asked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(pending) = held.pending.remove(&key) {
+        match pending.recv_timeout(COMMAND_WAIT) {
+            Ok(answer) => return answer,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                held.pending.insert(key, pending);
+                return Err("the device's answer is on its way".to_owned());
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("the device's answer was dropped".to_owned());
+            }
+        }
+    }
+    drop(held);
+    let (done, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // A caller that went on without it drops the answer; the pass that asks next asks the
+        // device again.
+        let _ = done.send(ask());
+    });
+    if let Ok(answer) = answer.recv_timeout(COMMAND_WAIT) {
+        return answer;
+    }
+    asked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .pending
+        .insert(key, answer);
+    Err("the device's answer is on its way".to_owned())
 }
 
 impl tilo_service::WorkspaceStore for HeldStore {
@@ -263,16 +321,20 @@ impl tilo_service::WorkspaceStore for HeldStore {
         let command = std::str::from_utf8(command)
             .map_err(|_| "a resource command is not text".to_owned())?
             .to_owned();
-        match self.daemon.ask_blocking(ShellCall::Resources {
+        let key = format!("{app}\u{0}{command}");
+        let daemon = self.daemon.clone();
+        let call = ShellCall::Resources {
             workspace: self.workspace.clone(),
             app: app.to_owned(),
             command,
-        })? {
-            ShellReply::Resources(reply) => Ok(reply?.into_bytes()),
-            other => Err(format!(
+        };
+        answered_within(&self.asked, key, move || match daemon.ask_blocking(call) {
+            Ok(ShellReply::Resources(reply)) => reply.map(String::into_bytes),
+            Ok(other) => Err(format!(
                 "the daemon answered a resource command with {other:?}"
             )),
-        }
+            Err(error) => Err(error),
+        })
     }
 
     fn access(&self) -> Option<tilo_actions::policy::MemberAccess> {
@@ -402,5 +464,49 @@ async fn followed(
             }
             Err(error) => return unavailable(error),
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "test fixtures: a failed step is the assertion"
+    )]
+
+    use super::{Asked, answered_within};
+
+    /// A device slow to answer costs the pass its patience and no more: the command is answered
+    /// from the thread it was asked on when the answer came, and the pass that asks again reads
+    /// it there. A desktop whose loop waited on its device would freeze for the person.
+    #[test]
+    fn a_command_the_device_is_slow_to_answer_never_holds_the_pass() {
+        let asked = std::sync::Mutex::new(Asked::default());
+        let began = std::time::Instant::now();
+        let first = answered_within(&asked, "key".to_owned(), || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            Ok(b"kept".to_vec())
+        });
+        assert!(
+            first.is_err(),
+            "an answer not yet come is not waited for: {first:?}"
+        );
+        assert!(
+            began.elapsed() < std::time::Duration::from_millis(100),
+            "the pass went on after {:?}",
+            began.elapsed()
+        );
+        // The answer lands, and the pass that asks again reads it without asking the device.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let second = answered_within(&asked, "key".to_owned(), || {
+            panic!("the device is not asked again for an answer that came")
+        });
+        assert_eq!(second.unwrap(), b"kept", "the answer kept for this pass");
+        assert!(
+            asked.lock().unwrap().pending.is_empty(),
+            "nothing waits on the device now"
+        );
     }
 }
