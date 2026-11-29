@@ -834,13 +834,65 @@ function start() {
       onError: error => sayOnPage(error?.message ?? 'That did not work. Try again.', 'failed')})
       .perform(PAIR.id);
   };
+  // The card a new workspace is named in, under the rows.
+  const showNewWorkspace = () => {
+    page.querySelector('[data-new-workspace]')?.remove();
+    const card = document.createElement('section');
+    card.className = 'tilo-entry-card';
+    card.dataset.newWorkspace = '';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-label', 'New workspace');
+    card.append(Object.assign(document.createElement('h2'), {textContent: 'New workspace'}));
+    const label = document.createElement('label');
+    label.append(Object.assign(document.createElement('span'), {textContent: 'What to call it'}));
+    const input = document.createElement('input');
+    Object.assign(input, {type: 'text', name: 'name', placeholder: 'Workspace name', autocomplete: 'off'});
+    label.append(input);
+    const problem = pairLine('');
+    problem.hidden = true;
+    problem.setAttribute('role', 'alert');
+    const create = pairButton('Create', () => {
+      const name = input.value.trim();
+      if (!name) {
+        problem.hidden = false;
+        problem.textContent = 'Give the workspace a name.';
+        return;
+      }
+      create.disabled = true;
+      newWorkspace(name).catch(error => {
+        problem.hidden = false;
+        problem.textContent = error?.message ?? 'That did not work. Try again.';
+        create.disabled = false;
+      });
+    });
+    card.append(label, problem, pairActions([create, pairButton('Close', () => card.remove())]));
+    anchorCard(card);
+    input.focus();
+  };
+  // Make the workspace the person named at the host, as this browser's own
+  // device, and open it: a workspace of theirs beside the one they are in.
+  const newWorkspace = async (name) => {
+    const base = new URL(entryBase(), location.href);
+    const {chooseWorkspace, hostDeviceOf, rememberEntered} = await siteModule('workspaces.mjs');
+    const hostPeer = await certifiedPeer();
+    const made = await hostPeer.enterOwnWorkspace({name}).catch(error => {
+      throw new Error(error?.message ?? 'The host did not make the workspace.');
+    });
+    const hostDevice = hostDeviceOf(hostPeer.host?.hostCert);
+    if (hostDevice) {
+      rememberEntered(await (await siteModule('host.mjs')).loadRuntime(),
+        {origin: base.origin, workspace: made.workspace, hostDevice, name: made.name || name});
+    }
+    chooseWorkspace({origin: base.origin, workspace: made.workspace});
+    location.assign(new URL(`w/${made.workspace}`, base).href);
+  };
   // The rows that wait on what this browser keeps: a person already kept with
   // a passkey has nothing to keep, and one kept at all has no reason to be
-  // signed in as somebody else here. The person's own devices are theirs to
-  // open whichever way this browser reached the workspace, so they are no
-  // part of the arming.
+  // signed in as somebody else here. The person's own devices and workspaces
+  // are theirs to open whichever way this browser reached the workspace, so
+  // they are no part of the arming.
   const passkeyRows = () => [...page.querySelectorAll('[data-a=browser]')]
-    .filter(row => row.dataset.browser !== 'devices-and-access');
+    .filter(row => ['keep-with-passkey', 'sign-in-with-passkey'].includes(row.dataset.browser));
   // Offer the browser's rows once the page can run them.
   const armBrowserRows = () => {
     const rows = passkeyRows();
@@ -867,6 +919,7 @@ function start() {
   // from the press, so the person's answer may follow it.
   const browserAction = async (action) => {
     if (action === 'devices-and-access') { showDevices(); return; }
+    if (action === 'new-workspace') { showNewWorkspace(); return; }
     for (const row of passkeyRows()) row.disabled = true;
     try {
       const id = await siteModule('identity.mjs');

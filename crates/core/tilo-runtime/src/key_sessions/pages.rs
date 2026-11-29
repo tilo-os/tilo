@@ -1417,6 +1417,9 @@ enum BrowserAction {
     /// browser a new device of theirs. The setup needs the person's identity, which the site's
     /// entry holds and this page does not, so the page hands the tab over to it.
     DevicesAndAccess,
+    /// A workspace of the person's own, made beside the one they are in and opened in place of
+    /// it: the page makes it at the host as this browser's device, and goes there.
+    NewWorkspace,
 }
 
 impl BrowserAction {
@@ -1426,6 +1429,7 @@ impl BrowserAction {
             Self::KeepWithPasskey => "keep-with-passkey",
             Self::SignInWithPasskey => "sign-in-with-passkey",
             Self::DevicesAndAccess => "devices-and-access",
+            Self::NewWorkspace => "new-workspace",
         }
     }
 
@@ -1435,6 +1439,7 @@ impl BrowserAction {
             Self::KeepWithPasskey => "Keep your name and work with a passkey",
             Self::SignInWithPasskey => "Sign in with a passkey",
             Self::DevicesAndAccess => "Devices and access",
+            Self::NewWorkspace => "New workspace",
         }
     }
 
@@ -1444,6 +1449,7 @@ impl BrowserAction {
             Self::KeepWithPasskey => "So you come back as yourself on any browser",
             Self::SignInWithPasskey => "Be the person you kept on another browser",
             Self::DevicesAndAccess => "Connect an agent or computer, or pair a new device",
+            Self::NewWorkspace => "Make a workspace of your own",
         }
     }
 
@@ -1451,7 +1457,7 @@ impl BrowserAction {
     /// devices are theirs to open whichever way this browser reached the workspace; a passkey
     /// row waits for the page to say what this browser already keeps.
     const fn offered_ready(self) -> bool {
-        matches!(self, Self::DevicesAndAccess)
+        matches!(self, Self::DevicesAndAccess | Self::NewWorkspace)
     }
 
     /// Whether what the person typed is about this action: its own words hold what was typed,
@@ -1605,6 +1611,7 @@ impl Search {
             BrowserAction::KeepWithPasskey,
             BrowserAction::SignInWithPasskey,
             BrowserAction::DevicesAndAccess,
+            BrowserAction::NewWorkspace,
         ] {
             if !action.found_by(typed) {
                 continue;
@@ -2699,28 +2706,30 @@ font:inherit;font-size:13px;background:var(--tilo-hover);color:var(--tilo-text);
 background:var(--tilo-hover);color:var(--tilo-text);}\
 .tilo-entry-error{margin:0;font-size:13px;color:var(--tilo-danger);}\
 .tilo-waiting-close{align-self:flex-start;}\
-.tilo-devices,.tilo-pair{display:flex;flex-direction:column;gap:10px;max-width:880px;padding:16px;\
+.tilo-devices,.tilo-pair,.tilo-entry-card{display:flex;flex-direction:column;gap:10px;max-width:880px;padding:16px;\
 border-radius:12px;background:var(--tilo-raised);}\
-.tilo-devices h2,.tilo-pair h2{margin:0;font-size:15px;font-weight:600;}\
-.tilo-devices p,.tilo-pair p{margin:0;font-size:13px;color:var(--tilo-text-dim);}\
-.tilo-devices button,.tilo-pair button{align-self:flex-start;padding:8px 14px;border:0;border-radius:8px;\
+.tilo-devices h2,.tilo-pair h2,.tilo-entry-card h2{margin:0;font-size:15px;font-weight:600;}\
+.tilo-devices p,.tilo-pair p,.tilo-entry-card p{margin:0;font-size:13px;color:var(--tilo-text-dim);}\
+.tilo-devices button,.tilo-pair button,.tilo-entry-card button{align-self:flex-start;padding:8px 14px;border:0;border-radius:8px;\
 font:inherit;font-size:14px;font-weight:500;background:var(--tilo-hover);color:var(--tilo-text);cursor:pointer;}\
 .tilo-devices button[data-setup]{background:var(--tilo-accent);color:var(--tilo-on-accent);}\
-.tilo-devices button:hover,.tilo-pair button:hover{filter:brightness(1.08);}\
-.tilo-devices button:focus-visible,.tilo-pair button:focus-visible{outline:2px solid var(--tilo-accent);}\
-.tilo-pair input{box-sizing:border-box;padding:8px 10px;border:1px solid var(--tilo-border);\
+.tilo-devices button:hover,.tilo-pair button:hover,.tilo-entry-card button:hover{filter:brightness(1.08);}\
+.tilo-devices button:focus-visible,.tilo-pair button:focus-visible,.tilo-entry-card button:focus-visible{outline:2px solid var(--tilo-accent);}\
+.tilo-pair input,.tilo-entry-card input{box-sizing:border-box;padding:8px 10px;border:1px solid var(--tilo-border);\
 border-radius:8px;background:var(--tilo-ground);color:var(--tilo-text);font:inherit;font-size:13px;}\
-.tilo-pair-actions{display:flex;gap:8px;}";
+.tilo-pair-actions{display:flex;gap:8px;}\
+.tilo-entry-card label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:500;}";
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_search_for_the_persons_devices_offers_them_as_drawn() {
+    fn a_search_for_the_persons_own_things_offers_them_as_drawn() {
         assert!(BrowserAction::DevicesAndAccess.found_by("devices and access"));
         assert!(BrowserAction::DevicesAndAccess.found_by("pair"));
         assert!(!BrowserAction::DevicesAndAccess.found_by("passkey"));
+        assert!(BrowserAction::NewWorkspace.found_by("new workspace"));
         let row = |id: u32, action: BrowserAction| SearchRow {
             id,
             label: action.label().to_owned(),
@@ -2735,6 +2744,7 @@ mod tests {
             &[
                 row(10, BrowserAction::DevicesAndAccess),
                 row(11, BrowserAction::KeepWithPasskey),
+                row(12, BrowserAction::NewWorkspace),
             ],
             None,
             None,
@@ -2748,6 +2758,10 @@ mod tests {
         assert!(
             html.contains("data-browser=\"keep-with-passkey\" disabled"),
             "a passkey row waits for the page to say what this browser keeps: {html}"
+        );
+        assert!(
+            html.contains("data-browser=\"new-workspace\"><span"),
+            "a new workspace is pressed as drawn: {html}"
         );
     }
 
