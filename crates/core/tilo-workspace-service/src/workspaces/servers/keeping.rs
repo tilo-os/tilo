@@ -574,10 +574,6 @@ impl Workspaces {
         let mut writes = self.document_writes();
         let mut governance = self.governance_changes();
         let mut holds = self.holds_changed();
-        // A test holds the passes back to make a burst of writes land together
-        // ([`Workspaces::hold_list_passes`]).
-        #[cfg(test)]
-        let mut passes_held = self.inner.list_passes_hold.subscribe();
         let workspaces = Arc::downgrade(&self.inner);
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
@@ -586,8 +582,6 @@ impl Workspaces {
         runtime.spawn(async move {
             let mut failures = 0_u32;
             loop {
-                #[cfg(test)]
-                let _ = passes_held.wait_for(|held| !*held).await;
                 // What landed while the last pass ran is read by this one, not one pass each.
                 while writes.try_recv().is_ok() {}
                 let unsettled = {

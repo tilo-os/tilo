@@ -1237,10 +1237,6 @@ struct WorkspacesInner {
     /// count of the process's passes would take in the passes of every other test's host.
     #[cfg(test)]
     list_passes: std::sync::atomic::AtomicU64,
-    /// Whether this host's passes over its person's list are held back, for a test that writes
-    /// a burst and reads what it cost whole ([`Workspaces::hold_list_passes`]).
-    #[cfg(test)]
-    list_passes_hold: tokio::sync::watch::Sender<bool>,
     /// Whether the part that served on this service has ended: every copy of it a task still
     /// holds builds, numbers and keeps no change any more, and the part that starts next opens
     /// these stores as the device's one writer ([`Workspaces::stop`]).
@@ -1721,20 +1717,6 @@ impl Workspaces {
             .origin = Some(origin.to_owned());
     }
 
-    /// Hold back this host's passes over its person's list until
-    /// [`Self::let_list_passes_go`]: what a test writes while no pass may read it, so the burst
-    /// that lands is read by the passes it costs and not by a pass per write.
-    #[cfg(test)]
-    pub(crate) fn hold_list_passes(&self) {
-        self.inner.list_passes_hold.send_replace(true);
-    }
-
-    /// Let this host's passes over its person's list run again ([`Self::hold_list_passes`]).
-    #[cfg(test)]
-    pub(crate) fn let_list_passes_go(&self) {
-        self.inner.list_passes_hold.send_replace(false);
-    }
-
     /// Read `workspace`'s replica as it stands now, without waiting for its lock: how it is held
     /// here, and what `read` makes of it. `None` for a workspace not held here. What reads on a
     /// thread of its own reads here, as the device's key service reads who takes part in a group.
@@ -1874,8 +1856,6 @@ impl Workspaces {
                 draining: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 list_passes: std::sync::atomic::AtomicU64::new(0),
-                #[cfg(test)]
-                list_passes_hold: tokio::sync::watch::Sender::new(false),
                 stopped: std::sync::atomic::AtomicBool::new(false),
                 stops: tokio::sync::watch::channel(false).0,
                 kept_workspaces: tokio::sync::watch::channel(0).0,
