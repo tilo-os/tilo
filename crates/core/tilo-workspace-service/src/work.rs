@@ -596,18 +596,22 @@ pub async fn takes_turn_in(
     order: Order,
 ) -> Result<Claim, NotTaken> {
     let lease = turn.lease();
+    tracing::debug!(%workspace, %lease, "a turn's claim is read");
     if let Some(answer) = turn_done(workspaces, workspace, turn).await {
         return Err(NotTaken::Done(answer));
     }
+    tracing::debug!(%workspace, %lease, "a turn's done state is read");
     eligibility(workspaces, workspace, turn)
         .await
         .map_err(NotTaken::Ineligible)?;
     let device = workspaces.lease_device(workspace).await;
+    tracing::debug!(%workspace, %lease, "a turn's eligibility is decided");
     let holder = workspaces
         .lease_holder(workspace, &lease)
         .await
         .ok()
         .flatten();
+    tracing::debug!(%workspace, %lease, held = holder.is_some(), "a turn's lease is read");
     if let Some(holder) = holder.filter(|holder| *holder != device) {
         return Err(NotTaken::TakenBy(holder));
     }
@@ -617,9 +621,11 @@ pub async fn takes_turn_in(
     {
         return Err(NotTaken::Waiting { at_ms });
     }
+    tracing::debug!(%workspace, %lease, "a turn's lease is written");
     let written = workspaces
         .write_lease(workspace, &lease, CLAIM_TTL_MS)
         .await;
+    tracing::debug!(%workspace, %lease, written = written.is_ok(), "a turn's lease answered");
     match workspaces
         .lease_holder(workspace, &lease)
         .await
@@ -933,12 +939,15 @@ async fn once_eligible(
     actor: Option<&Actor>,
     about: Option<&(String, String)>,
 ) -> Result<(), Ineligible> {
-    if let Some((app, record)) = about
-        && !workspaces
+    if let Some((app, record)) = about {
+        tracing::debug!(%workspace, app, record, "a turn's record is asked to open");
+        if !workspaces
             .opens_record(device, workspace, app, record)
             .await
-    {
-        return Err(Ineligible::CannotOpen);
+        {
+            return Err(Ineligible::CannotOpen);
+        }
+        tracing::debug!(%workspace, app, record, "a turn's record opens");
     }
     match actor {
         Some(Actor::Person(person)) => once_as_person(workspaces, workspace, person).await,

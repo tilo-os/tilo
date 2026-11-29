@@ -169,7 +169,9 @@ pub(crate) async fn certify_key_in(
             "Agent key".to_owned(),
         ),
     };
+    tracing::debug!(key = %hex::encode(key), "the person's devices are read for an agent's key");
     let devices = person_workspace::devices::of(copies, &person).await;
+    tracing::debug!(key = %hex::encode(key), "the person's devices are read");
     let listed = devices.listed(&person);
     if listed
         .iter()
@@ -580,10 +582,12 @@ impl tilo_app_host::agents::agent_keys::AgentGrants for GrantsOf {
             ))
         };
         let name = name.to_owned();
+        tracing::debug!(grant = %hex::encode(grant), "an agent's key is certified");
         let certified = block_on_owned(async move {
             certify_key_in(&copies, grant, Some((asked, name)), rooted).await
         })
         .map_err(|error| error.to_string())?;
+        tracing::debug!(grant = %hex::encode(grant), "an agent's key certification answered");
         if certified.revoked {
             return Ok(None);
         }

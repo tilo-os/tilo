@@ -895,7 +895,8 @@ pub async fn chat_saying(peer: &Link, host: &DaemonHost, workspace: &str, text: 
                 .filter(|line| {
                     let line = line.to_ascii_lowercase();
                     [
-                        "agent", "turn", "trigger", "chat", "launch", "tilolang", "shortcut",
+                        "agent", "answer", "turn", "trigger", "chat", "launch", "record",
+                        "shortcut", "tilolang", "written",
                     ]
                     .iter()
                     .any(|word| line.contains(word))

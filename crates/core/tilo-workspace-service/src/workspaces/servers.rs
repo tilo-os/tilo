@@ -1326,6 +1326,12 @@ impl super::Workspaces {
         together: std::sync::Arc<Vec<String>>,
     ) {
         self.begins_write(workspace, app, record);
+        tracing::debug!(
+            workspace,
+            app,
+            record,
+            "a written record is told to its followers"
+        );
         let _ = self.inner.document_writes.send(super::ResourceWrite {
             workspace: workspace.to_owned(),
             app: app.to_owned(),

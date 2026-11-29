@@ -130,9 +130,29 @@ pub(super) async fn write_answer(
         );
         (DISCUSSION, format!("tl:{DISCUSSION}"), "comment")
     };
-    super::invoke_named(provider, caller, &route(app), &resource, action, arguments)
-        .await
-        .map(drop)
+    tracing::debug!(
+        workspace,
+        app,
+        record = %place.record,
+        item = %place.item,
+        %resource,
+        action,
+        "an agent's answer is written"
+    );
+    let written =
+        super::invoke_named(provider, caller, &route(app), &resource, action, arguments).await;
+    match &written {
+        Ok(_) => tracing::debug!(workspace, app, %resource, action, "an agent's answer landed"),
+        Err(why) => tracing::warn!(
+            workspace,
+            app = %place.app,
+            %resource,
+            action,
+            error = %why,
+            "an agent's answer was refused"
+        ),
+    }
+    written.map(drop)
 }
 
 /// Who asked, by `event`: the person who made the change, or whom the agent, service or

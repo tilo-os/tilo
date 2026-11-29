@@ -812,8 +812,19 @@ impl Workspaces {
         let access = Arc::new(caller.access(Arc::clone(&policy)));
         let app = app.to_owned();
         let (invoker, context) = (invoker.clone(), context.clone());
+        tracing::debug!(
+            %workspace,
+            app,
+            resource = %address.resource,
+            action = %address.action,
+            read,
+            acting = ?invoker.acting,
+            "a record action is applied"
+        );
+        let action = address.action.clone();
+        let logged_app = app.clone();
         let (address, arguments) = (address.clone(), arguments.clone());
-        tokio::task::spawn_blocking(move || {
+        let applied = tokio::task::spawn_blocking(move || {
             records.apply(
                 record,
                 policy,
@@ -825,7 +836,16 @@ impl Workspaces {
             )
         })
         .await
-        .map_err(|error| ApiError::Failed(error.to_string()))?
+        .map_err(|error| ApiError::Failed(error.to_string()))?;
+        match &applied {
+            Ok(_) => {
+                tracing::debug!(%workspace, app = %logged_app, %action, "a record action landed");
+            }
+            Err(error) => {
+                tracing::warn!(%workspace, app = %logged_app, %action, %error, "a record action was refused");
+            }
+        }
+        applied
     }
 
     /// Make `app`'s root in `workspace`'s record of it where it has none yet, empty, through

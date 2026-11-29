@@ -917,11 +917,19 @@ impl Runner {
             .iter()
             .map(|workspace| (workspace.id().to_string(), workspace.name.clone()))
             .collect();
+        tracing::debug!(
+            armed = self.armed.len(),
+            watching = self.watching.len(),
+            "triggers armed for the shortcuts saved here"
+        );
         self.workspaces_joined(&names);
     }
 
     /// Look at everything once: `written` the records written since the last look.
     pub async fn pass(&mut self, written: Vec<tilo_workspace_service::workspaces::ResourceWrite>) {
+        if !written.is_empty() {
+            tracing::debug!(writes = written.len(), "triggers read the records written");
+        }
         let now_ms = tilo_clock::unix_now_ms_i64();
         for event in self.read(written).await {
             let mut firings = dispatched(&self.armed, Event::Record(&event), now_ms);
@@ -1013,6 +1021,7 @@ impl Runner {
         for key in records_written(&written) {
             let (workspace, app, record) = &key;
             let Some(&from_s) = self.watching.get(workspace) else {
+                tracing::debug!(%workspace, %app, %record, "a record written here is watched by no shortcut");
                 continue;
             };
             let Ok(Some(bytes)) = self
@@ -1369,6 +1378,15 @@ impl Runner {
 
     /// Wait for each of `firings` to be this device's turn.
     fn offer(&mut self, firings: Vec<Waiting>) {
+        if !firings.is_empty() {
+            tracing::debug!(
+                shortcuts = ?firings
+                    .iter()
+                    .map(|waiting| waiting.firing.shortcut.as_str())
+                    .collect::<Vec<_>>(),
+                "triggers answered changes"
+            );
+        }
         for waiting in firings {
             self.pending.entry(waiting.turn.lease()).or_insert(waiting);
         }

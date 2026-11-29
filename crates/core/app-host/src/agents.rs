@@ -765,6 +765,7 @@ impl tilo_workspace_service::work::AgentEngine for EngineKeys {
         invocation: (InvocationId, Arc<AtomicBool>),
         progress: ReportsProgress,
     ) -> Pending<Result<tilo_workspace_service::work::Started, String>> {
+        tracing::debug!(%workspace, %agent, "an agent's turn is taken");
         let (started, answer) = pending();
         let asked = Answer {
             workspace,
@@ -1240,6 +1241,11 @@ impl ServerAgents {
             .find(|its| its.id.0 == agent)
             .cloned()
             .ok_or_else(|| format!("the workspace has no agent `{agent}`"))?;
+        tracing::debug!(
+            %workspace,
+            agent = %agent.id.0,
+            "the agent's roster is read for its turn"
+        );
         // A paused agent answers nothing: the turn its trigger would start is refused here, so
         // resuming it makes the same trigger start one again.
         if !agent.is_active() {
@@ -1290,6 +1296,7 @@ impl ServerAgents {
             // run says it, so work the exclusion stops never stops silently.
             Err(why) => return Ok(tilo_workspace_service::work::Started::Elsewhere(why)),
         };
+        tracing::debug!(%workspace, agent = %turn.agent.id.0, "the agent's turn holds its claim");
         let going = loop {
             match self
                 .going
@@ -1313,6 +1320,7 @@ impl ServerAgents {
             }
         };
         let progress = TurnProgress { report: progress };
+        tracing::debug!(%workspace, agent = %turn.agent.id.0, "the agent's turn answers");
         let (ended, used, failed) =
             Box::pin(self.answer_going(workspace, &turn, &going, claim, &progress)).await;
         if let Err(error) = &ended {
@@ -1348,8 +1356,12 @@ impl ServerAgents {
         let agent = &turn.agent.id.0;
         let Ask::Triggered(place) = &turn.ask;
         let ask = triggered::started_here(&self.workspaces, agent, place);
+        tracing::debug!(%workspace, %agent, "the agent's turn claims its lease");
         match tilo_workspace_service::work::takes_turn(&self.workspaces, workspace, &ask).await {
-            Ok(claim) => Ok(Arc::new(claim)),
+            Ok(claim) => {
+                tracing::debug!(%workspace, %agent, "this device claims the agent's turn");
+                Ok(Arc::new(claim))
+            }
             Err(NotTaken::Unwritten(error)) => {
                 tracing::warn!(%workspace, %agent, %error, "this device could not claim an agent's turn");
                 Err(format!("this device could not claim the turn: {error}"))
@@ -1358,7 +1370,14 @@ impl ServerAgents {
             // and the shortcut's last run says so rather than stopping silently.
             Err(NotTaken::Ineligible(why)) => Err(format!("Waiting: {why}")),
             // Another device has it, did it, or comes first.
-            Err(NotTaken::TakenBy(_) | NotTaken::Done(_) | NotTaken::Waiting { .. }) => {
+            Err(
+                not_taken @ (NotTaken::TakenBy(_) | NotTaken::Done(_) | NotTaken::Waiting { .. }),
+            ) => {
+                tilo_failure::ignored!(
+                    "another device has the turn, did it, or comes first: the shortcut's last run says so",
+                    not_taken
+                );
+                tracing::debug!(%workspace, %agent, "another device takes the agent's turn");
                 Err("another device takes this turn, or took it".to_owned())
             }
         }
@@ -2256,15 +2275,32 @@ impl Reply {
         if !self.turn.is_empty() {
             arguments.insert("turn".into(), json!(self.turn));
         }
+        let resource = triggered::published(CHAT, &place.record);
+        tracing::debug!(
+            workspace = %self.workspace,
+            %resource,
+            reply_to = %place.item,
+            acting = ?self.caller.acting(),
+            "an agent's turn begins its reply"
+        );
         let made = invoke_named(
             &self.provider,
             &self.caller,
             &self.chat(),
-            &triggered::published(CHAT, &place.record),
+            &resource,
             "send",
             arguments,
         )
-        .await?;
+        .await
+        .inspect_err(|why| {
+            tracing::warn!(
+                workspace = %self.workspace,
+                %resource,
+                error = %why,
+                "the reply of an agent's turn was not begun"
+            );
+        })?;
+        tracing::debug!(workspace = %self.workspace, %resource, "an agent's reply message stands");
         *self.message.lock_recover() = made_resource(&made);
         Ok(())
     }
@@ -2289,7 +2325,7 @@ impl Reply {
         if !self.turn.is_empty() {
             arguments.insert("turn".into(), json!(self.turn));
         }
-        invoke_named(
+        let said = invoke_named(
             &self.provider,
             &self.caller,
             &self.chat(),
@@ -2297,8 +2333,22 @@ impl Reply {
             "edit",
             arguments,
         )
-        .await
-        .map(drop)
+        .await;
+        match &said {
+            Ok(_) => tracing::debug!(
+                workspace = %self.workspace,
+                resource = %message,
+                words = words.len(),
+                "an agent's reply takes what its model wrote"
+            ),
+            Err(why) => tracing::warn!(
+                workspace = %self.workspace,
+                resource = %message,
+                error = %why,
+                "the reply did not take what its model wrote"
+            ),
+        }
+        said.map(drop)
     }
 
     /// Take `piece`, more of what the model writes, into the reply: it is written there with

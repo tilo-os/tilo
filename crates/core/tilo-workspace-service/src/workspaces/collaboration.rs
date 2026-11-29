@@ -962,7 +962,9 @@ impl Workspaces {
         workspace: &str,
         lease: &str,
     ) -> Result<Option<serde_json::Value>, CollaborationError> {
+        tracing::debug!(%workspace, %lease, "the workspace's state is asked for a lease");
         let peer = self.state(workspace).await.ok_or_else(not_here)?;
+        tracing::debug!(%workspace, %lease, "the workspace's state is held for a lease");
         Ok(peer.workspace().done(lease).map(|done| done.answer))
     }
 
