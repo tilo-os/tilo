@@ -1596,10 +1596,12 @@ fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
 
         let page = Page::of(&daemon, &workspace, &browser(&host)).await;
         let listed = page.open_launcher().await;
+        let apps = launcher_apps(&listed);
         assert_eq!(
-            launcher_apps(&listed),
+            apps,
             [NOTES, TASKS],
-            "the owner's launcher lists the apps they may open, and no more"
+            "the owner's launcher lists {apps:?}; the apps they may open are {:?}",
+            [NOTES, TASKS]
         );
 
         let notes_row = listed_app(&listed, NOTES)
