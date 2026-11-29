@@ -124,9 +124,10 @@ pub struct Reconciler {
     /// renders in, which holds the view's root, so a call's `fill` reaches that root through each
     /// fragment between ([`fragment_fill`]).
     filling: HashMap<String, f32>,
-    /// Whether each container has a width of its own to give, by key: a column, page, scroll or
-    /// split stretches what stands in it across, while a row, grid or layer gives a width only to
-    /// what fills it ([`place`]).
+    /// Whether each node has a definite width of its own to give what it holds, by key: the window
+    /// gives its view one, a node that fixes its width has one, and what fills a definite parent
+    /// takes its width. A column, page, scroll or split stretches a part across when it has one,
+    /// while a row, grid or layer gives a width only to what fills it ([`place`]).
     widths: HashMap<String, bool>,
     /// The gap the container around the node being built lays its parts out with, which a fragment
     /// it places takes when it writes no `gap` of its own: a call of a view stands where the
@@ -1129,6 +1130,12 @@ impl Reconciler {
     }
 
     pub fn build(&mut self, node: &UiNode) -> Element {
+        // The first node built is the view's root, which the window, the pane that shows it, gives
+        // the room it fills: a root nothing placed has a width of its own, and what it holds is
+        // laid out in it.
+        if self.widths.is_empty() {
+            self.widths.insert(node.key.clone(), true);
+        }
         let mut element = self.build_kind(node);
         // A container's lead is room of its own, over the padding it keeps: what it holds is that
         // far in from its leading edge, under the text a heading's control leads to.
@@ -1567,10 +1574,11 @@ impl Reconciler {
         let child = placed.node;
         let through = &placed.through;
         let inherited = self.filling.get(&parent.key).copied();
-        // A row gives its room to what stands beside it only where the row has a width of its own:
-        // a column, page, scroll or split stretches it across, while a row, grid or layer gives it
-        // a width only where it fills ([`room_giving_row`]).
-        let gives_room = self.widths.get(&parent.key).copied().unwrap_or(true);
+        // A row gives its room to what stands beside it only where the row has a width of its own,
+        // and nothing says a node has one but the window it stands in, a width it fixes and a fill
+        // against a parent that has one ([`place`]): a node no ancestor gave a width to gives none,
+        // so a component's body that hugs its content gives what it holds no room.
+        let gives_room = self.widths.get(&parent.key).copied().unwrap_or(false);
         let mut placement = placement_in(parent, inherited, child, gives_room);
         // A fragment draws nothing of its own, so what it asks for is the child under it:
         // a `for`'s fill reaches each row it places in a row or a grid, and the narrowest width it
@@ -1617,14 +1625,16 @@ impl Reconciler {
                 self.filling.remove(&child.key);
             }
         }
-        // Whether the child has a width of its own to give what it holds: a column, page, scroll
-        // or split stretches it across, a fragment passes on what its container gave it, and a
-        // row, grid or layer gives a width only to what fills it.
-        let definite = match parent.kind.as_str() {
-            "row" | "grid" | "layers" => placement.fit.width.fill.is_some(),
-            "fragment" => gives_room,
-            _ => true,
-        };
+        // Whether the child has a width of its own to give what it holds: a width it fixes itself,
+        // or one it takes from a parent that has one — a column, page, scroll or split stretches
+        // what stands in it across, a fragment passes on what its container gave it, and a row,
+        // grid or layer gives a width only to what fills it. A node with none gives none, never a
+        // width because its kind is a container or because no ancestor said ([`place`]).
+        let stretches = !matches!(parent.kind.as_str(), "row" | "grid" | "layers")
+            || placement.fit.width.fill.is_some();
+        let fixed =
+            placement.fit.width.min.is_some() && placement.fit.width.min == placement.fit.width.max;
+        let definite = fixed || (stretches && gives_room);
         self.widths.insert(child.key.clone(), definite);
         placement
     }
@@ -1664,7 +1674,7 @@ impl Reconciler {
         let built = self.build(child);
         self.gap_around = around;
         let mut fit = fit;
-        let gives_room = self.widths.get(&parent.key).copied().unwrap_or(true);
+        let gives_room = self.widths.get(&parent.key).copied().unwrap_or(false);
         fit_as_the_root(&mut fit, parent, child, &built, gives_room);
         let mut part = Part::new(built);
         part.fit = fit;
@@ -2596,7 +2606,7 @@ impl Reconciler {
                         at,
                         offset,
                     } = self.place(old_node, &child);
-                    let gives_room = self.widths.get(&old_node.key).copied().unwrap_or(true);
+                    let gives_room = self.widths.get(&old_node.key).copied().unwrap_or(false);
                     fit_as_the_root(&mut fit, old_node, child.node, &widget, gives_room);
                     let mut part = Part::new(widget);
                     part.fit = fit;
@@ -2660,7 +2670,7 @@ impl Reconciler {
             };
             let mut placement = self.place(new_node, &child);
             if let Some(held) = container.child_mut(index) {
-                let gives_room = self.widths.get(&new_node.key).copied().unwrap_or(true);
+                let gives_room = self.widths.get(&new_node.key).copied().unwrap_or(false);
                 fit_as_the_root(&mut placement.fit, new_node, node, &*held, gives_room);
             }
             let replaced = container
@@ -3716,6 +3726,44 @@ mod tests {
         let found = nodes.iter().find(|(name, _)| name == "Card");
         let card = found.expect("the card is laid out").1;
         assert!(card[2] >= 48.0, "the card keeps its room: {card:?}");
+    }
+
+    /// A component whose body hugs its content gives what stands in it no width: a row inside
+    /// such a body lays its two layout children at the widths they draw at, rather than splitting
+    /// a room neither of them was given.
+    #[test]
+    fn a_hugging_component_gives_its_row_no_room() {
+        let block = |key: &str, words: &str| {
+            let mut block = node("stack", key);
+            block.children = vec![text(&format!("{key}-text"), words)];
+            block
+        };
+        let mut row = node("row", "row");
+        row.children = vec![
+            block("short", "Short"),
+            block("long", "A considerably longer label"),
+        ];
+        // A rounded chrome is the toolkit's body that hugs what it holds.
+        let mut chrome = node("ui.Chrome", "chrome");
+        chrome
+            .props
+            .insert("shape".to_owned(), Value::text("rounded"));
+        chrome.children = vec![row];
+        let nodes = widgets_laid_out(&chrome, (320, 200));
+        let widths: Vec<f64> = nodes
+            .iter()
+            .filter(|(name, _)| name == "Stack")
+            .map(|(_, rect)| rect[2])
+            .collect();
+        assert_eq!(widths.len(), 2, "both blocks are laid out");
+        assert!(
+            widths.iter().all(|width| *width < 300.0),
+            "neither block takes room the row was not given: {widths:?}"
+        );
+        assert!(
+            (widths[0] - widths[1]).abs() > 10.0,
+            "each block stands at its content's width: {widths:?}"
+        );
     }
 
     /// `fill` in the language lowers to a part's `Fit::fill`, and a scroll view to a
