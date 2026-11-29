@@ -1347,7 +1347,7 @@ fn a_press_on_a_window_menus_item_runs_it_wherever_the_menu_hangs() {
             part.prepare_frame();
             part.draw();
         }
-        click(&mut part, "This window");
+        open_window_menu(&mut part);
         for _ in 0..6 {
             part.prepare_frame();
             part.draw();
@@ -1389,6 +1389,22 @@ fn click_pressed(part: &mut ShellPart, name: &str, serial: u32) {
     }
 }
 
+/// Open the window's menu from the bar's own button, as an assistive technology or an agent does:
+/// a view's control is reached by the action it presses, so that action — not a point aimed at
+/// where the button is drawn — is the one route that opens the menu the view declares.
+fn open_window_menu(part: &mut ShellPart) {
+    tilo_session_core::surfaces::Published::press(part, "This window").unwrap_or_else(|why| {
+        panic!(
+            "the bar's window menu opens: {why}; showing {:?}",
+            tilo_session_core::surfaces::Published::accessible_labels(part)
+        )
+    });
+    for _ in 0..6 {
+        part.prepare_frame();
+        part.draw();
+    }
+}
+
 /// A person's press on a window menu's item runs the item's call as that press, though the call
 /// waits in the shell's queue for the session's next pass: what the call does is the person's own
 /// act, so a call it makes in turn does not ask them again. The same item chosen by no press of
@@ -1412,7 +1428,7 @@ fn a_window_menu_item_the_person_pressed_runs_its_call_as_their_press() {
             Ok(())
         });
     };
-    click_pressed(&mut part, "This window", 41);
+    open_window_menu(&mut part);
     for _ in 0..6 {
         part.prepare_frame();
         part.draw();
@@ -1420,7 +1436,7 @@ fn a_window_menu_item_the_person_pressed_runs_its_call_as_their_press() {
     click_pressed(&mut part, "Close this window", 42);
     serve(&link);
     // Opened again and chosen by input the compositor attests no press of the person's for.
-    click(&mut part, "This window");
+    open_window_menu(&mut part);
     for _ in 0..6 {
         part.prepare_frame();
         part.draw();
@@ -1448,7 +1464,7 @@ fn moving_a_window_to_another_row_moves_its_place_there() {
         part.prepare_frame();
         part.draw();
     }
-    click(&mut part, "This window");
+    open_window_menu(&mut part);
     for _ in 0..6 {
         part.prepare_frame();
         part.draw();
