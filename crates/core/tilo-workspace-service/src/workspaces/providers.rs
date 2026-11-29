@@ -468,6 +468,11 @@ impl Providers {
         if let Some(registered) = registry.get_mut(provider)
             && registered.in_workspace.is_none()
         {
+            // The seat's calls are this device's own, at the addresses the provider publishes in
+            // the workspaces: a call by address finds them whichever started first.
+            if registered.published.is_empty() {
+                registered.published = answers.published();
+            }
             registered.in_workspace = Some(answers);
             return;
         }
@@ -789,13 +794,19 @@ impl Providers {
             }
             _ => None,
         };
+        // A seat that publishes nothing of its own answers at the addresses the provider answering
+        // in the workspaces publishes: a call by address (an app's `models#add-provider`) finds it.
+        let published = match (answers.published(), &in_workspace) {
+            (own, Some(kept)) if own.is_empty() => kept.published(),
+            (own, _) => own,
+        };
         served.insert(
             Arc::from(provider),
             Registered {
                 provider: Arc::from(provider),
                 app: Arc::from(app),
                 reach,
-                published: answers.published(),
+                published,
                 answers,
                 placed_for,
                 in_workspace,
@@ -1917,6 +1928,42 @@ mod tests {
             assert!(!Arc::ptr_eq(&back.answers, &current), "the seat let go");
             assert_eq!(&*back.app, "test.models-app");
             assert!(providers.in_workspace(&target("test.models")).is_some());
+        }
+    }
+
+    /// A call by address reaches the seat's provider at the addresses the provider answering in
+    /// the workspaces under the same id publishes, in either order the two start: the seat
+    /// publishes none of its own.
+    #[test]
+    fn a_call_by_address_finds_the_seat_serving_beside_a_provider_in_the_workspaces() {
+        let provider = tilo_workspace_records::vault::PROVIDER;
+        let list = tilo_workspace_records::vault::target(tilo_workspace_records::vault::LIST);
+        for seat_first in [false, true] {
+            let providers = Providers::default();
+            let seat = Arc::new(Seat) as Arc<dyn ActionProvider + Send + Sync>;
+            let serve = |providers: &Providers| {
+                providers
+                    .serve(
+                        provider,
+                        "so.tilo.settings",
+                        Reach::ThisDevice,
+                        Arc::clone(&seat),
+                    )
+                    .expect("the seat serves its provider");
+            };
+            if seat_first {
+                serve(&providers);
+                providers.answer_in_workspaces(provider, provider, Arc::new(Named));
+            } else {
+                providers.answer_in_workspaces(provider, provider, Arc::new(Named));
+                serve(&providers);
+            }
+            let found = providers
+                .published(&list, Reach::ThisDevice)
+                .unwrap_or_else(|| {
+                    panic!("a call by address finds the seat (seat first: {seat_first})")
+                });
+            assert!(Arc::ptr_eq(&found.answers, &seat), "the seat answers it");
         }
     }
 
