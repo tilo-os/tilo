@@ -1079,6 +1079,22 @@ if [ "$GUIDED_ALONGSIDE" -eq 1 ]; then
   fi
   log "  created EFI : $EFI_PARTITION"
   log "  created root: $ROOT_PARTITION"
+  # A failed install takes back the partitions it created, signatures and all, so the space it
+  # was given is free again and the same plan can install into it once more. Only the
+  # partitions this run made, by the partition UUIDs it chose, and only once nothing holds them.
+  # It prints nothing: the error that ended the install stays the one a person reads.
+  remove_guided_partitions() {
+    local uuid part number
+    for uuid in "$NEW_ROOT_PARTUUID" "$NEW_BOOT_PARTUUID" "$NEW_EFI_PARTUUID"; do
+      [ -n "$uuid" ] || continue
+      part="$(blkid -l -o device -t PARTUUID="$uuid" 2>/dev/null)" || continue
+      number="$(cat "/sys/class/block/${part##*/}/partition" 2>/dev/null)" || continue
+      wipefs -q -a "$part" 2>/dev/null || true
+      sfdisk -q --delete "$DISK" "$number" 2>/dev/null || true
+      partx -d --nr "$number" "$DISK" 2>/dev/null || true
+    done
+  }
+  trap 'status=$?; [ "$status" -eq 0 ] || remove_guided_partitions' EXIT
 fi
 
 if [ "$ALONGSIDE" -eq 1 ]; then
@@ -1104,7 +1120,8 @@ if [ "$ALONGSIDE" -eq 1 ]; then
     rm -f -- "$FIRMWARE_STATE"
     FIRMWARE_RESTORED=1
   }
-  trap restore_firmware_boot_state EXIT
+  trap 'status=$?; restore_firmware_boot_state
+        [ "$status" -eq 0 ] || [ "$GUIDED_ALONGSIDE" -eq 0 ] || remove_guided_partitions' EXIT
 fi
 
 # Refuse if the target disk (or any of its partitions) is currently mounted.
@@ -1383,7 +1400,8 @@ if [ "$ENCRYPT" -eq 1 ]; then
     "$DISK_ENCRYPT" teardown "$ENC_CLEANUP_TARGET" --mnt "${ENC_MNT:-/run/tilo-install/target}" >/dev/null 2>&1 || true
     [ "$ALONGSIDE" -eq 0 ] || restore_firmware_boot_state
   }
-  trap cleanup_encrypted_install EXIT
+  trap 'status=$?; cleanup_encrypted_install \
+        && { [ "$status" -eq 0 ] || [ "$GUIDED_ALONGSIDE" -eq 0 ] || remove_guided_partitions; }' EXIT
   [ -n "$ENC_MNT" ] && [ -n "$ENC_LUKS" ] && [ -n "$ENC_KEYFILE" ] \
     && [ -n "$ENC_ROOT_UUID" ] && [ -n "$ENC_BOOT_PART" ] && [ -n "$ENC_KARGS" ] \
     || die "encryption: tilo-disk-encrypt prepare did not report the volume it made"
