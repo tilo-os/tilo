@@ -333,11 +333,13 @@ enum HeadlessPanel {
     Millimetres((u32, u32)),
 }
 
-/// The argument `flag` names on `ours` .
+/// The argument `flag` names on `ours`: the last one named, so a caller's own arguments, which a
+/// launcher passes after its defaults, choose (a walk's phone-sized `--size` over the 1280x800 the
+/// nested-session script names first).
 #[cfg(target_os = "linux")]
 fn value<'a>(ours: &'a [String], flag: &str) -> Option<&'a str> {
     ours.iter()
-        .position(|arg| arg == flag)
+        .rposition(|arg| arg == flag)
         .and_then(|index| ours.get(index.saturating_add(1)))
         .map(String::as_str)
 }
@@ -438,6 +440,20 @@ mod tests {
             assert_eq!(named("wide"), None);
             assert_eq!(named("1280"), None);
             assert_eq!(named("1280x800@middle"), None);
+        }
+
+        phase the_size_a_caller_names_after_the_launchers_default_wins;
+        {
+            let output = parse_output(&flags(&[
+                "--backend",
+                "headless",
+                "--size",
+                "1280x800",
+                "--size",
+                "390x844",
+            ]))
+            .expect("parsed");
+            assert_eq!(output.size, (390, 844));
         }
     }
 }
