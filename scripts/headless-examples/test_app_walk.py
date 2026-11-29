@@ -341,6 +341,30 @@ class TheAsksAWalkReads(unittest.TestCase):
         self.assertIsNone(walk.answerable_ask(None))
 
 
+class ThePlacesAWalkPicks(unittest.TestCase):
+    """A window's leading column holds its own places and, below them, what it shows:
+    Tasks' Done list heads a group "Today" under the place Today, and a row taken for
+    the place is the place, or a step's click folds that group open instead."""
+
+    class Session:
+        def __init__(self, targets):
+            self._targets = targets
+
+        def targets(self, names=(), identities=(), prefixes=(), doing=None):
+            return [target for target in self._targets if target["name"] in names]
+
+    def test_the_place_above_a_group_heading_is_the_row(self):
+        group = {"name": "Today", "rect": [313, 625, 60, 20]}
+        place = {"name": "Today", "rect": [40, 232, 120, 28]}
+        session = self.Session([group, place])
+        self.assertEqual(walk.row_of(session, {"rect": [0, 0, 1280, 800]}, "Today"), place)
+
+    def test_a_row_outside_the_leading_column_is_no_place(self):
+        elsewhere = {"name": "Today", "rect": [400, 232, 120, 28]}
+        session = self.Session([elsewhere])
+        self.assertIsNone(walk.row_of(session, {"rect": [0, 0, 1280, 800]}, "Today"))
+
+
 class TheAppRootAWalkReads(unittest.TestCase):
     """An app publishes a read on every record it draws, and Calendar draws a contacts book
     beside its own: the walk's read of the app's own record is the one on its root

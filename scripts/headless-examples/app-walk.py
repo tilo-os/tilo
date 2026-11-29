@@ -1565,17 +1565,17 @@ def window_pixels(path: Path, rect: list) -> dict | None:
 def row_of(session: Session, window: dict | None, name: str) -> dict | None:
     """The row `name` in the app window's own sidebar: a control with those words
     drawn in the window's leading column, below its header — never the desktop's
-    tab of a window named by the same words."""
+    tab of a window named by the same words, and never the heading of a group the
+    window shows (a `Today` heading over a list stands under the place of the same
+    name): the place stands above what the window shows."""
     if window is None or window.get("rect") is None:
         return None
     x, y, w, _h = window["rect"]
-    for target in targets_of(session, [name]):
-        if target.get("name") != name or not drawn(target):
-            continue
-        tx, ty, _tw, _th = target["rect"]
-        if ty > y + 30 and tx < x + min(320.0, w / 2):
-            return target
-    return None
+    places = [target for target in targets_of(session, [name])
+              if target.get("name") == name and drawn(target)
+              and target["rect"][1] > y + 30
+              and target["rect"][0] < x + min(320.0, w / 2)]
+    return min(places, key=lambda target: target["rect"][1]) if places else None
 
 
 def show_sidebar(session: Session, window: dict | None, name: str) -> None:
