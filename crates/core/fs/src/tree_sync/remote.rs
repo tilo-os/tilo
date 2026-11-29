@@ -25,12 +25,14 @@
 //! and the sync waits as it waits for any peer that cannot be reached. The daemon binds the socket
 //! once it serves, so the socket appearing is its word that it is ready: the files daemon dials
 //! when it appears, and again each time the daemon binds it anew, and opens every part of the
-//! tree again.
+//! tree again. It also dials again on its own while no connection is up, because a socket bound
+//! after the files daemon started may appear without an event reaching it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use fs_protocol::TreeChunk;
 use serde::{Deserialize, Serialize};
@@ -529,8 +531,16 @@ impl Link {
     }
 }
 
-/// Keep a connection to the device daemon while the sync runs, dialing again whenever it binds
-/// its socket anew after one ended.
+/// How long the link waits before dialing again after a dial that did not link, and the longest
+/// it waits: a daemon that binds its socket late is reached within a second, and one that stays
+/// away is not dialed in a busy loop.
+const DIAL_AGAIN_FROM: Duration = Duration::from_millis(20);
+const DIAL_AGAIN_AT_MOST: Duration = Duration::from_millis(1000);
+
+/// Keep a connection to the device daemon while the sync runs, dialing again until it links: as
+/// soon as the daemon binds its socket or binds it anew, and on its own clock meanwhile, because
+/// the socket may appear while nothing announces it (the watch may have started before the
+/// directory it follows existed, or the daemon may bind it without an event reaching us).
 async fn keep_linked(link: Arc<Link>, socket: PathBuf, wakes: mpsc::UnboundedSender<Wake>) {
     let _unlinked = Unlinked(Arc::clone(&link));
     let bound = Arc::new(tokio::sync::Notify::new());
@@ -547,35 +557,75 @@ async fn keep_linked(link: Arc<Link>, socket: PathBuf, wakes: mpsc::UnboundedSen
         })
     };
     let _watching = match watching {
-        Some(Ok(watching)) => watching,
+        Some(Ok(watching)) => Some(watching),
         Some(Err(error)) => {
-            tracing::error!(workspace = link.named(), %error, socket = %socket.display(), "the files daemon cannot follow the device daemon's socket: its tree syncs with nothing until it starts again");
-            return;
+            // A watch that cannot be made only costs the immediate wake: the dialing waits on
+            // its own clock too.
+            tracing::warn!(workspace = link.named(), %error, socket = %socket.display(), "the files daemon cannot follow the device daemon's socket; it is dialed until it can be reached");
+            None
         }
         None => {
-            tracing::error!(workspace = link.named(), socket = %socket.display(), "the device daemon's socket names no directory");
-            return;
+            tracing::warn!(workspace = link.named(), socket = %socket.display(), "the device daemon's socket names no directory; it is dialed until it can be reached");
+            None
         }
     };
     let mut said: Option<String> = None;
+    let mut linked_before = false;
+    let mut dial_again = DIAL_AGAIN_FROM;
     loop {
-        let ended = tokio::select! {
-            ended = linked_once(&link, &socket, &wakes) => ended,
-            () = wakes.closed() => Ok(()),
+        let dial = tokio::select! {
+            dial = linked_once(&link, &socket, &wakes) => dial,
+            () = wakes.closed() => Dial { linked: false, ended: Ok(()) },
         };
         link.lost();
         if wakes.is_closed() {
             return;
         }
-        // A session that is down stays down for a while: it is said once, not at every dial.
-        if let Err(error) = ended
-            && said.as_ref() != Some(&error)
-        {
-            tracing::warn!(workspace = link.named(), %error, "the workspace's tree does not reach the device daemon; it is dialed again once the daemon binds its socket");
-            said = Some(error);
+        if dial.linked {
+            // Said once per stretch of being linked, not at every dial after a connection ended.
+            // A link that follows a wait says so where the wait was said, so the recovery from a
+            // socket bound late is seen in the daemon's log.
+            if !linked_before {
+                if said.is_some() {
+                    tracing::warn!(
+                        workspace = link.named(),
+                        "the workspace's tree is linked to the device daemon"
+                    );
+                } else {
+                    tracing::info!(
+                        workspace = link.named(),
+                        "the workspace's tree is linked to the device daemon"
+                    );
+                }
+                linked_before = true;
+            }
+            dial_again = DIAL_AGAIN_FROM;
+            // A connection that linked and then ended is said once, not at every dial after it.
+            if let Err(error) = &dial.ended
+                && said.as_ref() != Some(error)
+            {
+                tracing::warn!(workspace = link.named(), %error, "the link to the device daemon ended; it is dialed again");
+                said = Some(error.clone());
+            }
+        } else {
+            linked_before = false;
+            // The socket is not bound yet: said once, then dialed until it is, not at every
+            // attempt.
+            if let Err(error) = &dial.ended
+                && said.as_ref() != Some(error)
+            {
+                tracing::warn!(workspace = link.named(), socket = %socket.display(), %error, "waiting for the device daemon to bind its tree socket; the tree is dialed until it does");
+                said = Some(error.clone());
+            }
         }
+        // A presence event wakes the dial at once; the clock wakes it in case none comes.
+        let again = tokio::time::sleep(dial_again);
+        tokio::pin!(again);
         tokio::select! {
             () = bound.notified() => {}
+            () = &mut again => {
+                dial_again = dial_again.saturating_mul(2).min(DIAL_AGAIN_AT_MOST);
+            }
             () = wakes.closed() => return,
         }
     }
@@ -592,15 +642,45 @@ impl Drop for Unlinked {
     }
 }
 
-/// One connection to the device daemon at `socket`, until it ends.
+/// What one dial of the device daemon came to: whether its socket took the connection, and why
+/// the connection ended.
+struct Dial {
+    /// The device daemon's socket was bound and took the connection.
+    linked: bool,
+    /// Why the connection ended, in anything but the sync stopping.
+    ended: Result<(), String>,
+}
+
+/// One dial of the device daemon at `socket`: whether its socket took the connection, and the
+/// connection until it ends.
 async fn linked_once(
     link: &Arc<Link>,
     socket: &std::path::Path,
     wakes: &mpsc::UnboundedSender<Wake>,
-) -> Result<(), String> {
-    let stream = tilo_files::native::socket::connect(socket)
+) -> Dial {
+    let stream = match tilo_files::native::socket::connect(socket)
         .and_then(tilo_files::native::socket::tokio::from_std)
-        .map_err(|error| format!("connect to {}: {error}", socket.display()))?;
+    {
+        Ok(stream) => stream,
+        Err(error) => {
+            return Dial {
+                linked: false,
+                ended: Err(format!("connect to {}: {error}", socket.display())),
+            };
+        }
+    };
+    Dial {
+        linked: true,
+        ended: served_once(stream, link, wakes).await,
+    }
+}
+
+/// The connection `stream` to the device daemon, until it ends: the session's side of the sync.
+async fn served_once(
+    stream: tilo_files::native::socket::tokio::Stream,
+    link: &Arc<Link>,
+    wakes: &mpsc::UnboundedSender<Wake>,
+) -> Result<(), String> {
     let (reader, mut writer) = tokio::io::split(stream);
     // The frames are read on a task of their own, each whole: a read dropped between a frame's
     // length and its body while the sender waits for a workspace, or for an answer, would leave
@@ -869,6 +949,122 @@ mod tests {
             // The daemon goes away, and the connection with it.
             daemon.join().unwrap();
         }
+    }
+
+    /// The device daemon's side of a tree sync, as the real one serves it: it binds `socket`
+    /// each time `bind` says so, answers with an empty tree for the workspace a sync names, and
+    /// sends that workspace on `hello`. It drops each connection once it named a workspace, as a
+    /// daemon going away does, and serves the next bind after that.
+    fn serve_trees(
+        socket: &std::path::Path,
+        bind: std::sync::mpsc::Receiver<()>,
+        hello: tokio::sync::mpsc::UnboundedSender<String>,
+    ) -> std::thread::JoinHandle<()> {
+        let socket = socket.to_path_buf();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                if bind.recv().is_err() {
+                    return;
+                }
+                // A daemon that binds its socket a moment after the link started following the
+                // directory: long enough that no rescan of the replaced directory it followed
+                // finds the socket, so nothing announces it but the link's own dialing.
+                std::thread::sleep(Duration::from_millis(250));
+                let listener = std::os::unix::net::UnixListener::bind(&socket)
+                    .expect("the daemon binds its socket");
+                let (stream, _) = listener.accept().expect("a link dials the daemon");
+                let mut out = stream.try_clone().expect("a writer for the daemon");
+                let mut reader = std::io::BufReader::new(stream);
+                while let Ok(Some(ask)) = FRAMING.read_value::<_, Ask>(&mut reader) {
+                    let told = match ask {
+                        Ask::Shown => Some(Told::Shown(Some("studio".to_owned()))),
+                        Ask::Hello { workspace } => {
+                            let _ = hello.send(workspace);
+                            // The connection drops, and the link dials again.
+                            break;
+                        }
+                        Ask::Open(chunk) => Some(Told::Wake(Wake::Opened {
+                            chunk,
+                            answer: DocumentAnswer::Sent { frames: 0 },
+                        })),
+                        Ask::Read { id, .. } => Some(Told::Read {
+                            id,
+                            reading: Ok(Reading::Absent),
+                        }),
+                        Ask::Served { id, .. } => Some(Told::Served { id, served: Ok(()) }),
+                        Ask::Want { id, .. } => Some(Told::Content { id, bytes: None }),
+                        _ => None,
+                    };
+                    if let Some(told) = told
+                        && FRAMING.write_value(&mut out, &told).is_err()
+                    {
+                        break;
+                    }
+                }
+                let _ = std::fs::remove_file(&socket);
+            }
+        })
+    }
+
+    /// A device daemon that binds its tree socket after the link started is still reached: the
+    /// link dials again on its own clock, without any presence event announcing the socket. A
+    /// connection that drops is dialed again the same way.
+    #[test]
+    fn the_link_dials_until_a_socket_bound_late_is_reached() {
+        const WITHIN: Duration = Duration::from_secs(20);
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path().join("run");
+        std::fs::create_dir_all(&run).unwrap();
+        let socket = run.join("files-tree.sock");
+        let (hello, mut hellos) = tokio::sync::mpsc::unbounded_channel();
+        let (bind, binds) = std::sync::mpsc::channel();
+        let daemon = serve_trees(&socket, binds, hello);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let store = crate::ContentStore::open(dir.path().join("content"))
+                .await
+                .unwrap();
+            let service = link(socket.clone(), ([7; 32], [8; 32]), Arc::new(store));
+            // The link dials once, finds no socket, and follows the directory as it is now.
+            tokio::task::yield_now().await;
+            tokio::task::yield_now().await;
+            // The directory the link follows is replaced: what is bound under the new one is
+            // never announced to it, as when the socket appears after the watch began and no
+            // event reaches it.
+            std::fs::remove_dir(&run).unwrap();
+            std::fs::create_dir(&run).unwrap();
+            // The daemon binds its socket only now, as one starting late does.
+            bind.send(()).unwrap();
+            let tree = service
+                .attach(
+                    "studio".to_owned(),
+                    dir.path().join("tree"),
+                    None,
+                    None,
+                    dir.path().join("mount"),
+                )
+                .await
+                .expect("the tree opens");
+            let first = tokio::time::timeout(WITHIN, hellos.recv())
+                .await
+                .expect("the link dials again until it reaches the daemon")
+                .expect("the daemon names the workspace");
+            assert_eq!(first, "studio");
+            // The daemon binds its socket again after the connection dropped: the link is dialed
+            // again and names the workspace again.
+            bind.send(()).unwrap();
+            let second = tokio::time::timeout(WITHIN, hellos.recv())
+                .await
+                .expect("the link dials again after its connection ended")
+                .expect("the daemon names the workspace");
+            assert_eq!(second, "studio");
+            drop(tree);
+        });
+        drop(runtime);
+        daemon.join().unwrap();
     }
 
     /// A read the session never answers ends when the sync's runtime stops: a stopping runtime
