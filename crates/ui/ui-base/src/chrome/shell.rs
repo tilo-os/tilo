@@ -588,6 +588,18 @@ pub fn panel_shadow(
     scene.pop_layer();
 }
 
+/// The pixels a floating panel's body and its lifted shadow may paint: `rect` grown by every
+/// shadow layer's own reach. A widget that paints a panel reports this from its paint bounds and
+/// its damage, or a frame that repaints only the body leaves the shadow behind.
+#[must_use]
+pub fn panel_bounds(rect: Rect, theme: &Theme) -> Rect {
+    crate::surface::floating_lift(theme)
+        .iter()
+        .filter_map(|layer| crate::surface::shadow_bounds(rect, layer))
+        .reduce(|all, layer| all.union(layer))
+        .unwrap_or(rect)
+}
+
 /// A painted floating Panel: its outline, for callers that clip their
 /// content to it, and the theme to draw that content with.
 #[must_use = "draw the panel's contents with `theme`, not the window's"]

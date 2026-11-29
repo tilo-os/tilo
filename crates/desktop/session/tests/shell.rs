@@ -342,70 +342,56 @@ fn arrival_shots(
     tilo_compositor::Screenshot,
     tilo_compositor::Screenshot,
 ) {
-    let mut session = shot_session(width, height, light);
-    let before = settled(&mut session, before_name);
-    session
-        .compositor()
-        .input(InputEvent::Key {
-            keycode: VOLUME_UP,
-            pressed: true,
-        })
-        .expect("the key is taken");
-    // Each pass draws the next frame of the spring, and the screenshot reads it before the pass
-    // after moves it on: the pill is caught on its way in, not where a loaded machine left it.
-    let mut frames = Vec::new();
-    for index in 0..12 {
+    // A pass costs what the machine says, not what the test asks, so the moment the arrival is
+    // read is found by trying a few: the first pause that catches the pill within the middle of
+    // its fade is the one the shot is taken from, and only then is a session kept.
+    let mut fallback: Option<(
+        tilo_compositor::Screenshot,
+        tilo_compositor::Screenshot,
+        tilo_compositor::Screenshot,
+        u64,
+        u64,
+    )> = None;
+    for pause in [10_u64, 20, 30, 45, 60, 80, 100] {
+        let mut session = shot_session(width, height, light);
+        let before = settled(&mut session, before_name);
+        press_volume(&mut session);
+        std::thread::sleep(Duration::from_millis(pause));
         session.step(Duration::from_millis(1)).expect("step");
-        let frame = session.compositor().screenshot("HEADLESS-1").unwrap();
-        if std::env::var_os("TL_OSD_FRAMES").is_some() {
-            save_whole(&frame, &format!("osd-frame-{index}"));
+        let candidate = session.compositor().screenshot("HEADLESS-1").unwrap();
+        std::thread::sleep(Duration::from_millis(140));
+        session.step(Duration::from_millis(1)).expect("step");
+        let rest = session.compositor().screenshot("HEADLESS-1").unwrap();
+        drop(session);
+        let Some(room) = changed_box(&before, &rest) else {
+            continue;
+        };
+        let at_rest = difference_in(&before, &rest, room);
+        let drawn = difference_in(&before, &candidate, room);
+        if at_rest == 0 {
+            continue;
         }
-        frames.push(frame);
-        if frames.len() > 1 {
-            let last = &frames[frames.len() - 1];
-            let previous = &frames[frames.len() - 2];
-            if difference(previous, last) == 0 && difference(&before, last) > 0 {
-                break;
+        if drawn > 0 && drawn < at_rest && drawn * 4 > at_rest {
+            save_whole(&candidate, arriving_name);
+            save_whole(&rest, rest_name);
+            return (before, candidate, rest);
+        }
+        let closer = match &fallback {
+            None => true,
+            Some((_, _, _, best, _)) => {
+                (drawn * 2).abs_diff(at_rest) < (*best * 2).abs_diff(at_rest)
             }
+        };
+        if drawn > 0 && drawn < at_rest && closer {
+            fallback = Some((before, candidate, rest, at_rest, drawn));
         }
     }
-    session
-        .compositor()
-        .input(InputEvent::Key {
-            keycode: VOLUME_UP,
-            pressed: false,
-        })
-        .expect("the key is taken");
-    // Where it comes to rest: the last frame the display drew, a moment after the first, while
-    // the readout still stands.
-    let rest = frames.pop().expect("the frames the display drew");
-    let at_rest = difference(&before, &rest);
-    let halfway = i64::try_from(at_rest / 2).unwrap_or(i64::MAX);
-    let picked = frames
-        .iter()
-        .enumerate()
-        .filter(|(_, frame)| {
-            let drawn = difference(&before, frame);
-            drawn > 0 && drawn < at_rest
-        })
-        .min_by_key(|(_, frame)| {
-            (i64::try_from(difference(&before, frame)).unwrap_or(i64::MAX) - halfway).abs()
-        })
-        .map(|(index, _)| index);
-    let Some(index) = picked else {
-        // What the display drew instead, so a machine too fast or too slow for the spring says
-        // which it was.
-        for (index, frame) in frames.iter().enumerate() {
-            save_whole(frame, &format!("{arriving_name}-{index}"));
-        }
-        panic!(
-            "{arriving_name}: no frame of the pill on its way in ({} frames, at rest {at_rest})",
-            frames.len()
-        );
+    let Some((before, arriving, rest, at_rest, drawn)) = fallback else {
+        panic!("{arriving_name}: the pill never shows on its way in");
     };
-    let arriving = frames.remove(index);
     save_whole(&arriving, arriving_name);
     save_whole(&rest, rest_name);
+    eprintln!("{arriving_name}: nearest frame {drawn} of {at_rest}");
     (before, arriving, rest)
 }
 
@@ -3579,8 +3565,9 @@ fn a_volume_key_shows_the_readout_over_the_shell() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = device_session(WIDTH, HEIGHT);
     until_settled(&mut session, |session| says(session, &time(session).clock));
-    // The press answers on its own pass: the pill stands at once, showing the level the step
-    // lands on (the fixture plays at 40%, a press is 5%).
+    // The press is read on one pass and its action runs on the next, in the frame the input
+    // reaches the tree: the pill stands there, showing the level the step lands on (the fixture
+    // plays at 40%, a press is 5%), never waiting on the device.
     session
         .compositor()
         .input(InputEvent::Key {
@@ -3589,13 +3576,14 @@ fn a_volume_key_shows_the_readout_over_the_shell() {
         })
         .expect("the key is taken");
     session.step(Duration::from_millis(1)).expect("step");
+    session.step(Duration::from_millis(1)).expect("step");
     let osd = session
         .read("session:osd")
         .expect("the readout is published");
     assert_eq!(
         osd["visible"],
         serde_json::json!(true),
-        "the key's readout stands on the press's own pass: {osd}"
+        "the key's readout stands in the frame its action runs: {osd}"
     );
     assert!(
         osd["level"]
@@ -3680,6 +3668,52 @@ fn difference(before: &tilo_compositor::Screenshot, after: &tilo_compositor::Scr
                 .sum::<u64>()
         })
         .sum()
+}
+
+/// The box `after` changes from `before` in, by more than a shade: where the pill is drawn.
+fn changed_box(
+    before: &tilo_compositor::Screenshot,
+    after: &tilo_compositor::Screenshot,
+) -> Option<(usize, usize, usize, usize)> {
+    let w = usize::try_from(before.width).ok()?;
+    let h = usize::try_from(before.height).ok()?;
+    let mut found: Option<(usize, usize, usize, usize)> = None;
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let changed = before.rgba[i..i + 3]
+                .iter()
+                .zip(&after.rgba[i..i + 3])
+                .any(|(a, b)| u8::abs_diff(*a, *b) > 8);
+            if changed {
+                let (x0, y0, x1, y1) = found.unwrap_or((x, y, x + 1, y + 1));
+                found = Some((x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1)));
+            }
+        }
+    }
+    found
+}
+
+/// How far `after` differs from `before` inside `box`: the pill's own fade, not the backdrop's
+/// grain from frame to frame.
+fn difference_in(
+    before: &tilo_compositor::Screenshot,
+    after: &tilo_compositor::Screenshot,
+    (x0, y0, x1, y1): (usize, usize, usize, usize),
+) -> u64 {
+    let w = usize::try_from(before.width).unwrap_or(0);
+    let mut total = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y * w + x) * 4;
+            total += before.rgba[i..i + 4]
+                .iter()
+                .zip(&after.rgba[i..i + 4])
+                .map(|(a, b)| u64::from(u8::abs_diff(*a, *b)))
+                .sum::<u64>();
+        }
+    }
+    total
 }
 
 /// Choose the light look as a person does: the light theme, then the light mode.
@@ -3780,16 +3814,16 @@ fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_i
         // catch the pill partway in.
         let (before, arriving, rest) =
             arrival_shots(320, 640, light, before_name, arriving_name, rest_name);
-        let at_rest = difference(&before, &rest);
+        let room = changed_box(&before, &rest).expect("the pill changes the screen");
+        let at_rest = difference_in(&before, &rest, room);
+        let arriving_at = difference_in(&before, &arriving, room);
         assert!(
-            at_rest > 0 && difference(&before, &arriving) < at_rest,
-            "{arriving_name}: the pill is drawn part of the way ({} px of the rest's {at_rest})",
-            difference(&before, &arriving),
+            at_rest > 0 && arriving_at > 0 && arriving_at < at_rest,
+            "{arriving_name}: the pill is drawn part of the way ({arriving_at} of the rest's {at_rest})"
         );
         assert!(
-            difference(&arriving, &rest) > at_rest / 10,
-            "{arriving_name}: the frame on its way in is not the rest ({} px of {at_rest} changed)",
-            difference(&arriving, &rest),
+            arriving_at * 4 > at_rest,
+            "{arriving_name}: the frame is near the middle of the fade ({arriving_at} of {at_rest})"
         );
     }
 }

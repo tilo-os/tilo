@@ -72,6 +72,8 @@ pub struct Readout {
     child: Option<Row>,
     metrics: Option<Metrics>,
     rect: Rect,
+    /// The pixels the panel and its shadow may paint: what a frame repaints when the pill moves.
+    bounds: Rect,
     laid_out: bool,
     /// The reading as it last changed, so a changed one repaints and a repeated frame does not.
     revision: u64,
@@ -95,6 +97,7 @@ impl Readout {
             child: None,
             metrics: None,
             rect: Rect::ZERO,
+            bounds: Rect::ZERO,
             laid_out: false,
             revision: 0,
             drawn: None,
@@ -324,7 +327,7 @@ impl Readout {
                 BlendMode::default(),
                 alpha,
                 transform,
-                &self.rect,
+                &self.bounds,
             );
         }
         let painted =
@@ -471,6 +474,18 @@ impl Widget for Readout {
         !self.laid_out
     }
 
+    /// The panel and its lifted shadow, so a frame that repaints where the pill is leaves no
+    /// edge of the shadow behind.
+    fn paint_bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn collect_damage(&self, regions: &mut Vec<Rect>) {
+        if self.needs_redraw() || self.needs_animation_frame() {
+            regions.push(self.bounds);
+        }
+    }
+
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         #[allow(
             unused_variables,
@@ -479,6 +494,7 @@ impl Widget for Readout {
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
         self.motion = Some(self.props.motion.over(theme.motion()));
+        self.bounds = tilo_ui_base::chrome::shell::panel_bounds(self.rect, theme);
         let now = tilo_ui_base::motion::frame_now();
         self.follow(now);
         self.refresh();

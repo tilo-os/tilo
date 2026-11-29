@@ -1467,16 +1467,18 @@ mod tests {
                 assert_eq!((inks.label, inks.value), (label, value));
             }
             // A share with no status (a level, a quota) fills with the value fill, never the
-            // text's ink, and that fill reads on the trough in every look.
+            // text's ink, and the colours a panel is drawn with read on each other: the fill
+            // against the trough it sits in, with no tolerance under the floor.
             use tilo_ui_base::a11y::contrast_ratio;
             for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
+                let panel = tilo_ui_base::chrome::shell::on_panel(&theme);
                 for level in [0.1_f32, 0.7, 0.95] {
-                    let fill = BarGauge::new(level).neutral().resolve_color(&theme);
-                    assert_eq!(fill, theme.tokens.colors.intent.value_fill);
-                    let ratio = contrast_ratio(fill, theme.tokens.colors.intent.value_track);
+                    let fill = BarGauge::new(level).neutral().resolve_color(&panel);
+                    assert_eq!(fill, panel.tokens.colors.intent.value_fill);
+                    let ratio = contrast_ratio(fill, panel.tokens.colors.intent.value_track);
                     assert!(
-                        ratio >= tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
-                        "{}: the fill reads on the trough at only {ratio:.2}:1",
+                        ratio > tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+                        "{}: the drawn fill reads on the drawn trough at only {ratio:.2}:1",
                         theme.name
                     );
                 }
