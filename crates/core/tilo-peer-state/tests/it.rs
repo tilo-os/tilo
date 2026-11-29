@@ -37,6 +37,8 @@ mod direct_opened;
 mod direct_reach;
 #[path = "direct_two_devices.rs"]
 mod direct_two_devices;
+#[path = "private_first_write.rs"]
+mod private_first_write;
 #[path = "renewed_enrollment.rs"]
 mod renewed_enrollment;
 #[path = "renewed_membership.rs"]
