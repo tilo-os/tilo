@@ -909,6 +909,7 @@ readers = [
   "crates/lang/tilolang-cli/tests/check.rs",
   "crates/lang/tilolang-cli/tests/build.rs",
   "crates/lang/tilolang-cli/src/describe.rs",
+  "crates/lang/tilolang-cli/src/examples.rs",
   "crates/lang/tilolang-cli/src/action_routes.rs",
   "crates/lang/tilolang-cli/tests/package_platform.rs",
 ]
@@ -1125,6 +1126,16 @@ readers = [
   "crates/lang/tilolang-tilo/tests/terminal_environments.rs",
   "crates/lang/tilolang-tilo/tests/support/export_probe.rs",
   "crates/lang/tilolang-tilo/tests/effects.rs",
+  "crates/lang/tilolang-tilo/tests/example_background_task.rs",
+  "crates/lang/tilolang-tilo/tests/example_bound_controls.rs",
+  "crates/lang/tilolang-tilo/tests/example_counter.rs",
+  "crates/lang/tilolang-tilo/tests/example_data_table.rs",
+  "crates/lang/tilolang-tilo/tests/example_graph_screens.rs",
+  "crates/lang/tilolang-tilo/tests/example_localized.rs",
+  "crates/lang/tilolang-tilo/tests/example_qr_code.rs",
+  "crates/lang/tilolang-tilo/tests/example_shared_checklist.rs",
+  "crates/lang/tilolang-tilo/tests/example_tree_browser.rs",
+  "crates/lang/tilolang-tilo/tests/example_virtual_list.rs",
   "crates/lang/tilolang-tilo/tests/policy.rs",
   "crates/lang/tilolang-tilo/tests/print_centre.rs",
   "crates/lang/tilolang-tilo/tests/readers.rs",
@@ -1577,8 +1588,6 @@ readers = [
   "crates/lang/tilo-app-builder/src/android.rs",
   "crates/lang/tilo-app-builder/src/resource_kinds.rs",
   "crates/lang/tilo-app-builder/src/native_sdk/tests.rs",
-  # `--from-example` embeds the example apps' files.
-  "crates/lang/tilo-app-builder/src/examples.rs",
   # The window surface binds the actions collab-types declares.
   "crates/lang/tilo-app-builder/src/surface.rs",
 ]
@@ -1606,7 +1615,7 @@ inputs = [
   "os/Containerfile", "os/usr/lib/systemd/system/fs.service", "dist/session/tilo-files-workspace.service",
   "os/usr/lib/tmpfiles.d/tilo.conf",
   "os/usr/share/tilo/fs-capabilities.json", "crates/engines/doc-fixtures/artifacts.json",
-  "os/tests/seeded-state/var/lib/tilo/fs-capabilities.json/*",
+  "os/tests/seeded-state/var/lib/tilo/fs/capabilities.json/*",
   "tools/test-assets.py", "tools/test-assets-build.rs",
   # A mount binds its calls of the workspace's accounts and of the person's workspaces to the
   # surfaces their services publish.
@@ -1864,10 +1873,10 @@ readers = [
   "crates/desktop/session/src/shell/part/tests.rs",
   "crates/desktop/session/tests/common/dev_apps.rs",
   "crates/desktop/session/tests/common/mod.rs",
-  "crates/desktop/session/tests/common/people.rs",
   "crates/desktop/session/tests/firstboot.rs",
   "crates/desktop/session/tests/origin_connector.rs",
   "crates/desktop/session/tests/session_package.rs",
+  "crates/desktop/session/tests/shared_checklist_between_devices.rs",
   "crates/desktop/session/tests/theme_package.rs",
   "crates/desktop/session/tests/theme_package_process.rs",
 ]
