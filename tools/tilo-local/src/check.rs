@@ -554,14 +554,37 @@ fn probe(
             window.trim()
         ));
     } else {
+        // The apps asked for open as `cargo headless` opens them before it says it is ready.
+        for app in options
+            .apps
+            .as_deref()
+            .unwrap_or_default()
+            .split_whitespace()
+        {
+            let began = Instant::now();
+            session::open_app(&text, app)?;
+            said.push(format!(
+                "{app} open and drawn in {}",
+                seconds(began.elapsed())
+            ));
+        }
+        if options
+            .apps
+            .as_deref()
+            .unwrap_or_default()
+            .split_whitespace()
+            .any(|app| app == "notes")
+        {
+            said.extend(notes_loop(bin, &socket, &runtime, &options.state)?);
+        }
         let shot = options.state.join("check.png");
         control(
             bin,
             &socket,
             &runtime,
-            &["snapshot", &shot.display().to_string()],
+            &["screenshot", &shot.display().to_string()],
         )?;
-        said.push(format!("snapshot {}", shot.display()));
+        said.push(format!("screenshot {}", shot.display()));
         // The first page of the session's catalogue, asked as the action model's frame: what
         // `tilo action list` and an agent's tools read.
         let listed = control(bin, &socket, &runtime, &["raw", CATALOGUE_FRAME])?;
@@ -576,6 +599,41 @@ fn probe(
     // Long enough for the services the session starts after its first frame to reach for a bus.
     std::thread::sleep(Duration::from_secs(5));
     Ok(said)
+}
+
+/// The loop AGENTS.md shows an agent, on Notes: a new note, text typed into it, the screen's
+/// targets read back with that text among them, and a screenshot; each step timed.
+fn notes_loop(
+    bin: &Path,
+    socket: &str,
+    runtime: &str,
+    state: &Path,
+) -> Result<Vec<String>, String> {
+    const TYPED: &str = "hello from the check";
+    let timed = |args: &[&str]| -> Result<(String, String), String> {
+        let began = Instant::now();
+        let out = control(bin, socket, runtime, args)?;
+        Ok((out, format!("{} ms", began.elapsed().as_millis())))
+    };
+    let (_, click) = timed(&["click", "New note"])?;
+    let (_, typed) = timed(&["type", TYPED])?;
+    let (targets, snapshot) = timed(&["snapshot"])?;
+    if !targets.contains(TYPED) {
+        return Err(format!(
+            "the snapshot after typing does not show \"{TYPED}\":\n{targets}"
+        ));
+    }
+    let shot = state.join("notes.png");
+    let (_, screenshot) = timed(&["screenshot", &shot.display().to_string()])?;
+    let png = std::fs::read(&shot).map_err(|error| format!("{}: {error}", shot.display()))?;
+    if !png.starts_with(b"\x89PNG") {
+        return Err(format!("{} is not a PNG", shot.display()));
+    }
+    Ok(vec![format!(
+        "notes: click \"New note\" {click}, type {typed}, snapshot showing the text {snapshot}, \
+         screenshot {screenshot} ({})",
+        shot.display()
+    )])
 }
 
 /// The stand-in host desktop, stopped however the check ends.

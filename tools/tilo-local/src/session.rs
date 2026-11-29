@@ -15,6 +15,10 @@ pub const HEADLESS_STATE: &str = "headless";
 /// The file in a session's state its runner writes once it answers, beside any `--ready` file.
 pub const READY_FILE: &str = "ready.json";
 
+/// Where nested-session.sh says the session answers, before the apps asked for are open: the
+/// session is ready ([`READY_FILE`]) once they are.
+const STARTING_FILE: &str = "starting.json";
+
 /// The file `cargo headless swap` leaves in a session's state to have its runner start it again
 /// on the build now in the target directory.
 pub const RESTART_FILE: &str = "headless-restart";
@@ -309,12 +313,29 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
     if let Some(asked) = &options.ready {
         let _ = std::fs::remove_file(asked);
     }
+    let starting = options.state.join(STARTING_FILE);
     let mut build = options.build;
     loop {
-        let mut child = started(repo, options, &ready, build)?;
+        let _ = std::fs::remove_file(&starting);
+        let mut child = started(repo, options, &starting, build)?;
         // A build and first install take minutes; a session that never answers says why in its log.
-        match wait_ready(&mut child, &ready, Duration::from_secs(3 * 3600)) {
+        match wait_ready(&mut child, &starting, Duration::from_secs(3 * 3600)) {
             Ok(text) => {
+                // A headless session is driven at once: the apps asked for are open, and have
+                // drawn, before it says it is ready.
+                if options.mode == Mode::Headless {
+                    for app in options
+                        .apps
+                        .as_deref()
+                        .unwrap_or_default()
+                        .split_whitespace()
+                    {
+                        if let Err(why) = open_app(&text, app) {
+                            eprintln!("tilo-local: {why}");
+                        }
+                    }
+                }
+                std::fs::write(&ready, &text).map_err(|error| error.to_string())?;
                 if let Some(asked) = &options.ready {
                     std::fs::write(asked, &text).map_err(|error| error.to_string())?;
                 }
@@ -345,6 +366,70 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
             .and_then(|code| u8::try_from(code).ok())
             .map_or(ExitCode::FAILURE, ExitCode::from));
     }
+}
+
+/// The longest an app asked for at the start has to open and draw: an app that has not drawn by
+/// then is said not to have, and the session is ready without it.
+pub const APP_OPENS_WITHIN: Duration = Duration::from_secs(60);
+
+/// Open `app` (a directory name under apps/ or apps/tl) in the session `ready` describes, as a
+/// person's `tilo open` does, unless a window of it is open already (a session started again on
+/// its state keeps its windows), and wait until its window has drawn.
+pub fn open_app(ready: &str, app: &str) -> Result<(), String> {
+    let field = |key| json::string_field(ready, key).unwrap_or_default();
+    let (control, runtime, bin) = (field("control"), field("runtime"), field("bin"));
+    let windows = || -> Result<String, String> {
+        let out = Command::new(Path::new(&bin).join("tilo-control"))
+            .args(["--socket", &control, "windows", "--json"])
+            .output()
+            .map_err(|error| format!("tilo-control: {error}"))?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    if drawn_window(&windows()?, app).is_none() {
+        let status = Command::new(Path::new(&bin).join("tilo"))
+            .args(["open", app])
+            .env("TILO_TEST_CONTROL", &control)
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .map_err(|error| format!("{bin}/tilo: {error}"))?;
+        if !status.success() {
+            return Err(format!("`tilo open {app}` failed (above)"));
+        }
+    }
+    let began = Instant::now();
+    while drawn_window(&windows()?, app) != Some(true) {
+        if began.elapsed() > APP_OPENS_WITHIN {
+            return Err(format!(
+                "{app} did not open within {}: the session is ready without it",
+                seconds(APP_OPENS_WITHIN)
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// Whether `windows`, `tilo-control windows --json`, holds a window of the app named `app` (its
+/// id `app` or ending `.app`), and whether it has drawn a frame: `None` when it holds none.
+fn drawn_window(windows: &str, app: &str) -> Option<bool> {
+    let suffix = format!(".{app}");
+    windows
+        .split("\"app_id\":\"")
+        .skip(1)
+        .filter_map(|row| {
+            let (id, rest) = row.split_once('"')?;
+            (id == app || id.ends_with(&suffix)).then_some(rest)
+        })
+        .map(|rest| {
+            rest.split_once("\"frames\":")
+                .and_then(|(_, frames)| {
+                    let digits: String = frames.chars().take_while(char::is_ascii_digit).collect();
+                    digits.parse::<u64>().ok()
+                })
+                .is_some_and(|frames| frames > 0)
+        })
+        .reduce(|any, this| any || this)
 }
 
 /// nested-session.sh started for `options`. A headless one runs in a process group of its own
@@ -395,4 +480,31 @@ fn reach(options: &Options, ready: &str, took: Duration) -> String {
             ),
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drawn_window;
+
+    #[test]
+    fn an_apps_window_is_found_by_its_name_and_drawn_once_it_has_a_frame() {
+        let device = r#"{"workspace":"Home","app_id":"tilo.device","title":"Device","frames":0}"#;
+        let opening = r#"{"workspace":"Home","app_id":"so.tilo.notes","title":"Notes","frames":0}"#;
+        let drawn = r#"{"workspace":"Home","app_id":"so.tilo.notes","title":"Notes","frames":12}"#;
+        assert_eq!(drawn_window(&format!("[{device}]"), "notes"), None);
+        assert_eq!(
+            drawn_window(&format!("[{opening},{device}]"), "notes"),
+            Some(false)
+        );
+        assert_eq!(
+            drawn_window(&format!("[{device},{drawn}]"), "notes"),
+            Some(true)
+        );
+        assert_eq!(
+            drawn_window(&format!("[{drawn}]"), "otes"),
+            None,
+            "a name is the whole last part"
+        );
+        assert_eq!(drawn_window("No windows are open\n", "notes"), None);
+    }
 }
