@@ -22,11 +22,8 @@
 //! the desktop answers them on its own thread, as it decides each one ([`records`]).
 //! A window that asks another app for an action is answered with what the action did there, or with
 //! its refusal, once it ran in that app's window ([`RevealAnswer`]): never before. An action asked of
-//! a record of the workspace (provider: its app, the record by its path) is run by the
-//! workspace's host where the desktop reaches one ([`DesktopSession::serve_workspace_api`]), whoever
-//! has the record open, and else by the window that shows it; no window is opened for it.
-//! What the workspace's server keeps for its people, its accounts, model providers, vault and
-//! what it tells them ([`WORKSPACE_SERVER_PROVIDERS`]), is asked of it the same way.
+//! a record of the workspace (provider: its app, the record by its path) is run by the window that
+//! shows it; no window is opened for it.
 
 mod activity;
 #[cfg(test)]
@@ -43,17 +40,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tilo_action_services::{
-    NODE_PERMITS_ACTION, NODE_RESOURCE_PREFIX, SHARE_NODE_ACTION, UNSHARE_NODE_ACTION, formats,
-    mcp_server, server_account,
+    NODE_PERMITS_ACTION, NODE_RESOURCE_PREFIX, SHARE_NODE_ACTION, UNSHARE_NODE_ACTION, mcp_server,
 };
 use tilo_actions::InvocationId;
 use tilo_actions::remote::session_actions;
 use tilo_actions::remote::{
-    ACCOUNTS_PROVIDER, APPLICATION_OPEN_ACTION, APPLICATION_RESOURCE_PREFIX, ActionCallError,
-    ActionProvider, Caller, CataloguePage, CatalogueQuery, Completer, InvocationReceipt,
-    InvocationState, InvokeArgument, InvokeRequest, MODELS_PROVIDER, Pending, ReceiptStatus,
-    TELLING_PROVIDER, application_provider, application_provider_resource, pending,
-    provider_workspace,
+    APPLICATION_OPEN_ACTION, APPLICATION_RESOURCE_PREFIX, ActionCallError, ActionProvider, Caller,
+    CataloguePage, CatalogueQuery, Completer, InvocationReceipt, InvocationState, InvokeArgument,
+    InvokeRequest, Pending, ReceiptStatus, application_provider, application_provider_resource,
+    pending, provider_workspace,
 };
 
 use crate::desktop::activity::vocabulary as wire;
@@ -218,25 +213,6 @@ pub fn node_action(request: &InvokeRequest) -> Result<NodeAction, ActionCallErro
 /// desktop's host hands the session ([`DesktopSession::serve_person_api`]).
 pub const PERSON_PROVIDERS: [&str; 1] = [mcp_server::PROVIDER];
 
-/// What the workspace's server keeps for the people in it, asked of that
-/// server the way an action of a resource is ([`DesktopSession::serve_workspace_api`]):
-/// the workspace's mail and calendar accounts and model providers, the vault
-/// they sign in with (a protected field in a window hands what was typed
-/// there), and what its people were told (the server tells
-/// while no device is on), and the person's own account with that server (its
-/// plan and what they used), and the formats and zone they read dates in, which
-/// a server of the person's keeps in their own workspace. The server stores and
-/// serves all of it, so a page manages it with none of the person's other
-/// devices online.
-pub const WORKSPACE_SERVER_PROVIDERS: [&str; 6] = [
-    ACCOUNTS_PROVIDER,
-    MODELS_PROVIDER,
-    tilo_actions::remote::VAULT_PROVIDER,
-    TELLING_PROVIDER,
-    server_account::PROVIDER,
-    formats::PROVIDER,
-];
-
 /// The session handed to the windows a desktop hosts in process, for the workspace `workspace` . It
 /// serves only what the desktop itself does: opening an app as a window of this desktop.
 pub struct DesktopSession {
@@ -250,9 +226,6 @@ pub struct DesktopSession {
     /// The invocations a person's action API admitted, and that API, which
     /// answers for them.
     api_invocations: std::sync::Mutex<HashMap<InvocationId, Arc<dyn ActionProvider + Send + Sync>>>,
-    /// The action API of the workspace's host, where the desktop reaches one: what runs an action
-    /// asked of a record of the workspace ([`Self::serve_workspace_api`]).
-    workspace_api: std::sync::Mutex<Option<Arc<dyn ActionProvider + Send + Sync>>>,
     /// The host actions a window asked the shell to choose for the person
     /// ([`session_actions::SHOW_CONNECT`], [`session_actions::SHOW_PAIR_DEVICE`]), for the
     /// desktop to take.
@@ -402,7 +375,6 @@ pub fn serve(
             activity: Arc::clone(&activity),
             person_apis: std::sync::Mutex::default(),
             api_invocations: std::sync::Mutex::default(),
-            workspace_api: std::sync::Mutex::default(),
             chosen: Arc::clone(&chosen),
             records: Arc::clone(&records),
             woken,
@@ -427,13 +399,6 @@ impl DesktopSession {
             .insert(provider.to_owned(), api);
     }
 
-    /// Carry every action a window asks of a record of the workspace (provider: its app) to
-    /// `api` from now on: the action API of the workspace's host,
-    /// which runs it whoever has the record open and decides it by the caller's own access.
-    pub fn serve_workspace_api(&self, api: Arc<dyn ActionProvider + Send + Sync>) {
-        *self.workspace_api.lock_recover() = Some(api);
-    }
-
     /// Run `request`, asked of the record `record` that `app` keeps in this desktop's workspace.
     /// The workspace's host runs it where the desktop reaches one; a desktop with none hands it to
     /// the window that shows the record ([`Reveal`]) and opens none for it.
@@ -449,13 +414,6 @@ impl DesktopSession {
             || request.target.address.action.is_empty()
         {
             return Pending::ready(Err(ActionCallError::UnknownAction));
-        }
-        let host = self.workspace_api.lock_recover().clone();
-        if let Some(host) = host {
-            self.api_invocations
-                .lock_recover()
-                .insert(request.invocation, Arc::clone(&host));
-            return host.invoke(caller, request);
         }
         let arguments = match request.argument {
             InvokeArgument::None => serde_json::Map::new(),
@@ -481,28 +439,6 @@ impl DesktopSession {
         });
         self.woken.store(true, Ordering::Release);
         receipt
-    }
-
-    /// Ask the workspace's server for `request`, one of what it keeps for the people in the
-    /// workspace ([`WORKSPACE_SERVER_PROVIDERS`]), for `caller`: the person themselves, never an
-    /// agent or an app acting for them. The server decides it by the person's own access.
-    fn ask_workspace_server(
-        &self,
-        caller: &Caller,
-        request: InvokeRequest,
-    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-        if !(caller.acting().is_person() && caller.acting().app().is_none()) {
-            return Pending::ready(Err(ActionCallError::UnknownAction));
-        }
-        let Some(server) = self.workspace_api.lock_recover().clone() else {
-            return Pending::ready(Err(ActionCallError::Unavailable {
-                reason: "This desktop isn't in a workspace on a server".into(),
-            }));
-        };
-        self.api_invocations
-            .lock_recover()
-            .insert(request.invocation, Arc::clone(&server));
-        server.invoke(caller, request)
     }
 
     /// The person's action API that admitted `id`, when one did.
@@ -663,9 +599,6 @@ impl ActionProvider for DesktopSession {
         }
         if PERSON_PROVIDERS.contains(&request.target.provider.as_str()) {
             return self.ask_person_api(caller, request);
-        }
-        if WORKSPACE_SERVER_PROVIDERS.contains(&request.target.provider.as_str()) {
-            return self.ask_workspace_server(caller, request);
         }
         for (shown, host_action) in [
             (
