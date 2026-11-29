@@ -42,7 +42,8 @@ type = "{entrypoint}"
 /// payload tree beside its signed record, and one registry row each.
 struct Store {
     root: PathBuf,
-    registry: String,
+    /// The registry rows, by app id: a reinstall replaces its app's row, as the store does.
+    rows: Vec<(String, String)>,
 }
 
 impl Store {
@@ -51,7 +52,7 @@ impl Store {
         std::fs::create_dir_all(root.join("pkgs")).unwrap();
         Self {
             root,
-            registry: String::new(),
+            rows: Vec::new(),
         }
     }
 
@@ -132,8 +133,13 @@ impl Store {
             payload_bytes: 0,
             system: false,
         };
-        self.registry.push_str(&registry_row(&package));
-        std::fs::write(Layout::new(&self.root).registry(), &self.registry).unwrap();
+        let row = registry_row(&package);
+        match self.rows.iter_mut().find(|(id, _)| *id == package.id) {
+            Some((_, held)) => *held = row,
+            None => self.rows.push((package.id.clone(), row)),
+        }
+        let registry: String = self.rows.iter().map(|(_, row)| row.as_str()).collect();
+        std::fs::write(Layout::new(&self.root).registry(), registry).unwrap();
         package
     }
 
@@ -1589,6 +1595,89 @@ fn an_origin_connector_runs_at_the_app_host() {
         !connector.wait().unwrap().success(),
         "the daemon stopped it"
     );
+}
+
+/// A reinstall while the device holds the app's connection is what its next launch runs: the
+/// daemon decides the launch again from the store, and the host starts the build installed now.
+/// The check stays strict: the build the earlier launch was decided for is refused.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_reinstall_is_what_the_next_launch_runs() {
+    use tilo_workspace_service::work::HostConnections as _;
+    const BRIDGE: &str = "so.tilo.bridge";
+    let text = "connection = true\n\n[sandbox.services]\nnative = \"required@58\"\n";
+    let (_temp, root) = canonical_temp();
+    let mut store = Store::new(&root);
+    let first = store.install(BRIDGE, &manifest(BRIDGE, "cli", text), &[("probe", b"one")]);
+    // The daemon's own services, which only it reaches.
+    let sockets = crate::daemon::Sockets::in_dir(&root);
+    let _collab = std::os::unix::net::UnixListener::bind(&sockets.collab).unwrap();
+    let _identity = std::os::unix::net::UnixListener::bind(&sockets.identity).unwrap();
+    let said = root.join("said");
+    std::fs::create_dir(&said).unwrap();
+    let launcher = saying_launcher(&root, &said);
+    let socket = root.join("app-host.sock");
+    let hosts = app_host_at(&socket);
+    let apps = apps(&store, &root, vec![launcher])
+        .ordering_of_the_seat()
+        .hosting_connections_at(socket);
+    let _lines = own_lines_made(&apps);
+
+    connection_started(&apps, WORKSPACE, BRIDGE).expect("its connection starts");
+    let launch = wait_for(&said.join("launch").display().to_string());
+    assert!(
+        launch.contains(&first.package_id_hex),
+        "the launch names the build installed: {launch}"
+    );
+    // The host's launch is ended, as a device ends a connection it gives up.
+    apps.stop(WORKSPACE, BRIDGE);
+    let until = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(30))
+        .unwrap_or_else(std::time::Instant::now);
+    while apps.runs(WORKSPACE, BRIDGE) {
+        assert!(
+            std::time::Instant::now() < until,
+            "the stopped connection ends"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    // Reinstalled under it: another build of the same app, as `tilo-install` leaves it.
+    let second = store.install(BRIDGE, &manifest(BRIDGE, "cli", text), &[("probe", b"two")]);
+    assert_ne!(
+        second.package_id_hex, first.package_id_hex,
+        "the reinstall is another build"
+    );
+    std::fs::remove_file(said.join("launch")).unwrap();
+
+    connection_started(&apps, WORKSPACE, BRIDGE).expect("its next connection starts");
+    let launch = wait_for(&said.join("launch").display().to_string());
+    assert!(
+        launch.contains(&second.package_id_hex),
+        "the next launch is decided again, for the build installed now: {launch}"
+    );
+    assert!(
+        !launch.contains(&first.package_id_hex),
+        "the launch decided for the build that was replaced is not reused: {launch}"
+    );
+    apps.stop(WORKSPACE, BRIDGE);
+    let until = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(30))
+        .unwrap_or_else(std::time::Instant::now);
+    while apps.runs(WORKSPACE, BRIDGE) {
+        assert!(
+            std::time::Instant::now() < until,
+            "the stopped connection ends"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    for mut host in hosts.lock().unwrap().drain(..) {
+        let status = host.wait().unwrap();
+        assert!(
+            status.success(),
+            "the host ends with the app it ran: {status}"
+        );
+    }
 }
 
 /// A launcher stand-in that waits at its launch hold as the real one does, says into `said` who

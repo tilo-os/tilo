@@ -25,8 +25,6 @@ pub(crate) fn verified_launch_publisher_against(
     expected: &str,
     revoked: &tilo_app_package::RevocationList,
 ) -> Result<(ManifestView, [u8; 32]), LaunchError> {
-    let refusal =
-        || LaunchError::InvalidServiceLaunch("original signed package launch changed".into());
     // Name the fact that changed: a launch is refused by the installation this device holds, and
     // which of its fields differs is what says why.
     let path = |path: &Path| path.display().to_string();
@@ -51,8 +49,11 @@ pub(crate) fn verified_launch_publisher_against(
             path(&installed.payload_root)
         )));
     }
-    let report =
-        package_store::integrity::verify(installed, payload_root).map_err(|_| refusal())?;
+    let report = package_store::integrity::verify(installed, payload_root).map_err(|error| {
+        LaunchError::InvalidServiceLaunch(format!(
+            "the payload cannot be read to verify it: {error}"
+        ))
+    })?;
     if !report.is_intact() {
         return Err(LaunchError::InvalidServiceLaunch(
             "the payload is not the one the package was signed with".into(),
@@ -63,18 +64,26 @@ pub(crate) fn verified_launch_publisher_against(
         &installed.id,
         expected,
     )
-    .map_err(|_| refusal())?;
+    .map_err(|error| {
+        LaunchError::InvalidServiceLaunch(format!("its signed record cannot be read: {error}"))
+    })?;
     if let Some(entry) = revoked.find(&record.root.publisher_identity) {
         return Err(LaunchError::InvalidServiceLaunch(format!(
             "the package's publisher key is revoked ({})",
             entry.reason
         )));
     }
-    let manifest: ManifestView =
-        toml::from_str(std::str::from_utf8(&record.manifest_bytes).map_err(|_| refusal())?)
-            .map_err(|_| refusal())?;
+    let source = std::str::from_utf8(&record.manifest_bytes).map_err(|error| {
+        LaunchError::InvalidServiceLaunch(format!("its signed manifest is not text: {error}"))
+    })?;
+    let manifest: ManifestView = toml::from_str(source).map_err(|error| {
+        LaunchError::InvalidServiceLaunch(format!("its signed manifest cannot be read: {error}"))
+    })?;
     if manifest.package_id != installed.id {
-        return Err(refusal());
+        return Err(LaunchError::InvalidServiceLaunch(format!(
+            "its signed manifest names `{}`, not the `{}` it is installed as",
+            manifest.package_id, installed.id
+        )));
     }
     Ok((manifest, record.root.publisher_identity))
 }
