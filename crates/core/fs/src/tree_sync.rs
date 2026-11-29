@@ -844,6 +844,13 @@ struct Counted {
     took: Duration,
 }
 
+/// What a count beside the passes came to: what it answered, or that it failed and how long it
+/// took to fail.
+enum CountAttempt {
+    Counted(Counted),
+    Failed(Duration),
+}
+
 /// A document of the tree that does not read here: since when, and when it is asked again.
 #[derive(Debug)]
 struct AskedAgain {
@@ -1000,7 +1007,7 @@ struct Sync {
     /// The heads the files and bytes in `status` were counted at.
     counted_heads: Option<Vec<automerge::ChangeHash>>,
     /// What a count going on beside the passes answered, for the next pass to publish.
-    counted_now: Arc<std::sync::Mutex<Option<Counted>>>,
+    counted_now: Arc<std::sync::Mutex<Option<CountAttempt>>>,
     /// Whether a count is under way: one at a time.
     counting_now: Arc<AtomicBool>,
     status: Arc<Shown>,
@@ -1752,10 +1759,17 @@ impl Sync {
     }
 
     /// What counting the tree answered since the last pass, published now: the heads it counted
-    /// at, the files it found, the bytes this computer holds, and how long it took.
+    /// at, the files it found, the bytes this computer holds, and how long it took. A count that
+    /// failed is not published, and waits like one that answered: a tree it cannot walk is not
+    /// walked again at every wake.
     fn take_counted(&mut self) -> Option<(usize, u64, u64)> {
-        let counted = self.counted_now.lock_recover().take()?;
-        self.counting.ran_for(counted.took);
+        let attempt = self.counted_now.lock_recover().take()?;
+        let (took, counted) = match attempt {
+            CountAttempt::Counted(counted) => (counted.took, Some(counted)),
+            CountAttempt::Failed(took) => (took, None),
+        };
+        self.counting.ran_for(took);
+        let counted = counted?;
         self.counted_heads = Some(counted.heads);
         self.local_counted = Some(Instant::now());
         self.files = counted.files;
@@ -1773,25 +1787,32 @@ impl Sync {
         let wake = Arc::clone(&self.wake);
         tokio::spawn(async move {
             let started = Instant::now();
-            let outcome = match files_of(&namespace).await {
-                Ok(named) => tokio::task::spawn_blocking(move || {
-                    let local = local_bytes(store.as_deref(), &named);
-                    (Arc::new(named), local)
-                })
-                .await
-                .ok()
-                .map(|(files, local)| Counted {
-                    heads,
-                    files,
-                    local,
-                    took: started.elapsed(),
-                }),
+            let attempt = match files_of(&namespace).await {
+                Ok(named) => {
+                    match tokio::task::spawn_blocking(move || {
+                        let local = local_bytes(store.as_deref(), &named);
+                        (Arc::new(named), local)
+                    })
+                    .await
+                    {
+                        Ok((files, local)) => CountAttempt::Counted(Counted {
+                            heads,
+                            files,
+                            local,
+                            took: started.elapsed(),
+                        }),
+                        Err(error) => {
+                            tracing::warn!(%error, "counting the workspace's files could not be done");
+                            CountAttempt::Failed(started.elapsed())
+                        }
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(%error, "counting the workspace's files could not be done");
-                    None
+                    CountAttempt::Failed(started.elapsed())
                 }
             };
-            *counted.lock_recover() = outcome;
+            *counted.lock_recover() = Some(attempt);
             counting.store(false, Ordering::Release);
             wake.notify_one();
         });
