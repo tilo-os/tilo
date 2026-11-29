@@ -294,14 +294,21 @@ def control_call(socket_path: Path | str, payload: dict | str, timeout: float = 
     wait = payload.get("wait_ms", 0) / 1000.0
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout + wait)
-        s.connect(str(socket_path))
-        s.sendall(json.dumps(payload).encode() + b"\n")
-        buf = b""
-        while b"\n" not in buf:
-            chunk = s.recv(1 << 20)
-            if not chunk:
-                raise Failed(f"the control socket closed mid-reply to {payload.get('op')}")
-            buf += chunk
+        try:
+            s.connect(str(socket_path))
+            s.sendall(json.dumps(payload).encode() + b"\n")
+            buf = b""
+            while b"\n" not in buf:
+                chunk = s.recv(1 << 20)
+                if not chunk:
+                    raise Failed(f"the control socket closed mid-reply to {payload.get('op')}")
+                buf += chunk
+        except TimeoutError as error:
+            # A session that stopped answering is a failure a caller records, never a bare
+            # timeout that ends the walk: it names the socket and how long it waited.
+            raise Failed(
+                f"the control socket {socket_path} did not answer {payload.get('op')} "
+                f"in {timeout + wait:g} s ({error})") from error
     reply = json.loads(buf.partition(b"\n")[0])
     if "err" in reply:
         raise Refused(payload.get("op"), reply["err"])

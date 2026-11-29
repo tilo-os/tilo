@@ -4306,8 +4306,10 @@ class Walk:
             try:
                 record["offered"] = self.targets()
                 record["actions"] = self.actions()
-            except Failed:
-                pass
+            except Failed as error:
+                # What could not be read of the failure is part of the finding: the step said
+                # what it met, and this says what a session that stopped answering could not.
+                record["failed"] += f"; its offered actions are unread: {error}"
         self.steps.append(record)
         print(f"  {record['id']}: {'failed — ' + record['failed'] if 'failed' in record else 'walked'}"
               f" ({record['took_ms']} ms)", file=sys.stderr)
