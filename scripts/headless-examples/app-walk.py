@@ -3778,6 +3778,35 @@ class Walk:
         self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
         return {"scrolled": dy, "at": at}
 
+    def op_scroll_to(self, value) -> dict:
+        """Wheel a list until the control `to` is drawn inside it, as a person scrolls to a row:
+        `{"to": "Notes", "between": ["Choose what to back up", "Cancel"]}` names what stands
+        just above the list and just below it, so a row the list holds past its edge, or has
+        not drawn yet, is wheeled into the part a person sees. A row the list never reaches is
+        the step's failure."""
+        wanted = pick(value["to"], self.variant)
+        upper_name, lower_name = value["between"]
+        upper = until_shown(f"the control {upper_name!r}", lambda: control(self.session, upper_name))
+        lower = until_shown(f"the control {lower_name!r}", lambda: control(self.session, lower_name))
+        ux, uy, uw, uh = upper["rect"]
+        top, bottom = uy + uh, lower["rect"][1]
+        if bottom <= top:
+            raise Failed(f"{lower_name!r} does not stand below {upper_name!r}")
+        x, y = ux + uw / 2, (top + bottom) / 2
+        for turns in range(60):
+            found = named_in(targets_of(self.session, [wanted]), wanted)
+            if found is not None and drawn(found):
+                _, fy, _, fh = found["rect"]
+                if fy >= top - 1 and fy + fh <= bottom + 1:
+                    return {"scrolled_to": wanted, "turns": turns, "rect": found["rect"]}
+                up = fy + fh / 2 < top
+            else:
+                up = False
+            self.session.control({"op": "scroll", "x": x, "y": y,
+                                  "dy": 160.0 if up else -160.0})
+            time.sleep(0.05)
+        raise Failed(f"the list between {upper_name!r} and {lower_name!r} never shows {wanted!r}")
+
     def op_local_mail_server(self, value) -> dict:
         """Start the tree's stand-in mail server and stage it as the provider of
         the address a mail account is added against (`lab@story.tilo.test`, its

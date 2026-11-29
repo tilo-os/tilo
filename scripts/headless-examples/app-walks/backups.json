@@ -60,12 +60,72 @@
           {
             "must": {
               "see": [
+                "Choose what to back up"
+              ]
+            }
+          },
+          {
+            "scroll_to": {
+              "to": "Calendar",
+              "between": [
                 "Choose what to back up",
-                "Notes",
-                "Tasks",
+                "Cancel"
+              ]
+            }
+          },
+          {
+            "must": {
+              "see": [
                 "Calendar"
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "id": "offers-contacts",
+      "said": "The sheet offers Contacts, an app on this device, scrolled to as a person scrolls the list",
+      "ops": {
+        "tl": [
+          {
+            "scroll_to": {
+              "to": "Contacts",
+              "between": [
+                "Choose what to back up",
+                "Cancel"
+              ]
+            }
+          },
+          {
+            "must": {
+              "see": [
+                "Contacts"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "offers-every-app",
+      "said": "The sheet's list holds a row for every app on this device, Notes, Photos and Tasks among them, as the session reads its controls",
+      "ops": {
+        "tl": [
+          {
+            "wait_for": "Calendar"
+          },
+          {
+            "wait_for": "Contacts"
+          },
+          {
+            "wait_for": "Notes"
+          },
+          {
+            "wait_for": "Photos"
+          },
+          {
+            "wait_for": "Tasks"
           }
         ]
       }
@@ -193,8 +253,6 @@
             "must": {
               "see": [
                 "Choose what to back up",
-                "Notes",
-                "Tasks",
                 "Calendar"
               ]
             }
