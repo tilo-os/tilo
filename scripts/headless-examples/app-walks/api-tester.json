@@ -133,9 +133,7 @@
       "ops": {
         "tl": [
           {
-            "press_any": [
-              "Send"
-            ]
+            "press": "tl:so.tilo.api-tester:root-vyss2ux2\u001fsend"
           },
           {
             "wait_for": {

@@ -246,10 +246,10 @@ impl Reading<'_> {
         let mut actions = Vec::new();
         for event in node.events.values() {
             if let Some(invokes) = &event.invokes {
+                // The action's address as the app publishes it, which the dispatch runs it by.
                 actions.push(format!(
-                    "{}#{}",
-                    self.address(&invokes.resource),
-                    invokes.action
+                    "{}/{}#{}",
+                    self.app, invokes.resource, invokes.action
                 ));
             } else if let Some((record, field)) = &event.toggles {
                 actions.push(format!(

@@ -136,6 +136,12 @@ pub struct Reconciler {
     terminals: crate::terminal::Handles,
     /// What changed of the tree an update in place reconciles ([`Self::update_changed`]).
     dirt: Option<Dirt>,
+    /// What the window's offered actions changed since the retained widgets were converted from
+    /// them ([`crate::window::rebind::Rebound`]): the controls to build again, and the nodes to
+    /// walk into to reach them, until the reconcile answering the change has run. `None` while the
+    /// window offers what it offered when its widgets were built, so a pass compares nodes for
+    /// equality alone and does no per-control work.
+    rebound: Option<crate::window::rebind::Rebound>,
 }
 
 fn prop<'a>(node: &'a UiNode, name: &str) -> Option<&'a Value> {
@@ -886,6 +892,7 @@ impl Reconciler {
             #[cfg(not(target_arch = "wasm32"))]
             terminals: crate::terminal::Handles::default(),
             dirt: None,
+            rebound: None,
         }
     }
 
@@ -909,6 +916,7 @@ impl Reconciler {
             #[cfg(not(target_arch = "wasm32"))]
             terminals: crate::terminal::Handles::default(),
             dirt: None,
+            rebound: None,
         }
     }
 
@@ -945,6 +953,37 @@ impl Reconciler {
     #[must_use]
     pub fn adapter(&self) -> &Adapter {
         &self.adapter
+    }
+
+    /// The window offers actions other than those its retained widgets were converted from
+    /// ([`crate::window::rebind::rebound`]): `changed` names the controls to build again and the
+    /// nodes the reconcile walks into to reach them. Called once for each change of the inventory,
+    /// never once a pass.
+    pub(crate) fn rebound(&mut self, changed: Option<crate::window::rebind::Rebound>) {
+        self.rebound = changed;
+    }
+
+    /// Whether a reconcile has to walk into a tree its nodes answer for equality: the window
+    /// offers actions its widgets were converted from others for. O(1), so a pass over a window
+    /// whose inventory stands costs nothing for it.
+    pub(crate) fn rebinding(&self) -> bool {
+        self.rebound
+            .as_ref()
+            .is_some_and(|changed| !changed.is_empty())
+    }
+
+    /// The reconcile answering a change of the offered actions has run: its widgets are converted
+    /// from the actions the window offers now.
+    pub(crate) fn reconciled(&mut self) {
+        self.rebound = None;
+    }
+
+    /// Whether the node `node` is a control to build again, or leads to one whose conversion reads
+    /// the offered actions differently now ([`Self::rebound`]).
+    fn holds_rebind(&self, node: &UiNode) -> bool {
+        self.rebound
+            .as_ref()
+            .is_some_and(|changed| changed.holds(&node.key))
     }
 
     pub fn report_to(&mut self, adapter: Adapter) {
@@ -1228,6 +1267,22 @@ impl Reconciler {
         new_node: &UiNode,
         description: &'static tilo_ui_base::component::Description,
     ) -> Option<Element> {
+        // A control to build again among a part's components (a row's own buttons, a menu's
+        // commands) is drawn by this widget's own build, not in a view it keeps: the widget is
+        // built again around them, as one whose views changed is not enough.
+        if let Some(changed) = self.rebound.as_ref()
+            && description
+                .parts
+                .iter()
+                .filter(|part| part.accepts.reads_components())
+                .any(|part| {
+                    crate::adapter::part_components(new_node, description, &part.name)
+                        .iter()
+                        .any(|child| changed.holds_below(child))
+                })
+        {
+            return Some(self.build(new_node));
+        }
         // What the control does is not a prop it takes in place: a control the view now binds to
         // another action says so by being built again. A field that edits another record does
         // something else and stays where it stands — the note a person turns to reads in the editor
@@ -1307,7 +1362,7 @@ impl Reconciler {
                 {
                     let old = crate::adapter::part_nodes(before, item, &of.name);
                     let new = crate::adapter::part_nodes(child, item, &of.name);
-                    if old == new {
+                    if self.same_nodes(&old, &new) {
                         continue;
                     }
                     let Some(views) = crate::adapter::components().item_views(
@@ -2124,7 +2179,7 @@ impl Reconciler {
             .map_or(Met::Trees, |dirt| dirt.met(new_node))
         {
             Met::Trees => {
-                if old_node == new_node {
+                if old_node == new_node && !self.holds_rebind(new_node) {
                     return None;
                 }
             }
@@ -2186,6 +2241,7 @@ impl Reconciler {
                 .dirt
                 .as_ref()
                 .is_none_or(|dirt| !new.iter().any(|node| dirt.holds_change(node)))
+            && !new.iter().any(|node| self.holds_rebind(node))
     }
 
     /// [`Self::update_in`] of a node that changed.
@@ -2196,6 +2252,15 @@ impl Reconciler {
         new_node: &UiNode,
     ) -> Option<Element> {
         if old_node.kind != new_node.kind || old_node.key != new_node.key {
+            return Some(self.build(new_node));
+        }
+        // A control whose conversion reads actions other than those it was built from is built
+        // again in its place, as one whose kind changed is.
+        if self
+            .rebound
+            .as_ref()
+            .is_some_and(|changed| changed.rebuilds(&new_node.key))
+        {
             return Some(self.build(new_node));
         }
         // A stage shows one page at a time and says its content is swapped whole

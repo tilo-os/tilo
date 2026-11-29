@@ -3556,7 +3556,7 @@ fn action_shell(listing: bool) -> Vec<ToUi> {
         "press".to_owned(),
         Event {
             invokes: Some(crate::Invocation {
-                resource: "1".to_owned(),
+                resource: "tasks:1".to_owned(),
                 action: "new".to_owned(),
             }),
             ..Event::default()
@@ -3606,6 +3606,211 @@ fn identity_named(harness: &ui::headless::Driver, name: &str) -> Option<String> 
         .into_iter()
         .find(|(_, node)| node.label() == Some(name))
         .and_then(|(_, node)| node.author_id().map(str::to_owned))
+}
+
+/// A window whose bar holds a button, whose body holds a row with one, and whose content holds a
+/// composed view's button, each running an action the app publishes, and the catalogue that
+/// publishes them, as two batches: the view first, the actions after its first frame, as an app
+/// that loads its records publishes them.
+fn late_bar_and_row() -> (Vec<ToUi>, Vec<ToUi>) {
+    use wire::Event;
+    let button = |key: &str, label: &str, action: &str| {
+        let mut node = UiNode::empty(&kind("Button"), key);
+        node.props.insert("label".to_owned(), Value::text(label));
+        node.events.insert(
+            "press".to_owned(),
+            Event {
+                invokes: Some(crate::Invocation {
+                    resource: "tl:test.tasks:root-Workspace".to_owned(),
+                    action: action.to_owned(),
+                }),
+                ..Event::default()
+            },
+        );
+        node
+    };
+    let part = |name: &str, children: Vec<UiNode>| {
+        let mut node = UiNode::empty(PART, &format!("shell#{name}"));
+        node.props.insert("name".to_owned(), Value::text(name));
+        node.children = children;
+        node
+    };
+    let mut row = UiNode::empty("stack", "shell#row");
+    row.children.push(button("shell#done", "Done", "done"));
+    // A view the app composes into its own (a call of another view), holding a button of its own.
+    let mut call = UiNode::empty("fragment", "shell#composed");
+    let mut body = UiNode::empty("stack", "shell#composed~body");
+    body.children
+        .push(button("shell#compose", "Compose", "compose"));
+    call.children.push(body);
+    // A shell's part holds one view: the row and the composed view stand in one column.
+    let mut column = UiNode::empty("stack", "shell#column");
+    column.children = vec![row, call];
+    let content = part("content", vec![column]);
+    let mut shell = UiNode::empty(&kind("NavShell"), "shell");
+    shell.children.extend([
+        part("overview", Vec::new()),
+        content,
+        part("actions", vec![button("shell#new", "New note", "new")]),
+    ]);
+    let mut target = doc();
+    target.id = "tl:test.tasks:root-Workspace".to_owned();
+    target.ty = "test.tasks".to_owned();
+    let view = vec![ToUi::Open {
+        level: Level::Root,
+        target,
+        tree: shell,
+        front: None,
+        capture_protected: false,
+    }];
+    let actions = vec![ToUi::Actions(catalogue_actions(
+        "tl:test.tasks:root-Workspace",
+        &[
+            ("new", "New note"),
+            ("done", "Done"),
+            ("compose", "Compose"),
+        ],
+    ))];
+    (view, actions)
+}
+
+/// The catalogue `resource` publishes with the actions `(id, label)`, as the window receives it.
+fn catalogue_actions(resource: &str, actions: &[(&str, &str)]) -> Vec<u8> {
+    use tilo_actions::{ActionSpec, OperationKind, ResourceSpec};
+    let mut spec = ResourceSpec::new(resource, "test.tasks", "Tasks");
+    for (id, label) in actions {
+        let action = ActionSpec::operation(
+            *id,
+            *label,
+            OperationKind::Effect,
+            "test.create",
+            &serde_json::json!({}),
+        )
+        .unwrap();
+        spec = spec.with_action(action);
+    }
+    crate::catalogue::whole(&tilo_actions::api::survey(&[spec]))
+}
+
+/// Press the control named `name` as an assistive technology activates it, which is the press
+/// the control's identity answers, and answer what the app heard of it.
+fn press_named(app: &mut local::End, harness: &mut ui::headless::Driver, name: &str) -> Vec<ToApp> {
+    let node = named_node(harness, name);
+    harness
+        .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)
+        .unwrap_or_else(|why| panic!("{name:?} answers its identity: {why}"));
+    drawn_window(harness).flush();
+    sent(app)
+}
+
+/// An app publishes its actions after its window's first frame: the bar's button and the row's are
+/// built again where they stand and run their actions through the action API, where the frame
+/// before they ran the view's own event.
+#[test]
+fn a_control_binds_an_action_published_after_the_first_frame() {
+    let (mut app, mut window) = window();
+    let (view, actions) = late_bar_and_row();
+    send(&mut app, &view);
+    window.receive();
+    assert!(
+        window.failed().is_none(),
+        "the window refused the view: {:?}",
+        window.failed()
+    );
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (1280, 800));
+    harness.relayout();
+    // Nothing is published yet: each control names the action its view runs and presses its own
+    // event, which the app answers.
+    for name in ["New note", "Done", "Compose"] {
+        assert_eq!(
+            identity_named(&harness, name).as_deref(),
+            Some(if name == "New note" {
+                "tl:test.tasks:root-Workspace\u{1f}new"
+            } else if name == "Done" {
+                "tl:test.tasks:root-Workspace\u{1f}done"
+            } else {
+                "tl:test.tasks:root-Workspace\u{1f}compose"
+            }),
+            "{name:?} says what its view runs"
+        );
+        let unbound = press_named(&mut app, &mut harness, name);
+        assert!(
+            unbound
+                .iter()
+                .any(|message| matches!(message, ToApp::Fire { event, .. } if event == "press")),
+            "{name:?} presses the view's own event: {unbound:?}"
+        );
+        assert!(
+            !unbound
+                .iter()
+                .any(|message| matches!(message, ToApp::Invoke { .. })),
+            "and nothing runs through the action API: {unbound:?}"
+        );
+    }
+
+    // The actions arrive: the controls are built again in their place, and each runs its action
+    // through the API, as the catalogue lists it.
+    send(&mut app, &actions);
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    for (name, action) in [
+        ("New note", "new"),
+        ("Done", "done"),
+        ("Compose", "compose"),
+    ] {
+        let ran = press_named(&mut app, &mut harness, name);
+        assert!(
+            ran.iter().any(|message| matches!(
+                message,
+                ToApp::Invoke { address, .. } if address.resource == "tl:test.tasks:root-Workspace"
+                    && address.action == action
+            )),
+            "{name:?} runs its action through the API: {ran:?}"
+        );
+    }
+}
+
+/// An action the app stops publishing takes its control's binding with it: the control runs the
+/// view's own event again, as the first frame did.
+#[test]
+fn a_withdrawn_action_leaves_its_control_unbound() {
+    let (mut app, mut window) = window();
+    let (view, actions) = late_bar_and_row();
+    send(&mut app, &view);
+    send(&mut app, &actions);
+    window.receive();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (1280, 800));
+    harness.relayout();
+    let bound = press_named(&mut app, &mut harness, "Done");
+    assert!(
+        bound.iter().any(|message| matches!(
+            message,
+            ToApp::Invoke { address, .. } if address.action == "done"
+        )),
+        "the published action's control runs it: {bound:?}"
+    );
+
+    // The app publishes other actions only: the ones it offered are withdrawn.
+    send(
+        &mut app,
+        &[ToUi::Actions(catalogue_actions(
+            "tl:test.tasks:root-Workspace",
+            &[("new", "New note")],
+        ))],
+    );
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    let ran = press_named(&mut app, &mut harness, "Done");
+    assert!(
+        ran.iter()
+            .any(|message| matches!(message, ToApp::Fire { event, .. } if event == "press")),
+        "the press is the view's own again: {ran:?}"
+    );
+    assert!(
+        !ran.iter()
+            .any(|message| matches!(message, ToApp::Invoke { .. })),
+        "and nothing runs through the action API: {ran:?}"
+    );
 }
 
 fn named_node(harness: &ui::headless::Driver, name: &str) -> ui::accesskit::NodeId {

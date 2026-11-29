@@ -1,6 +1,8 @@
 //! The tilolang tool: what `tilolang build`, `tilolang run` and `tilolang dev` do. Every other
 //! command is the compiler's ([`tilolang::cli`]).
 
+#[cfg(test)]
+mod action_routes;
 pub mod describe;
 pub mod dev;
 pub mod fonts;

@@ -460,9 +460,10 @@ pub(crate) fn invokes(
         .iter()
         .position(|arg| *arg == Value::Missing)
         .unwrap_or(aref.args.len());
-    // As the app publishes it: by its name, on the documents of its target's type when its target
-    // is one the app declares, and on the app's own resource when it takes a document of another
-    // (`publish_package`): the one address the window, the API and an agent name it by.
+    // As the app publishes it: by its name, on the record it acts on (this app's by its published
+    // id, another app's already by the address that app publishes it under), and on the app's own
+    // resource when it takes no document of a target type: the one address the window, the API and
+    // an agent name it by.
     let (asks, published, on) = host.find_in_packages(|package| {
         package
             .meta
@@ -473,10 +474,18 @@ pub(crate) fn invokes(
                 // An action runs on a document it is given first; one that takes a document its app
                 // declares no target of (Today's cleanup over Tasks' list) is published on the
                 // app's own resource. An action given no document is the view's, run in the window.
+                // The document is named as the catalogue lists it: a record of this app's by the
+                // app and its id (`tl:<app>:<id>`), a reading of another app's already by the
+                // address that app publishes it under.
                 let on = match aref.args.first() {
                     Some(Value::Ref(target)) => {
                         Some(if package.meta.target_of(&action.params).is_some() {
-                            target.target.id_string()
+                            let id = target.target.id_string();
+                            if id.starts_with("tl:") {
+                                id
+                            } else {
+                                crate::naming::resource_id(&package.meta.app, &id)
+                            }
                         } else {
                             crate::naming::package_resource_id(&package.meta.app)
                         })

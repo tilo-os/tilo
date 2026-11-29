@@ -1268,38 +1268,32 @@ impl AppWindow {
     /// own process publishes its actions itself and binds them here; an app in a window sends them
     /// ([`ToUi::Actions`]).
     pub fn bind_published(&mut self, published: &[tilo_actions::ResourceSpec]) {
-        // A control is bound to the action its event runs when its widget is built: controls whose
-        // events would now take the other path are built again, and they alone, so a press and
-        // anyone else running the action take the one path while the rest of the window stays as
-        // it stands. The app publishing the same actions again binds nothing anew.
-        let (rebound, rows_changed) = {
+        // A control is bound to the action its event runs when its widget is built. The offered
+        // actions changing says which controls would convert differently now; the window's own
+        // re-render builds those again in their place, as any change of the view does, and the
+        // rest of the window stays as it stands. The app publishing the same actions again binds
+        // nothing anew.
+        let (changed, rows_changed) = {
             let reconciler = self.reconciler.borrow();
             let adapter = reconciler.adapter();
-            match adapter.published(published.to_vec()) {
-                None => (None, false),
-                Some(shown) => {
-                    // A list builds its rows from the nodes the app rendered them as, which are
-                    // not in the window's tree: a row whose control would take the other path is
-                    // named changed, so its list builds it again.
-                    let mut rows_changed = false;
-                    for rows in self.rows.borrow().values() {
-                        rows_changed |= rows.borrow_mut().rebind(&shown, adapter);
-                    }
-                    let rebound = self
-                        .built
-                        .as_ref()
-                        .and_then(|built| rebind::rebinding(&shown, adapter, built));
-                    (rebound, rows_changed)
-                }
+            let Some(mut shown) = adapter.published(published.to_vec()) else {
+                return;
+            };
+            // A list builds its rows from the nodes the app rendered them as, which are not in
+            // the window's tree: each is named changed, so its list builds it again from the
+            // actions offered now.
+            let mut rows_changed = false;
+            for rows in self.rows.borrow().values() {
+                rows_changed |= rows.borrow_mut().rebind();
             }
+            let changed = self
+                .built
+                .as_ref()
+                .and_then(|built| rebind::rebound(&mut shown, adapter, built));
+            (changed, rows_changed)
         };
-        if rebound.is_some() || rows_changed {
-            // Reconciled against the window as built with those controls named as another
-            // kind: each is built again in its place, and a list rebuilds the rows named changed.
-            if let Some(rebound) = rebound {
-                self.built = Some(rebound);
-                self.patched = None;
-            }
+        if changed.is_some() || rows_changed {
+            self.reconciler.borrow_mut().rebound(changed);
             self.compose();
         }
     }
@@ -1871,6 +1865,9 @@ impl AppWindow {
     fn redraw_patched(&mut self, paths: &[Vec<String>]) -> bool {
         if self.built.is_none()
             || !self.drawn.is_empty()
+            // A change of the offered actions waits for the reconcile that converts the controls
+            // it changed: drawing the patched parts only would leave them unbound.
+            || self.reconciler.borrow().rebinding()
             || !self
                 .moved
                 .relabels(&self.app_id, |action| self.declared_keys(action))
@@ -1939,6 +1936,8 @@ impl AppWindow {
         {
             shell.restore_notice(held);
         }
+        // What the reconcile converted, it converted from the actions the window offers now.
+        self.reconciler.borrow_mut().reconciled();
     }
 
     /// Select, in each list of the overview, the row of the view shown after it: the app keeps no

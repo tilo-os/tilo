@@ -139,7 +139,11 @@ impl Published {
                 && a.iter().zip(b).all(|(a, b)| {
                     a.id == b.id
                         && a.actions.len() == b.actions.len()
-                        && a.actions.iter().zip(&b.actions).all(|(a, b)| a.id == b.id)
+                        && a.actions.iter().zip(&b.actions).all(|(a, b)| {
+                            // An action disabled or enabled again is a different inventory to a
+                            // control's conversion, though its id stands.
+                            a.id == b.id && a.contract.availability == b.contract.availability
+                        })
                         && same(&a.children, &b.children)
                 })
         }
@@ -147,14 +151,13 @@ impl Published {
     }
 
     /// The address the window's catalogue publishes the action `action` at, for a control naming it
-    /// on the resource `resource` — the last segment of its id, as an item is published under the
-    /// record that holds it. `None` when the window publishes no such action there.
+    /// on the resource `resource` as the app publishes it. `None` when the window publishes no such
+    /// action there.
     fn offered(
         &self,
         resource: &str,
         action: &str,
     ) -> Option<&(Vec<usize>, tilo_actions::ActionAddress)> {
-        let resource = resource.rsplit_once(':').map_or(resource, |(_, id)| id);
         self.addresses
             .get(&(resource.to_owned(), action.to_owned()))
     }
@@ -171,7 +174,11 @@ impl Published {
 
     /// The binding of the action (`resource`, `action`) a control's event runs, built once and
     /// kept.
-    fn binding(&mut self, resource: &str, action: &str) -> Option<tilo_actions::ActionBinding<()>> {
+    pub(crate) fn binding(
+        &mut self,
+        resource: &str,
+        action: &str,
+    ) -> Option<tilo_actions::ActionBinding<()>> {
         // The control runs what it was bound to when it read these actions: nothing is searched or
         // validated for it.
         if let Some(bound) = self
@@ -211,18 +218,53 @@ impl Published {
         tilo_actions::ActionAddress::new(resource, action).encode()
     }
 
-    /// Whether this window publishes the action `action` on the resource `resource`, which a
-    /// control of the view runs: no unit binding need run it (the call may give it arguments).
-    pub(crate) fn publishes(&self, resource: &str, action: &str) -> bool {
-        self.offered(resource, action).is_some()
-    }
-
     /// The address a control's event runs the action `action` on `resource` at, when this window
     /// publishes that action and the call gives it arguments: no unit binding runs it, so the
     /// control presses the view's own event, and it is still where that action stands.
-    fn named(&self, resource: &str, action: &str) -> Option<tilo_actions::ActionAddress> {
+    pub(crate) fn named(
+        &self,
+        resource: &str,
+        action: &str,
+    ) -> Option<tilo_actions::ActionAddress> {
         self.offered(resource, action)
             .map(|(_, address)| address.clone())
+    }
+
+    /// What converting `node`'s events reads of the offered actions, one entry for each event that
+    /// runs an action: whether a unit binding runs it (the control is bound to the action API), the
+    /// address the window publishes it at, and whether it can run. Equal for an inventory that did
+    /// not change, so a control is built again only when this did.
+    #[allow(
+        clippy::type_complexity,
+        reason = "one entry per event, read against another pass's"
+    )]
+    pub(crate) fn conversion_of(
+        &mut self,
+        node: &UiNode,
+    ) -> Vec<(
+        bool,
+        Option<tilo_actions::ActionAddress>,
+        Option<tilo_actions::Availability>,
+    )> {
+        let mut out = Vec::new();
+        for event in node.events.values() {
+            let Some(invoked) = event.invokes.as_ref() else {
+                continue;
+            };
+            let named = self.named(&invoked.resource, &invoked.action);
+            let availability = self
+                .offered(&invoked.resource, &invoked.action)
+                .and_then(|(path, _)| self.at(path))
+                .and_then(|held| {
+                    held.actions
+                        .iter()
+                        .find(|action| action.id == invoked.action)
+                })
+                .map(|action| action.contract.availability.clone());
+            let bound = self.binding(&invoked.resource, &invoked.action).is_some();
+            out.push((bound, named, availability));
+        }
+        out
     }
 
     /// What the control `node` does, as the address anyone runs it by: the one record it acts on
@@ -260,8 +302,7 @@ impl Published {
 }
 
 /// Note every action the catalogue's resources publish, at the address the API runs it by: the
-/// first resource of an address is the one a control naming it finds, as the first match depth
-/// first was before the actions were indexed.
+/// resource as the app publishes it (`tl:<app>:<id>`), which is the one a control's event names.
 fn offer(
     resources: &[tilo_actions::ResourceSpec],
     path: &mut Vec<usize>,
@@ -270,15 +311,9 @@ fn offer(
     for (at, resource) in resources.iter().enumerate() {
         path.push(at);
         for action in &resource.actions {
-            // A control names the action by the address the API runs it at, whose resource is the
-            // record it acts on, not the spec the catalogue keeps it under.
             let address = resource.address_of(action);
-            let resource = address
-                .resource
-                .rsplit_once(':')
-                .map_or(address.resource.as_str(), |(_, id)| id);
             addresses
-                .entry((resource.to_owned(), action.id.clone()))
+                .entry((address.resource.clone(), action.id.clone()))
                 .or_insert_with(|| (path.clone(), address));
         }
         offer(&resource.children, path, addresses);
@@ -317,8 +352,21 @@ impl Adapter {
         self.published.borrow().identity_of(node)
     }
 
-    pub(crate) fn publishes(&self, resource: &str, action: &str) -> bool {
-        self.published.borrow().publishes(resource, action)
+    /// What converting `node`'s events reads of the actions the window offers now
+    /// ([`Published::conversion_of`]).
+    #[allow(
+        clippy::type_complexity,
+        reason = "one entry per event, read against another pass's"
+    )]
+    pub(crate) fn conversion_of(
+        &self,
+        node: &UiNode,
+    ) -> Vec<(
+        bool,
+        Option<tilo_actions::ActionAddress>,
+        Option<tilo_actions::Availability>,
+    )> {
+        self.published.borrow_mut().conversion_of(node)
     }
 
     /// Queue `event` of the instance `key` as the person's own, carrying `value`: what the window
