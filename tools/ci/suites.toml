@@ -1146,6 +1146,7 @@ readers = [
   "crates/lang/tilolang-tilo/tests/slides_search.rs",
   "crates/lang/tilolang-tilo/tests/totp_search.rs",
   "crates/lang/tilolang-tilo/tests/chat_window.rs",
+  "crates/lang/tilolang-tilo/tests/word_changes.rs",
 ]
 
 [[cargo]]
