@@ -6503,6 +6503,13 @@
           }
         },
         {
+          "name": "change_words",
+          "doc": "The words each tracked change covers, in the order `changes` lists them, each time they change: what a review panel quotes so a person tells one change from another before taking or rejecting it.",
+          "value": {
+            "list": "text"
+          }
+        },
+        {
           "name": "headings",
           "doc": "The document's headings, in the order they stand, each time they change: their words, and how deep each stands (1 for `#`). A heading reads as its words, never as the `#`s a writer typed, so a view draws one as it says.",
           "value": {

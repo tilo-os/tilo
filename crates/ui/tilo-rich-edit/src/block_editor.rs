@@ -12853,6 +12853,10 @@ pub use pictures::{ImageInserter, PictureIn};
 mod image_paste_tests;
 
 #[cfg(test)]
+#[path = "block_editor_change_tests.rs"]
+mod change_tests;
+
+#[cfg(test)]
 #[path = "block_editor_clipboard_tests.rs"]
 mod clipboard_tests;
 

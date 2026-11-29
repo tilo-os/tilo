@@ -1577,7 +1577,7 @@ view member_row(p: Member) {
 
             // The review panel lists it with who made it, and offers the choice of recording.
             // The editor reports the changes it holds as a window's control does, with each
-            // change's id and whether it removed words.
+            // change's id, whether it removed words, and the words it covers.
             let (_, _, stamp) = &changes[0];
             let reported = serde_json::to_string(stamp).expect("the stamp reads as JSON");
             view.fire_with(
@@ -1589,6 +1589,12 @@ view member_row(p: Member) {
                 ])),
             )
             .unwrap();
+            view.fire_with(
+                &editor,
+                "change_words",
+                Some(&Value::List(vec![Value::text("The plan holds.")])),
+            )
+            .unwrap();
             let review = control(&view, "ui.ToolbarButton", "Review");
             view.press(&review).unwrap();
             view.poll_patches().unwrap();
@@ -1598,8 +1604,8 @@ view member_row(p: Member) {
                 "the panel names who made the change: {shown:?}"
             );
             assert!(
-                shown.iter().any(|text| text == "Inserted"),
-                "and what it did: {shown:?}"
+                shown.iter().any(|text| text == "Inserted “The plan holds.”"),
+                "and quotes what it did: {shown:?}"
             );
             let toggle = of_kind(view.tree(), "ui.Toggle")
                 .into_iter()

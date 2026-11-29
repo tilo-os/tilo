@@ -139,14 +139,16 @@ impl BodyBinding {
         };
     }
 
-    /// The recorded changes the document holds, each one's mark value and whether it removes the
-    /// words it covers: read from the field, so a view showing no markup still lists them.
-    pub(super) fn changes(&self) -> Vec<(String, bool)> {
+    /// The recorded changes the document holds, each one's mark value, whether it removes the
+    /// words it covers, and the words it covers: read from the field, so a view showing no markup
+    /// still lists them. One change that covers words in several paragraphs reads as one entry,
+    /// its places joined.
+    pub(super) fn changes(&self) -> Vec<(String, bool, String)> {
         let Stored::Rich(value) = &self.field else {
             return Vec::new();
         };
         let rich = value.state.with(Clone::clone);
-        let mut out: Vec<(String, bool)> = Vec::new();
+        let mut out: Vec<(String, bool, String)> = Vec::new();
         for block in &rich.blocks {
             for mark in &block.marks {
                 let deleted = match mark.name.as_str() {
@@ -157,8 +159,21 @@ impl BodyBinding {
                 let tilo_ui_graph::rich::Attr::Text(id) = &mark.value else {
                     continue;
                 };
-                if !out.iter().any(|(seen, _)| seen == id) {
-                    out.push((id.clone(), deleted));
+                let words: String = block
+                    .text
+                    .chars()
+                    .skip(mark.start)
+                    .take(mark.end.saturating_sub(mark.start))
+                    .collect();
+                if let Some((_, _, covered)) = out.iter_mut().find(|(seen, _, _)| seen == id) {
+                    if !words.is_empty() && !covered.contains(&words) {
+                        if !covered.is_empty() {
+                            covered.push_str(" … ");
+                        }
+                        covered.push_str(&words);
+                    }
+                } else {
+                    out.push((id.clone(), deleted, words));
                 }
             }
         }

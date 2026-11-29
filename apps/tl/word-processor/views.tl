@@ -15,6 +15,9 @@ view writer(d: Document) {
     // review panel takes or rejects one at a time.
     state change_ids: List<Text> = []
     state change_kinds: List<Int> = []
+    // The words each of those changes covers, in the order the changes are reported, so the
+    // review panel quotes a change rather than only naming who made it.
+    state change_words: List<Text> = []
     // How the page shows its recorded changes: all of them in their own colours, the simple
     // markup in the text's ink, or none — the words as accepting every change leaves them. The
     // person reading chooses; the document keeps every change either way.
@@ -42,7 +45,9 @@ view writer(d: Document) {
     // the margin the person pressed to read it.
     state comment_draft: RichText = RichText("")
     state comment_open: Text = ""
-    ui.NavShell(content_kind: .document, title: meta(d).title) {
+    // The panel beside the page opens as a sheet in a window too narrow to dock it, so a person
+    // on a phone sees the panel they asked for, and the sheet leaves when they close it.
+    ui.NavShell(content_kind: .document, title: meta(d).title, inspector_open: panel != "") {
         // What a person types in the window's search shows the paragraph holding it: the page
         // moves there and the caret stands at its start.
         on search(words: Text): set(reveal, words_place(d, words, asked))
@@ -67,6 +72,7 @@ view writer(d: Document) {
                     panel,
                     change_ids,
                     change_kinds,
+                    change_words,
                     markup,
                     comment_draft,
                     comment_open,
@@ -147,6 +153,7 @@ view writer(d: Document) {
                                         .then(
                                             set(change_kinds, kinds),
                                         )
+                                    on change_words(words): set(change_words, words)
                                     on selection(block, range): set(comment_at, block)
                                         .then(
                                             set(comment_start, range.at(0) ?? 0),
@@ -477,6 +484,12 @@ fn change_kind(ids: List<Text>, kinds: List<Int>, id: Text) -> Text {
     if (kinds.at(at) ?? 0) == 1 { "Deleted" } else { "Inserted" }
 }
 
+/// The words one recorded change covers, quoted: read by its place among the ids the changes
+/// were reported with.
+fn change_quote(ids: List<Text>, words: List<Text>, id: Text) -> Text {
+    words.at(ids.index_of(id) ?? 0) ?? ""
+}
+
 /// Who made one recorded change, as its stamp names them: empty for a change whose stamp names
 /// nobody, or one no stamp is found for.
 fn change_author(id: Text) -> Text {
@@ -519,6 +532,7 @@ template view side_panel(
     panel: State<Text>,
     change_ids: List<Text>,
     change_kinds: List<Int>,
+    change_words: List<Text>,
     markup: State<Text>,
     comment_draft: State<RichText>,
     comment_open: Text,
@@ -557,7 +571,7 @@ template view side_panel(
                     open: comment_open,
                 )
             } else {
-                review_panel(d, change_ids, change_kinds, markup)
+                review_panel(d, change_ids, change_kinds, change_words, markup)
             }
         }
     }
@@ -962,6 +976,7 @@ view review_panel(
     d: Document,
     change_ids: List<Text>,
     change_kinds: List<Int>,
+    change_words: List<Text>,
     markup: State<Text>,
 ) {
     stack(gap: .group) {
@@ -983,18 +998,28 @@ view review_panel(
             if change_ids.is_empty() {
                 text("No changes stand in the words.", role: .caption, secondary: true)
             }
+            // One change to a row: who made it and what it did, then its answers. The answers
+            // keep together on their own line, so a long quote never leaves one of the pair behind.
             for id in change_ids {
-                row(gap: .tight, align: .center, wrap: true) {
-                    if change_author(id) != "" {
-                        text(change_author(id), role: .caption)
+                stack(gap: .tight) {
+                    row(gap: .tight, wrap: true) {
+                        if change_author(id) != "" {
+                            text(change_author(id), role: .caption)
+                        }
+                        text(
+                            "{change_kind(change_ids, change_kinds, id)} “{change_quote(change_ids, change_words, id)}”",
+                            role: .caption,
+                            secondary: true,
+                        )
                     }
-                    text(change_kind(change_ids, change_kinds, id), role: .caption, secondary: true)
-                    spacer()
-                    ui.Button("Accept", role: .plain, size: .small) {
-                        on press: accept_change(d, id)
-                    }
-                    ui.Button("Reject", role: .plain, size: .small) {
-                        on press: reject_change(d, id)
+                    row(gap: .tight) {
+                        spacer()
+                        ui.Button("Accept", role: .plain, size: .small) {
+                            on press: accept_change(d, id)
+                        }
+                        ui.Button("Reject", role: .plain, size: .small) {
+                            on press: reject_change(d, id)
+                        }
                     }
                 }
             }

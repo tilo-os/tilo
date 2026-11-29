@@ -92,6 +92,11 @@ pub struct BlockEditorProps {
     /// lists so the person takes or rejects one change at a time.
     #[component(event(value = Vec<String>, at = Vec<i64>))]
     pub changes: Event,
+    /// The words each tracked change covers, in the order `changes` lists them, each time they
+    /// change: what a review panel quotes so a person tells one change from another before
+    /// taking or rejecting it.
+    #[component(event(value = Vec<String>))]
+    pub change_words: Event,
     /// The document's headings, in the order they stand, each time they change: their words, and
     /// how deep each stands (1 for `#`). A heading reads as its words, never as the `#`s a writer
     /// typed, so a view draws one as it says.
@@ -229,6 +234,9 @@ pub(super) struct References {
     /// The tracked changes last reported to the view: it is told again only when they change.
     changes: Event,
     reported_changes: Option<(Vec<String>, Vec<i64>)>,
+    /// The words each tracked change covers, told beside the changes themselves.
+    change_words: Event,
+    reported_change_words: Option<Vec<String>>,
     links_open: Event,
     links_query: Event,
     /// The view's answers to the slash menu's picture and page commands: which it waits for, and
@@ -509,6 +517,7 @@ impl Described for BlockEditor {
             slash_image,
             slash_page,
             changes,
+            change_words,
             headings,
             selection,
             comment,
@@ -563,6 +572,7 @@ impl Described for BlockEditor {
             commands,
             command,
             changes,
+            change_words,
             headings,
             selection,
             comment,
@@ -629,6 +639,7 @@ impl Described for BlockEditor {
             slash_image,
             slash_page,
             changes,
+            change_words,
             headings,
             selection,
             comment,
@@ -670,6 +681,7 @@ impl Described for BlockEditor {
             commands,
             command,
             changes,
+            change_words,
             headings,
             selection,
             comment,
@@ -736,6 +748,7 @@ struct Offered {
     commands: Vec<String>,
     command: Event,
     changes: Event,
+    change_words: Event,
     headings: Event,
     selection: Event,
     comment: Event,
@@ -753,6 +766,7 @@ impl BlockEditor {
             commands,
             command,
             changes,
+            change_words,
             headings,
             selection,
             comment,
@@ -761,6 +775,7 @@ impl BlockEditor {
             page_shown,
         } = offered;
         self.references.changes = changes;
+        self.references.change_words = change_words;
         self.page_count_event = Some(page_count);
         self.page_shown_event = Some(page_shown);
         let answering = !links_query.is_none();
@@ -977,29 +992,30 @@ impl BlockEditor {
     }
 
     /// Tell the view which tracked changes the document holds, when they change: each change's
-    /// id and its kind, an insertion before a deletion, so a review panel lists them and takes
-    /// or rejects one at a time.
+    /// id, its kind and the words it covers, an insertion before a deletion, so a review panel
+    /// lists them and takes or rejects one at a time.
     pub(super) fn publish_changes(&mut self) {
-        if self.references.changes.is_none() {
+        if self.references.changes.is_none() && self.references.change_words.is_none() {
             return;
         }
         // The document's own changes, read from the field: a view showing no markup still lists
         // what the page holds.
-        let held: Vec<(String, bool)> = if let Some(body) = &self.body {
+        let held: Vec<(String, bool, String)> = if let Some(body) = &self.body {
             body.changes()
         } else {
-            let mut found: Vec<(String, bool)> = Vec::new();
+            let mut found: Vec<(String, bool, String)> = Vec::new();
             for block in &self.blocks {
                 for span in block.line.marks() {
                     let Some(id) = span.mark.change() else {
                         continue;
                     };
-                    if found.iter().any(|(seen, _)| seen == id) {
+                    if found.iter().any(|(seen, _, _)| seen == id) {
                         continue;
                     }
                     found.push((
                         id.to_owned(),
                         matches!(span.mark, ui::widget::marks::Mark::Deletion(_)),
+                        String::new(),
                     ));
                 }
             }
@@ -1007,19 +1023,31 @@ impl BlockEditor {
         };
         let mut ids: Vec<String> = Vec::new();
         let mut kinds: Vec<i64> = Vec::new();
-        for (id, deleted) in held {
+        let mut words: Vec<String> = Vec::new();
+        for (id, deleted, covered) in held {
             ids.push(id);
             kinds.push(i64::from(deleted));
+            words.push(covered);
         }
         let reported = (ids, kinds);
-        if self.references.reported_changes.as_ref() == Some(&reported) {
+        let same_changes = self.references.reported_changes.as_ref() == Some(&reported);
+        let same_words = self.references.reported_change_words.as_ref() == Some(&words);
+        if same_changes && same_words {
             return;
         }
-        self.references.changes.fire(Some(Value::List(vec![
-            Value::List(reported.0.iter().cloned().map(Value::Text).collect()),
-            Value::List(reported.1.iter().map(|kind| Value::Int(*kind)).collect()),
-        ])));
-        self.references.reported_changes = Some(reported);
+        if !same_changes {
+            self.references.changes.fire(Some(Value::List(vec![
+                Value::List(reported.0.iter().cloned().map(Value::Text).collect()),
+                Value::List(reported.1.iter().map(|kind| Value::Int(*kind)).collect()),
+            ])));
+            self.references.reported_changes = Some(reported);
+        }
+        if !same_words {
+            self.references.change_words.fire(Some(Value::List(
+                words.iter().cloned().map(Value::Text).collect(),
+            )));
+            self.references.reported_change_words = Some(words);
+        }
     }
 }
 
