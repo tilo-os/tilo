@@ -958,5 +958,10 @@ fn asking_the_assistant_answers_with_the_step_it_took() {
             step.by.kind, "agent",
             "the step is the assistant's: {step:?}"
         );
+        // What it made is on the step, by the task's own address: what the step's chip opens.
+        assert!(
+            step.made.len() == 1 && step.made[0].starts_with("tl:so.tilo.tasks:"),
+            "the step names the task it made: {step:?}"
+        );
     });
 }
