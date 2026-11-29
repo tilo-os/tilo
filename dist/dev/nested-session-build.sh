@@ -445,8 +445,27 @@ if [[ -n $program ]]; then
         echo "(an app's or the shared runtime's edit is the whole build's: \`cargo headless\` again)" >&2
         exit 1
     fi
-    build_piece "$found" 2>&1 | label "$found"
-    [[ ${PIPESTATUS[0]} == 0 ]] || exit 1
+    if [[ -n $from_t || ${built#"$host_dir"/} == */* ]]; then
+        build_piece "$found" 2>&1 | label "$found"
+        [[ ${PIPESTATUS[0]} == 0 ]] || exit 1
+    else
+        # Built here, the program alone: its piece's packages and features, so every unit is the
+        # one the piece's build made, and only this binary is linked again, not its piece's others.
+        declare -n args="${found}_build"
+        one=() skip=0
+        for arg in "${args[@]}"; do
+            if ((skip)); then
+                skip=0
+                [[ $arg == "${built#"$host_dir"/}" ]] && one+=(--bin "$arg")
+                continue
+            fi
+            if [[ $arg == --bin ]]; then skip=1; continue; fi
+            one+=("$arg")
+        done
+        unset -n args
+        cargo build --locked "${profile_args[@]}" "${one[@]}" 2>&1 | label "$found"
+        [[ ${PIPESTATUS[0]} == 0 ]] || exit 1
+    fi
     [[ -z $pieces_from ]] || built=$(piece_dir "$found")/$program
     for place in "$out/bin/$program" "$out/thin-app/$program"; do
         [[ -e $place ]] || continue

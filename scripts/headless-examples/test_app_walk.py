@@ -305,6 +305,30 @@ class TheSessionAWalkStartsIn(unittest.TestCase):
         self.assertEqual(two[walk.LAN_NETWORKS_ENV], "127.0.0.1")
 
 
+class TheSessionAWalkAttachesTo(unittest.TestCase):
+    """A walk's steps walked in a session already running (`--session`, `cargo headless`'s
+    state) act on that session's control socket and app store, and a stopped one is refused."""
+
+    def test_the_ready_file_in_the_state_names_the_session_and_its_store(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            control = state / "control.sock"
+            control.touch()
+            (state / "ready.json").write_text(json.dumps({
+                "control": str(control), "runtime": str(state / "run"), "state": str(state),
+                "bin": "/b", "store": str(state / "store"), "pid": 1}))
+            session = walk.attached_session(state)
+            self.assertEqual(session.control_socket(), str(control))
+            self.assertEqual(session.state, state.resolve())
+            self.assertEqual(session.store, state / "store")
+            control.unlink()
+            with self.assertRaisesRegex(walk.Failed, "has stopped"):
+                walk.attached_session(state / "ready.json")
+            with self.assertRaisesRegex(walk.Failed, "no running session"):
+                walk.attached_session(state / "elsewhere")
+
+
 class TheAsksAWalkReads(unittest.TestCase):
     """A program's question is a `tilo.invocations` record, and a reading of it answers
     `records`, each with its record's `value`, whose `items` are the calls. A walk that read

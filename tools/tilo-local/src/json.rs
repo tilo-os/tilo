@@ -1,5 +1,5 @@
-//! The one piece of JSON this reads: a string field of the flat object the development session
-//! writes where it runs (`session.json`: control, runtime, state, bin).
+//! The pieces of JSON this reads: a field of the flat object the development session
+//! writes where it runs (`session.json`: control, runtime, state, bin, pid).
 
 /// The string `key` holds in `text`, a flat JSON object.
 pub fn string_field(text: &str, key: &str) -> Option<String> {
@@ -26,9 +26,18 @@ pub fn string_field(text: &str, key: &str) -> Option<String> {
     None
 }
 
+/// The whole number `key` holds in `text`, a flat JSON object.
+pub fn number_field(text: &str, key: &str) -> Option<u64> {
+    let quoted = format!("\"{key}\"");
+    let (_, after) = text.split_once(&quoted)?;
+    let value = after.trim_start().strip_prefix(':')?.trim_start();
+    let digits: String = value.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::string_field;
+    use super::{number_field, string_field};
 
     #[test]
     fn reads_the_fields_the_session_writes() {
@@ -40,5 +49,8 @@ mod tests {
         assert_eq!(string_field(text, "runtime").as_deref(), Some("/r\"x"));
         assert_eq!(string_field(text, "bin").as_deref(), Some("/b"));
         assert_eq!(string_field(text, "state"), None);
+        let text = "{\"control\": \"/c\", \"pid\": 4321}";
+        assert_eq!(number_field(text, "pid"), Some(4321));
+        assert_eq!(number_field(text, "control"), None);
     }
 }

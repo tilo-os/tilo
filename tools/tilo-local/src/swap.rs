@@ -3,8 +3,11 @@
 //! A tilolang app (`apps/tl/NAME`) is built against the session's runtime and installed into its
 //! app store, which the open app takes over with its state: seconds. Anything else is
 //! a program of the session's build: that program is built again (on t where t is at hand, only
-//! what the edit reaches compiling) and put in place, and the session's runner (`cargo headless`)
-//! starts the session again on it, its state kept.
+//! what the edit reaches compiling) and put in place. A program the session keeps running (the
+//! daemon, the shell, the model gateway, the supervisor) is restarted alone, the rest of the
+//! session left as it was (the daemon takes the shell it serves with it); a program run for each use (the launcher, the installer, the CLI) is
+//! simply the one the next use runs; anything else has the session's runner (`cargo headless`)
+//! start the whole session again on it, its state kept.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -20,7 +23,11 @@ cargo headless swap NAME [--state DIR]: bring an edit into the running headless 
        its state kept, in seconds
   NAME anything else, a program of the session's build (tilo-session,
        tilo-launcher, tilo-runtime, ...): that program is built again (on t, only
-       what the edit reaches compiling) and the session starts again on it
+       what the edit reaches compiling) and put in place; the daemon
+       (tilo-runtime), the shell (tilo-session), tilo-model-gateway and tilo-ush
+       restart alone (the daemon with the shell it serves), a program run
+       for each use (tilo-launcher, tilo-install, tilo, tilolang, ...) is the
+       one the next use runs, and the session starts again on any other
 
   --state DIR   the session's state directory (default: target/headless)
 ";
@@ -142,8 +149,40 @@ fn swap_app(repo: &Path, state: &Path, ready_text: &str, name: &str) -> Result<(
     Ok(())
 }
 
+/// The programs the session keeps running that it restarts alone (nested-session.sh's
+/// `program_start`): an edit to one of them restarts that one, and the daemon the shell it
+/// serves, whose link a new daemon does not hold.
+const RESTARTED_ALONE: &[&str] = &[
+    "tilo-runtime",
+    "tilo-session",
+    "tilo-model-gateway",
+    "tilo-ush",
+];
+
+/// The programs of the session's build that run for one use and end (a launch, an install, a
+/// command): the next use runs the one put in place, and nothing restarts.
+const RUN_PER_USE: &[&str] = &[
+    "tilo-launcher",
+    "tilo-install",
+    "tilo-app-package",
+    "tilo-runtime-bundle",
+    "tilo-control",
+    "tilo",
+    "tilolang",
+    "tilolang-std",
+    "tilo-unlock-helper",
+    "projector-stand-in",
+    "fake-model-providers",
+    "mail-stand-in",
+    "icloud-double",
+];
+
+/// The longest a program restarted alone has to answer again.
+const RESTARTS_WITHIN: Duration = Duration::from_secs(120);
+
 /// The program `name` built again as the session's build builds it, put in place in that build,
-/// and the session started again on it.
+/// and started again on it: alone where the session restarts it alone, with the whole session
+/// otherwise.
 fn swap_program(repo: &Path, state: &Path, ready: &Path, name: &str) -> Result<(), String> {
     eprintln!("==> building {name}");
     let status = crate::bash()
@@ -158,6 +197,13 @@ fn swap_program(repo: &Path, state: &Path, ready: &Path, name: &str) -> Result<(
             "{name} was not built (above); the session runs the build it had"
         ));
     }
+    if RUN_PER_USE.contains(&name) {
+        eprintln!("==> {name} is in place: its next use runs it");
+        return Ok(());
+    }
+    if RESTARTED_ALONE.contains(&name) {
+        return restart_alone(state, ready, name);
+    }
     let _ = std::fs::remove_file(ready);
     std::fs::write(state.join(RESTART_FILE), name).map_err(|error| error.to_string())?;
     let began = Instant::now();
@@ -171,5 +217,45 @@ fn swap_program(repo: &Path, state: &Path, ready: &Path, name: &str) -> Result<(
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    Ok(())
+}
+
+/// Have the session restart `name` alone (nested-session.sh's `restart_program`): the program is
+/// named in `STATE/restart-program`, the session's script is signalled, and the script removes the
+/// file once the program answers again.
+fn restart_alone(state: &Path, ready: &Path, name: &str) -> Result<(), String> {
+    let text =
+        std::fs::read_to_string(ready).map_err(|error| format!("{}: {error}", ready.display()))?;
+    let pid = json::number_field(&text, "pid")
+        .ok_or("the session's ready file names no pid: start it again with `cargo headless &`")?;
+    let request = state.join("restart-program");
+    let failed = state.join("restart-program.failed");
+    let _ = std::fs::remove_file(&failed);
+    std::fs::write(&request, name).map_err(|error| format!("{}: {error}", request.display()))?;
+    let status = std::process::Command::new("kill")
+        .args(["-USR1", &pid.to_string()])
+        .status()
+        .map_err(|error| format!("kill: {error}"))?;
+    if !status.success() {
+        let _ = std::fs::remove_file(&request);
+        return Err(format!(
+            "the session (pid {pid}) has stopped: start it again with `cargo headless &`"
+        ));
+    }
+    let began = Instant::now();
+    while request.exists() {
+        if began.elapsed() > RESTARTS_WITHIN {
+            return Err(format!(
+                "{name} did not answer again within {}; see {}/logs",
+                seconds(RESTARTS_WITHIN),
+                state.display()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if let Ok(why) = std::fs::read_to_string(&failed) {
+        return Err(why.trim().to_owned());
+    }
+    eprintln!("==> restarted {name} alone in {}", seconds(began.elapsed()));
     Ok(())
 }

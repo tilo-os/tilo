@@ -112,8 +112,13 @@ Options:
 swap NAME brings an edit into the running session: a tilolang app (apps/tl/NAME)
 is compiled and taken over by its open window, state kept, in seconds; any other
 NAME (a program of the session's build, such as tilo-session or tilo-launcher)
-is rebuilt on t with the session's build, and the session starts again on it,
-its state kept.
+is rebuilt with the session's build (on t where t is at hand) and put in place:
+the daemon, the shell, the model gateway and the supervisor restart alone, a
+program run for each use is simply the next one run, and the session starts
+again, its state kept, on any other.
+
+tools/dev/headless.sh keeps this session up on a build server between edits and
+walks an app's walk steps against it.
 
 The session ends with this command, however it ends.
 
@@ -123,6 +128,7 @@ Logs: STATE/logs/session.log.
 Examples:
   cargo headless --apps notes &   # up once target/headless/ready.json exists
   cargo headless swap notes                      # after editing apps/tl/notes
+  cargo headless swap tilo-runtime               # after editing the daemon
   cargo headless --check --apps notes
 ";
 

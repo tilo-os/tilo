@@ -135,17 +135,19 @@ ask whether the larger thing could be done a better way; if it could, say so bef
 
 ## Run and inspect
 
-- Tilo is primarily a native desktop/OS. Run it headless from your worktree, one
-  session per worktree (its state in `target/headless`, ended with the command;
-  it is up once `target/headless/ready.json` exists):
+- Tilo is primarily a native desktop/OS. Iterate against a headless session that
+  stays up on the build server between edits, one per worktree (`cargo headless`
+  there; `TILO_DEV_EXEC` names how to run a program in your worktree's copy on
+  it, unset runs here). Each loop below is one command and takes seconds:
 
   ```
-  cargo headless --apps notes &                  # t builds; it runs here
-  tilo-control snapshot                          # the screen's targets as text
-  tilo-control screenshot shot.png               # a PNG, rendered on the CPU
-  tilo-control click "New note"; tilo-control type "hello"
-  cargo headless swap notes                      # after an edit: a .tl app in seconds;
-                                                 # a program is rebuilt on t, the session restarts
+  tools/dev/headless.sh up --apps notes          # once: build and start it
+  tools/dev/headless.sh swap notes               # a .tl app: reloaded in its window, state kept
+  tools/dev/headless.sh swap tilo-runtime        # a program: built incrementally, restarted alone
+  tools/dev/headless.sh step notes write         # walk steps (app-walks/notes.json): shots, walk.json
+  tools/dev/headless.sh tilolang check apps/tl/notes
+  tools/dev/headless.sh control snapshot         # tilo-control: click "New note", type "hello"
+  tools/dev/headless.sh shot shot.png            # a PNG of the screen, brought back
   ```
 
   Prefer actions to pointer input (`tilo mcp`, `tilo do`; `--help` on each);

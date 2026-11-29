@@ -34,6 +34,7 @@ The examples below call the result `tilolang` (`target/nested/tilolang`).
 ```sh
 # Start a session and the app in it; from then on, every save reaches the app.
 tilolang dev apps/tl/notes --search apps/tl
+tilolang run apps/tl/notes --search apps/tl --headless --software   # the same, with no window
 ```
 
 `tilolang dev` starts the session, asks its daemon the id the app's development build runs
@@ -79,47 +80,6 @@ The session follows reinstalls of the apps its tilolang hosts run: a saved build
 over the last one under the same id, verified as a launch would, and handed to the host
 running the app, whose instances take it over in place or start over with their data.
 `Ctrl-C` stops the tool and the session it started; closing the window stops the loop.
-
-## In a real session
-
-This needs a Tilo checkout: run the commands below in one, or name it with `--repo DIR` or
-`$TILO_REPO`. Outside one, `tilolang run` and `tilolang dev --session` say so and stop.
-
-You need a nested-session build (`dist/dev/nested-session-build.sh
-target/nested-session`, which `dist/dev/nested-session.sh` builds) and the tool, built
-with the nested session's profile:
-
-```sh
-cargo build --profile nested --config 'profile.nested.inherits="release"' \
-    --config profile.nested.lto=false --config profile.nested.codegen-units=16 \
-    --config profile.nested.incremental=true -p tilolang-cli --bin tilolang
-```
-
-The examples below call the result `tilolang` (`target/nested/tilolang`).
-
-```sh
-# Start a session and the app in it; from then on, every save reaches the app.
-tilolang run apps/tl/notes --search apps/tl --headless --software
-```
-
-`tilolang run` starts the session, asks its daemon the id the app's development build runs
-under there (`devices#dev-id`), stages the build compiled as that id, and asks the daemon to
-install and start it (`packages#install-dev`, then `--run-app <id>`): the daemon marks,
-packs and signs the build with the device's key, and the launcher runs it. If the run fails
-at any point after the session started, the tool stops the session: the shell, its apps
-and its services.
-
-To work in a session that is already running, attach to it:
-
-```sh
-dist/dev/nested-session.sh --headless --software --state /tmp/s --ready /tmp/s.json &
-tilolang dev apps/tl/notes --search apps/tl --session /tmp/s.json
-```
-
-`--session` takes the `--ready` file, the session's runtime directory, its control
-socket or its state directory. Without it, `--headless` (no window), `--software` (lavapipe
-only) and `--state DIR` (the session's identity, apps and workspace) control the session the
-tool starts.
 
 To type tilolang at the app's data, as the session's person, attach the REPL the same way:
 

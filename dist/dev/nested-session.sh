@@ -831,6 +831,50 @@ wait_for_socket() {
     done
 }
 
+# The programs this session runs that a swap restarts alone (`cargo headless swap NAME`): each is
+# started by its function, which leaves the process group it leads in `started_group`, and kept
+# under its name, so an edit to one restarts that one and the rest of the session stays up.
+declare -A program_group=() program_start=()
+start_program() {
+    local name=$1
+    started_group=
+    "${program_start[$name]}" || return 1
+    program_group[$name]=$started_group
+    children+=("$started_group")
+}
+# The swap puts the rebuilt program in place, names it in $state/restart-program and signals this
+# script (its pid is in session.json): the program is stopped and started again from the build,
+# and the file is removed once it answers, or left as restart-program.failed with the reason.
+restart_requested=0
+trap 'restart_requested=1' USR1
+restart_program() {
+    local request=$state/restart-program name group kept=()
+    [[ -f $request ]] || return 0
+    name=$(<"$request")
+    rm -f "$request.failed"
+    if [[ -z ${program_start[$name]:-} ]]; then
+        echo "this session runs no $name of its own to restart" > "$request.failed"
+        rm -f "$request"
+        return 0
+    fi
+    # The daemon starts the shell and holds its link (`shells#start`): a new daemon serves no
+    # shell the old one started, so the shell goes and comes back with it.
+    local programs=("$name")
+    [[ $name == tilo-runtime && -n ${program_start[tilo-session]:-} ]] && programs+=(tilo-session)
+    say "restarting ${programs[*]} on the new build"
+    local groups=() program
+    for program in "${programs[@]}"; do groups+=("${program_group[$program]}"); done
+    stop_groups "${groups[@]}"
+    for pid in "${children[@]}"; do [[ " ${groups[*]} " == *" $pid "* ]] || kept+=("$pid"); done
+    children=("${kept[@]}")
+    for program in "${programs[@]}"; do
+        start_program "$program" && continue
+        echo "$program did not start again (see $logs)" > "$request.failed"
+        break
+    done
+    rm -f "$request"
+}
+
 if ((fresh_desktop)); then
     say "forgetting the saved desktop"
     rm -rf "$XDG_CONFIG_HOME"/tilo/state.json "$XDG_CONFIG_HOME"/tilo/state.json.* \
@@ -868,8 +912,14 @@ else
     # shellcheck source=dist/dev/device-daemon.sh
     . "$repo_root/dist/dev/device-daemon.sh"
     say "starting the device daemon (log: $logs/session.log)"
-    start_device_daemon "$bin" "$logs/session.log" || die "the device daemon did not start"
-    children+=("$device_daemon_pid")
+    start_daemon() {
+        # A daemon stopped for a restart may leave its socket, which the start waits to appear.
+        rm -f "$XDG_RUNTIME_DIR/tilo/native.sock"
+        start_device_daemon "$bin" "$logs/session.log" || return 1
+        started_group=$device_daemon_pid
+    }
+    program_start[tilo-runtime]=start_daemon
+    start_program tilo-runtime || die "the device daemon did not start"
 fi
 
 # --- The session's own desktop ------------------------------------------------
@@ -895,11 +945,16 @@ if ((serve_system_bus)); then
     setsid "$bin/fake-power" --bus "$DBUS_SYSTEM_BUS_ADDRESS" > "$logs/power.log" 2>&1 &
     children+=("$!")
 fi
-setsid "$bin/tilo-model-gateway" serve --socket "$runtime/tilo/services/model-gateway.sock" \
-    > "$logs/model-gateway.log" 2>&1 &
-children+=("$!")
-wait_for_socket "$runtime/tilo/services/model-gateway.sock" "$!" \
-    || die "model gateway did not start (see $logs/model-gateway.log)"
+: > "$logs/model-gateway.log"
+start_model_gateway() {
+    local socket=$runtime/tilo/services/model-gateway.sock
+    rm -f "$socket"
+    setsid "$bin/tilo-model-gateway" serve --socket "$socket" >> "$logs/model-gateway.log" 2>&1 &
+    started_group=$!
+    wait_for_socket "$socket" "$started_group"
+}
+program_start[tilo-model-gateway]=start_model_gateway
+start_program tilo-model-gateway || die "model gateway did not start (see $logs/model-gateway.log)"
 
 # The ush supervisor Terminal asks for its shells, started as its user unit
 # starts it: the unit's own command line and environment, with %t the
@@ -919,9 +974,15 @@ for word in $(sed -n 's/^ExecStart=//p' "$ush_unit"); do ush_command+=("$(unit_w
 for word in $(sed -n 's/^Environment=//p' "$ush_unit"); do ush_env+=("$(unit_word "$word")"); done
 [[ ${ush_command[0]:-} == "$bin/tilo-ush" ]] || die "$ush_unit does not start $ush_unit_bin"
 ush_socket=$(unit_word "$(sed -n 's/^ListenStream=//p' "${ush_unit%.service}.socket")")
-env "${ush_env[@]}" setsid "${ush_command[@]}" > "$logs/ush.log" 2>&1 &
-children+=("$!")
-wait_for_socket "$ush_socket" "$!" || die "the ush supervisor did not start (see $logs/ush.log)"
+: > "$logs/ush.log"
+start_ush() {
+    rm -f "$ush_socket"
+    env "${ush_env[@]}" setsid "${ush_command[@]}" >> "$logs/ush.log" 2>&1 &
+    started_group=$!
+    wait_for_socket "$ush_socket" "$started_group"
+}
+program_start[tilo-ush]=start_ush
+start_program tilo-ush || die "the ush supervisor did not start (see $logs/ush.log)"
 
 # The session's sound: pipewire with wireplumber over it and the pulse socket
 # apps speak to, as a Tilo device runs it, owned by this session. The session's
@@ -1158,10 +1219,21 @@ wait_for_socket "$runtime/tilo-fs-cloud/control.sock" "$cloud_pid" \
 cat >&2 <<EOF
     drive it:  XDG_RUNTIME_DIR=$runtime TILO_TEST_CONTROL=$control $bin/tilo-control $( ((headless)) && echo 'snapshot /tmp/shot.png' || echo windows)
 EOF
-env "${display_env[@]}" TILO_TEST_CONTROL="$control" setsid "$session_bus" "$dbus_daemon" \
-    "${host_client[@]}" "$bin/tilo-session" "${backend[@]}" "${session_args[@]}" >> "$logs/session.log" 2>&1 &
-session_pid=$!
-children+=("$session_pid")
+start_shell() {
+    env "${display_env[@]}" TILO_TEST_CONTROL="$control" setsid "$session_bus" "$dbus_daemon" \
+        "${host_client[@]}" "$bin/tilo-session" "${backend[@]}" "${session_args[@]}" >> "$logs/session.log" 2>&1 &
+    session_pid=$!
+    started_group=$session_pid
+    # Restarted alone, the session is back once it answers again, as at its first start.
+    [[ -z ${started_us:-} ]] && return 0
+    until session_answers "$state/session-restart.png"; do
+        kill -0 "$session_pid" 2>/dev/null || return 1
+        sleep 0.1
+    done
+    rm -f "$state/session-restart.png"
+}
+program_start[tilo-session]=start_shell
+start_program tilo-session
 
 # Whether the session answers on its control socket: with a frame of its own
 # desktop where its backend reads frames back (headless), which is the first
@@ -1178,8 +1250,8 @@ session_answers() {
 # or control socket (`tilolang dev --session`): the same JSON as --ready. The store is the
 # device's, where a tool installs a build's app and finds the runtime it pins.
 jq -n --arg control "$control" --arg runtime "$runtime" --arg state "$state" --arg bin "$bin" \
-    --arg store "$app_store" \
-    '{control: $control, runtime: $runtime, state: $state, bin: $bin, store: $store}' \
+    --arg store "$app_store" --argjson pid "$$" \
+    '{control: $control, runtime: $runtime, state: $state, bin: $bin, store: $store, pid: $pid}' \
     > "$runtime/session.json"
 [[ -n $ready_out ]] && rm -f "$ready_out"
 # Once the session answers, tell whoever drives it (--ready), and say which
@@ -1205,6 +1277,17 @@ confirm_ready() {
 }
 started_us=${EPOCHREALTIME/[.,]/}
 confirm_ready > "$logs/ready.log" &
+# Until the session ends; a swap's signal restarts the program it names and the wait goes on, on
+# the session's new process when the program was the session itself.
 status=0
-wait "$session_pid" || status=$?
+while :; do
+    if ((restart_requested)); then
+        restart_requested=0
+        restart_program
+        continue
+    fi
+    status=0
+    wait "$session_pid" || status=$?
+    ((restart_requested)) || break
+done
 exit "$status"

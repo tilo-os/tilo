@@ -4584,7 +4584,9 @@ class Walk:
               f" ({record['took_ms']} ms)", file=sys.stderr)
         return record
 
-    def walk(self) -> dict:
+    def walk(self, only: list[str] | None = None) -> dict:
+        """Walk the steps in order, or only the steps `only` names (by id), each under the number
+        it has in the whole walk."""
         spec = self.spec
         self.shots.mkdir(parents=True, exist_ok=True)
         began = time.monotonic()
@@ -4622,7 +4624,8 @@ class Walk:
         self.unmade: dict[str, str] = {}
         try:
             for index, step in enumerate(spec["steps"], start=1):
-                self.step(index, step)
+                if only is None or step["id"] in only:
+                    self.step(index, step)
         finally:
             patience_cut_by = None
             never_came.clear()
@@ -5011,6 +5014,23 @@ def hold_opens(root: Path, out: Path) -> int:
     return 1 if slow or unread else 0
 
 
+def attached_session(given: Path) -> Session:
+    """The session already running that `given` names, a ready file or the state directory holding
+    one (`cargo headless` keeps target/headless/ready.json): a walk in it starts nothing and
+    stops nothing, and its apps are the ones the session installed."""
+    ready = given / "ready.json" if given.is_dir() else given
+    try:
+        said = json.loads(ready.read_text())
+    except (OSError, ValueError):
+        raise Failed(f"no running session at {given}: start one with `cargo headless &`")
+    if not Path(said.get("control", "")).exists():
+        raise Failed(f"the session at {given} has stopped: start it again with `cargo headless &`")
+    session = Session(Path(said["state"]), ready=said)
+    if said.get("store"):
+        session.store = Path(said["store"])
+    return session
+
+
 def load_walk(name: str | None, path: str | None = None) -> tuple[Path, dict]:
     """The walk `name` names under app-walks/, or the file `path` names: a walk
     being written for an app whose steps are not settled yet."""
@@ -5304,6 +5324,13 @@ def main() -> int:
     parser.add_argument("--build", action="store_true",
                         help="build the session and its apps first")
     parser.add_argument("--keep", action="store_true", help="leave the session running")
+    parser.add_argument("--session", type=Path, metavar="READY",
+                        help="walk in a session already running (its ready file, or a state "
+                             "directory holding one: `cargo headless`'s target/headless) instead "
+                             "of starting one, and leave it running; one version, tl by default")
+    parser.add_argument("--step", action="append", metavar="ID",
+                        help="walk only this step, by its id in the walk file (repeatable): with "
+                             "--session, one step's shot and walk.json in seconds")
     parser.add_argument("--discover", action="store_true",
                         help="keep every step's controls in walk.json, while writing a walk")
     parser.add_argument("--compare", nargs="?", const="", metavar="BASELINE",
@@ -5369,12 +5396,22 @@ def main() -> int:
                                                   if v in spec for a in apps_of(spec, v).split()})))
         # Each walk's versions still in the tree: a native app that was deleted in the change
         # its tilolang version took over leaves only its `tl` entry, and is walked alone.
+        # A session already running is one version's: the tilolang one, unless --only names the
+        # other.
+        attached = attached_session(options.session) if options.session else None
+        only = options.only or ("tl" if attached is not None else None)
         named = {path.stem: [v for v in VARIANTS if v in spec and present(spec, v)
-                             and options.only in (None, v)]
+                             and only in (None, v)]
                  for path, spec in walked}
         for path, spec in walked:
             if not [v for v in VARIANTS if v in spec and present(spec, v)]:
                 raise Failed(f"the walk names no version still in the tree: {path}")
+        if options.step:
+            ids = {step["id"] for _p, spec in walked for step in spec["steps"]}
+            unknown = [step for step in options.step if step not in ids]
+            if unknown:
+                raise Failed(f"no step {', '.join(map(repr, unknown))} in the walk: its steps are "
+                             f"{', '.join(sorted(ids))}")
         reports = {path.stem: {
             "walk": path.stem, "file": str(path), "variants": {},
             "live": live_of(spec, [v for v in VARIANTS if v in spec and present(spec, v)]),
@@ -5391,14 +5428,17 @@ def main() -> int:
             # share that session: it starts once, and each walk begins where a reset left it.
             state = ((options.state or out) / f"state-{variant}").resolve()
             apps = " ".join(sorted({a for _p, spec in mine for a in apps_of(spec, variant).split()}))
-            prepare_state(state, apps, build=False)
+            if attached is None:
+                prepare_state(state, apps, build=False)
+            else:
+                state = attached.state
             first = mine[0][1]
-            session = None
+            session = attached
             devices = None
             machine = None
             daemon = None
             started = 0
-            if family:
+            if family and attached is None:
                 packages = []
                 for _p, spec in mine:
                     for package in packages_of(spec, variant):
@@ -5423,7 +5463,7 @@ def main() -> int:
                     walk = Walk(spec, variant, out_of[path.stem], state,
                                 discover=options.discover, session=session, devices=devices,
                                 machine=machine)
-                    found = walk.walk()
+                    found = walk.walk(only=options.step)
                     if family:
                         found["session_start_ms"] = started
                     reports[path.stem]["variants"][variant] = found
@@ -5436,7 +5476,7 @@ def main() -> int:
             finally:
                 if devices is not None:
                     devices.stop()
-                if session is not None:
+                if session is not None and attached is None:
                     session.stop()
                 if machine is not None:
                     machine.stop()
