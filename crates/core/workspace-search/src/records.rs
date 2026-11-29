@@ -185,6 +185,7 @@ impl RecordIndex {
                     }
                 }
                 Err(error) => {
+                    #[cfg(any(test, feature = "test-support"))]
                     self.read_failed();
                     tracing::warn!(
                         %error,
@@ -202,9 +203,6 @@ impl RecordIndex {
         self.failed
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    fn read_failed(&self) {}
 
     /// How many reads of the workspaces' stores failed.
     #[cfg(any(test, feature = "test-support"))]
@@ -265,6 +263,7 @@ impl RecordIndex {
                     continue;
                 }
                 Err(error) => {
+                    #[cfg(any(test, feature = "test-support"))]
                     self.read_failed();
                     tracing::warn!(%error, %workspace, %app, %record, "a record is not indexed");
                     continue;
@@ -294,6 +293,7 @@ impl RecordIndex {
                 // Read again with the next write there, which may be the keys or the policy
                 // arriving.
                 Err(error) => {
+                    #[cfg(any(test, feature = "test-support"))]
                     self.read_failed();
                     tracing::warn!(
                         %error,
