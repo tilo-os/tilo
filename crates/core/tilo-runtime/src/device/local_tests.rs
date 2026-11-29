@@ -1726,6 +1726,55 @@ fn an_apps_own_process_keeps_reads_back_and_is_keyed_on_its_daemon_line() {
     }
 }
 
+const OWN_WATCH_TEST: &str =
+    "device::local::tests::a_launched_apps_line_watches_the_workspace_as_the_persons_session_does";
+
+/// The first piece of the event stream `client` opens on `target`: the answer's status and what
+/// the stream said first. The stream runs on; the piece is what a watch is answered with.
+fn first_event(client: &tilo_action_line::LineClient, target: &str) -> (u16, String) {
+    let (head, answer) = client
+        .api_request("GET", target, Vec::new(), b"")
+        .expect("the daemon answered");
+    match answer.recv_timeout(tilo_test_env::hang_bound()) {
+        Ok(tilo_action_line::ApiHeard::Piece(piece)) => {
+            (head.status, String::from_utf8_lossy(&piece).into_owned())
+        }
+        Ok(tilo_action_line::ApiHeard::End) => (head.status, String::new()),
+        Err(error) => panic!("the stream said nothing: {error}"),
+    }
+}
+
+/// A process the daemon launched for an app, a connector's program reaching the daemon through
+/// the SDK on the line handed to it, watches the workspace over `/v1` as the person's session
+/// does: the watch reads the workspace's invocations through the device's one record reader, and
+/// is never refused as if the device read no records.
+#[test]
+fn a_launched_apps_line_watches_the_workspace_as_the_persons_session_does() {
+    let Some(root) = isolated_root(OWN_WATCH_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the workspace");
+    let socket = native_endpoint(&daemon, &root);
+    let person = session_client(&daemon, &socket, 4100);
+    let mut app = a_process();
+    daemon.apps().record_started(app.id(), APP, &workspace);
+    let apps = own_line(&daemon, (app.id(), APP, &workspace));
+
+    let target = format!("/v1/workspaces/{workspace}/events?path={APP}");
+    let (theirs, their_first) = first_event(&person, &target);
+    assert_eq!(theirs, 200, "the person's session watches: {their_first}");
+    let (status, first) = first_event(&apps, &target);
+    assert_eq!(status, 200, "the app's line watches: {first}");
+    assert!(
+        !first.contains("event: error"),
+        "the app's watch reads the workspace through the device's reader: {first}"
+    );
+
+    app.kill().unwrap();
+    app.wait().unwrap();
+}
+
 const DEVICES_TEST: &str =
     "device::local::tests::a_daemon_founds_its_person_workspace_and_lists_itself_in_their_devices";
 

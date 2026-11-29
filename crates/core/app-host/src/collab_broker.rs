@@ -466,6 +466,12 @@ impl tilo_actions::remote::ActionProvider for AppCalls {
         self.0.action_cancel(caller, id)
     }
 
+    /// The device's one record reader, as every connection of an app reads through: a launched
+    /// program reads its own records and the workspace's as its window's connection does.
+    fn resource_reads(&self) -> Option<std::sync::Arc<dyn tilo_actions::remote::ResourceReads>> {
+        self.0.records()
+    }
+
     /// What this device says of the actions an app's window shows, as the app's own connection
     /// asks: the device's provider for them, which decides each as the person at the window.
     fn shown_actions(
