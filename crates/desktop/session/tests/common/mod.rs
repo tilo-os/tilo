@@ -1866,17 +1866,22 @@ impl Api {
     /// # Panics
     /// The API refused a page.
     pub fn every_row(&self, session: &mut Session, path: &str) -> Vec<Value> {
+        self.all_rows(session, path)
+            .unwrap_or_else(|why| panic!("{path} lists: {why}"))
+    }
+
+    /// [`Self::every_row`], or why the API refused a page.
+    pub fn all_rows(&self, session: &mut Session, path: &str) -> Result<Vec<Value>, String> {
         let (mut listed, mut cursor) = (Vec::new(), None);
         for _ in 0..20 {
-            let page = (self.listing(session, path, cursor.as_deref()))
-                .unwrap_or_else(|why| panic!("{path} lists: {why}"));
+            let page = self.listing(session, path, cursor.as_deref())?;
             listed.extend(Self::rows(&page).cloned());
             let Some(next) = page["next_cursor"].as_str() else {
                 break;
             };
             cursor = Some(next.to_owned());
         }
-        listed
+        Ok(listed)
     }
 
     /// The action `id` of the resource under `path`, with what it takes, read page by page as the

@@ -658,7 +658,7 @@ impl ServedServices {
 
     /// Offer the services' page again once what they publish moved and the page it makes is
     /// another: the services' revision moves with every reading, the page only with what it lists.
-    fn list(&self, services: &mut Services) {
+    fn list(&self, services: &Services) {
         let mut listing = self
             .listing
             .lock()
@@ -845,7 +845,7 @@ impl tilo_actions::remote::ActionProvider for ServicesOnDispatch {
 /// still reaches the service through here, as every press does.
 pub(crate) fn serve_services(
     served: std::sync::Arc<ServedServices>,
-    services: &mut Services,
+    services: &Services,
     daemon: &Result<runtime_collab::ShellClient, String>,
     seat_served: bool,
 ) {
@@ -912,10 +912,7 @@ pub(crate) fn serve_services(
 /// row of the resource it stands in, less what another provider of this device answers
 /// ([`serve_services`]). Its revision names what it lists, so a page that lists the same is the
 /// same page however often the services' readings moved.
-fn services_page(
-    services: &mut Services,
-    seat_served: bool,
-) -> tilo_actions::remote::CataloguePage {
+fn services_page(services: &Services, seat_served: bool) -> tilo_actions::remote::CataloguePage {
     let mut resources = services.resources();
     if seat_served {
         crate::settings_steps::SettingsSteps::leave_out(&mut resources);

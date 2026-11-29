@@ -2354,7 +2354,7 @@ impl Session {
         // run as before.
         crate::services::app_wire::serve_services(
             std::sync::Arc::clone(&shared.served_services),
-            &mut shared.services.borrow_mut(),
+            &shared.services.borrow(),
             &services_link,
             // The seat's settings and activity providers are served beside these wherever the app
             // wire stands: they publish the settings' sections and the workspace's activity, and

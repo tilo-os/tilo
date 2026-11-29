@@ -321,14 +321,18 @@ fn a_record_the_sessions_services_publish_is_found_through_the_server() {
         "no record is named by its published kind: {listed:?}"
     );
     // The app's own record, at the session's top level, named by its type as a program types it.
-    let tasks = path_of(&listed, "tasks.Tasks");
     // A record of the app's, a level down: listed the same way, and its path walks back to it.
     // The seeded tasks are written after the bar is drawn, and the app's record moves into the
     // workspace then, so the listing is read until they are; a listing the workspace has not
-    // answered yet is asked again, as its refusal says.
-    let mut inside = Err(String::new());
+    // answered yet is asked again, as its refusal says. The session's top level is read again
+    // each time: what the shell shows beside the record can come to share its title, and the
+    // record's name is the one the listing gives it now.
+    let (mut tasks, mut inside) = (String::new(), Err(String::new()));
     crate::common::reached(&mut session, |session| {
-        inside = repl.listing(session, &tasks, None);
+        inside = repl.all_rows(session, "session").and_then(|top| {
+            tasks = path_of(&top, "tasks.Tasks");
+            repl.listing(session, &tasks, None)
+        });
         inside
             .as_ref()
             .is_ok_and(|inside| Api::rows(inside).any(|row| row["kind"] == "tasks.Task"))
@@ -345,14 +349,24 @@ fn a_record_the_sessions_services_publish_is_found_through_the_server() {
         "the row's own path reads back as its type: {task_at}"
     );
     // The type name itself reads the records of that kind: a note, a channel and a mailbox,
-    // each under its app's record, resolve by what the listing names.
+    // each under its app's record, resolve by what the listing names now, once the record moved
+    // into the workspace holds them.
     for (form, under) in [
         ("notes.Note", "notes.Notebook"),
         ("chat.TextChannel", "chat.Conversations"),
         ("mail.Mailbox", "mail.Mail"),
     ] {
-        let root = path_of(&listed, under);
-        let record = repl.listing(&mut session, &format!("{root}/{form}"), None);
+        let mut record = Err(String::new());
+        crate::common::reached(&mut session, |session| {
+            record = repl.all_rows(session, "session").and_then(|top| {
+                let root = path_of(&top, under);
+                repl.listing(session, &format!("{root}/{form}"), None)
+            });
+            record
+                .as_ref()
+                .err()
+                .is_none_or(|why| !why.contains(&format!("no {form} in")))
+        });
         assert!(
             record
                 .as_ref()
