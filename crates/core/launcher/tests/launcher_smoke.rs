@@ -29,6 +29,16 @@ fn service_req(raw: &str) -> ServiceReq {
     ServiceReq::parse("", raw).expect("valid service requirement")
 }
 
+/// A requirement for `service` at the version this build serves, so a fixture about a service
+/// being missing is not refused first for being built for another version of Tilo.
+fn served_service_req(service: &str, requirement: &str) -> ServiceReq {
+    let version = package_store::interfaces::system_interfaces()
+        .expect("the build carries its interfaces")
+        .version(service)
+        .unwrap_or_else(|| panic!("the image serves no {service}"));
+    service_req(&format!("{requirement}@{version}"))
+}
+
 fn hello_manifest(services: BTreeMap<String, ServiceReq>) -> ManifestView {
     let mut manifest = manifest("com.example.hello", "bin/hello", "off");
     manifest.sandbox.services = services;
@@ -796,7 +806,7 @@ tilo_test_env::scenario! {
             let _env = runtime_dir_env(dir.path());
 
             let mut svcs = BTreeMap::new();
-            svcs.insert("collab".to_string(), service_req("required@1"));
+            svcs.insert("collab".to_string(), served_service_req("collab", "required"));
             let m = hello_manifest(svcs);
             let opts = LaunchOptions {
                 no_services: false,
@@ -812,7 +822,7 @@ tilo_test_env::scenario! {
             // Same manifest, but --no-services: required failure becomes a skip + warn.
             let _dir = tempfile::tempdir().unwrap();
             let mut svcs = BTreeMap::new();
-            svcs.insert("collab".to_string(), service_req("required@1"));
+            svcs.insert("collab".to_string(), served_service_req("collab", "required"));
             let resolved =
                 launcher::services::resolve_service_binds(&svcs, true).expect("no-services infallible");
             assert!(resolved.is_empty());
@@ -822,7 +832,7 @@ tilo_test_env::scenario! {
             let payload = hello_payload();
             let data = tempfile::tempdir().unwrap();
             let mut svcs = BTreeMap::new();
-            svcs.insert("collab".to_string(), service_req("required@1"));
+            svcs.insert("collab".to_string(), served_service_req("collab", "required"));
             let m = hello_manifest(svcs);
             let opts = gui_options(data.path(), bwrap, true, false);
             let status = launch_with(&m, payload, &opts).expect("launch");
@@ -836,7 +846,7 @@ tilo_test_env::scenario! {
             let payload = hello_payload();
 
             let mut svcs = BTreeMap::new();
-            svcs.insert("collab".to_string(), service_req("optional@1"));
+            svcs.insert("collab".to_string(), served_service_req("collab", "optional"));
             let m = hello_manifest(svcs);
             let opts = gui_options(dir.path(), bwrap, false, false);
             let status = launch_with(&m, payload, &opts).expect("launch");

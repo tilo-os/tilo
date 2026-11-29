@@ -34,8 +34,8 @@ landlock    = "strict"
 mode = "off"
 
 [sandbox.services]
-collab      = "required@1"
-tilo-fs      = "required@1"
+collab      = "required@<COLLAB>"
+tilo-fs      = "required@<FS>"
 
 [entrypoint]
 bin             = "bin/editor"
@@ -54,8 +54,20 @@ fn write_payload(dir: &Path) {
     std::fs::write(dir.join("share/splash.png"), b"PNG\x00\x00\x00").unwrap();
 }
 
+/// The version this build serves of `service`, so the fixture is refused for trust, never first
+/// for being built for another version of Tilo.
+fn served(service: &str) -> u32 {
+    package_store::interfaces::system_interfaces()
+        .expect("the build carries its interfaces")
+        .version(service)
+        .unwrap_or_else(|| panic!("the image serves no {service}"))
+}
+
 fn manifest(pub_hex: &str) -> Manifest {
-    let src = SAMPLE_APP_MANIFEST_TEMPLATE.replace("<HEX>", pub_hex);
+    let src = SAMPLE_APP_MANIFEST_TEMPLATE
+        .replace("<HEX>", pub_hex)
+        .replace("<COLLAB>", &served("collab").to_string())
+        .replace("<FS>", &served("tilo-fs").to_string());
     Manifest::from_toml_str(&src).expect("decode")
 }
 

@@ -5052,6 +5052,16 @@ mod launch_preflight_tests {
     use super::*;
     use std::os::unix::net::UnixListener;
 
+    /// A runtime service requirement at the version this build serves, so a fixture that is about
+    /// a later refusal is not refused first for being built for another version of Tilo.
+    fn served(service: &str) -> String {
+        let version = package_store::interfaces::system_interfaces()
+            .expect("the build carries its interfaces")
+            .version(service)
+            .unwrap_or_else(|| panic!("the image serves no {service}"));
+        format!("required@{version}")
+    }
+
     fn assert_runtime_refusal_precedes_handoff(captured: bool) {
         let root = tempfile::tempdir().unwrap();
         let mut env = tilo_test_env::ScopedEnv::new();
@@ -5060,14 +5070,13 @@ mod launch_preflight_tests {
         std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
         let listener = UnixListener::bind(socket).unwrap();
         listener.set_nonblocking(true).unwrap();
+        let services = format!(
+            "[entrypoint]\nbin = \"bin/preflight\"\ntype = \"gui\"\n[sandbox.services]\ncollab = \"{}\"\n",
+            served("collab")
+        );
         let manifest: ManifestView = crate::manifest::test_manifest(
             "id = \"so.tilo.preflight\"\nversion = \"1\"\nkind = \"app\"",
-            r#"[entrypoint]
-bin = "bin/preflight"
-type = "gui"
-[sandbox.services]
-collab = "required@1"
-"#,
+            &services,
         );
         let missing_runtime = root.path().join("missing-runtime");
         let options = LaunchOptions {

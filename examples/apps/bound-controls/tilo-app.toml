@@ -28,8 +28,8 @@ mode = "off"
 [sandbox.portals]
 
 [sandbox.services]
-collab = "optional@63"
-tilo-fs = "optional@63"
+collab = "optional@64"
+tilo-fs = "optional@64"
 
 [entrypoint]
 bin = "bin/example-bound-controls"

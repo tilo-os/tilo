@@ -997,8 +997,6 @@ fn a_package_built_against_another_library_fetches_the_runtime_that_carries_it_a
         tilolang::stdlib::digest(),
         "the edit is another library"
     );
-    let needed = tilolang_tilo::runtime_of(&edited);
-    assert_ne!(needed, tilolang_tilo::runtime());
     let package_bytes = |dir: &Path| {
         let mut size = 0;
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -1031,6 +1029,11 @@ fn a_package_built_against_another_library_fetches_the_runtime_that_carries_it_a
         .pin(&device_version)
         .unwrap();
     let device_runtime = format!("tilo-runtime/{device_version}");
+
+    // The runtime names the Tilo build it links, as `tilolang build` names it: a delivered
+    // runtime that names none cannot be known to load a device's exact build.
+    let needed = runtime_bundle::linked_for(&tilolang_tilo::runtime_of(&edited), &device_runtime);
+    assert_ne!(needed, tilolang_tilo::runtime());
 
     // The tilolang runtime of the edited library, as the packing bakes it: the host binary and
     // the library, signed, offered by the registry as a runtime package.
