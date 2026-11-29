@@ -176,20 +176,6 @@ fn serves_services(env: &BTreeMap<String, String>) -> bool {
         .is_some_and(|directory| directory.exists())
 }
 
-/// The empty storage a spare host of `workspace` on `runtime` and `app_runtime` holds.
-fn spare_storage(workspace: &str, runtime: &str, app_runtime: &str) -> Result<PathBuf, PlanError> {
-    let storage = tilo_paths::xdg::data_home()
-        .ok_or_else(|| PlanError::Refused("this device has no data directory".to_owned()))?
-        .join("tilo/tilolang-spares")
-        .join(workspace)
-        .join(runtime)
-        .join(app_runtime);
-    std::fs::create_dir_all(&storage).map_err(|error| {
-        PlanError::Refused(format!("a spare's storage could not be made: {error}"))
-    })?;
-    Ok(storage)
-}
-
 /// What a plan is built from beyond the launch itself.
 pub struct PlanContext<'a> {
     /// The session's displays, bus and the person's variables.
@@ -490,11 +476,14 @@ impl Planned {
         args
     }
 
-    /// A spare in `workspace` on `runtimes`: a window of no app yet, or a host a launch claims,
-    /// which holds an empty storage of its own.
+    /// A spare in `workspace` on the tilolang runtime and the Tilo runtime `runtimes` name: a
+    /// window process of no app yet, which the session binds to the app whose window is asked for
+    /// (`launcher::run::tilolang_window`), or a tilolang host, which a launch claims
+    /// (`launcher::run::tilolang_process`). A host keeps an empty storage of its own: the session
+    /// opens the directory and hands it the directory's descriptor beside its link.
     ///
     /// # Errors
-    /// There is no launcher, or a spare host's storage cannot be made.
+    /// There is no launcher.
     pub fn spare(
         workspace: &str,
         (runtime, app_runtime): (&str, &str),
@@ -512,9 +501,6 @@ impl Planned {
         } else {
             (SPARE_WINDOW, launcher::run::tilolang_window::SUBCOMMAND)
         };
-        let storage = host
-            .then(|| spare_storage(workspace, runtime, app_runtime))
-            .transpose()?;
         let mut args = [
             subcommand,
             "--runtime",
@@ -524,10 +510,7 @@ impl Planned {
         ]
         .map(str::to_owned)
         .to_vec();
-        if let Some(storage) = &storage {
-            args.push("--storage".to_owned());
-            args.push(storage.display().to_string());
-        } else {
+        if !host {
             args.extend(["--workspace-id".to_owned(), workspace.to_owned()]);
             if !serves_services(&env) {
                 args.push("--no-services".to_owned());

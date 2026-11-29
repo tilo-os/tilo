@@ -65,6 +65,40 @@ tilo_test_env::scenario! {
         assert!(settings.take_deferred_failures().is_empty());
     }
 
+    phase a_devices_own_section_a_person_set_waits_and_is_written_on_attach;
+    {
+        // The launch policy is the device's own: no list names it, and what a device set before
+        // its workspace answered is kept in the file this device waits in, then written there.
+        let device = tempfile::tempdir().unwrap();
+        let file = device.path().join("settings-waiting.json");
+        let settings = WorkspaceSettings::kept_in(file.clone());
+        settings
+            .update_section("launch", object(json!({"spare_processes": false})))
+            .unwrap();
+        settings.flush_kept();
+        drop(settings);
+
+        let settings = WorkspaceSettings::kept_in(file.clone());
+        assert_eq!(
+            settings.load()["launch"]["spare_processes"],
+            json!(false),
+            "the section waits for the workspace"
+        );
+        let workspaces = Workspaces::new();
+        settings.attach(workspaces.clone());
+        assert_eq!(
+            workspaces.content(
+                Holder::Device,
+                &format!("devices/{}/settings/launch", "ab".repeat(32)),
+                "settings.launch"
+            ),
+            Some(json!({"spare_processes": false})),
+            "a section no list names is the device's, and the workspace keeps it"
+        );
+        settings.flush_kept();
+        assert!(!file.exists(), "what the workspace took waits no longer");
+    }
+
     phase writes_before_a_workspace_wait_on_the_device_across_a_restart_and_are_written_on_attach;
     {
         let device = tempfile::tempdir().unwrap();

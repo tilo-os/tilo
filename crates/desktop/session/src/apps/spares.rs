@@ -77,6 +77,21 @@ impl Spares {
 /// system may stop a spare that waited long, which says nothing about the next one.
 const LIVED: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The empty storage a spare host of `workspace` on `runtimes` keeps, opened: a directory of the
+/// device's own spares, made here and handed to the process as its storage.
+fn spare_storage(workspace: &str, (runtime, app_runtime): &Runtimes) -> Result<OwnedFd, String> {
+    let dir = tilo_paths::xdg::data_home()
+        .ok_or("this device has no data directory")?
+        .join("tilo/tilolang-spares")
+        .join(workspace)
+        .join(runtime)
+        .join(app_runtime);
+    std::fs::create_dir_all(&dir).map_err(|error| format!("a spare's storage: {error}"))?;
+    Ok(std::fs::File::open(&dir)
+        .map_err(|error| format!("a spare's storage: {error}"))?
+        .into())
+}
+
 /// A spare process, started ahead of a launch: a tilolang window, or a host, of no app yet.
 struct Spare {
     workspace: String,
@@ -325,6 +340,13 @@ impl Apps {
     ) -> Result<Spare, String> {
         let (link, theirs) =
             runtime_portal::process_link::pair().map_err(|error| format!("its link: {error}"))?;
+        // A host is handed an empty storage of its own beside its link: no app's data directory,
+        // and nothing any app kept.
+        let storage = if window {
+            None
+        } else {
+            Some(spare_storage(workspace, &runtimes)?)
+        };
         let connection = if window {
             let connector = self
                 .state
@@ -361,7 +383,10 @@ impl Apps {
             .spawner
             .start_with(
                 &planned,
-                Some(HeldLink::unrouted(theirs)),
+                Some(match storage {
+                    Some(storage) => HeldLink::unrouted_with(theirs, vec![storage]),
+                    None => HeldLink::unrouted(theirs),
+                }),
                 &|_| {},
                 workspace,
                 None,

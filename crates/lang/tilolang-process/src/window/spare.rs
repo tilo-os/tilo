@@ -54,6 +54,12 @@ pub fn run() -> std::process::ExitCode {
         std::env::set_var("WAYLAND_SOCKET", wayland.into_raw_fd().to_string());
     }
     ui::launch::warm_window_process();
+    // A spare says what it costs where it waits: its own resident memory, which no other account
+    // can read off it. Written to its stderr, which the session keeps in its log.
+    eprintln!(
+        "tilo::launch_latency: a spare window is ready rss_kib={}",
+        resident_kib(std::process::id()).unwrap_or_default()
+    );
     let Bind {
         binding,
         module,
@@ -106,17 +112,26 @@ pub fn run() -> std::process::ExitCode {
     let adopt_at = std::time::Instant::now();
     ui::window_link::adopt(link, window, shell_ui);
     let adopt_took = adopt_at.elapsed();
-    tracing::info!(
-        target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
-        app = %app,
-        module_us = module_took.as_micros() as u64,
-        surface_us = surface_took.as_micros() as u64,
-        bind_us = bind_took.as_micros() as u64,
-        adopt_us = adopt_took.as_micros() as u64,
-        "a spare window took its app"
+    eprintln!(
+        "tilo::launch_latency: a spare window took its app app={app} module_us={} \
+         surface_us={} bind_us={} adopt_us={}",
+        module_took.as_micros(),
+        surface_took.as_micros(),
+        bind_took.as_micros(),
+        adopt_took.as_micros()
     );
     ui::launch::run_or_exit(&super::launch_spec());
     std::process::ExitCode::SUCCESS
+}
+
+/// The resident memory of the process `pid` in KiB, as the kernel counts it: what a spare costs
+/// while it waits.
+fn resident_kib(pid: u32) -> Option<u64> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status.lines().find_map(|line| {
+        let kib = line.strip_prefix("VmRSS:")?.split_whitespace().next()?;
+        tilo_failure::ignored!("a status line that is no number", kib.parse().ok())
+    })
 }
 
 /// What the session bound the spare to: the app, its module and its first window's connections.

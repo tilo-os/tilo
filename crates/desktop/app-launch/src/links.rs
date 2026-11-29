@@ -287,6 +287,7 @@ impl Links {
             key,
             generation: link.generation,
             theirs: Some(theirs),
+            beside: Vec::new(),
         })
     }
 
@@ -609,6 +610,7 @@ impl Reservation {
             key,
             generation,
             theirs: None,
+            beside: Vec::new(),
         })
     }
 }
@@ -642,6 +644,9 @@ pub struct HeldLink {
     key: Key,
     generation: u64,
     theirs: Option<OwnedFd>,
+    /// The descriptors the launch is released with after its link, in order: what the launcher
+    /// takes beside it (`launch_hold::take_window_link`), as a spare host's storage is.
+    beside: Vec<OwnedFd>,
 }
 
 impl HeldLink {
@@ -654,11 +659,25 @@ impl HeldLink {
             key: Key::default(),
             generation: 0,
             theirs: Some(theirs),
+            beside: Vec::new(),
         }
     }
 
-    /// The launcher `launcher_pid` serves the link: hand it its end, which it
-    /// takes with its release.
+    /// [`Self::unrouted`] with `beside` released after the link, in that order: what the
+    /// launcher takes by number once it has its link.
+    #[must_use]
+    pub fn unrouted_with(theirs: OwnedFd, beside: Vec<OwnedFd>) -> Self {
+        Self {
+            links: None,
+            key: Key::default(),
+            generation: 0,
+            theirs: Some(theirs),
+            beside,
+        }
+    }
+
+    /// The launcher `launcher_pid` serves the link: hand it its end, which it takes with its
+    /// release, and [`Self::beside`] what rides after it.
     pub fn serve(&mut self, launcher_pid: u32) -> Option<OwnedFd> {
         if let Some(links) = &self.links
             && let Some(link) = links
@@ -669,6 +688,11 @@ impl HeldLink {
             link.launcher_pid = Some(launcher_pid);
         }
         self.theirs.take()
+    }
+
+    /// What the launch takes after its link with its release, in order; taken once.
+    pub fn beside(&mut self) -> Vec<OwnedFd> {
+        std::mem::take(&mut self.beside)
     }
 }
 
