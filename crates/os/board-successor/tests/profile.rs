@@ -582,6 +582,16 @@ tilo_test_env::scenario! {
         );
         image.write("usr/share/tilo/cosign-dev.pub", b"dev key\n");
         assert!(read_profile(&image.root).unwrap().is_some());
+        // The development server image keeps the server's flavour (os/Containerfile.host-dev):
+        // it follows the channel under the development key, never unsigned.
+        image.write("usr/lib/tilo/image-flavour", b"server\n");
+        assert!(read_profile(&image.root).unwrap().is_some());
+        image.json("etc/containers/policy.json", &insecure);
+        assert!(
+            read_profile(&image.root).is_err(),
+            "a server image never follows the channel unsigned"
+        );
+        image.write("usr/lib/tilo/image-flavour", b"dev\n");
         image.json(
             "etc/containers/policy.json",
             &json!({"transports": {"docker": {}}}),

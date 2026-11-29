@@ -829,8 +829,12 @@ pub fn validate_target_imgref(value: &Value, root: &Root) -> Result<()> {
         } else {
             fs::read(&flavour).map_err(|e| Error::os(&e, &flavour))?
         };
+        // The development server image keeps the server's flavour (os/Containerfile.host-dev)
+        // and follows the channel only under the signed policy below.
+        let dev = flavour_size <= 16 && flavour_bytes == b"dev\n";
+        let server = flavour_size <= 16 && flavour_bytes == b"server\n";
         require(
-            flavour_size <= 16 && flavour_bytes == b"dev\n",
+            dev || server,
             "tilo-vm update origin requires the immutable dev flavour",
         )?;
         let policy_size = fs::metadata(&policy)
@@ -848,7 +852,7 @@ pub fn validate_target_imgref(value: &Value, root: &Root) -> Result<()> {
         // A dev image admits the dev channel signed with the development key
         // (os/scripts/finalize-dev-image.py); opt-in signed boards tighten that
         // scope to the existing OS key; older dev images admitted it unsigned.
-        if admission == Some(&json!([{"type": "insecureAcceptAnything"}])) {
+        if dev && admission == Some(&json!([{"type": "insecureAcceptAnything"}])) {
             return Ok(());
         }
         for key in ["usr/share/tilo/cosign-dev.pub", "usr/share/tilo/cosign.pub"] {

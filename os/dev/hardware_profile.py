@@ -107,7 +107,11 @@ def validate_target_imgref(value, *, root=None):
             # cannot enable this origin for a production target.
             flavour = trusted_path(root, Path("usr/lib/tilo/image-flavour"), regular=True)
             policy = trusted_path(root, Path("etc/containers/policy.json"), regular=True)
-            if flavour.stat().st_size > 16 or flavour.read_bytes() != b"dev\n":
+            # The development server image keeps the server's flavour
+            # (os/Containerfile.host-dev) and follows the channel only under
+            # the signed policy below.
+            kind = flavour.read_bytes() if flavour.stat().st_size <= 16 else b""
+            if kind not in (b"dev\n", b"server\n"):
                 raise ValueError("tilo-vm update origin requires the immutable dev flavour")
             if policy.stat().st_size > 65536:
                 raise ValueError("development container policy is too large")
@@ -117,7 +121,7 @@ def validate_target_imgref(value, *, root=None):
                 return [{"type": "sigstoreSigned", "keyPath": "/" + key,
                          "signedIdentity": {"type": "matchRepository"}}]
             keys = ("usr/share/tilo/cosign-dev.pub", "usr/share/tilo/cosign.pub")
-            if admission == [{"type": "insecureAcceptAnything"}]:
+            if kind == b"dev\n" and admission == [{"type": "insecureAcceptAnything"}]:
                 return value
             for key in keys:
                 if admission == signed(key):

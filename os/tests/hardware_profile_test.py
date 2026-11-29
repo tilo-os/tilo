@@ -287,6 +287,16 @@ class HardwareProfileTest(unittest.TestCase):
         dev_key.parent.mkdir(parents=True, exist_ok=True)
         dev_key.write_text("dev key\n")
         self.assertEqual(validate_target_imgref(ref, root=self.root), ref)
+        # The development server image keeps the server's flavour: it follows the
+        # channel under the development key, never unsigned.
+        flavour.write_text("server\n")
+        self.assertEqual(validate_target_imgref(ref, root=self.root), ref)
+        policy.write_text(json.dumps({"transports": {"docker": {
+            "registry.tilo.so/tilo/tilo-vm": [{"type": "insecureAcceptAnything"}],
+        }}}))
+        with self.assertRaisesRegex(ValueError, "development repository policy"):
+            validate_target_imgref(ref, root=self.root)
+        flavour.write_text("dev\n")
         policy.write_text(json.dumps({"transports": {"docker": {
             "registry.tilo.so/tilo/tilo-vm": [{"type": "insecureAcceptAnything"}],
         }}}))
