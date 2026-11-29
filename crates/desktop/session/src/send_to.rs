@@ -299,19 +299,8 @@ pub use ui::apps::CHAT;
 pub(crate) const SEND: &str = "send";
 
 /// The parameters the send declares, as its [`SendToAction::Send`] fields name them: what a row
-/// that asks it passes an argument by.
-pub(crate) static TO: tilo_actions::ActionParam = tilo_actions::ActionParam::required(
-    "to",
-    tilo_actions::ParamType::Array,
-    "Who it goes to: kind new-agent, agent, person or conversation, by id or name",
-);
-pub(crate) static TEXT: tilo_actions::ActionParam =
-    tilo_actions::ActionParam::required("text", tilo_actions::ParamType::Text, "The message");
-pub(crate) static WORKSPACE: tilo_actions::ActionParam = tilo_actions::ActionParam::optional(
-    "workspace",
-    tilo_actions::ParamType::Text,
-    "The workspace it is sent in; the one in front without",
-);
+/// that asks it, and a box that sends from a page, pass an argument by.
+pub(crate) use tilo_actions::send_to::{TEXT, TO, WORKSPACE};
 
 impl Shared {
     /// Carry out the sends taken since the last pass ([`SendToService`]): each item named by its

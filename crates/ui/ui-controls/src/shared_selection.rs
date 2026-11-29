@@ -13,7 +13,7 @@ use tilo_actions::{ActionResource, SelectionPlace};
 
 #[cfg(feature = "model")]
 use ::collaboration::PresencePayload;
-use tilo_actions::send_to::Recipient;
+use tilo_actions::send_to::{ATTACHED, Recipient, TEXT, TO, WORKSPACE};
 #[cfg(feature = "model")]
 use tilo_ui_base::presence::PresenceKey;
 #[cfg(feature = "model")]
@@ -256,7 +256,8 @@ pub fn deliver_send(
     }
 }
 
-/// `request` as the session's send action takes it.
+/// `request` as the session's send action takes it, each value by the parameter its declaration
+/// names it.
 #[cfg(feature = "model")]
 fn send_arguments(
     request: &SendToRequest,
@@ -270,14 +271,20 @@ fn send_arguments(
         .filter_map(|attached| serde_json::to_value(attached).ok())
         .collect();
     let mut arguments = serde_json::Map::new();
-    arguments.insert("to".to_owned(), to);
-    arguments.insert("attached".to_owned(), serde_json::Value::Array(attached));
+    arguments.insert(TO.name.to_string(), to);
     arguments.insert(
-        "text".to_owned(),
+        ATTACHED.name.to_string(),
+        serde_json::Value::Array(attached),
+    );
+    arguments.insert(
+        TEXT.name.to_string(),
         serde_json::Value::String(request.text.clone()),
     );
     if let Some(workspace) = workspace {
-        arguments.insert("workspace".to_owned(), serde_json::Value::String(workspace));
+        arguments.insert(
+            WORKSPACE.name.to_string(),
+            serde_json::Value::String(workspace),
+        );
     }
     arguments
 }

@@ -7,6 +7,33 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::{ActionParam, ParamType};
+
+/// The parameters `session:send-to#send` takes, as its declaration names them: the handles a box,
+/// a page and a row pass each argument by, so a renamed parameter fails where it is passed rather
+/// than the argument reaching nothing.
+pub static TO: ActionParam = ActionParam::required(
+    "to",
+    ParamType::Array,
+    "Who it goes to: kind new-agent, agent, person or conversation, by id or name",
+);
+pub static ATTACHED: ActionParam = ActionParam::optional(
+    "attached",
+    ParamType::Array,
+    "What it carries besides its words",
+);
+pub static ITEM: ActionParam = ActionParam::optional(
+    "item",
+    ParamType::Text,
+    "A resource it carries, by its id as the catalogue lists it",
+);
+pub static TEXT: ActionParam = ActionParam::required("text", ParamType::Text, "The message");
+pub static WORKSPACE: ActionParam = ActionParam::optional(
+    "workspace",
+    ParamType::Text,
+    "The workspace it is sent in; the one in front without",
+);
+
 /// What a recipient of a sent message is: someone the search found, or the agent the person is
 /// making by sending.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

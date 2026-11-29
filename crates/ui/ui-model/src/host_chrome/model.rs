@@ -167,8 +167,12 @@ pub fn host_commands(
         let enabled =
             action(history, "open").is_some_and(|open| open.contract.availability.is_available());
         for change in recent.iter().take(RECENT_CHANGES) {
+            // The argument is named by the parameter the action's own declaration takes.
+            let Some(param) = spec.params().first() else {
+                continue;
+            };
             let mut arguments = serde_json::Map::new();
-            arguments.insert("entry".into(), encode_entry(change.entry).into());
+            arguments.insert(param.name.to_string(), encode_entry(change.entry).into());
             let Ok(binding) = ActionBinding::static_json(history, spec, arguments) else {
                 continue;
             };
