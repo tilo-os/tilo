@@ -490,6 +490,27 @@ fn a_press_tells_the_app_its_serial_before_it_once() {
     };
 }
 
+/// A press that runs a published action (a page's button, a palette's row) tells the app its
+/// serial before the action, as a press that fires a control does.
+#[test]
+fn an_action_a_press_runs_tells_the_app_its_serial_first() {
+    let (mut app, mut window) = window();
+    send(&mut app, &titled_page());
+    window.receive();
+    sent(&mut app);
+    tilo_ui_base::press::note(9);
+    window.invoke_action(tilo_actions::ActionAddress::new("notes:1", "save"), None);
+    window.flush();
+    let told: Vec<_> = sent(&mut app)
+        .into_iter()
+        .filter(|told| matches!(told, ToApp::Pressed(_) | ToApp::Invoke { .. }))
+        .collect();
+    let [ToApp::Pressed(9), ToApp::Invoke { .. }] = &told[..] else {
+        panic!("{told:?}");
+    };
+    tilo_ui_base::press::forget();
+}
+
 #[test]
 fn typing_after_a_press_goes_to_the_field_as_the_press_left_it_once_the_app_ran_it() {
     let (mut app, mut window) = window();

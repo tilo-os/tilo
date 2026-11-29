@@ -854,7 +854,18 @@ impl AppWindow {
         // A press like any other: what the person types while the app runs it goes where it leaves
         // the keyboard, and what it makes opens as their input.
         self.fired = self.fired.saturating_add(1);
+        self.tell_press();
         self.tell(ToApp::Invoke { address, argument });
+    }
+
+    /// Tell the app the compositor's serial of the press the window handles now, when it changed:
+    /// the call the press makes next names it, whether the press fired a control or ran an action.
+    fn tell_press(&mut self) {
+        let serial = tilo_ui_base::press::current();
+        if serial != self.press_sent {
+            self.press_sent = serial;
+            self.out.extend(serial.map(ToApp::Pressed));
+        }
     }
 
     /// Whether the app asked for the window to come forward since this was last asked
@@ -2444,11 +2455,7 @@ impl AppWindow {
                 self.held_sent = self.held;
                 self.out.push(ToApp::Held(self.held));
             }
-            let serial = tilo_ui_base::press::current();
-            if serial != self.press_sent {
-                self.press_sent = serial;
-                self.out.extend(serial.map(ToApp::Pressed));
-            }
+            self.tell_press();
         }
         let message = match event {
             UiEvent::Press(key) => {
