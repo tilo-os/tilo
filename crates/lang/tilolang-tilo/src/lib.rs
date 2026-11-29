@@ -58,6 +58,7 @@ pub mod published;
 pub mod reading;
 pub mod readings;
 
+pub mod captures;
 pub mod keyboard;
 pub mod lock;
 pub mod onboarding;
