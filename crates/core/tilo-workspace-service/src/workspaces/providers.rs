@@ -306,6 +306,9 @@ pub type HandOver = Arc<dyn Fn(std::fs::File) -> std::io::Result<u32> + Send + S
 pub struct ServedSeat {
     pub answers: Arc<dyn ActionProvider + Send + Sync>,
     pub hand_over: Option<HandOver>,
+    /// The seat whose shell serves it, as the daemon admitted that shell's link: a program
+    /// another seat's shell handed over is never answered for it.
+    pub seat: Option<u64>,
 }
 
 /// The actions of the host a workspace is placed on, by workspace: `None` for one this device
@@ -896,8 +899,13 @@ impl Providers {
         &self,
         answers: Arc<dyn ActionProvider + Send + Sync>,
         hand_over: Option<HandOver>,
+        seat: Option<u64>,
     ) {
-        *self.0.seat.write_recover() = Some(ServedSeat { answers, hand_over });
+        *self.0.seat.write_recover() = Some(ServedSeat {
+            answers,
+            hand_over,
+            seat,
+        });
     }
 
     /// No seat answers through `answers` any more; a seat served since by another is left as it

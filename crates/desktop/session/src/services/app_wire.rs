@@ -156,6 +156,9 @@ pub(crate) struct Collaboration<'a> {
     /// The person's settings, offered where Settings' window invokes them: the provider its
     /// controls name, answered by the session's settings service.
     pub settings_steps: Option<std::sync::Arc<crate::settings_steps::SettingsSteps>>,
+    /// The desktop's one search, which a program of the person's that this session hands the
+    /// daemon finds through.
+    pub search: Option<std::sync::Arc<crate::session_services::SessionServices>>,
 }
 
 /// Where this session's apps reach its services, when it serves them: the
@@ -204,6 +207,7 @@ pub(crate) fn start_app_wire(
         records,
         session_actions,
         settings_steps,
+        search,
     } = collaboration;
     let Some(path) = app_wire_path(options)? else {
         return Ok(None);
@@ -287,6 +291,7 @@ pub(crate) fn start_app_wire(
                     sessions,
                     wake: options.wake.handle(),
                 }),
+            search,
         }),
     );
     // The session's own actions, as the daemon's endpoint and its agents ask them of the
@@ -332,6 +337,7 @@ struct SeatInputs<'a> {
     file_clipboard: &'a std::sync::Arc<crate::file_clipboard::NativeFileClipboard>,
     item_lending: &'a std::sync::Arc<crate::item_lending::ItemLending>,
     agents: Option<crate::seat_services::SeatAgents>,
+    search: Option<std::sync::Arc<crate::session_services::SessionServices>>,
 }
 
 /// What only this seat answers for the apps the device's daemon serves: the screen, the sound,
@@ -349,6 +355,7 @@ fn seat_parts(inputs: SeatInputs<'_>) -> crate::seat_services::SeatParts {
         file_clipboard,
         item_lending,
         agents,
+        search,
     } = inputs;
     // This person's settings on this device: each app reaches its own entries and the shared
     // sections, and a display change is written here too.
@@ -391,6 +398,7 @@ fn seat_parts(inputs: SeatInputs<'_>) -> crate::seat_services::SeatParts {
         }),
         file_clipboard: Some(std::sync::Arc::clone(file_clipboard)),
         agents,
+        search,
     }
 }
 
@@ -452,7 +460,7 @@ pub(crate) fn mount_services(
 
 /// The provider the session's own services answer the device's dispatch under, over the shell
 /// link: a press of one of their actions, and the person's answer to the question it asked.
-pub(crate) const SERVICES_PROVIDER: &str = "session.services";
+pub(crate) const SERVICES_PROVIDER: &str = runtime_collab::wire::shell::SESSION_SERVICES;
 
 /// One call of the session's services the device's dispatch made: what to run, as whom, and
 /// where its answer goes.
@@ -497,6 +505,13 @@ pub(crate) struct ServedServices {
     /// What the dispatch refused of a press that was held for it, in its words, for the loop to
     /// show the person on its next pass.
     refused: std::sync::Mutex<Vec<String>>,
+    /// What the services offer the dispatch, as the loop last listed them: the page the device's
+    /// dispatch lists and admits calls of, offered again whenever it changes. `None` until the
+    /// services are offered at all ([`serve_services`]).
+    offered: tokio::sync::watch::Sender<Option<tilo_actions::remote::CataloguePage>>,
+    /// Whether the page leaves the seat's own providers' resources out, and the services'
+    /// revision it was last listed at: listed again only once that moved.
+    listing: std::sync::Mutex<Option<(bool, u64)>>,
 }
 
 impl ServedServices {
@@ -506,12 +521,15 @@ impl ServedServices {
         by: tilo_actions::remote::asked::AskedBy,
     ) -> std::sync::Arc<Self> {
         let (registration, _) = tokio::sync::watch::channel(Registration::Pending);
+        let (offered, _) = tokio::sync::watch::channel(None);
         std::sync::Arc::new(Self {
             calls: std::sync::Mutex::default(),
             wake,
             by,
             registration,
             refused: std::sync::Mutex::default(),
+            offered,
+            listing: std::sync::Mutex::default(),
         })
     }
 
@@ -592,8 +610,11 @@ impl ServedServices {
         )
     }
 
-    /// Answer every call the dispatch made since the last pass.
+    /// Answer every call the dispatch made since the last pass, and offer what the services
+    /// publish now where it changed: a record a service publishes after the session started (an
+    /// app's records, once they load) is listed through the dispatch as the first ones were.
     pub(crate) fn serve(&self, services: &mut Services) {
+        self.list(services);
         let calls = std::mem::take(
             &mut *self
                 .calls
@@ -632,6 +653,33 @@ impl ServedServices {
                 }
             }
         }
+    }
+
+    /// Offer the services' page again once what they publish moved and the page it makes is
+    /// another: the services' revision moves with every reading, the page only with what it lists.
+    fn list(&self, services: &Services) {
+        let mut listing = self
+            .listing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((seat_served, listed)) = listing.as_mut() else {
+            return;
+        };
+        if *listed == services.revision() {
+            return;
+        }
+        *listed = services.revision();
+        let page = services_page(services, *seat_served);
+        drop(listing);
+        self.offered.send_if_modified(|offered| {
+            let moved = offered
+                .as_ref()
+                .is_none_or(|offered| offered.revision != page.revision);
+            if moved {
+                *offered = Some(page);
+            }
+            moved
+        });
     }
 
     /// Run `request` of the services, or say what the person is shown when it waits for them.
@@ -718,7 +766,6 @@ impl ServedServices {
 /// person approves, nothing an app claims.
 struct ServicesOnDispatch {
     served: std::sync::Arc<ServedServices>,
-    page: tilo_actions::remote::CataloguePage,
     runtime: tokio::runtime::Handle,
 }
 
@@ -734,7 +781,8 @@ impl tilo_actions::remote::ActionProvider for ServicesOnDispatch {
     ) -> tilo_actions::remote::Pending<
         Result<tilo_actions::remote::CataloguePage, tilo_actions::remote::ActionCallError>,
     > {
-        tilo_actions::remote::Pending::ready(Ok(self.page.clone()))
+        let page = self.served.offered.borrow().clone().unwrap_or_default();
+        tilo_actions::remote::Pending::ready(Ok(page))
     }
 
     fn invoke(
@@ -809,16 +857,69 @@ pub(crate) fn serve_services(
         served.registration_failed("this session has no runtime to reach the device's dispatch");
         return;
     };
+    let page = services_page(services, seat_served);
+    *served
+        .listing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some((seat_served, services.revision()));
+    served.offered.send_replace(Some(page.clone()));
+    let mut changed = served.offered.subscribe();
+    changed.mark_unchanged();
+    let answering = std::sync::Arc::new(ServicesOnDispatch {
+        served: std::sync::Arc::clone(&served),
+        runtime: runtime.handle().clone(),
+    });
+    let link = link.clone();
+    runtime.spawn(async move {
+        let provided = match link
+            .provide(
+                SERVICES_PROVIDER,
+                &page,
+                answering as std::sync::Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+                tilo_action_calls::serve,
+            )
+            .await
+        {
+            Ok(provided) => provided,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "the session's services reach no device dispatch"
+                );
+                served.registration_failed(&error.to_string());
+                return;
+            }
+        };
+        // A press made before now waited for this: it goes through.
+        served.registered();
+        drop(served);
+        // Each page the loop lists from now on, in the order it listed them: the newest stands
+        // for every one it took the place of before it was offered.
+        while changed.changed().await.is_ok() {
+            let Some(page) = changed.borrow_and_update().clone() else {
+                continue;
+            };
+            if let Err(error) = provided.publish(&page).await {
+                tracing::warn!(%error, "the device's dispatch refused what the session's services offer");
+            }
+        }
+    });
+}
+
+/// What the session's services offer the device's dispatch: every action they place, each in the
+/// row of the resource it stands in, less what another provider of this device answers
+/// ([`serve_services`]). Its revision names what it lists, so a page that lists the same is the
+/// same page however often the services' readings moved.
+fn services_page(services: &Services, seat_served: bool) -> tilo_actions::remote::CataloguePage {
     let mut resources = services.resources();
     if seat_served {
         crate::settings_steps::SettingsSteps::leave_out(&mut resources);
         resources.retain(|resource| resource.id.as_str() != crate::activity_service::RESOURCE);
     }
     resources.retain(|resource| resource.id.as_str() != tilo_app_host::nearby_send::RESOURCE);
-    let placed = tilo_actions::api::survey_placed(&resources);
-    let page = tilo_actions::remote::CataloguePage {
-        revision: services.revision().to_string(),
-        rows: placed
+    let rows: Vec<tilo_actions::remote::CatalogueRow> =
+        tilo_actions::api::survey_placed(&resources)
             .into_iter()
             .map(|placed| {
                 tilo_actions::remote::CatalogueRow::for_placed_action(
@@ -827,37 +928,14 @@ pub(crate) fn serve_services(
                     placed,
                 )
             })
-            .collect(),
+            .collect();
+    let offered = serde_json::to_vec(&rows).unwrap_or_default();
+    tilo_actions::remote::CataloguePage {
+        revision: blake3::hash(&offered).to_hex().to_string(),
+        rows,
         exhausted: true,
         ..tilo_actions::remote::CataloguePage::default()
-    };
-    let provider = std::sync::Arc::new(ServicesOnDispatch {
-        served: std::sync::Arc::clone(&served),
-        page: page.clone(),
-        runtime: runtime.handle().clone(),
-    });
-    let link = link.clone();
-    runtime.spawn(async move {
-        match link
-            .provide(
-                SERVICES_PROVIDER,
-                &page,
-                provider as std::sync::Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
-                tilo_action_calls::serve,
-            )
-            .await
-        {
-            // A press made before now waited for this: it goes through.
-            Ok(_) => served.registered(),
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    "the session's services reach no device dispatch"
-                );
-                served.registration_failed(&error.to_string());
-            }
-        }
-    });
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

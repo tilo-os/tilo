@@ -730,6 +730,11 @@ pub struct SpokenFor {
 /// ([`tilo_actions::remote::session_actions::PROVIDER`]).
 pub const SHELL_PROVIDERS: &str = "session.";
 
+/// The provider a shell serves its session's services as (the apps it runs and their records, the
+/// screen, the sound): what the session publishes beside its own actions, so it is listed and
+/// admitted under the session's own app, and a path under `session` reaches both.
+pub const SESSION_SERVICES: &str = "session.services";
+
 /// The providers a shell serves under the ids apps have always called them by, each with the
 /// application the dispatch admits its calls under (the one whose window offers them). Each needs
 /// the person's seat, so the desktop session answers it: the activity the shell shows, the person's

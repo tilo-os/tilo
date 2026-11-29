@@ -1318,6 +1318,7 @@ impl Session {
                 fanout: std::sync::Arc::clone(&channels_fanout),
                 session_actions: Some(std::sync::Arc::clone(&session_actions)),
                 settings_steps: Some(std::sync::Arc::clone(&settings_steps)),
+                search: Some(std::sync::Arc::clone(&session_services)),
             },
             &notifications,
         )?;

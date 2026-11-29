@@ -8703,8 +8703,17 @@ impl ActionProvider for RuntimeActionProvider {
         if self.seat_kept_from(caller) && is_seat_provider(&request.target.provider) {
             return Pending::ready(Err(seat_refused()));
         }
-        // The device's one search, answered from its index as the caller may read it.
+        // The device's one search, answered from its index as the caller may read it. A program
+        // of the person's that the desktop's shell handed over finds what the desktop's own search
+        // finds, as the palette and the text typed on its canvas do: that ranking is the session's.
         if tilo_workspace_records::search::is_search(&request.target) {
+            let desktop = tilo_app_host::seat::SeatSearch(tilo_app_host::seat::Seat::new(
+                self.workspaces.copies().providers(),
+                tilo_rt::part().handle().clone(),
+            ));
+            if desktop.answers(caller) {
+                return tilo_workspace_records::search::serve(&desktop, caller, &request);
+            }
             let Some(search) = self.workspaces.search() else {
                 return Pending::ready(Err(ActionCallError::Unavailable {
                     reason: "this device holds no records to search".into(),

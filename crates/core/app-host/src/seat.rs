@@ -77,6 +77,7 @@ pub mod calls {
     pub const SNAPSHOT: &str = "snapshot";
     pub const READ: &str = "read";
     pub const INVOKE: &str = "invoke";
+    pub const FIND: &str = "find";
     pub const ASK: &str = "ask";
     pub const UPDATE: &str = "update";
     pub const SHOW: &str = "show";
@@ -493,6 +494,73 @@ impl tilo_actions::remote::ResourceReads for SeatReads {
                 None,
             ))
         })
+    }
+}
+
+/// The desktop's one search, as the seat's session runs it: the search its palette and the text
+/// typed on its canvas run, so a program of the person's that the seat's shell handed over finds
+/// what typing the text there finds, in that order. A program another seat's shell handed over,
+/// or any other caller, is not answered here.
+pub struct SeatSearch(pub Seat);
+
+impl SeatSearch {
+    /// Whether this search answers `caller`: a program the shell that serves the seat handed
+    /// over, while it serves it.
+    #[must_use]
+    pub fn answers(&self, caller: &ActionCaller) -> bool {
+        caller.handing_seat().is_some_and(|seat| {
+            self.0
+                .providers
+                .served_seat()
+                .is_some_and(|served| served.seat == Some(seat))
+        })
+    }
+}
+
+impl tilo_workspace_records::search::Answers for SeatSearch {
+    fn find(
+        &self,
+        caller: &ActionCaller,
+        needle: &str,
+    ) -> tilo_actions::remote::Pending<
+        Result<Vec<tilo_workspace_records::search::Found>, tilo_actions::remote::ActionCallError>,
+    > {
+        use tilo_actions::remote::ActionCallError;
+        if !self.answers(caller) {
+            return tilo_actions::remote::Pending::ready(Err(ActionCallError::NotPermitted));
+        }
+        // The person's search spans every workspace they see; anyone else's, the one it acts in.
+        let workspace = if caller.acting().is_person() {
+            None
+        } else {
+            match caller.workspace() {
+                Some(workspace) => Some(workspace.to_owned()),
+                None => {
+                    return tilo_actions::remote::Pending::ready(Err(
+                        ActionCallError::Unavailable {
+                            reason: "a search for an agent is of the workspace it works in, and \
+                                     it works in none"
+                                .to_owned(),
+                        },
+                    ));
+                }
+            }
+        };
+        let asked = self.0.call(
+            calls::PUBLISHED,
+            calls::FIND,
+            json!({"needle": needle, "workspace": workspace}),
+        );
+        let (done, answer) = tilo_actions::remote::pending();
+        self.0.runtime.spawn(async move {
+            done.complete(
+                asked
+                    .await
+                    .and_then(read::<Vec<tilo_workspace_records::search::Found>>)
+                    .map_err(|reason| ActionCallError::Unavailable { reason }),
+            );
+        });
+        answer
     }
 }
 

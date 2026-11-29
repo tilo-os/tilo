@@ -67,6 +67,9 @@ pub(crate) struct SeatParts {
     /// sessions it serves: whom the daemon's broker admits as an agent, and whether a turn's
     /// session goes.
     pub agents: Option<SeatAgents>,
+    /// The desktop's one search, which the palette and text typed on the canvas run: what a
+    /// program of the person's that this session handed over finds.
+    pub search: Option<Arc<crate::session_services::SessionServices>>,
 }
 
 /// What [`SeatParts::agents`] holds.
@@ -644,6 +647,9 @@ impl SeatProvider {
 
     /// A call of what the session's services publish.
     fn published(&self, call: &str, arguments: &Value) -> Answer {
+        if call == calls::FIND {
+            return self.find(arguments);
+        }
         let published = Arc::clone(&self.parts.published);
         let caller = arguments.get("caller");
         let caller = match (
@@ -739,6 +745,33 @@ impl SeatProvider {
     }
 }
 
+impl SeatProvider {
+    /// What the desktop's one search finds for the `needle` the call names, in the `workspace` it
+    /// names or every one the person sees: answered on the loop's pass, as the palette's search.
+    fn find(&self, arguments: &Value) -> Answer {
+        let Some(search) = self.parts.search.clone() else {
+            return Box::pin(std::future::ready(Err(
+                "this session runs no search".to_owned()
+            )));
+        };
+        let Some(needle) = arguments["needle"].as_str().map(str::to_owned) else {
+            return Box::pin(std::future::ready(Err(
+                "the search names nothing to find".to_owned()
+            )));
+        };
+        let workspace = arguments["workspace"].as_str().map(str::to_owned);
+        let (done, found) = tilo_actions::remote::pending();
+        search.find(needle, workspace, done);
+        Box::pin(async move {
+            answered(
+                found
+                    .await
+                    .ok_or("the session ended before its search answered")?,
+            )
+        })
+    }
+}
+
 impl ActionProvider for SeatProvider {
     fn query(
         &self,
@@ -826,6 +859,7 @@ mod tests {
             service_sessions: None,
             file_clipboard: None,
             agents: None,
+            search: None,
         }
     }
 

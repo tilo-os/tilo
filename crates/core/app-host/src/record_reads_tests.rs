@@ -1019,7 +1019,7 @@ async fn what_the_session_publishes_is_read_by_the_person_here_alone(
         seat: crate::seat::Seat::new(providers.clone(), tokio::runtime::Handle::current()),
         serving: Some(7),
     }));
-    providers.serve_seat(session.clone(), None);
+    providers.serve_seat(session.clone(), None, None);
     let (provider, app) = (settings_resources::PROVIDER, settings_resources::APP);
     providers
         .serve(provider, app, Reach::ThisDevice, session.clone())

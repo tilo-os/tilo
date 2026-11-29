@@ -91,6 +91,7 @@ impl Served {
             providers.serve_seat(
                 Arc::clone(&link) as Arc<dyn ActionProvider + Send + Sync>,
                 hand_over,
+                seat,
             );
             return Ok(Self {
                 provider,
@@ -98,11 +99,14 @@ impl Served {
                 providers: providers.clone(),
             });
         }
-        // The session's own actions are a turn's steps, under the session's own app; a provider
-        // of the person's seat is admitted under the app whose window offers it, as it always
-        // was; any other is the shell's. All but the first answer on this device alone.
+        // The session's own actions are a turn's steps, under the session's own app, and what its
+        // services publish stands beside them there; a provider of the person's seat is admitted
+        // under the app whose window offers it, as it always was; any other is the shell's. All
+        // but the first answer on this device alone.
         let (app, reach) = if provider == session_actions::PROVIDER {
             (session_actions::PROVIDER, Reach::Turns)
+        } else if provider == runtime_collab::wire::shell::SESSION_SERVICES {
+            (session_actions::PROVIDER, Reach::ThisDevice)
         } else if let Some(app) = runtime_collab::wire::shell::seat_app(&provider) {
             (app, Reach::ThisDevice)
         } else if let Some(app) = runtime_collab::wire::shell::person_app(&provider) {
