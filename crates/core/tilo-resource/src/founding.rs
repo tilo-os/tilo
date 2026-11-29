@@ -17,6 +17,7 @@ use automerge::transaction::{CommitOptions, Transactable as _};
 use automerge::{AutoCommit, Change, ChangeHash, ChangeMetadata, ObjType, ROOT};
 use tilo_actions::surface::{FieldType, Surface};
 use tilo_automerge::ApplyIncoming as _;
+use tilo_lock::MutexRecover as _;
 
 pub mod split;
 
@@ -101,6 +102,56 @@ pub fn structure(
     scope: Scope<'_>,
     containers: &[(String, ObjType)],
 ) -> Result<automerge::Change, automerge::AutomergeError> {
+    // A record's founding is the same change wherever and whenever it is derived: a store that
+    // judges a founding, drafts one, and reads a chain from it derives it several times, and
+    // each derivation builds a document and hashes its change. Kept, it is derived once.
+    let key = (
+        scope.workspace.to_owned(),
+        scope.kind.to_owned(),
+        scope.id.to_owned(),
+        containers.to_vec(),
+    );
+    let cached = {
+        let foundings = foundings().lock_recover();
+        foundings
+            .iter()
+            .find(|(at, _)| *at == key)
+            .map(|(_, founding)| founding.clone())
+    };
+    if let Some(founding) = cached {
+        return Ok(founding);
+    }
+    let founding = derive(scope, containers)?;
+    let mut foundings = foundings().lock_recover();
+    if foundings.len() == FOUNDINGS_KEPT {
+        foundings.pop_front();
+    }
+    foundings.push_back((key, founding.clone()));
+    drop(foundings);
+    Ok(founding)
+}
+
+/// How many foundings [`structure`] keeps.
+const FOUNDINGS_KEPT: usize = 256;
+
+/// A founding as [`structure`] derives it: its workspace, kind and id, and the containers its
+/// type declared when it was derived.
+type FoundingKey = (String, String, String, Vec<(String, ObjType)>);
+
+/// The foundings derived lately, each with what derives it, oldest first.
+type Foundings = std::collections::VecDeque<(FoundingKey, Change)>;
+
+/// The foundings derived lately.
+fn foundings() -> &'static std::sync::Mutex<Foundings> {
+    static FOUNDINGS: std::sync::OnceLock<std::sync::Mutex<Foundings>> = std::sync::OnceLock::new();
+    FOUNDINGS.get_or_init(Default::default)
+}
+
+/// [`structure`] made: the founding of `scope` from `containers`, built as the change itself.
+fn derive(
+    scope: Scope<'_>,
+    containers: &[(String, ObjType)],
+) -> Result<automerge::Change, automerge::AutomergeError> {
     let mut doc = AutoCommit::new().with_actor(scope.founding_actor());
     for (field, container) in containers {
         doc.put_object(ROOT, field.as_str(), *container)?;
@@ -148,7 +199,6 @@ pub fn chain_on(
     scope: Scope<'_>,
     version: u32,
 ) -> Result<Vec<automerge::Change>, automerge::AutomergeError> {
-    use tilo_lock::MutexRecover as _;
     let key = (
         founding.hash(),
         [scope.workspace, scope.kind, scope.id].map(str::to_owned),
