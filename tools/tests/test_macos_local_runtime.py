@@ -66,6 +66,21 @@ class LocalRuntimeTests(unittest.TestCase):
                 local.copy_checked(self.intl, self.root / 'copy', digest(self.intl))
         self.assertEqual((self.root / 'copy').stat().st_size, 0)
 
+    def test_a_runtime_manifest_is_read_and_pinned(self):
+        path = self.root / 'manifest.json'
+        record = {'format': 1, 'prefix': '/build/prefix', 'plugins': ['vpx'],
+                  'sources': [{'name': 'gstreamer', 'url': 'https://example/g', 'sha256': 'a' * 64}],
+                  'files': {'lib/libgstvpx.dylib': {'sha256': 'b' * 64, 'bytes': 7}}}
+        path.write_text(__import__('json').dumps(record))
+        manifest, sha = local.checked_manifest(path)
+        self.assertEqual(manifest, record)
+        self.assertEqual(sha, digest(path))
+        for broken in ({**record, 'format': 2}, {**record, 'files': []}, {**record, 'prefix': 4}):
+            path.write_text(__import__('json').dumps(broken))
+            if broken['format'] != 1 or not isinstance(broken['files'], dict):
+                with self.assertRaises(ValueError):
+                    local.checked_manifest(path)
+
     def test_profile_pin_and_smaller_profile_rejected(self):
         path = self.root / 'profile.json'
         path.write_text('{}')
@@ -140,40 +155,39 @@ class LocalRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'entry bound'):
             local.directory_entries(self.root, 256, time.monotonic() + 10)
 
-    def test_media_data_asset_already_pinned_as_a_notice_is_the_same_asset(self):
-        unibreak = self.root / 'libunibreak' / '1'
-        unibreak.mkdir(parents=True)
-        licence = unibreak / 'LICENCE'
+    def test_a_build_manifest_gives_its_licences_and_catalogs(self):
+        prefix = self.root / 'runtime' / 'prefix'
+        licence = prefix / 'share' / 'licenses' / 'libfoo' / 'COPYING'
+        licence.parent.mkdir(parents=True)
         licence.write_bytes(b'licence')
-        libthai = self.root / 'libthai' / '1'
-        (libthai / 'share/libthai').mkdir(parents=True)
-        (libthai / 'share/libthai/thbrk.tri').write_bytes(b'tri')
+        catalog = prefix / 'share' / 'locale' / 'de' / 'LC_MESSAGES' / 'gstreamer-1.0.mo'
+        catalog.parent.mkdir(parents=True)
+        catalog.write_bytes(b'catalog')
+        manifest = {'files': {
+            'share/licenses/libfoo/COPYING': {'sha256': digest(licence), 'bytes': 7},
+            'share/locale/de/LC_MESSAGES/gstreamer-1.0.mo': {'sha256': digest(catalog), 'bytes': 7},
+        }}
         assets = {}
-        target = local.GSTREAMER + '/Resources/Notices/libunibreak/LICENCE'
-        local.add_asset(assets, licence, target, (unibreak,))
-        locale = self.root / 'locale'
-        (locale / 'de/LC_MESSAGES').mkdir(parents=True)
-        evidence = {str(unibreak): {}, str(libthai): {}}
-        local.media_assets(assets, evidence, str(locale), time.monotonic() + 10)
-        self.assertEqual(assets[target]['source'], str(licence.resolve()))
-        self.assertIn(local.GSTREAMER + '/Resources/libthai/thbrk.tri', assets)
+        local.manifest_assets(assets, self.root / 'runtime', manifest, time.monotonic() + 10)
+        notices = local.GSTREAMER + '/Resources/Notices/libfoo/COPYING'
+        self.assertEqual(assets[notices]['source'], str(licence.resolve()))
+        self.assertIn(local.GSTREAMER + '/Resources/locale/de/LC_MESSAGES/gstreamer-1.0.mo', assets)
         self.assertIn(local.GSTREAMER + '/Resources/fontconfig/fonts.conf', assets)
 
-    def test_media_data_asset_at_a_notices_path_from_another_file_is_refused(self):
-        unibreak = self.root / 'libunibreak' / '1'
-        unibreak.mkdir(parents=True)
-        (unibreak / 'LICENCE').write_bytes(b'licence')
-        libthai = self.root / 'libthai' / '1'
-        (libthai / 'share/libthai').mkdir(parents=True)
-        (libthai / 'share/libthai/thbrk.tri').write_bytes(b'tri')
-        other = self.root / 'other-licence'
-        other.write_bytes(b'other')
-        assets = {}
-        target = local.GSTREAMER + '/Resources/Notices/libunibreak/LICENCE'
-        local.add_asset(assets, other, target, (self.root,))
-        evidence = {str(unibreak): {}, str(libthai): {}}
-        with self.assertRaisesRegex(ValueError, 'collides with a notice'):
-            local.media_assets(assets, evidence, str(self.root / 'locale'), time.monotonic() + 10)
+    def test_two_manifest_licences_at_one_target_are_refused(self):
+        prefix = self.root / 'runtime' / 'prefix'
+        first = prefix / 'share' / 'licenses' / 'libfoo' / 'COPYING'
+        first.parent.mkdir(parents=True)
+        first.write_bytes(b'one')
+        second = prefix / 'share' / 'doc' / 'libfoo' / 'COPYING'
+        second.parent.mkdir(parents=True)
+        second.write_bytes(b'two')
+        manifest = {'files': {
+            'share/licenses/libfoo/COPYING': {'sha256': digest(first), 'bytes': 3},
+            'share/doc/libfoo/COPYING': {'sha256': digest(second), 'bytes': 3},
+        }}
+        with self.assertRaisesRegex(ValueError, 'collision'):
+            local.manifest_assets({}, self.root / 'runtime', manifest, time.monotonic() + 10)
 
     def test_floor_failure_terminates_only_owned_compiler_group(self):
         with patch.object(stages, 'disk_floor', side_effect=[None, ValueError('floor')]), \

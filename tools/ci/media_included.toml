@@ -1,0 +1,128 @@
+# The GStreamer Tilo ships to apps that have no system GStreamer, and the plugin set the
+# tilolang runtime plays with: the macOS runtime carries these beside its binary
+# (dist/macos/collection_media_runtime.py), and the OS image on Linux verifies the elements Tilo
+# builds pipelines from against them (tools/ci/image_smoke.py). One list, so a codec added to one
+# platform is added to both.
+#
+# A player: nothing under the GPL and no separate encoder library or encoder plugin. H.264, HEVC,
+# AAC and MP3 decode through the system (VideoToolbox and AudioToolbox on a Mac, VA-API/software on
+# Linux); AV1, VP8 and VP9, Opus, Vorbis, FLAC and Theora through their BSD reference decoders.
+# Encoders that arrive with the owner's downloaded media-codecs extension stay out.
+
+# The plugin modules the tilolang runtime loads, by GStreamer plugin name.
+[plugins]
+# Playback itself.
+player = [
+  "coreelements", "app", "playback", "typefindfunctions", "videoconvertscale", "videofilter",
+  "deinterlace", "audioconvert", "audioresample", "autodetect", "volume", "audioparsers",
+  "videoparsersbad", "isomp4", "matroska", "subparse", "opengl",
+]
+# The reference and system decoders. `applemedia` is the Mac's VideoToolbox/AudioToolbox path;
+# Linux decodes the same codecs through its own system plugins.
+decoders = ["applemedia", "dav1d", "vpx", "opus", "vorbis", "flac", "theora", "ogg"]
+# Subtitle rendering and the Mac's audio output.
+render = ["pango", "assrender", "osxaudio"]
+# What Music needs beside a player: its library's files and the tags they carry, the sound effects
+# it offers and the network protocols its catalogue reaches.
+music = ["audiofx", "wavparse", "aiff", "asf", "id3demux", "apetag", "reqwest"]
+
+# The Linux image's own element checks (tools/ci/image_smoke.py) name these decoders of the same
+# codecs the player plugins above decode. Held to this list, so the platforms cannot list
+# different codecs; a codec added above is checked there too.
+[linux]
+software_decoders = { vpx = "vp9dec", dav1d = "dav1ddec", opus = "opusdec" }
+
+# The libraries a macOS runtime's relocated GStreamer closure may hold, by Mach-O file name. The
+# build installs exactly this closure and the review refuses one with anything more or less.
+[libraries]
+macos = [
+  "libFLAC.14.dylib", "libass.9.dylib", "libcairo.2.dylib", "libdav1d.7.dylib",
+  "libexpat.1.dylib", "libffi.7.dylib", "libfontconfig.1.dylib", "libfreetype.6.dylib",
+  "libfribidi.0.dylib", "libgio-2.0.0.dylib", "libglib-2.0.0.dylib", "libgmodule-2.0.0.dylib",
+  "libgobject-2.0.0.dylib", "libgstallocators-1.0.0.dylib", "libgstapp-1.0.0.dylib", "libgstaudio-1.0.0.dylib",
+  "libgstbase-1.0.0.dylib", "libgstcodecparsers-1.0.0.dylib", "libgstcontroller-1.0.0.dylib",
+  "libgstfft-1.0.0.dylib", "libgstgl-1.0.0.dylib", "libgstpbutils-1.0.0.dylib",
+  "libgstreamer-1.0.0.dylib", "libgstriff-1.0.0.dylib", "libgstrtp-1.0.0.dylib",
+  "libgstrtsp-1.0.0.dylib", "libgstsdp-1.0.0.dylib", "libgsttag-1.0.0.dylib",
+  "libgstvideo-1.0.0.dylib", "libharfbuzz.0.dylib", "libintl.8.dylib", "libogg.0.dylib",
+  "libopus.0.dylib", "liborc-0.4.0.dylib", "libpango-1.0.0.dylib",
+  "libpangocairo-1.0.0.dylib", "libpangoft2-1.0.0.dylib", "libpixman-1.0.dylib",
+  "libpng16.16.dylib", "libtheoradec.1.dylib", "libvorbis.0.dylib", "libvpx.9.dylib",
+  "libz.1.dylib",
+]
+
+# The source tarballs the build installs before Meson falls back for the rest: the ones GStreamer
+# pins through a git revision rather than a tarball hash, and the ones it does not carry at all.
+# The GStreamer monorepo tarball holds the rest of the closure's pins, as wrap files with a
+# sha256sum each, so this list and that one hash fix every byte the build compiles.
+[[sources]]
+name = "gstreamer"
+url = "https://gitlab.freedesktop.org/gstreamer/gstreamer/-/archive/1.28.9/gstreamer-1.28.9.tar.gz"
+sha256 = "0fdecabb02f170b78251f7b9f1b5092073f52e70ba06c92df53fe36745041db6"
+archive = "tar.gz"
+
+[[sources]]
+name = "orc"
+url = "https://gstreamer.freedesktop.org/src/orc/orc-0.4.42.tar.xz"
+sha256 = "7ec912ab59af3cc97874c456a56a8ae1eec520c385ec447e8a102b2bd122c90c"
+archive = "tar.xz"
+
+[[sources]]
+name = "libvpx"
+url = "https://github.com/webmproject/libvpx/archive/refs/tags/v1.14.1.tar.gz"
+sha256 = "901747254d80a7937c933d03bd7c5d41e8e6c883e0665fadcb172542167c7977"
+archive = "tar.gz"
+
+[[sources]]
+name = "libogg"
+url = "https://downloads.xiph.org/releases/ogg/libogg-1.3.6.tar.xz"
+sha256 = "5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061"
+archive = "tar.xz"
+
+[[sources]]
+name = "libvorbis"
+url = "https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.xz"
+sha256 = "b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b"
+archive = "tar.xz"
+
+[[sources]]
+name = "libtheora"
+url = "https://downloads.xiph.org/releases/theora/libtheora-1.1.1.tar.xz"
+sha256 = "f36da409947aa2b3dcc6af0a8c2e3144bc19db2ed547d64e9171c59c66561c61"
+archive = "tar.xz"
+
+[[sources]]
+name = "libass"
+url = "https://github.com/libass/libass/releases/download/0.17.4/libass-0.17.4.tar.xz"
+sha256 = "78f1179b838d025e9c26e8fef33f8092f65611444ffa1bfc0cfac6a33511a05a"
+archive = "tar.xz"
+
+[[sources]]
+name = "pkgconf"
+url = "https://distfiles.ariadne.space/pkgconf/pkgconf-2.3.0.tar.xz"
+sha256 = "3a9080ac51d03615e7c1910a0a2a8df08424892b5f13b0628a204d3fcce0ea8b"
+archive = "tar.xz"
+
+[[sources]]
+name = "gst-plugins-rs"
+url = "https://gitlab.freedesktop.org/gstreamer/gst-plugins-rs/-/archive/gstreamer-1.28.9/gst-plugins-rs-gstreamer-1.28.9.tar.gz"
+sha256 = "b7560160850558d9fc3a85a57cec44914ae3be832ce8dc0eb966b4064d6b7ae9"
+archive = "tar.gz"
+
+[[sources]]
+name = "flex"
+url = "https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz"
+sha256 = "e87aae032bf07c26f85ac0ed3250998c37621d95f8bd748b31f15b33c45ee995"
+archive = "tar.gz"
+
+[[sources]]
+name = "gperf"
+url = "https://ftp.gnu.org/gnu/gperf/gperf-3.1.tar.gz"
+sha256 = "588546b945bba4b70b6a3a616e80b4ab466e3f33024a352fc2198112cdbb3ae2"
+archive = "tar.gz"
+
+[[sources]]
+name = "dav1d"
+url = "https://download.videolan.org/pub/videolan/dav1d/1.4.1/dav1d-1.4.1.tar.xz"
+sha256 = "8d407dd5fe7986413c937b14e67f36aebd06e1fa5cfec679d10e548476f2d5f8"
+archive = "tar.xz"

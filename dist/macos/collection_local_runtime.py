@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Relocate a reviewed GStreamer closure beside the binary that loads it.
 
-`tilolang` records the closure tilolang-process and GStreamer's scanner load from
-this Mac's Homebrew, refuses one that differs from the reviewed lists, and
-stages it as the tilolang runtime's libraries (`lib/gstreamer/`).
-`plan`/`stage`/`verify` stage the pinned private macOS 27 helper payload.
+`tilolang` takes the GStreamer a build made from pinned sources (tools/ci/macos/gstreamer_runtime.py):
+its manifest names and hashes every installed file, `tilolang` refuses a closure that differs
+from the reviewed lists or the manifest, and stages it as the tilolang runtime's libraries
+(`lib/gstreamer/`). `plan`/`stage`/`verify` stage the pinned private macOS 27 helper payload.
 Neither signs or executes what it stages.
 """
 from __future__ import annotations
@@ -22,8 +22,8 @@ import time
 
 from collection import check_receipt, digest, transaction, write_receipt
 from collection_native import machos, run, system_library
-from collection_runtime import (bounded_hash, directory_entries, expand, formula_evidence, image_info,
-                                regular_file, remaining, resolve_load, version)
+from collection_runtime import (bounded_hash, directory_entries, expand, image_info, regular_file,
+                                remaining, resolve_load, version)
 from collection_stages import bounded_build
 
 HERE = Path(__file__).resolve().parent
@@ -94,7 +94,7 @@ def inspect_inputs(profile, deadline):
     return result
 
 
-def relocation_map(images, shim=SHIM):
+def relocation_map(images, shim=SHIM, at=lambda value: value, bases=()):
     """Resolve each edge in helper and scanner contexts, refusing ambiguity."""
     intl = [key for key in images if Path(key).name == 'libintl.8.dylib']
     if len(intl) != 1:
@@ -109,15 +109,17 @@ def relocation_map(images, shim=SHIM):
             if system_library(old):
                 continue
             if old.startswith('/'):
-                resolved = str(Path(old).resolve(strict=True))
+                resolved = str(Path(at(old)).resolve(strict=True))
             else:
                 if not executables:
                     raise ValueError('contextual source load needs explicit executable contexts')
                 targets = set()
                 for executable in executables:
-                    bases = [expand(p, Path(source), executable) for p in item['slices']['arm64']['rpaths']]
-                    bases += [expand(p, executable, executable) for p in images[str(executable)]['slices']['arm64']['rpaths']]
-                    targets.add(str(resolve_load(old, Path(source), executable, bases, allowed)))
+                    context = [expand(at(p), Path(source), executable) for p in item['slices']['arm64']['rpaths']]
+                    context += [expand(at(p), executable, executable)
+                                for p in images[str(executable)]['slices']['arm64']['rpaths']]
+                    context += [Path(base) for base in bases]
+                    targets.add(str(resolve_load(old, Path(source), executable, context, allowed)))
                 if len(targets) != 1:
                     raise ValueError('helper/scanner dependency resolution differs')
                 resolved = targets.pop()
@@ -356,16 +358,53 @@ def stage(out, plan, guard, resume=False):
                       'not_an_app_or_installer': True})
 
 
-def record_closure(binary, plugins, deadline):
-    """The images `binary` and GStreamer's plugin scanner load with `plugins`, by canonical path,
-    resolved in the context of both executables as the relocation is."""
-    gst = (HOMEBREW / 'opt/gstreamer').resolve(strict=True)
-    folder = gst / 'lib/gstreamer-1.0'
+def checked_manifest(path, limit=64 * 1024**2):
+    """The runtime build's manifest, and its SHA-256: the sources it was built from, the plugins it
+    installed, and every installed file's hash."""
+    path = regular_file(path, limit)
+    with path.open('rb') as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('runtime manifest exceeds its byte bound')
+    record = json.loads(data)
+    if (record.get('format') != 1 or not isinstance(record.get('files'), dict) or
+            not isinstance(record.get('plugins'), list) or not isinstance(record.get('sources'), list)):
+        raise ValueError('runtime manifest is not the reviewed format')
+    return record, hashlib.sha256(data).hexdigest()
+
+
+def manifest_closure(binary, runtime, manifest, plugins, libraries, deadline):
+    """The images `binary`, GStreamer's plugin scanner and `plugins` load from the build under
+    `runtime`, every one named and hashed by the build's own manifest, resolved in the context of
+    both executables as the relocation is."""
+    prefix = (runtime / 'prefix').resolve(strict=True)
+    files = manifest['files']
+    if len(files) > 200_000:
+        raise ValueError('runtime manifest names too many files')
+    for relative in sorted(files):
+        path = regular_file(prefix / relative, LIMIT, (prefix,))
+        info = files[relative]
+        if path.stat().st_size != info.get('bytes') or \
+                bounded_hash(path, LIMIT, deadline) != info.get('sha256'):
+            raise ValueError(f'runtime file changed: {relative}')
+    # The build recorded the prefix it installed at. Its load commands name that path; the same
+    # files are read from where this job was given them, so resolution maps one to the other while
+    # the load commands stay as built for the relocation to rewrite.
+    installed = manifest.get('prefix', '')
+    if not isinstance(installed, str) or not installed.startswith('/'):
+        raise ValueError('runtime manifest names no build prefix')
+    local_prefix = str(prefix)
+
+    def at_local_prefix(value):
+        if value == installed or value.startswith(installed + '/'):
+            return local_prefix + value[len(installed):]
+        return value
+    folder = prefix / 'lib/gstreamer-1.0'
     missing = sorted(name for name in plugins if not (folder / name).is_file())
     if missing:
         raise ValueError('reviewed plugins are not installed: ' + ', '.join(missing))
     executables = [binary.resolve(strict=True),
-                   (gst / 'libexec/gstreamer-1.0/gst-plugin-scanner').resolve(strict=True)]
+                   (prefix / 'libexec/gstreamer-1.0/gst-plugin-scanner').resolve(strict=True)]
     roots = executables + [(folder / name).resolve(strict=True) for name in sorted(plugins)]
     images = {}
 
@@ -373,6 +412,9 @@ def record_closure(binary, plugins, deadline):
         if str(path) not in images:
             if len(images) >= 512:
                 raise ValueError('closure image bound reached')
+            relative = str(path.relative_to(prefix)) if path.is_relative_to(prefix) else None
+            if path != executables[0] and (relative is None or relative not in files):
+                raise ValueError(f'closure image not named by the build manifest: {path.name}')
             images[str(path)] = image_info(path, 'arm64', min(15, remaining(deadline)))
         return images[str(path)]['slices']['arm64']
 
@@ -385,40 +427,34 @@ def record_closure(binary, plugins, deadline):
             continue
         seen.add((path, executable))
         arch = facts(path)
-        bases = [expand(p, path, executable) for p in arch['rpaths']]
-        bases += [expand(p, executable, executable) for p in facts(executable)['rpaths']]
+        bases = [expand(at_local_prefix(p), path, executable) for p in arch['rpaths']]
+        bases += [expand(at_local_prefix(p), executable, executable)
+                  for p in facts(executable)['rpaths']]
+        # A relocatable install names its libraries through `@rpath`; the build carries them in
+        # the prefix's `lib`, which is where a run beside the build finds them too.
+        bases += [prefix / 'lib', path.parent]
         for edge in arch['dependencies']:
-            target = resolve_load(edge['load'], path, executable, bases, (HOMEBREW,))
+            target = resolve_load(at_local_prefix(edge['load']), path, executable, bases, (prefix,))
             if target:
                 queue.append((target, executable))
-    return roots, images
-
-
-def tilolang_closure(binary, out, plugins, libraries, packages):
-    """Stage `binary` (an arm64 tilolang-process) at `out/bin/` and the reviewed GStreamer closure it
-    and the scanner load at `out/lib/gstreamer/`, every load relative to its loader. Fails on an
-    image or package the reviewed lists do not name, or one they name that is missing."""
-    deadline = time.monotonic() + 300
-    roots, images = record_closure(Path(binary), plugins, deadline)
     found = {Path(path).name for path in images} - {roots[0].name, roots[1].name} - set(plugins)
-    differences = []
     if found != set(libraries):
-        differences.append('libraries: unreviewed '
-                           f'{sorted(found - set(libraries))}, missing {sorted(set(libraries) - found)}')
-    evidence = {}
-    for path in images:
-        if Path(path) == roots[0]:
-            continue
-        record = formula_evidence(Path(path), (HOMEBREW,), deadline)
-        if not record:
-            raise ValueError(f'no Homebrew package evidence for {Path(path).name}')
-        evidence[record['package_root']] = record
-    names = {Path(root).parent.name for root in evidence}
-    if names != set(packages) or len(names) != len(evidence):
-        differences.append('packages: unreviewed '
-                           f'{sorted(names - set(packages))}, missing {sorted(set(packages) - names)}')
-    if differences:
-        raise ValueError('the closure differs from the reviewed ' + '; '.join(differences))
+        raise ValueError('the closure differs from the reviewed libraries: unreviewed '
+                         f'{sorted(found - set(libraries))}, missing {sorted(set(libraries) - found)}')
+    return roots, images, at_local_prefix
+
+
+def tilolang_closure(binary, out, runtime, plugins, libraries):
+    """Stage `binary` (an arm64 tilolang-process) at `out/bin/` and the reviewed GStreamer closure it
+    and the scanner load at `out/lib/gstreamer/`, every load relative to its loader. The closure is
+    the build `runtime` holds, from its pinned sources: an image the manifest does not name, or one
+    the reviewed lists do not, is refused."""
+    deadline = time.monotonic() + 300
+    manifest, manifest_sha = checked_manifest(runtime / 'manifest.json')
+    if set(manifest['plugins']) != {Path(name).stem.removeprefix('libgst') for name in plugins}:
+        raise ValueError('the build manifest installs another plugin set than the reviewed one')
+    roots, images, at_local_prefix = manifest_closure(
+        Path(binary), runtime, manifest, plugins, libraries, deadline)
     for source, item in images.items():
         path = Path(source)
         item['destination'] = ('bin/' + path.name if path == roots[0] else
@@ -427,12 +463,14 @@ def tilolang_closure(binary, out, plugins, libraries, packages):
                                GSTREAMER + '/Frameworks/' + path.name)
     if len({item['destination'].casefold() for item in images.values()} | {TILOLANG_SHIM.casefold()}) != len(images) + 1:
         raise ValueError('case-insensitive runtime filename collision')
-    intl = relocation_map(images, TILOLANG_SHIM)
-    assets, prefixes = resources({'packages': evidence}, deadline, packages=None, into=GSTREAMER)
-    media_assets(assets, evidence, prefixes['gstreamer'], deadline)
+    intl = relocation_map(images, TILOLANG_SHIM, at_local_prefix,
+                          ((runtime / 'prefix' / 'lib').resolve(),))
+    assets = {}
+    manifest_assets(assets, runtime, manifest, deadline)
+    prefixes = {'glib': str((runtime / 'prefix/share/locale').resolve()),
+                'gstreamer': str((runtime / 'prefix/share/locale').resolve())}
     plan = {'images': images, 'assets': assets, 'locale_prefixes': prefixes, 'intl': intl,
-            'profile_sha256': hashlib.sha256(json.dumps(
-                {Path(k).name: v['sha256'] for k, v in images.items()}, sort_keys=True).encode()).hexdigest(),
+            'profile_sha256': manifest_sha,
             'adapter_sources': {'local_runtime_intl.c': digest(HERE / 'local_runtime_intl.c')},
             'extended_locale_catalogs': True, 'media_data': True}
     out.mkdir(parents=True)
@@ -455,42 +493,34 @@ def tilolang_closure(binary, out, plugins, libraries, packages):
         (out / relative).chmod(0o644)
     compile_adapters(out, plan, None, shim=TILOLANG_SHIM, launcher=None)
     records = inspect_payload(out, plan, shim=TILOLANG_SHIM, launcher=None)
-    # What was reviewed and built, by name and hash, sealed with the runtime it describes.
+    # What was built, by name and hash, sealed with the runtime it describes.
     receipt = {'images': {item['destination']: item['sha256'] for item in images.values()},
-               'packages': {Path(root).parent.name: {'version': record['version'],
-                                                     'receipt_sha256': record['receipt_sha256']}
-                            for root, record in evidence.items()},
+               'manifest_sha256': manifest_sha,
+               'sources': manifest['sources'],
                'staged': {relative: facts['sha256'] for relative, facts in records.items()}}
     (out / GSTREAMER / 'Resources/closure.json').write_text(json.dumps(receipt, indent=1, sort_keys=True))
 
 
-def media_assets(assets, evidence, gst_locale, deadline):
-    """Subtitles' dictionary and notice, the bundle's font configuration, and the plugin sets'
-    message catalogs."""
+def manifest_assets(assets, runtime, manifest, deadline):
+    """The bundle's font configuration, the build's licences and the plugin sets' message
+    catalogs."""
     import collection_app_runtime as app
-    import collection_media_runtime as media
-    packages = {Path(root).parent.name: Path(root) for root in evidence}
-    for name, relative in media.DATA.items():
-        target = ('Resources/libthai/thbrk.tri' if name == 'libthai' else
-                  'Resources/Notices/libunibreak/LICENCE')
-        source = packages[name] / relative
-        # The notice pass pinned the package's own licence where it stands already, so the same
-        # file is the same asset: another file at that path is a real collision the pass refuses.
-        pinned = assets.get(f'{GSTREAMER}/{target}')
-        if pinned is not None:
-            if Path(pinned['source']) != source.resolve(strict=True):
-                raise ValueError(f'a data asset collides with a notice: {target}')
-            continue
-        add_asset(assets, source, f'{GSTREAMER}/{target}', (packages[name],), deadline)
+    prefix = (runtime / 'prefix').resolve(strict=True)
     config = HERE / 'local_media_fonts.conf'
     add_asset(assets, config, GSTREAMER + '/Resources/fontconfig/fonts.conf', (HERE,), deadline)
-    locale = Path(gst_locale)
-    for messages in sorted(locale.glob('*/LC_MESSAGES')):
-        for domain in sorted(app.DOMAINS):
-            source = messages / (domain + '.mo')
-            if source.is_file() and not source.is_symlink():
-                add_asset(assets, source, f'{GSTREAMER}/Resources/locale/{source.relative_to(locale)}',
-                          (locale,), deadline)
+    domains = set(app.DOMAINS) | {'gstreamer-1.0', 'gst-plugins-base-1.0'}
+    for relative in sorted(manifest['files']):
+        path = Path(relative)
+        if path.parts[:2] in {('share', 'doc'), ('share', 'licenses'), ('share', 'licence')}:
+            name = path.parts[2] if len(path.parts) > 2 else 'build'
+            add_asset(assets, prefix / relative,
+                      f'{GSTREAMER}/Resources/Notices/{name}/{path.name}', (prefix,), deadline)
+            continue
+        match = re.fullmatch(r'share/locale/(.+)/LC_MESSAGES/([^/]+)\.mo', relative)
+        if match and match.group(2) in domains:
+            add_asset(assets, prefix / relative,
+                      f'{GSTREAMER}/Resources/locale/{match.group(1)}/LC_MESSAGES/'
+                      f'{match.group(2)}.mo', (prefix,), deadline)
 
 
 def main(argv=None):
@@ -500,16 +530,17 @@ def main(argv=None):
     parser.add_argument('--profile-sha256')
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--out', type=Path)
+    parser.add_argument('--runtime', type=Path)
     parser.add_argument('--compiler-guard', type=Path)
     parser.add_argument('--resume', action='store_true')
     args = parser.parse_args(argv)
     try:
         if args.stage == 'tilolang':
             import collection_media_runtime as media
-            if not args.binary or not args.out:
-                raise ValueError('tilolang takes --binary and --out')
-            tilolang_closure(args.binary, args.out, media.TILOLANG_PLUGINS,
-                             media.TILOLANG_LIBRARIES, media.TILOLANG_PACKAGES)
+            if not args.binary or not args.out or not args.runtime:
+                raise ValueError('tilolang takes --binary, --runtime and --out')
+            tilolang_closure(args.binary, args.out, args.runtime, media.TILOLANG_PLUGINS,
+                             media.TILOLANG_LIBRARIES)
             print(json.dumps({'status': 'staged', 'out': str(args.out)}))
             return 0
         if not args.profile or not args.profile_sha256:

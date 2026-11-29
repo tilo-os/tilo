@@ -30,9 +30,10 @@ The tilolang runtime every tilolang app runs on is a registry runtime package
 its arm64 slice decodes video with (nothing under the GPL and no encoder of
 its own: VideoToolbox and AudioToolbox through applemedia, and the BSD
 reference decoders for AV1, VP8/VP9, Opus, Vorbis, FLAC and Theora),
-relocated from the building Mac's Homebrew (`collection_local_runtime.py
-tilolang`, which refuses a closure that differs from the reviewed lists in
-`collection_media_runtime.py`). The daemon installs the package Tilo.app
+relocated from the GStreamer `tools/ci/macos/gstreamer_runtime.py` builds from
+the pinned sources in `tools/ci/media_included.toml` (`collection_local_runtime.py
+tilolang`, which refuses a closure that differs from the reviewed lists there or
+from the build's own manifest). The daemon installs the package Tilo.app
 carries on its first start, through the installer the Store uses: the
 architecture and publisher checks apply, and a Mac trusts only the publishers
 its Tilo.app lists. Later versions arrive from the registry.
