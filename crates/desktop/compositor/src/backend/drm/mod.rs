@@ -26,7 +26,7 @@ mod wake_check;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -51,7 +51,7 @@ use smithay::backend::renderer::element::{RenderElement, RenderElementStates};
 use smithay::backend::renderer::gles::{Capability, GlesRenderer};
 use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
 use smithay::backend::renderer::multigpu::{GpuManager, MultiRenderer};
-use smithay::backend::session::libseat::LibSeatSession;
+use smithay::backend::session::libseat::{LibSeatSession, LibSeatSessionNotifier};
 use smithay::backend::session::{Event as SessionEvent, Session as _};
 use smithay::backend::udev::{self, UdevBackend, UdevEvent};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
@@ -419,6 +419,49 @@ fn renderer_for(
     .map_err(|error| failed("renderer", error))
 }
 
+/// The seat a login was handed, taken: its session, and the GPU that drives its displays opened
+/// through it, so this login's descriptor is the display's master. Taken before anything else in
+/// the process opens a GPU: a driver that opens the display's node itself (Mesa's EGL on a GPU
+/// with no render node, as QEMU's 2D virtio GPU is) becomes its master when nobody holds it, and
+/// the seat could not make its own descriptor the master after that.
+pub struct Seat {
+    session: LibSeatSession,
+    notifier: LibSeatSessionNotifier,
+    udev: UdevBackend,
+    /// The primary GPU's node and the descriptor the seat opened it with.
+    primary: (PathBuf, OwnedFd),
+}
+
+impl Seat {
+    /// Take the seat this login was handed, and open its primary GPU through it.
+    ///
+    /// # Errors
+    /// The seat, its devices or its GPU could not be taken.
+    pub fn take() -> Result<Self, BackendError> {
+        let (mut session, notifier) = LibSeatSession::new().map_err(|error| {
+            let failure = seat_diag::diagnose_live(format!("{error:?}"));
+            BackendError(failure.to_string())
+        })?;
+        let udev = UdevBackend::new(session.seat()).map_err(|error| failed("udev", error))?;
+        let path = primary_gpu(&session.seat(), &udev)?;
+        let fd = session
+            .open(&path, GPU_OPEN_FLAGS)
+            .map_err(|error| failed(&format!("open {}", path.display()), error))?;
+        Ok(Self {
+            session,
+            notifier,
+            udev,
+            primary: (path, fd),
+        })
+    }
+}
+
+/// How a GPU's node is opened through the seat.
+const GPU_OPEN_FLAGS: OFlags = OFlags::RDWR
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NOCTTY)
+    .union(OFlags::NONBLOCK);
+
 /// The TTY backend. Created by [`DrmBackend::start`], which registers the session, udev, libinput
 /// and the GPU in the compositor's loop.
 pub struct DrmBackend {
@@ -429,16 +472,19 @@ pub struct DrmBackend {
 }
 
 impl DrmBackend {
-    /// Take the seat, light the primary GPU's connected outputs and read the seat's input devices.
+    /// Light the primary GPU's connected outputs on the `taken` seat and read its input devices.
     pub fn start(
         handle: &LoopHandle<'static, LoopData>,
         state: &mut State,
         config: DisplayConfig,
+        taken: Seat,
     ) -> Result<Self, Error> {
-        let (session, notifier) = LibSeatSession::new().map_err(|error| {
-            let failure = seat_diag::diagnose_live(format!("{error:?}"));
-            BackendError(failure.to_string())
-        })?;
+        let Seat {
+            session,
+            notifier,
+            udev,
+            primary: (gpu_path, primary_fd),
+        } = taken;
         let seat = session.seat();
         let following_restart = config.following_restart;
         let restart_handover = config.restart_handover;
@@ -466,9 +512,7 @@ impl DrmBackend {
             phase: PhaseWindow::default(),
         }));
 
-        let udev = UdevBackend::new(&seat).map_err(|error| failed("udev", error))?;
-        let gpu_path = primary_gpu(&seat, &udev)?;
-        drive_primary(handle, &inner, state, &gpu_path)?;
+        drive_primary(handle, &inner, state, &gpu_path, primary_fd)?;
         // The other GPUs drive their displays; one that cannot be opened leaves the rest working.
         let others =
             devices::filter_kms_nodes(udev.device_list().map(|(_, path)| path.to_path_buf()));
@@ -1615,8 +1659,9 @@ fn drive_primary(
     inner: &Rc<RefCell<Inner>>,
     state: &mut State,
     path: &Path,
+    opened: OwnedFd,
 ) -> Result<(), BackendError> {
-    let primary = open_gpu(handle, inner, path)?;
+    let primary = drive_gpu(handle, inner, path, opened)?;
     let mut inner = inner.borrow_mut();
     inner.primary = Some(primary.render);
     let formats = inner
@@ -1704,6 +1749,7 @@ fn primary_gpu(seat: &str, udev: &UdevBackend) -> Result<PathBuf, BackendError> 
         .ok_or_else(|| BackendError(format!("no KMS device on seat {seat}")))
 }
 
+/// Open the GPU at `path` through the seat and drive its displays.
 fn open_gpu(
     handle: &LoopHandle<'static, LoopData>,
     inner: &Rc<RefCell<Inner>>,
@@ -1712,11 +1758,18 @@ fn open_gpu(
     let fd = inner
         .borrow_mut()
         .session
-        .open(
-            path,
-            OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
-        )
+        .open(path, GPU_OPEN_FLAGS)
         .map_err(|error| failed(&format!("open {}", path.display()), error))?;
+    drive_gpu(handle, inner, path, fd)
+}
+
+/// Drive the displays of the GPU at `path`, which the seat opened as `fd`.
+fn drive_gpu(
+    handle: &LoopHandle<'static, LoopData>,
+    inner: &Rc<RefCell<Inner>>,
+    path: &Path,
+    fd: OwnedFd,
+) -> Result<Gpu, BackendError> {
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
     let node = DrmNode::from_file(fd.clone()).map_err(|error| failed("DRM node", error))?;
     let render = node

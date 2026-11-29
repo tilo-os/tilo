@@ -123,8 +123,12 @@ fn start(
                 .and_then(|window| Compositor::nested(Box::new(StackPolicy), &config, window))
                 .map_err(|error| error.to_string())
         }
-        "drm" => Compositor::drm(Box::new(StackPolicy), DisplayConfig::default())
-            .map_err(|error| error.to_string()),
+        "drm" => tilo_compositor::backend::Seat::take()
+            .map_err(|error| error.to_string())
+            .and_then(|seat| {
+                Compositor::drm(Box::new(StackPolicy), DisplayConfig::default(), seat)
+                    .map_err(|error| error.to_string())
+            }),
         other => Err(format!("unknown backend {other} (nested, drm, headless)")),
     }
 }

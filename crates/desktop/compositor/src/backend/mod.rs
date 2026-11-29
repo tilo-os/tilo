@@ -13,7 +13,7 @@ use crate::state::State;
 
 pub use drm::input_config::InputConfig;
 pub use drm::tablet::TabletConfig;
-pub use drm::{DisplayConfig, DrmBackend};
+pub use drm::{DisplayConfig, DrmBackend, Seat};
 pub use headless::HeadlessBackend;
 pub use nested::{HostWindow, NestedBackend, NestedConfig};
 use tilo_session_core::surface::{BackdropImage, BackdropRequest};

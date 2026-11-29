@@ -2547,7 +2547,12 @@ impl Session {
     /// # Errors
     /// The compositor did not start.
     pub fn drm(options: Options, config: DisplayConfig) -> Result<Self, crate::Error> {
-        let mut session = Self::new(options, |policy| Compositor::drm(policy, config))?;
+        // The display is the seat's to hand this login: it is taken first, so the descriptor the
+        // seat opens is its master. The session builds its surfaces' renderers before its
+        // compositor, and on a GPU with no render node their driver opens the display's node
+        // itself, which would make that descriptor the master in the seat's place.
+        let seat = tilo_compositor::backend::Seat::take().map_err(Error::from)?;
+        let mut session = Self::new(options, |policy| Compositor::drm(policy, config, seat))?;
         session.warm()?;
         Ok(session)
     }

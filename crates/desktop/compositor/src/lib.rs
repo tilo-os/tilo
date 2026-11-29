@@ -527,13 +527,17 @@ impl Compositor {
         })
     }
 
-    /// A compositor on a bare TTY (see [`backend::drm`]).
+    /// A compositor on a bare TTY (see [`backend::drm`]), on the seat the login was handed and
+    /// its caller took ([`backend::Seat::take`]) before it opened any GPU of its own.
     pub fn drm(
         policy: Box<dyn WindowPolicy>,
         config: backend::DisplayConfig,
+        seat: backend::Seat,
     ) -> Result<Self, Error> {
         Self::new(policy, |handle, state| {
-            Ok(Box::new(backend::DrmBackend::start(handle, state, config)?))
+            Ok(Box::new(backend::DrmBackend::start(
+                handle, state, config, seat,
+            )?))
         })
     }
 
