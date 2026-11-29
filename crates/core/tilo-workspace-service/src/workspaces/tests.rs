@@ -432,6 +432,12 @@ async fn view_read_policy_requires_current_certified_person_and_observes_revocat
         .enter(&created.workspace, (&member, &member_key))
         .await
         .expect("the person's further device lists itself");
+    // A make answers before the keys that seal its records are opened, so the host may hold none
+    // of them yet: it opens the workspace's own channel here, as its first sealed write would.
+    assert!(
+        workspaces.join_keys(&created.workspace).await,
+        "the host holds the keys that open the workspace's own channel"
+    );
     let caller = Caller::authenticated(member.user_public_key, member.device_public_key);
     let policy = workspaces
         .resource_view_policy(created.workspace_id, &caller, "so.tilo.chat", "")
