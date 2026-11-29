@@ -1221,6 +1221,34 @@ pub async fn enroll(
     enter(workspaces, &cert, endpoint, relay).await
 }
 
+/// [`enroll`], once the servers' document reads here: a server that starts again before its copy
+/// of the document has opened (its keys still on their way from the person's other devices) waits
+/// for the document's next write or governance change rather than reading it as missing.
+///
+/// # Errors
+/// As [`enroll`], or the workspace service ended before the document read.
+pub async fn write_own_entry_when_it_reads(
+    workspaces: &Workspaces,
+    endpoint: &iroh_base::EndpointAddr,
+    relay: Option<&str>,
+) -> Result<(), String> {
+    use tokio::sync::broadcast::error::RecvError;
+    let admin = person_workspace_id(&workspaces.device_cert().user_public_key);
+    // Subscribed before the first look, so a write landing in between is not missed.
+    let mut writes = workspaces.document_writes();
+    let mut governance = workspaces.governance_changes();
+    while workspaces.record_arriving(&admin, SERVERS).await {
+        let ended = tokio::select! {
+            write = writes.recv() => matches!(write, Err(RecvError::Closed)),
+            change = governance.recv() => matches!(change, Err(RecvError::Closed)),
+        };
+        if ended {
+            return Err("the workspace service ended before the servers' document read".into());
+        }
+    }
+    enroll(workspaces, endpoint, relay).await
+}
+
 /// Enter the server `server`, dialled at `endpoint`, among this device's
 /// person's servers: the devices that have the Servers workspace then hand it
 /// the workspace as they hand it every server the document names. A retired

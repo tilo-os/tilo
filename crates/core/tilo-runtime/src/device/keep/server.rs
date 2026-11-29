@@ -609,14 +609,26 @@ impl Server {
                 // Its entry names the packet relay it is reached through, beside the address
                 // it is dialled at, as its endpoint advertises it: a page has no UDP socket
                 // and reaches it only through one.
+                // A restart reads the document only once its copy opens again, which waits on
+                // the keys the person's other devices hand it: the server serves meanwhile, and
+                // writes its entry when it reads.
                 let relay = endpoint.addr().relay_urls().next().map(ToString::to_string);
-                tilo_workspace_service::workspaces::servers::enroll(
-                    &hosted,
-                    &endpoint.addr(),
-                    relay.as_deref(),
-                )
-                .await
-                .map_err(|error| ServerError::Identity(format!("Servers workspace: {error}")))?;
+                let (entering, addr) = (hosted.clone(), endpoint.addr());
+                push_background_task(
+                    &background_tasks,
+                    tokio::spawn(async move {
+                        if let Err(error) =
+                            tilo_workspace_service::workspaces::servers::write_own_entry_when_it_reads(
+                                &entering,
+                                &addr,
+                                relay.as_deref(),
+                            )
+                            .await
+                        {
+                            tracing::error!(%error, "this server's entry among its person's servers is not current");
+                        }
+                    }),
+                );
             }
         }
         // What this device is, and what the person's servers are told to
