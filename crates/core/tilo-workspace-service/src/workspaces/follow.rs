@@ -679,6 +679,13 @@ impl Workspaces {
         .with_store(Arc::clone(&self.inner.store))
         .announcing(announcing);
         link.drop_refused_workspace_changes().await;
+        // The frames the store keeps of the workspace from now on are kept in its change log,
+        // flushed with whatever else a write changed.
+        if workspace.member.is_none() {
+            self.inner
+                .store_files
+                .keep_in(workspace.workspace_id(), workspace.resources.change_log());
+        }
         // The instance this workspace is served with, which a workspace served already keeps:
         // the devices attached to it are on the stream this host publishes on, and stay there.
         let link = self.inner.direct.serve(link)?;

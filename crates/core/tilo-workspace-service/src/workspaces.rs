@@ -170,6 +170,7 @@ mod revocations;
 mod wanted_keys;
 pub use own::OwnWorkspaceOffer;
 pub(crate) mod sealed_documents;
+mod store_frames;
 /// How a workspace service holds a workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
@@ -1188,6 +1189,8 @@ struct WorkspacesInner {
     /// The sealed history of every workspace hosted here, which their
     /// member devices catch up from over the direct link.
     store: Arc<tilo_peer_state::store::Store>,
+    /// The store's files: a hosted workspace's frames are appended through its change log.
+    store_files: Arc<store_frames::StoreFiles>,
     /// The direct links of the workspaces hosted here, one per workspace,
     /// answering a device's dial by the workspace it names.
     direct: tilo_peer_state::direct::Serving,
@@ -1826,8 +1829,15 @@ impl Workspaces {
                 &action_service,
             ));
         }
-        let store =
-            LinkStore::open(store, Appetite::StoreAll).map_err(|error| error.to_string())?;
+        // What a part that stopped flushed of the store's frames to a workspace's change log is
+        // in the store's files before the store reads them.
+        store_frames::take_into_segments(&dir, &store)?;
+        let store_files = Arc::new(store_frames::StoreFiles::new(store));
+        let store = LinkStore::open_on(
+            Arc::clone(&store_files) as Arc<dyn tilo_peer_state::store::Backend>,
+            Appetite::StoreAll,
+        )
+        .map_err(|error| error.to_string())?;
         // What a host from before the device store kept in its own store of
         // changes moves into this one, once, before any workspace is served.
         if let Some(state_root) = dir.parent() {
@@ -1871,6 +1881,7 @@ impl Workspaces {
                 kept_workspaces: tokio::sync::watch::channel(0).0,
                 mode: std::sync::RwLock::new(None),
                 store,
+                store_files,
                 direct,
                 link_remotes: std::sync::Mutex::default(),
                 listing_themselves: std::sync::Mutex::default(),
