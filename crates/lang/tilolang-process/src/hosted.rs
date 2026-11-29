@@ -3305,9 +3305,7 @@ impl Hosted {
         }
         // After what the person did before asking is written: an undo takes back their last
         // step, typing they did just before it included.
-        for asked in self.instance.take_history() {
-            changed |= self.take_step(&asked);
-        }
+        changed |= self.take_steps();
         // Where the person is, who is in a call and whether they write there, as the views now
         // stand.
         let connection = &self.connection;
@@ -3784,6 +3782,17 @@ impl Hosted {
                     &made.id_string(),
                 ));
         }
+    }
+
+    /// Each undo and redo the person asked for, in order, carried out under the call they signed
+    /// for it. Whether what the instance holds changed.
+    fn take_steps(&mut self) -> bool {
+        let mut took = false;
+        while let Some(asked) = self.instance.take_history() {
+            took |= self.take_step(&asked);
+            self.instance.asked_ran();
+        }
+        took
     }
 
     /// One history ask carried out on the store: the person's step taken back or brought back,
@@ -5633,6 +5642,7 @@ impl Hosted {
         // runs when the broker delivers it back.
         if address.action == tilo_action_services::approved_checks::ACTION_ID {
             self.dispatch_press(&address, argument.as_deref());
+            self.instance.asked_ran();
             self.instance.press_ran(press);
             return true;
         }
@@ -5650,8 +5660,12 @@ impl Hosted {
             );
         }
         let ran = self.invoke(&address, argument.as_deref(), &invoker, None);
-        if let Some(invocation) = call {
+        if call.is_some() {
             self.press_line().end();
+        }
+        // What the press was asked under is the window's again.
+        self.instance.asked_ran();
+        if let Some(invocation) = call {
             let outcome = match &ran {
                 Ok(Ran::Done(output)) => PressRan::Done(output.clone()),
                 Ok(Ran::Waits { on, run, action }) => PressRan::Waits {

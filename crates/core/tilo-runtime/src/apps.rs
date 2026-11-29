@@ -45,6 +45,8 @@ pub(crate) use failures::{Failures, Retry};
 mod executor;
 pub(crate) use executor::DeviceLauncher;
 mod instances;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub(crate) mod presses;
 
 /// The device's chosen files as the chooser's table keeps them, over the record a session's
 /// chooser writes: what an embedder's test grants a pick through
@@ -171,6 +173,10 @@ pub struct Apps {
     grants: OnceLock<std::sync::Weak<dyn LaunchGrantsSource>>,
     /// The tilolang instances this daemon starts itself, with no session.
     instances: instances::Instances,
+    /// What signs each press of the person at a window this daemon opens, once the workspace
+    /// service whose device certificate it signs with is open.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    signs_presses: OnceLock<Arc<presses::SignsPresses>>,
     /// The origin connectors this device runs for its tilolang apps' instances.
     connectors: connectors::Connectors,
     /// Why each app's long-lived connection is not running here, and when this device tries it
@@ -313,6 +319,8 @@ impl Apps {
         Self {
             connection_wait: false,
             instances: instances::Instances::new(&sockets, finds_launcher, Arc::clone(&launched)),
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            signs_presses: OnceLock::new(),
             catalog,
             #[cfg(unix)]
             root: profile.to_path_buf(),
@@ -457,6 +465,12 @@ impl Apps {
     #[cfg(target_os = "linux")]
     pub(crate) fn see_shells(&self, shells: Arc<tilo_app_host::shell::ShellLinks>) {
         let _ = self.shells.set(shells);
+    }
+
+    /// Sign each press of the person at a window this daemon opens with `signs` from now on.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    pub(crate) fn sign_presses_with(&self, signs: Arc<presses::SignsPresses>) {
+        let _ = self.signs_presses.set(signs);
     }
 
     /// Read what a launch into this runtime's workspace is granted from
@@ -819,7 +833,20 @@ impl Apps {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn hosted_window(&self, app: &str, workspace: &str) -> Result<instances::HostedWindow, String> {
         let origin = self.origin_connection(app, workspace)?;
-        let window = self.instances.open_window(app, workspace, origin)?;
+        let mut window = self.instances.open_window(app, workspace, origin)?;
+        // Each press of the person at it is signed as this device, theirs, on a connection the
+        // app's shared process never holds.
+        if let Some(signs) = self.signs_presses.get() {
+            window.presses = Some(
+                presses::connection((workspace, app), Arc::clone(signs))
+                    .map_err(|error| format!("{app}'s window presses: {error}"))?,
+            );
+        } else {
+            tracing::warn!(
+                app,
+                "no one signs presses yet: the window's writes are the app's"
+            );
+        }
         // A person opening the app is a change: what stopped coming up here is tried again.
         self.failures.forget(workspace, app);
         Ok(window)
@@ -1948,7 +1975,7 @@ impl WindowLink {
         runtime_portal::process_link::ToProcess::Patch {
             instance: window.instance,
             patch: window.patch,
-            presses: None,
+            presses: window.presses,
         }
         .send(&ours)?;
         Ok(Self {

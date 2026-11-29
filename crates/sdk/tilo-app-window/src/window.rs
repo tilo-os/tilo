@@ -556,6 +556,11 @@ pub fn press_of(message: &ToApp) -> Option<serde_json::Map<String, serde_json::V
         ToApp::FormSubmit { form } => serde_json::json!({"form": form}),
         ToApp::Open { resource } => serde_json::json!({"open": resource.id}),
         ToApp::OpenReference { reference } => serde_json::json!({"reference": reference}),
+        // An action the bar or the palette runs, and the window's undo and redo, are the
+        // person's as much as a press of a control.
+        ToApp::Invoke { address, .. } => serde_json::json!({"invoke": address}),
+        ToApp::Undo => serde_json::json!({"step": "undo"}),
+        ToApp::Redo => serde_json::json!({"step": "redo"}),
         _ => return None,
     };
     match press {

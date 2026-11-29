@@ -826,6 +826,15 @@ tilo_test_env::scenario! {
         let original = apps.original_launch(&app).unwrap();
         let manifest = launcher::manifest::read_manifest(&app.manifest_path).unwrap();
         let (window_end, _host_end) = runtime_portal::process_link::pair().unwrap();
+        // The device signs each press of the person at the window, for this app in this
+        // workspace, on a connection of the window's own.
+        let presses = super::presses::connection(
+            (WORKSPACE, VIEWER),
+            std::sync::Arc::new(|(workspace, app), act| {
+                Ok((format!("{workspace} {app} {act}").into_bytes(), "ada".to_owned()))
+            }),
+        )
+        .unwrap();
         let mut launch = linux::window(
             &apps,
             (&app, WORKSPACE),
@@ -833,6 +842,7 @@ tilo_test_env::scenario! {
             instances::HostedWindow {
                 instance: 7,
                 patch: window_end,
+                presses: Some(presses),
             },
         )
         .unwrap();
@@ -863,10 +873,29 @@ tilo_test_env::scenario! {
             ToProcess::receive(&link),
             Ok(Some(ToProcess::Display { .. }))
         ));
-        assert!(matches!(
-            ToProcess::receive(&link),
-            Ok(Some(ToProcess::Patch { instance: 7, .. }))
-        ));
+        let Ok(Some(ToProcess::Patch {
+            instance: 7,
+            presses: Some(presses),
+            ..
+        })) = ToProcess::receive(&link)
+        else {
+            panic!("the window is handed its patch connection and its presses");
+        };
+        // A press the window asks the device to sign comes back signed, for this app here.
+        runtime_portal::device_processes::Press {
+            act: "{\"key\":\"send\"}".to_owned(),
+        }
+        .send(&presses)
+        .unwrap();
+        let Ok(Some(runtime_portal::device_processes::PressSigned::Signed { call, invoker })) =
+            runtime_portal::device_processes::PressSigned::receive(&presses)
+        else {
+            panic!("the press is signed");
+        };
+        assert_eq!(
+            (String::from_utf8(call).unwrap(), invoker.as_str()),
+            (format!("{WORKSPACE} {VIEWER} {{\"key\":\"send\"}}"), "ada")
+        );
         let Ok(Some(ToProcess::Bind {
             binding,
             module,

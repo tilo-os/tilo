@@ -311,6 +311,7 @@ fn made_by_process_of(command: &mut Command, app: &str) {
         Command::Put { stamp, .. }
         | Command::Remove { stamp, .. }
         | Command::Undo { stamp, .. }
+        | Command::UndoMany { stamp, .. }
         | Command::Edit { stamp, .. }
         | Command::Checkpoint { stamp, .. } => {
             if stamp.signed.is_none() {
@@ -333,6 +334,7 @@ fn stamps_of(command: &Command) -> Vec<tilo_resource_store::Stamp> {
         Command::Put { stamp, .. }
         | Command::Remove { stamp, .. }
         | Command::Undo { stamp, .. }
+        | Command::UndoMany { stamp, .. }
         | Command::Edit { stamp, .. } => vec![stamp.clone()],
         Command::Batch(commands) => commands.iter().flat_map(stamps_of).collect(),
         _ => Vec::new(),

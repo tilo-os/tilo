@@ -2805,6 +2805,131 @@ fn choose(session: &mut Session, query: &str) {
     session.settle();
 }
 
+/// The call a person's device signs for `press` in a window of `app` in `workspace`, in the form
+/// the device signs it (`tilo_server_protocol::invocation::sign_act_now`): the window carries it to
+/// the instance, and the workspace's service checks its signature, which this stand-in leaves
+/// blank.
+pub(crate) fn signed_press(
+    (workspace, app): (&str, &str),
+    press: &serde_json::Map<String, serde_json::Value>,
+) -> ui::tilo_actions::remote::SignedCall {
+    use ui::tilo_actions::remote::signed_invocation::InvocationStatement;
+    use ui::tilo_actions::remote::{
+        InvokeArgument, InvokeRequest, RemoteActionTarget, SignedCall, SignedInvocation,
+    };
+    let mut request = InvokeRequest {
+        asks: false,
+        target: RemoteActionTarget {
+            provider: app.to_owned(),
+            address: ui::tilo_actions::ActionAddress::new(app, "act"),
+        },
+        argument: InvokeArgument::Json(press.clone()),
+        invocation: ui::tilo_actions::InvocationId::new(),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let statement =
+        InvocationStatement::of(workspace, &request, tilo_clock::unix_now_ns(), [5; 32]);
+    request.signed = Some(Box::new(SignedInvocation::new(
+        statement,
+        [0; 64],
+        Vec::new(),
+    )));
+    SignedCall::of(&request).expect("a signed request is the call its writes keep")
+}
+
+/// An action the person runs from the window's palette, and their undo, are theirs as much as a
+/// press of a control: each is carried out, in the frame after the one it came in, under the call
+/// their device signed for it, so what it writes is theirs and not the app's shared process's.
+#[test]
+fn a_palette_action_and_an_undo_run_under_the_call_the_person_signed() {
+    use std::cell::RefCell;
+    let _settled = ui::motion::testing::settled();
+    let bus = Rc::new(tilolang_process::testing::Bus::default());
+    bus.workspace().writes_as_process_of(TASKS);
+    let route = RouteSpec::app(TASKS, uuid::Uuid::new_v4());
+    let workspace = route.cluster_id.to_string();
+    // What each signed call was signed for, by its invocation.
+    let acts = Rc::new(RefCell::new(Vec::<(
+        String,
+        serde_json::Map<String, serde_json::Value>,
+    )>::new()));
+    let signed = Rc::clone(&acts);
+    let spec = spec_of(&route, "ada");
+    let mut session = Session::on_bus_window(&bus, &route, spec, move |mut hosted| {
+        hosted.sign_presses(Box::new(move |press| {
+            let call = signed_press((&workspace, TASKS), press);
+            signed.borrow_mut().push((
+                call.signed.statement().invocation.0.to_string(),
+                press.clone(),
+            ));
+            let ada = ui::tilo_actions::Actor::member(ui::tilo_actions::MemberId::person("ada"));
+            Some((
+                serde_json::to_vec(&call).ok()?,
+                serde_json::to_string(&ada).ok()?,
+            ))
+        }));
+        Window::in_harness(hosted)
+    });
+    // The writes made under a call the person signed for `what` (the act's key: `invoke` for
+    // the palette, `form` for what its form collected, `step` for an undo).
+    let signed_for = |from: usize, what: &[&str]| -> usize {
+        let acts = acts.borrow();
+        bus.workspace().written()[from..]
+            .iter()
+            .filter(|stamp| {
+                stamp.signed.as_deref().is_some_and(|call| {
+                    call.signed.statement().invocation.0.to_string() == stamp.invocation
+                })
+            })
+            .filter(|stamp| {
+                acts.iter().any(|(invocation, act)| {
+                    *invocation == stamp.invocation && what.iter().any(|key| act.contains_key(*key))
+                })
+            })
+            .count()
+    };
+
+    let add = |session: &mut Session, title: &str| {
+        choose(session, "New task");
+        session.window.type_text(title);
+        session
+            .window
+            .press_key(ui::winit::keyboard::NamedKey::Enter);
+        session.settle();
+    };
+    // The window's undo takes back the task just added, in the frame after the one it was asked
+    // in.
+    add(&mut session, "Call the bank");
+    let before = bus.workspace().written().len();
+    session.window.chord(&["ctrl"], "z");
+    session.settle();
+    assert!(
+        signed_for(before, &["step"]) > 0,
+        "the undo is written under the call the person signed for it: {:?}",
+        bus.workspace().written()[before..].to_vec()
+    );
+
+    // Complete, run from the palette on the opened task, runs in the frame after the one it was
+    // asked in too.
+    add(&mut session, "Water the plants");
+    let (x, y) = shown_at(&mut session, "Water the plants");
+    session.window.click_at(x, y);
+    session.settle();
+    let before = bus.workspace().written().len();
+    choose(&mut session, "Complete");
+    assert!(
+        signed_for(before, &["invoke"]) > 0,
+        "the palette's Complete is written under the call the person signed for it: {:?}",
+        bus.workspace().written()[before..].to_vec()
+    );
+}
+
 /// [`choose`] of what Undo takes back and asks for first: Shift held on the key is the person's
 /// yes, said on the press itself.
 fn choose_yes(session: &mut Session, query: &str) {

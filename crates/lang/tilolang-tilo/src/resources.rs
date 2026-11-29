@@ -1280,7 +1280,11 @@ impl ResourceStore {
                     id: run.id,
                     label: run.title,
                 }),
-            invocation: uuid::Uuid::new_v4().to_string(),
+            // Under a call its person signed, the move is that call's; else one of its own.
+            invocation: self
+                .serving()
+                .filter(|_| self.inner.serving_signed.borrow().is_some())
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             at: (self.inner.now.borrow())(),
             moment: self.next_moment(None),
             ..Stamp::default()

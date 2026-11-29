@@ -85,7 +85,7 @@ pub(super) fn launch(
     if let Err(error) = (runtime_portal::process_link::ToProcess::Patch {
         instance: window.instance,
         patch: window.patch,
-        presses: None,
+        presses: window.presses,
     })
     .send(&link)
     {

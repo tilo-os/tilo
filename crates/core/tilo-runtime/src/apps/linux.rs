@@ -261,7 +261,7 @@ pub(super) fn window(
         ToProcess::Patch {
             instance: hosted.instance,
             patch: hosted.patch,
-            presses: None,
+            presses: hosted.presses,
         },
         ToProcess::Bind {
             binding: Box::new(Binding {

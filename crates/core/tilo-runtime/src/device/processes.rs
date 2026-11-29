@@ -298,44 +298,13 @@ impl Instance {
     }
 }
 
-/// Answer each press `presses` asks the device to sign, for `app` in `workspace`, with what
-/// `signs` makes of it, on a thread of its own, until the window lets go of its end.
-#[cfg(target_os = "linux")]
-fn sign_presses(presses: Descriptor, (workspace, app): (String, String), signs: Arc<SignsPresses>) {
-    use runtime_portal::device_processes::{Press, PressSigned};
-    let signing = std::thread::Builder::new()
-        .name("tilolang-presses".into())
-        .spawn(move || {
-            while let Ok(Some(Press { act })) = Press::receive(&presses) {
-                let answer = match signs((&workspace, &app), &act) {
-                    Ok((call, invoker)) => PressSigned::Signed { call, invoker },
-                    Err(why) => {
-                        tracing::warn!(%why, app, "a press in its window was not signed");
-                        PressSigned::Refused(why)
-                    }
-                };
-                if let Err(error) = answer.send(&presses) {
-                    tracing::debug!(%error, app, "a window let go of its presses");
-                    return;
-                }
-            }
-        });
-    if let Err(error) = signing {
-        tracing::error!(%error, "a window's presses are signed by no one");
-    }
-}
-
 /// Whether the device has the person's workspace of this id: the only workspaces the shell's
 /// hand-overs run in. Only a Linux shell hands its windows' instances over.
 #[cfg(target_os = "linux")]
 pub(crate) type Has = dyn Fn(&str) -> bool + Send + Sync;
 
-/// What signs, as the device, each press of the person at a window the shell handed over: the
-/// call for one act (a JSON object) at a window of the app in the workspace, as JSON, and the
-/// member it names ([`runtime_portal::device_processes::PressSigned`]).
 #[cfg(target_os = "linux")]
-pub(crate) type SignsPresses =
-    dyn Fn((&str, &str), &str) -> Result<(Vec<u8>, String), String> + Send + Sync;
+use crate::apps::presses::SignsPresses;
 
 /// How an installed app is verified for a process: the workspace it is installed in, the app,
 /// and the publisher keys that workspace refuses.
@@ -1024,7 +993,7 @@ impl Processes {
         // The window's presses are signed for this app in this workspace, and nothing else: the
         // instance never holds the connection, so its process asks for none.
         if let Some(presses) = fds.presses.take() {
-            sign_presses(presses, (instance.workspace.clone(), app.clone()), signs);
+            crate::apps::presses::serve(presses, (instance.workspace.clone(), app.clone()), signs);
         }
         // The instance reaches its app's origin connector, which the daemon runs, as the daemon's
         // own instances do.

@@ -64,6 +64,9 @@ pub(crate) type FindsLauncher = Box<dyn Fn() -> Result<Launcher, String> + Send 
 pub(crate) struct HostedWindow {
     pub instance: u64,
     pub patch: Descriptor,
+    /// The window's end of the connection it asks the device to sign each press of the person
+    /// at it on: `None` while nothing signs them.
+    pub presses: Option<Descriptor>,
 }
 
 /// The tilolang instances this daemon starts; see the module docs.
@@ -717,6 +720,7 @@ impl Instances {
         Ok(HostedWindow {
             instance,
             patch: window,
+            presses: None,
         })
     }
 

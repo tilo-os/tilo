@@ -1018,10 +1018,12 @@ impl Instance {
                 ViewEvent::Review { run, .. } => self.out.push(ToUi::ShowRun { run }),
                 // An undo a view applied is the document's, carried out as the window's undo is.
                 ViewEvent::Undo(tilolang_runtime::UndoAsk::Step { change, .. }) => {
-                    self.history.push(HistoryAsk::UndoStep(change));
+                    let call = self.asked.window.clone();
+                    self.history.push_back((HistoryAsk::UndoStep(change), call));
                 }
                 ViewEvent::Undo(tilolang_runtime::UndoAsk::Run { run }) => {
-                    self.history.push(HistoryAsk::UndoRun(run));
+                    let call = self.asked.window.clone();
+                    self.history.push_back((HistoryAsk::UndoRun(run), call));
                 }
                 // One move marked a catch-up seen: the window says how much, and offers to take
                 // it back while it says it.

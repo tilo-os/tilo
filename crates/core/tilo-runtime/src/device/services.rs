@@ -3137,6 +3137,9 @@ impl Daemon {
         // What the person granted apps in a workspace, as the service that holds its governance
         // answers: what every launch here hands the app it starts.
         apps.keep_launch_grants(Arc::clone(&workspaces) as Arc<dyn apps::LaunchGrantsSource>);
+        // The windows the daemon opens itself sign the person's presses as a session's do.
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        apps.sign_presses_with(press_signer(&workspaces));
         // The member an app's code that shows nothing runs as, here: the device's own.
         apps.keep_person(&actor);
         // Its apps' processes, with windows or none, start from a spare kept ready, once the
@@ -4955,6 +4958,31 @@ fn broker_services(
     services
 }
 
+/// What signs each press of the person at a tilolang window as this device, theirs: the writes
+/// it makes are theirs, where every other write of the app's shared process is its own.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn press_signer(workspaces: &Arc<ServiceWorkspaces>) -> Arc<apps::presses::SignsPresses> {
+    let signing = Arc::clone(workspaces);
+    Arc::new(move |(workspace, app), act| {
+        let act = serde_json::from_str(act)
+            .map_err(|error| format!("the press names no act: {error}"))?;
+        let cert = signing.device_cert();
+        let call = tilo_server_protocol::invocation::sign_act_now(
+            (workspace, app),
+            act,
+            &cert,
+            signing.signer().as_ref(),
+            tilo_clock::unix_now_ns(),
+        )
+        .map_err(|error| format!("the press could not be signed: {error}"))?;
+        let person = tilo_member_types::MemberId::person(hex::encode(cert.user_public_key));
+        Ok((
+            serde_json::to_vec(&call).map_err(|error| error.to_string())?,
+            collab_types::Stamp::by(&tilo_member_types::Actor::member(person)),
+        ))
+    })
+}
+
 /// The device's tilolang processes, as the person's shell hands them its windows' instances on
 /// its link: for the workspaces this device has for them alone. `None` where no process can start.
 fn shell_processes(
@@ -4978,32 +5006,10 @@ fn shell_processes(
         processes.read_content_from(content);
         follow_content_changes(&processes, workspaces.copies());
         processes.decide_verdicts_with(Arc::new(DeviceVerdicts(workspaces.copies().clone())));
-        // Each press of the person at a window is signed as this device, theirs: the writes it
-        // makes are theirs, where every other write of the app's shared process is its own.
-        let signing = Arc::clone(workspaces);
-        let signs: Arc<crate::device::processes::SignsPresses> =
-            Arc::new(move |(workspace, app), act| {
-                let act = serde_json::from_str(act)
-                    .map_err(|error| format!("the press names no act: {error}"))?;
-                let cert = signing.device_cert();
-                let call = tilo_server_protocol::invocation::sign_act_now(
-                    (workspace, app),
-                    act,
-                    &cert,
-                    signing.signer().as_ref(),
-                    tilo_clock::unix_now_ns(),
-                )
-                .map_err(|error| format!("the press could not be signed: {error}"))?;
-                let person = tilo_member_types::MemberId::person(hex::encode(cert.user_public_key));
-                Ok((
-                    serde_json::to_vec(&call).map_err(|error| error.to_string())?,
-                    collab_types::Stamp::by(&tilo_member_types::Actor::member(person)),
-                ))
-            });
         Some(processes.for_the_shell(
             Box::new(move |workspace| documents.workspaces().iter().any(|has| has == workspace)),
             Arc::clone(apps) as Arc<dyn crate::device::processes::Origins>,
-            signs,
+            press_signer(workspaces),
         ))
     }
     #[cfg(not(target_os = "linux"))]

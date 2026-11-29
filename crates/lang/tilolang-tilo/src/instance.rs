@@ -96,6 +96,29 @@ pub enum HistoryAsk {
     UndoRun(String),
 }
 
+/// The call the person signed for what they did at the window, and the member it names: what
+/// they asked for is carried out under it, in the frame that runs it as well as the one it came in.
+#[derive(Clone, Debug)]
+struct WindowCall {
+    call: tilo_actions::remote::SignedCall,
+    invoker: Option<String>,
+}
+
+/// What the person asked for at the window that the host carries out in a later frame, and the
+/// calls they signed for it.
+#[derive(Default)]
+struct Asked {
+    /// The actions the person chose at the window (a press, the palette), with the press each
+    /// is and the call they signed for it, in order, until the host runs them as the person's own
+    /// steps.
+    chosen: VecDeque<(u64, ActionAddress, Option<String>, Option<WindowCall>)>,
+    /// The call the window serves now (`ToApp::Serving`), until it ends it.
+    window: Option<WindowCall>,
+    /// Whether the store serves a call a chosen action or an undo was asked under, rather than
+    /// the window's, until it ran ([`Instance::asked_ran`]).
+    lent: bool,
+}
+
 /// An act under way that may write, and the save status it found: what the status goes back to
 /// when the act wrote nothing ([`Instance::follow_save`]).
 struct SavingAct {
@@ -486,14 +509,14 @@ pub struct Instance {
     connections: Option<crate::held::Connections>,
     /// The outside services the package's types with an origin are kept in step with.
     origins: crate::origin::Origins,
-    /// The undos and redos the person asked for, in order, not yet taken.
-    history: Vec<HistoryAsk>,
+    /// The undos and redos the person asked for, in order, not yet taken, each with the call
+    /// they signed for it.
+    history: VecDeque<(HistoryAsk, Option<WindowCall>)>,
     /// The window's notice offers to take back the marks the person just moved seen, not the
     /// document's last change: it is about what the window said last.
     seen_offer: bool,
-    /// The actions the person chose at the window (a press, the palette), with the press each
-    /// is, in order, until the host runs them as the person's own steps.
-    chosen: VecDeque<(u64, ActionAddress, Option<String>)>,
+    /// The actions the person chose at the window, and the calls they signed for them.
+    asked: Asked,
     /// Whether a press of the app's own action on one of its own roots is the host's to run
     /// elsewhere ([`Self::run_own_records_elsewhere`]) rather than here.
     own_records_elsewhere: bool,
@@ -654,9 +677,9 @@ impl Instance {
             #[cfg(any(unix, windows))]
             connections: None,
             origins: Rc::default(),
-            history: Vec::new(),
+            history: VecDeque::new(),
             seen_offer: false,
-            chosen: VecDeque::new(),
+            asked: Asked::default(),
             own_records_elsewhere: false,
             own_record_calls: Vec::new(),
             staged: None,
@@ -1184,10 +1207,47 @@ impl Instance {
         shown
     }
 
-    /// The undos and redos the person asked for since last asked, in the order they asked: Undo
-    /// on a notice, and the window's undo and redo.
-    pub fn take_history(&mut self) -> Vec<HistoryAsk> {
-        std::mem::take(&mut self.history)
+    /// The next undo or redo the person asked for, in the order they asked: Undo on a notice,
+    /// and the window's undo and redo. It is carried out under the call they signed for it, until
+    /// the host says it ran ([`Self::asked_ran`]).
+    pub fn take_history(&mut self) -> Option<HistoryAsk> {
+        let (asked, call) = self.history.pop_front()?;
+        self.lend(call);
+        Some(asked)
+    }
+
+    /// What the person asked for at the window and the host took ([`Self::take_chosen`],
+    /// [`Self::take_history`]) ran: what they do next serves the call the window serves.
+    pub fn asked_ran(&mut self) {
+        if std::mem::take(&mut self.asked.lent) {
+            let call = self.asked.window.clone();
+            self.serve_call(call);
+        }
+    }
+
+    /// Serve `call`, the one an ask the host now carries out came under, where there is one.
+    fn lend(&mut self, call: Option<WindowCall>) {
+        if call.is_some() {
+            self.asked.lent = true;
+            self.serve_call(call);
+        }
+    }
+
+    /// Stamp the writes made from now on with `call`, as the member it names, or with none.
+    fn serve_call(&self, call: Option<WindowCall>) {
+        let Some(host) = self.host() else {
+            return;
+        };
+        let store = host.store();
+        let Some(WindowCall { call, invoker }) = call else {
+            store.serve(None);
+            store.serve_invoker(None);
+            store.serve_signed(None);
+            return;
+        };
+        store.serve(Some(call.signed.statement().invocation.0.to_string()));
+        store.serve_invoker(invoker);
+        store.serve_signed(Some(Box::new(call)));
     }
 
     /// The steps the person took in the system's calls since last asked, in order: each the
@@ -1374,11 +1434,10 @@ impl Instance {
     /// ([`Instance::press_ran`]). One a frame: what a press made opens, and the window hears
     /// it ran, before the press after it.
     pub fn take_chosen(&mut self) -> Option<(u64, ActionAddress, Option<String>)> {
-        let chosen = self.chosen.pop_front();
-        if let Some((press, _, _)) = &chosen {
-            self.taken_press = *press;
-        }
-        chosen
+        let (press, address, argument, call) = self.asked.chosen.pop_front()?;
+        self.taken_press = press;
+        self.lend(call);
+        Some((press, address, argument))
     }
 
     /// Send the window `message` with this frame's batch: what the host knows of the actions it
@@ -2247,10 +2306,13 @@ impl Instance {
                         .host()
                         .is_some_and(|host| host.runtime().undo_seen(&self.me_actor()));
                 if !taken {
-                    self.history.push(HistoryAsk::Undo);
+                    self.history
+                        .push_back((HistoryAsk::Undo, self.asked.window.clone()));
                 }
             }
-            ToApp::Redo => self.history.push(HistoryAsk::Redo),
+            ToApp::Redo => self
+                .history
+                .push_back((HistoryAsk::Redo, self.asked.window.clone())),
             ToApp::Back if self.window_history.is_some() => self.close_history(),
             ToApp::Back => self.close_detail(),
             // The press the next event came with: a call it makes names it.
@@ -2276,22 +2338,15 @@ impl Instance {
                     None
                 } else {
                     match serde_json::from_slice::<tilo_actions::remote::SignedCall>(&call) {
-                        Ok(call) => Some(call),
+                        Ok(call) => Some(WindowCall { call, invoker }),
                         Err(error) => {
                             tracing::error!(%error, "the window's signed call does not read");
                             return;
                         }
                     }
                 };
-                if let Some(host) = self.host() {
-                    let store = host.store();
-                    store.serve(
-                        call.as_ref()
-                            .map(|call| call.signed.statement().invocation.0.to_string()),
-                    );
-                    store.serve_invoker(invoker.filter(|_| call.is_some()));
-                    store.serve_signed(call.map(Box::new));
-                }
+                self.asked.window.clone_from(&call);
+                self.serve_call(call);
             }
             ToApp::Space {
                 level,
@@ -2478,7 +2533,10 @@ impl Instance {
                 if argument.is_none() && self.open_chosen_form(&address) {
                     Ok(())
                 } else {
-                    self.chosen.push_back((fired, address, argument));
+                    let call = self.asked.window.clone();
+                    self.asked
+                        .chosen
+                        .push_back((fired, address, argument, call));
                     Ok(())
                 }
             }
@@ -2627,7 +2685,10 @@ impl Instance {
             .as_ref()
             .and_then(|aref| self.dispatched_check(aref))
         {
-            self.chosen.push_back((self.fired, address, Some(argument)));
+            let call = self.asked.window.clone();
+            self.asked
+                .chosen
+                .push_back((self.fired, address, Some(argument), call));
             return Ok(());
         }
         if fired_action
@@ -2885,7 +2946,10 @@ impl Instance {
                 pending.forget();
             }
             self.out.push(ToUi::Form(None));
-            self.chosen.push_back((self.fired, address, Some(argument)));
+            let call = self.asked.window.clone();
+            self.asked
+                .chosen
+                .push_back((self.fired, address, Some(argument), call));
             return Ok(());
         }
         if self.handed_elsewhere(&aref) {

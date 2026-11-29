@@ -21,7 +21,7 @@ use tilolang_tilo::runtime::{Invoked, ResourceRef, Value as RtValue};
 use ui::component_lifecycle::WindowTitle as _;
 use ui::tilo_actions::MemberId;
 
-use super::{CHAT, HostedWindow, Session, Window, find, root_id, spec_of};
+use super::{CHAT, HostedWindow, Session, Window, find, root_id, signed_press, spec_of};
 
 /// The agent the person keeps in the workspace, as the policy and the member list name it.
 const AGENT: &str = "helper";
@@ -402,7 +402,7 @@ fn a_message_a_signed_press_sends_is_its_persons_and_theirs_to_edit() {
         // The person's device, as the session hands the window its presses to sign: each press's
         // own call, for Chat in this workspace, by Ada.
         hosted.sign_presses(Box::new(move |press| {
-            let call = pressed(&workspace, press);
+            let call = signed_press((&workspace, CHAT), press);
             signed
                 .borrow_mut()
                 .push(call.signed.statement().invocation.0.to_string());
@@ -456,43 +456,6 @@ fn a_message_a_signed_press_sends_is_its_persons_and_theirs_to_edit() {
         controls.iter().any(|name| name == "Edit"),
         "its author may edit the message: {controls:?}"
     );
-}
-
-/// The call a person's device signs for `press` in Chat's window in `workspace`, in the form the
-/// device signs it (`tilo_server_protocol::invocation::sign_act_now`): the window carries it to the
-/// instance, and the workspace's service checks its signature, which this stand-in leaves blank.
-fn pressed(
-    workspace: &str,
-    press: &Map<String, serde_json::Value>,
-) -> ui::tilo_actions::remote::SignedCall {
-    use ui::tilo_actions::remote::signed_invocation::InvocationStatement;
-    use ui::tilo_actions::remote::{
-        InvokeArgument, InvokeRequest, RemoteActionTarget, SignedCall, SignedInvocation,
-    };
-    let mut request = InvokeRequest {
-        asks: false,
-        target: RemoteActionTarget {
-            provider: CHAT.to_owned(),
-            address: ui::tilo_actions::ActionAddress::new(CHAT, "act"),
-        },
-        argument: InvokeArgument::Json(press.clone()),
-        invocation: ui::tilo_actions::InvocationId::new(),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
-    let statement =
-        InvocationStatement::of(workspace, &request, tilo_clock::unix_now_ns(), [5; 32]);
-    request.signed = Some(Box::new(SignedInvocation::new(
-        statement,
-        [0; 64],
-        Vec::new(),
-    )));
-    SignedCall::of(&request).expect("a signed request is the call its writes keep")
 }
 
 /// The agent answers: the answer stands in the conversation by the agent, with the turn that wrote
