@@ -372,10 +372,10 @@ view calculator_face(
             .then(set(answer, value))
             .then(set(fresh, true))
     } else { set(fresh, fresh) }
-    split(side: .trailing, collapse: .stack) {
+    split(side: .trailing, ratio: 0.62, collapse: .stack) {
         // A wide window gives the calculator the room its two grids stand in; a narrower one
-        // keeps the pane at a hand's width.
-        primary(min: 704dp) {
+        // keeps the pane at a hand's width, with the history beside it rather than under it.
+        primary(min: if space.width_class == .wide { 704dp } else { 360dp }) {
             // The face is a hand's width unless the window is wide enough for the functions to
             // stand beside the keypad.
             stack(
@@ -434,11 +434,17 @@ view display(
 
 /// The keys that put what is shown on the clipboard, each the same small square.
 template view copy_keys(out: Text, typed: Text, valid: Bool, answer: Float) {
-    ui.Button("Copy expression", icon: .copy, icon_only: true, role: .secondary, size: .small) {
+    ui.Button("Copy calculation", icon: .copy, icon_only: true, role: .secondary, size: .small) {
         on press: copy_text(typed)
     }
     if valid {
-        ui.Button("Copy result", icon: .copy, icon_only: true, role: .secondary, size: .small) {
+        ui.Button(
+            "Copy result",
+            icon: .clipboard,
+            icon_only: true,
+            role: .secondary,
+            size: .small,
+        ) {
             on press: copy_text(out)
         }
     }
@@ -479,17 +485,18 @@ view keys(
             keypad(expr, fresh, valid, commit)
         }
     } else {
-        memory_row(expr, memory, fresh, value, valid)
-        if memory != 0.0 {
-            ui.Text("M {said(memory)}", role: .caption, secondary: true, numeric: true)
-        }
         // A wide window stands the functions beside the keypad, each in four columns of the
-        // same width, the row as tall as the longer of the two.
+        // same width, the row as tall as the longer of the two. The memory keys are the
+        // keypad's own, in its columns above the digits.
         row(gap: .section, align: .stretch) {
             stack(fill: 1.0) {
                 function_columns(expr, fresh, quiet: false)
             }
-            stack(fill: 1.0) {
+            stack(fill: 1.0, gap: .tight) {
+                memory_row(expr, memory, fresh, value, valid)
+                if memory != 0.0 {
+                    ui.Text("M {said(memory)}", role: .caption, secondary: true, numeric: true)
+                }
                 keypad(expr, fresh, valid, commit)
             }
         }

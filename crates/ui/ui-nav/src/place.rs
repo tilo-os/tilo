@@ -691,9 +691,10 @@ fn place_header(
     // A title the row first gave no width at all — its actions asked for words the row could not
     // hold — takes that room back once the actions stand as icons: the words beside them read
     // again, rather than the column going unnamed with room left empty in its row.
+    let status_row = column == g.status_column() && inputs.status_action;
     if let Some((index, width, tw, th)) = title
         && index_of(Part::Leading(column)).is_none()
-        && column != g.status_column()
+        && !status_row
     {
         let end = if total > 0.0 { actions_x0 - gap } else { trail };
         let spare = (end - lead).clamp(0.0, avail);

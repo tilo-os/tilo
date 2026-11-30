@@ -3202,10 +3202,12 @@ impl Core {
             .iter()
             .position(|arg| *arg == Value::Missing)
             .unwrap_or(shown.args.len());
-        if action.unbound(bound).next().is_some() && !label.ends_with('…') {
+        let role = action.role.clone().unwrap_or_default();
+        // The app's primary action says its whole words: the row's one labelled control reads
+        // what it does rather than a form-opening mark beside a key hint.
+        if role != "primary" && action.unbound(bound).next().is_some() && !label.ends_with('…') {
             label.push('…');
         }
-        let role = action.role.clone().unwrap_or_default();
         let params = shown
             .rest
             .iter()
