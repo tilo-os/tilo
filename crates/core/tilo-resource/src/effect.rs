@@ -1277,7 +1277,8 @@ impl EffectDecl {
 
     /// What an invocation of this effect answers with: the value its type
     /// describes, the content it made, or a job's result.
-    fn result_contract(&self) -> ResultSpec {
+    #[must_use]
+    pub fn result_contract(&self) -> ResultSpec {
         match self.answers {
             Answers::Later { returns: false, .. } => ResultSpec::Job,
             Answers::Value | Answers::Later { returns: true, .. } => ResultSpec::Json {

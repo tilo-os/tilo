@@ -52,13 +52,16 @@ impl ModelSteps {
     }
 }
 
-/// The step `decl` declares, described for the broker's catalogue.
+/// The step `decl` declares, described for the broker's catalogue: its kind, the arguments it
+/// takes, and what its own declaration says an invocation answers with, so the dispatch checks
+/// the call and its answer against the action the action really keeps.
 fn descriptor(decl: &tilo_resource::EffectDecl) -> ActionDescriptor {
-    let (kind, contract) = if decl.action_kind == tilo_actions::ActionKind::Read {
+    let (kind, mut contract) = if decl.action_kind == tilo_actions::ActionKind::Read {
         (OperationKind::View, ActionContract::view())
     } else {
         (OperationKind::Effect, ActionContract::default())
     };
+    contract.result = decl.result_contract();
     ActionDescriptor {
         did: None,
         state: ActionState::default(),
@@ -74,7 +77,7 @@ fn descriptor(decl: &tilo_resource::EffectDecl) -> ActionDescriptor {
         kind,
         contract,
         input: InputSpec::None,
-        params: Vec::new(),
+        params: decl.params.clone(),
         view: None,
     }
 }
