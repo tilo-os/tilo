@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+use taffy::style_helpers::{length, percent};
 use taffy::{NodeId, Size, Style, TaffyTree};
 use vello::Scene;
 use vello::kurbo::{Affine, Arc, Cap, Circle, Join, Point, Rect, RoundedRect, Stroke, Vec2};
@@ -526,7 +527,22 @@ impl Widget for ProgressRing {
     ) -> NodeId {
         let side = tilo_ui_base::num::f32_of_f64(self.face().diameter(theme));
         let style = Style {
-            size: Size::from_lengths(side, side),
+            // A ring is its size while its column has the room for it, and narrows with the
+            // column when it has not: it stays square, and the paint centres its circle in the
+            // box it is given.
+            size: Size {
+                width: length(side),
+                height: taffy::Dimension::auto(),
+            },
+            aspect_ratio: Some(1.0_f32),
+            max_size: Size {
+                width: percent(1.0_f32),
+                height: taffy::Dimension::auto(),
+            },
+            min_size: Size {
+                width: length(0.0_f32),
+                height: length(0.0_f32),
+            },
             flex_shrink: 0.0,
             ..Default::default()
         };

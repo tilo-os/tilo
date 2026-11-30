@@ -2540,10 +2540,10 @@ impl Widget for Button {
         }
         let height = f32_of_f64(self.face_height());
         let style = Style {
-            // An intrinsic button never shrinks below its label: a parent
-            // with width shows it whole, and only a parent without width
-            // (capped by `max_size`) makes the painter elide it.
-            flex_shrink: 0.0,
+            // An intrinsic button is as wide as its label while its parent has the room for it.
+            // A parent too narrow to hold it gives the button width back down to its target, and
+            // the painter elides the label rather than pushing the face past the row it stands in.
+            flex_shrink: 1.0,
             min_size: Size::from_lengths(height, height),
             max_size: Size {
                 width: Dimension::percent(1.0),
