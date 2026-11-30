@@ -129,6 +129,10 @@ pub(super) struct LayoutRuntime {
     pub(super) undescribed_by: Option<&'static std::panic::Location<'static>>,
     /// Frames whose layout failed, skipped, and when that was last logged.
     pub(super) skipped_frames: tilo_ui_base::widget::SkippedFrames,
+    /// The frames in a row whose composition did not settle: a tree still waiting for what it
+    /// asked for (rows a host renders as they are shown) settles on a later frame, and only a
+    /// tree that cannot settle across these frames is the window's error state.
+    pub(super) unsettled_frames: u8,
     /// The last placement that placed every widget (`None` before one): a
     /// focus move since places them all again, so a view revealing the
     /// focused widget reads where it truly stands.
@@ -222,6 +226,7 @@ impl LayoutRuntime {
             #[cfg(test)]
             undescribed_by: None,
             skipped_frames: tilo_ui_base::widget::SkippedFrames::default(),
+            unsettled_frames: 0,
             placed_all: None,
             placed_partly: false,
             placed_scale: 1.0,

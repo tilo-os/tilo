@@ -1048,15 +1048,18 @@ fn lay_out_window(
         if let Some(line) = app.layout.skipped_frames.skip(&error) {
             tracing::error!("{line}");
         }
-        // What could not be drawn says so in place of the frame the person would have seen:
-        // the window's shared error state, which offers to build the tree again.
-        if app.root_widget.layout_failed(&error.to_string()) {
+        // A composition still waiting for what it asked for (rows a host renders as they are
+        // shown) is skipped, and the next frame takes them in: only a tree that cannot settle
+        // across frames becomes the window's error state, which offers to build it again.
+        app.layout.unsettled_frames = app.layout.unsettled_frames.saturating_add(1);
+        if app.layout.unsettled_frames >= 3 && app.root_widget.layout_failed(&error.to_string()) {
             app.layout.structure_dirty = true;
         }
         app.layout.layout_dirty = true;
         app.layout.last_layout_logical = None;
         return None;
     }
+    app.layout.unsettled_frames = 0;
     // The default controls the tree shows now are the ones a later tree is compared against: a
     // default this pass brought in is new only once, however many passes settled it.
     if must_compute || recomposed || remounted {
