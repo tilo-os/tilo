@@ -13,14 +13,12 @@ mod words {
     tilo_ui_base::embedded_catalog!(pub(crate) fn, ["en-US", "de-DE"]);
 }
 
-pub use desktop::{
-    DesktopNotifications, NoticeState, NotificationHost, NotificationOutcome, OutcomeTap,
-};
+pub use desktop::{DesktopNotifications, NoticeState, NotificationOutcome, OutcomeTap};
 pub use history::{
     HistoryActivation, HistoryRow, RowIdentity, accessible_description, group_key, group_label,
     history_rows, relative_time,
 };
-pub use log::{CLEAR_UNDO_WINDOW, NotificationLog, RELEASE_GRACE, present_banners};
+pub use log::{CLEAR_UNDO_WINDOW, NotificationLog, RELEASE_GRACE};
 pub use model::ScheduledNotificationTarget;
 pub use model::{
     ContinuityNotificationId, DEFAULT_DISMISS_AFTER, HOST_PREFIX, MAX_HISTORY, MAX_NOTIFICATIONS,

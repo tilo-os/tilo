@@ -12,82 +12,6 @@ use ui::time::Instant;
 
 use super::{ContinuityNotificationId, HistoryActivation, Notification, NotificationLog};
 
-/// What the banner stack and the notification centre need from the desktop that shows them. Reads
-/// go through [`Self::log`]; every mutation is the host's, so it can answer the sender and persist
-/// what changed.
-pub trait NotificationHost {
-    /// The live banners and retained history.
-    fn log(&self) -> Ref<'_, NotificationLog>;
-
-    /// While locked, banners collapse to a redacted count.
-    fn session_locked(&self) -> bool {
-        false
-    }
-
-    /// Why fresh banners are being held (Do Not Disturb, presenting, a focus schedule), for the
-    /// notification centre's header. `None` when they show.
-    fn quiet_status(&self) -> Option<String> {
-        None
-    }
-
-    /// The banner stack laid out `on_screen` (newest first) at `now` , and the person `held` them
-    /// (the pointer on the stack, keyboard focus in a banner). Forward
-    /// to [`NotificationLog::present`]: a banner ages only while it is on screen and unheld.
-    /// Viewer-local, no repaint.
-    fn present(&self, now: ui::time::Instant, on_screen: &[u32], held: bool);
-
-    /// The person asked for the notification centre (the card in place of banners that did not
-    /// fit).
-    fn open_center(&self);
-
-    /// Host-owned choices for this notification. The shared banner draws at most two using the
-    /// shared toast control; default activation remains the body of the card. Empty when no live
-    /// host action is available.
-    fn actions_for(&self, _notification: &Notification) -> Vec<(String, String)> {
-        Vec::new()
-    }
-
-    /// Invoke one choice returned by `actions_for` , through the same host operation exposed to
-    /// automation. The host preserves the card until durable completion and reports a refusal
-    /// instead of silently removing it.
-    fn invoke_action(&self, _id: u32, _key: &str) {}
-
-    /// The person closed live banner `id` .
-    fn dismiss(&self, id: u32);
-
-    /// The person selected live banner `id` (not its close button).
-    fn activate(&self, id: u32);
-
-    /// The person answered live banner `id` 's inline reply with `text` . The banners app carries
-    /// this to its link; a host that paints banners itself takes no reply, and its stack offers
-    /// none.
-    fn reply(&self, _id: u32, _text: &str) {}
-
-    /// The person opened retained notification `id` from the centre.
-    fn activate_history(&self, id: u32) -> HistoryActivation;
-
-    /// The person dismissed retained notification `id` from the centre.
-    fn dismiss_history(&self, id: u32);
-
-    /// The person dismissed every retained notification of app group `key` .
-    fn dismiss_history_group(&self, key: &str) {
-        let ids = self.log().group_ids(key);
-        for id in ids {
-            self.dismiss_history(id);
-        }
-    }
-
-    /// Clear the retained history, reversibly.
-    fn clear_history(&self);
-
-    /// Restore the most recent Clear all while it is still reversible.
-    fn undo_clear(&self);
-
-    /// Viewer-local centre state (selection, folding, scrolling) changed and the host should
-    /// repaint.
-    fn changed(&self) {}
-}
-
 /// What the person did with a notification that its sender should hear.
 #[derive(Clone, Debug)]
 pub enum NotificationOutcome {
@@ -169,115 +93,6 @@ impl NoticeState {
             tap(&outcome);
         }
         self.outcomes.borrow_mut().push(outcome);
-    }
-}
-
-impl NotificationHost for NoticeState {
-    fn log(&self) -> Ref<'_, NotificationLog> {
-        self.log.borrow()
-    }
-    fn present(&self, now: Instant, on_screen: &[u32], held: bool) {
-        self.log.borrow_mut().present(now, on_screen, held);
-    }
-    fn open_center(&self) {
-        self.centre_asked.set(Some(true));
-        self.touch();
-    }
-    fn quiet_status(&self) -> Option<String> {
-        self.quiet.borrow().clone()
-    }
-    fn dismiss(&self, id: u32) {
-        // The person closed the banner: its sender hears it was dismissed, not that it ran out.
-        if let Some(notification) = self.retire_active(id) {
-            self.outcome(NotificationOutcome::Dismissed {
-                id,
-                answers_sender: notification.answers_sender,
-            });
-        }
-    }
-    fn activate(&self, id: u32) {
-        if let Some(notification) = self.retire_active(id) {
-            self.activated(notification);
-        }
-    }
-    fn activate_history(&self, id: u32) -> HistoryActivation {
-        let Some(notification) = self.log.borrow().history_entry(id).cloned() else {
-            return HistoryActivation::Missing;
-        };
-        if !notification.actions.is_empty() {
-            self.activated(notification);
-            return HistoryActivation::Invoked;
-        }
-        match (&notification.app_id, &notification.app_name) {
-            (Some(app_id), label) => HistoryActivation::OpenApp {
-                app_id: app_id.clone(),
-                label: label.clone().unwrap_or_else(|| app_id.clone()),
-            },
-            (None, _) => HistoryActivation::Unavailable,
-        }
-    }
-    fn dismiss_history(&self, id: u32) {
-        // A notice still up as a banner goes off the stack with it; one retired into the centre
-        // goes from the centre. Either way it is dismissed.
-        let taken = {
-            let mut log = self.log.borrow_mut();
-            log.take_active(id).or_else(|| log.take_history(id))
-        };
-        if let Some(notification) = taken {
-            self.outcome(NotificationOutcome::Dismissed {
-                id,
-                answers_sender: notification.answers_sender,
-            });
-            self.touch();
-        }
-    }
-    fn clear_history(&self) {
-        if self.log.borrow_mut().clear_history(ui::time::now()) {
-            self.touch();
-        }
-    }
-    fn undo_clear(&self) {
-        if self.log.borrow_mut().undo_clear() {
-            self.touch();
-        }
-    }
-    fn changed(&self) {
-        self.touch();
-    }
-    /// An ask the host posted shows its choices as buttons: "Not now" and the action itself. An
-    /// application's notification shows the action it named ("Try again"); one without opens on a
-    /// click.
-    fn actions_for(&self, notification: &Notification) -> Vec<(String, String)> {
-        if super::is_host_offer(notification) {
-            // Painted secondary first, so the answer ends the row.
-            notification.actions.iter().rev().cloned().collect()
-        } else {
-            notification.actions.clone()
-        }
-    }
-    fn invoke_action(&self, id: u32, key: &str) {
-        if key == super::NOT_NOW_ACTION {
-            // Put off, not refused: the ask waits in the centre.
-            self.retire_active(id);
-            return;
-        }
-        if let Some(notification) = self.retire_active(id) {
-            self.outcome(NotificationOutcome::Activated {
-                notification: Box::new(notification),
-                action: Some(key.to_owned()),
-            });
-            return;
-        }
-        // A retained row's action answers its sender the same way, and the row leaves the centre:
-        // the person has dealt with it.
-        let retained = self.log.borrow_mut().take_history(id);
-        if let Some(notification) = retained {
-            self.outcome(NotificationOutcome::Activated {
-                notification: Box::new(notification),
-                action: Some(key.to_owned()),
-            });
-            self.touch();
-        }
     }
 }
 
@@ -539,7 +354,7 @@ impl DesktopNotifications {
     /// The banner stack laid out `on_screen` at `now` , `held` or not; see
     /// [`NotificationLog::present`].
     pub fn present(&self, now: Instant, on_screen: &[u32], held: bool) {
-        self.log.present(now, on_screen, held);
+        self.log.log.borrow_mut().present(now, on_screen, held);
     }
 
     /// The centre's history as a host keeps it between sessions: each row's words, sender and age,
@@ -693,34 +508,84 @@ impl DesktopNotifications {
     /// Choose the retained notification `id` in the centre: its action runs,
     /// its app opens, or nothing can act on it any more.
     pub fn activate_history(&self, id: u32) -> HistoryActivation {
-        self.host().activate_history(id)
+        let Some(notification) = self.log.log.borrow().history_entry(id).cloned() else {
+            return HistoryActivation::Missing;
+        };
+        if !notification.actions.is_empty() {
+            self.log.activated(notification);
+            return HistoryActivation::Invoked;
+        }
+        match (&notification.app_id, &notification.app_name) {
+            (Some(app_id), label) => HistoryActivation::OpenApp {
+                app_id: app_id.clone(),
+                label: label.clone().unwrap_or_else(|| app_id.clone()),
+            },
+            (None, _) => HistoryActivation::Unavailable,
+        }
     }
 
     /// Dismiss the retained notification `id` from the centre.
     pub fn dismiss_history(&self, id: u32) {
-        self.host().dismiss_history(id);
+        // A notice still up as a banner goes off the stack with it; one retired into the centre
+        // goes from the centre. Either way it is dismissed.
+        let taken = {
+            let mut log = self.log.log.borrow_mut();
+            log.take_active(id).or_else(|| log.take_history(id))
+        };
+        if let Some(notification) = taken {
+            self.log.outcome(NotificationOutcome::Dismissed {
+                id,
+                answers_sender: notification.answers_sender,
+            });
+            self.log.touch();
+        }
     }
 
     /// Run the action `key` of the retained notification `id` .
     pub fn invoke_action(&self, id: u32, key: &str) {
-        self.host().invoke_action(id, key);
+        if key == super::NOT_NOW_ACTION {
+            // Put off, not refused: the ask waits in the centre.
+            self.log.retire_active(id);
+            return;
+        }
+        if let Some(notification) = self.log.retire_active(id) {
+            self.log.outcome(NotificationOutcome::Activated {
+                notification: Box::new(notification),
+                action: Some(key.to_owned()),
+            });
+            return;
+        }
+        // A retained row's action answers its sender the same way, and the row leaves the centre:
+        // the person has dealt with it.
+        let retained = self.log.log.borrow_mut().take_history(id);
+        if let Some(notification) = retained {
+            self.log.outcome(NotificationOutcome::Activated {
+                notification: Box::new(notification),
+                action: Some(key.to_owned()),
+            });
+            self.log.touch();
+        }
     }
 
     /// Clear the centre, keeping the clear undoable for a while.
     pub fn clear_history(&self) {
-        self.host().clear_history();
+        if self.log.log.borrow_mut().clear_history(ui::time::now()) {
+            self.log.touch();
+        }
     }
 
     /// Clear every notice the shell lists, the banners still up with the ones retired into the
     /// centre: the banners retire into the centre first, so one Undo brings all of them back.
     pub fn clear_all(&self) {
         self.retire_banners();
-        self.host().clear_history();
+        self.clear_history();
     }
 
     /// Bring back what the last Clear all took.
     pub fn undo_clear(&self) {
-        self.host().undo_clear();
+        if self.log.log.borrow_mut().undo_clear() {
+            self.log.touch();
+        }
     }
 
     /// Whether the last Clear all can still be undone.
@@ -728,8 +593,33 @@ impl DesktopNotifications {
         self.log.log.borrow().can_undo_clear()
     }
 
-    pub fn host(&self) -> &dyn NotificationHost {
-        &*self.log
+    /// The person closed live banner `id`: its sender hears it was dismissed, not that it ran out.
+    pub fn dismiss(&self, id: u32) {
+        if let Some(notification) = self.log.retire_active(id) {
+            self.log.outcome(NotificationOutcome::Dismissed {
+                id,
+                answers_sender: notification.answers_sender,
+            });
+        }
+    }
+
+    /// The person chose live banner `id` (not its close button).
+    pub fn activate(&self, id: u32) {
+        if let Some(notification) = self.log.retire_active(id) {
+            self.log.activated(notification);
+        }
+    }
+
+    /// An ask the host posted shows its choices as buttons: "Not now" and the action itself. An
+    /// application's notification shows the action it named ("Try again"); one without opens on a
+    /// click.
+    pub fn actions_for(&self, notification: &Notification) -> Vec<(String, String)> {
+        if super::is_host_offer(notification) {
+            // Painted secondary first, so the answer ends the row.
+            notification.actions.iter().rev().cloned().collect()
+        } else {
+            notification.actions.clone()
+        }
     }
 }
 
@@ -844,7 +734,7 @@ mod centre_tests {
             assert_eq!(notifications.counts(), (1, 0), "one row, not two");
             assert_eq!(notifications.log().active()[0].title, "Two new mails");
 
-            notifications.host().dismiss(shown);
+            notifications.dismiss(shown);
             assert_eq!(notifications.counts(), (0, 1));
             assert!(notifications.retire_remote("laptop", id));
             assert_eq!(notifications.counts(), (0, 0), "the kept copy goes too");
@@ -923,7 +813,7 @@ mod centre_tests {
         {
             let notifications = two();
             let id = notifications.log().active()[0].id;
-            notifications.host().dismiss(id);
+            notifications.dismiss(id);
             assert_eq!(notifications.counts(), (1, 1));
             notifications.set_centre_open(true);
             assert!(notifications.centre_open());

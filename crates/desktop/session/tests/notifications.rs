@@ -3,7 +3,7 @@
 //!
 //! The app here is the production client ([`tilo_notify::service::ServiceNotifier`]) on a socket
 //! the real session bound, named as the launcher names an app; the person is the shell's own
-//! banner stack ([`NotificationHost::invoke_action`]), the same call a click on the banner makes.
+//! banner stack ([`DesktopNotifications::invoke_action`](tilo_notifications_service::centre::DesktopNotifications::invoke_action), the same call a click on the banner makes.
 //! Nothing is faked between them: what the app sends is a banner in the session's notification
 //! log, and the click is answered into the app's own activation handler.
 
@@ -18,7 +18,6 @@
 )]
 
 use tilo_compositor::OutputConfig;
-use tilo_notifications_service::centre::NotificationHost as _;
 use tilo_notify::Notification as AppNotification;
 use tilo_notify::Notifier as _;
 use tilo_notify::service::ServiceNotifier;
@@ -86,7 +85,7 @@ fn an_apps_notification_is_a_banner_and_the_persons_choice_comes_back() {
 
     // The person clicks it: the shell's own answer, which the session hands to the app that
     // showed it. The session's own passes carry it there.
-    session.notifications().log.invoke_action(id, "default");
+    session.notifications().invoke_action(id, "default");
     let answered = crate::common::wait_for(&mut session, "the app hearing its choice", |_| {
         answers.try_recv().ok()
     });
