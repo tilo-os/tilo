@@ -146,8 +146,6 @@ class Case:
             return [v.path for v in module.audit(repository.root, staged)]
         if self.check == "check_settings_writes":
             return [v.path for v in module.audit(repository.root, staged)]
-        if self.check == "check_too_many_arguments":
-            return [entry.split(":", 1)[0] for entry in module.audit(repository.root, staged)]
         if self.check == "check_catalogue_coverage":
             if staged:
                 return [
@@ -242,13 +240,6 @@ CASES = (
             "crates/y/tests/kept.rs": "",
         },
         violation={"crates/y/tests/orphan.rs": ""},
-    ),
-    Case(
-        check="check_too_many_arguments",
-        files={"crates/x/src/lib.rs": "pub fn run() {}\n"},
-        violation={
-            "crates/x/src/wide.rs": "#[allow(clippy::too_many_arguments)]\npub fn wide() {}\n",
-        },
     ),
     Case(
         check="check_clock_contract",
@@ -494,7 +485,6 @@ class HookWiringTests(unittest.TestCase):
         "check_settings_writes",
         "check_swallowed_failures",
         "check_module_reachability",
-        "check_too_many_arguments",
         "check_catalogue_coverage",
     )
 

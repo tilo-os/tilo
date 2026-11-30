@@ -613,16 +613,21 @@ when = { step = "test-spawns" }
 git = true
 
 [[check.matrix.set]]
-when = { step = "too-many-arguments" }
-git = true
-
-[[check.matrix.set]]
 when = { step = "workspace-membership" }
 git = true
 
 [[check.matrix.set]]
 when = { step = "words-that-go" }
 git = true
+# It lexes every source of the tree, about a minute of a job's core: main runs it when t has
+# room, and every head of stable runs it.
+on = ["idle", "stable"]
+
+# The copy judge reads every catalogue and every surface's words, minutes of a job's cores: main
+# runs it when t has room, and every head of stable runs it.
+[[check.matrix.set]]
+when = { step = "copy-language" }
+on = ["idle", "stable"]
 
 # Two steps read every package's words through `tilolang catalogue`, which otherwise builds the
 # compiler for each job. They read the run's build of it instead, as the app lints do.

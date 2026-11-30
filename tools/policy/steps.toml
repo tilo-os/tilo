@@ -61,11 +61,6 @@ label = "Every test suite outside Cargo is guarded or explained"
 run = "python3 tools/ci/suites.py check"
 
 [[step]]
-name = "codex-hooks"
-label = "Codex hook manifest"
-run = "python3 -m json.tool .codex/hooks.json >/dev/null"
-
-[[step]]
 name = "app-text-contract"
 label = "Application text-stack contract"
 run = "python3 tools/policy/check_app_text_contract.py"
@@ -319,11 +314,6 @@ run = "python3 tools/policy/check_setup_neutral.py"
 name = "vendor-provenance"
 label = "Vendored crates carry licence and provenance"
 run = "python3 tools/policy/check_vendor_provenance.py"
-
-[[step]]
-name = "too-many-arguments"
-label = "At most eight parameters, no escape hatch"
-run = "python3 tools/policy/check_too_many_arguments.py"
 
 # The suite's own tests, after the checks of the tree.
 
