@@ -2557,3 +2557,246 @@ fn close_then_open_again(status: &str) {
         "the reopened window takes the tab it had"
     );
 }
+
+/// The app's own whole window, published as a resource with no view of its own: what an agent
+/// places when it asks for the app rather than one of its things, and what the shell shows as the
+/// app's window rather than drawing itself.
+struct ProbePlace;
+
+impl tilo_session_core::surfaces::Published for ProbePlace {
+    fn resources(&mut self) -> Vec<ResourceSpec> {
+        let mut root = ResourceSpec::new("tl:so.tilo.probe", "probe.app", PROBE_NAME);
+        root.app_id = Some(PROBE.to_owned());
+        vec![root]
+    }
+
+    fn invoke(
+        &mut self,
+        address: &tilo_actions::ActionAddress,
+        _: &serde_json::Map<String, serde_json::Value>,
+        _: &mut tilo_session_core::surfaces::Look<'_>,
+    ) -> Result<tilo_ui_base::host_operation::ResourceOperationStart, tilo_actions::ApiError> {
+        Err(tilo_actions::ApiError::Unknown(address.clone()))
+    }
+
+    fn accessible_labels(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// A session whose apps start from `home`'s own store through `launcher`, with no device daemon
+/// behind it: the shell's own launches start what is installed here.
+fn session_starting_apps(
+    home: &tilo_test_env::TestHome,
+    stand_in: PathBuf,
+) -> (Session, Rc<Apps>, Arc<Launches>) {
+    let mut environment = tilo_app_launch::SessionEnvironment::from_process();
+    environment.wayland_socket = Some(home.runtime().join("wayland-7"));
+    let apps = Rc::new(Apps::with_launcher(environment, None, Some(stand_in)));
+    let launches = Arc::new(Launches::default());
+    let session = Session::headless(
+        Options {
+            presentation: ui::headless::fixture_runner_inputs,
+            person: crate::common::PERSON.to_owned(),
+            collab: false,
+            apps: Some(Rc::clone(&apps) as Rc<dyn AppActions>),
+            launch: Some(Rc::clone(&apps)),
+            launches: Arc::clone(&launches),
+            ..Options::default()
+        },
+        &[tilo_compositor::OutputConfig::new(
+            "HEADLESS-1",
+            WIDTH,
+            HEIGHT,
+        )],
+    )
+    .expect("a session");
+    (session, apps, launches)
+}
+
+/// A place of the probe app's own window, made through the published `place` action before the
+/// app was started: the place, with the session it stands on, its workspace, and the record of
+/// the launches its app store makes.
+fn app_placed_before_it_started() -> (
+    tilo_test_env::TestHome,
+    Session,
+    Rc<Apps>,
+    Arc<Launches>,
+    String,
+    u64,
+    PathBuf,
+) {
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    let started = home.home().join("starts");
+    let stand_in = installed_probe(&mut home, &started);
+    let (mut session, apps, launches) = session_starting_apps(&home, stand_in.path().to_owned());
+    session.publish(Rc::new(std::cell::RefCell::new(ProbePlace)));
+    // What the session publishes reaches the layout's catalogue a frame later.
+    for _ in 0..3 {
+        session.step(Duration::from_millis(1)).unwrap();
+    }
+    let (workspace, row) = session
+        .handle()
+        .read(|tree| {
+            let workspace = tree.active_workspace()?;
+            Some((workspace.id().to_string(), workspace.strips.first()?.id.0))
+        })
+        .expect("a workspace in front");
+    let (strip, place) = (session.handle().mint_id(), session.handle().mint_id());
+    session
+        .invoke_with_actor(
+            &crate::common::agent("assistant"),
+            "shell:layout",
+            "place",
+            &serde_json::json!({
+                "workspace": workspace,
+                "row": row,
+                "strip": strip,
+                "place": place,
+                "resource": "tl:so.tilo.probe",
+                "x": 240,
+                "y": 160,
+                "width": 720,
+                "height": 520,
+            }),
+        )
+        .expect("the layout action runs");
+    until(&mut session, "the place stands", |session| {
+        crate::layout::tile_of(session, place).is_some()
+    });
+    // Nothing of the app is here yet: the place waits for it, saying so.
+    let waiting = window_row(&session, place);
+    assert!(waiting.busy, "the place says what is coming: {waiting:?}");
+    assert_eq!(
+        (waiting.width, waiting.height),
+        (0, 0),
+        "there is no window to picture yet: {waiting:?}"
+    );
+    (home, session, apps, launches, workspace, place, started)
+}
+
+/// The reading of the place `place`, as the shell's windows list it.
+#[track_caller]
+fn window_row(session: &Session, place: u64) -> tilo_session::windows::Window {
+    crate::common::windows(session)
+        .into_iter()
+        .find(|window| window.key == place.to_string())
+        .expect("the place is one of the shell's windows")
+}
+
+/// The app's window that maps once its launch is asked for, as a package's own window does: the
+/// place is the window's, measured, and no second tab stands beside it.
+fn window_takes_the_place(session: &mut Session, place: u64, started: &Path) {
+    let _pid = crate::common::wait_for(session, "the app runs", |_| recorded_pid(started));
+    let mut client = crate::common::window::Client::connect(session.compositor());
+    client.pump(session, |_, seen| {
+        seen.wm_base.is_some() && seen.shm.is_some()
+    });
+    client.map_plain(session, PROBE, (600, 400));
+    client.pump(session, |session, _| {
+        crate::common::windows(session)
+            .into_iter()
+            .find(|held| held.key == place.to_string())
+            .is_some_and(|held| !held.busy)
+    });
+
+    let held = crate::layout::tile_of(session, place);
+    let Some(TileContent::Foreign { surface_id, .. }) = held else {
+        panic!("the place holds the window: {held:?}");
+    };
+    let shown = window_row(session, place);
+    assert!(!shown.busy, "the place is no longer starting: {shown:?}");
+    let measured = session.handle().window_size(surface_id);
+    assert!(
+        measured.is_some_and(|(width, height)| width > 0 && height > 0),
+        "the window is measured where the place stands: {measured:?}"
+    );
+    assert_eq!(
+        (shown.width, shown.height),
+        measured.expect("measured"),
+        "the place is the window's shape: {shown:?}"
+    );
+    let of_the_app: Vec<_> = crate::common::windows(session)
+        .into_iter()
+        .filter(|window| window.app_key == PROBE)
+        .collect();
+    assert_eq!(
+        of_the_app.len(),
+        1,
+        "one window of the app, the place it stood in: {of_the_app:?}"
+    );
+}
+
+/// A place standing for an app, made before the app is started, is the window's place: pressing
+/// the app fills it, and it comes out of "Starting" with the window's own shape. A second tab
+/// beside it would leave the person with a skeleton that never fills.
+#[test]
+fn a_place_made_before_its_app_started_takes_the_window_that_comes() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (_home, mut session, _apps, _launches, _workspace, place, started) =
+        app_placed_before_it_started();
+    // The person presses the app in the dock.
+    session
+        .invoke(
+            CHROME_RESOURCE,
+            "open-app",
+            serde_json::json!({ "app": PROBE })
+                .as_object()
+                .expect("arguments"),
+        )
+        .expect("the app opens");
+    window_takes_the_place(&mut session, place, &started);
+}
+
+/// A launch a service or an agent asks the session for fills the place that waits for the app
+/// just as the person's own press does: one window comes, into the place, and the place is
+/// measured.
+#[test]
+fn a_launch_asked_by_a_service_fills_the_place_that_waits() {
+    use tilo_app_host::services::{LaunchPlace, LauncherServices as _};
+
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (_home, mut session, _apps, launches, workspace, place, started) =
+        app_placed_before_it_started();
+    let workspace = session
+        .handle()
+        .read(|tree| {
+            tree.workspaces
+                .iter()
+                .find(|held| held.id().to_string() == workspace)
+                .cloned()
+        })
+        .expect("the place's workspace");
+    // The ask waits on the session's loop, which this thread drives: it is made beside it.
+    let asked =
+        std::thread::spawn(move || launches.launch(PROBE, &workspace, None, &LaunchPlace::Focus));
+    window_takes_the_place(&mut session, place, &started);
+    asked
+        .join()
+        .expect("the asker thread ends")
+        .expect("the session starts the app");
+}
+
+/// A window an app asks its session for — its own, beside the one it shows — fills the place
+/// that waits for it too: the shell never makes a second tab while a place of the app stands
+/// empty.
+#[test]
+fn a_window_an_app_asks_for_fills_the_place_that_waits() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (_home, mut session, apps, _launches, _workspace, place, started) =
+        app_placed_before_it_started();
+    assert!(
+        apps.ask_window(
+            &tilo_app_launch::Launch::Package {
+                app: PROBE.to_owned(),
+                open: None,
+            },
+            None,
+            false,
+            false,
+            None,
+        ),
+        "the shell holds a place for the window"
+    );
+    window_takes_the_place(&mut session, place, &started);
+}

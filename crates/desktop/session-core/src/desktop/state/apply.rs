@@ -488,6 +488,11 @@ fn open(
         .iter()
         .find(|w| w.id() == workspace_id)?;
     let tab = tiles.launch(workspace, tab_id, app, None)?;
+    // A launch that fills a place already standing takes it as it is: the window comes into the
+    // place the person sees, and no group is made for it.
+    if route_of(&shared.tree, tab.id).is_some() {
+        return None;
+    }
     let shown = shared.tree.active_strip_for(workspace);
     // A workspace a site lets this computer into comes with the strips its site holds, and one
     // joined before its site recorded any has none. The first window opened there makes the
@@ -572,6 +577,10 @@ fn open_tab_beside(
         .iter()
         .find(|workspace| workspace.id() == ids.workspace)?;
     let tab = tiles.launch(workspace, tab_id, app, Some(ids.tab))?;
+    // The launch filled a place already standing: the window comes into it, where it is.
+    if route_of(&shared.tree, tab.id).is_some() {
+        return None;
+    }
     let group = shared
         .tree
         .workspaces

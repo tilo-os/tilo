@@ -373,7 +373,7 @@ impl TileSource for Windows {
 
     fn launch(
         &mut self,
-        _: &Workspace,
+        workspace: &Workspace,
         id: TabId,
         app: &str,
         beside: Option<TabId>,
@@ -382,6 +382,11 @@ impl TileSource for Windows {
             // A window of the app is on its way and may take a while: its
             // tab holds the place it lands in from this frame, showing the
             // app's name, and the window fills it when it maps.
+            //
+            // A place of the app already standing in this workspace is where it lands instead: a
+            // place made before the app was started waits for exactly this window, and a second
+            // tab beside it would leave that place waiting for good.
+            let waiting = self.waiting_place(workspace, app);
             let mut held = self.held.borrow_mut();
             // The session gave the place up before the desktop made it:
             // nothing comes to fill it.
@@ -390,20 +395,24 @@ impl TileSource for Windows {
                 .or_default()
                 .iter_mut()
                 .find(|record| record.tab.is_none())?;
-            record.tab = Some(id);
+            let tab = waiting.as_ref().map_or(id, |waiting| waiting.id);
+            record.tab = Some(tab);
             let shows = record.shows.clone();
             drop(held);
             // The tab is the window's instance: the session starts the window it planned for it
             // now that the shell holds the place it takes.
             self.launches.borrow_mut().push(LaunchAsk {
                 app: held_name(app),
-                tab: Some(id),
+                tab: Some(tab),
                 beside: true,
             });
             // The item the window opens on is kept beside the tab, not in its view: a view is
             // what a place shows, and this tab is a window's.
             if !shows.is_empty() {
-                self.items.borrow_mut().insert(id, shows);
+                self.items.borrow_mut().insert(tab, shows);
+            }
+            if let Some(waiting) = waiting {
+                return Some(waiting);
             }
             let tab = self.place(id, app);
             self.titles
@@ -441,19 +450,27 @@ impl TileSource for Windows {
             // tab is the app's, and the window takes it as every window of the app does.
             let asked = app;
             let app = launch_app(asked);
+            // A place of the app standing in this workspace waits for the window this launch
+            // starts: the window fills it where the person sees it, rather than a second tab
+            // standing beside a place that would wait for good.
+            let waiting = self.waiting_place(workspace, app);
+            let tab = waiting.as_ref().map_or(id, |waiting| waiting.id);
             self.held
                 .borrow_mut()
                 .entry(app.to_owned())
                 .or_default()
                 .push(HeldTab {
-                    tab: Some(id),
+                    tab: Some(tab),
                     ..HeldTab::default()
                 });
             self.launches.borrow_mut().push(LaunchAsk {
                 app: asked.to_owned(),
-                tab: Some(id),
+                tab: Some(tab),
                 beside: beside.is_some(),
             });
+            if let Some(waiting) = waiting {
+                return Some(waiting);
+            }
             Some(self.place(id, app))
         }
     }
@@ -524,6 +541,44 @@ impl TileSource for Windows {
 }
 
 impl Windows {
+    /// The tab of `app` in `workspace` that waits for the window a launch starts: a place made
+    /// before the app was started, whose tile is the window's to fill. A place showing one of the
+    /// app's things is the person's, never a window's, and one a launch already holds waits for
+    /// that window.
+    fn waiting_place(&self, workspace: &Workspace, app: &str) -> Option<Tab> {
+        let held = self.held.borrow();
+        // Another launch of the app holds a tab already: this one is a second window, and the
+        // place is the first window's to wait in.
+        if held.iter().any(|(asked, queue)| {
+            app_ids_match(asked, app) && queue.iter().any(|held| held.tab.is_some())
+        }) {
+            return None;
+        }
+        // A window of the app shows here: a launch raises it, and the place keeps waiting for a
+        // window of its own.
+        let shown = workspace.tabs().any(|tab| {
+            matches!(tab.tile, TileContent::Foreign { .. })
+                && tilo_desktop_model::apps::canonical_app_id(&tab.tile)
+                    .is_some_and(|id| app_ids_match(&id, app))
+        });
+        if shown {
+            return None;
+        }
+        let answered = self.crashed.borrow();
+        let on_its_way = |tab: TabId| held.values().flatten().any(|held| held.tab == Some(tab));
+        workspace
+            .tabs()
+            .find(|tab| {
+                matches!(&tab.tile, TileContent::LocalApp { note, .. } if note.is_empty())
+                    && !shows_a_view(tab)
+                    && !answered.contains_key(&tab.id)
+                    && !on_its_way(tab.id)
+                    && tilo_desktop_model::apps::canonical_app_id(&tab.tile)
+                        .is_some_and(|id| app_ids_match(&id, app))
+            })
+            .cloned()
+    }
+
     /// The tab an app's place holds while its window comes: named as the app,
     /// showing the app's own name until the window fills it.
     fn place(&self, id: TabId, app: &str) -> Tab {
