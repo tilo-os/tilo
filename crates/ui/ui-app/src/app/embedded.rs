@@ -261,6 +261,24 @@ impl EmbeddedApp {
         &mut self.app
     }
 
+    /// The host's turn between frames, as a session takes it: what the instance this app runs in
+    /// process owes the window is taken in, and a change of what it composes asks for its frame.
+    pub fn pump_for_test(&mut self) {
+        self.runs();
+        self.app.pump_embedded_model();
+        self.app.layout.structure_dirty |= self.app.take_root_structure_dirty();
+        if self.app.layout.structure_dirty || self.app.unsettled() {
+            self.wants_frame.set(true);
+        }
+    }
+
+    /// Whether a frame the app asked for is still owed: what a test that settles a window before
+    /// it reads it waits on, beside the widget's own pending work.
+    #[must_use]
+    pub fn owes_frame_for_test(&self) -> bool {
+        self.wants_frame.get() || self.app.layout.structure_dirty || self.app.unsettled()
+    }
+
     /// Build the app's tree when it has none yet, or, with `restructured`,
     /// when its structure changed since its last frame. The app is otherwise
     /// built as it is drawn, and focus or a key its host hands it before

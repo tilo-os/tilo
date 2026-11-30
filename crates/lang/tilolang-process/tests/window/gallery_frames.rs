@@ -32,6 +32,8 @@ fn frame(tile: &mut EmbeddedApp, text: &mut TextRenderer) {
 /// One frame of the app laid out at `size`, then drawn.
 fn frame_at(tile: &mut EmbeddedApp, text: &mut TextRenderer, (width, height): (f32, f32)) {
     use ui::widget::{DrawChild as _, Widget as _};
+    // A host's turn before its frame: what the instance this window runs owes it is taken in.
+    tile.pump_for_test();
     let theme = tile.app().theme.clone();
     let mut taffy = ui::taffy::TaffyTree::new();
     let node = tile.build_layout(&mut taffy, &theme, &mut HashMap::new());
@@ -58,7 +60,7 @@ fn frame_at(tile: &mut EmbeddedApp, text: &mut TextRenderer, (width, height): (f
 /// can keep busy, lands before the steps measured.
 fn opened(tile: &mut EmbeddedApp, text: &mut TextRenderer) {
     frame(tile, text);
-    while tile.app_mut().root_widget_mut().has_pending_visual_work() {
+    while tile.app_mut().root_widget_mut().has_pending_visual_work() || tile.owes_frame_for_test() {
         std::thread::sleep(std::time::Duration::from_millis(5));
         frame(tile, text);
     }
@@ -189,7 +191,7 @@ fn switches(tile: &mut EmbeddedApp, text: &mut TextRenderer) {
             assert_eq!(
                 calls(&scopes, "ui.rebuild_structure"),
                 0,
-                "a page switch rebuilds none of the window's structure: {}",
+                "a page switch (the row at {y}) rebuilds none of the window's structure: {}",
                 said(&scopes)
             );
             // Pressing a row changes no size: the press is drawn, not laid out, and the page the

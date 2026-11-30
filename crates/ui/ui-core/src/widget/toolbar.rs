@@ -679,6 +679,68 @@ impl Toolbar {
         changed
     }
 
+    /// Set the row's own length from its elements' extents: its basis along the axis its parent
+    /// lays it along, and across that axis the room its contents take (a bar under a page spans
+    /// it). Whether its style moved.
+    fn settle_style(&self, tree: &mut TaffyTree<()>, node: NodeId) -> bool {
+        let Ok(mut style) = tree.style(node).cloned() else {
+            return false;
+        };
+        let (main, cross) = match self.orientation {
+            Orientation::Horizontal => (self.intrinsic.width, self.intrinsic.height),
+            Orientation::Vertical => (self.intrinsic.height, self.intrinsic.width),
+        };
+        // Its length along its own axis is its basis where the parent lays it along that axis
+        // (a toolbar in a row); a parent that stacks it across that axis (a toolbar under a page)
+        // stretches it to its own width, and a basis there would set the toolbar's height.
+        let along = tree
+            .parent(node)
+            .and_then(|parent| tree.style(parent).ok())
+            .is_none_or(|parent| {
+                let parent_row = parent.display == taffy::Display::Flex
+                    && matches!(
+                        parent.flex_direction,
+                        taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
+                    );
+                parent_row == (self.orientation == Orientation::Horizontal)
+            });
+        let basis = if along {
+            Dimension::length(main.ceil())
+        } else {
+            Dimension::auto()
+        };
+        // Across such a parent it spans the parent's width, as a bar under a page does, and its
+        // commands give way into the More menu where that is too narrow.
+        let spans = !along && style.position != taffy::Position::Absolute;
+        let span = match self.orientation {
+            Orientation::Horizontal => &mut style.size.width,
+            Orientation::Vertical => &mut style.size.height,
+        };
+        let mut spanned = false;
+        if spans && *span != Dimension::percent(1.0) {
+            *span = Dimension::percent(1.0);
+            spanned = true;
+        }
+        let cross = Dimension::length(cross.ceil());
+        let (want_basis, want_min) = (basis, cross);
+        let current_min = match self.orientation {
+            Orientation::Horizontal => style.min_size.height,
+            Orientation::Vertical => style.min_size.width,
+        };
+        // A manually placed row keeps the placement's minimum (see above).
+        let placed = style.position == taffy::Position::Absolute;
+        if !spanned && style.flex_basis == want_basis && (placed || current_min == want_min) {
+            return false;
+        }
+        style.flex_basis = want_basis;
+        if !placed {
+            match self.orientation {
+                Orientation::Horizontal => style.min_size.height = want_min,
+                Orientation::Vertical => style.min_size.width = want_min,
+            }
+        }
+        tree.set_style(node, style).is_ok()
+    }
     fn recompute_intrinsic(&mut self) {
         self.intrinsic =
             self.extents
@@ -1476,6 +1538,15 @@ impl Widget for Toolbar {
         self.measured_scale = Some(self.theme.text_scale);
         let changed = self.update_measurements(text);
         if self.has_elements() {
+            // A toolbar that holds elements is as long as they are: what each takes is known by
+            // its own layout, so the row's style is settled with it before the solve and stands
+            // as placed rather than styled again after it.
+            let theme = self.theme.clone();
+            self.measure_detached_elements(text, &theme);
+            self.recompute_intrinsic();
+            if self.settle_style(tree, node) {
+                let _ = tree.mark_dirty(node);
+            }
             return;
         }
         if changed {
@@ -1524,64 +1595,10 @@ impl Widget for Toolbar {
             }
         }
         self.recompute_intrinsic();
-        let Ok(mut style) = tree.style(node).cloned() else {
-            return changed;
-        };
-        let (main, cross) = match self.orientation {
-            Orientation::Horizontal => (self.intrinsic.width, self.intrinsic.height),
-            Orientation::Vertical => (self.intrinsic.height, self.intrinsic.width),
-        };
-        // Its length along its own axis is its basis where the parent lays it along that axis
-        // (a toolbar in a row); a parent that stacks it across that axis (a toolbar under a page)
-        // stretches it to its own width, and a basis there would set the toolbar's height.
-        let along = tree
-            .parent(node)
-            .and_then(|parent| tree.style(parent).ok())
-            .is_none_or(|parent| {
-                let parent_row = parent.display == taffy::Display::Flex
-                    && matches!(
-                        parent.flex_direction,
-                        taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
-                    );
-                parent_row == (self.orientation == Orientation::Horizontal)
-            });
-        let basis = if along {
-            Dimension::length(main.ceil())
-        } else {
-            Dimension::auto()
-        };
-        // Across such a parent it spans the parent's width, as a bar under a page does, and its
-        // commands give way into the More menu where that is too narrow.
-        let spans = !along && style.position != taffy::Position::Absolute;
-        let span = match self.orientation {
-            Orientation::Horizontal => &mut style.size.width,
-            Orientation::Vertical => &mut style.size.height,
-        };
-        let mut spanned = false;
-        if spans && *span != Dimension::percent(1.0) {
-            *span = Dimension::percent(1.0);
-            spanned = true;
-        }
-        let cross = Dimension::length(cross.ceil());
-        let (want_basis, want_min) = (basis, cross);
-        let current_min = match self.orientation {
-            Orientation::Horizontal => style.min_size.height,
-            Orientation::Vertical => style.min_size.width,
-        };
-        // A manually placed row keeps the placement's minimum (see above).
-        let placed = style.position == taffy::Position::Absolute;
-        if !spanned && style.flex_basis == want_basis && (placed || current_min == want_min) {
-            return changed;
-        }
-        style.flex_basis = want_basis;
-        if !placed {
-            match self.orientation {
-                Orientation::Horizontal => style.min_size.height = want_min,
-                Orientation::Vertical => style.min_size.width = want_min,
-            }
-        }
-        tree.set_style(node, style).is_ok() || changed
+        let styled = self.settle_style(tree, node);
+        changed || styled
     }
+
     fn apply_layout(&mut self, tree: &TaffyTree<()>, node: NodeId, origin: Point) {
         self.rect = tilo_ui_base::widget::layout_rect(tree, node, origin);
         self.place();
@@ -3054,5 +3071,71 @@ mod command_state_tests {
             let _ = sorted;
         }
 
+    }
+
+    /// A toolbar's row of elements is measured before the solve, so the pass that solved it
+    /// leaves the row's style as it placed it: no frame solves the page again for what the row
+    /// took.
+    #[test]
+    fn a_toolbar_of_elements_settles_its_style_with_the_solve() {
+        let mut text = TextRenderer::new();
+        let theme = Theme::dark();
+        let mut toolbar = Toolbar::new(Orientation::Horizontal)
+            .push_element(Box::new(tilo_ui_controls::widget::Text::new("1 km")))
+            .push_element(Box::new(tilo_ui_controls::widget::Text::new("2 km")));
+        let mut taffy = TaffyTree::new();
+        let mut nodes = std::collections::HashMap::new();
+        // The row stands under a page's column, which gives it the page's width.
+        let page = taffy
+            .new_leaf(taffy::Style {
+                size: Size::from_lengths(800.0, 200.0),
+                ..taffy::Style::default()
+            })
+            .expect("a page");
+        let node = toolbar.build_layout(&mut taffy, &theme, &mut nodes);
+        taffy
+            .add_child(page, node)
+            .expect("the row stands in the page");
+        // Every widget states what it takes before the solve, as the frame does.
+        let staged: Vec<(NodeId, *mut dyn Widget)> = nodes
+            .iter()
+            .map(|(node, widget)| (*node, *widget))
+            .collect();
+        for (staged, widget) in staged {
+            if staged != node {
+                // SAFETY: the widgets are the live tree this test built and solves here.
+                unsafe { (*widget).size_before_solve(&mut taffy, staged, &mut text) };
+            }
+        }
+        toolbar.size_before_solve(&mut taffy, node, &mut text);
+        let leaves = std::cell::RefCell::new(TextRenderer::new());
+        let mut measure = |known, available, node: NodeId| match nodes.get(&node) {
+            // SAFETY: the widgets are the live tree this test built and solves here.
+            Some(widget) => unsafe {
+                (**widget).measure(known, available, &mut leaves.borrow_mut())
+            },
+            None => Size::ZERO,
+        };
+        let _ = tilo_ui_base::widget::layout::solve_layout(
+            &mut taffy,
+            page,
+            Size {
+                width: taffy::AvailableSpace::Definite(800.0),
+                height: taffy::AvailableSpace::Definite(200.0),
+            },
+            &mut measure,
+        );
+        let solved = taffy
+            .layout(node)
+            .map(|layout| layout.size)
+            .unwrap_or_default();
+        assert!(
+            solved.height > 0.0 && solved.width > 0.0,
+            "the row took its elements' room: {solved:?}"
+        );
+        assert!(
+            !Widget::adjust_layout_style(&mut toolbar, &mut taffy, node, &mut text),
+            "the row's style is settled with its elements' sizes before the solve"
+        );
     }
 }
