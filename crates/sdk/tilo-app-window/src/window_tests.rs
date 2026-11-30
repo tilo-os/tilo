@@ -7065,3 +7065,61 @@ fn a_page_that_cannot_settle_shows_the_error_state_and_settles() {
         "the page stands where the error state was: {words:?}"
     );
 }
+
+/// A command the person picked at the window is signed as the call it makes with what they
+/// picked; the same call an invocation delivered to the window goes out unsigned, as its caller's
+/// and never as a press of the person's.
+#[test]
+fn only_a_command_the_person_picked_is_signed_as_their_press() {
+    use tilo_actions::remote::press_arguments::{PressArguments, PressSlot};
+    let address = tilo_actions::ActionAddress::new("tl:so.tilo.tasks:root", "move");
+    let invoke = || ToApp::Invoke {
+        address: address.clone(),
+        argument: Some(format!(
+            "{}{}",
+            tilo_actions::ARGUMENTS_JSON_PREFIX,
+            serde_json::json!({"to": "done"})
+        )),
+    };
+    let acts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let held = std::rc::Rc::clone(&acts);
+    let mut sign: Box<super::PressSigner> = Box::new(move |act| {
+        held.borrow_mut().push(act.clone());
+        Some((b"signed".to_vec(), "ada".to_owned()))
+    });
+    let picked = |message: &ToApp| match message {
+        ToApp::Invoke { address, argument } => Some((
+            serde_json::to_value(
+                PressArguments::given(
+                    address.clone(),
+                    &tilo_actions::remote::InvokeArgument::from_slot(argument.as_deref()),
+                )
+                .expect("a command's arguments name its parameters"),
+            )
+            .expect("a call reads as JSON"),
+            std::collections::BTreeMap::new(),
+        )),
+        _ => None,
+    };
+    let sent = super::signed_presses(vec![invoke()], &mut *sign, &picked, &mut Vec::new());
+    assert_eq!(sent.len(), 3, "the pick goes out served under its act: {sent:?}");
+    let act = acts.borrow()[0].clone();
+    let press: PressArguments =
+        serde_json::from_value(act["press"].clone()).expect("the act signs the call");
+    assert_eq!(press.address, address);
+    assert_eq!(
+        press.slots,
+        vec![(
+            "to".to_owned(),
+            PressSlot::Fixed(serde_json::json!("done"))
+        )],
+        "the call is what the person picked"
+    );
+    let sent = super::signed_presses(vec![invoke()], &mut *sign, &picked, &mut vec![invoke()]);
+    assert_eq!(
+        sent,
+        vec![invoke()],
+        "a delivered call goes out as it came, with no act of the person's"
+    );
+    assert_eq!(acts.borrow().len(), 1, "nothing was signed for it");
+}

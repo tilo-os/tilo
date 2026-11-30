@@ -330,7 +330,14 @@ impl ResourceOperations for AppWindow {
         let chosen: Chosen = serde_json::from_slice(request.payload)
             .map_err(|error| format!("a chosen action did not read back: {error}"))?;
         let argument = chosen.argument();
-        self.invoke_action(ActionAddress::new(chosen.resource, chosen.action), argument);
+        let address = ActionAddress::new(chosen.resource, chosen.action);
+        // Only the person's own pick from the palette is their press: a call an invocation
+        // delivered here (an agent's, another device's) is its caller's.
+        if collaboration::invocation_scope::delivered_invocation().is_some() {
+            self.invoke_delivered(address, argument);
+        } else {
+            self.invoke_action(address, argument);
+        }
         self.flush();
         Ok(Some(ResourceOperationStart::Completed(
             ActionOutput::default(),

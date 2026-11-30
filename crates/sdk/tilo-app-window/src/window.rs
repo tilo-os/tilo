@@ -441,6 +441,9 @@ pub struct AppWindow {
     page_picker: Option<std::sync::Arc<dyn PagePicker>>,
     /// What signs each press of the person at the window as theirs ([`Self::sign_presses`]).
     signs_presses: Option<Box<PressSigner>>,
+    /// The actions a delivered invocation ran at the window ([`Self::invoke_delivered`]), until
+    /// they go out unsigned: someone else's call, never a press of the person's.
+    delivered_invokes: Vec<ToApp>,
     /// What opens the person's website accounts on profiles of their own: the host's, which
     /// keeps those profiles. A window the host gave none opens no account.
     page_accounts: Option<std::sync::Arc<dyn crate::page_runner::AccountProfiles>>,
@@ -622,10 +625,18 @@ fn signed_presses(
     messages: Vec<ToApp>,
     sign: &mut PressSigner,
     pressed: &dyn Fn(&ToApp) -> Option<Pressed>,
+    delivered: &mut Vec<ToApp>,
 ) -> Vec<ToApp> {
     use tilo_actions::remote::signed_invocation::{PRESS_TEMPLATE, PRESS_TEXTS};
     let mut signed = Vec::with_capacity(messages.len());
     for message in messages {
+        // A call someone else's invocation delivered to the window runs here as theirs: no press
+        // of the person's, so nothing is signed for it.
+        if let Some(at) = delivered.iter().position(|call| *call == message) {
+            delivered.remove(at);
+            signed.push(message);
+            continue;
+        }
         let press = press_of(&message).map(|mut press| {
             if let Some((call, texts)) = pressed(&message) {
                 press.insert(PRESS_TEMPLATE.to_owned(), call);
@@ -766,6 +777,7 @@ impl AppWindow {
             page_asks: BTreeMap::new(),
             page_picker: None,
             signs_presses: None,
+            delivered_invokes: Vec::new(),
             page_accounts: None,
             events,
             pan_asks: Vec::new(),
@@ -1032,6 +1044,37 @@ impl AppWindow {
     /// them. An action whose key a text field of the view declares (a list's entry) is pressed
     /// where that field is: the press puts the keyboard in it, as the key does, instead of making
     /// an empty item nobody typed.
+    /// `messages` with each of the person's presses in them served under the act their device
+    /// signed for it ([`signed_presses`]), where the window signs presses.
+    fn signed(&mut self, messages: Vec<ToApp>) -> Vec<ToApp> {
+        let Some(sign) = self.signs_presses.as_mut() else {
+            return messages;
+        };
+        let reconciler = self.reconciler.borrow();
+        let form = self.form.as_ref();
+        signed_presses(
+            messages,
+            sign,
+            &|message| pressed_call(message, &reconciler, form),
+            &mut self.delivered_invokes,
+        )
+    }
+
+    /// Run the action at `address` with `argument` for the invocation the broker delivered to the
+    /// window: the app runs it as it runs a press, but the call is its caller's, so the window
+    /// signs nothing of the person's for it.
+    pub(crate) fn invoke_delivered(
+        &mut self,
+        address: tilo_actions::ActionAddress,
+        argument: Option<String>,
+    ) {
+        self.delivered_invokes.push(ToApp::Invoke {
+            address: address.clone(),
+            argument: argument.clone(),
+        });
+        self.invoke_action(address, argument);
+    }
+
     pub fn invoke_action(
         &mut self,
         address: tilo_actions::ActionAddress,
@@ -2615,14 +2658,8 @@ impl AppWindow {
             self.out.clear();
             return took;
         }
-        let mut messages = std::mem::take(&mut self.out);
-        if let Some(sign) = self.signs_presses.as_mut() {
-            let reconciler = self.reconciler.borrow();
-            let form = self.form.as_ref();
-            messages = signed_presses(messages, sign, &|message| {
-                pressed_call(message, &reconciler, form)
-            });
-        }
+        let messages = std::mem::take(&mut self.out);
+        let messages = self.signed(messages);
         match wire::encode_batch(&messages) {
             Ok(batch) => {
                 if let Err(error) = self.transport.send(batch) {
