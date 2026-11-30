@@ -7,7 +7,7 @@ license = "MIT"
 readme = "../../../docs/crates/supporting-crate.md"
 repository.workspace = true
 homepage.workspace = true
-description = "The collaborative filesystem's wire records and local control protocols: file records, versions, mutation transactions, file invites and the share/recipient control sockets."
+description = "The collaborative filesystem's wire records and local control protocols: file records, versions, mutation transactions and the availability and sync projections devices exchange."
 
 [lib]
 name = "fs_protocol"
@@ -21,21 +21,15 @@ path = "src/lib.rs"
 tilo-capabilities = { version = "0.1.0", path = "../capabilities" }
 automerge.workspace = true
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../collab-types" }
-ed25519-dalek = { workspace = true, features = ["serde", "rand_core"] }
 tilo-actions = { version = "0.1.0", path = "../actions" }
 tilo-automerge.workspace = true
 tilo-resource = { version = "0.1.0", path = "../tilo-resource" }
-rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 hex.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 tilo-app-id = { version = "0.1.0", path = "../tilo-app-id" }
-
-[dev-dependencies]
-getrandom.workspace = true
 
 [lints]
 workspace = true

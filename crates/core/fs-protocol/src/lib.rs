@@ -15,7 +15,6 @@
 )]
 
 pub mod file_action;
-pub mod file_invite;
 pub mod files;
 pub mod projection;
 pub mod tree;
@@ -27,11 +26,6 @@ pub mod tree;
 pub use collab_types::{Ed25519PublicKey, canonical};
 
 pub use file_action::FileAction;
-pub use file_invite::{
-    BearerFileInvite, FILE_INVITE_DOMAIN_TAG, FILE_INVITE_LINK_PREFIX, FileInviteError,
-    FileInviteSpec, FileInviteSubject, FileInviteV1, FilePermission, bearer_secret_hash,
-    mint_bearer_file_invite, mint_file_invite,
-};
 pub use files::{
     ContentHash, FILE_BINDING_VERSION, FIRST_TREE_CHUNK, FileActor, FileBindingV1,
     FileDocumentError, FileDocumentId, FileNameV1, FileNodeKind, FilePropertiesV1,
