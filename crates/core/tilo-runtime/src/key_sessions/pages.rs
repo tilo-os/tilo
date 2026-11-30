@@ -46,6 +46,8 @@ use tilo_workspace_service::app_serving::{AppPages, FOLLOW_EVERY, LIVE_FOLLOW_EV
 use ui::composition::page::escape;
 
 use super::{Runs, SessionHost};
+
+mod carried;
 use collab_types::WorkspaceId;
 use tilo_actions::remote::ActionCallError;
 use tilo_user_identity::DeviceCert;
@@ -250,19 +252,38 @@ struct OpenedView {
     window: WindowLink,
     wells: Option<Box<DesktopWells>>,
     shown: (String, String, String),
+    /// Told once the page is held, for a carried shell's line, which waits to be answered until
+    /// the page its browser signs on is one this device knows.
+    held: Option<std::sync::mpsc::Sender<()>>,
 }
 
 /// The window of `app_id` in `workspace` opened through `views` for the page's `caller` on the
 /// key `certificate` certifies, showing `show`: the shell's is the desktop, handed the layout as
-/// the page's person has it before it draws.
+/// the page's person has it before it draws. A shell that shows its person their own desktop on
+/// this computer asks over a line of its own, which `pages` answers.
 fn open_view(
-    views: &dyn PageViews,
+    (pages, views): (&Pages, &dyn PageViews),
     (workspace_id, workspace): (WorkspaceId, &str),
     (dispatch, caller, certificate): (&SessionHost, &Caller, &DeviceCert),
     app_id: &str,
     show: Option<String>,
 ) -> Result<OpenedView, PageRefusal> {
     let mut window = views.open(workspace, app_id, (caller, certificate))?;
+    let mut held = None;
+    if let Some(line) = window.carried.take() {
+        let (page_held, waits) = std::sync::mpsc::channel();
+        held = Some(page_held);
+        carried::serve(
+            carried::Asking {
+                pages: pages.clone(),
+                dispatch: dispatch.clone(),
+                caller: caller.clone(),
+                desktop: workspace.to_owned(),
+                person: certificate.user_public_key,
+            },
+            (line, waits),
+        );
+    }
     let mut wells = (app_id == tilo_app_host::shell::SHELL_APP).then(|| {
         Box::new(DesktopWells {
             workspace_id,
@@ -278,6 +299,7 @@ fn open_view(
         window,
         wells,
         shown,
+        held,
     })
 }
 
@@ -458,7 +480,7 @@ impl Inner {
     }
 
     fn open_page(
-        &self,
+        self: &Arc<Self>,
         workspace_id: WorkspaceId,
         reader: (&Caller, &DeviceCert),
         address: &PageAddress,
@@ -505,10 +527,11 @@ impl Inner {
             let side = self.home_side(workspace_id, &dispatch, caller)?;
             let (sent, opening) = std::sync::mpsc::channel();
             let (views, at, certificate) = (Arc::clone(views), workspace.clone(), reader.1.clone());
-            let (hosted, asker) = (dispatch.clone(), caller.clone());
+            let (hosted, asker, pages) =
+                (dispatch.clone(), caller.clone(), Pages(Arc::clone(self)));
             std::thread::spawn(move || {
                 let opened = open_view(
-                    &*views,
+                    (&pages, &*views),
                     (workspace_id, &at),
                     (&hosted, &asker, &certificate),
                     tilo_app_host::shell::SHELL_APP,
@@ -540,8 +563,9 @@ impl Inner {
             window,
             wells,
             shown: (title, css, body),
+            held,
         } = open_view(
-            &**views,
+            (&Pages(Arc::clone(self)), &**views),
             (workspace_id, &workspace),
             (&dispatch, caller, reader.1),
             &app_id,
@@ -555,6 +579,10 @@ impl Inner {
             side: None,
         });
         self.route_call(page, workspace_id, &app_id, caller);
+        if let Some(held) = held {
+            // A line whose page closed meanwhile has gone: nothing waits on this.
+            let _ = held.send(());
+        }
         Ok(OpenedPage {
             page,
             title,
@@ -602,6 +630,10 @@ impl Inner {
             side: Some(side),
         };
         self.route_call(page, workspace_id, tilo_app_host::shell::SHELL_APP, &caller);
+        if let Some(held) = opened.held {
+            // A line whose page closed meanwhile has gone: nothing waits on this.
+            let _ = held.send(());
+        }
         Some(opened.shown)
     }
 

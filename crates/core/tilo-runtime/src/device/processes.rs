@@ -322,6 +322,10 @@ pub struct Instance {
     /// it runs in ends with that session, since what it draws is that session's window. None for
     /// a call the daemon starts on its own, which no session served.
     pub session: Option<u64>,
+    /// The instance shows the person at an apart page their own records, which only their own
+    /// devices hold: its collaboration connection is the page's line, and it runs on its
+    /// process's memory alone (`InstanceRequest::carried`).
+    pub carried: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -354,6 +358,7 @@ impl Instance {
             // The shell hands over its own person's windows.
             apart: false,
             session: Some(session),
+            carried: false,
         }
     }
 }
@@ -1269,6 +1274,7 @@ impl Processes {
             link_home: instance.link_home.clone(),
             provided_len: sealed.provided_len,
             verdicts_len: sealed.verdicts_len,
+            carried: instance.carried,
         };
         let fds = InstanceFds {
             broker: instance.collaboration,
@@ -3535,6 +3541,7 @@ mod tests {
                 link_home: None,
                 apart,
                 session: None,
+                carried: false,
             };
             (page, vec![patch_peer, collaboration_peer, identity_peer])
         }
@@ -3631,6 +3638,7 @@ mod tests {
                     link_home: None,
                     apart: false,
                     session: None,
+                    carried: false,
                 })
                 .unwrap();
             assert!(started, "the daemon starts the process itself");
@@ -4482,6 +4490,7 @@ mod tests {
                     page: page.into(),
                     link,
                     instance: 1,
+                    line: None,
                 },
             )
             .expect("the page's window starts");

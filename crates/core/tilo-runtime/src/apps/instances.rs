@@ -621,7 +621,7 @@ impl Instances {
             (app, workspace, origin),
             self.person()?,
             Shows::Nothing(caller.map(|caller| Box::new(caller.clone()))),
-            None,
+            (None, None),
             (None, None, Some(ends)),
         )?;
         Ok(start)
@@ -662,7 +662,7 @@ impl Instances {
             (app, workspace, origin),
             self.person()?,
             Shows::Window,
-            None,
+            (None, None),
             (None, None, None),
         )
         .map(drop)
@@ -699,11 +699,24 @@ impl Instances {
             .map_err(|error| format!("the view's patch connection: {error}"))?;
         let (link, page) =
             tilo_socket::pair().map_err(|error| format!("the view's page link: {error}"))?;
+        // A page of the shell that shows a person other than this device's their own desktop
+        // runs on its process's memory alone: their shell's records are in their own workspace,
+        // which only their devices hold, so it joins nothing here and asks for them over a line
+        // the page's device answers by carrying signed calls to those devices.
+        let carried = (app == tilo_app_host::shell::SHELL_APP
+            && certificate.is_some()
+            && self.person().map_or(true, |own| own != person))
+        .then(tilo_socket::pair)
+        .transpose()
+        .map_err(|error| format!("the view's line: {error}"))?;
+        let (asks, carried) = carried.map_or((None, None), |(ours, theirs)| {
+            (Some(ours), Some(descriptor_of(theirs)))
+        });
         let instance = self.start(
             (app, workspace, origin),
             person,
             Shows::View(Box::new((caller.clone(), certificate.cloned()))),
-            Some(patch),
+            (Some(patch), carried),
             (record, reveal, None),
         )?;
         Ok(OpenedView {
@@ -711,6 +724,7 @@ impl Instances {
             page: descriptor_of(page),
             link,
             instance,
+            line: asks,
         })
     }
 
@@ -735,7 +749,7 @@ impl Instances {
             (app, workspace, origin),
             self.person()?,
             Shows::Window,
-            Some(patch),
+            (Some(patch), None),
             (None, None, None),
         )?;
         Ok(HostedWindow {
@@ -775,13 +789,15 @@ impl Instances {
     /// Hand an instance of `app` in `workspace`, with `person` at it and reaching its origin's
     /// connector over `origin` when its app has one, to its process, starting the process when
     /// none runs: shown over `patch` when it has one, and telling `ends` why should it end
-    /// first. The one it started.
+    /// first. With `carried`, the instance's end of the line it asks its person's own records
+    /// over, it runs on its process's memory alone and gets no connection of this device's
+    /// broker or identity service. The one it started.
     fn start(
         &self,
         (app, workspace, origin): (&str, &str, Option<Descriptor>),
         person: String,
         shows: Shows,
-        patch: Option<Descriptor>,
+        (patch, carried): (Option<Descriptor>, Option<Descriptor>),
         (document, reveal, ends): (Option<String>, Option<String>, Option<Ends>),
     ) -> Result<u64, String> {
         if !crate::device::package_runs::runs_in_process(app) {
@@ -799,10 +815,17 @@ impl Instances {
         {
             processes.hold_line(instance, app, workspace, line.clone());
         }
-        let (collaboration, identity) = match self
-            .connect(app, workspace, instance, shows)
-            .and_then(|collaboration| Ok((collaboration, self.identity(app, workspace)?)))
-        {
+        let is_carried = carried.is_some();
+        let connected = match carried {
+            // Its identity connection is one nobody answers: it signs nothing as anyone here.
+            Some(line) => tilo_socket::pair()
+                .map(|(_, nobody)| (line, descriptor_of(nobody)))
+                .map_err(|error| format!("{app}'s instance: {error}")),
+            None => self
+                .connect(app, workspace, instance, shows)
+                .and_then(|collaboration| Ok((collaboration, self.identity(app, workspace)?))),
+        };
+        let (collaboration, identity) = match connected {
             Ok(connected) => connected,
             Err(error) => {
                 processes.close_line_of(instance);
@@ -840,6 +863,7 @@ impl Instances {
                 apart,
                 // The daemon starts this one itself, for a call no session served.
                 session: None,
+                carried: is_carried,
             })
             .map(|_| instance)
             .map_err(|error| {

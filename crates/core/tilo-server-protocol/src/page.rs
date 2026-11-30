@@ -17,6 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod carried;
 pub mod window;
 
 /// Where a page of a workspace's app is: `/w/<workspace>/<app>`, and

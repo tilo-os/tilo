@@ -105,6 +105,22 @@ impl LocalPort {
         }
     }
 
+    /// Take in `documents`, each whole by its id, as a store of the workspace kept them: what a
+    /// process holding its store in memory alone is handed of one its person's devices keep.
+    /// A document it held already is replaced by the one handed.
+    ///
+    /// # Errors
+    /// A document that does not read; those before it are taken in.
+    pub fn take_documents(&self, documents: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        let mut store = self.store.borrow_mut();
+        for (doc, bytes) in documents {
+            store
+                .load(&doc, &bytes)
+                .map_err(|error| format!("{doc} does not read: {error}"))?;
+        }
+        Ok(())
+    }
+
     /// The port answering for the app `app`: the records its record commands read and write are
     /// this one's.
     #[must_use]

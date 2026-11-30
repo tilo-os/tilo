@@ -80,6 +80,10 @@ pub(crate) struct OpenedView {
     pub link: tilo_socket::Stream,
     /// The instance the window shows.
     pub instance: u64,
+    /// The device's end of the line a carried instance asks over
+    /// (`tilo_server_protocol::page::carried`), when it shows a person their own records on
+    /// another member's computer.
+    pub line: Option<tilo_socket::Stream>,
 }
 
 /// Whether a launch of an app shows a window, or runs the app's code with none.
@@ -606,17 +610,17 @@ impl Apps {
         workspace: &str,
         record: Option<String>,
         reveal: Option<String>,
-    ) -> Result<(tilo_socket::Stream, u64), String> {
-        let view = self.instances.open_view(
+    ) -> Result<(tilo_socket::Stream, u64, Option<tilo_socket::Stream>), String> {
+        let mut view = self.instances.open_view(
             (caller, certificate),
             (app, workspace, self.origin_connection(app, workspace)?),
             record,
             reveal,
         )?;
-        let instance = view.instance;
+        let (instance, line) = (view.instance, view.line.take());
         self.processes()?
             .show_page(app, workspace, view)
-            .map(|link| (link, instance))
+            .map(|link| (link, instance, line))
             .map_err(|error| format!("the view's window: {error}"))
     }
 

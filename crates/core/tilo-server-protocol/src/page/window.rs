@@ -132,6 +132,10 @@ pub struct WindowLink {
     stream: Stream,
     /// The instance of its app the window shows, when the device started one for it.
     pub instance: Option<u64>,
+    /// The device's end of the line its instance asks over, when it shows a person their own
+    /// records on another member's computer ([`super::carried`]): what the device that serves
+    /// the page answers.
+    pub carried: Option<Stream>,
 }
 
 #[cfg(any(unix, windows))]
@@ -142,6 +146,7 @@ impl WindowLink {
         Self {
             stream,
             instance: None,
+            carried: None,
         }
     }
 

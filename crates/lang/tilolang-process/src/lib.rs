@@ -504,9 +504,30 @@ enum Stage {
         bundle: Arc<Bundle>,
         manager: Box<collaboration::CollaborationManager>,
     },
+    /// An instance that shows a person their own records on another member's computer, which
+    /// joins nothing: it runs over `line`, its line to the device that serves its page.
+    Carried {
+        spec: Spec,
+        bundle: Arc<Bundle>,
+        line: Descriptor,
+    },
     /// Taken out for a step.
     Moved,
 }
+
+/// What an instance runs over: the route its connection joined, or a carried instance's line.
+enum Joined {
+    Broker(Box<collaboration::CollaborationManager>),
+    Carried(Descriptor),
+}
+
+/// What an instance runs over, made: its connection, its store, and for a carried instance its
+/// line with the store in memory its answers are taken into.
+type Connected = (
+    connection::Connection,
+    tilolang_tilo::resources::ResourceStore,
+    Option<(shell_page::Line, Rc<tilolang_tilo::resources::LocalPort>)>,
+);
 
 /// What became of an opening after a step.
 enum Step {
@@ -717,10 +738,15 @@ impl TilolangProcess {
                 } if request.workspace == workspace => {
                     sealed.content = content.cloned();
                 }
-                Stage::Joining { spec, .. } if spec.workspace == workspace => {
+                Stage::Joining { spec, .. } | Stage::Carried { spec, .. }
+                    if spec.workspace == workspace =>
+                {
                     spec.content = content.cloned();
                 }
-                Stage::Module { .. } | Stage::Joining { .. } | Stage::Moved => {}
+                Stage::Module { .. }
+                | Stage::Joining { .. }
+                | Stage::Carried { .. }
+                | Stage::Moved => {}
             }
         }
         changed
@@ -1006,7 +1032,10 @@ impl TilolangProcess {
                         return Ok(Step::Waiting);
                     }
                     opening.reached("joined");
-                    return self.run(opening, spec, bundle, *manager);
+                    return self.run(opening, spec, bundle, Joined::Broker(manager));
+                }
+                Stage::Carried { spec, bundle, line } => {
+                    return self.run(opening, spec, bundle, Joined::Carried(line));
                 }
                 Stage::Moved => return Ok(Step::Waiting),
             }
@@ -1056,6 +1085,50 @@ impl TilolangProcess {
                 asked: asked.to_owned(),
             });
         }
+        let carried = request.carried;
+        if carried && !bundle.meta.keeps_own_resources() {
+            return Err(AdmitError::Join(
+                "only an app that keeps its records in the person's own workspace runs carried"
+                    .into(),
+            ));
+        }
+        let spec = Spec {
+            installed,
+            provided,
+            verdicts,
+            language: request.language,
+            content,
+            shows: request.shows,
+            link_home: request.link_home.as_deref().and_then(|home| {
+                match serde_json::from_str(home) {
+                    Ok(home) => Some(home),
+                    Err(error) => {
+                        // The session made this JSON; one that does not read leaves the
+                        // window's links refused, which the session's log says why.
+                        tracing::warn!(
+                            %error,
+                            "a workspace's page the session named does not read: this \
+                             window's resources have no link"
+                        );
+                        None
+                    }
+                }
+            }),
+            ..Spec::new(
+                request.app,
+                request.workspace,
+                request.instance,
+                request.person,
+            )
+        };
+        let bundle = Arc::new(bundle);
+        if carried {
+            return Ok(Stage::Carried {
+                spec,
+                bundle,
+                line: broker,
+            });
+        }
         let _scope = self.scope.enter();
         let manager = collaboration::CollaborationManager::join_instance(
             &collab_types::document::ResourceType::new(bundle.meta.resource_type()),
@@ -1065,47 +1138,21 @@ impl TilolangProcess {
         )
         .map_err(|error| AdmitError::Join(format!("{error:?}")))?;
         Ok(Stage::Joining {
-            spec: Spec {
-                installed,
-                provided,
-                verdicts,
-                language: request.language,
-                content,
-                shows: request.shows,
-                link_home: request.link_home.as_deref().and_then(|home| {
-                    match serde_json::from_str(home) {
-                        Ok(home) => Some(home),
-                        Err(error) => {
-                            // The session made this JSON; one that does not read leaves the
-                            // window's links refused, which the session's log says why.
-                            tracing::warn!(
-                                %error,
-                                "a workspace's page the session named does not read: this \
-                                 window's resources have no link"
-                            );
-                            None
-                        }
-                    }
-                }),
-                ..Spec::new(
-                    request.app,
-                    request.workspace,
-                    request.instance,
-                    request.person,
-                )
-            },
-            bundle: Arc::new(bundle),
+            spec,
+            bundle,
             manager: Box::new(manager),
         })
     }
 
-    /// The instance, its route joined: run it over the workspace's store.
+    /// The instance, its route joined: run it over the workspace's store. A carried instance
+    /// joined nothing: it runs over a store in this process's memory, which its line fills with
+    /// what its person's devices answer.
     fn run(
         &self,
         opening: &mut Opening,
         spec: Spec,
         bundle: Arc<Bundle>,
-        manager: collaboration::CollaborationManager,
+        joined: Joined,
     ) -> Result<Step, AdmitError> {
         // Receivers decide each change against the app's surface: its package's own, as the
         // launcher names it for a launched app.
@@ -1116,10 +1163,17 @@ impl TilolangProcess {
         opening.reached("surface");
         // The documents the route names: the app's own, or those of the id it had before, kept
         // where that app kept them. The changes made there name the app's surface too.
-        let route = manager
-            .primary_route()
-            .map(collaboration::AcceptedRoute::route);
-        let records = route.map_or_else(|| spec.app.clone(), |route| route.app_id.clone());
+        let route = match &joined {
+            Joined::Broker(manager) => manager.primary_route().map(|joined| joined.route().clone()),
+            Joined::Carried(_) => {
+                let workspace = uuid::Uuid::parse_str(&spec.workspace)
+                    .map_err(|_| AdmitError::Workspace(spec.workspace.clone()))?;
+                Some(route_of(&bundle.meta, workspace, &spec.person))
+            }
+        };
+        let records = route
+            .as_ref()
+            .map_or_else(|| spec.app.clone(), |route| route.app_id.clone());
         if records != bundle.meta.app {
             collab_types::app_surface::register_package(&records, &surface);
         }
@@ -1134,10 +1188,7 @@ impl TilolangProcess {
             presence: None,
         };
         let _scope = self.scope.enter();
-        let connection = connection::Connection::new(manager).map_err(AdmitError::Open)?;
-        let store = tilolang_tilo::resources::ResourceStore::new(Rc::new(
-            connection.port(self.arrived.clone()),
-        ));
+        let (connection, store, carried) = self.connected(&spec, joined, route)?;
         opening.reached("connection");
         // A window's instance draws and hears its window; one that shows nothing sends its
         // patches nowhere and hears nothing.
@@ -1175,9 +1226,12 @@ impl TilolangProcess {
         if let Some(language) = opening.language.take() {
             hosted.speak(&language);
         }
-        let mut hosted = match opening.identity.take() {
-            Some(identity) => hosted.holding_identity(identity),
-            None => hosted,
+        // A carried instance signs nothing here: what it writes goes to its person's devices as
+        // calls they sign in their browser.
+        let mut hosted = match (opening.identity.take(), carried) {
+            (_, Some((line, held))) => hosted.carried_over(line, held),
+            (Some(identity), None) => hosted.holding_identity(identity),
+            (None, None) => hosted,
         };
         opening.reached("identity");
         // What a window was asked to show: an instance that shows nothing opens on nothing.
@@ -1209,6 +1263,45 @@ impl TilolangProcess {
         }
         opening.say_opened();
         Ok(Step::Open(Box::new(hosted), watched))
+    }
+
+    /// The connection and store an instance runs over, as it `joined`: the route's, or for a
+    /// carried instance on `route`, a store in this process's memory and its line.
+    fn connected(
+        &self,
+        spec: &Spec,
+        joined: Joined,
+        route: Option<collaboration::RouteSpec>,
+    ) -> Result<Connected, AdmitError> {
+        match joined {
+            Joined::Broker(manager) => {
+                let connection = connection::Connection::new(*manager).map_err(AdmitError::Open)?;
+                let store = tilolang_tilo::resources::ResourceStore::new(Rc::new(
+                    connection.port(self.arrived.clone()),
+                ));
+                Ok((connection, store, None))
+            }
+            Joined::Carried(line) => {
+                let route = route.ok_or_else(|| AdmitError::Workspace(spec.workspace.clone()))?;
+                let held = Rc::new(
+                    tilolang_tilo::resources::LocalPort::in_memory().named(spec.app.clone()),
+                );
+                let store = tilolang_tilo::resources::ResourceStore::new(
+                    Rc::clone(&held) as Rc<dyn tilolang_tilo::resources::Port>
+                );
+                #[cfg(unix)]
+                let line = stream_of(line);
+                #[cfg(windows)]
+                let line = stream_of(line).map_err(AdmitError::Window)?;
+                let line = shell_page::Line::over(line, Arc::clone(&self.wake))
+                    .map_err(AdmitError::Window)?;
+                Ok((
+                    connection::Connection::local(route),
+                    store,
+                    Some((line, held)),
+                ))
+            }
+        }
     }
 
     fn attach_origin(&self, opening: &mut Opening, hosted: &mut Hosted) -> Result<(), AdmitError> {

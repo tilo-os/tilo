@@ -1926,7 +1926,7 @@ impl Daemon {
     ) -> Result<tilo_socket::Stream, String> {
         self.apps
             .open_view((caller, None), app, workspace, record, reveal)
-            .map(|(link, _)| link)
+            .map(|(link, _, _)| link)
     }
 
     /// What shows this device's workspaces' apps as web pages: what a page's session asks once
@@ -9983,9 +9983,10 @@ impl crate::key_sessions::PageViews for AppViews {
     > {
         self.0
             .open_view((caller, Some(certificate)), app, workspace, None, None)
-            .map(|(link, instance)| {
+            .map(|(link, instance, carried)| {
                 let mut link = tilo_server_protocol::page::window::WindowLink::over(link);
                 link.instance = Some(instance);
+                link.carried = carried;
                 link
             })
             .map_err(tilo_server_protocol::page::PageRefusal::Unavailable)

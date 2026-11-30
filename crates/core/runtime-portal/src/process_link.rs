@@ -577,6 +577,13 @@ pub struct InstanceRequest {
     pub provided_len: u64,
     /// How long the device's answers in [`InstanceFds::verdicts`] are, in bytes.
     pub verdicts_len: u64,
+    /// The instance shows a person their own records on another member's computer: a page of
+    /// theirs whose app keeps its records in their own workspace, which only their own devices
+    /// hold. It runs on this process's memory alone, and [`InstanceFds::broker`] is no broker's
+    /// connection but the page's line to the device that serves it
+    /// (`tilo_server_protocol::page::carried`): it joins no workspace, and what it reads and writes
+    /// of its person's own goes to their devices as calls they sign.
+    pub carried: bool,
 }
 
 /// Declares the connections a packet of one shape carries, once: its fields, which the packet
@@ -1200,6 +1207,7 @@ mod tests {
             provided_len: 0,
             content_len: 0,
             verdicts_len: 0,
+            carried: false,
         }
     }
 

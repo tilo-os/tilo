@@ -2718,6 +2718,20 @@ impl Hosted {
         self
     }
 
+    /// The instance, carried: its shell asks what its person's own devices hold over `line`,
+    /// and takes their answers into `held`, the store it runs over in this process's memory.
+    #[must_use]
+    pub fn carried_over(
+        mut self,
+        line: crate::shell_page::Line,
+        held: Rc<tilolang_tilo::resources::LocalPort>,
+    ) -> Self {
+        if let Some(shell) = &mut self.shell {
+            shell.carry(line, held);
+        }
+        self
+    }
+
     /// What the instance is.
     #[must_use]
     pub fn spec(&self) -> &Spec {

@@ -1615,6 +1615,106 @@ fn a_persons_signed_read_of_their_shell_record_answers_what_their_shell_keeps() 
     });
 }
 
+/// A call on `asked`'s own shell record, signed by the browser holding `key` and `cert` as its
+/// page script signs it (`signedOwnRecord`).
+fn signed_own_record(
+    (key, cert): (&ed25519_dalek::SigningKey, &DeviceCert),
+    asked: &tilo_server_protocol::page::OwnRecordAsk,
+) -> tilo_actions::remote::SignedCall {
+    use ed25519_dalek::Signer as _;
+    use tilo_actions::remote::signed_invocation::{
+        InvocationStatement, SignedInvocation, argument_hash,
+    };
+    let statement = InvocationStatement {
+        workspace: asked.workspace.clone(),
+        invocation: tilo_actions::InvocationId::new(),
+        target: tilo_actions::remote::RemoteActionTarget {
+            provider: SHELL.into(),
+            address: tilo_actions::ActionAddress::new(&asked.record, &asked.action),
+        },
+        arguments: argument_hash(&asked.argument),
+        on_behalf_of: None,
+        issued_at_ns: tilo_clock::unix_now_ns(),
+        signer: cert.device_public_key,
+    };
+    let signature = key.sign(&statement.signing_message()).to_bytes();
+    tilo_actions::remote::SignedCall {
+        signed: SignedInvocation::new(statement, signature, postcard::to_allocvec(cert).unwrap()),
+        argument: Some(asked.argument.clone()),
+        allowed: None,
+        salt: None,
+    }
+}
+
+/// Another member's desktop page on this computer runs their shell on its process's memory
+/// alone: it asks for their own shell records over its line, and the computer has the browser
+/// that shows the page sign exactly that call, on their own workspace and record, before it
+/// carries it to their devices. Their devices here answer nothing of it, and the computer keeps
+/// nothing of their own workspace.
+#[test]
+fn another_members_page_asks_their_browser_to_sign_the_read_of_their_own_desktop() {
+    host::run_with(&["shell", "tasks"], |host| async move {
+        let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
+        let computer = Computer::of(&daemon, &workspace);
+        computer.open_first(host.person(), (TASKS, "Tasks")).await;
+        let (_laptop, bo, root) = host
+            .other_member(
+                "Bo's laptop",
+                &workspace,
+                tilo_peer_state::join::Role::Editor,
+            )
+            .await;
+        let browser = host::certified(
+            &root,
+            bo.user_public_key,
+            "Bo's browser",
+            tilo_user_identity::DeviceCapabilities::member(),
+        );
+        let page = Page::of(&daemon, &workspace, &host::linked(&browser.1, &workspace)).await;
+        let pages = daemon.pages().unwrap();
+        let asked = tilo_test_env::within("Bo's shell asks for his own records", async {
+            loop {
+                let asked = pages.take_own_record_asks(page.workspace, page.opened.page);
+                if let Some(first) = asked.into_iter().next() {
+                    return first;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        let own = tilo_server_protocol::servers::person_workspace_id(&bo.user_public_key);
+        assert_eq!(asked.workspace, own, "the call is on his own workspace");
+        assert_eq!(
+            asked.record,
+            collab_types::record_id::person_document_for_workspace(
+                &format!("tl.{SHELL}"),
+                uuid::Uuid::parse_str(&workspace).unwrap(),
+            ),
+            "on his own shell record for this desktop"
+        );
+        assert_eq!(asked.action, collab_types::ShellRecordCall::Read.action());
+        pages.answer_own_record(
+            page.opened.page,
+            asked.request_id,
+            tilo_server_protocol::page::OwnRecordSigned::Signed(Box::new(signed_own_record(
+                (&browser.0, &browser.1),
+                &asked,
+            ))),
+        );
+        // His page still shows the workspace's desktop, which this computer holds as one of its
+        // members; his own workspace is none it holds.
+        page.until("his page shows the workspace's desktop", |html| {
+            labelled(html, "Launcher").is_some()
+        })
+        .await;
+        assert!(
+            daemon.workspaces().state(&own).await.is_none(),
+            "the computer keeps nothing of his own workspace"
+        );
+        page.close();
+    });
+}
+
 /// The device's styles are read by the person's own workspace's rules: the person reads them where
 /// they are not this device acting for itself, as their desktop page does, and a stranger is
 /// refused; where the device's folders stand is this device's alone.

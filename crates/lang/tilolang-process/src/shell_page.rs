@@ -25,15 +25,28 @@
 //!
 //! What else a view asks of a session goes through the dispatch as any call does, and is
 //! answered as it is there.
+//!
+//! **Carried.** A page that shows a person their own desktop on another member's computer runs
+//! its shell apart: their shell's records are in their own workspace, which only their own
+//! devices hold, so the instance joins nothing and runs over a store in this process's memory.
+//! It asks over a line of its own ([`Line`], `tilo_server_protocol::page::carried`): its person's
+//! shell records, which their browser signs a call for and their devices answer, are taken into
+//! that store whole, and the apps the launcher lists are what the page's device answers as them.
+//! The store is what came back, never anyone's copy here.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use collaboration::{CollabEvent, CollabRequest};
 use serde_json::{Value, json};
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, CatalogueQuery, ReadAnswer, RemoteActionMessage, ResourceReadRequest,
+};
+use tilo_server_protocol::page::carried::{
+    CarriedAnswer, CarriedAsk, CarriedReply, CarriedRequest,
 };
 use tilolang_tilo::instance::Instance;
 use tilolang_tilo::runtime::delegate::{Invocation, Invoked, Invoker};
@@ -126,6 +139,106 @@ struct Listed {
     title: String,
 }
 
+/// A carried shell's line to the device that serves its page: each ask goes under a number of
+/// its own, and the answers are read on a thread of their own, which wakes the host as each comes.
+pub struct Line {
+    writer: tilo_socket::Stream,
+    answers: Arc<Mutex<VecDeque<CarriedAnswer>>>,
+    closed: Arc<AtomicBool>,
+    next: u64,
+}
+
+impl Line {
+    /// The line at `stream`, waking `wake` whenever an answer comes or it closes.
+    ///
+    /// # Errors
+    /// The line cannot be read from a thread of its own.
+    pub fn over(
+        stream: tilo_socket::Stream,
+        wake: tilolang_tilo::background::Waker,
+    ) -> std::io::Result<Self> {
+        let mut reader = stream.try_clone()?;
+        let answers: Arc<Mutex<VecDeque<CarriedAnswer>>> = Arc::default();
+        let closed = Arc::new(AtomicBool::new(false));
+        let (heard, ended) = (Arc::clone(&answers), Arc::clone(&closed));
+        std::thread::Builder::new()
+            .name("shell-line".into())
+            .spawn(move || {
+                loop {
+                    match tilo_server_protocol::page::window::receive::<CarriedAnswer>(&mut reader)
+                    {
+                        Ok(Some(answer)) => heard
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push_back(answer),
+                        Ok(None) => break,
+                        Err(error) => {
+                            tracing::warn!(%error, "the page's device answered no carried answer");
+                            break;
+                        }
+                    }
+                    wake();
+                }
+                ended.store(true, Ordering::Release);
+                wake();
+            })?;
+        Ok(Self {
+            writer: stream,
+            answers,
+            closed,
+            next: 1,
+        })
+    }
+
+    /// Ask `ask`: the number its answer comes under, or none when the line is gone.
+    fn ask(&mut self, ask: CarriedAsk) -> Option<u64> {
+        let id = self.next;
+        self.next = self.next.saturating_add(1);
+        match tilo_server_protocol::page::window::send(
+            &mut self.writer,
+            &CarriedRequest { id, ask },
+        ) {
+            Ok(()) => Some(id),
+            Err(error) => {
+                tracing::warn!(%error, "a carried shell's ask did not reach the page's device");
+                None
+            }
+        }
+    }
+
+    /// The answers that came since this was last asked.
+    fn answered(&self) -> Vec<CarriedAnswer> {
+        self.answers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .drain(..)
+            .collect()
+    }
+
+    /// Whether the page's device ended the line.
+    fn closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+}
+
+/// Where a carried shell's own records stand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Reach {
+    /// Asked of the person's devices, not answered yet.
+    Asking(u64),
+    /// Their devices answered, and the store holds what they keep.
+    Held,
+    /// Their devices could not be reached, or refused: why.
+    Unreachable(String),
+}
+
+/// A shell that runs carried: its line, the store it runs over, and where its records stand.
+struct Carried {
+    line: Line,
+    held: Rc<tilolang_tilo::resources::LocalPort>,
+    reach: Option<Reach>,
+}
+
 /// The shell of a page: what it read of the device, and what its views asked.
 pub struct ShellPage {
     /// The workspace the page shows, by its id: where each workspace's desktop page is.
@@ -159,6 +272,8 @@ pub struct ShellPage {
     styles_reading: Option<u64>,
     next_correlation: u64,
     queued: Vec<RemoteActionMessage>,
+    /// The page shows its person their own desktop on another member's computer.
+    carried: Option<Carried>,
 }
 
 impl ShellPage {
@@ -186,7 +301,20 @@ impl ShellPage {
             styles_reading: None,
             next_correlation: FIRST_CORRELATION,
             queued: Vec::new(),
+            carried: None,
         }
+    }
+
+    /// Run carried from now on: ask over `line`, and take what the person's own devices answer
+    /// into `held`, the store the instance runs over. The styles the device publishes in the
+    /// person's own workspace are no record of the page's device's to read for them.
+    pub fn carry(&mut self, line: Line, held: Rc<tilolang_tilo::resources::LocalPort>) {
+        self.styles_workspace = None;
+        self.carried = Some(Carried {
+            line,
+            held,
+            reach: None,
+        });
     }
 
     /// Where the runtime sends the calls of the shell's views: what the page carries out is kept
@@ -221,20 +349,7 @@ impl ShellPage {
                 correlation,
                 result,
             } if self.listing == Some(*correlation) => {
-                self.listing = None;
-                self.apps_read.waiting = false;
-                match result {
-                    Ok(page) => {
-                        let listed = listed(page);
-                        if self.apps.as_ref() != Some(&listed) {
-                            self.apps = Some(listed);
-                            self.untold = true;
-                        }
-                    }
-                    Err(error) => {
-                        tracing::debug!(?error, "the apps a page's shell lists were not read");
-                    }
-                }
+                self.take_listing(result.as_ref());
                 true
             }
             RemoteActionMessage::ResourceReading {
@@ -247,6 +362,99 @@ impl ShellPage {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Take in the apps a read of the catalogue answered.
+    fn take_listing(
+        &mut self,
+        result: Result<
+            &tilo_actions::remote::CataloguePage,
+            &tilo_actions::remote::ActionCallError,
+        >,
+    ) {
+        self.listing = None;
+        self.apps_read.waiting = false;
+        match result {
+            Ok(page) => {
+                let listed = listed(page);
+                if self.apps.as_ref() != Some(&listed) {
+                    self.apps = Some(listed);
+                    self.untold = true;
+                }
+            }
+            Err(error) => {
+                tracing::debug!(?error, "the apps a page's shell lists were not read");
+            }
+        }
+    }
+
+    /// A carried shell's turn on its line: take what was answered, and ask its person's devices
+    /// for their records once. The catalogue is asked with the rest of the turn.
+    fn turn_carried(&mut self, instance: &mut Instance) {
+        let Some(carried) = &mut self.carried else {
+            return;
+        };
+        let answered = carried.line.answered();
+        let closed = carried.line.closed();
+        for answer in answered {
+            if self.listing == Some(answer.id) {
+                match &answer.answer {
+                    Ok(CarriedReply::Catalogue(page)) => self.take_listing(Ok(page)),
+                    Ok(CarriedReply::Receipt(_)) => {
+                        tracing::warn!("the page's device answered the apps with a receipt");
+                        self.take_listing(Err(
+                            &tilo_actions::remote::ActionCallError::UnknownAction,
+                        ));
+                    }
+                    Err(error) => self.take_listing(Err(error)),
+                }
+                continue;
+            }
+            let Some(carried) = &mut self.carried else {
+                return;
+            };
+            if carried.reach == Some(Reach::Asking(answer.id)) {
+                carried.reach = Some(match held_records(answer.answer) {
+                    Ok(documents) => match carried.held.take_documents(documents) {
+                        Ok(()) => {
+                            instance.store_moved();
+                            Reach::Held
+                        }
+                        Err(error) => Reach::Unreachable(error),
+                    },
+                    Err(why) => Reach::Unreachable(why),
+                });
+                if let Some(Reach::Unreachable(why)) = &carried.reach {
+                    tracing::warn!(%why, "a carried shell's person's devices did not answer");
+                }
+                self.untold = true;
+            }
+        }
+        let Some(carried) = &mut self.carried else {
+            return;
+        };
+        if closed {
+            if let Some(Reach::Asking(_)) | None = carried.reach {
+                carried.reach = Some(Reach::Unreachable("the page's device closed".into()));
+                self.untold = true;
+            }
+            if self.listing.is_some() {
+                self.listing = None;
+                self.apps_read.waiting = false;
+            }
+            return;
+        }
+        if carried.reach.is_none() {
+            carried.reach = Some(
+                match carried.line.ask(CarriedAsk::OwnRecord {
+                    action: collab_types::ShellRecordCall::Read.action().to_owned(),
+                    argument: tilo_actions::remote::InvokeArgument::None,
+                }) {
+                    Some(id) => Reach::Asking(id),
+                    None => Reach::Unreachable("the page's device is gone".into()),
+                },
+            );
         }
     }
 
@@ -275,22 +483,27 @@ impl ShellPage {
         for invocation in &asked {
             self.carry_out(instance, invocation);
         }
+        self.turn_carried(instance);
         let now = ui_core::time::now();
         if self.listing.is_none() && self.apps_read.due(now) {
             self.apps_read.ask(now);
-            let correlation = self.next_correlation;
-            self.next_correlation = self.next_correlation.saturating_add(1);
-            self.listing = Some(correlation);
-            self.queued.push(RemoteActionMessage::CatalogueRequest {
-                correlation,
-                // Only the apps' own opens: the rows a launcher lists, never crowded out by
-                // the actions the open apps publish.
-                query: CatalogueQuery {
-                    max_results: MOST_APPS,
-                    action: Some(APPLICATION_OPEN_ACTION.to_owned()),
-                    ..CatalogueQuery::default()
-                },
-            });
+            // Only the apps' own opens: the rows a launcher lists, never crowded out by the
+            // actions the open apps publish.
+            let query = CatalogueQuery {
+                max_results: MOST_APPS,
+                action: Some(APPLICATION_OPEN_ACTION.to_owned()),
+                ..CatalogueQuery::default()
+            };
+            if let Some(carried) = &mut self.carried {
+                self.listing = carried.line.ask(CarriedAsk::Catalogue(Box::new(query)));
+                self.apps_read.waiting = self.listing.is_some();
+            } else {
+                let correlation = self.next_correlation;
+                self.next_correlation = self.next_correlation.saturating_add(1);
+                self.listing = Some(correlation);
+                self.queued
+                    .push(RemoteActionMessage::CatalogueRequest { correlation, query });
+            }
         }
         if let Some(workspace) = &self.styles_workspace
             && self.styles_reading.is_none()
@@ -520,6 +733,67 @@ impl ShellPage {
         }
         reading
     }
+}
+
+/// The documents a carried shell's person's devices answered its read of their records with,
+/// each whole by its id; why there are none when they did not answer it.
+fn held_records(
+    answer: Result<CarriedReply, tilo_actions::remote::ActionCallError>,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let receipt = match answer {
+        Ok(CarriedReply::Receipt(receipt)) => receipt,
+        Ok(CarriedReply::Catalogue(_)) => return Err("the records were answered with apps".into()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let tilo_actions::remote::ReceiptStatus::Completed { output } = receipt.status else {
+        return Err(format!(
+            "the records' read did not complete: {:?}",
+            receipt.status
+        ));
+    };
+    let Some(Value::String(readings)) = output.value else {
+        return Err("the records' read answered no readings".into());
+    };
+    let readings: Value = serde_json::from_str(&readings).map_err(|error| error.to_string())?;
+    readings
+        .get("records")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|record| {
+            let id = record.get("record").and_then(Value::as_str);
+            let document = record.get("document").and_then(Value::as_str);
+            match (id, document) {
+                (Some(id), Some(document)) => from_hex(document)
+                    .map(|bytes| (id.to_owned(), bytes))
+                    .ok_or_else(|| format!("{id} is no document")),
+                _ => Err(format!("a record read is no document: {record}")),
+            }
+        })
+        .collect()
+}
+
+/// The bytes `text` writes in hex, two digits each; none when it writes none.
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    fn digit(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => byte.checked_sub(b'0'),
+            b'a'..=b'f' => byte.checked_sub(b'a')?.checked_add(10),
+            b'A'..=b'F' => byte.checked_sub(b'A')?.checked_add(10),
+            _ => None,
+        }
+    }
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
+        return None;
+    }
+    bytes
+        .chunks_exact(2)
+        .map(|pair| match pair {
+            [high, low] => digit(*high)?.checked_mul(16)?.checked_add(digit(*low)?),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Hand `instance`'s views the reading of `published`, a resource a session publishes for its
