@@ -837,7 +837,7 @@ impl Running {
         let served = self
             .serving
             .take()
-            .map_or(Ok(()), |serving| joined(serving, &self.stop));
+            .map_or(Ok(()), |serving| joined(serving, &self.stop, STOP_TAKES));
         self.close();
         served
     }
@@ -880,7 +880,7 @@ impl Drop for Running {
     fn drop(&mut self) {
         let served = self.serving.take().map(|serving| {
             self.stop.tell();
-            joined(serving, &self.stop)
+            joined(serving, &self.stop, STOP_TAKES)
         });
         self.close();
         if let Some(Err(error)) = served {
@@ -903,21 +903,29 @@ const STOP_TAKES: Duration = crate::device::serve::STOPPED_WITHIN
     .saturating_add(CLOSING_ENDPOINT)
     .saturating_add(Duration::from_secs(10));
 
-/// Wait for the serving thread to end, and for no longer than a stop may take. A daemon told to
-/// stop has to stop: one that has not by then is reported with the step it was in, rather than
-/// joined for as long as the thread lives.
+/// Wait for the serving thread to end: for as long as it serves until the daemon is told to stop,
+/// and from then on for no longer than `takes`, what a stop may take ([`STOP_TAKES`]). A daemon
+/// told to stop has to stop: one that has not by then is reported with the step it was in, rather
+/// than joined for as long as the thread lives. A daemon serving is no daemon stopping: its serving
+/// thread ends untold only when another takes the device over.
 fn joined(
     serving: std::thread::JoinHandle<io::Result<()>>,
     stop: &crate::device::serve::Stop,
+    takes: Duration,
 ) -> io::Result<()> {
-    let deadline = Instant::now()
-        .checked_add(STOP_TAKES)
-        .unwrap_or_else(Instant::now);
+    let mut deadline = None;
     while !serving.is_finished() {
-        if Instant::now() >= deadline {
+        let Some(by) = deadline else {
+            // Woken at once by a stop, and every moment to see the thread end by itself.
+            if stop.wait(Duration::from_millis(100)) {
+                deadline = Some(Instant::now().checked_add(takes).unwrap_or_else(Instant::now));
+            }
+            continue;
+        };
+        if Instant::now() >= by {
             return Err(io::Error::other(format!(
                 "the daemon was told to stop and had not ended {}s later; it was {}",
-                STOP_TAKES.as_secs(),
+                takes.as_secs(),
                 stop.waited_on()
             )));
         }

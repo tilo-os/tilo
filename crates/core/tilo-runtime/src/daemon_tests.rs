@@ -4834,3 +4834,50 @@ fn an_accounts_program_the_shell_did_not_hand_over_is_refused_the_persons_worksp
     );
     device.stop().expect("the device's daemon stops");
 }
+
+/// A daemon serves for as long as nobody tells it to stop: the bound a stop has starts with the
+/// stop. A daemon whose serving thread outlived the bound of a stop nobody told used to end as one
+/// that would not stop, taking every session it served with it.
+#[test]
+fn a_daemon_serves_past_a_stops_bound_until_told_and_then_stops_within_it() {
+    use std::time::Instant;
+    let takes = Duration::from_millis(50);
+
+    // Untold, it is waited for as long as it serves; it ends by itself when another takes the
+    // device over.
+    let stop = crate::device::serve::Stop::default();
+    let serving = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(400));
+        Ok(())
+    });
+    let began = Instant::now();
+    super::joined(serving, &stop, takes).expect("a daemon nobody told to stop is not stopping");
+    assert!(began.elapsed() >= Duration::from_millis(400));
+
+    // Told, it ends within the bound.
+    let stop = crate::device::serve::Stop::default();
+    let told = stop.clone();
+    let serving = std::thread::spawn(move || {
+        while !told.wait(Duration::from_secs(60)) {}
+        Ok(())
+    });
+    let teller = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        teller.tell();
+    });
+    super::joined(serving, &stop, takes).expect("a daemon told to stop that stopped");
+
+    // Told and still serving after the bound, it is reported with the step it was in.
+    let stop = crate::device::serve::Stop::default();
+    stop.waiting_on("serving this device");
+    let (keep, kept) = std::sync::mpsc::channel::<()>();
+    let serving = std::thread::spawn(move || {
+        let _ = kept.recv();
+        Ok(())
+    });
+    stop.tell();
+    let error = super::joined(serving, &stop, takes).expect_err("a daemon that did not stop");
+    assert!(error.to_string().contains("serving this device"), "{error}");
+    drop(keep);
+}
