@@ -410,7 +410,7 @@ view app_page(a: App) {
                     on press: install_reviewed(s)
                 }
             }
-            row(gap: .tight, wrap: true) {
+            ui.Facts {
                 ui.Fact(device_words(a), icon: .circle_check)
                 if a.available != "" {
                     ui.Fact("Latest: version {a.available}", icon: .package)
