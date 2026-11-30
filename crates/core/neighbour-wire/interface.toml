@@ -5,7 +5,7 @@
 # Device ↔ device: the certified handshake to a host and the peer-sync
 # messages two devices and their hosts exchange.
 name = "peer"
-version = 74
+version = 75
 version_const = "crates/core/neighbour-wire/src/lib.rs:PEER_PROTOCOL_VERSION"
 encoding = "postcard"
 served_to_apps = false
@@ -410,6 +410,14 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "NeighbourMsg::WorkspaceApps.heads" = "#1 Vec<[u8; 32]>"
 "NeighbourMsg::WriteRefusals" = "#25 struct"
 "NeighbourMsg::WriteRefusals.refusals" = "#0 Vec<WriteRefusal>"
+"NeighbourMsg::WriteRemakeWanted" = "#34 struct"
+"NeighbourMsg::WriteRemakeWanted.app_id" = "#2 String"
+"NeighbourMsg::WriteRemakeWanted.author" = "#4 [u8; 32]"
+"NeighbourMsg::WriteRemakeWanted.cluster_id" = "#1 String"
+"NeighbourMsg::WriteRemakeWanted.document_id" = "#3 String"
+"NeighbourMsg::WriteRemakeWanted.epoch" = "#6 u64"
+"NeighbourMsg::WriteRemakeWanted.requester" = "#0 PeerId"
+"NeighbourMsg::WriteRemakeWanted.seq" = "#5 u64"
 "OpKind" = "enum external deny_unknown_fields"
 "OpKind::Change" = "#0 unit"
 "OpKind::Compaction" = "#1 unit"

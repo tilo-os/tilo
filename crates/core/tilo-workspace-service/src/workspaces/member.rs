@@ -1933,6 +1933,12 @@ impl Workspaces {
         // store keeps it pending: a link brings it from there, so a copy that stops before its
         // link carried it sends it when it starts again rather than losing it with this run.
         self.inner.store.note_own_write(workspace_id, &message);
+        self.send_to_serving(workspace_id, message);
+    }
+
+    /// Send `message` to the device serving `workspace_id`, a member copy: now when the link to it
+    /// is up, else once it is, after what was waiting before it.
+    pub(super) fn send_to_serving(&self, workspace_id: WorkspaceId, message: NeighbourMsg) {
         let link = self.member_link(workspace_id);
         // Under the queue's lock, as the link drains it when it comes up: no write slips between.
         let Ok(mut away) = self.inner.member.away.lock() else {
@@ -2758,7 +2764,7 @@ impl Workspaces {
                             }
                         }));
                     }
-                    Restored::NotOurs => {}
+                    Restored::Lost(_) | Restored::NotOurs => {}
                 }
             } else if hosted.take_served(frame.author, &message)
                 || self
@@ -2800,16 +2806,23 @@ impl Workspaces {
         };
         let arrivals = &self.inner.arrivals;
         let records = super::still_arriving::WaitingFor::Records;
+        let reads = hosted.member.is_some() && self.reads_here(document_id, readers.as_deref());
         match restored {
             Restored::Taken | Restored::Held => {
                 arrivals.arrived(hosted.workspace(), records, document_id);
+                self.remake_arrived(hosted, author, document_id);
             }
-            Restored::Waiting(_)
-                if hosted.member.is_some() && self.reads_here(document_id, readers.as_deref()) =>
-            {
+            Restored::Waiting(_) if reads => {
                 arrivals.hold(hosted.workspace(), author, records, document_id);
             }
-            Restored::Waiting(_) | Restored::NotOurs => {}
+            // Sealed under a genesis that lost: only its author can make it again, and is asked
+            // to, once. It is waited for until a write of its document by that device is in.
+            Restored::Lost(metadata) if reads => {
+                if self.ask_to_remake(hosted, message, metadata.epoch) {
+                    arrivals.hold(hosted.workspace(), author, records, document_id);
+                }
+            }
+            Restored::Waiting(_) | Restored::Lost(_) | Restored::NotOurs => {}
         }
     }
 
@@ -2817,24 +2830,9 @@ impl Workspaces {
     /// its write names in the clear: a write of it this device cannot open is one it waits for,
     /// not one sealed away from it.
     fn reads_here(&self, document: &str, named: Option<&str>) -> bool {
-        if collab_types::store_document_readers(document) == Some(collab_types::EVERY_MEMBER) {
-            return true;
-        }
-        let Some(person) = self
-            .inner
-            .member
-            .device()
-            .map(|device| device.cert.user_public_key)
-        else {
-            return false;
-        };
-        match named.and_then(collab_types::Readers::parse) {
-            Some(collab_types::Readers::EveryMember) => true,
-            Some(
-                collab_types::Readers::People(people) | collab_types::Readers::Role { people, .. },
-            ) => people.contains(&person),
-            Some(collab_types::Readers::Device(_)) | None => false,
-        }
+        self.inner.member.device().is_some_and(|device| {
+            super::remake::person_reads(document, named, device.cert.user_public_key)
+        })
     }
 
     /// Project this copy's retained resource frames before starting its link.
@@ -2894,6 +2892,13 @@ impl Workspaces {
                         | NeighbourMsg::DocumentContentKept { .. }
                         | NeighbourMsg::DocumentContentKeptMany { .. }
                 );
+                // An ask to make a write again is this device's to answer when it wrote it.
+                if matches!(frame.message, NeighbourMsg::WriteRemakeWanted { .. }) {
+                    workspaces
+                        .answer_remake(&name, frame.author, &frame.message)
+                        .await;
+                    continue;
+                }
                 let asking = matches!(frame.message, NeighbourMsg::DocumentContentWants { .. });
                 // Answers go to the content's own intake as they came: they are
                 // no write of the copy.

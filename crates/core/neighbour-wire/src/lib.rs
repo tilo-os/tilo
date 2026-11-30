@@ -48,7 +48,7 @@ use serde::{Deserialize, Serialize};
 /// [`NeighbourMsg::IdentityHello`] carries it first, at a variant index that
 /// never changes ([`IDENTITY_HELLO_INDEX`]), so every version reads another
 /// device's number before anything else it says.
-pub const PEER_PROTOCOL_VERSION: u32 = 74;
+pub const PEER_PROTOCOL_VERSION: u32 = 75;
 
 /// The oldest peer version this build still works with: the one before
 /// [`PEER_PROTOCOL_VERSION`] when this build reads and writes the frames of
@@ -56,7 +56,7 @@ pub const PEER_PROTOCOL_VERSION: u32 = 74;
 /// exactly as that version did, otherwise this one. The frames that version
 /// wrote are kept beside this crate (`previous-peer-frames.txt`), and a test
 /// fails a build whose file names another version.
-pub const OLDEST_PEER_PROTOCOL_VERSION: u32 = 73;
+pub const OLDEST_PEER_PROTOCOL_VERSION: u32 = 74;
 
 // A version bump moves `OLDEST_PEER_PROTOCOL_VERSION` in the same change, and
 // `previous-peer-frames.txt` with it: the window is one version wide, so a
@@ -792,15 +792,29 @@ pub enum NeighbourMsg {
     },
     /// [`Self::DocumentContentKept`] for each of `kept`, up to
     /// [`content::KEPT_PER_FRAME`] of them: a host that keeps a folder's files says so in a few
-    /// frames rather than one for each file. Sent only to a device whose hello names a peer
-    /// version that reads it; a device of an earlier one is sent each as its own
-    /// [`Self::DocumentContentKept`] ([`Self::kept_each`]). Appended to preserve every existing
-    /// Postcard discriminant.
+    /// frames rather than one for each file ([`Self::kept_each`] reads it as one answer for
+    /// each). Appended to preserve every existing Postcard discriminant.
     DocumentContentKeptMany {
         responder: PeerId,
         requester: PeerId,
         cluster_id: String,
         kept: Vec<content::Kept>,
+    },
+    /// `requester`, a device holding a copy of workspace `cluster_id`, holds `author`'s write `seq`
+    /// of the store document `document_id` of `app_id`, sealed under epoch `epoch` of a genesis of
+    /// its readers' group that lost to another, so it opens nowhere the winner's keys are held:
+    /// it asks `author` to make the document's state again under the winner's keys. Only the
+    /// device that wrote it answers, and only to a device of its readers; it is asked once for
+    /// each write and epoch. Sent only to a device whose hello names a peer version that reads
+    /// it. Appended to preserve every existing Postcard discriminant.
+    WriteRemakeWanted {
+        requester: PeerId,
+        cluster_id: String,
+        app_id: String,
+        document_id: String,
+        author: [u8; 32],
+        seq: u64,
+        epoch: u64,
     },
 }
 
@@ -953,7 +967,8 @@ impl NeighbourMsg {
             | Self::DocumentContentKept { .. }
             | Self::DocumentContentReleased { .. }
             | Self::WorkspaceApps { .. }
-            | Self::DocumentContentKeptMany { .. } => false,
+            | Self::DocumentContentKeptMany { .. }
+            | Self::WriteRemakeWanted { .. } => false,
         }
     }
 
@@ -1011,6 +1026,7 @@ impl NeighbourMsg {
             Self::DocumentContentReleased { .. } => "DocumentContentReleased",
             Self::WorkspaceApps { .. } => "WorkspaceApps",
             Self::DocumentContentKeptMany { .. } => "DocumentContentKeptMany",
+            Self::WriteRemakeWanted { .. } => "WriteRemakeWanted",
         }
     }
 }
@@ -1222,6 +1238,18 @@ mod tests {
                             hash: "cd".into(),
                         },
                     ],
+                },
+            ),
+            (
+                "a write made again, asked",
+                NeighbourMsg::WriteRemakeWanted {
+                    requester: 4,
+                    cluster_id: "workspace".into(),
+                    app_id: "so.tilo.notes".into(),
+                    document_id: "note".into(),
+                    author: [5; 32],
+                    seq: 7,
+                    epoch: 2,
                 },
             ),
         ]
@@ -1632,7 +1660,7 @@ mod tests {
         message.kind()
     }
 
-    const VARIANT_COUNT: usize = 34;
+    const VARIANT_COUNT: usize = 35;
 
     /// Postcard encodings pinned byte for byte. Peers running older builds
     /// decode these frames, so a change here is a wire break, not a refactor.
@@ -1683,7 +1711,7 @@ mod tests {
         (
             "identity hello",
             concat!(
-                "094a010101010101010101010101010101010101010101010101010101010101010102020202",
+                "094b010101010101010101010101010101010101010101010101010101010101010102020202",
                 "02020202020202020202020202020202020202020202020202020202064c6170746f70010000",
                 "000a004003030303030303030303030303030303030303030303030303030303030303030303",
                 "03030303030303030303030303030303030303030303030303030303030300",
@@ -1816,6 +1844,13 @@ mod tests {
             concat!(
                 "21030409776f726b7370616365020e736f2e74696c6f2e70686f746f730261620d736f2e7469",
                 "6c6f2e66696c6573026364",
+            ),
+        ),
+        (
+            "a write made again, asked",
+            concat!(
+                "220409776f726b73706163650d736f2e74696c6f2e6e6f746573046e6f74650505050505050505",
+                "0505050505050505050505050505050505050505050505050702",
             ),
         ),
         (

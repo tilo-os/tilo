@@ -68,6 +68,9 @@ pub fn required_workspace_action(msg: &NeighbourMsg) -> Option<WorkspaceAction> 
         | NeighbourMsg::DocumentContentKept { .. }
         | NeighbourMsg::DocumentContentKeptMany { .. }
         | NeighbourMsg::DocumentContentReleased { .. }
+        // Asking the device that wrote a record to write it again under the keys its readers
+        // hold: it changes nothing the asker may not read, and only that device answers.
+        | NeighbourMsg::WriteRemakeWanted { .. }
         // Ephemeral liveness of a member who can see the workspace; nothing is written to its
         // state.
         | NeighbourMsg::Heartbeat { .. }

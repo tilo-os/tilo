@@ -106,6 +106,7 @@ mod links;
 mod member;
 pub use member::describe;
 pub use member::{AdmittedWrite, CONFINED_HOLDS_NONE, MemberDevice, MemberMaterial, holds_copies};
+pub mod remake;
 mod run_admission;
 pub mod still_arriving;
 pub use run_admission::{Refusal, SessionAdmission};
@@ -1281,6 +1282,7 @@ struct WorkspacesInner {
     frames_arriving: std::sync::Mutex<FramesArriving>,
     /// What this device still waits for, and from which device ([`still_arriving`]).
     arrivals: still_arriving::Arrivals,
+    remakes: remake::Remakes,
     /// What each served workspace's follower answers once it took in every frame its link told
     /// it before the ask ([`Workspaces::followed`]), by the workspace.
     followers: std::sync::Mutex<HashMap<String, Follower>>,
@@ -1961,6 +1963,7 @@ impl Workspaces {
                 live: std::sync::OnceLock::new(),
                 frames_arriving: std::sync::Mutex::default(),
                 arrivals: still_arriving::Arrivals::default(),
+                remakes: remake::Remakes::default(),
                 followers: std::sync::Mutex::default(),
                 #[cfg(any(test, feature = "test-support"))]
                 takes_no_frames: std::sync::atomic::AtomicBool::new(false),

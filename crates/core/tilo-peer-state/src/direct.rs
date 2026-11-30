@@ -678,6 +678,7 @@ fn records_frame(message: &NeighbourMsg) -> bool {
             | NeighbourMsg::DocumentContentKept { .. }
             | NeighbourMsg::DocumentContentKeptMany { .. }
             | NeighbourMsg::DocumentContentReleased { .. }
+            | NeighbourMsg::WriteRemakeWanted { .. }
     )
 }
 
@@ -695,9 +696,8 @@ fn by_remote(message: &NeighbourMsg, from: [u8; 32], remote: [u8; 32]) -> bool {
         }
         NeighbourMsg::IdentityHello { cert, .. } => cert.device_public_key == remote,
         NeighbourMsg::DocumentContentWants { requester, .. }
-        | NeighbourMsg::DocumentContentReleased { requester, .. } => {
-            *requester == peer_handle(&remote)
-        }
+        | NeighbourMsg::DocumentContentReleased { requester, .. }
+        | NeighbourMsg::WriteRemakeWanted { requester, .. } => *requester == peer_handle(&remote),
         // An answer is the link's device's own; whoever asked is the host's to
         // carry it to, or one of its own readers: a host's server asks under a
         // key of its own, not always the one its links sign with.
@@ -5831,6 +5831,9 @@ fn content_frame(message: &NeighbourMsg) -> bool {
             | NeighbourMsg::DocumentContentKept { .. }
             | NeighbourMsg::DocumentContentKeptMany { .. }
             | NeighbourMsg::DocumentContentReleased { .. }
+            // An ask for a record's write made again: asked and answered like content, never
+            // kept, and carried by a host to the device that wrote it.
+            | NeighbourMsg::WriteRemakeWanted { .. }
     )
 }
 
@@ -5956,42 +5959,27 @@ impl Drop for ContentLinked {
 /// Write each content frame `queued` holds on `send`, the link's content
 /// stream, in the order they were queued, until the workspace removes the
 /// device on the other end. A device whose hello (`protocol`) names a peer
-/// version before [`KEPT_MANY_PEER_VERSION`] is written what it reads: each
-/// content a host's batched answer names as its own answer.
+/// version before [`REMAKE_PEER_VERSION`] is sent no ask for a write made
+/// again, which it could not read.
 async fn write_content(
     link: &DirectSync,
     mut send: StreamSend,
     remote: [u8; 32],
     mut queued: tokio::sync::mpsc::UnboundedReceiver<Queued>,
-    protocol: watch::Receiver<Option<u32>>,
+    mut protocol: watch::Receiver<Option<u32>>,
 ) -> Result<(), String> {
     while let Some((authored, room)) = queued.recv().await {
         if link.removed(remote) {
             return Err(REMOVED.into());
         }
-        let reads_many = protocol
-            .borrow()
-            .is_some_and(|protocol| protocol >= KEPT_MANY_PEER_VERSION);
-        if !reads_many
-            && matches!(
-                authored.message,
-                NeighbourMsg::DocumentContentKeptMany { .. }
-            )
-        {
-            let Authored {
-                from,
-                message,
-                published,
-            } = authored;
-            for message in message.kept_each() {
-                let each = Authored {
-                    from,
-                    message,
-                    published,
-                };
-                write_authored(&mut send, &each).await?;
-            }
-        } else {
+        // Whether the other device reads the ask is known once its hello came: an ask queued
+        // before it waits for it rather than being dropped.
+        let reads = !matches!(authored.message, NeighbourMsg::WriteRemakeWanted { .. })
+            || protocol
+                .wait_for(Option::is_some)
+                .await
+                .is_ok_and(|named| named.is_some_and(|version| version >= REMAKE_PEER_VERSION));
+        if reads {
             write_authored(&mut send, &authored).await?;
         }
         drop(room);
@@ -5999,12 +5987,11 @@ async fn write_content(
     std::future::pending().await
 }
 
-/// The first peer version that reads a host's batched answer to pushed content
-/// ([`NeighbourMsg::DocumentContentKeptMany`]): a device of an earlier one is
-/// written each content it names as its own [`NeighbourMsg::DocumentContentKept`].
+/// The first peer version that reads an ask for a write made again
+/// ([`NeighbourMsg::WriteRemakeWanted`]): a device of an earlier one is never sent one.
 ///
 /// Kept while the oldest supported peer version is before it.
-const KEPT_MANY_PEER_VERSION: u32 = 74;
+const REMAKE_PEER_VERSION: u32 = 75;
 
 /// Why a channel's governance is never admitted into the workspace: what a
 /// [`Heard`] carrying it reports.
@@ -6259,7 +6246,9 @@ async fn queue_content(targets: Vec<ContentLink>, authored: Authored) {
 fn held_until_linked(message: &NeighbourMsg) -> bool {
     matches!(
         message,
-        NeighbourMsg::DocumentContentWants { .. } | NeighbourMsg::DocumentContentReleased { .. }
+        NeighbourMsg::DocumentContentWants { .. }
+            | NeighbourMsg::DocumentContentReleased { .. }
+            | NeighbourMsg::WriteRemakeWanted { .. }
     )
 }
 

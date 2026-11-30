@@ -785,8 +785,19 @@ impl Workspaces {
         // in at once while thousands of files' pieces wait for the store.
         let mut content = reader.take_content();
         let (content_intake, content_asks) = (intake.clone(), asks.clone());
+        let (asked_name, asked_of) = (name.clone(), workspaces.clone());
         tokio::spawn(async move {
             while let Some(frame) = content.recv().await {
+                // An ask to make a write again is this device's to answer when it wrote it.
+                if matches!(frame.message, NeighbourMsg::WriteRemakeWanted { .. }) {
+                    let Some(workspaces) = asked_of.upgrade() else {
+                        return;
+                    };
+                    workspaces
+                        .answer_remake(&asked_name, frame.author, &frame.message)
+                        .await;
+                    continue;
+                }
                 if !take_content(&content_intake, &content_asks, frame.author, frame.message).await
                 {
                     return;
@@ -817,6 +828,12 @@ impl Workspaces {
                 let Some(workspaces) = workspaces.upgrade() else {
                     return;
                 };
+                if matches!(frame.message, NeighbourMsg::WriteRemakeWanted { .. }) {
+                    workspaces
+                        .answer_remake(&name, frame.author, &frame.message)
+                        .await;
+                    continue;
+                }
                 if is_content(&frame.message) {
                     if !take_content(&intake, &asks, frame.author, frame.message).await {
                         return;
@@ -1680,6 +1697,7 @@ fn is_content(message: &NeighbourMsg) -> bool {
             | NeighbourMsg::DocumentContentReleased { .. }
             | NeighbourMsg::DocumentContentKept { .. }
             | NeighbourMsg::DocumentContentKeptMany { .. }
+            | NeighbourMsg::WriteRemakeWanted { .. }
     )
 }
 

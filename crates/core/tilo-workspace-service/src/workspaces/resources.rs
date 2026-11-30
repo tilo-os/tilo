@@ -583,7 +583,7 @@ impl Resources {
 
     /// The reader set the store knows `doc` by: none for a document it holds but has not
     /// placed yet, which names no readers.
-    fn readers(&self, doc: &str) -> Option<String> {
+    pub(super) fn readers(&self, doc: &str) -> Option<String> {
         self.store_mut()
             .index()
             .readers(doc)
@@ -1481,6 +1481,10 @@ enum OpenedWrite {
     /// The group this device takes part in holds no keys here yet: the write waits, as one not
     /// whole does, and the keys are asked for ([`HostedWorkspace::ask_to_read`]).
     Unread(WantedKeys),
+    /// The write was sealed under keys of its group that lost to another genesis: no device
+    /// holds them any more but its author, which makes it again under the winner's keys when
+    /// asked ([`Taken::Lost`]).
+    Lost,
 }
 
 /// What taking one message of a resource write answered.
@@ -1501,6 +1505,10 @@ pub(super) enum Taken {
     /// the workspace let go, and the write is taken again then
     /// ([`super::wanted_keys::write_with_keys`]).
     Keys(super::wanted_keys::WantedKeys),
+    /// The write was sealed under keys of its group that lost to another genesis: this device
+    /// will never hold them, and only the write's author can make it again under the keys that
+    /// won ([`Workspaces::ask_to_remake`]).
+    Lost,
 }
 
 /// What a person reads of a change the store did not take: the message of a refusal that names
@@ -1728,6 +1736,7 @@ impl HostedWorkspace {
                 self.ask_to_read(&wanted);
                 return Ok(Taken::Partial);
             }
+            OpenedWrite::Lost => return Ok(Taken::Lost),
         };
         let (payload, action) =
             collab_types::WorkspaceCommit::split(&payload).map_err(|error| error.to_string())?;
@@ -1868,6 +1877,11 @@ impl HostedWorkspace {
             // The epoch the write was sealed under is one this device does not hold yet: its
             // key's frame comes as the group advances, and the write is taken in once it has.
             Err(key_group::Error::MissingContentKey(_)) => Ok(OpenedWrite::Waiting(wanted())),
+            // Sealed under a key of the epoch this device holds, but not that key: the group was
+            // founded twice, and the write was sealed under the genesis that lost.
+            Err(key_group::Error::ContentCrypto(tilo_seal::Error::WrongKey)) => {
+                Ok(OpenedWrite::Lost)
+            }
             Err(error) => Err(error.to_string()),
         }
     }
@@ -2409,6 +2423,10 @@ pub(super) enum Restored {
     /// sealed under, or the rest of a change it is a segment of, arrives: the metadata names the
     /// epoch whose key it waits for.
     Waiting(collab_types::EncryptionMetadata),
+    /// A sealed resource write this device may read, sealed under keys of its group that lost to
+    /// another genesis: only its author can make it again, under the keys that won. The metadata
+    /// names the epoch it was sealed under.
+    Lost(collab_types::EncryptionMetadata),
     /// Nothing the store places: not a resource document, written in the clear, a write peer
     /// admission does not hold, or one it refused.
     NotOurs,
@@ -2464,6 +2482,10 @@ impl Workspaces {
             // way, and the write is taken in when it lands.
             Ok(Taken::Partial | Taken::Keys(_)) => match envelope.encryption {
                 Some(metadata) => Restored::Waiting(metadata),
+                None => Restored::NotOurs,
+            },
+            Ok(Taken::Lost) => match envelope.encryption {
+                Some(metadata) => Restored::Lost(metadata),
                 None => Restored::NotOurs,
             },
             Err(error) => {
@@ -2900,6 +2922,11 @@ impl Workspaces {
                 // The keys that open it are not here yet: waited for with the workspace let go,
                 // and the whole write taken again then ([`super::wanted_keys::write_with_keys`]).
                 Taken::Keys(wanted) => return Err(Unkept::Keys(wanted)),
+                Taken::Lost => {
+                    return Err(
+                        "the resource change is sealed under keys another genesis replaced".into(),
+                    );
+                }
             }
             self.follow_apps(hosted);
             if hosted.member.is_some() {

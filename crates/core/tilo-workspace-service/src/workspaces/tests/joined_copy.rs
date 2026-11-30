@@ -14,25 +14,35 @@ use collab_types::store::wire::Command;
 use collab_types::store::{Cell, Resource, Value};
 
 use super::*;
+use crate::workspaces::GroupKeys;
 use crate::workspaces::fixtures::{
     TestGroupKeys, TestHost, declare_app, device_cert, runs_app, test_host_holding,
     test_host_holding_as_member,
 };
+use crate::workspaces::remake::Remade;
 use crate::workspaces::still_arriving::WaitingFor;
 
 /// The app and type of the person's own notes the tests write.
 const APP: &str = "test.own";
 const NOTE: &str = "tl.test.own.Note";
 
-/// The compiled surface of a note, whose writes name who reads it.
+/// Three more kinds of the person's own records, each kept in a document of its own.
+const MEMO: &str = "tl.test.own.Memo";
+const TASK: &str = "tl.test.own.Task";
+const IDEA: &str = "tl.test.own.Idea";
+
+/// The compiled surface of notes, memos, tasks and ideas, whose writes name who reads them.
 fn surface() -> Vec<u8> {
-    let file = serde_json::json!({"resources": [{
-        "kind": NOTE,
-        "label": "Note",
-        "version": 1,
-        "fields": [{"path": "text", "type": "text"}],
-        "verbs": [{"id": "type", "kind": "undoable"}],
-    }]});
+    let kind = |kind: &str| {
+        serde_json::json!({
+            "kind": kind,
+            "label": kind.rsplit('.').next(),
+            "version": 1,
+            "fields": [{"path": "text", "type": "text"}],
+            "verbs": [{"id": "type", "kind": "undoable"}],
+        })
+    };
+    let file = serde_json::json!({"resources": [kind(NOTE), kind(MEMO), kind(TASK), kind(IDEA)]});
     collab_types::surface::canonical(&file).into_bytes()
 }
 
@@ -46,12 +56,23 @@ fn own_readers(workspaces: &Workspaces) -> String {
 /// Write the note `id` saying `text`, read by its author alone, as `workspaces`' device: held
 /// until the keys it seals under are here.
 async fn write_note(workspaces: &Workspaces, workspace: &str, id: &str, text: &str) {
+    write_record(workspaces, workspace, (NOTE, id), text).await;
+}
+
+/// Write the record `id` of `kind` saying `text`, read by its author alone, as `workspaces`'
+/// device: held until the keys it seals under are here.
+async fn write_record(
+    workspaces: &Workspaces,
+    workspace: &str,
+    (kind, id): (&str, &str),
+    text: &str,
+) {
     let state = workspaces
         .workspace(workspace)
         .await
         .expect("the workspace");
     let command = Command::Put {
-        kind: NOTE.to_owned(),
+        kind: kind.to_owned(),
         id: id.to_owned(),
         resource: Resource {
             readers: own_readers(workspaces),
@@ -83,6 +104,11 @@ async fn write_note(workspaces: &Workspaces, workspace: &str, id: &str, text: &s
 
 /// Whether `workspaces` reads the note `id` as its person.
 async fn reads_note(workspaces: &Workspaces, workspace: &str, id: &str) -> bool {
+    reads_record(workspaces, workspace, (NOTE, id)).await
+}
+
+/// Whether `workspaces` reads the record `id` of `kind` as its person.
+async fn reads_record(workspaces: &Workspaces, workspace: &str, (kind, id): (&str, &str)) -> bool {
     let Ok(state) = workspaces.workspace(workspace).await else {
         return false;
     };
@@ -90,7 +116,7 @@ async fn reads_note(workspaces: &Workspaces, workspace: &str, id: &str) -> bool 
     let who = hex::encode(workspaces.signing_device().cert.user_public_key);
     let store = workspaces.store_of(&mut hosted);
     let get = Command::Get {
-        kind: NOTE.to_owned(),
+        kind: kind.to_owned(),
         id: id.to_owned(),
     };
     matches!(
@@ -224,6 +250,157 @@ async fn a_joined_copy_founds_no_reader_group_and_its_held_write_lands_once_let_
         1,
         "one genesis of the person's own reader group"
     );
+    assert_eq!(desk.workspaces().remakes(), (0, 0), "nothing to make again");
+    assert_eq!(home.workspaces().remakes(), (0, 0), "nothing to make again");
     desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// Ada's own reader group founded twice: her home device founded it as it wrote her records, and
+/// another device of hers founded it too before either heard of the other. The group settled on
+/// the other genesis, so the home device holds the winner's keys now, and the records it wrote
+/// before are sealed under keys no device holds any more. `more` are the records it wrote besides
+/// its note.
+async fn home_whose_genesis_lost(
+    dir: &std::path::Path,
+    more: &[(&str, &str)],
+) -> (TestHost, String, Arc<TestGroupKeys>, String) {
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(dir, Arc::clone(&home_keys)).await;
+    for record in more {
+        write_record(home.workspaces(), &workspace, *record, "from home").await;
+    }
+    let readers = own_readers(home.workspaces());
+    let winner = TestGroupKeys::of_reader_sets();
+    GroupKeys::group_keys(&winner, &workspace, &readers, true)
+        .await
+        .expect("an answer")
+        .expect("the other genesis");
+    assert_eq!(home_keys.founded(&workspace, &readers), 1);
+    assert_eq!(
+        winner.founded(&workspace, &readers),
+        1,
+        "two geneses of one group"
+    );
+    home_keys.hand_group_of(&winner, &workspace, &readers);
+    (home, workspace, home_keys, readers)
+}
+
+/// The desk joins after the group settled on the genesis the home device's records were not sealed
+/// under: a note, a memo, a task and an idea, each kept in a document of its own. It holds them
+/// and opens none, and asks the home device to make each again under the keys that won: once for
+/// each write, and the home device makes each again once. Then the desk reads them all.
+#[tokio::test]
+async fn writes_sealed_under_a_genesis_that_lost_are_made_again_once_by_their_author() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let more = [(MEMO, "memo"), (TASK, "task"), (IDEA, "idea")];
+    let (home, workspace, home_keys, readers) =
+        home_whose_genesis_lost(home_dir.path(), &more).await;
+    let records = [
+        (NOTE, "home"),
+        (MEMO, "memo"),
+        (TASK, "task"),
+        (IDEA, "idea"),
+    ];
+
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let mut read = Vec::new();
+        for record in records {
+            read.push(reads_record(desk.workspaces(), &workspace, record).await);
+        }
+        let waits = desk.workspaces().still_arriving().waits;
+        if read.iter().all(|read| *read) && waits.is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the desk reads every record, made again: read {read:?}, waits {waits:?}, desk {:?}, home {:?} {:?}",
+            desk.workspaces().remakes(),
+            home.workspaces().remakes(),
+            home.workspaces().remake_answers(),
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        desk.workspaces().remakes(),
+        (4, 0),
+        "the desk asked once for each write"
+    );
+    assert_eq!(
+        home.workspaces().remakes(),
+        (0, 4),
+        "the home device made each again once"
+    );
+    assert_eq!(desk_keys.founded(&workspace, &readers), 0);
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// The ask the home device would be sent for its note `note`, by the device `requester`, naming
+/// `author` as the note's writer.
+async fn ask_for(
+    home: &TestHost,
+    workspace: &str,
+    note: &str,
+    requester: [u8; 32],
+    author: [u8; 32],
+) -> neighbour_wire::NeighbourMsg {
+    let state = home.workspaces().workspace(workspace).await.unwrap();
+    let mut hosted = state.lock().await;
+    let document = home
+        .workspaces()
+        .store_of(&mut hosted)
+        .content_doc(NOTE, note)
+        .expect("the note's document");
+    neighbour_wire::NeighbourMsg::WriteRemakeWanted {
+        requester: neighbour_wire::peer_handle(&requester),
+        cluster_id: workspace.to_owned(),
+        app_id: APP.to_owned(),
+        document_id: document,
+        author,
+        seq: 1,
+        epoch: 0,
+    }
+}
+
+/// A device that is none of the workspace's asks the home device to make its note again: the ask
+/// is refused, and nothing is made.
+#[tokio::test]
+async fn an_ask_from_a_device_of_no_reader_is_refused_and_makes_nothing() {
+    let home_dir = tempfile::tempdir().unwrap();
+    let (home, workspace, _, _) = home_whose_genesis_lost(home_dir.path(), &[]).await;
+    let author = home.workspaces().signing_device().cert.device_public_key;
+    let stranger = ed25519_dalek::SigningKey::from_bytes(&[9; 32])
+        .verifying_key()
+        .to_bytes();
+    let ask = ask_for(&home, &workspace, "home", stranger, author).await;
+    let answer = home
+        .workspaces()
+        .answer_remake(&workspace, stranger, &ask)
+        .await;
+    assert!(matches!(answer, Remade::Refused(_)), "{answer:?}");
+    assert_eq!(home.workspaces().remakes(), (0, 0));
+    home.shutdown().await;
+}
+
+/// The home device is asked to make again a write another device wrote: it never seals another
+/// device's write, so it makes nothing.
+#[tokio::test]
+async fn an_ask_for_a_write_this_device_did_not_author_makes_nothing() {
+    let home_dir = tempfile::tempdir().unwrap();
+    let (home, workspace, _, _) = home_whose_genesis_lost(home_dir.path(), &[]).await;
+    let own = home.workspaces().signing_device().cert.device_public_key;
+    let another = ed25519_dalek::SigningKey::from_bytes(&[1; 32])
+        .verifying_key()
+        .to_bytes();
+    let ask = ask_for(&home, &workspace, "home", own, another).await;
+    let answer = home.workspaces().answer_remake(&workspace, own, &ask).await;
+    assert_eq!(answer, Remade::NotTheAuthor);
+    assert_eq!(home.workspaces().remakes(), (0, 0));
     home.shutdown().await;
 }
