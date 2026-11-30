@@ -916,6 +916,24 @@ impl JoinedChannel {
                 None if pressed => person.clone().through_app(app_id.clone()),
                 None => caller,
             };
+            // The call the person's device signed for their press goes with each call the press
+            // makes, as the proof that they pressed, wherever that call is decided: kept as the
+            // press is attested here, and carried by the calls that continue it.
+            let caller = match &request.message {
+                tilo_actions::remote::RemoteActionMessage::Invoke(invoke) if their_press => {
+                    if pressed && let Some(act) = tilo_actions::remote::SignedCall::of(invoke) {
+                        state.presses.keep_signed(invoke.invocation, act);
+                    }
+                    match invoke
+                        .on_behalf_of
+                        .and_then(|press| state.presses.signed_for(press))
+                    {
+                        Some(act) => caller.pressed_with(act),
+                        None => caller,
+                    }
+                }
+                _ => caller,
+            };
             let provider = action_provider::ConnectionActionProvider {
                 state: Arc::clone(&state),
                 own_peer: peer_id,

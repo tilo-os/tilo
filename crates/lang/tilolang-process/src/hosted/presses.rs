@@ -190,7 +190,15 @@ impl PressLine {
             on_behalf_of: None,
             wait_ms: None,
             appearance: None,
-            signed: None,
+            // The call the person's device signed for the press, when it signed one: the
+            // dispatch keeps it with the press, and each call the press makes carries it there
+            // as the proof that the person pressed.
+            signed: self
+                .store
+                .serving_signed()
+                .filter(|_| self.signed_by_the_person())
+                .map(|call| Box::new(call.signed))
+                .filter(|press| press.statement().invocation == invocation),
         };
         let message = RemoteActionMessage::Invoke(request);
         let press = self.presses.borrow().serial(invocation);

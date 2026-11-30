@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use tilo_clock::time::{Duration, Instant};
+use tilo_lock::MutexRecover as _;
 
 use tilo_actions::remote::asked::PressPoint;
 use tokio::sync::Notify;
@@ -107,9 +108,44 @@ pub(super) struct Presses {
     /// The person's own calls a press on the shell's own surfaces proved, by invocation and the
     /// person, and when: what the app the call is delivered to runs as their act.
     proved: Mutex<VecDeque<(tilo_actions::InvocationId, String, Instant)>>,
+    /// The calls their devices signed for the presses attested here, by the press: what each
+    /// call a press makes carries as its proof that the person pressed
+    /// ([`tilo_actions::remote::Caller::pressed_with`]), while the press is fresh.
+    signed: Mutex<
+        std::collections::HashMap<
+            tilo_actions::InvocationId,
+            Arc<tilo_actions::remote::SignedCall>,
+        >,
+    >,
 }
 
 impl Presses {
+    /// Keep `act`, the call the person's device signed for the press `press`, which the
+    /// compositor attested: the calls the press makes carry it ([`Self::signed_for`]). A signed
+    /// call for another invocation than the press is no proof of it, and kept for nothing.
+    pub(super) fn keep_signed(
+        &self,
+        press: tilo_actions::InvocationId,
+        act: tilo_actions::remote::SignedCall,
+    ) {
+        if act.signed.statement().invocation != press || act.signed.pressed_in().is_none() {
+            return;
+        }
+        let now = tilo_clock::unix_now_ns();
+        let mut signed = self.signed.lock_recover();
+        // A press past its freshness proves nothing to whoever decides its calls.
+        signed.retain(|_, act| act.signed.statement().fresh_at(now));
+        signed.insert(press, Arc::new(act));
+    }
+
+    /// The call the person's device signed for the press `press` attested here, while it is kept.
+    pub(super) fn signed_for(
+        &self,
+        press: tilo_actions::InvocationId,
+    ) -> Option<Arc<tilo_actions::remote::SignedCall>> {
+        self.signed.lock_recover().get(&press).cloned()
+    }
+
     /// The person pressed in `window` at `point` in it, delivered with the input serial
     /// `serial`.
     pub(super) fn note(&self, window: u64, serial: u32, point: Option<PressPoint>, at: Instant) {

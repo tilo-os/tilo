@@ -1399,6 +1399,9 @@ struct WorkspacesInner {
     asked_wrap: std::sync::OnceLock<asking::AskedWrap>,
     /// The store those records are kept in, which admits a person's answer to one.
     asked_store: std::sync::OnceLock<Arc<tilo_remote_actions::asked::AskedStore>>,
+    /// The presses of people's in their apps' windows that calls were admitted on, each call once.
+    #[cfg(not(target_arch = "wasm32"))]
+    presses_spent: workspace_stores::PressesSpent,
     /// This host's dispatch, as that store hands it back the calls it keeps.
     asked_dispatch: std::sync::OnceLock<Arc<dyn tilo_actions::remote::asked::AskedDispatch>>,
     /// What runs here the calls kept for a device that keeps the person's root, once this host
@@ -2007,6 +2010,8 @@ impl Workspaces {
                 asked_device_calls: std::sync::OnceLock::new(),
                 asked_wrap: std::sync::OnceLock::new(),
                 asked_store: std::sync::OnceLock::new(),
+                #[cfg(not(target_arch = "wasm32"))]
+                presses_spent: workspace_stores::PressesSpent::default(),
                 asked_dispatch: std::sync::OnceLock::new(),
                 #[cfg(not(target_arch = "wasm32"))]
                 at_root: std::sync::OnceLock::new(),

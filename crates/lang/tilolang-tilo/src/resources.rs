@@ -4347,6 +4347,12 @@ impl ResourceStore {
         (acted.person.clone(), context)
     }
 
+    /// The call the writes made now serve, as its caller signed it ([`Self::serve_signed`]).
+    #[must_use]
+    pub fn serving_signed(&self) -> Option<Box<tilo_actions::remote::SignedCall>> {
+        self.inner.serving_signed.borrow().clone()
+    }
+
     /// The writes made from now on serve the call `call` as its caller signed it (none: none),
     /// and each change keeps it.
     pub fn serve_signed(&self, call: Option<Box<tilo_actions::remote::SignedCall>>) {

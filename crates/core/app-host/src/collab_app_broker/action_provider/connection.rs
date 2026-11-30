@@ -100,6 +100,16 @@ impl AppBrokerState {
         if brought && request.signed.is_some() {
             return request;
         }
+        // A call the person's press in the app's window made carries the call their device
+        // signed for that press, which the broker attested ([`Caller::pressed_with`]).
+        if let Some(press) = caller
+            .signed_press()
+            .map(|press| &press.signed)
+            .filter(|press| press.serves(&request) && press.pressed_in().is_some())
+        {
+            request.signed = Some(Box::new(press.clone()));
+            return request;
+        }
         let Some(served) = request.on_behalf_of else {
             request.signed = None;
             return request;

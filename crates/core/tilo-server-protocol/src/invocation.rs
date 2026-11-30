@@ -1074,7 +1074,10 @@ pub fn sign_act_now(
         asks: false,
         target: tilo_actions::remote::RemoteActionTarget {
             provider: app.to_owned(),
-            address: tilo_actions::ActionAddress::new(app, "act"),
+            address: tilo_actions::ActionAddress::new(
+                app,
+                tilo_actions::remote::signed_invocation::PRESS_ACT,
+            ),
         },
         argument: tilo_actions::remote::InvokeArgument::Json(act),
         invocation: tilo_actions::InvocationId::new(),
@@ -1090,6 +1093,46 @@ pub fn sign_act_now(
         workspace, &request, cert, signer, now_ns,
     )?));
     tilo_actions::remote::SignedCall::of(&request).ok_or(InvocationError::Unsigned)
+}
+
+/// Check the press `request` continues, as the one deciding it does before it admits the call as
+/// the person's own through the app `app` it is made in: the call the person's device signed for
+/// their press in that app's window ([`sign_act_now`]), which the call carries as its proof
+/// ([`tilo_actions::remote::SignedInvocation::pressed_in`]). Checks that the call continues that
+/// press, that the press was made in `app` in `workspace`, its signature, its freshness at
+/// `now_ns`, and the signer's certificate, its chain and its revocation now: the key `device` of
+/// the person `person` it names as the caller. A press spent once already is the decider's to
+/// refuse; this checks the press alone.
+///
+/// # Errors
+/// The first check that fails, as [`InvocationError`].
+pub fn verify_press(
+    workspace: &str,
+    request: &InvokeRequest,
+    (app, person, device): (&str, &[u8; 32], &[u8; 32]),
+    revocations: &RevocationList,
+    now_ns: u64,
+) -> Result<DeviceCert, InvocationError> {
+    let press = request.signed.as_deref().ok_or(InvocationError::Unsigned)?;
+    if !press.serves(request) {
+        return Err(StatementMismatch::OnBehalfOf.into());
+    }
+    if press.pressed_in() != Some(app) {
+        return Err(StatementMismatch::Target.into());
+    }
+    check_signature(press, None)?;
+    let statement = press.statement();
+    if statement.workspace != workspace {
+        return Err(StatementMismatch::Workspace.into());
+    }
+    if !statement.fresh_at(now_ns) {
+        return Err(InvocationError::Stale);
+    }
+    let cert = signer_of(press, workspace, revocations, (now_ns, None))?;
+    if &cert.user_public_key != person || &cert.device_public_key != device {
+        return Err(InvocationError::NotInvoker);
+    }
+    Ok(cert)
 }
 
 /// Check the call a write keeps for the act it serves, as the workspace's service does before it

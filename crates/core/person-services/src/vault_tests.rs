@@ -3096,3 +3096,231 @@ async fn a_restored_shortcut_run_keeps_its_saved_rules() {
     );
     server.shutdown().await;
 }
+
+/// The call the person's device `device`, holding `key`, signs for their press of `control` in a window of `app`
+/// in `workspace_id`, at `at_ns`: as a device signs each press of its person's at an app's window.
+fn press_in(
+    (workspace_id, app): (WorkspaceId, &str),
+    (device, key): (&DeviceCert, &ed25519_dalek::SigningKey),
+    control: &str,
+    at_ns: u64,
+) -> tilo_actions::remote::SignedInvocation {
+    let act = serde_json::Map::from_iter([
+        ("key".to_owned(), json!(control)),
+        ("event".to_owned(), json!("press")),
+    ]);
+    tilo_server_protocol::invocation::sign_act_now(
+        (&workspace_id.to_string(), app),
+        act,
+        device,
+        key,
+        at_ns,
+    )
+    .expect("the device signs its person's press")
+    .signed
+}
+
+/// `target` with `argument`, as a call the press `press` made: it continues the press and carries
+/// it as its proof, as the app's host hands it on.
+fn pressed_request(
+    press: &tilo_actions::remote::SignedInvocation,
+    target: RemoteActionTarget,
+    argument: Value,
+) -> InvokeRequest {
+    let mut request = request_of(target, argument);
+    request.on_behalf_of = Some(press.statement().invocation);
+    request.signed = Some(Box::new(press.clone()));
+    request
+}
+
+/// `request` as `caller` makes it on `device`, sent as the app's host sends it: the proof it
+/// carries is its own, and nothing signs it again.
+async fn sent(
+    service: &ServiceWorkspaceActions,
+    workspace_id: WorkspaceId,
+    (device, caller): (&DeviceCert, &Caller),
+    request: &InvokeRequest,
+) -> Result<Value, ActionCallError> {
+    let receipt = settled(
+        service
+            .in_workspace_as(workspace_id, device)
+            .invoke(caller, request.clone()),
+    )
+    .await?;
+    crate::waiting::at_once(
+        &crate::fixtures::workspaces_served(service),
+        request,
+        receipt,
+    )
+}
+
+/// The person's press of Add in Passwords' window keeps the login with nobody asked: the call is
+/// theirs through Passwords, on Passwords' own vault, and the vault's history says Passwords did
+/// it for them. Passwords calling by itself, with no press of theirs, is asked of them as any app
+/// is. A press made once is spent on its call; a press too old, or one made in another app's
+/// window, is refused; and another app's own press asks, since the vault is not its own.
+#[tokio::test]
+async fn a_press_in_passwords_keeps_a_login_as_its_person_and_nothing_else_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = &crate::PersonServices::of(server.workspaces());
+    let (_, workspace_id, service) = hosted(workspaces).await;
+    // She sits at the device that keeps the workspace, as on her own computer.
+    let ada = owner.clone();
+    let her_device = (&ada, &key);
+    let passwords = caller(&ada).through_app(tilo_app_id::apps::PASSWORDS);
+    let now = tilo_clock::unix_now_ns();
+    let add = workspace_vault::target(workspace_vault::ADD);
+
+    // Her press of Add in Passwords' window: kept, with nobody asked.
+    let press = press_in(
+        (workspace_id, tilo_app_id::apps::PASSWORDS),
+        her_device,
+        "add",
+        now,
+    );
+    let pressed = pressed_request(&press, add.clone(), a_login("https://example.com"));
+    let kept = sent(&service, workspace_id, (&ada, &passwords), &pressed)
+        .await
+        .expect("her press keeps the login, nobody asked");
+    assert!(kept["reference"].is_string(), "{kept}");
+    let listed = ask(
+        &service,
+        workspace_id,
+        (&ada, &caller(&ada)),
+        workspace_vault::LIST,
+        json!({}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        listed["items"].as_array().map(Vec::len),
+        Some(1),
+        "{listed}"
+    );
+    // The vault's history says Passwords did it, for her.
+    let bytes = workspaces
+        .resource_document(
+            &workspace_id.to_string(),
+            tilo_app_id::apps::PASSWORDS,
+            tilo_actions::remote::VAULT_RECORD,
+        )
+        .await
+        .unwrap()
+        .expect("the workspace keeps its vault");
+    let doc = automerge::Automerge::load(&bytes).unwrap();
+    let acted: Vec<tilo_member_types::Acting> = doc
+        .get_changes(&[])
+        .into_iter()
+        .filter_map(|change| {
+            let context = change
+                .message()
+                .and_then(tilo_actions::ActionContext::from_change_message)?;
+            Some(context.invoker?.acting)
+        })
+        .collect();
+    let her = hex::encode(ada.user_public_key);
+    assert!(
+        acted
+            .iter()
+            .any(|acting| acting.person_id() == Some(her.as_str())
+                && acting
+                    .app()
+                    .is_some_and(|app| app.as_str() == tilo_app_id::apps::PASSWORDS)),
+        "the vault's history names Passwords acting for her: {acted:?}"
+    );
+
+    // Passwords calling by itself, with no press of hers: she is asked first.
+    let asked = ask(
+        &service,
+        workspace_id,
+        (&ada, &passwords),
+        workspace_vault::ADD,
+        a_login("https://unpressed.example"),
+    )
+    .await;
+    assert!(
+        matches!(asked, Err(ActionCallError::ConfirmationRequired(_))),
+        "an unpressed call asks: {asked:?}"
+    );
+
+    // The same call sent again is that call, answered as it was, and keeps nothing more.
+    let retried = sent(&service, workspace_id, (&ada, &passwords), &pressed)
+        .await
+        .expect("the call sent again is answered as it was");
+    assert_eq!(retried["reference"], kept["reference"], "{retried}");
+    // Another call replaying her spent press for the same action is refused.
+    let replayed = pressed_request(&press, add.clone(), a_login("https://replayed.example"));
+    let again = sent(&service, workspace_id, (&ada, &passwords), &replayed).await;
+    assert!(
+        matches!(&again, Err(ActionCallError::Refused { reason }) if reason.contains("invocation_replayed")),
+        "a replayed press: {again:?}"
+    );
+
+    // A press older than any call it could make now is refused.
+    let old = press_in(
+        (workspace_id, tilo_app_id::apps::PASSWORDS),
+        her_device,
+        "add",
+        now.saturating_sub(10 * 60 * 1_000_000_000),
+    );
+    let stale = sent(
+        &service,
+        workspace_id,
+        (&ada, &passwords),
+        &pressed_request(&old, add.clone(), a_login("https://stale.example")),
+    )
+    .await;
+    assert!(
+        matches!(&stale, Err(ActionCallError::Refused { reason }) if reason.contains("invocation_stale")),
+        "a stale press: {stale:?}"
+    );
+
+    // A press made in another app's window proves nothing of Passwords' call: refused.
+    let elsewhere = press_in((workspace_id, "so.tilo.notes"), her_device, "add", now);
+    let mismatched = sent(
+        &service,
+        workspace_id,
+        (&ada, &passwords),
+        &pressed_request(
+            &elsewhere,
+            add.clone(),
+            a_login("https://elsewhere.example"),
+        ),
+    )
+    .await;
+    assert!(
+        matches!(&mismatched, Err(ActionCallError::Refused { reason })
+            if reason.contains("invocation_signature_invalid")),
+        "a press made for another app: {mismatched:?}"
+    );
+
+    // Notes' own press, signed for Notes: the vault is not Notes' own, so she is asked.
+    let notes = caller(&ada).through_app("so.tilo.notes");
+    let theirs = press_in((workspace_id, "so.tilo.notes"), her_device, "save", now);
+    let third_party = sent(
+        &service,
+        workspace_id,
+        (&ada, &notes),
+        &pressed_request(&theirs, add, a_login("https://notes.example")),
+    )
+    .await;
+    assert!(
+        matches!(third_party, Err(ActionCallError::ConfirmationRequired(_))),
+        "another app's press on the vault asks: {third_party:?}"
+    );
+
+    // Nothing else was kept.
+    let still = ask(
+        &service,
+        workspace_id,
+        (&ada, &caller(&ada)),
+        workspace_vault::LIST,
+        json!({}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(still["items"].as_array().map(Vec::len), Some(1), "{still}");
+    server.shutdown().await;
+}

@@ -28,6 +28,10 @@ pub const INVOCATION_SIGNATURE_DOMAIN: &[u8] = b"tilo-invocation-v1\0";
 /// the person through that app ([`InvocationStatement::signing_message_through`]).
 pub const APP_INVOCATION_SIGNATURE_DOMAIN: &[u8] = b"tilo-invocation-v2\0";
 
+/// The action a person's device signs a press in an app's window as: the app's own `act`, on the
+/// app, whose argument names what was pressed. What the press makes is decided as the person
+/// through that app ([`SignedInvocation::pressed_in`]).
+pub const PRESS_ACT: &str = "act";
 /// How far a signed invocation's issue time may lie from the verifier's
 /// clock, either way. Wide enough for a retry after a reconnect and for the
 /// clocks of a phone and a server to disagree; an older statement is refused
@@ -283,6 +287,16 @@ impl SignedInvocation {
     pub fn serves(&self, request: &InvokeRequest) -> bool {
         request.on_behalf_of == Some(self.statement.invocation)
             && request.invocation != self.statement.invocation
+    }
+
+    /// The app a press of its signer's in one of that app's windows was made in, where this is
+    /// the call their device signed for the press ([`PRESS_ACT`]): what the calls the press makes
+    /// carry as their proof that the person pressed. `None` for any other call.
+    #[must_use]
+    pub fn pressed_in(&self) -> Option<&str> {
+        let target = &self.statement.target;
+        (target.address.action == PRESS_ACT && target.address.resource == target.provider)
+            .then_some(target.provider.as_str())
     }
 
     /// The workspace and the app the signer called: the app whose process runs this

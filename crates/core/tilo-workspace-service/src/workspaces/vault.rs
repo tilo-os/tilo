@@ -533,6 +533,15 @@ impl Workspaces {
 pub fn served_call(
     request: &InvokeRequest,
 ) -> Option<(tilo_actions::InvocationId, tilo_actions::remote::SignedCall)> {
+    // A press the call continues proves the person pressed for it, and is no call of this one:
+    // the change names them through the app, and keeps no call they signed.
+    if request
+        .signed
+        .as_deref()
+        .is_some_and(|press| press.serves(request) && press.pressed_in().is_some())
+    {
+        return None;
+    }
     let mut signed = tilo_actions::remote::SignedCall::of(request)?;
     signed.argument = None;
     Some((request.invocation, signed))

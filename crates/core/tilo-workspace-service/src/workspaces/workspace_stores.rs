@@ -391,9 +391,15 @@ impl Workspaces {
         } else {
             verdict.answer
         };
+        // A call the person's own press in the app's window made, as their device signed that
+        // press, is theirs through the app: on the app's own store it reaches what they reach,
+        // with no grant of the app's and nobody asked. On anything else the app's grants bound it
+        // as they bound any call it makes.
+        let pressed = self.pressed_on(&workspace.to_string(), caller, store, request)?;
         // A person working through an app reaches only what the app's grants reach too: what
         // installing it gave it, or what its person answers when asked.
         let answer = match acting.app() {
+            Some(_) if pressed => answer,
             Some(app) => answer.min(app_answer(
                 app.as_str(),
                 (access.policy.as_ref(), &caller.granted()),
@@ -573,6 +579,122 @@ impl Workspaces {
             }
             None => None,
         }
+    }
+}
+
+/// Whether `request`, which `caller` makes through an app, continues a press of the person's in
+/// that app's window: it carries the call their device signed for the press as its proof
+/// ([`tilo_actions::remote::Caller::pressed_with`]). An agent's call never does.
+fn continues_a_press(caller: &Caller, request: &InvokeRequest) -> bool {
+    let acting = caller.acting();
+    !acting.is_agent()
+        && acting.person_id().is_some()
+        && request
+            .signed
+            .as_deref()
+            .is_some_and(|press| press.serves(request) && press.pressed_in().is_some())
+}
+
+impl Workspaces {
+    /// Whether `request` is a call the person's own press in an app's window made on that app's
+    /// own `store`, its press checked and spent ([`Self::press_admitted`]). A press in one app
+    /// admits nothing on another's store.
+    ///
+    /// # Errors
+    /// As [`Self::press_admitted`].
+    fn pressed_on(
+        &self,
+        workspace: &str,
+        caller: &Caller,
+        store: Store,
+        request: Option<&InvokeRequest>,
+    ) -> Result<bool, ActionCallError> {
+        match (caller.acting().app(), request) {
+            (Some(app), Some(request)) if continues_a_press(caller, request) => {
+                self.press_admitted(workspace, app.as_str(), caller, request)?;
+                Ok(app.as_str() == store.app)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Check the press `request` continues, which `caller` makes through `app` in `workspace`
+    /// ([`tilo_server_protocol::invocation::verify_press`]), and spend it on this call's action: a
+    /// second call taking the same action on it is refused ([`PressesSpent`]).
+    ///
+    /// # Errors
+    /// [`ActionCallError::Refused`], saying why, for a press that is not the person's, not made
+    /// in this app, stale, or spent.
+    fn press_admitted(
+        &self,
+        workspace: &str,
+        app: &str,
+        caller: &Caller,
+        request: &InvokeRequest,
+    ) -> Result<(), ActionCallError> {
+        use tilo_server_protocol::invocation::InvocationError;
+        let refused = |error: InvocationError| ActionCallError::Refused {
+            reason: format!("{}: {error}", error.code()),
+        };
+        let (Some(person), Some(device)) = (caller.user_public_key(), caller.device_public_key())
+        else {
+            return Err(refused(InvocationError::NotInvoker));
+        };
+        let now = tilo_clock::unix_now_ns();
+        tilo_server_protocol::invocation::verify_press(
+            workspace,
+            request,
+            (app, person, device),
+            &self.revocations(),
+            now,
+        )
+        .map_err(refused)?;
+        let press = request
+            .signed
+            .as_deref()
+            .ok_or_else(|| refused(InvocationError::Unsigned))?;
+        if !self.inner.presses_spent.spend(press, request, now) {
+            return Err(refused(InvocationError::Replayed));
+        }
+        Ok(())
+    }
+}
+
+/// The calls presses were spent on: by the press's signature and the action each call took, the
+/// call that took it. A press takes each action once, so a call replaying a spent press for that
+/// action again is refused, while the same call sent again stays that call. Kept while a press is
+/// fresh enough to admit anything.
+#[derive(Default)]
+pub(crate) struct PressesSpent(std::sync::Mutex<std::collections::HashMap<SpentOn, SpentBy>>);
+
+/// A press's signature and the action it was spent on.
+type SpentOn = ([u8; 64], String);
+/// The call a press was spent on, and when the press was made.
+type SpentBy = (tilo_actions::InvocationId, u64);
+
+impl PressesSpent {
+    /// Spend `press` on `request` at `now_ns`: `false` where another call took the same action
+    /// on it already.
+    fn spend(
+        &self,
+        press: &tilo_actions::remote::SignedInvocation,
+        request: &InvokeRequest,
+        now_ns: u64,
+    ) -> bool {
+        use tilo_lock::MutexRecover as _;
+        let mut spent = self.0.lock_recover();
+        // A press past its freshness admits nothing, so what it was spent on need not be kept.
+        spent.retain(|_, (_, issued)| {
+            now_ns.abs_diff(*issued)
+                <= tilo_actions::remote::signed_invocation::INVOCATION_SIGNATURE_TOLERANCE_NS
+        });
+        let target = &request.target;
+        let action = format!("{}\n{}", target.provider, target.address.encode());
+        let (call, _) = *spent
+            .entry((*press.signature(), action))
+            .or_insert_with(|| (request.invocation, press.statement().issued_at_ns));
+        drop(spent);
+        call == request.invocation
     }
 }
 
