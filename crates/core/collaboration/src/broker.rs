@@ -3092,6 +3092,11 @@ async fn drive_shovel(
     // the announcement waits for that join instead of starting another.
     let mut held_primary: Vec<(u64, PrimaryHello)> = Vec::new();
     let mut held_primary_ready: Vec<(u64, QueuedSdkCommand)> = Vec::new();
+    // The app's surface being sent, in the order its deltas came: a surface is not what a
+    // store answer waits on, so a workspace slow over one costs the surface and never the
+    // commands queued behind it ([`dispatch_sdk_request`]). The last one is waited for when the
+    // loop ends, as it was made there before.
+    let mut surface_task: Option<tokio::task::JoinHandle<()>> = None;
     let (joined_tx, mut joined_rx) = tokio_mpsc::unbounded_channel::<JoinedRoute>();
     // Commands whose route answered, and barriers whose joins ended, taken
     // before anything newer, in the order they first came: each already had
@@ -3430,6 +3435,7 @@ async fn drive_shovel(
                         &inbound_tx,
                         RouteRole::App,
                         _reservation,
+                        &mut surface_task,
                     )
                     .await;
                     if !inbound_tx.state.is_healthy() {
@@ -3477,6 +3483,7 @@ async fn drive_shovel(
                         &inbound_tx,
                         RouteRole::Record,
                         _reservation,
+                        &mut surface_task,
                     )
                     .await;
                     if !inbound_tx.state.is_healthy() {
@@ -3706,6 +3713,11 @@ async fn drive_shovel(
                 apply_fetched_keys(&routes, fetch.await, &inbound_tx);
             }
         }
+    }
+    // The surface asked for last is published before the connection ends, as it was made here
+    // before: what the workspace runs the app with is the surface it offered last.
+    if let Some(surface) = surface_task.take() {
+        surface.await.ok();
     }
     queue.close().await;
 }
@@ -5137,6 +5149,7 @@ async fn dispatch_sdk_request(
     inbound_tx: &InboundBridge,
     role: RouteRole,
     reservation: ByteReservation,
+    surface_task: &mut Option<tokio::task::JoinHandle<()>>,
 ) -> bool {
     match request {
         CollabRequest::ExternalModeration {
@@ -5164,14 +5177,22 @@ async fn dispatch_sdk_request(
             }
         }
         CollabRequest::PublishActionSurface { delta } => {
-            if let Err(error) = route.channel.publish_action_surface(&delta).await {
-                tracing::warn!(%error, "collab: publishing resource/action surface failed; republishing");
-                inbound_tx
-                    .state
-                    .action_surface_failed
-                    .store(true, Ordering::Release);
-                inbound_tx.state.notify_events();
-            }
+            // The surface goes out on a task of its own, after the one before it: a surface
+            // says what the app offers, and no store answer waits on it, so a workspace slow
+            // over a surface costs the surface and never the reads queued behind it.
+            let channel = route.channel.clone();
+            let state = inbound_tx.state.clone();
+            let previous = surface_task.take();
+            *surface_task = Some(tokio::task::spawn_local(async move {
+                if let Some(previous) = previous {
+                    let _ = previous.await;
+                }
+                if let Err(error) = channel.publish_action_surface(&delta).await {
+                    tracing::warn!(%error, "collab: publishing resource/action surface failed; republishing");
+                    state.action_surface_failed.store(true, Ordering::Release);
+                    state.notify_events();
+                }
+            }));
         }
         CollabRequest::ReportContinuation {
             schema_version,

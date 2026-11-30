@@ -204,6 +204,10 @@ pub struct Captures {
     pub record_read_unanswered_channels: Vec<String>,
     /// Hold each next store read until its hold is released, as a workspace still opening does.
     pub record_read_holds: std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>,
+    /// Hold each next action-surface change until its hold is released, as a workspace busy
+    /// with a write is: its answer waits, and nothing else need.
+    pub surface_holds: std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>,
+    pub surfaces_held: usize,
     /// Whether the workspace seals its records: the route then asks for its channel's keys.
     pub record_sealed: bool,
     /// The action each record write named, in the order they came.
@@ -239,6 +243,32 @@ pub struct Captures {
                 + Sync,
         >,
     >,
+}
+
+/// Take a surface delta into `captures`, as the host does once the workspace takes it.
+fn apply_surface(
+    captures: &SharedCaptures,
+    app: String,
+    delta: runtime_collab::SurfaceDelta,
+) -> Result<Reply, String> {
+    let mut captures = captures
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if captures.refuse_action_publications > 0 {
+        captures.refuse_action_publications -= 1;
+        captures.refused_action_publications += 1;
+        return Err("current host worker authority unavailable".into());
+    }
+    captures.surface_table.apply(&delta)?;
+    let actions = captures
+        .surface_table
+        .actions()
+        .into_iter()
+        .map(|action| (action.resource_label, action.address.action))
+        .collect();
+    captures.surface_deltas.push(delta);
+    captures.action_publications.push((app, actions));
+    Ok(Reply::Done)
 }
 
 pub struct DocumentSendHold {
@@ -893,26 +923,25 @@ impl FakeHost {
                     Ok(delta) => delta,
                     Err(error) => return answered(Err(error.to_string())),
                 };
-                let mut captures = self.captures();
-                if captures.refuse_action_publications > 0 {
-                    captures.refuse_action_publications -= 1;
-                    captures.refused_action_publications += 1;
-                    return answered(Err("current host worker authority unavailable".into()));
+                let mut held = self.captures();
+                let hold = held.surface_holds.pop_front();
+                if hold.is_some() {
+                    held.surfaces_held += 1;
                 }
-                if let Err(reason) = captures.surface_table.apply(&delta) {
-                    return answered(Err(reason));
-                }
-                let actions = captures
-                    .surface_table
-                    .actions()
-                    .into_iter()
-                    .map(|action| (action.resource_label, action.address.action))
-                    .collect();
-                captures.surface_deltas.push(delta);
-                captures
-                    .action_publications
-                    .push((channel.app_id(), actions));
-                answered(Ok(Reply::Done))
+                drop(held);
+                let Some(hold) = hold else {
+                    return answered(apply_surface(
+                        &self.broker.captures,
+                        channel.app_id(),
+                        delta,
+                    ));
+                };
+                let captures = SharedCaptures::clone(&self.broker.captures);
+                let app = channel.app_id();
+                Box::pin(async move {
+                    let _ = hold.await;
+                    apply_surface(&captures, app, delta)
+                })
             }
             Publication::Directory => {
                 let mut captures = self.captures();
@@ -3119,6 +3148,80 @@ fn an_apps_store_command_is_a_local_trip() {
             thread.join().unwrap();
         },
     );
+}
+
+/// A surface change the workspace has not answered holds nothing behind it: a store command asked
+/// while a surface change waits is answered, so a workspace slow over a surface costs the
+/// surface alone and never the reads queued behind it.
+#[cfg(unix)]
+#[test]
+fn a_store_command_is_answered_while_a_surface_change_waits() {
+    const APP: &str = "so.tilo.surface";
+    let workspace = Uuid::new_v4();
+    let broker = FakeBroker::default();
+    let (release, hold) = tokio::sync::oneshot::channel::<()>();
+    let captures = SharedCaptures::clone(&broker.captures);
+    broker
+        .captures
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .surface_holds
+        .push_back(hold);
+    let (fd, _seen, thread) = stand_up_fake_broker(broker);
+    let mut manager = CollaborationManager::from_sdk_fd_for_test(fd, APP, workspace);
+    manager.send(CollabRequest::PublishActionSurface {
+        delta: SurfaceDelta {
+            removed: vec!["page".to_owned()],
+            ..SurfaceDelta::default()
+        },
+    });
+    eventually("the workspace takes the surface change", || {
+        captures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .surfaces_held
+            == 1
+    });
+    // The store command asked while the surface is unanswered: it is answered, and the surface
+    // is still waiting when it is.
+    let command = serde_json::to_vec(&collab_types::store::wire::Command::RecordChanges {
+        record: None,
+        after: Vec::new(),
+        from: 0,
+    })
+    .unwrap();
+    manager.send(CollabRequest::ResourceCommand {
+        request_id: 7,
+        command,
+    });
+    let mut answered = false;
+    eventually(
+        "the store answers the command the unanswered surface would hold behind it",
+        || {
+            answered = answered
+                || manager.poll().into_iter().any(|event| {
+                    matches!(
+                        event,
+                        CollabEvent::ResourceCommandResult {
+                            request_id: 7,
+                            result: Ok(_)
+                        }
+                    )
+                });
+            answered
+        },
+    );
+    assert_eq!(
+        captures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .surfaces_held,
+        1,
+        "the surface change is still unanswered when the store command answers"
+    );
+    let _ = release.send(());
+    drop(manager);
+    thread.join().unwrap();
 }
 
 /// Wait for `done`, polling: the worker and the fake broker run on their
