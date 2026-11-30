@@ -38,7 +38,7 @@ class AppArtifactHandoffTests(unittest.TestCase):
             "os/usr/share/tilo/system-interfaces.toml",
             "tools/apps/pack-runtime-package.sh", "tools/apps/language_packs.py",
             "tools/apps/runtime_packages.sh",
-            "tools/ci/__init__.py", "tools/ci/workspace_graph.py", "tools/ci/runner_labels.py",
+            "tools/ci/__init__.py", "tools/ci/workspace_graph.py",
             "tools/apps/assemble_app_collection.py",
             "apps/discord/Cargo.toml", "apps/discord/tilo-app.toml",
             "apps/discord/surface.json",

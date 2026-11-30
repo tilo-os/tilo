@@ -14,12 +14,9 @@ the flat `tools/` namespace again.
 
 ## Runner labels
 
-Jobs ask for these labels in `runs-on`; `runner_labels.py` holds the same table
-and the constants CI helpers put into job matrices. A fork keeps the names and
-registers runners that carry them (Forgejo and GitHub self-hosted runners accept
-any label list), or replaces them with the hosted equivalent.
-`tools/tests/test_runner_labels.py` fails when a workflow uses a label that is
-not listed here.
+Jobs ask for these labels in `runs-on`. A fork keeps the names and registers
+runners that carry them (Forgejo and GitHub self-hosted runners accept any label
+list), or replaces them with the hosted equivalent.
 
 | Label | Architecture | Runs | Hosted equivalent |
 |---|---|---|---|
@@ -54,7 +51,7 @@ Each check runs commands from this repository. Run them from the checkout on Lin
 | `security`                                              | `bash tools/run-security-boundary-invariants.sh`                                                                                                                                                                                                                                                              |
 | `suite-<group>`                                         | `python3 tools/ci/suites.py run --group <group>` (`suites.py list` names the suites)                                                                                                                                                                                                                          |
 | `test/<package>`                                        | `t test test/<package>`: nextest's `ci` profile over that package, in the test environment (`cargo nextest run --locked --profile ci --tests -p <package>` run locally is the same run)                                                         |
-| `check/<package>`                                       | `bash tools/ci/check-all-targets.sh -p <package>...` (every target, the packages' test features enabled)                                                                                                                                                                                                      |
+| `check/<package>`                                       | `t test check/<package>`: every target of the package, the packages' test features enabled                                                                                                                                                                                                                    |
 | `clippy/<package>`                                      | `cargo clippy --locked --all-targets -p <package>... -- -D warnings`                                                                                                                                                                                                                                          |
 | `android`                                               | `bash tools/ci/install-android-ndk.sh`, then `tools/ci/clippy-android.sh`                                                                                                                                                                                                                                     |
 | `vendored`                                              | `tools/ci/test-vendored-crates.sh [vendor/<crate>...]`: each patched vendored crate's own `cargo test`, from a copy of the workspace lock (`VENDORED_TEST_CRATES` in `package_sets.py`)                                                                                                                       |

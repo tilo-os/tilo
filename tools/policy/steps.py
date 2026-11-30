@@ -6,7 +6,7 @@
                   label, command. With --no-node, the steps without their `node_tests`; with
                   --node, only those tests, one step per step that names some: run.sh runs the
                   suite in two halves where no machine has both Node.js and the Git checkout
-                  (tools/ci/local_affected.py runs the --node half on the builder)
+
 """
 from __future__ import annotations
 

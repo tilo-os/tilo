@@ -13,11 +13,11 @@
 # core at once, which belongs on the build server. `t test policy` gives the same steps jobs
 # there, one each, keyed by what they read (`t test policy/<step>` for one). So run.sh refuses on
 # a developer machine, with that hint, and --local takes it here anyway: a machine with no server
-# to hand it to, and tools/ci/local_affected.py when the policy stage is asked for by name.
+# to hand it to.
 #
 # --no-node runs it without the test files that run Node.js scripts, --node just those
 # (tools/policy/steps.toml, `node_tests`): the two halves for where Node.js and the Git
-# checkout are on different machines (tools/ci/local_affected.py).
+# checkout are on different machines.
 set -euo pipefail
 usage="usage: run.sh [--local] [--node | --no-node]"
 explicit_local=0

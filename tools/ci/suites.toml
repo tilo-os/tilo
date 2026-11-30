@@ -73,12 +73,6 @@ check = "docs-examples-browser"
 suite = "tools/test-assets.py"
 by = "tools/tests/test_test_assets.py"
 
-# Not a suite: the developer entry point that execs local_affected.py --changed,
-# whose command line and runs its test covers.
-[[covered]]
-suite = "tools/ci/test-changed.sh"
-by = "tools/tests/test_local_affected.py"
-
 [[covered]]
 suite = "tools/test-env-setup.sh"
 by = "tools/tests/test_test_environment.py"

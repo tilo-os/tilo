@@ -708,10 +708,6 @@ git = true
 when = { test = "check_seeded_state_history" }
 git = true
 
-[[check.matrix.set]]
-when = { test = "ci_select" }
-git = true
-
 # The font tests, the installer test (which stages the session layer's fonts) and the catalog's
 # own test (whose build script prepares the catalog) read the reviewed font pins, artifacts of
 # the release store rather than files of the tree. They read them from the font-seed check's

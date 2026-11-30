@@ -19,11 +19,14 @@ ROOT = TOOLS.parent
 if str(TOOLS) not in sys.path:
     sys.path.append(str(TOOLS))
 
-from ci import runner_labels
 from ci import workspace_graph as ci_select
 
 
 CONFIG = ROOT / "dist/apps/app-collections.toml"
+# The labels the workflows register for a native build and a whole-collection build, by the
+# architecture each runs on.
+NATIVE = {"x86_64": "runner", "aarch64": "runner-arm64"}
+LARGE = {"x86_64": "runner-large", "aarch64": "runner-large-arm64"}
 BINARY_INPUTS = {
     "Cargo.toml",
     "Cargo.lock",
@@ -58,7 +61,6 @@ VERIFICATION_INPUTS = {
     "tools/apps/app_release.py",
     "tools/ci/__init__.py",
     "tools/ci/workspace_graph.py",
-    "tools/ci/runner_labels.py",
     "tools/apps/app_channel_manifest.py",
     "tools/apps/canonical_app_verifier.py",
     "tools/apps/final_app_receipt.py",
@@ -113,8 +115,8 @@ def architecture_matrix(
         "include": [
             {
                 "arch": architecture,
-                "runner": runner_labels.NATIVE[architecture],
-                "build_runner": runner_labels.LARGE[architecture],
+                "runner": NATIVE[architecture],
+                "build_runner": LARGE[architecture],
             }
             for architecture in architectures
         ]

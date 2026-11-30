@@ -431,10 +431,7 @@ class NextestPolicyTests(unittest.TestCase):
             f"{key.upper()}_FILTER"
             for key in tomllib.loads(FILTERS.read_text(encoding="utf-8"))
         }
-        consumers = [
-            REPO / "tools" / "ci" / "local_affected.py",
-            T_NEXTEST,
-        ]
+        consumers = [T_NEXTEST]
         referenced: set[str] = set()
         for path in consumers:
             text = path.read_text(encoding="utf-8")
