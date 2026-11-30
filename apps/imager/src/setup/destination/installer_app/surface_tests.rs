@@ -698,3 +698,46 @@ fn the_whole_wizard_runs_through_the_console_with_its_confirmations() {
     );
     assert_eq!(*backend.power.lock().unwrap(), [PowerAction::PowerOff]);
 }
+
+#[test]
+fn a_planned_server_restarts_itself_once_installed() {
+    // A planned machine has nobody at its screen and never shows its recovery key: the install
+    // hands the key to the owner's devices and fails if they did not keep it. Its restart into
+    // the installed system waits for the install, not for a confirmation nobody can give.
+    let plan: install_profile_model::plan::Plan = serde_json::from_value(json!({
+        "schema": 1,
+        "plan": "0123456789abcdef0123456789abcdef",
+        "revision": 1,
+        "destination": "tilo-server",
+        "name": "cupboard",
+        "network": {"addressing": "dhcp", "addresses": "", "gateway": "", "dns": ""},
+        "disk": {"kind": "serial", "identity": "INTERNAL"},
+        "unlock": "owner-device",
+        "updates": "stable",
+        "hosting": [],
+        "open": [],
+        "token": {"nonce": "00112233445566778899aabbccddeeff",
+                  "expires_at_ns": 1_700_000_000_000_000_000_u64}
+    }))
+    .unwrap();
+    let backend = FakeBackend::with_disks(crate::backend::destination::disks::parse_lsblk(
+        &crate::backend::destination::internal_handoff::tests::lsblk_json().to_string(),
+    ));
+    let (mut app, mut doc) = app(&backend);
+    let doc = &mut doc;
+    app.refresh_disks_with(backend.read_disks());
+    app.apply_internal_handoff(crate::backend::destination::internal_handoff::tests::handoff());
+    app.apply_install_plan(&plan).unwrap();
+    app.step = Step::Install;
+
+    app.install_state = InstallState::Running;
+    let early = invoke(&mut app, doc, "reboot@installer", &json!({}));
+    assert_eq!(refused(&early), Some("refused"), "{early}");
+    assert!(backend.power.lock().unwrap().is_empty());
+
+    app.install_state = InstallState::Done;
+    assert!(app.recovery_key().is_none());
+    let restart = invoke(&mut app, doc, "reboot@installer", &json!({}));
+    assert!(restart.get("answer").is_some(), "{restart}");
+    assert_eq!(*backend.power.lock().unwrap(), [PowerAction::Reboot]);
+}

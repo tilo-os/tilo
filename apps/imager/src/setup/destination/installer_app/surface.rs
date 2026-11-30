@@ -468,9 +468,10 @@ impl InstallerApp {
         let finished = (self.step != Step::Install || self.install_state != InstallState::Done)
             .then(|| ("not_finished", t("installer-blocked-power-not-finished")));
         let unsaved = |key: &str| {
-            finished
-                .clone()
-                .or_else(|| (!self.recovery_key_saved).then(|| ("recovery_key_unsaved", t(key))))
+            finished.clone().or_else(|| {
+                self.recovery_key_unconfirmed()
+                    .then(|| ("recovery_key_unsaved", t(key)))
+            })
         };
         vec![
             Check::new(
@@ -1248,7 +1249,7 @@ impl InstallerApp {
                 if self.step != Step::Install || self.install_state != InstallState::Done {
                     return Err("Power actions are offered once the install has finished".into());
                 }
-                if !self.recovery_key_saved {
+                if self.recovery_key_unconfirmed() {
                     let message = format!(
                         "Save the recovery key off this computer and confirm it before {verb}"
                     );

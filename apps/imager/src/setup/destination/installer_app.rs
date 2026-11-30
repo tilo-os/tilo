@@ -828,6 +828,13 @@ impl InstallerApp {
         self.recovery_key.as_deref()
     }
 
+    /// Whether a restart or power-off still waits for the person to confirm they kept the
+    /// recovery key. A planned machine never shows its key: the install hands it to the owner's
+    /// devices and does not finish unless they kept it.
+    pub(super) fn recovery_key_unconfirmed(&self) -> bool {
+        !self.install_plan && !self.recovery_key_saved
+    }
+
     #[cfg(test)]
     pub(crate) fn with_protection_for_test(mut self, protection: Protection) -> Self {
         self.tpm2 = protection.tpm2;
@@ -3166,7 +3173,7 @@ impl InstallerApp {
                             .with_live(Politeness::Assertive),
                     ));
                 }
-                actions.push(self.finish_row(!self.recovery_key_saved));
+                actions.push(self.finish_row(self.recovery_key_unconfirmed()));
             }
             InstallState::Failed => {
                 children.push(Box::new(
