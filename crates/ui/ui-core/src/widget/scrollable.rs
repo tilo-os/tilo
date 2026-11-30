@@ -2241,6 +2241,10 @@ impl Widget for Scrollable {
         if !*ctx.handled
             && ctx.focus_target.is_none()
             && pointer_in_content
+            && !self
+                .child
+                .as_deref()
+                .is_some_and(crate::widget::context_menu_area::focus_within)
             && matches!(
                 event,
                 WindowEvent::MouseInput {
