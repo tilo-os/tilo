@@ -1,4 +1,4 @@
-//! What `tilolang new --rust` writes for the offers its starter's code publishes: the manifest
+//! What `tilolang new --rust-framework` writes for the offers its starter's code publishes: the manifest
 //! `tilolang surface` would write, so a freshly scaffolded app checks clean before it is built.
 
 use super::*;
@@ -18,6 +18,7 @@ fn a_scaffolded_manifest_carries_the_offers_its_code_publishes() {
         }),
         template: Template::Starter,
         rust: true,
+        carries_rust: false,
     };
     let manifest = app_manifest(&spec).unwrap();
     let mut offer = serde_json::Map::new();

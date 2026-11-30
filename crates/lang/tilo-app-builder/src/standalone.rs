@@ -31,6 +31,8 @@ const EMBEDDED_CARGO_CONFIG: &str = include_str!("../../../../.cargo/config.toml
 const EMBEDDED_SDK_MANIFEST: &str = include_str!("../../../../crates/sdk/tilo-app/Cargo.toml");
 
 const SDK_ROOTS: [&str; 2] = ["tilo-app", "runtime-dylib"];
+/// The SDK a package's Rust crate builds against.
+const PACKAGE_RUST_SDK: &str = "tilolang-rust";
 /// Profiles an app build selects. `thin-app` inherits `release`.
 const APP_PROFILES: [&str; 4] = ["dev", "test", "release", "thin-app"];
 /// hakari's feature union spans the whole monorepo; an app gets the empty
@@ -178,11 +180,15 @@ impl Baseline {
 
     /// Every package name reachable from the SDK in the lockfile. Versions are
     /// ignored, so this can only over-approximate.
-    fn sdk_closure(packages: &[toml::Value]) -> BTreeSet<String> {
+    fn sdk_closure(packages: &[toml::Value], roots: &[&str]) -> BTreeSet<String> {
         let mut reached = BTreeSet::new();
-        let mut pending: Vec<String> = SDK_ROOTS.iter().map(|root| (*root).to_owned()).collect();
+        let mut pending: Vec<String> = roots.iter().map(|root| (*root).to_owned()).collect();
         while let Some(name) = pending.pop() {
             if TEST_ONLY.contains(&name.as_str()) || !reached.insert(name.clone()) {
+                continue;
+            }
+            // The app builds an empty crate in its place, which reaches nothing.
+            if STUBBED.contains(&name.as_str()) {
                 continue;
             }
             let dependencies = packages
@@ -227,7 +233,23 @@ impl Standalone {
     /// depends on it, so each patch the SDK's graph uses is repeated here.
     pub fn manifest_tail(&self) -> Result<String> {
         let packages = self.baseline.locked_packages();
-        let closure = Baseline::sdk_closure(&packages);
+        let closure = Baseline::sdk_closure(&packages, &SDK_ROOTS);
+        let mut tail = self.patches(&closure);
+        let profiles = self.profiles(&closure);
+        if !profiles.is_empty() {
+            let mut table = toml::Table::new();
+            table.insert("profile".to_owned(), toml::Value::Table(profiles));
+            tail.push_str(
+                "\n# Tilo's own profiles. `thin-app` builds against the toolkit the OS ships.\n",
+            );
+            tail.push_str(&toml::to_string(&table).context("rendering app profiles")?);
+        }
+        Ok(tail)
+    }
+
+    /// The `[patch.crates-io]` table for a graph that reaches `closure`: each patch the SDK's
+    /// workspace makes that the graph uses, and the empty `workspace-hack`.
+    fn patches(&self, closure: &BTreeSet<String>) -> String {
         let mut stubs = Vec::new();
         let mut patches = Vec::new();
         let registry = self.source.is_registry();
@@ -270,16 +292,80 @@ impl Standalone {
                 tail.extend(patches);
             }
         }
-        let profiles = self.profiles(&closure);
-        if !profiles.is_empty() {
-            let mut table = toml::Table::new();
-            table.insert("profile".to_owned(), toml::Value::Table(profiles));
-            tail.push_str(
-                "\n# Tilo's own profiles. `thin-app` builds against the toolkit the OS ships.\n",
-            );
-            tail.push_str(&toml::to_string(&table).context("rendering app profiles")?);
+        tail
+    }
+
+    /// The files of a package's Rust crate, `crate_name`, from the crate's own directory: its
+    /// manifest on the `tilolang-rust` SDK, a Cargo workspace of its own, its toolchain with the
+    /// wasm target, and — from a checkout or git — the SDK's lockfile and the `[patch]` set it is
+    /// built and tested with.
+    ///
+    /// The crate stands in `dir`, a directory of the app's: a checkout the app names by a relative
+    /// path is that much further from it.
+    pub fn package_rust_files(
+        &self,
+        crate_name: &str,
+        dir: &Path,
+    ) -> Result<Vec<(PathBuf, String)>> {
+        if let SdkSource::Checkout(root) = &self.source
+            && root.is_relative()
+            && dir.components().next().is_some()
+        {
+            let up: PathBuf = dir.components().map(|_| "..").collect();
+            let nested = Self {
+                source: SdkSource::Checkout(up.join(root)),
+                baseline: self.baseline.clone(),
+            };
+            return nested.package_rust_files(crate_name, Path::new(""));
         }
-        Ok(tail)
+        let packages = self.baseline.locked_packages();
+        let closure = Baseline::sdk_closure(&packages, &[PACKAGE_RUST_SDK]);
+        let mut manifest = format!(
+            "[package]\nname = {crate_name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+             # The package's own Rust: `tilolang build` compiles it to wasm32-unknown-unknown and\n\
+             # carries it in the package. `rlib` lets `cargo test` run its tests on this machine.\n\
+             [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n\
+             [dependencies]\n{PACKAGE_RUST_SDK} = {{ {} }}\n\n\
+             # A workspace of its own, beside the package's sources.\n[workspace]\n\n\
+             # A small module: it travels inside the package.\n\
+             [profile.release]\nopt-level = \"s\"\nlto = true\ncodegen-units = 1\n",
+            self.source.locate("crates/lang/tilolang-rust"),
+        );
+        manifest.push_str(&self.patches(&closure));
+        let mut toolchain = toml::Table::new();
+        if let Some(channel) = self
+            .baseline
+            .toolchain
+            .get("toolchain")
+            .and_then(|table| table.get("channel"))
+        {
+            toolchain.insert("channel".to_owned(), channel.clone());
+        }
+        toolchain.insert(
+            "targets".to_owned(),
+            toml::Value::Array(vec![crate::PACKAGE_RUST_TARGET.into()]),
+        );
+        toolchain.insert("profile".to_owned(), "minimal".into());
+        let mut document = toml::Table::new();
+        document.insert("toolchain".to_owned(), toml::Value::Table(toolchain));
+        let toolchain = format!(
+            "# The compiler Tilo is built with, and the target the package's Rust runs as.\n{}",
+            toml::to_string(&document).context("rendering rust-toolchain.toml")?
+        );
+        let mut files = vec![
+            (PathBuf::from("Cargo.toml"), manifest),
+            (PathBuf::from("rust-toolchain.toml"), toolchain),
+            (PathBuf::from(".gitignore"), "/target\n".to_owned()),
+        ];
+        if !self.source.is_registry() {
+            files.push((PathBuf::from("Cargo.lock"), self.baseline.lock.clone()));
+            files.push((
+                Path::new(STUB_DIR).join("Cargo.toml"),
+                STUB_MANIFEST.to_owned(),
+            ));
+            files.push((Path::new(STUB_DIR).join("src/lib.rs"), String::new()));
+        }
+        Ok(files)
     }
 
     fn profiles(&self, closure: &BTreeSet<String>) -> toml::Table {

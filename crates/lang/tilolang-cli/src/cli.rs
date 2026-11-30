@@ -825,14 +825,20 @@ struct NewArgs {
     title: Option<String>,
 
     /// Starter shape to generate; `--list-templates` describes each.
-    #[arg(long, value_enum, conflicts_with_all = ["from_example", "rust"])]
+    #[arg(long, value_enum, conflicts_with_all = ["from_example", "rust", "rust_framework"])]
     template: Option<TemplateArg>,
 
-    /// Create the one Rust starter crate instead of a tilolang package. It is built on the app
-    /// framework's `ApplicationDefinition` and `AppComponent`, launched by the SDK's shared
-    /// launcher, and publishes the same actions a tilolang app does.
-    #[arg(long, conflicts_with_all = ["from_example", "template"])]
+    /// Create a tilolang package that carries its own Rust crate in `rust/`: an op its actions
+    /// ask and a view it draws from Tilo's components, built to wasm with the package and run in
+    /// its sandbox. The crate builds against the `tilolang-rust` SDK.
+    #[arg(long, conflicts_with_all = ["from_example", "template", "rust_framework"])]
     rust: bool,
+
+    /// Create the Rust starter crate on the app framework instead of a tilolang package. It is
+    /// built on the framework's `ApplicationDefinition` and `AppComponent`, launched by the SDK's
+    /// shared launcher, and publishes the same actions a tilolang app does.
+    #[arg(long, conflicts_with_all = ["from_example", "template"])]
+    rust_framework: bool,
 
     /// Start from a complete example package (tilolang) instead of a
     /// template, renamed to this app; `tilolang examples` lists them.
@@ -841,7 +847,8 @@ struct NewArgs {
 
     /// List the templates `--template` accepts, then exit.
     #[arg(long, conflicts_with_all = [
-        "name", "id", "title", "template", "from_example", "rust", "directory", "ui_path", "sdk_git",
+        "name", "id", "title", "template", "from_example", "rust", "rust_framework", "directory",
+        "ui_path", "sdk_git",
         "sdk_rev", "dry_run", "dev",
     ])]
     list_templates: bool,
@@ -888,7 +895,8 @@ struct NewArgs {
 }
 
 /// Every template writes a tilolang package: a typed resource, its actions and a view
-/// bound to them. `--rust` writes the one Rust starter instead.
+/// bound to them. `--rust` adds a Rust crate the package carries; `--rust-framework` writes the
+/// Rust starter on the app framework instead.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum TemplateArg {
     /// One resource, one action and one bound field: the smallest correct app.
@@ -2591,23 +2599,25 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
         return new_from_example(example, &args);
     }
     if !args.rust
+        && !args.rust_framework
         && (args.ui_path.is_some()
             || args.sdk_git.is_some()
             || args.sdk_rev.is_some()
             || args.sdk_version.is_some())
     {
         anyhow::bail!(
-            "a tilolang package builds on the tilolang runtime and needs no SDK; pass `--rust` to create the Rust starter"
+            "a tilolang package builds on the tilolang runtime and needs no SDK; pass `--rust` to carry a Rust crate, or `--rust-framework` to create the Rust starter"
         );
     }
     let start_dev = args.dev;
-    let rust = args.rust;
+    let rust = args.rust_framework;
     let request = tilo_app_builder::NewAppRequest {
         name: args.name,
         app_id: args.id,
         title: args.title,
         template: args.template.map(TemplateArg::template).transpose()?,
         rust,
+        carries_rust: args.rust,
         directory: args.directory,
         ui_path: args.ui_path,
         sdk_git: args.sdk_git,
@@ -2759,7 +2769,7 @@ fn list_templates() -> Value {
         );
     }
     println!(
-        "\nCreate one with `tilolang new NAME --template NAME`, or a Rust starter with `tilolang new NAME --rust`."
+        "\nCreate one with `tilolang new NAME --template NAME`, a package carrying its own Rust with `tilolang new NAME --rust`, or a Rust starter on the app framework with `tilolang new NAME --rust-framework`."
     );
     json!({ "templates": templates })
 }
@@ -3180,6 +3190,7 @@ mod tests {
                     title: None,
                     template: Some(template),
                     rust: false,
+                    rust_framework: false,
                     from_example: None,
                     list_templates: false,
                     directory: Some(directory.clone()),
@@ -3211,9 +3222,48 @@ mod tests {
         }
     }
 
-    /// `--rust` writes the one Rust starter crate, not a tilolang package.
+    /// `--rust` writes a tilolang package that carries its own Rust crate, built against the SDK
+    /// of the checkout it was made in.
     #[test]
-    fn new_rust_writes_the_starter_crate() {
+    fn new_rust_writes_a_package_carrying_its_crate() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("tally");
+        let report = run_new(
+            NewArgs {
+                name: Some("tally".into()),
+                id: Some("com.example.tally".into()),
+                title: None,
+                template: None,
+                rust: true,
+                rust_framework: false,
+                from_example: None,
+                list_templates: false,
+                directory: Some(directory),
+                ui_path: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/ui-core")),
+                sdk_git: None,
+                sdk_rev: None,
+                sdk_version: None,
+                dry_run: true,
+                dev: false,
+            },
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{error:#}"));
+        let files = report["files"].to_string();
+        for file in [
+            "app.tl",
+            "rust/Cargo.toml",
+            "rust/src/lib.rs",
+            "rust/rust-toolchain.toml",
+        ] {
+            assert!(files.contains(file), "{file} in {files}");
+        }
+    }
+
+    /// `--rust-framework` writes the Rust starter crate on the app framework, not a tilolang
+    /// package.
+    #[test]
+    fn new_rust_framework_writes_the_starter_crate() {
         let temp = tempfile::tempdir().unwrap();
         let directory = temp.path().join("a-rust");
         run_new(
@@ -3222,7 +3272,8 @@ mod tests {
                 id: None,
                 title: None,
                 template: None,
-                rust: true,
+                rust: false,
+                rust_framework: true,
                 from_example: None,
                 list_templates: false,
                 directory: Some(directory.clone()),

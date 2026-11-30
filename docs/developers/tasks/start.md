@@ -18,7 +18,7 @@ declarations' text and labels, not a private key table. Keep sample data in capt
 scenarios, so a real app starts empty.
 
 An app that needs Rust takes the one starter crate instead:
-`tilolang new reading-list --rust`. It is built on the app framework's
+`tilolang new reading-list --rust-framework`. It is built on the app framework's
 `ApplicationDefinition` and `AppComponent`, launched by the SDK's shared launcher, and
 publishes the same actions a tilolang app does.
 

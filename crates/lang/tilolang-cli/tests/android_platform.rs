@@ -162,7 +162,7 @@ impl Fixture {
             app: root.join("notes"),
             dir,
         };
-        let created = fixture.tilo_app(fixture.root(), &["new", "notes", "--rust"]);
+        let created = fixture.tilo_app(fixture.root(), &["new", "notes", "--rust-framework"]);
         assert!(created.status.success(), "{}", stderr(&created));
         fixture
     }

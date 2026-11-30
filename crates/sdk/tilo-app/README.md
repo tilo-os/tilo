@@ -76,7 +76,7 @@ impl ResourceApp for App {
 ui::main!(App);
 ```
 
-`tilolang new NAME --rust` writes the smallest complete Rust app: this resource and
+`tilolang new NAME --rust-framework` writes the smallest complete Rust app: this resource and
 its action, a field bound to it, and tests that prove the action, its history and
 undo. `tilo-app` re-exports the [`tilo-ui`](https://crates.io/crates/tilo-ui) toolkit,
 so an app reaches every shared component through `ui::`.

@@ -12,6 +12,7 @@ fn request(dir: PathBuf) -> NewAppRequest {
         title: None,
         template: Some(Template::Starter),
         rust: true,
+        carries_rust: false,
         directory: Some(dir),
         ui_path: None,
         sdk_git: None,
@@ -887,6 +888,7 @@ fn the_rust_starter_renders_a_crate_and_each_template_a_tilolang_package() {
         }),
         template: Template::Starter,
         rust: true,
+        carries_rust: false,
     };
     let rendered = render(&rust).expect("render the Rust starter");
     let find = |path: &str| {
@@ -927,6 +929,7 @@ fn the_rust_starter_renders_a_crate_and_each_template_a_tilolang_package() {
             sdk: None,
             template,
             rust: false,
+            carries_rust: false,
         };
         let files = render(&tl).expect("render a tilolang package");
         assert_eq!(

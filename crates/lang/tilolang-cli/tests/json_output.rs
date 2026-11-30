@@ -155,7 +155,10 @@ tilo_test_env::scenario! {
 #[test]
 fn new_dry_run_lists_every_planned_file_in_both_modes() {
     let dir = tempfile::tempdir().unwrap();
-    let human = tilo_app(dir.path(), &["new", "notes", "--rust", "--dry-run"]);
+    let human = tilo_app(
+        dir.path(),
+        &["new", "notes", "--rust-framework", "--dry-run"],
+    );
     assert!(human.status.success());
     let human = String::from_utf8(human.stdout).unwrap();
     for file in [
@@ -169,7 +172,7 @@ fn new_dry_run_lists_every_planned_file_in_both_modes() {
 
     let output = tilo_app(
         dir.path(),
-        &["new", "notes", "--rust", "--dry-run", "--json"],
+        &["new", "notes", "--rust-framework", "--dry-run", "--json"],
     );
     assert!(output.status.success());
     let report = document(&output);
@@ -401,7 +404,7 @@ tilo_test_env::scenario! {
     phase a_failed_verdict_still_carries_its_report;
     {
         let dir = tempfile::tempdir().unwrap();
-        let created = tilo_app(dir.path(), &["new", "notes", "--rust", "--json"]);
+        let created = tilo_app(dir.path(), &["new", "notes", "--rust-framework", "--json"]);
         assert_eq!(document(&created)["ok"], true);
         std::fs::remove_file(dir.path().join("notes/src/main.rs")).unwrap();
 
@@ -436,7 +439,7 @@ fn a_machine_without_fonts_checks_its_apps_in_tilos_catalog() {
             "demo",
             "--id",
             "org.example.demo",
-            "--rust",
+            "--rust-framework",
             "--directory",
         ])
         .arg(&app)

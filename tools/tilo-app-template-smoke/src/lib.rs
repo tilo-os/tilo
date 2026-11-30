@@ -1,4 +1,4 @@
-//! Compile fixture for the Rust starter `tilolang new --rust` writes.
+//! Compile fixture for the Rust starter `tilolang new --rust-framework` writes.
 //!
 //! The starter's own sources are included unchanged, under the id and title a generated app
 //! gives them, and the generated tests are compiled and run here: they prove the starter builds,
