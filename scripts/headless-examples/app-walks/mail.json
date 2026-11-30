@@ -75,7 +75,9 @@
         },
         {
           "press_any": [
-            "New message"
+            {
+              "doing": "new_draft"
+            }
           ]
         },
         {
@@ -91,7 +93,7 @@
         {
           "click_any": [
             {
-              "prefix": "Subject"
+              "doing": "tyxmravh"
             }
           ]
         },
