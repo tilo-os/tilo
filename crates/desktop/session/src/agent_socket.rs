@@ -585,12 +585,12 @@ impl Handing {
         self.sessions.certified(&session);
         (self.wake)();
         let watching = stream.try_clone();
-        let vouched = runtime_collab::wire::shell::VouchedProgram {
-            exe: program.exe,
-            workspace: Some(workspace),
-            label: Some(label),
-            session: Some(session.as_str().to_owned()),
-        };
+        let vouched = runtime_collab::wire::shell::VouchedProgram::agent(
+            program.exe,
+            workspace,
+            label,
+            session.as_str().to_owned(),
+        );
         if let Err(error) = self
             .shell
             .hand_agent(std::os::fd::OwnedFd::from(stream), vouched)

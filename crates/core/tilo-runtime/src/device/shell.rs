@@ -354,8 +354,7 @@ impl Dispatching {
         let run = tilo_socket::peer::Pinned::of(&stream)
             .map_err(|error| format!("the program behind an API connection is unknown: {error}"))?;
         let pid = run.pid();
-        let started = crate::apps::process_start_time(pid)
-            .filter(|&started| run.is(pid, started))
+        let started = run_started(&run, crate::apps::process_start_time(pid), program.started)
             .ok_or("the program behind an API connection has ended")?;
         let key = (seat, pid, started, program.exe.display().to_string());
         let runtime = tilo_rt::part().handle();
@@ -366,7 +365,7 @@ impl Dispatching {
             // The program's identity, as the kernel names the process behind this connection:
             // the path it runs and the SHA-256 of the bytes there, which a grant naming that
             // program decides its calls by.
-            let image = super::local::image_of(pid);
+            let image = super::local::image_of(pid).or_else(|| program.image.clone());
             let api = super::api_lane::handed_program(&daemon, seat, &key.3, image)?;
             programs.insert(key.clone(), Arc::clone(&api));
             forget_when_ended(Arc::downgrade(&self.programs), key, run);
@@ -381,6 +380,23 @@ impl Dispatching {
         tracing::debug!(program = %program.exe.display(), "serving a program the person said yes to");
         runtime.spawn(async move { api.serve_admitted(stream).await });
         Ok(())
+    }
+}
+
+/// When `run`, the process a handed-over connection pins, started: `seen` as this daemon read it,
+/// else `vouched` as the shell read it, while the pidfd says it still runs. `None` once it ended.
+///
+/// The person's processes are hidden from the daemon on an OS that runs it as an account of its
+/// own (`ProtectProc=invisible`), so it reads no start of theirs: the shell, which runs as the
+/// person and sees them, read it while the connection's pidfd pinned the same process.
+fn run_started(
+    run: &tilo_socket::peer::Pinned,
+    seen: Option<u64>,
+    vouched: Option<u64>,
+) -> Option<u64> {
+    match seen {
+        Some(started) => Some(started).filter(|&started| run.is(run.pid(), started)),
+        None => vouched.filter(|_| run.alive()),
     }
 }
 

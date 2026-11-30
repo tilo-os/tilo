@@ -14,6 +14,8 @@ path = "src/lib.rs"
 libc.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+# The image a process runs, by the hash of its bytes.
+sha2.workspace = true
 tilo-files = { path = "../../platform/tilo-files" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

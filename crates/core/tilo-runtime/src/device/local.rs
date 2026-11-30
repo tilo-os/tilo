@@ -676,58 +676,16 @@ pub(crate) fn program_of(pid: Option<u32>) -> String {
     )
 }
 
-/// The image process `pid` runs: the path the kernel gives it (`/proc/<pid>/exe`, its
-/// " (deleted)" kept) and the SHA-256 of the bytes running there, cached by the identity the
-/// image's file has, `(device, inode, mtime, mtime's nanoseconds, size)`: another binary at the
-/// same path is another image, hashed anew.
-#[cfg(target_os = "linux")]
+/// The image process `pid` runs ([`peer_facts::image_of`]): the path the kernel gives it and the
+/// SHA-256 of the bytes running there.
+#[cfg(unix)]
 pub(crate) fn image_of(pid: u32) -> Option<(String, [u8; 32])> {
-    use sha2::Digest as _;
-    use std::os::unix::fs::MetadataExt as _;
-    use std::sync::{Mutex, OnceLock};
-    use tilo_lock::MutexRecover as _;
-
-    /// What one image's file was when it was hashed, and its hash: its device, inode, mtime,
-    /// ctime and size. A modification time can be set back; the change time cannot.
-    type Identity = (u64, u64, i64, i64, i64, i64, u64);
-    /// A chunk of the image read at a time: a stack-sized read never holds the binary.
-    const CHUNK: usize = 8 * 1024;
-    static IMAGES: OnceLock<Mutex<HashMap<Identity, [u8; 32]>>> = OnceLock::new();
-    let exe = format!("/proc/{pid}/exe");
-    let path = std::fs::read_link(&exe).ok()?.display().to_string();
-    let mut file = std::fs::File::open(&exe).ok()?;
-    let meta = file.metadata().ok()?;
-    let identity = (
-        meta.dev(),
-        meta.ino(),
-        meta.mtime(),
-        meta.mtime_nsec(),
-        meta.ctime(),
-        meta.ctime_nsec(),
-        meta.size(),
-    );
-    let cache = IMAGES.get_or_init(Mutex::default);
-    if let Some(sha256) = cache.lock_recover().get(&identity) {
-        return Some((path, *sha256));
-    }
-    let mut hasher = sha2::Sha256::new();
-    let mut chunk = [0_u8; CHUNK];
-    loop {
-        match file.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(read) => hasher.update(chunk.get(..read)?),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => return None,
-        }
-    }
-    let sha256: [u8; 32] = hasher.finalize().into();
-    cache.lock_recover().insert(identity, sha256);
-    Some((path, sha256))
+    peer_facts::image_of(pid)
 }
 
 /// No kernel here names a running process's image: a program is known by the path it was started
 /// from, and a grant or seat that binds its bytes refuses it.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 pub(crate) fn image_of(_pid: u32) -> Option<(String, [u8; 32])> {
     None
 }

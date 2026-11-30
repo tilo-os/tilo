@@ -399,16 +399,34 @@ async fn hand_api(
                     return;
                 }
             };
-            let program = runtime_collab::wire::shell::VouchedProgram {
-                exe: program.exe,
-                workspace: None,
-                label: None,
-                session: None,
-            };
+            let program = vouched(program).await;
             if let Err(error) = shell.hand_api(connection, program).await {
                 tracing::error!(%error, "the device's daemon did not take a program's API connection");
             }
         });
+    }
+}
+
+/// What the shell tells the daemon of `program`, a run of this login's: its executable, when it
+/// started and the image it runs. The daemon cannot read the last two itself where it runs as an
+/// account of its own that the person's processes are hidden from; this login's account sees
+/// them. The image is read off the API thread: a first read hashes the whole program.
+async fn vouched(program: peer_facts::Process) -> runtime_collab::wire::shell::VouchedProgram {
+    let pid = program.pid;
+    let image = tokio::task::spawn_blocking(move || peer_facts::image_of(pid))
+        .await
+        .ok()
+        .flatten();
+    // Read after the image: a run that ended or ran another program meanwhile is vouched for
+    // with no image, never with another's.
+    let image = image.filter(|_| program.runs());
+    runtime_collab::wire::shell::VouchedProgram {
+        exe: program.exe,
+        workspace: None,
+        label: None,
+        session: None,
+        started: Some(program.started),
+        image,
     }
 }
 

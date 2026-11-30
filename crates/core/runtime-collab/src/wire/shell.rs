@@ -107,6 +107,37 @@ pub struct VouchedProgram {
     /// steps the person allowed it for are kept under.
     #[serde(default)]
     pub session: Option<String>,
+    /// When the process started, in the kernel's clock ticks since boot, as the shell read it
+    /// while the connection's pidfd pinned it. The daemon runs as an account of its own, and an
+    /// OS hides the person's processes from it: it keys the run by this, and by the pidfd that
+    /// says the run goes on.
+    #[serde(default)]
+    pub started: Option<u64>,
+    /// The image the process runs, as the shell read it from the process's own entry: its path
+    /// and the SHA-256 of its bytes, which a grant naming the program decides its calls by.
+    #[serde(default)]
+    pub image: Option<(String, [u8; 32])>,
+}
+
+impl VouchedProgram {
+    /// An agent's program at `exe`, working in `workspace` as `label` under the agent `session`:
+    /// its run is pinned by the agent's connection, which says nothing more of it.
+    #[must_use]
+    pub fn agent(
+        exe: std::path::PathBuf,
+        workspace: String,
+        label: String,
+        session: String,
+    ) -> Self {
+        Self {
+            exe,
+            workspace: Some(workspace),
+            label: Some(label),
+            session: Some(session),
+            started: None,
+            image: None,
+        }
+    }
 }
 
 /// The service of the daemon's a [`Vouch`]'s connection was made for: each the shell serves at a

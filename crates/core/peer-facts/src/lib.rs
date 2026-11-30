@@ -86,6 +86,74 @@ impl Process {
     }
 }
 
+/// The image process `pid` runs: the path the kernel gives it (`/proc/<pid>/exe`, its
+/// " (deleted)" kept) and the SHA-256 of the bytes running there, cached by the identity the
+/// image's file has: another binary at the same path is another image, hashed anew.
+///
+/// Read by an account that sees the process: the person's session for its own programs, which
+/// the device's daemon, running as an account of its own with the person's processes hidden from
+/// it, is told.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[must_use]
+pub fn image_of(pid: u32) -> Option<(String, [u8; 32])> {
+    use sha2::Digest as _;
+    use std::collections::HashMap;
+    use std::io::Read as _;
+    use std::os::unix::fs::MetadataExt as _;
+    use std::sync::{Mutex, OnceLock, PoisonError};
+
+    /// What one image's file was when it was hashed: its device, inode, mtime, ctime and size. A
+    /// modification time can be set back; the change time cannot.
+    type Identity = (u64, u64, i64, i64, i64, i64, u64);
+    /// A chunk of the image read at a time: a stack-sized read never holds the binary.
+    const CHUNK: usize = 8 * 1024;
+    static IMAGES: OnceLock<Mutex<HashMap<Identity, [u8; 32]>>> = OnceLock::new();
+    let exe = format!("/proc/{pid}/exe");
+    let path = fs::read_link(&exe).ok()?.display().to_string();
+    let mut file = fs::File::open(&exe).ok()?;
+    let meta = file.metadata().ok()?;
+    let identity = (
+        meta.dev(),
+        meta.ino(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+        meta.size(),
+    );
+    let cache = IMAGES.get_or_init(Mutex::default);
+    if let Some(sha256) = cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&identity)
+    {
+        return Some((path, *sha256));
+    }
+    let mut hasher = sha2::Sha256::new();
+    let mut chunk = [0_u8; CHUNK];
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => hasher.update(chunk.get(..read)?),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    let sha256: [u8; 32] = hasher.finalize().into();
+    cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(identity, sha256);
+    Some((path, sha256))
+}
+
+/// No kernel here names a running process's image.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[must_use]
+pub fn image_of(_pid: u32) -> Option<(String, [u8; 32])> {
+    None
+}
+
 #[derive(Clone, Debug)]
 pub struct LogindSeat {
     /// The compositor's executable.
@@ -436,5 +504,23 @@ mod tests {
             libc::close(ready[1]);
         }
         assert_eq!(namespaces, Namespaces::NotShown);
+    }
+
+    /// A running program's image is the file it runs, by the hash of the bytes there, whoever
+    /// reads it for the process.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_running_programs_image_is_the_hash_of_the_file_it_runs() {
+        use sha2::Digest as _;
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let (path, sha256) = image_of(child.id()).expect("the child's image");
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(sha256, <[u8; 32]>::from(sha2::Sha256::digest(&bytes)));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(image_of(child.id()), None, "an ended process runs no image");
     }
 }

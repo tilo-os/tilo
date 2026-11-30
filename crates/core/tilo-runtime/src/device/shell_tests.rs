@@ -245,3 +245,54 @@ fn a_waiter_on_the_dispatch_hears_it_move_and_never_waits_on_a_clock() {
         })
         .expect("the runtime runs");
 }
+
+/// A program the session started and handed over is served while it runs, though this daemon
+/// sees nothing of the person's processes, as on an OS where it runs as an account of its own:
+/// the start the shell vouched for keys the run while the pidfd says it goes on, and the run is
+/// refused once it ended. Where the daemon reads the start itself, it decides by that.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_handed_over_run_is_known_by_the_start_its_shell_saw_while_it_runs() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("api.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).expect("the API socket");
+    // A real started child that connects as a program at the API socket does.
+    let mut child = std::process::Command::new("python3")
+        .args([
+            "-c",
+            "import socket, sys, time\n\
+             s = socket.socket(socket.AF_UNIX)\n\
+             s.connect(sys.argv[1])\n\
+             time.sleep(60)\n",
+        ])
+        .arg(&path)
+        .spawn()
+        .expect("the program starts");
+    let (stream, _) = listener.accept().expect("the program connects");
+    let run = tilo_socket::peer::Pinned::of(&stream).expect("the connection pins its process");
+    assert_eq!(
+        run.pid(),
+        child.id(),
+        "the run is the child, not who started it"
+    );
+    let started = crate::apps::process_start_time(child.id()).expect("this test sees its child");
+
+    // Hidden from the daemon, the shell's word keys it while it runs.
+    assert_eq!(run_started(&run, None, Some(started)), Some(started));
+    // Nothing vouched and nothing seen is no run this daemon can name.
+    assert_eq!(run_started(&run, None, None), None);
+    // Seen, the daemon's own reading decides: a start of another process is not this run.
+    assert_eq!(run_started(&run, Some(started), None), Some(started));
+    assert_eq!(
+        run_started(&run, Some(started.wrapping_add(1)), Some(started)),
+        None
+    );
+
+    child.kill().expect("the program is ended");
+    child.wait().expect("the program ends");
+    assert_eq!(
+        run_started(&run, None, Some(started)),
+        None,
+        "an ended run is refused whatever the shell said"
+    );
+}
