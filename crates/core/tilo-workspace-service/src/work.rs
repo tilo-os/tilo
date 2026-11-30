@@ -767,10 +767,15 @@ pub async fn takes_turn_in(
             // device installed when the build carries none of the app. One device holds the
             // lease, so no two do this before they sync.
             if let Turn::Connection { app, .. } = turn {
+                // The install's future is kept on the heap: it carries a whole governance
+                // call, and every claim made here stands beside it.
                 #[cfg(feature = "apps")]
-                let _ = workspaces
-                    .runs_or_installs(workspace, app, workspaces.app_releases())
-                    .await;
+                let _ = Box::pin(workspaces.runs_or_installs(
+                    workspace,
+                    app,
+                    workspaces.app_releases(),
+                ))
+                .await;
                 let package = workspaces
                     .host_connections()
                     .and_then(|host| host.package(workspace, app));
