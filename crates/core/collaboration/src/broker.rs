@@ -3092,11 +3092,11 @@ async fn drive_shovel(
     // the announcement waits for that join instead of starting another.
     let mut held_primary: Vec<(u64, PrimaryHello)> = Vec::new();
     let mut held_primary_ready: Vec<(u64, QueuedSdkCommand)> = Vec::new();
-    // The app's surface being sent, in the order its deltas came: a surface is not what a
-    // store answer waits on, so a workspace slow over one costs the surface and never the
-    // commands queued behind it ([`dispatch_sdk_request`]). The last one is waited for when the
-    // loop ends, as it was made there before.
-    let mut surface_task: Option<tokio::task::JoinHandle<()>> = None;
+    // The surface changes and invocation updates being sent, in the order each came: a store
+    // answer waits on neither, so a workspace slow over one costs it and never the commands
+    // queued behind it ([`Chains`]). The last of each is waited for when the loop ends, as it
+    // was made there before.
+    let mut chains = Chains::default();
     let (joined_tx, mut joined_rx) = tokio_mpsc::unbounded_channel::<JoinedRoute>();
     // Commands whose route answered, and barriers whose joins ended, taken
     // before anything newer, in the order they first came: each already had
@@ -3435,7 +3435,7 @@ async fn drive_shovel(
                         &inbound_tx,
                         RouteRole::App,
                         _reservation,
-                        &mut surface_task,
+                        &mut chains,
                     )
                     .await;
                     if !inbound_tx.state.is_healthy() {
@@ -3483,7 +3483,7 @@ async fn drive_shovel(
                         &inbound_tx,
                         RouteRole::Record,
                         _reservation,
-                        &mut surface_task,
+                        &mut chains,
                     )
                     .await;
                     if !inbound_tx.state.is_healthy() {
@@ -3714,11 +3714,10 @@ async fn drive_shovel(
             }
         }
     }
-    // The surface asked for last is published before the connection ends, as it was made here
-    // before: what the workspace runs the app with is the surface it offered last.
-    if let Some(surface) = surface_task.take() {
-        surface.await.ok();
-    }
+    // The last surface change and invocation update are sent before the connection ends, as
+    // they were made here before: what the workspace runs the app with is the surface it
+    // offered last.
+    chains.settle().await;
     queue.close().await;
 }
 
@@ -5112,6 +5111,54 @@ fn directory_unavailable() -> runtime_collab::ActionDirectoryResolution {
     clippy::future_not_send,
     reason = "driven only on the shovel thread's LocalSet, whose route state is not Send"
 )]
+/// The requests carried on tasks beside the loop, each kind keeping its own order: none of
+/// them owes the app's store reads an answer, so none may hold the commands queued behind it.
+#[derive(Default)]
+struct Chains {
+    surface: Option<tokio::task::JoinHandle<()>>,
+    updates: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Chains {
+    /// Carry `work` beside the loop, after the last work of `slot`: a surface change or an
+    /// invocation update that waits for the workspace never holds the reads queued behind it,
+    /// and each kind keeps the order it came in.
+    fn carry(
+        slot: &mut Option<tokio::task::JoinHandle<()>>,
+        work: impl std::future::Future<Output = ()> + 'static,
+    ) {
+        let previous = slot.take();
+        *slot = Some(tokio::task::spawn_local(async move {
+            if let Some(previous) = previous {
+                let _ = previous.await;
+            }
+            work.await;
+        }));
+    }
+
+    /// Wait for the last work of each kind before the connection ends.
+    async fn settle(&mut self) {
+        for task in [self.surface.take(), self.updates.take()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = task.await;
+        }
+    }
+}
+
+/// Run `work` beside the loop when it would wait: a request the app's store reads do not wait on
+/// goes on in a task of its own if it is not answered at once, so the commands queued behind it
+/// are dispatched as they come.
+async fn carry_beside(work: impl std::future::Future<Output = ()> + 'static) {
+    let mut work = Box::pin(work);
+    let first =
+        std::future::poll_fn(|context| std::task::Poll::Ready(work.as_mut().poll(context))).await;
+    if first.is_pending() {
+        tokio::task::spawn_local(work);
+    }
+}
+
 async fn answer_beside<T: 'static>(
     round_trip: impl std::future::Future<Output = T> + 'static,
     inbound_tx: &InboundBridge,
@@ -5149,7 +5196,7 @@ async fn dispatch_sdk_request(
     inbound_tx: &InboundBridge,
     role: RouteRole,
     reservation: ByteReservation,
-    surface_task: &mut Option<tokio::task::JoinHandle<()>>,
+    chains: &mut Chains,
 ) -> bool {
     match request {
         CollabRequest::ExternalModeration {
@@ -5167,88 +5214,114 @@ async fn dispatch_sdk_request(
             queue.publish(route, request, role, reservation);
         }
         CollabRequest::OfferContent { hash, bytes } => {
-            if let Err(error) = route.channel.offer_blob(&hash, &bytes).await {
-                tracing::warn!(%error, %hash, "collab: offering record content failed");
-            }
+            let channel = route.channel.clone();
+            carry_beside(async move {
+                if let Err(error) = channel.offer_blob(&hash, &bytes).await {
+                    tracing::warn!(%error, %hash, "collab: offering record content failed");
+                }
+            })
+            .await;
         }
         CollabRequest::WantContent { hash } => {
-            if let Err(error) = route.channel.want_blob(&hash).await {
-                tracing::warn!(%error, %hash, "collab: asking for record content failed");
-            }
+            let channel = route.channel.clone();
+            carry_beside(async move {
+                if let Err(error) = channel.want_blob(&hash).await {
+                    tracing::warn!(%error, %hash, "collab: asking for record content failed");
+                }
+            })
+            .await;
         }
         CollabRequest::PublishActionSurface { delta } => {
-            // The surface goes out on a task of its own, after the one before it: a surface
-            // says what the app offers, and no store answer waits on it, so a workspace slow
-            // over a surface costs the surface and never the reads queued behind it.
             let channel = route.channel.clone();
             let state = inbound_tx.state.clone();
-            let previous = surface_task.take();
-            *surface_task = Some(tokio::task::spawn_local(async move {
-                if let Some(previous) = previous {
-                    let _ = previous.await;
-                }
+            Chains::carry(&mut chains.surface, async move {
                 if let Err(error) = channel.publish_action_surface(&delta).await {
                     tracing::warn!(%error, "collab: publishing resource/action surface failed; republishing");
                     state.action_surface_failed.store(true, Ordering::Release);
                     state.notify_events();
                 }
-            }));
+            });
         }
         CollabRequest::ReportContinuation {
             schema_version,
             metadata,
         } => {
-            if let Err(error) = route
-                .channel
-                .report_continuation(schema_version, &metadata)
-                .await
-            {
-                tracing::warn!(%error, "collab: reporting continuation metadata failed");
-            }
+            let channel = route.channel.clone();
+            carry_beside(async move {
+                if let Err(error) = channel.report_continuation(schema_version, &metadata).await {
+                    tracing::warn!(%error, "collab: reporting continuation metadata failed");
+                }
+            })
+            .await;
         }
         CollabRequest::ClearContinuation => {
-            if let Err(error) = route.channel.clear_continuation().await {
-                tracing::warn!(%error, "collab: clearing continuation metadata failed");
-            }
+            let channel = route.channel.clone();
+            carry_beside(async move {
+                if let Err(error) = channel.clear_continuation().await {
+                    tracing::warn!(%error, "collab: clearing continuation metadata failed");
+                }
+            })
+            .await;
         }
         CollabRequest::ReportHandoff { message } => {
-            if let Err(error) = route.channel.handoff(&message).await {
-                tracing::warn!(%error, "collab: reporting a handoff step failed");
-            }
+            let channel = route.channel.clone();
+            carry_beside(async move {
+                if let Err(error) = channel.handoff(&message).await {
+                    tracing::warn!(%error, "collab: reporting a handoff step failed");
+                }
+            })
+            .await;
         }
         CollabRequest::PublishSearchIndex { delta_json } => {
-            if let Err(error) = route.channel.publish_search_index(&delta_json).await {
-                tracing::warn!(%error, "collab: publishing search index entries failed");
-            }
+            let channel = route.channel.clone();
+            carry_beside(async move {
+                if let Err(error) = channel.publish_search_index(&delta_json).await {
+                    tracing::warn!(%error, "collab: publishing search index entries failed");
+                }
+            })
+            .await;
         }
         CollabRequest::ResourceCommand {
             request_id,
             command,
         } => {
-            let began = crate::time::now();
-            let result = route
-                .channel
-                .resource_command(&command)
-                .await
-                .map_err(|error| error.to_string());
-            let took = began.elapsed();
-            if took >= SLOW_RESOURCE_COMMAND {
-                tracing::info!(
-                    request_id,
-                    took_ms = took.as_millis(),
-                    "collab: the store took long over a resource command"
-                );
-            }
-            if !inbound_tx.send_reply(CollabEvent::ResourceCommandResult { request_id, result }) {
-                tracing::warn!(
-                    request_id,
-                    "collab: a resource command's answer could not be handed back"
-                );
-            }
+            // One command never waits for the one before it: each is sent as it comes and its
+            // answer goes back when it arrives, so a frame's reads all ask in one pass.
+            let channel = route.channel.clone();
+            answer_beside(
+                async move {
+                    let began = crate::time::now();
+                    let result = channel
+                        .resource_command(&command)
+                        .await
+                        .map_err(|error| error.to_string());
+                    let took = began.elapsed();
+                    if took >= SLOW_RESOURCE_COMMAND {
+                        tracing::info!(
+                            request_id,
+                            took_ms = took.as_millis(),
+                            "collab: the store took long over a resource command"
+                        );
+                    }
+                    result
+                },
+                inbound_tx,
+                move |result| CollabEvent::ResourceCommandResult { request_id, result },
+            )
+            .await;
         }
-        CollabRequest::UpdateInvocation { id, update } => match serde_json::to_string(&update) {
-            Ok(json) => {
-                if let Err(error) = route.channel.update_invocation(id, &json).await {
+        CollabRequest::UpdateInvocation { id, update } => {
+            // An update goes out after the one before it, beside the loop: the app's store
+            // reads wait on none of them.
+            let channel = route.channel.clone();
+            let state = inbound_tx.state.clone();
+            Chains::carry(&mut chains.updates, async move {
+                let Ok(json) = serde_json::to_string(&update) else {
+                    tracing::warn!(id, "collab: encoding action update failed");
+                    state.fail_closed("invocation update encoding");
+                    return;
+                };
+                if let Err(error) = channel.update_invocation(id, &json).await {
                     // Broker-owned acceptance and rejected progress are not
                     // owner durability acknowledgments. A refusal is the
                     // peer's answer about this invocation alone, so the
@@ -5256,25 +5329,21 @@ async fn dispatch_sdk_request(
                     // and still stops subsequent outbound work.
                     if refused_by_peer(&error) {
                         if let Some(failed) = refused_answer::failure(id, &update, &error) {
-                            let sent = route.channel.update_invocation(id, &failed).await;
+                            let sent = channel.update_invocation(id, &failed).await;
                             refused_answer::followed(id, sent);
                         }
                     } else {
                         tracing::warn!(%error, id, "collab: updating action invocation failed");
                         if update.is_terminal() {
-                            inbound_tx.state.fail_closed_with_rpc_error(
+                            state.fail_closed_with_rpc_error(
                                 "invocation update outcome unknown",
                                 Some((id, &error)),
                             );
                         }
                     }
                 }
-            }
-            Err(error) => {
-                tracing::warn!(%error, id, "collab: encoding action update failed");
-                inbound_tx.state.fail_closed("invocation update encoding");
-            }
-        },
+            });
+        }
         CollabRequest::ResourceLocalEffect { address, update } => {
             match serde_json::to_string(&update) {
                 Ok(json) => {

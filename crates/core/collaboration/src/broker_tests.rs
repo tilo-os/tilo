@@ -3181,33 +3181,34 @@ fn a_store_command_is_answered_while_a_surface_change_waits() {
             .surfaces_held
             == 1
     });
-    // The store command asked while the surface is unanswered: it is answered, and the surface
-    // is still waiting when it is.
+    // The store commands asked while the surface is unanswered: both are answered, and the
+    // surface is still waiting when they are.
     let command = serde_json::to_vec(&collab_types::store::wire::Command::RecordChanges {
         record: None,
         after: Vec::new(),
         from: 0,
     })
     .unwrap();
-    manager.send(CollabRequest::ResourceCommand {
-        request_id: 7,
-        command,
-    });
-    let mut answered = false;
+    for request_id in [7, 8] {
+        manager.send(CollabRequest::ResourceCommand {
+            request_id,
+            command: command.clone(),
+        });
+    }
+    let mut answered = [false; 2];
     eventually(
-        "the store answers the command the unanswered surface would hold behind it",
+        "the store answers both commands the unanswered surface would hold behind it",
         || {
-            answered = answered
-                || manager.poll().into_iter().any(|event| {
-                    matches!(
-                        event,
-                        CollabEvent::ResourceCommandResult {
-                            request_id: 7,
-                            result: Ok(_)
-                        }
-                    )
-                });
-            answered
+            for event in manager.poll() {
+                if let CollabEvent::ResourceCommandResult { request_id, .. } = event {
+                    match request_id {
+                        7 => answered[0] = true,
+                        8 => answered[1] = true,
+                        _ => {}
+                    }
+                }
+            }
+            answered.iter().all(|answered| *answered)
         },
     );
     assert_eq!(
@@ -3216,7 +3217,63 @@ fn a_store_command_is_answered_while_a_surface_change_waits() {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .surfaces_held,
         1,
-        "the surface change is still unanswered when the store command answers"
+        "the surface change is still unanswered when the store commands answer"
+    );
+    let _ = release.send(());
+    drop(manager);
+    thread.join().unwrap();
+}
+
+/// Two store commands a frame asks one after the other never wait for each other: the store
+/// holding one answer back does not keep the next command from being asked or answered.
+#[cfg(unix)]
+#[test]
+fn store_commands_are_answered_without_waiting_for_each_other() {
+    const APP: &str = "so.tilo.parallel";
+    let workspace = Uuid::new_v4();
+    let broker = FakeBroker::default();
+    let (fd, captures, thread) = stand_up_fake_broker(broker);
+    let mut manager = CollaborationManager::from_sdk_fd_for_test(fd, APP, workspace);
+    // The store holds the first command's answer back; the second is still asked and answered.
+    let (release, hold) = tokio::sync::oneshot::channel::<()>();
+    captures
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .record_read_holds
+        .push_back(hold);
+    let command = serde_json::to_vec(&collab_types::store::wire::Command::RecordChanges {
+        record: None,
+        after: Vec::new(),
+        from: 0,
+    })
+    .unwrap();
+    manager.send(CollabRequest::ResourceCommand {
+        request_id: 1,
+        command: command.clone(),
+    });
+    manager.send(CollabRequest::ResourceCommand {
+        request_id: 2,
+        command,
+    });
+    let mut answered = [false; 2];
+    eventually(
+        "the second command is answered while the store holds the first",
+        || {
+            for event in manager.poll() {
+                if let CollabEvent::ResourceCommandResult { request_id, .. } = event {
+                    match request_id {
+                        1 => answered[0] = true,
+                        2 => answered[1] = true,
+                        _ => {}
+                    }
+                }
+            }
+            answered[1]
+        },
+    );
+    assert!(
+        !answered[0],
+        "the first command is still waiting for the answer the store holds back"
     );
     let _ = release.send(());
     drop(manager);
