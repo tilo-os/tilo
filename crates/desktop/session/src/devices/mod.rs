@@ -1102,9 +1102,13 @@ mod surface_tests {
                         "expires_ms",
                         "last_active_ms",
                         "workspace",
+                        "runs_work",
+                        "offers_compute",
+                        "keeps",
                     ])),
             "a key a view lists says what it is, what the person calls it, whether it reaches \
-             this device and when it was certified and last seen: {:?}",
+             this device, when it was certified and last seen, and what it runs and keeps of \
+             the person's work: {:?}",
             published.types
         );
         assert!(
