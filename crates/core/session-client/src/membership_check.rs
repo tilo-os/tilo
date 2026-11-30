@@ -269,7 +269,7 @@ impl StoredKeys {
     }
 }
 
-impl tilo_workspace_keys::KeyStorage for StoredKeys {
+impl key_group::KeyStorage for StoredKeys {
     fn peers(&self) -> Arc<dyn key_group::PeerStates> {
         Arc::new(self.clone())
     }
@@ -368,25 +368,25 @@ mod tests {
         };
         let stored = StoredKeys::load(&files);
         stored.hold(held.clone());
-        tilo_workspace_keys::KeyStorage::keep_scope(&stored, &scope)?;
-        tilo_workspace_keys::KeyStorage::peers(&stored).write(scope.group(), b"sealed")?;
+        key_group::KeyStorage::keep_scope(&stored, &scope)?;
+        key_group::KeyStorage::peers(&stored).write(scope.group(), b"sealed")?;
         stored.save(&files)?;
 
         let reopened = StoredKeys::load(&files);
         if reopened.held() != held {
             return Err("the held edit changed on reopen".into());
         }
-        if tilo_workspace_keys::KeyStorage::peers(&reopened)
+        if key_group::KeyStorage::peers(&reopened)
             .read(scope.group())?
             .as_deref()
             != Some(&b"sealed"[..])
         {
             return Err("the channel's state changed on reopen".into());
         }
-        if tilo_workspace_keys::KeyStorage::held(&reopened) != vec![scope.group()] {
+        if key_group::KeyStorage::held(&reopened) != vec![scope.group()] {
             return Err("the reopened state does not list its channel".into());
         }
-        if tilo_workspace_keys::KeyStorage::scopes(&reopened) != vec![scope] {
+        if key_group::KeyStorage::scopes(&reopened) != vec![scope] {
             return Err("the document scope changed on reopen".into());
         }
         Ok(())

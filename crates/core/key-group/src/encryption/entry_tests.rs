@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::VaultKey;
 use collab_types::Ed25519PublicKey;
-use key_group::VaultKey;
-use tilo_desktop_model::WorkspaceId;
+use collab_types::WorkspaceId;
 
 use crate::encryption::{
     GovernanceTransport, InboundGovernance, KeyAccess, KeyDir, KeyDirectory, KeyRole, KeysConfig,

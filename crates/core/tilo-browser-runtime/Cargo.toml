@@ -58,7 +58,7 @@ tilo-server-client = { version = "0.1.0", path = "../tilo-server-client", featur
 tilo-peer-state = { version = "0.1.0", path = "../tilo-peer-state" }
 # The channel engine's vault namespace: the page keeps its channel vault key
 # in the same secret store the session's own vault uses.
-tilo-workspace-keys = { version = "0.1.0", path = "../workspace-keys" }
+key-group = { package = "tilo-key-group", version = "0.1.0", path = "../key-group" }
 # The picture sources and layers a call of the page encodes and shows.
 tilo-live = { version = "0.1.0", path = "../tilo-live", features = ["live_session"] }
 tilo-server-protocol = { version = "0.1.0", path = "../tilo-server-protocol" }

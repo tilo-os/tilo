@@ -1022,7 +1022,7 @@ async fn a_ticket_joined_computer_holds_the_keys_of_the_workspace_it_entered() {
             .keys()
             .get()
             .and_then(|keys| match keys.access(home).0 {
-                tilo_workspace_keys::KeyAccess::Ready(keys) => Some(keys.epoch()),
+                key_group::KeyAccess::Ready(keys) => Some(keys.epoch()),
                 _ => None,
             })
     };

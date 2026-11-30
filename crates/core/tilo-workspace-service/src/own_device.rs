@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use collab_types::signer::DeviceSigner;
+use key_group::KeyProvider;
 use tilo_user_identity::DeviceCert;
-use tilo_workspace_keys::KeyProvider;
 
 use crate::service::{ServiceConfig, ServiceError, ServiceIdentity, WorkspaceService};
 use crate::workspaces::{
@@ -129,7 +129,7 @@ pub async fn open_in(
     device: Device<'_>,
     vault: key_group::VaultKey,
     endpoint: iroh::Endpoint,
-    seal_checks: Arc<dyn tilo_workspace_keys::SealCheckRegistry>,
+    seal_checks: Arc<dyn key_group::SealCheckRegistry>,
     configure: impl FnOnce(ServiceConfig) -> ServiceConfig,
 ) -> Result<Opened, ServiceError> {
     let keys = KeyService::open(

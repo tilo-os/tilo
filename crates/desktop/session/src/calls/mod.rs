@@ -493,7 +493,7 @@ pub(crate) struct Sources {
     /// transport, which carries no call.
     pub(crate) device: Option<[u8; 32]>,
     /// This device's channel keys: the ones a call in the channel seals its audio with.
-    pub(crate) keys: Option<tilo_workspace_keys::KeyProvider>,
+    pub(crate) keys: Option<key_group::KeyProvider>,
     /// The devices `workspace` admits, which a call's roster names.
     pub(crate) roster: Option<Admitted>,
     /// The person's prompts: the microphone is asked for through them.
@@ -526,7 +526,7 @@ impl Sources {
     pub(crate) fn carrier(
         calls: Arc<Calls>,
         device: [u8; 32],
-        keys: Option<tilo_workspace_keys::KeyProvider>,
+        keys: Option<key_group::KeyProvider>,
         roster: Admitted,
         questions: Option<tilo_service::AskSender>,
         person: Option<String>,
@@ -652,21 +652,15 @@ async fn open(
 fn call_keys(
     sources: &Sources,
     workspace_id: WorkspaceId,
-) -> Result<
-    (
-        tilo_workspace_keys::SharedKeys,
-        Option<key_group::ContentKeys>,
-    ),
-    Issue,
-> {
+) -> Result<(key_group::SharedKeys, Option<key_group::ContentKeys>), Issue> {
     let access = sources
         .keys
         .as_ref()
-        .and_then(tilo_workspace_keys::KeyProvider::get)
+        .and_then(key_group::KeyProvider::get)
         .ok_or(Issue::Unavailable)?;
     let keys = match access.access(workspace_id).0 {
-        tilo_workspace_keys::KeyAccess::Ready(keys) => Some(keys),
-        tilo_workspace_keys::KeyAccess::Waiting => None,
+        key_group::KeyAccess::Ready(keys) => Some(keys),
+        key_group::KeyAccess::Waiting => None,
         _ => return Err(Issue::Unavailable),
     };
     Ok((access, keys))
@@ -824,7 +818,7 @@ struct Shared {
     /// This device's key: whose pictures the app's are.
     own: [u8; 32],
     /// Where the channel's keys come from when its membership moves.
-    access: tilo_workspace_keys::SharedKeys,
+    access: key_group::SharedKeys,
     /// The workspace id the channel's keys and governance are read by.
     workspace_id: WorkspaceId,
     workspace: String,
@@ -1425,9 +1419,9 @@ impl Shared {
             .map(|admitted| LiveRoster::new(admitted(&self.workspace)));
         let (granted, _) = self.access.access(self.workspace_id);
         let keys = match granted {
-            tilo_workspace_keys::KeyAccess::Ready(keys) => Some(keys),
+            key_group::KeyAccess::Ready(keys) => Some(keys),
             // Keys still on their way keep a joining call joining.
-            tilo_workspace_keys::KeyAccess::Waiting => None,
+            key_group::KeyAccess::Waiting => None,
             // A channel this device may no longer read, or has no store for,
             // carries no call: one that held its keys ends, and one that
             // never did says it cannot be carried here.

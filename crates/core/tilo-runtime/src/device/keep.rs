@@ -552,7 +552,7 @@ pub(crate) struct On<'a> {
     /// The device, as [`Keeping::itself`] names it.
     pub(crate) identity: ServerIdentity,
     pub(crate) service: Arc<WorkspaceService>,
-    pub(crate) keys: tilo_workspace_keys::KeyProvider,
+    pub(crate) keys: key_group::KeyProvider,
     /// The device's one endpoint, which [`Keeping::bind`] bound.
     pub(crate) endpoint: iroh::Endpoint,
     /// The packet relay the device's endpoint is reached through.

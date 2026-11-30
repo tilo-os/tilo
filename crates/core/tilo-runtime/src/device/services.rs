@@ -3659,7 +3659,7 @@ impl Daemon {
         media.seal_content_with(Arc::new(move |scope: &tilo_fs_client::blobs::BlobScope| {
             let workspace = scope.workspace().parse().ok()?;
             match keys.get()?.access(workspace).0 {
-                tilo_workspace_keys::KeyAccess::Ready(keys) => keys.document_content_secret().ok(),
+                key_group::KeyAccess::Ready(keys) => keys.document_content_secret().ok(),
                 _ => None,
             }
         }));
@@ -9196,13 +9196,15 @@ impl RuntimeActionProvider {
         };
         let (done, answer) = tilo_actions::remote::pending();
         drop(runtime.spawn(async move {
-            done.complete(tokio::task::spawn_blocking(write).await.unwrap_or_else(
-                |error| {
-                    Err(ActionCallError::Unavailable {
-                        reason: format!("the device's setting was not kept: {error}"),
-                    })
-                },
-            ));
+            done.complete(
+                tokio::task::spawn_blocking(write)
+                    .await
+                    .unwrap_or_else(|error| {
+                        Err(ActionCallError::Unavailable {
+                            reason: format!("the device's setting was not kept: {error}"),
+                        })
+                    }),
+            );
         }));
         Some(answer)
     }

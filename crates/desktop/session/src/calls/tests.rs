@@ -18,15 +18,15 @@ use crate::sync::Event;
 use collab_types::Ed25519PublicKey;
 use collab_types::presence::{Availability, Payload, Presence};
 use iroh::EndpointId;
+use key_group::{
+    GovernanceTransport, InboundGovernance, KeyAccess, KeyDirectory, KeyProvider, KeysConfig,
+    SharedKeys, WorkspaceKeys,
+};
 use key_group::{KeyGroup, MemberKey, VaultKey};
 use tilo_actions::remote::native_media::{Command, Issue, Request, State};
 use tilo_broker_core::collab_core::BrokerChannels;
 use tilo_compositor::OutputConfig;
 use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
-use tilo_workspace_keys::{
-    GovernanceTransport, InboundGovernance, KeyAccess, KeyDirectory, KeyProvider, KeysConfig,
-    SharedKeys, WorkspaceKeys,
-};
 
 use super::*;
 use crate::daemon_fixture::TestDaemon;
@@ -144,12 +144,10 @@ fn keys(device: u8, vault: u8, admitted: &[u8]) -> (KeyProvider, tempfile::TempD
     )));
     let encryption = WorkspaceKeys::open(
         KeysConfig {
-            state: Arc::new(tilo_workspace_keys::KeyDir::new(
-                directory.path().join("channels"),
-            )),
+            state: Arc::new(key_group::KeyDir::new(directory.path().join("channels"))),
             vault: VaultKey::new([vault; 32]),
             signer: std::sync::Arc::new(test_server::signing_key(device)),
-            role: tilo_workspace_keys::KeyRole::Committer,
+            role: key_group::KeyRole::Committer,
         },
         Box::new(Directory {
             admitted: admitted.iter().copied().map(key).collect(),

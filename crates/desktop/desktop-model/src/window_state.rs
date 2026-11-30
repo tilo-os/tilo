@@ -16,8 +16,7 @@
 use std::collections::BTreeMap;
 
 use automerge::{AutoCommit, ChangeHash};
-use collab_types::{Readers, WorkspaceId};
-use key_group::ContentKeys;
+use collab_types::{ContentKeys, Readers, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::DesktopCommand;
@@ -66,7 +65,7 @@ pub enum StateError {
     Json(String),
     /// The keys refused to seal or open it: not the readers' keys, or an epoch not held.
     #[error(transparent)]
-    Keys(#[from] key_group::Error),
+    Keys(#[from] collab_types::ContentKeyError),
     /// The layout's document refused the write.
     #[error(transparent)]
     Document(#[from] automerge::AutomergeError),

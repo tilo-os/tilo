@@ -710,8 +710,8 @@ session.
 
 A resource is an Automerge document. Its changes are carried as
 `neighbour_wire::NeighbourMsg` frames (`crates/core/neighbour-wire`,
-5,046), sealed under MLS content keys from `key-group` (9,993) and
-`workspace-keys` (8,337).
+5,046), sealed under MLS content keys from `key-group`, which keeps each
+workspace's group and this device's keys for it.
 
 An app's write goes from the app to the collaboration broker client
 (`collaboration`, 56,611), over the `runtime-collab` wire (14,012) to the
@@ -819,7 +819,7 @@ and screen share only, never documents, and stays as it is.
   the workspace's store, nested under its folder, kept and synced like any
   other record, read by whom its nearest folder names (everyone when none
   does). Bytes go through one content store, moved by
-  `RouteContent`, with keys from `workspace-keys`. A person sees it as one
+  `RouteContent`, with keys from `key-group`. A person sees it as one
   `~/<workspace>` folder on every computer, Tilo OS and any other Linux
   alike, with files on demand and a keep-offline pin. The device daemon
   serves it through the platform's own file-provider (FUSE on Linux, File
@@ -981,7 +981,7 @@ port.
 called `Workspace` describe it (`tilo-server-protocol` `workspaces.rs`,
 `tilo-api` `server.rs` and `v1/answers.rs`, `desktop-model` `tree.rs`,
 `session/client` `presence.rs`, `fs` `sync.rs`, `actions`
-`remote/mcp_server.rs`, `workspace-keys` testing), and `ush` and `tilo-net`
+`remote/mcp_server.rs`, `key-group` testing), and `ush` and `tilo-net`
 have their own id types.
 
 Membership is the signed governance log in `tilo-peer-state`

@@ -66,7 +66,6 @@ rand.workspace = true
 tilo-action-policy = { path = "../action-policy" }
 # This device's channels: the groups its workspaces' sealed records are in, and the governance that
 # settles who reads each one.
-tilo-workspace-keys = { path = "../workspace-keys" }
 key-group = { package = "tilo-key-group", path = "../key-group" }
 # The channel state and ingress checks a workspace's sealed records are held to, as the broker keeps
 # them on every host.

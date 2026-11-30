@@ -25,9 +25,9 @@ use tilo_device_identity::login::{
     Approval, Approved, Approver, Asked, Declined, Direction, Entry, Reached, TICKET_LIFETIME_NS,
     Ticket,
 };
+use tilo_device_identity::new_device::ServedTicket;
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::actions::ActionService;
-use tilo_device_identity::new_device::ServedTicket;
 use tilo_user_identity::{
     DeviceCapabilities, DeviceCert, MAX_PLACED_DEVICE_LIFETIME_NS, PlacedRecords, RevocationList,
 };

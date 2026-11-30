@@ -135,7 +135,7 @@ pub struct Server {
     content: Arc<tilo_content::WorkspaceStores>,
     /// This device's keys in the channels of the workspaces it holds, from the key service
     /// beside its workspace service.
-    workspace_keys: tilo_workspace_keys::KeyProvider,
+    workspace_keys: key_group::KeyProvider,
 }
 
 /// ALPN handlers to register on a router, each with its ALPN.
@@ -154,7 +154,7 @@ pub struct OnDevice {
     /// The device's one workspace service.
     pub service: Arc<tilo_workspace_service::service::WorkspaceService>,
     /// The device's keys in its workspaces' channels.
-    pub keys: tilo_workspace_keys::KeyProvider,
+    pub keys: key_group::KeyProvider,
     /// The device's one endpoint.
     pub endpoint: Endpoint,
     /// Whether a ticket signed the device in, rather than its person founding it: only such a
@@ -411,7 +411,7 @@ impl KeptServer {
                 key: &identity.device_signing_key,
                 identity: device,
                 endpoint: endpoint.clone(),
-                seal_checks: Arc::new(tilo_workspace_keys::NoSealChecks),
+                seal_checks: Arc::new(key_group::NoSealChecks),
                 apps: app_serving.clone(),
                 founding_registries: None,
                 configure: Some(Box::new(move |config| {
@@ -805,7 +805,7 @@ impl Server {
     /// workspaces it serves, which every session of this device reads and asks with. `None` when
     /// its certificate does not let it own workspaces.
     #[must_use]
-    pub fn workspace_keys(&self) -> Option<tilo_workspace_keys::SharedKeys> {
+    pub fn workspace_keys(&self) -> Option<key_group::SharedKeys> {
         self.workspace_keys.get()
     }
 

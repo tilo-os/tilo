@@ -10,16 +10,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tilo_clock::time::Instant;
 
+use crate::{Access, ContentKeys, GroupPeer, PeerEvent, VaultKey, WelcomeRefusal};
 use collab_types::signer::{DeviceSigner, SignFuture};
 use collab_types::{
     Ed25519PublicKey, EncryptionMetadata, MlsAccessRequestV1, MlsGovernanceFrame, SignedOp,
 };
-use key_group::{Access, ContentKeys, GroupPeer, PeerEvent, VaultKey, WelcomeRefusal};
 use neighbour_wire::{KeyScope, NeighbourMsg};
 
 use crate::schedule::{PolicySchedule, RECHECK_INTERVAL};
 use crate::seal_checks::SealCheckRegistry;
-use tilo_desktop_model::WorkspaceId;
+use collab_types::WorkspaceId;
 
 /// How often groups re-check the access policy when their directory
 /// announces no changes, the longest an announced change waits, and how soon
@@ -346,7 +346,7 @@ pub trait KeyStorage: std::fmt::Debug + collab_types::signer::MaybeSendSync {
         Ok(())
     }
     /// Where the peer of each workspace's group is kept.
-    fn peers(&self) -> Arc<dyn key_group::PeerStates>;
+    fn peers(&self) -> Arc<dyn crate::PeerStates>;
     /// Every workspace this store holds a peer for, so a service registers
     /// their checks before the first op after a restart. A store that cannot
     /// list them answers none: its groups open as an endpoint asks about them.
@@ -426,8 +426,8 @@ impl KeyStorage for KeyDir {
             .map_err(|error| error.to_string())
     }
 
-    fn peers(&self) -> Arc<dyn key_group::PeerStates> {
-        Arc::new(key_group::Files::new(self.state.clone()))
+    fn peers(&self) -> Arc<dyn crate::PeerStates> {
+        Arc::new(crate::Files::new(self.state.clone()))
     }
 
     fn held(&self) -> Vec<WorkspaceId> {
@@ -740,7 +740,7 @@ pub struct WorkspaceKeys {
     /// broker thread held it to append and sync durable history, which froze
     /// the desktop while its frame loop was the reader. Only a changed check
     /// takes the lock.
-    registered: HashMap<WorkspaceId, key_group::SealCheck>,
+    registered: HashMap<WorkspaceId, crate::SealCheck>,
     /// Groups whose frames arrived while this device took no part in
     /// them: they have a group, so this device never creates one.
     groups_seen: std::collections::HashSet<WorkspaceId>,
@@ -1302,7 +1302,7 @@ impl WorkspaceKeys {
     /// it. A committer settles every group it takes part in. A follower settles only a call's
     /// media group: who reads one is the devices of the people the current generation of the
     /// call's rule admits, which a follower reads from the workspace's governance as every member
-    /// does, and every member judges each frame of it against that rule ([`key_group::backs`]).
+    /// does, and every member judges each frame of it against that rule ([`crate::backs`]).
     /// No grant of a role decides it, so a page in a call founds its keys and admits the others
     /// in it when no other device of the call would.
     fn settles(&self, group: WorkspaceId) -> bool {
@@ -1398,18 +1398,18 @@ impl WorkspaceKeys {
     fn finish(
         &mut self,
         workspace: WorkspaceId,
-        finished: key_group::Result<Option<key_group::Signed>>,
+        finished: crate::Result<Option<crate::Signed>>,
         now: Instant,
     ) {
         let Some(entry) = self.peers.get_mut(&workspace) else {
             return;
         };
         match finished {
-            Ok(Some(key_group::Signed::Founded(true))) => {
+            Ok(Some(crate::Signed::Founded(true))) => {
                 entry.dirty = true;
                 entry.wanted = true;
             }
-            Ok(Some(key_group::Signed::Reconciled(outcome))) => {
+            Ok(Some(crate::Signed::Reconciled(outcome))) => {
                 if !outcome.refused.is_empty() {
                     tracing::warn!(%workspace, refused = outcome.refused.len(), "malformed group access requests refused");
                 }
@@ -1419,7 +1419,7 @@ impl WorkspaceKeys {
                 tracing::debug!(%workspace, admitted = ?outcome.admitted, removed = ?outcome.removed, "key group changed");
                 entry.committed_at = Some(now);
             }
-            Ok(Some(key_group::Signed::Founded(false)) | None) => {
+            Ok(Some(crate::Signed::Founded(false)) | None) => {
                 // The group moved while the frame waited on its signature: look again.
                 entry.dirty = true;
                 self.queued = true;
@@ -1845,7 +1845,7 @@ impl WorkspaceKeys {
         let unjudged = match &allowed {
             // The workspace's governance reached this device before the
             // policy here named the frame's signer.
-            Some(allowed) => !key_group::backs(&frame, allowed),
+            Some(allowed) => !crate::backs(&frame, allowed),
             // A group competing with this device's, while it cannot name who
             // reads the group: whether its founder may is not known here.
             None => entry.peer.competes(&frame),
@@ -2161,13 +2161,9 @@ impl WorkspaceKeys {
         }
         entry.turn_at = None;
         match entry.peer.stage_reconcile(&allowed, &store.vault) {
-            Ok(key_group::Staged::Sign(message)) => self.sign_staged(workspace, message, now),
-            Ok(key_group::Staged::Done(outcome)) => {
-                self.finish(
-                    workspace,
-                    Ok(Some(key_group::Signed::Reconciled(outcome))),
-                    now,
-                );
+            Ok(crate::Staged::Sign(message)) => self.sign_staged(workspace, message, now),
+            Ok(crate::Staged::Done(outcome)) => {
+                self.finish(workspace, Ok(Some(crate::Signed::Reconciled(outcome))), now);
             }
             Err(error) => tracing::warn!(%error, %workspace, "group membership change failed"),
         }
@@ -2314,7 +2310,7 @@ impl WorkspaceKeys {
     /// be created ([`Self::found`]). `Ok(false)` while the directory cannot
     /// name the group's readers here: a workspace whose governance is unknown
     /// and which is no personal cluster of this device's.
-    fn start_peer(&mut self, workspace: WorkspaceId, now: Instant) -> key_group::Result<bool> {
+    fn start_peer(&mut self, workspace: WorkspaceId, now: Instant) -> crate::Result<bool> {
         if !self.takes_part(workspace) {
             return Ok(false);
         }
@@ -2326,7 +2322,7 @@ impl WorkspaceKeys {
             store
                 .state
                 .keep_scope(scope)
-                .map_err(key_group::Error::Storage)?;
+                .map_err(crate::Error::Storage)?;
         }
         let signer = Box::new(Arc::clone(&store.signer));
         let peer = GroupPeer::waiting(Some(store.state.peers()), workspace, signer, &store.vault)?;
@@ -2422,7 +2418,7 @@ impl WorkspaceKeys {
     }
 
     /// Open the state kept for `group`. `Ok(false)` when there is none.
-    fn open_peer(&mut self, workspace: WorkspaceId, now: Instant) -> key_group::Result<bool> {
+    fn open_peer(&mut self, workspace: WorkspaceId, now: Instant) -> crate::Result<bool> {
         let store = self.store.as_ref().ok_or_else(no_store)?;
         let opened = match GroupPeer::open(
             Some(store.state.peers()),
@@ -2437,7 +2433,7 @@ impl WorkspaceKeys {
             // open what the copy holds; then the state is dropped and the
             // device joins as itself, as any further device of the member
             // does.
-            Err(key_group::Error::OtherDevice) => {
+            Err(crate::Error::OtherDevice) => {
                 if self.takes_part(workspace) {
                     tracing::info!(
                         %workspace,
@@ -2456,7 +2452,7 @@ impl WorkspaceKeys {
             // device's own, but unreadable. Dropped, so the device can ask to
             // join again; what only this device held is gone, which is why it
             // is an error.
-            Err(key_group::Error::OtherFormat) => {
+            Err(crate::Error::OtherFormat) => {
                 tracing::error!(
                     %workspace,
                     "group state is in a format no upgrade reaches: dropping it and joining again; \
@@ -2504,7 +2500,7 @@ impl WorkspaceKeys {
         }
     }
 
-    fn register_seal_check(&mut self, workspace: WorkspaceId, seal_check: key_group::SealCheck) {
+    fn register_seal_check(&mut self, workspace: WorkspaceId, seal_check: crate::SealCheck) {
         if !seal_check.encryption_required || self.registered.get(&workspace) == Some(&seal_check) {
             return;
         }

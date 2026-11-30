@@ -153,16 +153,16 @@ impl GovernancePump {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::VaultKey;
     use crate::encryption::{InboundGovernance, KeyAccess, KeyDir, KeysConfig, WorkspaceKeys};
     use crate::seal_checks::SealChecks;
     use crate::testing::{Announcements, Directory, Endpoint, Policy, Workspace, key};
-    use key_group::VaultKey;
 
+    use collab_types::WorkspaceId;
     use neighbour_wire::NeighbourMsg;
     use std::path::Path;
     use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
-    use tilo_desktop_model::WorkspaceId;
 
     /// A transport that counts the passes its pump makes, and carries nothing.
     #[derive(Default)]

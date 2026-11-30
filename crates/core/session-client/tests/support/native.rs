@@ -314,7 +314,7 @@ impl NativeDevice {
         let ciphertext = collab_types::sealed_ciphertext(op).expect("a sealed write's ciphertext");
         match keys.open_content(op.artifact, metadata, &ciphertext) {
             Ok(clear) => Some(clear.to_vec()),
-            Err(key_group::Error::MissingContentKey(_)) => None,
+            Err(collab_types::ContentKeyError::MissingContentKey(_)) => None,
             Err(error) => panic!("the write does not open: {error}"),
         }
     }

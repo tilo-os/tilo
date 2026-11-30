@@ -5,8 +5,8 @@
 //! its members reach a workspace through over links of their own keeps none
 //! for them, so it hands each what its key service holds as the link starts.
 
+use collab_types::WorkspaceId;
 use neighbour_wire::NeighbourMsg;
-use tilo_desktop_model::WorkspaceId;
 
 use super::{SharedKeys, WorkspaceKeys};
 
@@ -15,7 +15,7 @@ impl WorkspaceKeys {
     /// so it is current in every group of the workspace this device is in, its reader sets'
     /// included:
     /// each group's genesis and head, as this device holds them
-    /// ([`key_group::GroupPeer::current_frames`]).
+    /// ([`crate::GroupPeer::current_frames`]).
     ///
     /// What this device publishes reaches the members linked to it then, and a
     /// host that keeps a group's newest frame hands it to a member that comes

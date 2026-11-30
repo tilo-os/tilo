@@ -1756,7 +1756,10 @@ fn a_settings_slow_sync_holds_no_other_call_and_its_answer_waits_for_it() {
     });
     let deadline = tilo_test_env::hang_deadline();
     while crate::device::records::held::waiting() == 0 {
-        assert!(Instant::now() < deadline, "the write never reached the disk");
+        assert!(
+            Instant::now() < deadline,
+            "the write never reached the disk"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 

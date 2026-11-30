@@ -35,7 +35,7 @@ async fn own_service(
         &state.join("groups"),
         key_group::VaultKey::new([3; 32]),
         Arc::clone(&signer),
-        Arc::new(tilo_workspace_keys::NoSealChecks),
+        Arc::new(key_group::NoSealChecks),
     )
     .expect("the laptop's key service opens");
     let service = own_device::open(
@@ -633,10 +633,10 @@ async fn an_invited_device_reads(process: tilo_clock::testing::OwnProcess) {
 }
 
 /// The workspace's keys as `keys` holds them now, when it holds them.
-fn held_keys(keys: Option<tilo_workspace_keys::SharedKeys>) -> Option<key_group::ContentKeys> {
+fn held_keys(keys: Option<key_group::SharedKeys>) -> Option<key_group::ContentKeys> {
     let workspace = tilo_desktop_model::WorkspaceId::parse(&WORKSPACE.to_string()).unwrap();
     match keys?.access(workspace).0 {
-        tilo_workspace_keys::KeyAccess::Ready(keys) => Some(keys),
+        key_group::KeyAccess::Ready(keys) => Some(keys),
         _ => None,
     }
 }

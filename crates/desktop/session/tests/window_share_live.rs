@@ -48,7 +48,7 @@ const SERVICES: &str = runtime_collab::wire::shell::SESSION_SERVICES;
 /// What the devices' sessions log here: the live session, the shares, the channels whose keys seal
 /// the live session and the routes between the devices say how far a share came only below `info`.
 const LOGGED: &str = "info,tilo_session::live=debug,tilo_session::window_share=debug,\
-                      tilo_workspace_keys=debug,tilo_network_actor=debug,tilo_session_client=warn,\
+                      key_group=debug,tilo_network_actor=debug,tilo_session_client=warn,\
                       tilo_workspace_service::workspaces::servers=debug";
 /// How many kinds of line a failed step shows of one part of a session's log.
 const SHOWN: usize = 90;
@@ -252,7 +252,7 @@ fn report(workspace: &str, devices: &[&Device]) -> String {
             shell_of(device, workspace),
             lines_of(&log, |line| line.contains("tilo_session::live")),
             lines_of(&log, |line| {
-                line.contains("tilo_workspace_keys") && line.contains(workspace)
+                line.contains("key_group") && line.contains(workspace)
             }),
             lines_of(&log, |line| line.contains("tilo_session::window_share")),
             lines_of(&log, |line| {
@@ -277,7 +277,7 @@ fn report(workspace: &str, devices: &[&Device]) -> String {
                     .any(|word| line.contains(word))
             }),
             in_order(&log, |line| {
-                line.contains("tilo_workspace_keys")
+                line.contains("key_group")
                     && line.contains(workspace)
                     && line.contains("group frame")
             }),

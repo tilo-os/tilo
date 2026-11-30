@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use collab_types::DocumentRoute;
+use key_group::{KeyAccess, KeyProvider};
 use tilo_action_policy::WorkspacePolicy;
 use tilo_desktop_model::WorkspaceId;
 use tilo_identity::identity_store::DeviceIdentity;
@@ -25,7 +26,6 @@ use tilo_lock::MutexRecover as _;
 use tilo_peer_state::owner::DeviceWorkspaces;
 use tilo_user_identity::RevocationList;
 use tilo_workspace_join::Member;
-use tilo_workspace_keys::{KeyAccess, KeyProvider};
 
 mod documents;
 
@@ -104,15 +104,15 @@ impl HistoryKeys {
         }
     }
 
-    fn handed(&self, workspace: WorkspaceId) -> Option<tilo_workspace_keys::HistoryKeys> {
+    fn handed(&self, workspace: WorkspaceId) -> Option<key_group::HistoryKeys> {
         self.handed
             .lock_recover()
             .get(&workspace)
             .cloned()
-            .map(tilo_workspace_keys::HistoryKeys::from)
+            .map(key_group::HistoryKeys::from)
     }
 
-    fn service(&self) -> Result<tilo_workspace_keys::SharedKeys, String> {
+    fn service(&self) -> Result<key_group::SharedKeys, String> {
         self.keys
             .get()
             .ok_or_else(|| "this device's channel service is not running".to_owned())

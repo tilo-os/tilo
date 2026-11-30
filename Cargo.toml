@@ -86,7 +86,6 @@ members = [
     "crates/integrations/tilo-messaging",
     "crates/core/broker-core",
     "crates/core/workspace-backup",
-    "crates/core/workspace-keys",
     "crates/core/tilo-peer-state",
     "crates/core/tilo-browser-runtime",
     "crates/engines/paint-stream",

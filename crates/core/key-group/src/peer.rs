@@ -726,7 +726,7 @@ impl GroupPeer {
             MemberRecord::Joined(group) => {
                 let mut keys = group.content_keys().ok()?;
                 // A full keyring opens what it holds, as the group does.
-                keys.keyring.merge(&self.orphaned).ok();
+                keys.merge_history(&self.orphaned);
                 Some(keys)
             }
             MemberRecord::Waiting(_) | MemberRecord::Removed => None,

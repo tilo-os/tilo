@@ -42,7 +42,7 @@ pub(crate) struct Opening<'a> {
     /// The endpoint, bound under the device's key, every link of the device runs on.
     pub(crate) endpoint: iroh::Endpoint,
     /// What the groups' members seal is checked against: the apps' channels.
-    pub(crate) seal_checks: Arc<dyn tilo_workspace_keys::SealCheckRegistry>,
+    pub(crate) seal_checks: Arc<dyn key_group::SealCheckRegistry>,
     /// What answers the person's keys' record actions in a workspace hosted here.
     pub(crate) apps: Option<Arc<dyn tilo_workspace_service::app_serving::AppActionServer>>,
     /// What the service keeps beyond a device's own, on a server.
@@ -1210,7 +1210,7 @@ impl ServiceWorkspaces {
             key: &key,
             identity,
             endpoint,
-            seal_checks: Arc::new(tilo_workspace_keys::NoSealChecks),
+            seal_checks: Arc::new(key_group::NoSealChecks),
             apps: None,
             // The fixture's endpoint names no address anywhere: nothing will,
             // so opening does not wait for one.
@@ -1336,7 +1336,7 @@ impl ServiceWorkspaces {
             key: &key,
             identity,
             endpoint,
-            seal_checks: Arc::new(tilo_workspace_keys::NoSealChecks),
+            seal_checks: Arc::new(key_group::NoSealChecks),
             apps: Some(Arc::clone(&sessions)
                 as Arc<dyn tilo_workspace_service::app_serving::AppActionServer>),
             configure: None,
@@ -1395,7 +1395,7 @@ impl ServiceWorkspaces {
             key,
             identity: DeviceIdentity::kept(cert.clone(), key.clone()),
             endpoint,
-            seal_checks: Arc::new(tilo_workspace_keys::NoSealChecks),
+            seal_checks: Arc::new(key_group::NoSealChecks),
             apps: None,
             configure: None,
             // A test's device founds with no registry: its workspaces start from what its own

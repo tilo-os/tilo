@@ -19,6 +19,10 @@
 //!   signed payload bottoms out here so signatures are stable across
 //!   machines and Rust versions.
 //! - [`crypto`] — Ed25519 signing + verification primitives.
+//! - [`content_keys`] — the content keys ops are sealed under: the keyring a
+//!   member holds, the history bundle a joiner receives, and the endpoint
+//!   handle an app is given. The MLS group that derives and rotates them lives
+//!   in `tilo-key-group`.
 //! - [`validator`] — inbound document-op validation: pure functions over an
 //!   [`validator::InboundState`] snapshot.
 //! - [`scope`] — `Scope`: the workspace or record a live track belongs to,
@@ -29,8 +33,8 @@
 //! preamble in `launcher::services`; none of them is collaboration vocabulary.
 //!
 //! Non-goals: no network code (the validator operates on a snapshot); no
-//! cryptographic key handling (this crate carries signed MLS metadata and
-//! opaque ciphertext, while the key crate owns group secrets); no
+//! MLS group state (this crate carries content keys and signed MLS metadata,
+//! while `tilo-key-group` owns the group secrets that derive them); no
 //! FROST/threshold sharing; no persistence.
 //!
 //! Every on-wire struct derives `Serialize`/`Deserialize` and carries
@@ -51,6 +55,7 @@ pub mod channel_key;
 pub mod claim;
 pub mod commit;
 pub mod compaction;
+pub mod content_keys;
 pub mod crypto;
 pub mod direct;
 pub mod document;
@@ -110,6 +115,11 @@ pub use compaction::{
     SealedCheckpoint, SealedCompaction, SealedCompactionSegment, encode_compaction_payload,
     hash_op_prefix, hash_sealed_prefix, is_compaction_piece, is_compaction_segment,
     is_sealed_checkpoint, parse_compaction_payload, sealed_ciphertext, segment_hash,
+};
+pub use content_keys::{
+    CONTENT_KEY_EXPORTER_LABEL, ContentKeyError, ContentKeyring, ContentKeys,
+    HISTORY_TRANSPORT_EXPORTER_LABEL, KeyHistory, MAX_HISTORY_KEYS, MEDIA_STREAM_TAG_LEN,
+    SenderMediaKeys, history_record,
 };
 pub use crypto::{
     Ed25519PublicKey, Signature, VerifyError, generate_keypair, sign_event, sign_op, verify_event,
@@ -171,8 +181,7 @@ pub use workspace_document::{
     WORKSPACE_DOCUMENTS, WorkspaceDocument, bound_kind, content_refusal_document_id,
     decided_as_app_record, is_content_refusal_document, is_person_record, is_sealed_kind,
     is_unread_record, persons_own_shell_record_call, read_by_alone, sealed_kind,
-    shared_workspace_document, shell_own_record_call,
-    shell_press_view, shell_press_view_document, workspace_document, workspace_document_id,
-    workspace_document_of_kind,
+    shared_workspace_document, shell_own_record_call, shell_press_view, shell_press_view_document,
+    workspace_document, workspace_document_id, workspace_document_of_kind,
 };
 pub use workspace_id::WorkspaceId;

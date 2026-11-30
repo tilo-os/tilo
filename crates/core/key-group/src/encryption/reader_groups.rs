@@ -21,9 +21,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use collab_types::WorkspaceId;
 use collab_types::{Ed25519PublicKey, Readers};
 use neighbour_wire::KeyScope;
-use tilo_desktop_model::WorkspaceId;
 
 use super::KeyDirectory;
 

@@ -655,7 +655,7 @@ fn a_key_holder_that_cannot_tell_who_holds_the_keys_removes_no_one() {
 fn member_request(dir: &Path, workspace: WorkspaceId, seed: u8) -> MlsAccessRequestV1 {
     std::fs::create_dir_all(dir).unwrap();
     GroupPeer::waiting(
-        Some(std::sync::Arc::new(key_group::Files::new(dir))),
+        Some(std::sync::Arc::new(crate::Files::new(dir))),
         workspace,
         Box::new(key(seed)),
         &VaultKey::new([2; 32]),

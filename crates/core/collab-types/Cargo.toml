@@ -58,6 +58,9 @@ hex.workspace = true
 # A picture is a base64 `data:` URL, and what it is reads from its first bytes.
 base64.workspace = true
 tilo-content-types = { version = "0.1.0", path = "../content-types" }
+# Content keys are sealed through the shared at-rest construction.
+tilo-seal = { version = "0.1.0", path = "../tilo-seal" }
+zeroize.workspace = true
 thiserror.workspace = true
 # `caps::net::EgressPolicy::from_grants` names the grants it ignores.
 tracing.workspace = true

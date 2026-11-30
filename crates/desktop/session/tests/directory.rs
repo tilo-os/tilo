@@ -1761,13 +1761,10 @@ fn a_workspace_joined_brings_the_chat_written_before_it() {
     // service's ask for its keys is answered: the wait spans the service's own longest wait between
     // asks, so an ask a busy machine answered late is waited for rather than called a record that
     // never came.
-    let read = crate::common::wait_maybe_past(
-        &mut session,
-        tilo_workspace_keys::asking_again_wait(),
-        |session| {
+    let read =
+        crate::common::wait_maybe_past(&mut session, key_group::asking_again_wait(), |session| {
             (chat_here(session, &lounge.workspace).as_deref() == Some("Coffee's on")).then_some(())
-        },
-    );
+        });
     assert!(
         read.is_some(),
         "the lounge's chat, written before this computer joined, reads here: it reads {:?}",
@@ -1820,15 +1817,12 @@ fn a_member_the_lounge_removes_leaves_its_roster_and_reads_nothing_more() {
     join_the_lounge(&mut session, &lounge);
     // As above: the chat is sealed in the workspace's channel, and its keys arrive when the channel
     // service's next ask is answered.
-    let read = crate::common::wait_maybe_past(
-        &mut session,
-        tilo_workspace_keys::asking_again_wait(),
-        |session| {
+    let read =
+        crate::common::wait_maybe_past(&mut session, key_group::asking_again_wait(), |session| {
             chat_here(session, &lounge.workspace)
                 .is_some()
                 .then_some(())
-        },
-    );
+        });
     assert!(
         read.is_some(),
         "the lounge's chat reads here while this computer is a member"

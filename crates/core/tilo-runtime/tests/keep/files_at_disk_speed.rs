@@ -540,7 +540,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         },
         key_group::VaultKey::new([3; 32]),
         device_endpoint(&laptop).await,
-        std::sync::Arc::new(tilo_workspace_keys::NoSealChecks),
+        std::sync::Arc::new(key_group::NoSealChecks),
         |config| config,
     )
     .await

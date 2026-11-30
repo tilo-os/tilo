@@ -133,6 +133,19 @@ impl Error {
     }
 }
 
+impl From<collab_types::ContentKeyError> for Error {
+    fn from(error: collab_types::ContentKeyError) -> Self {
+        match error {
+            collab_types::ContentKeyError::InvalidState(reason) => Self::InvalidState(reason),
+            collab_types::ContentKeyError::MissingContentKey(epoch) => {
+                Self::MissingContentKey(epoch)
+            }
+            collab_types::ContentKeyError::ContentCrypto(error) => Self::ContentCrypto(error),
+            collab_types::ContentKeyError::Serialization(reason) => Self::Serialization(reason),
+        }
+    }
+}
+
 /// Why a waiting device refused a Welcome. Neither is mistaken for a lost
 /// frame: the device stays waiting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]

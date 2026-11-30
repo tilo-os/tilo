@@ -51,19 +51,17 @@
 
 use std::collections::BTreeMap;
 
-use collab_types::{
-    ArtifactId, ContentRetention, EncryptionMetadata, EncryptionScheme, WorkspaceId,
-};
+use crate::{ArtifactId, ContentRetention, EncryptionMetadata, EncryptionScheme, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use tilo_seal::{Context, Label, SymmetricKey};
 use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::{Error, Result};
+use super::{ContentKeyError as Error, Result};
 
 /// MLS exporter label for per-epoch content keys.
-pub(crate) const CONTENT_KEY_EXPORTER_LABEL: &str = "tilo workspace content key v2";
+pub const CONTENT_KEY_EXPORTER_LABEL: &str = "tilo workspace content key v2";
 /// MLS exporter label for the transport key that seals a joiner's history.
-pub(crate) const HISTORY_TRANSPORT_EXPORTER_LABEL: &str = "tilo workspace key history v2";
+pub const HISTORY_TRANSPORT_EXPORTER_LABEL: &str = "tilo workspace key history v2";
 const KEY_HISTORY_VERSION: u8 = 1;
 /// Upper bound on keys in one history bundle, far above any realistic
 /// number of membership epochs, so a hostile bundle cannot exhaust memory.
@@ -254,7 +252,7 @@ impl ContentKeyring {
     }
 
     /// Every key, each epoch's sealing key first.
-    pub(crate) fn to_wire(&self) -> Vec<(u64, [u8; 32])> {
+    pub fn to_wire(&self) -> Vec<(u64, [u8; 32])> {
         self.keys
             .iter()
             .flat_map(|(epoch, keys)| keys.iter().map(|key| (*epoch, *key.expose_secret())))
@@ -262,7 +260,7 @@ impl ContentKeyring {
     }
 
     /// The keyring [`Self::to_wire`] wrote: an epoch's first key seals.
-    pub(crate) fn from_wire(mut entries: Vec<(u64, [u8; 32])>) -> Result<Self> {
+    pub fn from_wire(mut entries: Vec<(u64, [u8; 32])>) -> Result<Self> {
         let mut keyring = Self::new();
         let result = if entries.len() > MAX_HISTORY_KEYS {
             Err(Error::InvalidState("too many content keys".into()))
@@ -302,7 +300,7 @@ fn content_record(bound: uuid::Uuid, epoch: u64, artifact: ArtifactId) -> [u8; 4
     record
 }
 
-pub(crate) fn history_record(workspace: WorkspaceId, epoch: u64) -> [u8; 24] {
+pub fn history_record(workspace: WorkspaceId, epoch: u64) -> [u8; 24] {
     let mut record = [0_u8; 24];
     let (group_part, epoch_part) = record.split_at_mut(16);
     group_part.copy_from_slice(workspace.as_uuid().as_bytes());
@@ -332,7 +330,7 @@ pub struct KeyHistory {
 }
 
 impl KeyHistory {
-    pub(crate) fn seal(
+    pub fn seal(
         workspace: WorkspaceId,
         epoch: u64,
         transport: &SymmetricKey,
@@ -359,11 +357,15 @@ impl KeyHistory {
         Ok(Self { epoch, sealed })
     }
 
-    pub(crate) fn open(
-        &self,
-        workspace: WorkspaceId,
-        transport: &SymmetricKey,
-    ) -> Result<ContentKeyring> {
+    /// Open the bundle with the transport key of the epoch it was sealed for, giving the keys it
+    /// carried. Only a member of that epoch derives the transport key, so a removed member never
+    /// reads a bundle sealed after it left.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ContentCrypto`] for another epoch's transport key or a tampered bundle, and
+    /// [`Error::InvalidState`] or [`Error::Serialization`] for a bundle of another shape.
+    pub fn open(&self, workspace: WorkspaceId, transport: &SymmetricKey) -> Result<ContentKeyring> {
         let record = history_record(workspace, self.epoch);
         let plaintext = tilo_seal::envelope::open(
             transport,

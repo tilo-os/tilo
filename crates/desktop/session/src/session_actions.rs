@@ -970,7 +970,7 @@ mod tests {
                     },
                     tilo_workspace_service::own_device::vault_key(key),
                     endpoint.clone(),
-                    std::sync::Arc::new(tilo_workspace_keys::NoSealChecks),
+                    std::sync::Arc::new(key_group::NoSealChecks),
                     |config| tilo_workspace_service::service::ServiceConfig {
                         reaching: tilo_endpoint_reachability::Reaching::WhenNeeded,
                         founding_registries:

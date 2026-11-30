@@ -88,7 +88,6 @@ anyhow.workspace = true
 automerge.workspace = true
 # Seals and opens the channel state this device keeps for its encrypted routes.
 key-group = { package = "tilo-key-group", path = "../key-group" }
-tilo-workspace-keys = { path = "../workspace-keys" }
 # The hint a joining device is handed of the server it enters its workspace through.
 tilo-delivery-protocol = { path = "../tilo-delivery-protocol" }
 # Bounds the lines a tilolang process writes to its stderr.

@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use collab_types::{Ed25519PublicKey, NamedReaders, signer::MaybeSendSync};
+use key_group::{KeyDirectory, policy_instant};
 use tilo_clock::time::{SystemTime, UNIX_EPOCH};
 use tilo_desktop_model::WorkspaceId;
-use tilo_workspace_keys::{KeyDirectory, policy_instant};
 
 use crate::StatePeer;
 

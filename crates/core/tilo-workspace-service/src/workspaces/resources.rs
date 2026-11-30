@@ -1888,10 +1888,12 @@ impl HostedWorkspace {
             Ok(payload) => Ok(OpenedWrite::Payload(payload.to_vec())),
             // The epoch the write was sealed under is one this device does not hold yet: its
             // key's frame comes as the group advances, and the write is taken in once it has.
-            Err(key_group::Error::MissingContentKey(_)) => Ok(OpenedWrite::Waiting(wanted())),
+            Err(collab_types::ContentKeyError::MissingContentKey(_)) => {
+                Ok(OpenedWrite::Waiting(wanted()))
+            }
             // Sealed under a key of the epoch this device holds, but not that key: the group was
             // founded twice, and the write was sealed under the genesis that lost.
-            Err(key_group::Error::ContentCrypto(tilo_seal::Error::WrongKey)) => {
+            Err(collab_types::ContentKeyError::ContentCrypto(tilo_seal::Error::WrongKey)) => {
                 Ok(OpenedWrite::Lost)
             }
             Err(error) => Err(error.to_string()),

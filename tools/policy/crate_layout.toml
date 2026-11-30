@@ -133,7 +133,6 @@ core = [
     "tilo-runtime-portal -> tilo-formats",
     "tilo-session-client -> tilo-desktop-model",
     "tilo-workspace-directory -> tilo-desktop-model",
-    "tilo-workspace-keys -> tilo-desktop-model",
     "tilo-workspace-service -> app-cli",
     "tilo-workspace-service -> install-profile-model",
     "tilo-workspace-service -> tilo-accounts",

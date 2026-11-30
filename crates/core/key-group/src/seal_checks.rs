@@ -13,7 +13,7 @@ use collab_types::{EncryptionMetadata, WorkspaceId};
 /// app's ops.
 pub trait SealCheckRegistry: collab_types::signer::MaybeSendSync {
     /// Enforce `check` on every op of `workspace` from now on.
-    fn register_seal_check(&self, workspace: WorkspaceId, seal_check: key_group::SealCheck);
+    fn register_seal_check(&self, workspace: WorkspaceId, seal_check: crate::SealCheck);
 }
 
 /// The checks of a host that keeps none of its own: a service that registers into it refuses nothing
@@ -22,16 +22,16 @@ pub trait SealCheckRegistry: collab_types::signer::MaybeSendSync {
 pub struct NoSealChecks;
 
 impl SealCheckRegistry for NoSealChecks {
-    fn register_seal_check(&self, _workspace: WorkspaceId, _check: key_group::SealCheck) {}
+    fn register_seal_check(&self, _workspace: WorkspaceId, _check: crate::SealCheck) {}
 }
 
 /// The check of every group this device takes part in.
 #[derive(Default)]
-pub struct SealChecks(Mutex<HashMap<WorkspaceId, key_group::SealCheck>>);
+pub struct SealChecks(Mutex<HashMap<WorkspaceId, crate::SealCheck>>);
 
 impl SealChecks {
     /// Install or refresh a group's ingress check.
-    pub fn register(&self, workspace: WorkspaceId, seal_check: key_group::SealCheck) {
+    pub fn register(&self, workspace: WorkspaceId, seal_check: crate::SealCheck) {
         if let Ok(mut seal_checks) = self.0.lock() {
             seal_checks.insert(workspace, seal_check);
         }
@@ -39,7 +39,7 @@ impl SealChecks {
 
     /// The check governing every record of `workspace`: its group's.
     #[must_use]
-    pub fn seal_check_for(&self, workspace: &str) -> Option<key_group::SealCheck> {
+    pub fn seal_check_for(&self, workspace: &str) -> Option<crate::SealCheck> {
         let workspace = WorkspaceId::parse(workspace)?;
         self.0.lock().ok()?.get(&workspace).copied()
     }
@@ -59,13 +59,13 @@ impl SealChecks {
     }
 }
 impl SealCheckRegistry for SealChecks {
-    fn register_seal_check(&self, workspace: WorkspaceId, seal_check: key_group::SealCheck) {
+    fn register_seal_check(&self, workspace: WorkspaceId, seal_check: crate::SealCheck) {
         self.register(workspace, seal_check);
     }
 }
 
 impl SealCheckRegistry for std::sync::Arc<dyn SealCheckRegistry> {
-    fn register_seal_check(&self, workspace: WorkspaceId, seal_check: key_group::SealCheck) {
+    fn register_seal_check(&self, workspace: WorkspaceId, seal_check: crate::SealCheck) {
         (**self).register_seal_check(workspace, seal_check);
     }
 }

@@ -105,7 +105,6 @@ futures = { workspace = true, default-features = true }
 runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", features = ["settings-host", "shell"] }
 tilo-identity = { path = "../tilo-identity" }
 tilo-broker-core = { path = "../broker-core" }
-tilo-workspace-keys = { path = "../workspace-keys" }
 tilo-test-env = { path = "../../../tools/test-env", optional = true }
 tilo-device-identity = { version = "0.1.0", path = "../tilo-device-identity" }
 fs-protocol = { package = "tilo-fs-protocol", path = "../fs-protocol", optional = true }
@@ -212,7 +211,7 @@ tilo-ui-controls = { path = "../../ui/ui-controls", default-features = false }
 tilo-ui-model = { path = "../../ui/ui-model" }
 
 # The apps the device serves, tested against.
-tilo-workspace-keys = { path = "../workspace-keys", features = ["test-support"] }
+key-group = { package = "tilo-key-group", path = "../key-group", features = ["test-support"] }
 tilo-identity = { path = "../tilo-identity", features = ["test-support"] }
 registry-server = { path = "../registry-server" }
 # A package from another release: the registry's signed runtime package, the

@@ -17,9 +17,8 @@ use serde::{Deserialize, Serialize};
 use tilo_seal::{Context, Label, SymmetricKey};
 use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::content::ContentKeyring;
 use crate::crypto::MemberKey;
-use crate::{Error, KeyGroup, Result};
+use crate::{ContentKeyring, Error, KeyGroup, Result};
 
 const STATE_VERSION: u8 = 2;
 const MAX_SEALED_STATE: u64 = 64 * 1024 * 1024;

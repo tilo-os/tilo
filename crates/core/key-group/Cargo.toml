@@ -8,7 +8,11 @@ publish = true
 license = "MIT"
 repository.workspace = true
 homepage.workspace = true
-description = "A workspace's MLS group: its members, epochs and content keys."
+description = "This device's keys for every workspace it takes part in: its MLS group, its members, epochs and content keys, and the service that keeps the groups in line with the access policy."
+
+[features]
+# Fixtures a host's group tests drive: an in-memory workspace transport and a fixed policy.
+test-support = []
 
 # `getrandom02` is named for its `js` feature alone: openmls reaches getrandom
 # 0.2 through ed25519-dalek, which has no wasm32-unknown-unknown backend unless
@@ -21,18 +25,27 @@ ignored = ["getrandom02"]
 name = "key_group"
 path = "src/lib.rs"
 
-# Per-group MLS group encryption. Each group is one MLS group;
-# the group key rotates on every membership change via openmls's
-# epoch counter. The crate wraps openmls in a narrow API focused on
-# the operations Tilo needs (create / add member via Welcome / join /
-# encrypt / decrypt) and stays pure Rust + in-memory — persistence
-# and the broker-side wire layering are out of scope.
+# Per-group MLS group encryption, and the service above it that keeps every
+# group of this device in line with its workspace's access policy. Each group
+# is one MLS group; the group key rotates on every membership change via
+# openmls's epoch counter. The crate wraps openmls in a narrow API focused on
+# the operations Tilo needs (create / add member via Welcome / join / encrypt
+# / decrypt), and owns the sealed state those groups live in.
 
 [dependencies]
 hex.workspace = true
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../collab-types" }
 # Crash-safe, owner-only state replacement.
 tilo-files = { version = "0.1.0", path = "../../platform/tilo-files" }
+# The group governance messages and the workspace transport's message shape.
+neighbour-wire = { package = "tilo-neighbour-wire", version = "0.1.0", path = "../neighbour-wire" }
+tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
+# The identity wire a route's keys are answered on, and the policy announcements a group's re-check
+# waits on.
+tilo-identity = { version = "0.1.0", path = "../tilo-identity" }
+tilo-identity-client = { version = "0.1.0", path = "../tilo-identity-client" }
+tokio = { workspace = true, features = ["sync", "time", "rt"] }
+tracing.workspace = true
 
 # OpenMLS. Pin the minor version so an upstream API change receives an
 # explicit review before it changes this crate's public surface.
@@ -51,12 +64,8 @@ openmls_traits = "0.6"
 # the wire as TLS-serialised opaque blobs.
 
 thiserror.workspace = true
-# Per-stream media keys are a keyed hash of the epoch's content key.
-blake3.workspace = true
 serde.workspace = true
 postcard.workspace = true
-# The channel a 0.1 release sealed an op for, read from the state it kept.
-uuid.workspace = true
 zeroize.workspace = true
 # Content keys, key-history bundles and persisted state are sealed through
 # the shared construction.
@@ -88,6 +97,7 @@ tempfile.workspace = true
 pollster.workspace = true
 # CPU instructions per per-group operation, deterministic across machines.
 iai-callgrind = "=0.16.1"
+tilo-test-env = { path = "../../../tools/test-env" }
 
 [[bench]]
 name = "per_group"
@@ -112,3 +122,5 @@ openmls = { version = "0.9", features = ["js"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.
 workspace-hack = { version = "0.1" }
+# A key read made while a workspace's lock is held runs on the worker that holds it.
+tokio = { workspace = true, features = ["rt-multi-thread"] }

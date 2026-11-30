@@ -487,7 +487,7 @@ async fn two_browsers_talk_in_a_call_their_workspace_moderates() {
 
 /// Whether `server` holds any state of the standup's media key groups up to `generation`: what
 /// it would open the call's media with.
-fn holds_call_keys(server: &tilo_workspace_keys::SharedKeys, generation: u64) -> bool {
+fn holds_call_keys(server: &key_group::SharedKeys, generation: u64) -> bool {
     let workspace = crate::support::workspace();
     let groups: Vec<_> = (0..=generation)
         .map(|generation| {
@@ -607,7 +607,7 @@ async fn two_browsers_found_their_calls_keys_and_the_server_opens_none() {
             break;
         }
         assert!(
-            since.elapsed() < tilo_workspace_keys::founding_wait(),
+            since.elapsed() < key_group::founding_wait(),
             "the pages went {:?} without hearing each other after the call's keys moved on",
             since.elapsed()
         );

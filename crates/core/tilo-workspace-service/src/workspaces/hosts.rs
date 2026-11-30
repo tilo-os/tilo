@@ -434,8 +434,8 @@ impl Workspaces {
                 )
             && self.device_keys().is_some()
         {
-            let bounded = tilo_workspace_keys::founding_wait()
-                .saturating_add(std::time::Duration::from_secs(2));
+            let bounded =
+                key_group::founding_wait().saturating_add(std::time::Duration::from_secs(2));
             if !matches!(
                 tokio::time::timeout(bounded, self.join_keys(workspace)).await,
                 Ok(true)

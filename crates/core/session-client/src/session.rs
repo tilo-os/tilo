@@ -268,7 +268,7 @@ pub struct Lent {
     /// the same device key would take that place from the first each time it asked to be admitted.
     /// Lent none, the session holds no keys and asks for none: the device's member key in each
     /// group is its own session's.
-    pub keys: Option<tilo_workspace_keys::SharedKeys>,
+    pub keys: Option<key_group::SharedKeys>,
     /// The device service's member copies, by workspace: the links this session reads and writes
     /// through, which the device's own service dials and settles its groups' keys on. The session
     /// dials none of its own.
@@ -291,7 +291,7 @@ pub struct Lent {
 /// device's key service and member copies, and the endpoint its live sessions dial from.
 #[derive(Clone)]
 pub(crate) struct LentParts {
-    keys: Option<tilo_workspace_keys::SharedKeys>,
+    keys: Option<key_group::SharedKeys>,
     links: Arc<dyn MemberLinks>,
     #[cfg(not(target_arch = "wasm32"))]
     endpoint: Option<Arc<std::sync::OnceLock<iroh::Endpoint>>>,
@@ -404,8 +404,8 @@ fn session_task(
     let holds_no_keys = lent.is_some() && lent_keys.is_none();
     let governance = (!holds_no_keys).then(ChannelLinks::default);
     let workspace_keys = lent_keys.unwrap_or_else(|| {
-        let checks = Arc::new(tilo_workspace_keys::SealChecks::default());
-        tilo_workspace_keys::SharedKeys::new(if lent.is_some() {
+        let checks = Arc::new(key_group::SealChecks::default());
+        key_group::SharedKeys::new(if lent.is_some() {
             keyless_keys(&owner, &checks)
         } else {
             open_keys(&owner, &key_state, vault, &signer, &checks)
@@ -640,7 +640,7 @@ struct Task {
     owner: DeviceWorkspaces,
     /// This device's side of the workspaces' encrypted channels: the engine every member runs,
     /// here as a reader that asks for access and follows the members' commits.
-    workspace_keys: tilo_workspace_keys::SharedKeys,
+    workspace_keys: key_group::SharedKeys,
     /// What the channels say to and hear from the workspaces' links: the frames a link to this
     /// device would bring, taken into [`Self::workspace_keys`] exactly as a link frame is.
     /// `None` for a session lent no keys, which holds none and asks for none.
@@ -2525,7 +2525,7 @@ impl Task {
             neighbour_wire::NeighbourMsg::MlsGovernance { .. }
                 | neighbour_wire::NeighbourMsg::MlsAccessRequest { .. }
         ) {
-            if let Some(inbound) = tilo_workspace_keys::InboundGovernance::from_message(message)
+            if let Some(inbound) = key_group::InboundGovernance::from_message(message)
                 && let Some(governance) = &self.governance
             {
                 governance.inbound.lock_recover().push(inbound);
@@ -2879,21 +2879,21 @@ fn open_keys(
     state: &crate::membership_check::StoredKeys,
     vault: [u8; 32],
     signer: &Arc<dyn tilo_server_client::DeviceSigner>,
-    checks: &Arc<tilo_workspace_keys::SealChecks>,
-) -> tilo_workspace_keys::WorkspaceKeys {
+    checks: &Arc<key_group::SealChecks>,
+) -> key_group::WorkspaceKeys {
     let directory = || Box::new(OwnerDirectory::new(owner.to_owned(), true));
-    tilo_workspace_keys::WorkspaceKeys::open(
-        tilo_workspace_keys::KeysConfig {
+    key_group::WorkspaceKeys::open(
+        key_group::KeysConfig {
             state: Arc::new(state.clone()),
             vault: key_group::VaultKey::new(vault),
             signer: Arc::clone(signer),
-            role: tilo_workspace_keys::KeyRole::Follower,
+            role: key_group::KeyRole::Follower,
         },
         directory(),
-        Arc::clone(checks) as Arc<dyn tilo_workspace_keys::SealCheckRegistry>,
+        Arc::clone(checks) as Arc<dyn key_group::SealCheckRegistry>,
     )
     .unwrap_or_else(|_| {
-        tilo_workspace_keys::WorkspaceKeys::without_store(directory(), Arc::clone(checks) as _)
+        key_group::WorkspaceKeys::without_store(directory(), Arc::clone(checks) as _)
     })
 }
 
@@ -2901,11 +2901,11 @@ fn open_keys(
 /// ([`start_session_lent`]): it holds no keys and asks for none.
 fn keyless_keys(
     owner: &DeviceWorkspaces,
-    checks: &Arc<tilo_workspace_keys::SealChecks>,
-) -> tilo_workspace_keys::WorkspaceKeys {
-    tilo_workspace_keys::WorkspaceKeys::without_store(
+    checks: &Arc<key_group::SealChecks>,
+) -> key_group::WorkspaceKeys {
+    key_group::WorkspaceKeys::without_store(
         Box::new(OwnerDirectory::new(owner.to_owned(), true)),
-        Arc::clone(checks) as Arc<dyn tilo_workspace_keys::SealCheckRegistry>,
+        Arc::clone(checks) as Arc<dyn key_group::SealCheckRegistry>,
     )
 }
 
@@ -3078,7 +3078,7 @@ fn dialed_refusal(refusal: tilo_server_protocol::refusal::Refusal) -> LinkError 
 /// read there as any member's is.
 #[derive(Default)]
 pub(super) struct ChannelLinks {
-    inbound: std::sync::Mutex<Vec<tilo_workspace_keys::InboundGovernance>>,
+    inbound: std::sync::Mutex<Vec<key_group::InboundGovernance>>,
     /// The workspaces' links, by workspace, as the session keeps them.
     links: Arc<std::sync::RwLock<BTreeMap<WorkspaceId, DirectSync>>>,
 }
@@ -3096,7 +3096,7 @@ impl ChannelLinks {
     }
 }
 
-impl tilo_workspace_keys::GovernanceTransport for ChannelLinks {
+impl key_group::GovernanceTransport for ChannelLinks {
     fn publish(&self, message: neighbour_wire::NeighbourMsg) -> bool {
         use neighbour_wire::NeighbourMsg;
         // The group a message is for is not always the workspace that carries it: a document's
@@ -3109,11 +3109,11 @@ impl tilo_workspace_keys::GovernanceTransport for ChannelLinks {
             // A follower of a group asks to be let into it.
             NeighbourMsg::MlsAccessRequest { .. } => true,
             // A page founds and commits a call's media group, and no other group
-            // ([`tilo_workspace_keys::KeyRole::Follower`]).
+            // ([`key_group::KeyRole::Follower`]).
             NeighbourMsg::MlsGovernance {
                 workspace: scope, ..
             } => neighbour_wire::KeyScope::parse(scope)
-                .is_some_and(|scope| tilo_workspace_keys::is_call_media(&scope)),
+                .is_some_and(|scope| key_group::is_call_media(&scope)),
             _ => false,
         };
         if !says {
@@ -3127,7 +3127,7 @@ impl tilo_workspace_keys::GovernanceTransport for ChannelLinks {
         link.is_some_and(|link| link.send(message).is_ok())
     }
 
-    fn take_inbound(&self) -> Vec<tilo_workspace_keys::InboundGovernance> {
+    fn take_inbound(&self) -> Vec<key_group::InboundGovernance> {
         std::mem::take(&mut *self.inbound.lock_recover())
     }
 }
@@ -3310,9 +3310,10 @@ impl Task {
         // waits for the next change that may name them. It travels as the inbound work the pump
         // takes, as a host's settle does, never as a call that holds the service's lock here.
         if let Some(governance) = &self.governance {
-            governance.inbound.lock_recover().push(
-                tilo_workspace_keys::InboundGovernance::Settled(workspace_id),
-            );
+            governance
+                .inbound
+                .lock_recover()
+                .push(key_group::InboundGovernance::Settled(workspace_id));
         }
         self.pump_channels(true);
         // A record opened before the governance admitted it waits with its key group unopened.
@@ -5243,7 +5244,7 @@ impl Task {
         &self,
         route: &DocumentRoute,
     ) -> Option<BTreeSet<collab_types::Ed25519PublicKey>> {
-        use tilo_workspace_keys::KeyDirectory as _;
+        use key_group::KeyDirectory as _;
         let workspace = WorkspaceId::parse(&route.cluster_id)?;
         OwnerDirectory::new(self.engine.owner().to_owned(), true)
             .allowed_devices(workspace, tilo_clock::unix_now())

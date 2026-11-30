@@ -42,6 +42,7 @@ use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
 use tilo_desktop_model::WorkspaceId;
 
 use super::person_workspace;
+use key_group::KeyProvider;
 use tilo_live::grant;
 use tilo_live::link;
 use tilo_live::live::{self, Namespace};
@@ -53,7 +54,6 @@ use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::auth::AuthenticatedPeer;
 use tilo_session_client::workspace_keys::{Device, admitted_devices};
 use tilo_user_identity::{DeviceCert, EndpointDelegation};
-use tilo_workspace_keys::KeyProvider;
 use tilo_workspace_service::environment::{self, EnvironmentRegistry};
 use tilo_workspace_service::service::ServerProtocol;
 use tilo_workspace_service::workspace_access::DenyReason;
@@ -333,12 +333,12 @@ enum SessionKeys {
 /// What this device's key service says of `workspace`'s media channel now.
 fn session_keys(workspaces: &ServiceWorkspaces, workspace: WorkspaceId) -> SessionKeys {
     match workspaces.keys().get().map(|keys| keys.access(workspace).0) {
-        Some(tilo_workspace_keys::KeyAccess::Ready(keys)) => {
+        Some(key_group::KeyAccess::Ready(keys)) => {
             SessionKeys::Ready(tilo_live::frame::LiveKeys::from(keys))
         }
-        Some(
-            tilo_workspace_keys::KeyAccess::Waiting | tilo_workspace_keys::KeyAccess::Unavailable,
-        ) => SessionKeys::Waiting,
+        Some(key_group::KeyAccess::Waiting | key_group::KeyAccess::Unavailable) => {
+            SessionKeys::Waiting
+        }
         _ => SessionKeys::Keyless,
     }
 }
@@ -346,9 +346,7 @@ fn session_keys(workspaces: &ServiceWorkspaces, workspace: WorkspaceId) -> Sessi
 /// The epoch `workspace`'s media channel is at here, for a refusal that names it.
 fn keys_epoch_held(workspaces: &ServiceWorkspaces, workspace: WorkspaceId) -> u64 {
     match workspaces.keys().get().map(|keys| keys.access(workspace).0) {
-        Some(tilo_workspace_keys::KeyAccess::Ready(keys)) => {
-            tilo_live::frame::LiveKeys::from(keys).epoch()
-        }
+        Some(key_group::KeyAccess::Ready(keys)) => tilo_live::frame::LiveKeys::from(keys).epoch(),
         _ => 0,
     }
 }
@@ -1105,7 +1103,7 @@ impl Shared {
             .map(|(channel, rule)| (collab_types::calls::tag(channel), rule.clone()))
             .collect();
         moved |= self.calls.lock_recover().insert(workspace, by_tag.clone()) != Some(by_tag);
-        if let Some(tilo_workspace_keys::KeyAccess::Ready(keys)) =
+        if let Some(key_group::KeyAccess::Ready(keys)) =
             self.keys.get().map(|keys| keys.access(workspace).0)
         {
             let epoch = tilo_live::frame::LiveKeys::from(keys).epoch();

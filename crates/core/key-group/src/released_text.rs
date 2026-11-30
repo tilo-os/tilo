@@ -12,8 +12,8 @@ use ed25519_dalek::SigningKey;
 use tilo_seal::{Label, SealedBox, SecretKey};
 use zeroize::Zeroizing;
 
-use crate::endpoint::box_recipient;
 use crate::{Error, Result};
+use collab_types::content_keys::endpoint::box_recipient;
 
 /// What the associated data of such a box begins with.
 const DOMAIN: &[u8] = b"tilo/released-page-text/v1";

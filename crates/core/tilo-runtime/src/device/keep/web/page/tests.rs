@@ -241,7 +241,11 @@ fn own_record_cases(
             WORKSPACE,
             with(&|ask| ask.record = record_for(elsewhere)),
         ),
-        ("the same record from another workspace's page", elsewhere, asked.clone()),
+        (
+            "the same record from another workspace's page",
+            elsewhere,
+            asked.clone(),
+        ),
         (
             "a write of the record",
             WORKSPACE,

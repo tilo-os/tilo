@@ -20,15 +20,15 @@ use std::{
 
 use collab_types::signer::DeviceSigner;
 use key_group::VaultKey;
+use key_group::{
+    GovernancePark, GovernancePump, GovernanceTransport, InboundGovernance, KeyDir, KeyProvider,
+    KeysConfig, SealCheckRegistry, SharedKeys, WorkspaceKeys,
+};
 use neighbour_wire::NeighbourMsg;
 use tilo_desktop_model::WorkspaceId;
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::StatePeer;
 use tilo_peer_state::key_directory::{Follower, KeyStates, Readers, StateDirectory};
-use tilo_workspace_keys::{
-    GovernancePark, GovernancePump, GovernanceTransport, InboundGovernance, KeyDir, KeyProvider,
-    KeysConfig, SealCheckRegistry, SharedKeys, WorkspaceKeys,
-};
 use tokio::task::JoinHandle;
 
 use crate::workspaces::{DeviceKeyGroups, Held, KeySink, WeakWorkspaces, Workspaces};
@@ -65,7 +65,7 @@ impl KeyService {
                 state: Arc::new(KeyDir::new(state.to_path_buf())),
                 vault,
                 signer,
-                role: tilo_workspace_keys::KeyRole::Committer,
+                role: key_group::KeyRole::Committer,
             },
             Box::new(StateDirectory {
                 states: directory.clone(),

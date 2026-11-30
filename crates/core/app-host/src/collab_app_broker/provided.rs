@@ -776,11 +776,9 @@ impl AppBrokerState {
         }
         // What a step of an agent session does in turn goes through the session's own api.
         let through = match (&session, origin) {
-            (Some(_), Some(origin)) => {
-                self.agent_session_api(caller, origin.clone()).map(|api| {
-                    Arc::new(api) as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>
-                })
-            }
+            (Some(_), Some(origin)) => self.agent_session_api(caller, origin.clone()).map(|api| {
+                Arc::new(api) as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>
+            }),
             _ => None,
         };
         Ok(RegisteredAdmission::Call(Box::new(RegisteredCall {

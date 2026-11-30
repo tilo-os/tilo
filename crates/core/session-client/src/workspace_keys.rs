@@ -3,7 +3,7 @@
 //! streams carry between.
 //! A sealed record is opened on no one's machine but a member's: the workspace's devices agree,
 //! group by group, that exactly the devices its access policy admits take part
-//! ([`tilo_workspace_keys::KeyDirectory`]), and each sealed write travels with the key
+//! ([`key_group::KeyDirectory`]), and each sealed write travels with the key
 //! material of its group. The keys live here, never in the document, which is what
 //! lets a person invited today read what the workspace said a year ago while its
 //! membership moves on.
@@ -89,7 +89,7 @@ pub fn next_policy_change(
     workspace: ModelWorkspaceId,
     now: u64,
 ) -> Option<u64> {
-    let second = tilo_workspace_keys::schedule::second_at_or_after;
+    let second = key_group::schedule::second_at_or_after;
     let (certificates, capabilities) = owner
         .with_current(workspace, |view| {
             let document = view

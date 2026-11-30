@@ -28,11 +28,11 @@ use collab_types::{
 use tilo_seal::SymmetricKey;
 use zeroize::Zeroizing;
 
-use crate::content::{
-    CONTENT_KEY_EXPORTER_LABEL, ContentKeyring, HISTORY_TRANSPORT_EXPORTER_LABEL, KeyHistory,
-};
 use crate::crypto::{CIPHERSUITE, MemberKey};
 use crate::errors::{Error, Result};
+use crate::{
+    CONTENT_KEY_EXPORTER_LABEL, ContentKeyring, HISTORY_TRANSPORT_EXPORTER_LABEL, KeyHistory,
+};
 
 /// Everything an admission produces, handed to the caller's persistence
 /// callback before the local epoch advances.
@@ -93,7 +93,7 @@ pub struct KeyGroup {
     /// can't reach around the wrapper (e.g. commit without going through
     /// this crate).
     pub(crate) group: MlsGroup,
-    /// Every content key this member holds (see [`crate::content`]).
+    /// Every content key this member holds (see [`crate::ContentKeyring`]).
     pub(crate) keyring: ContentKeyring,
 }
 
@@ -195,7 +195,8 @@ impl KeyGroup {
             CONTENT_KEY_EXPORTER_LABEL,
             self.workspace.as_uuid().as_bytes(),
         )?;
-        self.keyring.insert(self.epoch(), key)
+        self.keyring.insert(self.epoch(), key)?;
+        Ok(())
     }
 
     fn export_key(&self, label: &str, context: &[u8]) -> Result<SymmetricKey> {
@@ -213,7 +214,7 @@ impl KeyGroup {
     }
 
     fn history_transport_context(&self, epoch: u64) -> [u8; 24] {
-        crate::content::history_record(self.workspace, epoch)
+        crate::history_record(self.workspace, epoch)
     }
 
     /// Every content key this member holds.
@@ -238,8 +239,9 @@ impl KeyGroup {
         if !self.group.is_active() {
             return Err(Error::MissingContentKey(self.epoch()));
         }
-        self.keyring
-            .seal(self.workspace, self.epoch(), artifact, retention, plaintext)
+        Ok(self
+            .keyring
+            .seal(self.workspace, self.epoch(), artifact, retention, plaintext)?)
     }
 
     /// Open an op payload of any supported encryption scheme: version 2
@@ -259,8 +261,9 @@ impl KeyGroup {
     ) -> Result<Zeroizing<Vec<u8>>> {
         match metadata.scheme {
             EncryptionScheme::ContentKey { .. } | EncryptionScheme::DocumentContentKey { .. } => {
-                self.keyring
-                    .open(self.workspace, artifact, metadata, payload)
+                Ok(self
+                    .keyring
+                    .open(self.workspace, artifact, metadata, payload)?)
             }
             EncryptionScheme::MlsApplication => {
                 if metadata.epoch > self.epoch() {
@@ -280,7 +283,7 @@ impl KeyGroup {
             HISTORY_TRANSPORT_EXPORTER_LABEL,
             &self.history_transport_context(epoch),
         )?;
-        KeyHistory::seal(self.workspace, epoch, &transport, &self.keyring)?.to_bytes()
+        Ok(KeyHistory::seal(self.workspace, epoch, &transport, &self.keyring)?.to_bytes()?)
     }
 
     /// Import a key history sealed for the current epoch (from
@@ -304,7 +307,8 @@ impl KeyGroup {
             &self.history_transport_context(history.epoch),
         )?;
         let received = history.open(self.workspace, &transport)?;
-        self.keyring.merge(&received)
+        self.keyring.merge(&received)?;
+        Ok(())
     }
 
     /// The workspace this group encrypts for.
@@ -674,7 +678,7 @@ impl KeyGroup {
             HISTORY_TRANSPORT_EXPORTER_LABEL,
             &self.history_transport_context(epoch),
         )?;
-        KeyHistory::seal(self.workspace, epoch, &transport, keyring)?.to_bytes()
+        Ok(KeyHistory::seal(self.workspace, epoch, &transport, keyring)?.to_bytes()?)
     }
 
     fn pending_export(&self, label: &str, context: &[u8]) -> Result<SymmetricKey> {

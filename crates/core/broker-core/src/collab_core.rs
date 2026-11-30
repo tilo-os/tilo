@@ -84,7 +84,7 @@ pub struct BrokerChannels {
     /// consulted on every local and peer document ingress. Registered before the first op of a
     /// channel is accepted and refreshed on every membership change; the broker holds the check,
     /// never a key.
-    pub checks: tilo_workspace_keys::SealChecks,
+    pub checks: key_group::SealChecks,
     /// Durable history of content-key ciphertext, so members (including
     /// ones added later) can page back past the in-memory window.
     pub history: Option<crate::collab_history::CollabHistoryStore>,
@@ -254,7 +254,7 @@ pub fn apply_redaction_from_envelope(
 #[derive(Clone, Default)]
 pub struct BrokerSealChecks(pub Arc<Mutex<BrokerChannels>>);
 
-impl tilo_workspace_keys::SealCheckRegistry for BrokerSealChecks {
+impl key_group::SealCheckRegistry for BrokerSealChecks {
     fn register_seal_check(
         &self,
         workspace: collab_types::WorkspaceId,

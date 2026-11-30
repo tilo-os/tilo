@@ -15434,7 +15434,6 @@ dependencies = [
  "tilo-workspace-agent",
  "tilo-workspace-emoji",
  "tilo-workspace-join",
- "tilo-workspace-keys",
  "tilo-workspace-records",
  "tilo-workspace-service",
  "tokio",
@@ -16000,7 +15999,6 @@ dependencies = [
  "tilo-runtime-portal",
  "tilo-settings-store",
  "tilo-user-identity",
- "tilo-workspace-keys",
  "tokio",
  "tracing",
  "uuid",
@@ -16058,6 +16056,7 @@ dependencies = [
  "tilo-delivery-protocol",
  "tilo-desktop-model",
  "tilo-device-identity",
+ "tilo-key-group",
  "tilo-live",
  "tilo-peer-state",
  "tilo-reference",
@@ -16070,7 +16069,6 @@ dependencies = [
  "tilo-user-identity",
  "tilo-workspace-directory",
  "tilo-workspace-join",
- "tilo-workspace-keys",
  "tokio",
  "tracing",
  "wasm-bindgen",
@@ -16588,6 +16586,7 @@ dependencies = [
  "tilo-paths",
  "tilo-presence",
  "tilo-resource",
+ "tilo-seal",
  "tilo-sort",
  "tilo-surface-compile",
  "tilo-test-env",
@@ -16595,6 +16594,7 @@ dependencies = [
  "tracing",
  "uuid",
  "web-time",
+ "zeroize",
 ]
 
 [[package]]
@@ -18235,7 +18235,6 @@ dependencies = [
 name = "tilo-key-group"
 version = "0.1.0"
 dependencies = [
- "blake3",
  "ed25519-dalek 3.0.0",
  "getrandom 0.2.17",
  "hex",
@@ -18249,10 +18248,16 @@ dependencies = [
  "serde",
  "tempfile",
  "thiserror 2.0.21",
+ "tilo-clock",
  "tilo-collab-types",
  "tilo-files",
+ "tilo-identity",
+ "tilo-identity-client",
+ "tilo-neighbour-wire",
  "tilo-seal",
- "uuid",
+ "tilo-test-env",
+ "tokio",
+ "tracing",
  "workspace-hack",
  "zeroize",
 ]
@@ -19395,7 +19400,6 @@ dependencies = [
  "tilo-user-identity",
  "tilo-wire-frame",
  "tilo-workspace-join",
- "tilo-workspace-keys",
  "tilo-workspace-service",
  "tokio",
  "tracing",
@@ -20274,7 +20278,6 @@ dependencies = [
  "tilo-wire-frame",
  "tilo-workspace-backup",
  "tilo-workspace-join",
- "tilo-workspace-keys",
  "tilo-workspace-records",
  "tilo-workspace-search",
  "tilo-workspace-service",
@@ -20920,7 +20923,6 @@ dependencies = [
  "tilo-workspace-backup",
  "tilo-workspace-directory",
  "tilo-workspace-join",
- "tilo-workspace-keys",
  "tilo-workspace-records",
  "tilo-workspace-search",
  "tilo-workspace-service",
@@ -21044,7 +21046,6 @@ dependencies = [
  "tilo-test-http",
  "tilo-user-identity",
  "tilo-workspace-join",
- "tilo-workspace-keys",
  "tilo-workspace-records",
  "tilo-workspace-service",
  "tokio",
@@ -23243,27 +23244,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tilo-workspace-keys"
-version = "0.1.0"
-dependencies = [
- "ed25519-dalek 3.0.0",
- "pollster",
- "tempfile",
- "tilo-clock",
- "tilo-collab-types",
- "tilo-desktop-model",
- "tilo-files",
- "tilo-identity",
- "tilo-identity-client",
- "tilo-key-group",
- "tilo-neighbour-wire",
- "tilo-test-env",
- "tokio",
- "tracing",
- "workspace-hack",
-]
-
-[[package]]
 name = "tilo-workspace-records"
 version = "0.1.0"
 dependencies = [
@@ -23404,7 +23384,6 @@ dependencies = [
  "tilo-workspace-backup",
  "tilo-workspace-emoji",
  "tilo-workspace-join",
- "tilo-workspace-keys",
  "tilo-workspace-records",
  "tilo-workspace-search",
  "tokio",
@@ -29324,7 +29303,6 @@ dependencies = [
  "tilo-workspace-directory",
  "tilo-workspace-emoji",
  "tilo-workspace-join",
- "tilo-workspace-keys",
  "tilo-workspace-records",
  "tilo-workspace-search",
  "tilo-workspace-service",

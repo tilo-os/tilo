@@ -179,7 +179,6 @@ tilo-fs-client = { path = "../../core/tilo-fs-client" }
 getrandom.workspace = true
 # This device's channels: the groups its records are sealed in, and the keys an endpoint reads one
 # with. Every host runs the engine; where its state is kept is the host's.
-tilo-workspace-keys = { path = "../../core/workspace-keys" }
 key-group = { package = "tilo-key-group", path = "../../core/key-group" }
 # A schedule's fire time is claimed by one of the person's devices, ranked by
 # the same hash everywhere, and the vault derives its channel state key.

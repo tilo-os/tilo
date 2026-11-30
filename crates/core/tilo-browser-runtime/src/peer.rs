@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 use collab_types::DocumentRoute;
 use js_sys::{Function, Promise, Reflect, Uint8Array};
+use key_group::VAULT_SECRET_APP as CHANNEL_VAULT_APP;
 use serde::{Deserialize, Serialize};
 use tilo_device_identity::login::{Approved, Asked};
 use tilo_live::live::Track;
@@ -39,7 +40,6 @@ use tilo_session_client::{Cmd, Event, InCall, Outbox};
 use tilo_session_client::{Events, FailureKind, Link, LocalState};
 use tilo_session_client::{PeerConfig, PeerFiles};
 use tilo_user_identity::{DeviceCert, RevocationEntry, RevocationList, RevocationReason};
-use tilo_workspace_keys::VAULT_SECRET_APP as CHANNEL_VAULT_APP;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 

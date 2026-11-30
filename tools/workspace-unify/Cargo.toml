@@ -1166,7 +1166,7 @@ doc = false
 "tilo-install-helpers" = { path = "../../crates/os/install-helpers", default-features = false, features = [] }
 "tilo-invocation-journal" = { path = "../../crates/core/invocation-journal", default-features = false, features = ["test-support"] }
 "tilo-invocations" = { path = "../../crates/core/invocations", default-features = false, features = [] }
-"tilo-key-group" = { path = "../../crates/core/key-group", default-features = false, features = [] }
+"tilo-key-group" = { path = "../../crates/core/key-group", default-features = false, features = ["test-support"] }
 "tilo-keyboard-catalog" = { path = "../../crates/desktop/tilo-keyboard-catalog", default-features = false, features = [] }
 "tilo-keyboard-engine" = { path = "../../crates/engines/keyboard", default-features = false, features = [] }
 "tilo-keyboard-map" = { path = "../../crates/desktop/tilo-keyboard-map", default-features = false, features = ["default", "native"] }
@@ -1361,7 +1361,6 @@ doc = false
 "tilo-workspace-directory" = { path = "../../crates/core/workspace-directory", default-features = false, features = [] }
 "tilo-workspace-emoji" = { path = "../../crates/core/tilo-workspace-emoji", default-features = false, features = [] }
 "tilo-workspace-join" = { path = "../../crates/core/workspace-join", default-features = false, features = ["test-support"] }
-"tilo-workspace-keys" = { path = "../../crates/core/workspace-keys", default-features = false, features = ["test-support"] }
 "tilo-workspace-records" = { path = "../../crates/core/workspace-records", default-features = false, features = [] }
 "tilo-workspace-search" = { path = "../../crates/core/workspace-search", default-features = false, features = ["test-support"] }
 "tilo-workspace-service" = { path = "../../crates/core/tilo-workspace-service", default-features = false, features = ["agents", "apps", "content", "device-keys", "files", "test-support"] }
@@ -1788,9 +1787,7 @@ doc = false
 "downcast-rs-2_0_2" = { package = "downcast-rs", version = "^2.0.2", default-features = false, features = ["default", "std", "sync"] }
 "ecdsa-0_16_9" = { package = "ecdsa", version = "^0.16.9", default-features = false, features = ["alloc", "arithmetic", "der", "digest", "hazmat", "pem", "pkcs8", "rfc6979", "signing", "spki", "std", "verifying"] }
 "ecdsa-0_17_0" = { package = "ecdsa", version = "^0.17.0", default-features = false, features = ["algorithm", "alloc", "default", "der", "digest", "getrandom", "pem", "pkcs8", "spki", "std"] }
-"ed25519-2_2_3" = { package = "ed25519", version = "^2.2.3", default-features = false, features = ["alloc", "std"] }
 "ed25519-3_0_0" = { package = "ed25519", version = "^3.0.0", default-features = false, features = ["alloc", "pem", "pkcs8", "serde"] }
-"ed25519-dalek-2_2_0" = { package = "ed25519-dalek", version = "^2.2.0", default-features = false, features = ["alloc", "default", "fast", "rand_core", "std", "zeroize"] }
 "ed25519-dalek-3_0_0" = { package = "ed25519-dalek", version = "^3.0.0", default-features = false, features = ["alloc", "default", "fast", "pem", "pkcs8", "rand_core", "serde", "signature", "zeroize"] }
 "either-1_15_0" = { package = "either", version = "^1.15.0", default-features = false, features = ["default", "std", "use_std"] }
 "elliptic-curve-0_13_8" = { package = "elliptic-curve", version = "^0.13.8", default-features = false, features = ["alloc", "arithmetic", "digest", "ecdh", "ff", "group", "hazmat", "pem", "pkcs8", "sec1", "std"] }
@@ -2008,7 +2005,6 @@ doc = false
 "minimal-lexical-0_2_1" = { package = "minimal-lexical", version = "^0.2.1", default-features = false, features = ["std"] }
 "miniz_oxide-0_8_9" = { package = "miniz_oxide", version = "^0.8.9", default-features = false, features = ["default", "simd", "simd-adler32", "with-alloc"] }
 "mio-1_2_0" = { package = "mio", version = "^1.2.0", default-features = false, features = ["default", "log", "net", "os-ext", "os-poll"] }
-"ml-dsa-0_1_1" = { package = "ml-dsa", version = "^0.1.1", default-features = false, features = ["alloc", "default", "getrandom", "pkcs8", "rand_core"] }
 "ml-kem-0_3_2" = { package = "ml-kem", version = "^0.3.2", default-features = false, features = ["alloc", "default", "hazmat"] }
 "module-lattice-0_2_3" = { package = "module-lattice", version = "^0.2.3", default-features = false, features = ["alloc", "ctutils"] }
 "moka-0_12_16" = { package = "moka", version = "^0.12.16", default-features = false, features = ["default", "sync"] }
@@ -2039,12 +2035,7 @@ doc = false
 "oneshot-0_1_13" = { package = "oneshot", version = "^0.1.13", default-features = false, features = ["async", "default", "std"] }
 "opaque-debug-0_3_1" = { package = "opaque-debug", version = "^0.3.1", default-features = false, features = [] }
 "open-5_3_5" = { package = "open", version = "^5.3.5", default-features = false, features = [] }
-"openmls-0_9_0" = { package = "openmls", version = "^0.9.0", default-features = false, features = [] }
-"openmls_basic_credential-0_6_0" = { package = "openmls_basic_credential", version = "^0.6.0", default-features = false, features = [] }
-"openmls_memory_storage-0_6_0" = { package = "openmls_memory_storage", version = "^0.6.0", default-features = false, features = [] }
-"openmls_rust_crypto-0_6_0" = { package = "openmls_rust_crypto", version = "^0.6.0", default-features = false, features = [] }
 "openmls_serialization_helpers-0_1_0" = { package = "openmls_serialization_helpers", version = "^0.1.0", default-features = false, features = [] }
-"openmls_traits-0_6_0" = { package = "openmls_traits", version = "^0.6.0", default-features = false, features = ["default"] }
 "option-ext-0_2_0" = { package = "option-ext", version = "^0.2.0", default-features = false, features = [] }
 "ordered-float-5_0_0" = { package = "ordered-float", version = "^5.0.0", default-features = false, features = ["default", "std"] }
 "ordered-stream-0_2_0" = { package = "ordered-stream", version = "^0.2.0", default-features = false, features = [] }
@@ -2330,7 +2321,6 @@ doc = false
 "tilo-history" = { path = "../../crates/sdk/tilo-history", default-features = false, features = [] }
 "tilo-image-codec" = { path = "../../crates/platform/image-codec", default-features = false, features = [] }
 "tilo-image-info" = { path = "../../crates/platform/image-info", default-features = false, features = [] }
-"tilo-key-group" = { path = "../../crates/core/key-group", default-features = false, features = [] }
 "tilo-local-time" = { path = "../../crates/platform/local-time", default-features = false, features = [] }
 "tilo-lock" = { path = "../../crates/platform/tilo-lock", default-features = false, features = [] }
 "tilo-machine" = { path = "../../crates/platform/tilo-machine", default-features = false, features = [] }
@@ -5603,7 +5593,6 @@ doc = false
 "tilo-workspace-directory" = { path = "../../crates/core/workspace-directory", default-features = false, features = [] }
 "tilo-workspace-emoji" = { path = "../../crates/core/tilo-workspace-emoji", default-features = false, features = [] }
 "tilo-workspace-join" = { path = "../../crates/core/workspace-join", default-features = false, features = [] }
-"tilo-workspace-keys" = { path = "../../crates/core/workspace-keys", default-features = false, features = [] }
 "tilo-workspace-records" = { path = "../../crates/core/workspace-records", default-features = false, features = [] }
 "tilo-workspace-service" = { path = "../../crates/core/tilo-workspace-service", default-features = false, features = [] }
 "tilolang" = { path = "../../crates/lang/tilolang", default-features = false, features = [] }

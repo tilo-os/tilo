@@ -1715,7 +1715,7 @@ async fn the_live_origin_holds_a_call_to_its_rule_whatever_a_client_does() {
 /// Ada and Bo talk in the standup while Ada denies someone else the call: its media keys move on
 /// to the rule's next generation, handed to each of them through the workspace's key groups, and
 /// neither goes without the other's voice for longer than one key exchange takes (the longest a
-/// device waits for a fresh group's genesis, [`tilo_workspace_keys::founding_wait`]).
+/// device waits for a fresh group's genesis, [`key_group::founding_wait`]).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_calls_keys_move_on_within_one_key_exchange() {
     let ada = Ada::start().await;
@@ -1844,7 +1844,7 @@ async fn a_calls_keys_move_on_within_one_key_exchange() {
         longest[1].as_millis()
     );
     assert!(
-        gap < tilo_workspace_keys::founding_wait(),
+        gap < key_group::founding_wait(),
         "the call went silent for {gap:?} while its keys moved on"
     );
 

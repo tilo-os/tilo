@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use collab_types::Ed25519PublicKey;
+use collab_types::WorkspaceId;
 use ed25519_dalek::SigningKey;
 use neighbour_wire::NeighbourMsg;
-use tilo_desktop_model::WorkspaceId;
 
 use crate::encryption::{GovernanceTransport, InboundGovernance, KeyDirectory};
 

@@ -1,13 +1,19 @@
-//! `workspace-crypto` — per-workspace MLS group encryption for Tilo.
+//! This device's keys for every workspace it takes part in.
 //!
 //! Each Tilo workspace becomes one MLS group, used for group key agreement:
 //! the group's epoch secrets rotate on every membership change. Ops are not
 //! encrypted with MLS application messages but under per-epoch *content
-//! keys* derived from the MLS exporter ([`content`]), so every member —
+//! keys* derived from the MLS exporter ([`collab_types::content_keys`]), so every member —
 //! including one added later — can read the workspace's whole history. The
 //! envelope's metadata (author, artifact, `kind`, timestamp, seq) stays
 //! cleartext so the broker routes by artifact and filters by op class
 //! without decrypting.
+//!
+//! [`encryption`] is the service above one group: every group this device takes part in, moved to
+//! the workspace's access policy by whichever key holder gets there first, the state it keeps
+//! sealed, and the keys it hands an app, a call or another host. [`pump`] is the pass that settles
+//! those groups over a host's transport, and [`seal_checks`] the broker-side check that a sealed
+//! record was written by a member at the epoch it names.
 //!
 //! ## Supported operations
 //!
@@ -59,33 +65,59 @@
     all(target_arch = "wasm32", target_os = "unknown"),
     allow(
         clippy::future_not_send,
-        reason = "a page's signer answers through a JavaScript promise, so the futures that await it stay on the page's one thread"
+        clippy::arc_with_non_send_sync,
+        reason = "a page's signer answers through a JavaScript promise, so the futures that await it stay on the page's one thread, and the directory and seal checks a page hands the engine are `MaybeSendSync`, never `Send`, there"
     )
 )]
 
-pub mod content;
 pub mod crypto;
-pub mod endpoint;
+pub mod encryption;
 pub mod errors;
 pub mod group;
+pub mod history;
 pub mod peer;
 pub mod persistence;
+pub mod pump;
 pub mod released_text;
+pub mod schedule;
 pub mod seal_check;
+pub mod seal_checks;
 pub mod signer;
 pub mod welcome;
 
-pub use content::{ContentKeyring, KeyHistory};
+#[cfg(test)]
+mod content_keys_tests {
+    include!("content_keys_tests.rs");
+}
+
+/// Fixtures a host's group tests drive: an in-memory workspace transport and a fixed policy.
+#[cfg(any(test, feature = "test-support"))]
+#[allow(
+    clippy::wildcard_imports,
+    clippy::missing_panics_doc,
+    clippy::unwrap_used,
+    reason = "test fixtures: a poisoned lock is the test failing"
+)]
+pub mod testing;
+
+pub use collab_types::{
+    CONTENT_KEY_EXPORTER_LABEL, ContentKeyring, ContentKeys, HISTORY_TRANSPORT_EXPORTER_LABEL,
+    KeyHistory, MAX_HISTORY_KEYS, MEDIA_STREAM_TAG_LEN, SenderMediaKeys, history_record,
+};
 pub use crypto::{CIPHERSUITE, MemberKey};
-pub use endpoint::{ContentKeys, MEDIA_STREAM_TAG_LEN, SenderMediaKeys};
+pub use encryption::*;
 pub use errors::{Error, Result, WelcomeRefusal};
 pub use group::{KeyGroup, MemberAddition};
+pub use history::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use peer::Files;
 pub use peer::{Access, GroupPeer, PeerEvent, PeerStates, Reconciled, Signed, Staged, backs};
 pub use persistence::VaultKey;
+pub use pump::*;
 pub use released_text::{MAX_RELEASED_TEXT, ReleasedFor, open_released_text, seal_released_text};
+pub use schedule::*;
 pub use seal_check::SealCheck;
+pub use seal_checks::*;
 pub use signer::{DeviceSigner, SignFuture};
 // Re-exported so callers can take/return KeyPackage values without
 // pulling openmls into their own Cargo.toml — a version-pinning

@@ -1,8 +1,8 @@
 //! Maintaining a sealed record's history: opening any of its writes, and
 //! sealing the checkpoint that replaces the ones it covers.
+use crate::ContentKeys;
+use collab_types::WorkspaceId;
 use collab_types::{EncryptionMetadata, SignedOp};
-use key_group::ContentKeys;
-use tilo_desktop_model::WorkspaceId;
 
 use crate::encryption::{KeyAccess, SharedKeys};
 

@@ -353,15 +353,18 @@ mod tests {
         let desktop = uuid::Uuid::from_u128(0x6f1d_3a52);
         let shell = format!("tl.{}", tilo_app_id::apps::SHELL);
         let record = crate::record_id::person_document_for_workspace(&shell, desktop);
-        let call = |provider: &str, record: &str, action: &str| {
-            tilo_actions::remote::RemoteActionTarget {
+        let call =
+            |provider: &str, record: &str, action: &str| tilo_actions::remote::RemoteActionTarget {
                 provider: provider.to_owned(),
                 address: tilo_actions::ActionAddress::new(record, action),
-            }
-        };
+            };
         let read = ShellRecordCall::Read.action();
         assert_eq!(
-            persons_own_shell_record_call(&bo, &own, &call(tilo_app_id::apps::SHELL, &record, read)),
+            persons_own_shell_record_call(
+                &bo,
+                &own,
+                &call(tilo_app_id::apps::SHELL, &record, read)
+            ),
             Some((desktop, ShellRecordCall::Read))
         );
         let notes = crate::record_id::person_document_for_workspace("tl.so.tilo.notes", desktop);

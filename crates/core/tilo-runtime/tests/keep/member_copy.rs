@@ -46,7 +46,7 @@ async fn a_members_device_opens_the_workspaces_tree_from_its_server() {
         },
         key_group::VaultKey::new([3; 32]),
         device_endpoint(&laptop).await,
-        std::sync::Arc::new(tilo_workspace_keys::NoSealChecks),
+        std::sync::Arc::new(key_group::NoSealChecks),
         |config| config,
     )
     .await
