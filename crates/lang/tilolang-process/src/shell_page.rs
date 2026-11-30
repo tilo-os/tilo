@@ -665,18 +665,18 @@ impl ShellPage {
         let reading = self.reading();
         let windows = windows_reading(&reading, self.layout.as_ref());
         self.origin.borrow_mut().read(reading);
-        // Where the person's own devices did not answer, the page says so over everything: it
-        // has nothing of theirs to show, and shows nobody else's in its place.
+        // Where the person's own devices did not answer, the page says so where their desktop
+        // rests: it has nothing of theirs to show, and shows nobody else's in its place. What
+        // the workspace shares stays theirs to reach: a surface they open (the launcher, the
+        // workspaces) stands over it as on any page.
         let unreachable = self
             .carried
             .as_ref()
             .is_some_and(|carried| matches!(carried.reach, Some(Reach::Unreachable(_))));
-        let here = if unreachable {
-            UNREACHABLE
-        } else if self.here.is_empty() {
-            "none"
-        } else {
-            self.here.as_str()
+        let here = match (self.here.as_str(), unreachable) {
+            ("", true) => UNREACHABLE,
+            ("", false) => "none",
+            (here, _) => here,
         };
         fill(
             instance,

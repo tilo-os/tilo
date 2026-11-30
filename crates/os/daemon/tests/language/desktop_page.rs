@@ -213,6 +213,16 @@ impl Page {
         .await
     }
 
+    /// The page whole as it stands now, in the light look.
+    async fn whole(&self) -> String {
+        let pages = self.daemon.pages().unwrap();
+        answered(pages.appearance(self.workspace, self.opened.page, false))
+            .await
+            .expect("the page draws whole")
+            .expect("the page shows a window")
+            .body
+    }
+
     /// `act` on the page: what moved on it, or why the device refused the page.
     async fn acted(&self, act: Option<PageAct>) -> Result<String, PageRefusal> {
         let pages = self.daemon.pages().unwrap();
@@ -256,11 +266,17 @@ impl Page {
 
     /// The page as it answers the press on the dock's launcher entry: the launcher open.
     async fn open_launcher(&self) -> String {
-        let whole = self
-            .until("the dock's launcher entry", |html| {
+        // Pressed on the page as it stands now, drawn whole: the ids of what it first showed are
+        // gone once the desktop drew over its place, or a sheet over the band.
+        let whole = self.whole().await;
+        let whole = if labelled(&whole, "Launcher").is_some() {
+            whole
+        } else {
+            self.until("the dock's launcher entry", |html| {
                 labelled(html, "Launcher").is_some()
             })
-            .await;
+            .await
+        };
         let launcher = labelled(&whole, "Launcher")
             .unwrap_or_else(|| panic!("the dock's launcher entry: {whole}"));
         let opened = self.act(Some((launcher, PageAction::Activate))).await;
@@ -1670,6 +1686,58 @@ fn signed_own_record(
     }
 }
 
+/// The first call on their own shell record that another member's page on this computer asks
+/// its browser to sign, once the page's shell asks it.
+async fn own_record_ask(
+    daemon: &Arc<Daemon>,
+    page: &Page,
+) -> tilo_server_protocol::page::OwnRecordAsk {
+    let pages = daemon.pages().unwrap();
+    tilo_test_env::within("the member's shell asks for their own records", async {
+        loop {
+            let asked = pages.take_own_record_asks(page.workspace, page.opened.page);
+            if let Some(first) = asked.into_iter().next() {
+                return first;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+}
+
+/// Another member's desktop page on this computer, opened by their browser, whose root `root`
+/// certified it: the page, and the browser's key and certificate. The browser signs the read of
+/// their own shell record its shell asks first, as their page script does.
+async fn own_desktop_page(
+    host: &host::Host,
+    (person, root): (&DeviceCert, &ed25519_dalek::SigningKey),
+) -> (Page, (ed25519_dalek::SigningKey, DeviceCert)) {
+    let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
+    let browser = host::certified(
+        root,
+        person.user_public_key,
+        "their browser",
+        tilo_user_identity::DeviceCapabilities::member(),
+    );
+    // A web sign-in lists the browser on the page's workspace, as it lists the person's own.
+    daemon
+        .workspaces()
+        .enter(&workspace, (&browser.1, &browser.0))
+        .await
+        .expect("their browser lists itself in the workspace");
+    let page = Page::of(&daemon, &workspace, &host::linked(&browser.1, &workspace)).await;
+    let asked = own_record_ask(&daemon, &page).await;
+    daemon.pages().unwrap().answer_own_record(
+        page.opened.page,
+        asked.request_id,
+        tilo_server_protocol::page::OwnRecordSigned::Signed(Box::new(signed_own_record(
+            (&browser.0, &browser.1),
+            &asked,
+        ))),
+    );
+    (page, browser)
+}
+
 /// Another member's desktop page on this computer runs their shell on its process's memory
 /// alone: it asks for their own shell records over its line, and the computer has the browser
 /// that shows the page sign exactly that call, on their own workspace and record, before it
@@ -1736,8 +1804,8 @@ fn another_members_page_asks_their_browser_to_sign_the_read_of_their_own_desktop
 }
 
 /// Where the person's own devices give no answer, their page says so and offers to try again: it
-/// shows nothing of the computer's in place of their desktop, and a second try that is answered
-/// shows it.
+/// shows nothing of the computer's in place of their desktop, and a try again is a second call
+/// their browser signs, carried to their devices as the first was.
 #[test]
 fn a_page_whose_persons_devices_do_not_answer_says_so_and_tries_again() {
     host::run_with(&["shell", "tasks"], |host| async move {
@@ -1755,20 +1823,7 @@ fn a_page_whose_persons_devices_do_not_answer_says_so_and_tries_again() {
         );
         let page = Page::of(&daemon, &workspace, &host::linked(&browser.1, &workspace)).await;
         let pages = daemon.pages().unwrap();
-        let (asking, shown) = (&pages, &page);
-        let ask = move || async move {
-            tilo_test_env::within("Bo's shell asks for his own records", async {
-                loop {
-                    let asked = asking.take_own_record_asks(shown.workspace, shown.opened.page);
-                    if let Some(first) = asked.into_iter().next() {
-                        return first;
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-            })
-            .await
-        };
-        let first = ask().await;
+        let first = own_record_ask(&daemon, &page).await;
         pages.answer_own_record(
             page.opened.page,
             first.request_id,
@@ -1777,12 +1832,11 @@ fn a_page_whose_persons_devices_do_not_answer_says_so_and_tries_again() {
         let html = page
             .until("his page says his devices gave no answer", |html| {
                 html.contains("Your devices aren&#39;t reachable")
-                    || html.contains("Your devices aren't reachable")
             })
             .await;
         let again = labelled(&html, "Try again").expect("the page offers to try again");
         page.act(Some((again, PageAction::Activate))).await;
-        let second = ask().await;
+        let second = own_record_ask(&daemon, &page).await;
         assert_ne!(
             second.request_id, first.request_id,
             "a second call is asked"
@@ -1795,11 +1849,18 @@ fn a_page_whose_persons_devices_do_not_answer_says_so_and_tries_again() {
                 &second,
             ))),
         );
+        // His devices answer nothing here (his laptop serves no actions), so the second try,
+        // carried as the first was, ends where the first did: the page says so again, and
+        // shows nothing of this computer's in place of his desktop.
         page.until(
-            "his page shows his desktop once his devices answer",
-            |html| labelled(html, "Launcher").is_some() && !html.contains("Try again"),
+            "his page says again that his devices gave no answer",
+            |html| html.contains("Your devices aren&#39;t reachable"),
         )
         .await;
+        assert!(
+            daemon.workspaces().state(&second.workspace).await.is_none(),
+            "the computer keeps nothing of his own workspace"
+        );
         page.close();
     });
 }
@@ -1941,7 +2002,7 @@ fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
 
         // A second person, who may open Notes but not Tasks: their page lists exactly theirs,
         // read from their laptop, the device the workspace knows them by.
-        let (_, bo, _) = host
+        let (_laptop, bo, root) = host
             .other_member("Bo's laptop", &workspace, tilo_workspace_join::Role::Editor)
             .await;
         let workspaces = daemon.workspaces();
@@ -1960,7 +2021,17 @@ fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
             )
             .await
             .expect("the workspace takes the owner's answer");
-        let theirs = Page::of(&daemon, &workspace, &host::linked(&bo, &workspace)).await;
+        // His page asks his own devices for his desktop with a read his browser signs; the apps
+        // its launcher lists are the workspace's, as this computer decides them for him, whether
+        // or not his devices answer.
+        let (theirs, _) = own_desktop_page(&host, (&bo, &root)).await;
+        // His laptop here serves no actions, so his page says his devices gave no answer; the
+        // launcher opens over that as over any desktop.
+        theirs
+            .until("his page says his devices gave no answer", |html| {
+                html.contains("Your devices aren&#39;t reachable")
+            })
+            .await;
         let their_apps = launcher_apps(&theirs.open_launcher().await);
         assert_eq!(
             their_apps,
