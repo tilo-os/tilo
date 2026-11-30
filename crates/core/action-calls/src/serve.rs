@@ -280,6 +280,12 @@ fn unprovided(message: &RemoteActionMessage) -> Option<RemoteActionMessage> {
         }
         RemoteActionMessage::ShellOpenRequest { correlation, .. } => no_shell(correlation),
         RemoteActionMessage::ApiRequest { correlation, .. } => no_api(correlation),
+        RemoteActionMessage::WebRequest { correlation, .. } => RemoteActionMessage::WebResponse {
+            correlation,
+            result: Err(ActionCallError::Unavailable {
+                reason: "this connection makes no web requests".into(),
+            }),
+        },
         _ => return None,
     })
 }

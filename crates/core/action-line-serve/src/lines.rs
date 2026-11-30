@@ -238,13 +238,20 @@ fn before_the_provider<H, W>(
     lanes: Option<&dyn CallLanes>,
     input: &mut impl BufRead,
 ) -> Before {
-    // An API request's body follows it whoever answers it, so it is read off the connection
-    // even where it is refused or nothing carries the API.
-    let api_body = match message {
-        RemoteActionMessage::ApiRequest { request, .. } => Some(request.body as usize),
-        _ => None,
+    // An API or web request's body follows it whoever answers it, so it is read off the
+    // connection even where it is refused or nothing carries the API.
+    let (api_body, most) = match message {
+        RemoteActionMessage::ApiRequest { request, .. } => (
+            Some(request.body as usize),
+            tilo_actions::remote::api::MAX_API_BODY,
+        ),
+        RemoteActionMessage::WebRequest { request, .. } => (
+            Some(request.body as usize),
+            tilo_actions::remote::api::MAX_WEB_BODY,
+        ),
+        _ => (None, 0),
     };
-    if api_body.is_some_and(|length| length > tilo_actions::remote::api::MAX_API_BODY) {
+    if api_body.is_some_and(|length| length > most) {
         return Before::Ended;
     }
     let skip_body = |input: &mut dyn BufRead| {

@@ -399,6 +399,9 @@ fn side(line: &[u8]) -> (Side, usize) {
         RemoteActionMessage::ApiRequest { request, .. } => {
             usize::try_from(request.body).unwrap_or(usize::MAX)
         }
+        RemoteActionMessage::WebRequest { request, .. } => {
+            usize::try_from(request.body).unwrap_or(usize::MAX)
+        }
         _ => 0,
     };
     if frame.message.is_request() || refuse(&frame.message, ActionCallError::Unanswered).is_some() {

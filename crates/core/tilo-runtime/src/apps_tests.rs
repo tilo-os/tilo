@@ -3310,3 +3310,6 @@ fn a_tilolang_apps_connection_program_is_the_runtimes_own_binary() {
         "{refused}"
     );
 }
+
+#[path = "device/web_lane_tests.rs"]
+mod web_lane;

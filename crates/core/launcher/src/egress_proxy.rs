@@ -490,6 +490,7 @@ impl Drop for EgressProxy {
 pub struct LoopbackProxy {
     addr: SocketAddr,
     stats: Arc<ProxyStats>,
+    policy: Arc<LivePolicy>,
     _stop: oneshot::Sender<()>,
 }
 
@@ -513,7 +514,7 @@ impl LoopbackProxy {
         let (stats, stop) = serve_proxy(
             runtime,
             listener,
-            policy,
+            Arc::clone(&policy),
             MAX_CONNECTIONS,
             Arc::new(ProxyStats::default()),
             None,
@@ -522,6 +523,7 @@ impl LoopbackProxy {
         Ok(LoopbackProxy {
             addr,
             stats,
+            policy,
             _stop: stop,
         })
     }
@@ -532,6 +534,17 @@ impl LoopbackProxy {
 
     pub fn stats(&self) -> &Arc<ProxyStats> {
         &self.stats
+    }
+
+    /// The policy this proxy enforces now.
+    #[must_use]
+    pub fn policy(&self) -> EgressPolicy {
+        self.policy.policy()
+    }
+
+    /// Replace the policy this proxy enforces, cutting the connections allowed under the old one.
+    pub fn set_policy(&self, policy: EgressPolicy) {
+        self.policy.replace(policy);
     }
 }
 

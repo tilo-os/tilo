@@ -69,7 +69,7 @@ tilo-app-id = { version = "0.1.0", path = "../../core/tilo-app-id" }
 tilo-action-line = { version = "0.1.0", path = "../../core/action-line" }
 # The store an app process keeps its secrets in: the device's vault, over the line it was handed.
 tilo-secrets.workspace = true
-# What `web.get` and `web.post` reach through, on every device: the general network client.
+# The API Tester's requests, resolved here and sent on the web the device makes for the app.
 tilo-network-client = { version = "0.1.0", path = "../../platform/tilo-network-client" }
 tilolang-tilo = { path = "../tilolang-tilo" }
 # The disk usage analyzer's device work: a folder measured, answered for `so.tilo.disk-usage`.
@@ -139,7 +139,7 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 libc.workspace = true
 tilo-startup-metrics = { version = "0.1.0", path = "../../platform/startup-metrics" }
 uuid.workspace = true
-# The device's network, which an app's `web.get` and `web.post` reach once per request.
+# The map tiles a window shows, fetched once and kept on this device.
 tilo-tiles = { version = "0.1.0", path = "../../engines/tilo-tiles", optional = true }
 # Maps' device work: the areas it keeps for offline use, answered for `so.tilo.maps`.
 tilo-maps-engine = { version = "0.1.0", path = "../../engines/maps-engine", optional = true }
@@ -218,7 +218,6 @@ runtime-dylib = { path = "../../sdk/runtime-dylib", optional = true }
 [dev-dependencies]
 tilo-action-types.workspace = true
 tilo-action-line-serve = { path = "../../core/action-line-serve" }
-test-http = { package = "tilo-test-http", path = "../../../tools/test-http" }
 # The fake broker these tests and examples run instances against, as the apps'
 # tests do (`src/testing.rs`).
 # Keyed apart from the package's own name: a thin build's `tilolang-process/thin` names the package.

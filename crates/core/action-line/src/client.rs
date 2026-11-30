@@ -13,7 +13,9 @@ use tilo_lock::MutexRecover as _;
 
 use super::frame_line_in;
 use tilo_actions::outcome::InvocationId;
-use tilo_actions::remote::api::{ApiBytes, ApiHead, ApiRequest, MAX_API_BODY};
+use tilo_actions::remote::api::{
+    ApiBytes, ApiHead, ApiRequest, MAX_API_BODY, MAX_WEB_BODY, WebHead, WebRequest,
+};
 use tilo_actions::remote::audio_output::{
     self, Request as AudioOutputRequest, Snapshot as AudioSnapshot,
 };
@@ -95,6 +97,8 @@ struct Waiting {
     opened: HashMap<u64, std::sync::mpsc::Receiver<ShellHeard>>,
     /// Where the body of each API answer still coming goes, by its request's correlation.
     api: HashMap<u64, std::sync::mpsc::Sender<ApiHeard>>,
+    /// Where the body of each web answer still coming goes, by its request's correlation.
+    web: HashMap<u64, std::sync::mpsc::Sender<WebHeard>>,
     /// Who is woken when the line keeps something for the app to take on its next frame, while
     /// they are kept ([`LineClient::wake_on_kept`]).
     wakes: Vec<std::sync::Weak<dyn Fn() + Send + Sync>>,
@@ -106,6 +110,41 @@ struct Waiting {
 pub enum ApiHeard {
     Piece(Vec<u8>),
     End,
+}
+
+/// What came of a web answer's body after its head: a piece, and last its end, whole or cut
+/// short with why. A receiver that finds its sender gone without the end lost the connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebHeard {
+    Piece(Vec<u8>),
+    End(Option<String>),
+}
+
+/// A web request on its way ([`LineClient::web_request`]): its head, and its body as it comes.
+/// Dropping it before its end stops the request at the other end.
+pub struct WebReading {
+    pub head: WebHead,
+    pub body: std::sync::mpsc::Receiver<WebHeard>,
+    line: LineClient,
+    correlation: u64,
+}
+
+impl Drop for WebReading {
+    fn drop(&mut self) {
+        let coming = self
+            .line
+            .0
+            .waiting
+            .lock_recover()
+            .web
+            .remove(&self.correlation)
+            .is_some();
+        if coming {
+            let _ = self.line.say(RemoteActionMessage::WebCancel {
+                correlation: self.correlation,
+            });
+        }
+    }
 }
 
 /// How long an API answer's head is waited for: the API itself answers a call it waited on for
@@ -466,6 +505,7 @@ fn end(shared: &Shared, why: &ActionCallError) {
     }
     // An answer whose body was still coming ends without its end: its reader hears it was lost.
     waiting.api.clear();
+    waiting.web.clear();
     drop(waiting);
     for asked in all {
         asked.complete(Err(why.clone()));
@@ -571,7 +611,9 @@ fn answered(shared: &Shared, message: RemoteActionMessage) {
         }
         RemoteActionMessage::ApiBody(_)
         | RemoteActionMessage::ApiEnd { .. }
-        | RemoteActionMessage::ApiResponse { .. } => api_answered(&mut waiting, &message),
+        | RemoteActionMessage::ApiResponse { .. }
+        | RemoteActionMessage::WebResponse { .. }
+        | RemoteActionMessage::WebEnd { .. } => api_answered(&mut waiting, &message),
         RemoteActionMessage::ShellOpenResponse {
             correlation,
             result,
@@ -649,8 +691,28 @@ fn api_answered(waiting: &mut Waiting, message: &RemoteActionMessage) -> Option<
         RemoteActionMessage::ApiBody(ApiBytes { correlation, bytes }) => {
             if let Some(heard) = waiting.api.get(correlation) {
                 let _ = heard.send(ApiHeard::Piece(bytes.clone()));
+            } else if let Some(heard) = waiting.web.get(correlation) {
+                let _ = heard.send(WebHeard::Piece(bytes.clone()));
             }
             None
+        }
+        RemoteActionMessage::WebEnd {
+            correlation,
+            failed,
+        } => {
+            if let Some(heard) = waiting.web.remove(correlation) {
+                let _ = heard.send(WebHeard::End(failed.clone()));
+            }
+            None
+        }
+        RemoteActionMessage::WebResponse {
+            correlation,
+            result,
+        } => {
+            if result.is_err() {
+                waiting.web.remove(correlation);
+            }
+            waiting.by_correlation.remove(correlation)
         }
         RemoteActionMessage::ApiEnd { correlation } => {
             if let Some(heard) = waiting.api.remove(correlation) {
@@ -1366,6 +1428,59 @@ impl LineClient {
             }
             Err(error) => {
                 self.0.waiting.lock_recover().api.remove(&correlation);
+                Err(error)
+            }
+        }
+    }
+
+    /// Have the other end make `request` on the web, `body` its body, as the app this connection
+    /// is and under that app's network grant: its status and headers once they come, and its
+    /// body piece by piece. Dropping the answer before its end stops the request.
+    ///
+    /// # Errors
+    /// The body is over its bound, the other end refused the request (the app may not reach the
+    /// network, or not that host), could not make it, the connection ended, or no answer came
+    /// within the request's own time.
+    pub fn web_request(&self, mut request: WebRequest, body: &[u8]) -> Answered<WebReading> {
+        request.body = u32::try_from(body.len())
+            .ok()
+            .filter(|size| *size as usize <= MAX_WEB_BODY)
+            .ok_or_else(|| ActionCallError::InvalidRequest {
+                reason: format!("a web request sends at most {MAX_WEB_BODY} bytes"),
+            })?;
+        let wait = Duration::from_millis(u64::from(request.wait_ms)).saturating_add(SLACK);
+        let correlation = self.correlation();
+        let (heard, hearing) = std::sync::mpsc::channel();
+        self.0.waiting.lock_recover().web.insert(correlation, heard);
+        let answer = self
+            .ask_with_body_in(
+                Key::Correlation(correlation),
+                RemoteActionMessage::WebRequest {
+                    correlation,
+                    request,
+                },
+                None,
+                body,
+            )
+            .wait_timeout(wait)
+            .ok()
+            .flatten()
+            .unwrap_or(Err(ActionCallError::Unanswered));
+        // From here the reading owns the request: dropped on any way out, it stops it.
+        let reading = |head| WebReading {
+            head,
+            body: hearing,
+            line: self.clone(),
+            correlation,
+        };
+        match answer {
+            Ok(RemoteActionMessage::WebResponse { result, .. }) => Ok(reading(result?)),
+            Ok(other) => {
+                drop(reading(WebHead::default()));
+                Err(unexpected(&other))
+            }
+            Err(error) => {
+                drop(reading(WebHead::default()));
                 Err(error)
             }
         }

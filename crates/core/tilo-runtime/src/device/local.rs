@@ -76,6 +76,9 @@ pub(crate) struct Frames {
     /// The daemon a program that dialled its socket itself is answered by instead, for the
     /// person's own frames ([`Self::for_a_program`]).
     programs: Option<std::sync::Weak<Daemon>>,
+    /// What an app's connection reaches the web through, when the connection is an app's: what
+    /// decides its grant, and the proxies its requests leave through ([`super::web_lane`]).
+    web: Option<WebReached>,
 }
 
 impl Frames {
@@ -95,7 +98,25 @@ impl Frames {
             carrying: super::carry::Carrying::Refused(super::carry::NOT_THE_PERSON),
             api: super::api_lane::Answering::None,
             programs: None,
+            web: None,
         }
+    }
+
+    /// These frames, their connection's web requests made as `app` in `workspace` as `decides`
+    /// says it may, through `fetches`' proxies.
+    pub(crate) fn fetching(
+        mut self,
+        (app, workspace): (&str, &str),
+        decides: super::web_lane::Decides,
+        fetches: Arc<super::web_lane::WebFetches>,
+    ) -> Self {
+        self.web = Some(WebReached {
+            app: app.to_owned(),
+            workspace: workspace.to_owned(),
+            decides,
+            fetches,
+        });
+        self
     }
 
     /// What answers the frames of process `pid` instead of the person's own frames, when it is
@@ -255,7 +276,20 @@ impl Frames {
             may_open_shell,
             source,
         ));
-        frames
+        // The web the app reaches is decided by the app this connection was made for, never by
+        // what its requests say.
+        let held = Arc::downgrade(daemon);
+        let decides: super::web_lane::Decides = Arc::new(move |app, workspace| {
+            held.upgrade()
+                .ok_or_else(|| "this computer's daemon is stopping".to_owned())?
+                .apps()
+                .web_reach(app, workspace)
+        });
+        frames.fetching(
+            (&at.app, &at.workspace),
+            decides,
+            daemon.apps().web_fetches(),
+        )
     }
 
     /// The device's workspaces as the key `key` (certified by `cert`) reaches them: what another
@@ -377,6 +411,15 @@ impl Frames {
         let api = out.as_ref().map(|out| {
             super::api_lane::ApiLane::new(self.api.clone(), Arc::clone(&self.tree), Arc::clone(out))
         });
+        let web = match (&self.web, &out) {
+            (Some(web), Some(out)) => Some(super::web_lane::WebLane::new(
+                (&web.app, &web.workspace),
+                Arc::clone(&web.decides),
+                Arc::clone(&web.fetches),
+                Arc::clone(out),
+            )),
+            _ => None,
+        };
         let call_media = match (&self.media, &out) {
             (Some(media), Some(out)) => Some(super::call_media::CallMediaLane::new(
                 media.clone(),
@@ -409,6 +452,7 @@ impl Frames {
         };
         let lanes = Lanes {
             api,
+            web,
             call,
             audio: self.audio.as_deref(),
             media: call_media.as_ref(),
@@ -520,10 +564,21 @@ impl io::Write for Lines {
     }
 }
 
-/// The lanes a connection carries beside the action wire: the API, and on an app's its outside
-/// calls, its sound output, the call its views take part in, and its shells.
+/// What an app's connection reaches the web as: the app the daemon made the connection for, in
+/// its workspace, what decides what it may reach, and the proxies its requests leave through.
+#[derive(Clone)]
+struct WebReached {
+    app: String,
+    workspace: String,
+    decides: super::web_lane::Decides,
+    fetches: Arc<super::web_lane::WebFetches>,
+}
+
+/// The lanes a connection carries beside the action wire: the API, and on an app's its web, its
+/// outside calls, its sound output, the call its views take part in, and its shells.
 struct Lanes<'a> {
     api: Option<super::api_lane::ApiLane>,
+    web: Option<super::web_lane::WebLane>,
     call: Option<Arc<tilo_live::app_call::AppLane>>,
     audio: Option<&'a super::audio_output::AudioLane>,
     media: Option<&'a super::call_media::CallMediaLane>,
@@ -535,6 +590,12 @@ impl tilo_action_line_serve::CallLanes for Lanes<'_> {
     fn take(&self, message: &RemoteActionMessage) -> tilo_action_line_serve::Take {
         if let Some(api) = &self.api {
             match tilo_action_line_serve::CallLanes::take(api, message) {
+                tilo_action_line_serve::Take::NotCall => {}
+                taken => return taken,
+            }
+        }
+        if let Some(web) = &self.web {
+            match tilo_action_line_serve::CallLanes::take(web, message) {
                 tilo_action_line_serve::Take::NotCall => {}
                 taken => return taken,
             }
@@ -582,6 +643,9 @@ impl tilo_action_line_serve::CallLanes for Lanes<'_> {
     ) -> tilo_action_line_serve::Take {
         if let (Some(api), RemoteActionMessage::ApiRequest { .. }) = (&self.api, message) {
             return tilo_action_line_serve::CallLanes::take_body(api, message, body);
+        }
+        if let (Some(web), RemoteActionMessage::WebRequest { .. }) = (&self.web, message) {
+            return tilo_action_line_serve::CallLanes::take_body(web, message, body);
         }
         self.audio
             .map_or(tilo_action_line_serve::Take::NotCall, |audio| {
@@ -638,7 +702,7 @@ pub(crate) fn hand_to_connector(
 /// Serve `stream` as an app's own connection: its first line is read here, as the call the app
 /// makes first, and the rest follows. A line nobody sent never reaches the wire, and the first
 /// call is answered.
-fn serve_app_frames(frames: &Frames, stream: Stream, reader: Stream) {
+pub(crate) fn serve_app_frames(frames: &Frames, stream: Stream, reader: Stream) {
     let mut reader = io::BufReader::new(reader);
     let mut first = Vec::new();
     if let Err(error) = (&mut reader)

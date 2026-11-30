@@ -18972,9 +18972,7 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
- "tilo-net",
  "tilo-secrets",
- "tilo-test-http",
  "workspace-hack",
 ]
 
@@ -23773,7 +23771,6 @@ dependencies = [
  "tilo-store-engine",
  "tilo-terminal",
  "tilo-test-env",
- "tilo-test-http",
  "tilo-thumbnail",
  "tilo-tiles",
  "tilo-ui",

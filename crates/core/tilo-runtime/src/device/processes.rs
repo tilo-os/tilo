@@ -1528,6 +1528,7 @@ impl Processes {
         build: Build,
         session: Option<u64>,
     ) -> std::io::Result<bool> {
+        runs_only_its_app(key, request);
         let mut processes = self.running();
         if let Some(process) = processes.get_mut(key) {
             match send_instance(&process.socket, request, fds) {
@@ -2261,6 +2262,17 @@ impl Processes {
             let _ = ToProcess::Finish.send(&process.socket);
         }
     }
+}
+
+/// A process runs the instances of the one app it was keyed and started for, and never another's:
+/// its daemon line is bound to that app, and the grants every request on it is decided by (its
+/// secrets, its web) are that app's. Sharing a process between apps would let one app's code act
+/// under the other's grants, so handing it another app's instance is a bug that stops here.
+fn runs_only_its_app(key: &HostKey, request: &InstanceRequest) {
+    assert_eq!(
+        request.app, key.app,
+        "a tilolang process runs only the instances of the app it was started for"
+    );
 }
 
 /// What makes the daemon line of the process `pid` the daemon started to run `app`'s own

@@ -64,3 +64,47 @@ mod hex_piece {
         hex::decode(digits).map_err(serde::de::Error::custom)
     }
 }
+
+/// The most bytes one web request's body carries: a request that sends more is refused before
+/// it leaves.
+pub const MAX_WEB_BODY: usize = 32 * 1024 * 1024;
+
+/// The most bytes of a reply's body one web request may ask to read ([`WebRequest::most`]).
+pub const MAX_WEB_REPLY: u64 = 64 * 1024 * 1024;
+
+/// The longest one web request may take ([`WebRequest::wait_ms`]).
+pub const MAX_WEB_WAIT_MS: u32 = 120_000;
+
+/// One request an app's process asks the device to make on the web for it (`WebRequest`), its
+/// body following the frame as an API request's does. The device makes it as the app the
+/// connection is, under that app's network grant and through its egress proxy, and answers its
+/// status and headers (`WebResponse`), then its body in pieces (`ApiBody`), last `WebEnd`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebRequest {
+    pub method: String,
+    /// The `http` or `https` address.
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<(String, String)>,
+    /// How many bytes of body follow the frame, at most [`MAX_WEB_BODY`].
+    #[serde(default)]
+    pub body: u32,
+    /// The most bytes of the reply's body the app reads, at most [`MAX_WEB_REPLY`]: the device
+    /// sends one byte past it when the body is longer, so the app knows it was cut, and stops.
+    pub most: u64,
+    /// How long the request may take, at most [`MAX_WEB_WAIT_MS`].
+    pub wait_ms: u32,
+}
+
+/// What a web request was answered with, before its body.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebHead {
+    pub status: u16,
+    /// The status's reason phrase (`Not Found`), empty for a status that has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status_text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<(String, String)>,
+}

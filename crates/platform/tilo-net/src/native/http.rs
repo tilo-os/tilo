@@ -35,6 +35,11 @@ impl Backend {
         if config.direct {
             builder = builder.no_proxy();
         }
+        if let Some(proxy) = config.through {
+            let proxy = reqwest::Proxy::all(format!("http://{proxy}"))
+                .map_err(|error| NetError::InvalidRequest(format!("proxy: {}", chain(&error))))?;
+            builder = builder.no_proxy().proxy(proxy).pool_max_idle_per_host(0);
+        }
         let client = builder.build().map_err(|error| {
             // Built without authorities, it failed for this program's own file.
             let why = super::tls::lacks_authorities().unwrap_or_else(|| chain(&error));

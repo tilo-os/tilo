@@ -2161,6 +2161,29 @@ pub enum RemoteActionMessage {
     ApiBody(api::ApiBytes),
     /// An answer's body ended. Sent by the device, never asked for.
     ApiEnd { correlation: u64 },
+    /// Ask the device to make one request on the web as the app this connection is, under that
+    /// app's network grant ([`api::WebRequest`]), its body following the frame.
+    WebRequest {
+        correlation: u64,
+        request: api::WebRequest,
+    },
+    /// Answer to [`Self::WebRequest`], same correlation: its status and headers, its body to
+    /// follow as `ApiBody` pieces and last `WebEnd`; or why it was not made, in words the person
+    /// reads.
+    WebResponse {
+        correlation: u64,
+        result: Result<api::WebHead, ActionCallError>,
+    },
+    /// A web answer's body ended: whole, or cut short by `failed`, in words the person reads.
+    /// Sent by the device, never asked for.
+    WebEnd {
+        correlation: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<String>,
+    },
+    /// The app no longer waits for a web request it asked: the device drops it, and says nothing
+    /// more of it.
+    WebCancel { correlation: u64 },
 }
 
 /// One record a reader asks for over the action API: alone, or `joined`
@@ -2499,6 +2522,10 @@ pub fn refuse(
             }
         }
         RemoteActionMessage::ApiRequest { correlation, .. } => RemoteActionMessage::ApiResponse {
+            correlation: *correlation,
+            result: Err(error),
+        },
+        RemoteActionMessage::WebRequest { correlation, .. } => RemoteActionMessage::WebResponse {
             correlation: *correlation,
             result: Err(error),
         },

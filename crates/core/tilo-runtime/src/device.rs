@@ -161,6 +161,8 @@ mod shown_tests;
 pub mod speakers;
 #[cfg(target_os = "linux")]
 pub(crate) mod ush_line;
+/// The web an app's process reaches, each request made by the device under the app's grant.
+pub(crate) mod web_lane;
 /// How the person's workspaces stand, as the daemon publishes them to its person's shells.
 pub use shell::Standing;
 pub mod issuing;

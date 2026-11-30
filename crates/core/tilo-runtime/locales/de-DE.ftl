@@ -245,3 +245,12 @@ backups-place-gone = Das Konto, in dem die Sicherung liegt, ist nicht mehr mit d
 backups-disk-no-session = Auf diesem Gerät ist niemand angemeldet, deshalb erreicht es seine Laufwerke und Ordner nicht.
 backups-place-no-files = { $account } hält keine Dateien für den Arbeitsbereich. Schalte seine Dateien in den Einstellungen ein oder wähle in der Datensicherung einen anderen Ort.
 backups-place-unreachable = { $account } war nicht erreichbar: { $why }
+
+# Warum das Gerät für eine App keine Webanfrage gestellt hat, wie die App es zeigt: $app ist der
+# Name der App, $host der angefragte Server.
+web-no-network = { $app } hat keine Berechtigung, das Netzwerk zu verwenden.
+web-host-not-granted = { $app } hat keine Berechtigung, { $host } zu erreichen.
+web-not-installed = { $app } ist auf diesem Computer nicht installiert und erreicht von hier aus kein Netzwerk.
+web-bad-address = { $app } hat { $url } angefragt, das ist keine Webadresse.
+web-unreachable = { $app } konnte { $host } nicht erreichen: { $reason }
+web-timed-out = { $host } hat { $app } nicht innerhalb von { $seconds } Sekunden geantwortet.

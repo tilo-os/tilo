@@ -45,6 +45,8 @@ pub(crate) struct Config {
     pub(crate) lookup: Option<Looking>,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) direct: bool,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) through: Option<std::net::SocketAddr>,
 }
 
 /// Resolves a name to its addresses: what a [`Client`] built with
@@ -284,6 +286,16 @@ impl ClientBuilder {
     #[cfg(not(target_family = "wasm"))]
     pub fn direct(mut self) -> Self {
         self.config.direct = true;
+        self
+    }
+
+    /// Send every request through the HTTP proxy at `proxy`, a connection of its own each: an
+    /// egress proxy decides each connection it is asked to open, and carries a plain-HTTP
+    /// connection's first request alone, so no connection to it is kept for a later request.
+    /// No proxy is taken from the environment.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn through(mut self, proxy: std::net::SocketAddr) -> Self {
+        self.config.through = Some(proxy);
         self
     }
 

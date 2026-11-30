@@ -160,6 +160,109 @@ fn ask(request: InvokeRequest) -> Result<Value, String> {
     }
 }
 
+/// One request on the web, as this process's Rust host asks the device to make it.
+#[derive(Clone, Copy)]
+pub struct Web<'a> {
+    pub method: &'a str,
+    pub url: &'a str,
+    pub headers: &'a [(String, String)],
+    pub body: &'a [u8],
+    /// The most bytes of the reply's body read.
+    pub most: usize,
+    /// How long the request may take.
+    pub wait: Duration,
+}
+
+/// What the device answered a web request with: the status and its reason phrase, the headers,
+/// and as much of the body as was asked for, `whole` when that was all of it.
+pub struct Fetched {
+    pub status: u16,
+    pub status_text: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    pub whole: bool,
+}
+
+/// How often a request on its way asks whether its caller stopped waiting.
+const STOP_ASKED_EVERY: Duration = Duration::from_millis(100);
+
+/// Have the device make `web` on the web as this process's app, under that app's network grant:
+/// the one way this process reaches a server, since its sandbox holds no network. The body streams
+/// in piece by piece; once `stopped` says so, or once more than [`Web::most`] bytes came, the
+/// request is let go, which stops it at the device.
+///
+/// # Errors
+/// The process has no line, the device refused the request (the app may not reach the network,
+/// or not that host), the server was not reached or stopped answering, or the request took
+/// longer than [`Web::wait`]: why, in words a person reads.
+pub fn web(web: Web<'_>, stopped: &dyn Fn() -> bool) -> Result<Fetched, String> {
+    use tilo_action_line::WebHeard;
+    use tilo_actions::remote::api::{MAX_WEB_WAIT_MS, WebRequest};
+    let line = line().get().ok_or_else(|| NO_LINE.to_owned())?;
+    let wait_ms = u32::try_from(web.wait.as_millis())
+        .unwrap_or(u32::MAX)
+        .min(MAX_WEB_WAIT_MS);
+    let reading = line
+        .web_request(
+            WebRequest {
+                method: web.method.to_owned(),
+                url: web.url.to_owned(),
+                headers: web.headers.to_vec(),
+                body: 0,
+                most: web.most as u64,
+                wait_ms,
+            },
+            web.body,
+        )
+        .map_err(|error| match error {
+            ActionCallError::Refused { reason } | ActionCallError::Unavailable { reason } => reason,
+            other => other.to_string(),
+        })?;
+    // The device bounds the request by its wait; this side gives it a little longer to say so.
+    let until = std::time::Instant::now()
+        .checked_add(web.wait.saturating_add(Duration::from_secs(5)))
+        .ok_or("the request's time is out of range")?;
+    let mut body = Vec::new();
+    loop {
+        if stopped() {
+            return Err("The request was cancelled.".to_owned());
+        }
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(format!(
+                "No answer within {} seconds.",
+                web.wait.as_secs().max(1)
+            ));
+        }
+        match reading.body.recv_timeout(left.min(STOP_ASKED_EVERY)) {
+            Ok(WebHeard::Piece(piece)) => {
+                body.extend_from_slice(&piece);
+                if body.len() > web.most {
+                    // Dropping the reading stops the request: nothing past this is read.
+                    body.truncate(web.most);
+                    return Ok(fetched(&reading.head, body, false));
+                }
+            }
+            Ok(WebHeard::End(None)) => return Ok(fetched(&reading.head, body, true)),
+            Ok(WebHeard::End(Some(failed))) => return Err(failed),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("Your computer's daemon stopped answering".to_owned());
+            }
+        }
+    }
+}
+
+fn fetched(head: &tilo_actions::remote::api::WebHead, body: Vec<u8>, whole: bool) -> Fetched {
+    Fetched {
+        status: head.status,
+        status_text: head.status_text.clone(),
+        headers: head.headers.clone(),
+        body,
+        whole,
+    }
+}
+
 /// The device's vault as this process's secret store, over the line it was handed: a secret is
 /// kept with `vault#keep` under the purpose its key names, found again by that purpose
 /// (`vault#find`) and read back by the reference that answers (`vault#release`), so this process

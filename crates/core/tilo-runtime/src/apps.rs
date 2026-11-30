@@ -187,6 +187,9 @@ pub struct Apps {
     grants: OnceLock<std::sync::Weak<dyn LaunchGrantsSource>>,
     /// The tilolang instances this daemon starts itself, with no session.
     instances: instances::Instances,
+    /// The proxies the device's web requests for its apps leave through, one per app and
+    /// workspace ([`crate::device::web_lane`]).
+    web: Arc<crate::device::web_lane::WebFetches>,
     /// What signs each press of the person at a window this daemon opens, once the workspace
     /// service whose device certificate it signs with is open.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -240,13 +243,6 @@ impl Apps {
 pub(crate) trait LaunchGrantsSource: Send + Sync {
     /// What a launch into `workspace` hands its apps
     /// ([`tilo_desktop_model::Workspace::launch_grants`]).
-    #[cfg_attr(
-        not(any(target_os = "linux", target_os = "macos")),
-        expect(
-            dead_code,
-            reason = "only an app sandbox reads it, and this platform has none: every launch is refused"
-        )
-    )]
     fn launch_grants(&self, workspace: &str) -> tilo_capabilities::LaunchGrants;
 
     /// Whether this device holds `workspace`, so an app may be launched into it here.
@@ -337,6 +333,7 @@ impl Apps {
         Self {
             connection_wait: false,
             instances: instances::Instances::new(&sockets, finds_launcher, Arc::clone(&launched)),
+            web: Arc::default(),
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             signs_presses: OnceLock::new(),
             signs_launches: OnceLock::new(),
@@ -630,13 +627,6 @@ impl Apps {
 
     /// What a launch into `workspace` is granted: the workspace's own
     /// sandbox, and nothing until a source is open.
-    #[cfg_attr(
-        not(any(target_os = "linux", target_os = "macos")),
-        expect(
-            dead_code,
-            reason = "only an app sandbox reads it, and this platform has none: every launch is refused"
-        )
-    )]
     fn launch_grants(&self, workspace: &str) -> tilo_capabilities::LaunchGrants {
         self.grants
             .get()
@@ -649,22 +639,43 @@ impl Apps {
     /// What this runtime's launch of `app` into `workspace` hands it: the
     /// workspace's grants that name the app, as `tilo-launcher`'s capability
     /// file carries them.
-    #[cfg_attr(
-        not(any(target_os = "linux", target_os = "macos")),
-        expect(
-            dead_code,
-            reason = "only an app sandbox reads it, and this platform has none: every launch is refused"
-        )
-    )]
     fn app_grants(&self, app: &InstalledApp, workspace: &str) -> tilo_capabilities::LaunchGrants {
         self.launch_grants(workspace).for_app(app.app_id.as_str())
+    }
+
+    /// What `app` may reach on the web from here in `workspace`, as a launch of it would: the
+    /// outbound decision its manifest and the workspace's grants come to, and its name as the
+    /// person reads it. What the device's web requests for the app are decided by
+    /// ([`crate::device::web_lane`]).
+    ///
+    /// # Errors
+    /// The app is not installed here, or its manifest does not read: in words the person reads.
+    pub(crate) fn web_reach(
+        &self,
+        app: &str,
+        workspace: &str,
+    ) -> Result<crate::device::web_lane::Reach, String> {
+        let installed = self
+            .installed_one(app)
+            .ok_or_else(|| crate::i18n::t_args("web-not-installed", &[("app", app.into())]))?;
+        let manifest = launcher::manifest::read_manifest(&installed.manifest_path)
+            .map_err(|error| format!("{}: {error}", installed.display_name))?;
+        let (_, decision) = self.launch_capabilities(&installed, workspace, &manifest);
+        Ok(crate::device::web_lane::Reach {
+            name: installed.display_name,
+            decision,
+        })
+    }
+
+    /// The proxies the device's web requests for its apps leave through.
+    pub(crate) fn web_fetches(&self) -> Arc<crate::device::web_lane::WebFetches> {
+        Arc::clone(&self.web)
     }
 
     /// The sandbox plan and outbound decision for launching `app`: what its
     /// manifest declares, narrowed by what the workspace granted it, through
     /// the launcher's own capability and egress rules — the same ones
     /// `tilo-launcher` applies to a launch on Linux.
-    #[cfg(any(target_os = "macos", test))]
     fn launch_capabilities(
         &self,
         app: &InstalledApp,

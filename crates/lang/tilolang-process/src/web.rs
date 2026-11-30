@@ -1,15 +1,16 @@
-//! The network `web.get` and `web.post` reach from an app this process runs: this device's,
-//! once per request, through the general network client (`tilo_network_client`) the app's other
-//! requests use too. The runtime keeps the answer in the invocation's journal, so a replay
-//! answers from it instead of asking again.
+//! What `web.get` and `web.post` reach from an app this process runs: the web the device makes
+//! for the app, once per request, under the app's network grant ([`crate::daemon_line::web`]).
+//! This process's sandbox holds no network of its own, so the device is the one way out, and it
+//! decides what the app may reach from the app it started this process for. The runtime keeps the
+//! answer in the invocation's journal, so a replay answers from it instead of asking again.
 //!
-//! A timeout, no network and a refused connection answer with status 0 and say why: the app
-//! sees a value, never a trap.
+//! A timeout, a refused request and an unreachable server answer with status 0 and say why: the
+//! app sees a value, never a trap.
 
 use tilolang_tilo::runtime::run::WebRequest;
 use tilolang_tilo::runtime::web::{MAX_BODY, TIMEOUT, WebReply};
 
-/// Fetch `request` over this device's network.
+/// Have the device make `request` on the web for this process's app.
 pub fn fetch(request: &WebRequest) -> WebReply {
     let mut headers: Vec<(String, String)> = request
         .headers
@@ -22,59 +23,32 @@ pub fn fetch(request: &WebRequest) -> WebReply {
     if let Some(tag) = &request.if_none_match {
         headers.push(("If-None-Match".to_owned(), tag.clone()));
     }
-    let body = request.body_bytes();
-    match tilo_network_client::fetch(
-        &request.method,
-        &request.url,
-        &headers,
-        body.as_deref(),
-        MAX_BODY,
-        TIMEOUT,
-    ) {
-        Ok(reply) => WebReply {
-            status: reply.status,
-            status_text: reply.status_text,
-            headers: reply.headers,
-            body: reply.body,
+    let body = request.body_bytes().unwrap_or_default();
+    let fetched = crate::daemon_line::web(
+        crate::daemon_line::Web {
+            method: &request.method,
+            url: &request.url,
+            headers: &headers,
+            body: &body,
+            most: MAX_BODY,
+            wait: TIMEOUT,
+        },
+        &|| false,
+    );
+    match fetched {
+        Ok(fetched) if !fetched.whole => {
+            WebReply::failed(format!("the reply is larger than {MAX_BODY} bytes"))
+        }
+        Ok(fetched) => WebReply {
+            status: fetched.status,
+            status_text: fetched.status_text,
+            headers: fetched
+                .headers
+                .into_iter()
+                .map(|(name, value)| format!("{name}: {value}"))
+                .collect(),
+            body: fetched.body,
         },
         Err(reason) => WebReply::failed(reason),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use test_http::{Reply as Served, Responder};
-
-    /// The runtime's request reads through the general network client: the method, the headers
-    /// sent, and the status, headers and body the language gets back.
-    #[test]
-    fn a_web_request_reads_through_the_general_client() {
-        let served = Responder::start(vec![
-            Served::status(200)
-                .header("content-type", "text/plain")
-                .body("from the client"),
-        ]);
-        let answer = fetch(&WebRequest {
-            method: "GET".to_owned(),
-            url: served.url(),
-            headers: vec!["Accept: text/plain".to_owned()],
-            body: None,
-            bytes: None,
-            if_none_match: None,
-        });
-        assert_eq!(answer.status, 200);
-        assert_eq!(answer.body, b"from the client");
-        assert!(
-            answer
-                .headers
-                .iter()
-                .any(|line| line.eq_ignore_ascii_case("content-type: text/plain")),
-            "{:?}",
-            answer.headers
-        );
-        let seen = served.next_request();
-        assert_eq!(seen.method, "GET");
-        assert_eq!(seen.header("accept"), Some("text/plain"));
     }
 }

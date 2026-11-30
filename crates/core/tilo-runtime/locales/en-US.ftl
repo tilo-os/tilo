@@ -245,3 +245,12 @@ backups-place-gone = The account the backup is kept in is no longer connected to
 backups-disk-no-session = Nobody is signed in on this device, so it cannot reach its drives and folders.
 backups-place-no-files = { $account } keeps no files for the workspace. Turn its files on in Settings, or choose another place in Backups.
 backups-place-unreachable = { $account } could not be reached: { $why }
+
+# Why the device made no web request for an app, as the app shows it: $app is the app's name,
+# $host the server it asked for.
+web-no-network = { $app } has no permission to use the network.
+web-host-not-granted = { $app } has no permission to reach { $host }.
+web-not-installed = { $app } is not installed on this computer, so it reaches no network from here.
+web-bad-address = { $app } asked for { $url }, which is no web address.
+web-unreachable = { $app } could not reach { $host }: { $reason }
+web-timed-out = { $host } did not answer { $app } within { $seconds } seconds.

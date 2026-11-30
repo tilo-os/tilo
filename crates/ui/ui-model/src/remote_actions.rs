@@ -1074,7 +1074,11 @@ fn apply(inner: &mut Inner, answer: RemoteActionMessage) -> Option<RemoteActionM
         | RemoteActionMessage::ApiRequest { .. }
         | RemoteActionMessage::ApiResponse { .. }
         | RemoteActionMessage::ApiBody(_)
-        | RemoteActionMessage::ApiEnd { .. } => None,
+        | RemoteActionMessage::ApiEnd { .. }
+        | RemoteActionMessage::WebRequest { .. }
+        | RemoteActionMessage::WebResponse { .. }
+        | RemoteActionMessage::WebEnd { .. }
+        | RemoteActionMessage::WebCancel { .. } => None,
     }
 }
 

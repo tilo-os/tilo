@@ -83,9 +83,41 @@ impl tilo_terminal::ops::Opener for Portal {
     }
 }
 
-/// The API Tester's engine: requests sent by the general network client, with the credentials
-/// this device keeps for the app.
+/// The API Tester's engine: requests resolved with the credentials this device keeps for the
+/// app, and sent on the web the device makes under the app's network grant.
 struct ApiTester;
+
+/// The web the API Tester's requests reach: the device's, over this process's daemon line.
+struct DeviceWeb;
+
+impl tilo_network_client::Transport for DeviceWeb {
+    fn send(
+        &self,
+        out: &tilo_network_client::Outgoing,
+        most: usize,
+        wait: std::time::Duration,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<tilo_network_client::Received, String> {
+        let fetched = crate::daemon_line::web(
+            crate::daemon_line::Web {
+                method: &out.method,
+                url: &out.url,
+                headers: &out.headers,
+                body: out.body.as_deref().map(str::as_bytes).unwrap_or_default(),
+                most,
+                wait,
+            },
+            &|| cancelled.load(std::sync::atomic::Ordering::Acquire),
+        )?;
+        Ok(tilo_network_client::Received {
+            status: fetched.status,
+            status_text: fetched.status_text,
+            headers: fetched.headers,
+            body: fetched.body,
+            whole: fetched.whole,
+        })
+    }
+}
 
 impl Provider for ApiTester {
     fn jobs(&self) -> &'static [JobOp] {
@@ -95,11 +127,17 @@ impl Provider for ApiTester {
     }
 
     fn call(&self, op: &str, input: &str) -> Result<String, String> {
-        tilo_network_client::call(API_TESTER_APP, op, input)
+        tilo_network_client::call(API_TESTER_APP, op, input, &DeviceWeb)
     }
 
     fn start(&self, job: &str, op: &str, input: &str, moved: JobSink) -> Result<(), String> {
-        tilo_network_client::start(API_TESTER_APP, job, op, input, told(moved))
+        tilo_network_client::start(
+            API_TESTER_APP,
+            job,
+            (op, input),
+            told(moved),
+            Arc::new(DeviceWeb),
+        )
     }
 
     fn cancel(&self, job: &str) -> bool {

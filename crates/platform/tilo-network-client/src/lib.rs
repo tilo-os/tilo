@@ -11,11 +11,11 @@
 //! a copy of the workspace carries a reference and no secret.
 //!
 //! A send is a job because a server may be slow to answer and a person must be able to stop
-//! waiting. Each job is one request on the device's network, bounded in time
+//! waiting. Each job is one request the app's host sends through the [`Transport`] it hands
+//! here (the device's own web, made under the app's network grant), bounded in time
 //! ([`REQUEST_TIMEOUT`]) and in the body it keeps ([`MAX_SHOWN_BODY_BYTES`]; a binary body is
-//! shown as a hex dump of its start, [`MAX_HEX_BYTES`]).
+//! shown as a hex dump of its start, [`MAX_HEX_BYTES`]). Nothing here reaches a network itself.
 
-use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -302,6 +302,34 @@ pub fn build_outgoing(app: &str, ask: &Ask) -> Result<Outgoing, String> {
     })
 }
 
+/// What a [`Transport`] answered a request with: the status and its reason phrase, the headers,
+/// and as much of the body as was asked for, `whole` when that was all of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Received {
+    pub status: u16,
+    pub status_text: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    pub whole: bool,
+}
+
+/// What sends a request this crate resolved: the app's host hands its own, which reaches the web
+/// through the device, under the app's network grant.
+pub trait Transport: Send + Sync {
+    /// Send `out`, reading at most `most` bytes of its reply's body, for at most `wait`, and
+    /// stopping once `cancelled` is set.
+    ///
+    /// # Errors
+    /// The request was refused, not answered, or stopped: why, in words a person reads.
+    fn send(
+        &self,
+        out: &Outgoing,
+        most: usize,
+        wait: std::time::Duration,
+        cancelled: &AtomicBool,
+    ) -> Result<Received, String>;
+}
+
 /// Where a job tells each move it makes: the state's word (`running`, `done`, `failed`,
 /// `cancelled`) and the job's own fields (`answer`, `error`).
 pub type Moved = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
@@ -338,7 +366,7 @@ fn jobs() -> &'static Mutex<std::collections::BTreeMap<String, Arc<Job>>> {
 ///
 /// The op is unknown, the input does not read, the request got no response, or the device's
 /// store refused.
-pub fn call(app: &str, op: &str, input: &str) -> Result<String, String> {
+pub fn call(app: &str, op: &str, input: &str, transport: &dyn Transport) -> Result<String, String> {
     #[derive(Deserialize)]
     struct Keep {
         value: String,
@@ -352,7 +380,7 @@ pub fn call(app: &str, op: &str, input: &str) -> Result<String, String> {
             let ask: Ask = serde_json::from_str(input)
                 .map_err(|error| format!("the request does not read: {error}"))?;
             let outgoing = build_outgoing(app, &ask)?;
-            send(&outgoing, &AtomicBool::new(false)).map(|answer| answer.to_string())
+            send(&outgoing, &AtomicBool::new(false), transport).map(|answer| answer.to_string())
         }
         "keep_credential" => {
             let ask: Keep = serde_json::from_str(input)
@@ -376,7 +404,13 @@ pub fn call(app: &str, op: &str, input: &str) -> Result<String, String> {
 /// # Errors
 ///
 /// The op is unknown, the request does not read, or the device could not start it.
-pub fn start(app: &str, id: &str, op: &str, input: &str, moved: Moved) -> Result<(), String> {
+pub fn start(
+    app: &str,
+    id: &str,
+    (op, input): (&str, &str),
+    moved: Moved,
+    transport: Arc<dyn Transport>,
+) -> Result<(), String> {
     if op != "send" {
         return Err(format!("`{op}` is no op this device runs for {app}"));
     }
@@ -397,7 +431,7 @@ pub fn start(app: &str, id: &str, op: &str, input: &str, moved: Moved) -> Result
     std::thread::Builder::new()
         .name(format!("api-client {id}"))
         .spawn(move || {
-            let answer = send(&outgoing, &worker.cancel);
+            let answer = send(&outgoing, &worker.cancel, transport.as_ref());
             if let Ok(mut known) = jobs().lock() {
                 known.remove(&named);
             }
@@ -439,110 +473,48 @@ pub fn cancel(job: &str) -> bool {
     true
 }
 
-fn client() -> Result<&'static tilo_net::http::BlockingClient, String> {
-    static CLIENT: OnceLock<Result<tilo_net::http::BlockingClient, String>> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            tilo_net::http::blocking_client()
-                .user_agent("tilo-api-tester/0.1")
-                .timeout(REQUEST_TIMEOUT)
-                .build()
-                .map_err(|error| error.to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-}
-
-/// Perform one request and collect the response, stopping when `cancelled` is set.
-fn send(out: &Outgoing, cancelled: &AtomicBool) -> Result<serde_json::Value, String> {
-    let client = client()?;
-    let method = tilo_net::Method::from_bytes(out.method.as_bytes())
-        .map_err(|error| format!("invalid method: {error}"))?;
-    let mut builder = client.request(method, &out.url);
-    for (name, value) in &out.headers {
-        builder = builder.header(name.as_str(), value.as_str());
-    }
-    if let Some(body) = &out.body {
-        builder = builder.body(body.clone());
-    }
-
+/// Send one request through `transport` and shape its response for the app, stopping when
+/// `cancelled` is set.
+fn send(
+    out: &Outgoing,
+    cancelled: &AtomicBool,
+    transport: &dyn Transport,
+) -> Result<serde_json::Value, String> {
     let started = std::time::Instant::now();
-    let mut resp = builder.send().map_err(|error| {
-        if error.is_timeout() {
-            format!("No answer within {} seconds.", REQUEST_TIMEOUT.as_secs())
-        } else if error.is_connect() {
-            format!("Could not reach the server: {error}")
-        } else {
-            error.to_string()
-        }
-    })?;
-    let status = resp.status();
-    let status_text = status.canonical_reason().unwrap_or("").to_string();
-    let headers: Vec<(String, String)> = resp
-        .headers()
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.as_str().to_owned(),
-                value.to_str().unwrap_or("").to_owned(),
-            )
-        })
-        .collect();
-    let content_type = resp
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
-        .to_owned();
-    let declared = resp.content_length();
-    let (bytes, complete) = read_shown(&mut resp, cancelled)?;
+    let received = transport.send(out, MAX_SHOWN_BODY_BYTES, REQUEST_TIMEOUT, cancelled)?;
     if cancelled.load(Ordering::Acquire) {
         return Err("The request was cancelled.".to_owned());
     }
-    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let received = bytes.len();
-    let size_bytes = match (complete, declared.and_then(|n| usize::try_from(n).ok())) {
-        (true, _) | (false, None) => received,
-        (false, Some(declared)) => declared.max(received),
+    let header = |name: &str| {
+        received
+            .headers
+            .iter()
+            .find(|(named, _)| named.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
     };
-    let shown = ShownBody::of(bytes, complete, textual(&content_type));
+    let content_type = header("content-type").unwrap_or("").to_owned();
+    let declared = header("content-length").and_then(|length| length.trim().parse::<usize>().ok());
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let complete = received.whole;
+    let received_len = received.body.len();
+    let size_bytes = match (complete, declared) {
+        (true, _) | (false, None) => received_len,
+        (false, Some(declared)) => declared.max(received_len),
+    };
+    let shown = ShownBody::of(received.body, complete, textual(&content_type));
 
     Ok(serde_json::json!({
-        "status": status.as_u16(),
-        "status_text": status_text,
+        "status": received.status,
+        "status_text": received.status_text,
         "duration_ms": duration_ms,
         "size_bytes": size_bytes,
         "size_exact": complete || declared.is_some(),
         "shown_bytes": shown.bytes,
         "binary": shown.binary,
-        "headers": headers,
+        "headers": received.headers,
         "body": shown.text,
         "content_type": content_type,
     }))
-}
-
-/// `bytes` as a `Read`, keeping the first [`MAX_SHOWN_BODY_BYTES`] and saying whether that was
-/// all of it. A cancel stops the read.
-fn read_shown(resp: &mut impl Read, cancelled: &AtomicBool) -> Result<(Vec<u8>, bool), String> {
-    let mut body = Vec::new();
-    let mut chunk = vec![0u8; 64 * 1024];
-    loop {
-        if cancelled.load(Ordering::Acquire) {
-            return Ok((body, false));
-        }
-        let read = resp
-            .read(&mut chunk)
-            .map_err(|error| format!("the reply stopped: {error}"))?;
-        if read == 0 {
-            return Ok((body, true));
-        }
-        let room = MAX_SHOWN_BODY_BYTES.saturating_sub(body.len());
-        if read > room {
-            body.extend_from_slice(chunk.get(..room).unwrap_or_default());
-            return Ok((body, false));
-        }
-        body.extend_from_slice(chunk.get(..read).unwrap_or_default());
-    }
 }
 
 struct ShownBody {
@@ -786,11 +758,42 @@ mod tests {
 
     #[test]
     fn a_job_is_unknown_until_it_starts_and_a_bad_op_is_refused() {
+        struct Offline;
+        impl Transport for Offline {
+            fn send(
+                &self,
+                _: &Outgoing,
+                _: usize,
+                _: std::time::Duration,
+                _: &AtomicBool,
+            ) -> Result<Received, String> {
+                Err("offline".to_owned())
+            }
+        }
         let unheard: Moved = Arc::new(|_, _| {});
+        let offline: Arc<dyn Transport> = Arc::new(Offline);
         assert!(!cancel("no-such-job"));
-        assert!(start(APP, "job-1", "paint", "{}", Arc::clone(&unheard)).is_err());
-        assert!(start(APP, "job-2", "send", "not json", unheard).is_err());
-        assert!(call(APP, "paint", "{}").is_err());
+        assert!(
+            start(
+                APP,
+                "job-1",
+                ("paint", "{}"),
+                Arc::clone(&unheard),
+                Arc::clone(&offline)
+            )
+            .is_err()
+        );
+        assert!(
+            start(
+                APP,
+                "job-2",
+                ("send", "not json"),
+                unheard,
+                Arc::clone(&offline)
+            )
+            .is_err()
+        );
+        assert!(call(APP, "paint", "{}", offline.as_ref()).is_err());
     }
 
     #[test]
@@ -826,247 +829,5 @@ mod tests {
         ask.auth_reference = "not-there".into();
         assert!(build_outgoing(APP, &ask).is_err());
         forget_credential(APP, &ask.auth_reference).ok();
-    }
-}
-
-/// One response as the language's `web.get` and `web.post` read it: the status, the headers
-/// each `Name: value`, and the body whole, up to `max_body` bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Reply {
-    pub status: u16,
-    pub status_text: String,
-    pub headers: Vec<String>,
-    pub body: Vec<u8>,
-}
-
-/// Why a client could not be built: the reason in words a person can act on, never a library's
-/// summary of it. A device that carries no certificate authority says which file it lacks, and
-/// what is wrong with it; anything else is told with the causes it was wrapped in, because
-/// `builder error` alone names neither what failed nor where.
-fn no_client(error: &(dyn std::error::Error + 'static), lacks: Option<String>) -> String {
-    if let Some(lacks) = lacks {
-        return format!("no connection: {lacks}");
-    }
-    let mut said = error.to_string();
-    let mut cause = error.source();
-    while let Some(inner) = cause {
-        said.push_str(": ");
-        said.push_str(&inner.to_string());
-        cause = inner.source();
-    }
-    format!("no connection: {said}")
-}
-
-/// One request over this device's network, for the language's journaled `web.*` mode: the
-/// method, the URL, the headers and an optional body, bounded by `max_body` and `timeout`.
-///
-/// # Errors
-///
-/// No connection, a timeout, or a body larger than `max_body`.
-pub fn fetch(
-    method: &str,
-    url: &str,
-    headers: &[(String, String)],
-    body: Option<&[u8]>,
-    max_body: usize,
-    timeout: std::time::Duration,
-) -> Result<Reply, String> {
-    let client = tilo_net::http::blocking_client()
-        .user_agent(concat!("tilo-network-client/", env!("CARGO_PKG_VERSION")))
-        .timeout(timeout)
-        .build()
-        .map_err(|error| no_client(&error, tilo_net::lacks_authorities()))?;
-    let method = tilo_net::Method::from_bytes(method.as_bytes())
-        .map_err(|error| format!("invalid method: {error}"))?;
-    let mut request = client.request(method, url);
-    for (name, value) in headers {
-        request = request.header(name.as_str(), value.as_str());
-    }
-    if let Some(bytes) = body {
-        request = request.body(bytes.to_vec());
-    }
-    let mut response = request.send().map_err(|error| {
-        if error.is_timeout() {
-            format!("no answer within {} seconds", timeout.as_secs())
-        } else if error.is_connect() {
-            format!("could not reach the server: {error}")
-        } else {
-            format!("no answer: {error}")
-        }
-    })?;
-    let status = response.status();
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(name, value)| format!("{name}: {}", value.to_str().unwrap_or_default()))
-        .collect();
-    let mut read = Vec::new();
-    let mut chunk = vec![0u8; 64 * 1024];
-    loop {
-        let got = response
-            .read(&mut chunk)
-            .map_err(|error| format!("the reply stopped: {error}"))?;
-        if got == 0 {
-            break;
-        }
-        if read.len().saturating_add(got) > max_body {
-            return Err(format!("the reply is larger than {max_body} bytes"));
-        }
-        read.extend_from_slice(chunk.get(..got).unwrap_or_default());
-    }
-    Ok(Reply {
-        status: status.as_u16(),
-        status_text: status.canonical_reason().unwrap_or_default().to_owned(),
-        headers,
-        body: read,
-    })
-}
-
-#[cfg(test)]
-mod fetch_tests {
-    use super::*;
-    use test_http::{Reply as Served, Responder};
-
-    /// A library's summary of a failed build, with the one cause it hides: what reqwest hands a
-    /// caller that builds a client on a device with no trust store.
-    #[derive(Debug)]
-    struct BuildFailed;
-
-    impl std::fmt::Display for BuildFailed {
-        fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            out.write_str("builder error")
-        }
-    }
-
-    impl std::error::Error for BuildFailed {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            Some(&NoBundle)
-        }
-    }
-
-    #[derive(Debug)]
-    struct NoBundle;
-
-    impl std::fmt::Display for NoBundle {
-        fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            out.write_str(
-                "failed to open the system certificate bundle: entity not found at \
-                 '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem'",
-            )
-        }
-    }
-
-    impl std::error::Error for NoBundle {}
-
-    /// A client nothing can build is refused with the reason it was wrapped in, never with the
-    /// library's `builder error`, which names neither the fault nor the file.
-    #[test]
-    fn a_client_that_cannot_be_built_says_why_not_just_builder_error() {
-        let said = no_client(&BuildFailed, None);
-        assert!(
-            said.contains("/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"),
-            "the refusal names the file it could not read: {said}"
-        );
-        assert!(!said.ends_with("builder error"), "{said}");
-    }
-
-    /// A device that carries no certificate authority says so in the words a person acts on,
-    /// naming the file and what is wrong with it, and the library's summary is not passed on.
-    #[test]
-    fn a_device_with_no_authorities_names_what_it_lacks() {
-        let lacks = "this program has no certificate authorities to check a server's identity \
-                     with (failed to open the system certificate bundle: entity not found at \
-                     '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem')"
-            .to_owned();
-        let said = no_client(&BuildFailed, Some(lacks.clone()));
-        assert_eq!(said, format!("no connection: {lacks}"));
-    }
-
-    /// The one path `web.get` and `web.post` take: any method, its headers both ways, a body
-    /// sent and read whole, and the answer's status and headers.
-    #[test]
-    fn one_request_moves_a_body_and_its_headers_both_ways() {
-        let served = Responder::start(vec![
-            Served::status(200)
-                .header("content-type", "text/plain")
-                .body("hello"),
-            Served::status(201).body("made"),
-        ]);
-        let answer = fetch(
-            "GET",
-            &served.url(),
-            &[("X-Test".to_owned(), "one".to_owned())],
-            None,
-            2 * 1024 * 1024,
-            std::time::Duration::from_secs(10),
-        )
-        .expect("the reply");
-        assert_eq!(answer.status, 200);
-        assert_eq!(answer.status_text, "OK");
-        assert_eq!(answer.body, b"hello");
-        assert!(
-            answer
-                .headers
-                .iter()
-                .any(|line| line.eq_ignore_ascii_case("content-type: text/plain")),
-            "{:?}",
-            answer.headers
-        );
-        let seen = served.next_request();
-        assert_eq!(seen.method, "GET");
-        assert_eq!(seen.header("x-test"), Some("one"));
-
-        let post = fetch(
-            "POST",
-            &served.url(),
-            &[("content-type".to_owned(), "application/json".to_owned())],
-            Some(br#"{"a":1}"#),
-            2 * 1024 * 1024,
-            std::time::Duration::from_secs(10),
-        )
-        .expect("the reply");
-        assert_eq!(post.status, 201);
-        assert_eq!(post.body, b"made");
-        let seen = served.next_request();
-        assert_eq!(seen.method, "POST");
-        assert_eq!(seen.body_text(), r#"{"a":1}"#);
-    }
-
-    /// A body past the bound is refused rather than kept whole: the language reads values.
-    #[test]
-    fn a_reply_larger_than_its_bound_is_refused() {
-        let served = Responder::start(vec![Served::status(200).body("0123456789")]);
-        let refused = fetch(
-            "GET",
-            &served.url(),
-            &[],
-            None,
-            4,
-            std::time::Duration::from_secs(10),
-        );
-        assert_eq!(
-            refused,
-            Err("the reply is larger than 4 bytes".to_owned()),
-            "{refused:?}"
-        );
-    }
-
-    /// A host that answers nothing is a value with a reason, never a trap.
-    #[test]
-    fn an_unreachable_host_answers_a_reason() {
-        let served = Responder::silent();
-        let answer = fetch(
-            "GET",
-            &format!("http://127.0.0.1:{}/", served.port()),
-            &[],
-            None,
-            1024,
-            std::time::Duration::from_millis(200),
-        );
-        let reason = answer.expect_err("no answer");
-        assert!(
-            reason.contains("no answer") || reason.contains("could not reach"),
-            "{reason}"
-        );
     }
 }
