@@ -198,26 +198,26 @@ impl Offers {
             }
             let (daemon, wake) = (shared.daemon.clone(), Arc::clone(&self.wake));
             let (at, ask) = key.clone();
-            let Some(step) = window_transfer::off_loop(move || {
+            let asking = daemon.clone();
+            let step = window_transfer::off_loop_asking(&daemon, async move {
                 let mut tries = 0_u32;
                 let went = loop {
                     let went = window_transfer::on_asks(
-                        &daemon,
+                        &asking,
                         &at,
                         tilo_resource_store::SETTLE_OFFER_ACTION,
                         arguments(&ask),
-                    );
+                    )
+                    .await;
                     tries = tries.saturating_add(1);
                     if went.is_ok() || tries >= SETTLE_TRIES {
                         break went;
                     }
-                    std::thread::sleep(SETTLE_AGAIN);
+                    tokio::time::sleep(SETTLE_AGAIN).await;
                 };
                 wake();
                 went
-            }) else {
-                continue;
-            };
+            });
             self.settling
                 .borrow_mut()
                 .insert(key, (offer.clone(), step));
@@ -264,19 +264,18 @@ impl Offers {
             }
             let (daemon, wake) = (shared.daemon.clone(), Arc::clone(&self.wake));
             let (at, ask) = (workspace.clone(), id.clone());
-            let Some(step) = window_transfer::off_loop(move || {
+            let asking = daemon.clone();
+            let step = window_transfer::off_loop_asking(&daemon, async move {
                 let went = window_transfer::on_asks(
-                    &daemon,
+                    &asking,
                     &at,
                     tilo_resource_store::ACCEPT_OFFER_ACTION,
                     arguments(&ask),
-                );
+                )
+                .await;
                 wake();
                 went
-            }) else {
-                self.untaken(&title, &t("record-offer-reason-storage"));
-                continue;
-            };
+            });
             self.taking
                 .borrow_mut()
                 .push(((workspace, id), title, step));

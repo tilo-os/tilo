@@ -1161,9 +1161,16 @@ pub fn admit(
         appearance: None,
         signed: None,
     };
-    shell
-        .dispatch_blocking(Some(workspace), &RemoteActionMessage::Invoke(request))
+    let receipt = shell
+        .invoke_receipt_blocking(Some(workspace), request)
         .expect("the workspace takes the admission");
+    assert!(
+        matches!(
+            receipt.status,
+            tilo_actions::remote::ReceiptStatus::Completed { .. }
+        ),
+        "the workspace took the admission: {receipt:?}"
+    );
 }
 
 /// The launcher, and the runtimes and publishers the apps it starts run on, named to this test

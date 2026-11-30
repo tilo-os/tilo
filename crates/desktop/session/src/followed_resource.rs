@@ -551,7 +551,7 @@ impl<P: Resource> FollowedResource<P> {
 /// How an action went, by its receipt. One the daemon took up without finishing (the person's
 /// write to their own workspace before this device holds it) is made once it can be: a caller
 /// that waits for it hears that, rather than waiting on a device that may never be taken in.
-fn went_by(receipt: Result<tilo_actions::remote::InvocationReceipt, String>) -> Went {
+pub(crate) fn went_by(receipt: Result<tilo_actions::remote::InvocationReceipt, String>) -> Went {
     match receipt.map(|receipt| receipt.status) {
         Ok(ReceiptStatus::Completed { .. }) => Went::Made,
         Ok(ReceiptStatus::Rejected { error }) => Went::Refused(error.to_string()),
@@ -778,15 +778,22 @@ impl Core {
     /// Read it again now and wait for the answer: what failed, so a caller that waits on the
     /// daemon says which reading never came instead of timing out later.
     fn read_now(&self) -> Result<(), String> {
-        let answer = self
-            .daemon
-            .read_blocking(read_of(&self.workspace, self.app, &self.id, None))
-            .map_err(|error| {
-                format!(
-                    "the daemon answered no reading of {} in {}: {error}",
-                    self.id, self.workspace
-                )
-            })?;
+        let said = |error: String| {
+            format!(
+                "the daemon answered no reading of {} in {}: {error}",
+                self.id, self.workspace
+            )
+        };
+        let call = tilo_session_client::daemon_documents::read_call(read_of(
+            &self.workspace,
+            self.app,
+            &self.id,
+            None,
+        ))?;
+        let answer = tilo_session_client::daemon_documents::action_value(
+            self.daemon.ask_blocking(call).map_err(&said)?,
+        )
+        .map_err(&said)?;
         self.readings.take(&answer);
         Ok(())
     }

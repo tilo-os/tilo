@@ -17,14 +17,15 @@
 //! cannot take the workspace's own document to another workspace, so the
 //! window's app opens the document of the workspace it comes to instead.
 //!
-//! Every step here waits on the device's daemon and therefore runs on a thread of its own: the
-//! session's loop asks one and reads what it did on a later pass.
+//! A step that only asks the device's daemon runs on the runtime the shell link is carried on,
+//! and a step that reads the disk beside it runs on a thread of its own: the session's loop asks
+//! one and reads what it did on a later pass.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 
-use tilo_actions::remote::{InvokeRequest, RemoteActionTarget, record_path};
+use tilo_actions::remote::{InvokeRequest, RemoteActionMessage, RemoteActionTarget, record_path};
 use tilo_session_client::daemon_documents::DaemonShell;
 use ui::application::NativeProfile;
 use ui::resource::{DocumentCheckout, DocumentId, DocumentPort, ResourceType};
@@ -117,7 +118,7 @@ pub(crate) fn withdraw_copy(
     at: &Profile,
     id: &DocumentId,
 ) -> Result<(), Fault> {
-    invoke(
+    invoke_waiting(
         daemon,
         at,
         id,
@@ -129,7 +130,7 @@ pub(crate) fn withdraw_copy(
 /// Ask `to`'s workspace to take in the record `id` of `from`, as the person `daemon` answers,
 /// under the ask id `offer`: titled `title`, with `from`'s workspace named `from_name`, and as a
 /// copy when `keep`. The person may not write it there themselves, so whoever may answers.
-pub(crate) fn offer(
+pub(crate) async fn offer(
     daemon: &DaemonShell,
     (from, to): (&Profile, &Profile),
     id: &DocumentId,
@@ -142,17 +143,18 @@ pub(crate) fn offer(
     arguments.insert("keep".to_owned(), keep.into());
     arguments.insert("title".to_owned(), title.into());
     arguments.insert("from_name".to_owned(), from_name.into());
-    invoke(
+    invoke_asked(
         daemon,
         from,
         id,
         tilo_resource_store::OFFER_ACTION,
         arguments,
     )
+    .await
 }
 
 /// `action` of `workspace`'s record of asks with `arguments`, as the person `daemon` answers.
-pub(crate) fn on_asks(
+pub(crate) async fn on_asks(
     daemon: &DaemonShell,
     workspace: &str,
     action: &str,
@@ -174,7 +176,8 @@ pub(crate) fn on_asks(
         arguments,
     );
     daemon
-        .invoke_blocking(workspace, request)
+        .dispatch(Some(workspace), &RemoteActionMessage::Invoke(request))
+        .await
         .map(drop)
         .map_err(Fault::Refused)
 }
@@ -190,29 +193,60 @@ fn across(
     let mut arguments = serde_json::Map::new();
     arguments.insert("to".to_owned(), to.workspace.clone().into());
     arguments.insert("target".to_owned(), target.as_str().into());
-    invoke(daemon, from, id, action, arguments)
+    invoke_waiting(daemon, from, id, action, arguments)
+}
+
+/// The request that runs `action` of the record `id` the app of `at` keeps in its workspace.
+fn request(
+    at: &Profile,
+    id: &DocumentId,
+    action: &str,
+    arguments: serde_json::Map<String, serde_json::Value>,
+) -> InvokeRequest {
+    InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: at.app.clone(),
+            address: tilo_actions::ActionAddress::new(record_path(&at.app, id.as_str()), action),
+        },
+        arguments,
+    )
 }
 
 /// `action` of the record `id` the app of `at` keeps in its workspace, as the person `daemon`
-/// answers.
-fn invoke(
+/// answers, on the link.
+async fn invoke_asked(
     daemon: &DaemonShell,
     at: &Profile,
     id: &DocumentId,
     action: &str,
     arguments: serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), Fault> {
-    let request = InvokeRequest::plain(
-        RemoteActionTarget {
-            provider: at.app.clone(),
-            address: tilo_actions::ActionAddress::new(record_path(&at.app, id.as_str()), action),
-        },
-        arguments,
-    );
     daemon
-        .invoke_blocking(&at.workspace, request)
+        .dispatch(
+            Some(&at.workspace),
+            &RemoteActionMessage::Invoke(request(at, id, action, arguments)),
+        )
+        .await
         .map(drop)
         .map_err(Fault::Refused)
+}
+
+/// [`invoke_asked`] from a thread that is not the link's: a move's disk work beside it cannot
+/// await, so the ask waits on its own thread for the daemon's answer.
+fn invoke_waiting(
+    daemon: &DaemonShell,
+    at: &Profile,
+    id: &DocumentId,
+    action: &str,
+    arguments: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), Fault> {
+    use crate::followed_resource::{Went, went_by};
+    match went_by(
+        daemon.invoke_receipt_blocking(Some(&at.workspace), request(at, id, action, arguments)),
+    ) {
+        Went::Made => Ok(()),
+        Went::Refused(why) | Went::Unreached(why) => Err(Fault::Refused(why)),
+    }
 }
 
 /// Copy the record `id` that the window of tab `tabs.0` shows in `source` into `destination`,
@@ -322,6 +356,27 @@ where
         })
         .ok()?;
     Some(answers)
+}
+
+/// Take one step that only asks the daemon off the loop's thread: it runs on the runtime the
+/// shell link is carried on, so no thread of its own waits on the device.
+pub(crate) fn off_loop_asking<T: Send + 'static>(
+    daemon: &DaemonShell,
+    step: impl std::future::Future<Output = T> + Send + 'static,
+) -> Receiver<T> {
+    let (taken, answers) = mpsc::channel();
+    daemon.runtime().spawn(async move {
+        let _ = taken.send(step.await);
+    });
+    answers
+}
+
+/// [`off_loop_asking`] for a step nothing waits for.
+pub(crate) fn off_loop_asking_detached(
+    daemon: &DaemonShell,
+    step: impl std::future::Future<Output = ()> + Send + 'static,
+) {
+    daemon.runtime().spawn(step);
 }
 
 /// Take the last word of a move off the loop's thread, which nothing waits for: `Err` when this

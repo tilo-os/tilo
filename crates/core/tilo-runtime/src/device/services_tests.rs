@@ -1779,30 +1779,32 @@ fn the_desktop_keeps_what_its_device_says_of_itself_in_the_devices_record() {
         "displays".to_owned(),
         said.clone(),
     ));
-    desktop
-        .invoke_blocking(
-            &workspace,
-            tilo_actions::remote::InvokeRequest {
-                asks: false,
-                invocation: tilo_actions::InvocationId::new(),
-                target: RemoteActionTarget {
-                    provider: DEVICES.0.to_owned(),
-                    address: keep.address(),
+    runtime
+        .block_on(desktop.dispatch(
+            Some(&workspace),
+            &tilo_actions::remote::RemoteActionMessage::Invoke(
+                tilo_actions::remote::InvokeRequest {
+                    asks: false,
+                    invocation: tilo_actions::InvocationId::new(),
+                    target: RemoteActionTarget {
+                        provider: DEVICES.0.to_owned(),
+                        address: keep.address(),
+                    },
+                    argument: InvokeArgument::Json(keep.arguments),
+                    context: None,
+                    confirmation: None,
+                    revision: None,
+                    on_behalf_of: None,
+                    wait_ms: None,
+                    appearance: None,
+                    signed: None,
                 },
-                argument: InvokeArgument::Json(keep.arguments),
-                context: None,
-                confirmation: None,
-                revision: None,
-                on_behalf_of: None,
-                wait_ms: None,
-                appearance: None,
-                signed: None,
-            },
-        )
+            ),
+        ))
         .expect("the daemon keeps what the device says of itself");
 
-    let readings = desktop
-        .read_blocking(resource_read(&workspace, DEVICES.0, DEVICES.1))
+    let readings = runtime
+        .block_on(desktop.read(resource_read(&workspace, DEVICES.0, DEVICES.1)))
         .expect("the desktop reads the record of the person's devices");
     let Ok(tilo_peer_state::workspace_documents::DocumentRead::Whole { bytes, .. }) =
         document_read(&readings)

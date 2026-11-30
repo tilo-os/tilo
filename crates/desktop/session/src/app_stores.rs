@@ -488,14 +488,15 @@ fn pending() -> Result<Vec<u8>, String> {
         .map_err(|error| format!("an answer on its way does not encode: {error}"))
 }
 
-/// The answer `ask` brings, if it comes within a pass's patience; else the ask is left running on
-/// a thread of its own, and the pass that asks for the same `key` again reads it there. The
+/// The answer `ask` brings, if it comes within a pass's patience; else the ask is left running as
+/// a task on `runtime`, and the pass that asks for the same `key` again reads it there. The
 /// session's loop never waits on its device: a daemon slow to answer costs a pass, never the
 /// desktop.
 fn answered_within(
+    runtime: &tokio::runtime::Handle,
     asked: &std::sync::Mutex<Asked>,
     key: String,
-    ask: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    ask: impl std::future::Future<Output = Result<Vec<u8>, String>> + Send + 'static,
 ) -> Result<Vec<u8>, String> {
     let mut held = asked
         .lock()
@@ -527,10 +528,10 @@ fn answered_within(
     let waking = telling.clone();
     let (done, answer) = std::sync::mpsc::channel();
     let asked_key = key.clone();
-    std::thread::spawn(move || {
+    runtime.spawn(async move {
         // A caller that went on without it finds the answer kept for it, and the session woken:
         // the read that waited runs again and reads what the device answered.
-        let answered = ask();
+        let answered = ask.await;
         if let Some(telling) = waking {
             telling.answered(&asked_key, &answered);
         }
@@ -571,23 +572,27 @@ impl tilo_service::WorkspaceStore for HeldStore {
             Kept::Ask => {}
         }
         let daemon = self.daemon.clone();
+        let runtime = daemon.runtime().clone();
+        let deadline = daemon.deadline();
         let call = ShellCall::Resources {
             workspace: self.workspace.clone(),
             app: app.to_owned(),
             command,
         };
-        match answered_within(&self.asked, key.clone(), move || {
-            match daemon.ask_blocking(call) {
-                Ok(ShellReply::Resources(reply)) => reply.map(String::into_bytes),
-                Ok(other) => Err(format!(
+        match answered_within(&runtime, &self.asked, key.clone(), async move {
+            match tokio::time::timeout(deadline, daemon.ask(call)).await {
+                Ok(Ok(ShellReply::Resources(reply))) => reply.map(String::into_bytes),
+                Ok(Ok(other)) => Err(format!(
                     "the daemon answered a resource command with {other:?}"
                 )),
-                // The view that read it says so and reads again; the session goes on.
-                Err(error) if error.starts_with(DID_NOT_ANSWER) => Err(format!(
-                    "{}: {error}",
-                    tilolang_tilo::runtime::store::UNANSWERED
+                Ok(Err(error)) => Err(error),
+                // A daemon that never answers fails the command as it did when the wait was a
+                // thread's: the view that read it says so and reads again.
+                Err(_) => Err(format!(
+                    "{}: {DID_NOT_ANSWER} it in {} s",
+                    tilolang_tilo::runtime::store::UNANSWERED,
+                    deadline.as_secs()
                 )),
-                Err(error) => Err(error),
             }
         }) {
             Ok(answer) => {
@@ -840,16 +845,16 @@ mod tests {
     /// answer still on its way would leave the records outside the workspace for good.
     #[test]
     fn a_move_waits_for_the_device_to_answer() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
         let asked = std::sync::Mutex::new(Asked::default());
         // The device answers only once the test lets it, well after a pass's patience.
-        let (answer_now, device_answers) = std::sync::mpsc::channel::<()>();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            let _ = answer_now.send(());
-        });
         let waits = WaitsForAnswers::now();
-        let answer = answered_within(&asked, "key".to_owned(), move || {
-            device_answers.recv().unwrap();
+        let answer = answered_within(runtime.handle(), &asked, "key".to_owned(), async {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             Ok(b"kept".to_vec())
         });
         assert_eq!(
@@ -859,9 +864,8 @@ mod tests {
         );
         drop(waits);
         // A device that never answers: the pass after the move goes on without it.
-        let (_never, no_answer) = std::sync::mpsc::channel::<()>();
-        let after = answered_within(&asked, "other".to_owned(), move || {
-            let _ = no_answer.recv();
+        let after = answered_within(runtime.handle(), &asked, "other".to_owned(), async {
+            std::future::pending::<()>().await;
             Ok(b"later".to_vec())
         });
         assert!(
@@ -875,10 +879,15 @@ mod tests {
     /// it there. A desktop whose loop waited on its device would freeze for the person.
     #[test]
     fn a_command_the_device_is_slow_to_answer_never_holds_the_pass() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
         let asked = std::sync::Mutex::new(Asked::default());
         let began = std::time::Instant::now();
-        let first = answered_within(&asked, "key".to_owned(), || {
-            std::thread::sleep(std::time::Duration::from_millis(200));
+        let first = answered_within(runtime.handle(), &asked, "key".to_owned(), async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             Ok(b"kept".to_vec())
         });
         assert!(
@@ -892,7 +901,7 @@ mod tests {
         );
         // The answer lands, and the pass that asks again reads it without asking the device.
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let second = answered_within(&asked, "key".to_owned(), || {
+        let second = answered_within(runtime.handle(), &asked, "key".to_owned(), async {
             panic!("the device is not asked again for an answer that came")
         });
         assert_eq!(second.unwrap(), b"kept", "the answer kept for this pass");

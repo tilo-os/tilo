@@ -539,12 +539,12 @@ impl Moves {
                 let phase = self.save_first(handoff, &crossing);
                 self.waiting(crossing, phase);
             }
-            None => self.send_offer(shared, crossing),
+            None => self.send_offer(crossing),
         }
     }
 
     /// Write the ask, as the person, into the record of asks of the workspace it goes to.
-    fn send_offer(&self, shared: &Shared, crossing: Crossing) {
+    fn send_offer(&self, crossing: Crossing) {
         let (Some(record), Some(offering)) = (crossing.record.as_ref(), crossing.offering.as_ref())
         else {
             return;
@@ -561,18 +561,17 @@ impl Moves {
             offering.title.clone(),
             crossing.from_name.clone(),
         );
-        let Some(answers) = window_transfer::off_loop(move || {
+        let asking = daemon.clone();
+        let answers = window_transfer::off_loop_asking(&daemon, async move {
             window_transfer::offer(
-                &daemon,
+                &asking,
                 (&source, &destination),
                 &id,
                 (&offer, keep),
                 (&title, &from_name),
             )
-        }) else {
-            self.give_up(shared, &crossing, &t("window-move-reason-storage"));
-            return;
-        };
+            .await
+        });
         self.waiting(crossing, Phase::Offering(answers));
     }
 
@@ -619,17 +618,16 @@ impl Moves {
     /// Take back the ask `offer` the person sent to `workspace`, while nobody answered it.
     fn withdraw(shared: &Shared, (workspace, offer): (String, String)) {
         let daemon = shared.daemon.clone();
-        if let Err(error) = window_transfer::off_loop_detached(move || {
+        let asking = daemon.clone();
+        window_transfer::off_loop_asking_detached(&daemon, async move {
             let mut arguments = serde_json::Map::new();
             arguments.insert("id".to_owned(), offer.into());
             if let Err(fault) =
-                window_transfer::on_asks(&daemon, &workspace, "withdraw-offer", arguments)
+                window_transfer::on_asks(&asking, &workspace, "withdraw-offer", arguments).await
             {
                 tracing::warn!(?fault, "an ask answered meanwhile was not taken back");
             }
-        }) {
-            tracing::warn!(%error, "an ask was not taken back");
-        }
+        });
     }
 
     /// Leave the window where it is and open its app in the workspace the person chose, in a tab of
@@ -975,7 +973,7 @@ impl Moves {
                 self.hand(shared, crossing);
             }
             Ok(Some(HandoffReport::Done { .. })) if crossing.offering.is_some() => {
-                self.send_offer(shared, crossing);
+                self.send_offer(crossing);
             }
             Ok(Some(HandoffReport::Done { .. })) => self.carry_record(shared, crossing),
             Ok(Some(HandoffReport::Failed { reason, .. })) => {

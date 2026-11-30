@@ -136,6 +136,12 @@ struct Held {
 /// What waits its turn to reach the daemon.
 enum Queued {
     Set(String, Value),
+    /// Kept, and its answer handed back to the caller that waited for it.
+    SetNow(
+        String,
+        Value,
+        std::sync::mpsc::SyncSender<Result<(), String>>,
+    ),
     /// Answered once everything handed before it was answered.
     Flushed(std::sync::mpsc::SyncSender<()>),
 }
@@ -160,6 +166,17 @@ impl DeviceRecords {
                         {
                             tracing::warn!(%error, record = %name, "what the session keeps was not written");
                         }
+                    }
+                    Queued::SetNow(name, value, told) => {
+                        let request = set_request(&name, value);
+                        let kept = daemon
+                            .dispatch(
+                                Some(&space),
+                                &tilo_actions::remote::RemoteActionMessage::Invoke(request),
+                            )
+                            .await
+                            .map(drop);
+                        let _ = told.send(kept);
                     }
                     Queued::Flushed(done) => {
                         let _ = done.send(());
@@ -349,9 +366,12 @@ impl DeviceRecord {
             return Ok(followed.known.lock_recover().value.clone());
         }
         match &*self.records.keeper {
-            Keeper::Daemon { shell, place, .. } => shell
-                .read_blocking(place.read_request(&self.name, None))
-                .map(|readings| place.value_of(&self.name, &readings)),
+            Keeper::Daemon { shell, place, .. } => {
+                let call =
+                    crate::daemon_documents::read_call(place.read_request(&self.name, None))?;
+                crate::daemon_documents::action_value(shell.ask_blocking(call)?)
+                    .map(|readings| place.value_of(&self.name, &readings))
+            }
             #[cfg(any(test, feature = "test-support"))]
             Keeper::Held(held) => Ok(held.lock_recover().values.get(&self.name).cloned()),
         }
@@ -380,7 +400,9 @@ impl DeviceRecord {
             Keeper::Daemon { shell, place, .. } => {
                 // What it holds now, and the revision the follower waits past: a reading of the
                 // record before this session's own writes is never heard as news.
-                let readings = shell.read_blocking(place.read_request(&self.name, None))?;
+                let call =
+                    crate::daemon_documents::read_call(place.read_request(&self.name, None))?;
+                let readings = crate::daemon_documents::action_value(shell.ask_blocking(call)?)?;
                 let followed = from_now(place.value_of(&self.name, &readings));
                 let after = readings
                     .get("revision")
@@ -450,31 +472,39 @@ impl DeviceRecord {
         }
     }
 
-    /// [`Self::set`], answered once the daemon kept it.
+    /// [`Self::set`], answered once the daemon kept it: handed after every write before it, and
+    /// waited for on the thread that asks, which is never the session's loop (a paste's worker,
+    /// a test's).
     ///
     /// # Errors
     /// The daemon could not be asked, or did not keep it.
     pub fn set_now(&self, value: Value) -> Result<(), String> {
         match &*self.records.keeper {
-            Keeper::Daemon { shell, place, .. } => {
+            Keeper::Daemon { shell, writes, .. } => {
                 if let Some(followed) = &self.followed {
                     followed.wrote(Some(value.clone()).filter(|value| !value.is_null()));
                 }
-                // After every write handed before it.
-                if !self.records.flush(crate::daemon_documents::ASK_DEADLINE) {
-                    return Err(format!(
-                        "the device's daemon did not answer the session's earlier writes, so {} was not written",
+                let (told, kept) = std::sync::mpsc::sync_channel(1);
+                writes
+                    .send(Queued::SetNow(self.name.clone(), value, told))
+                    .map_err(|_| {
+                        format!(
+                            "the daemon's connection is gone; {} was not written",
+                            self.name
+                        )
+                    })?;
+                let deadline = shell.deadline();
+                match kept.recv_timeout(deadline) {
+                    Ok(kept) => kept,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        Err("the daemon's connection stopped before it answered".to_owned())
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
+                        "the device's daemon did not answer in {} s, so {} was not written",
+                        deadline.as_secs(),
                         self.name
-                    ));
+                    )),
                 }
-                shell
-                    .dispatch_blocking(
-                        Some(place.workspace()),
-                        &tilo_actions::remote::RemoteActionMessage::Invoke(set_request(
-                            &self.name, value,
-                        )),
-                    )
-                    .map(|_| ())
             }
             #[cfg(any(test, feature = "test-support"))]
             Keeper::Held(_) => {

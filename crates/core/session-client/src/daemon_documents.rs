@@ -147,20 +147,14 @@ fn unanswered(asking: &str, waited: std::time::Duration, ran: bool) -> String {
 pub const ASKED_ON_THE_LINK: &str =
     "a blocking ask of the device's daemon was made on the thread that carries its link";
 
-/// What a blocking read of the device's daemon made on the desktop session's loop is told: the
-/// loop follows what it reads and takes the latest answer, and never waits for one.
-pub const READ_ON_THE_LOOP: &str =
-    "a blocking read of the device's daemon was made on the desktop session's loop";
-
 std::thread_local! {
     /// Whether this thread is running a pass of the desktop session's loop.
     static ON_THE_LOOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// This thread runs a pass of the desktop session's loop while it is held: a blocking read of the
-/// daemon made meanwhile is refused ([`READ_ON_THE_LOOP`]). Every frame, every answer on the
-/// session's control socket and every app's request waits for the pass, so a pass that waited on
-/// a daemon that answers slowly would stop them all.
+/// This thread runs a pass of the desktop session's loop while it is held: every frame, every
+/// answer on the session's control socket and every app's request waits for the pass, so what the
+/// pass does never waits on the daemon ([`on_the_loop`]).
 #[must_use = "the loop is marked only while the mark is held"]
 pub struct OnTheLoop {
     was: bool,
@@ -189,20 +183,6 @@ impl Drop for OnTheLoop {
 #[must_use]
 pub fn on_the_loop() -> bool {
     ON_THE_LOOP.with(std::cell::Cell::get)
-}
-
-/// Refuse a blocking read asked on the session's loop, saying what was asked and from where. A
-/// build with debug assertions, every test's, stops there: such a read is a bug to move off the
-/// loop, never a wait to take.
-fn refused_on_the_loop(asking: &dyn Fn() -> String) -> Result<(), String> {
-    if !ON_THE_LOOP.with(std::cell::Cell::get) {
-        return Ok(());
-    }
-    let asking = asking();
-    let from = std::backtrace::Backtrace::force_capture();
-    tracing::error!(asking = %asking, from = %from, "{READ_ON_THE_LOOP}");
-    debug_assert!(false, "{READ_ON_THE_LOOP}: {asking}\n{from}");
-    Err(READ_ON_THE_LOOP.to_owned())
 }
 
 /// How much of what a waiting ask asked it says.
@@ -333,6 +313,14 @@ impl DaemonShell {
             .map_err(|_| "the daemon's connection stopped before it answered".to_owned())?
     }
 
+    /// How long a blocking ask waits for the daemon's answer before it fails: what an ask made on
+    /// the link instead gives up after, so a daemon that never answers costs the same wait
+    /// whichever way the answer was asked for.
+    #[must_use]
+    pub fn deadline(&self) -> std::time::Duration {
+        self.inner.deadline
+    }
+
     /// [`Self::ask`] from a thread that is not the runtime's: what a synchronous reader waits
     /// with.
     ///
@@ -445,8 +433,8 @@ impl DaemonShell {
         workspace: Option<&str>,
         message: &RemoteActionMessage,
     ) -> Result<serde_json::Value, String> {
-        let call = dispatched(workspace, message)?;
-        answered(self.ask(call).await?)
+        let call = action_call(workspace, message)?;
+        action_value(self.ask(call).await?)
     }
 
     /// Run `request`, a typed action of a resource of `workspace`, as the person, saying where
@@ -461,25 +449,12 @@ impl DaemonShell {
         request: InvokeRequest,
         pressed: runtime_collab::wire::shell::ShellPress,
     ) -> Result<serde_json::Value, String> {
-        let call = dispatched_pressed(
+        let call = action_call_pressed(
             workspace,
             &RemoteActionMessage::Invoke(request),
             Some(pressed),
         )?;
-        answered(self.ask(call).await?)
-    }
-
-    /// [`Self::dispatch`] from a thread that is not the runtime's.
-    ///
-    /// # Errors
-    /// As [`Self::dispatch`].
-    pub fn dispatch_blocking(
-        &self,
-        workspace: Option<&str>,
-        message: &RemoteActionMessage,
-    ) -> Result<serde_json::Value, String> {
-        let call = dispatched(workspace, message)?;
-        answered(self.ask_blocking(call)?)
+        action_value(self.ask(call).await?)
     }
 
     /// Run `request`, a typed action of a resource of `workspace`, as the person, and answer its
@@ -494,7 +469,7 @@ impl DaemonShell {
         workspace: Option<&str>,
         request: InvokeRequest,
     ) -> Result<tilo_actions::remote::InvocationReceipt, String> {
-        let call = dispatched(workspace, &RemoteActionMessage::Invoke(request))?;
+        let call = action_call(workspace, &RemoteActionMessage::Invoke(request))?;
         let ShellReply::Action(frame) = self.ask(call).await? else {
             return Err("the daemon answered something else".to_owned());
         };
@@ -516,7 +491,7 @@ impl DaemonShell {
         workspace: Option<&str>,
         request: InvokeRequest,
     ) -> Result<tilo_actions::remote::InvocationReceipt, String> {
-        let call = dispatched(workspace, &RemoteActionMessage::Invoke(request))?;
+        let call = action_call(workspace, &RemoteActionMessage::Invoke(request))?;
         let ShellReply::Action(frame) = self.ask_blocking(call)? else {
             return Err("the daemon answered something else".to_owned());
         };
@@ -550,7 +525,7 @@ impl DaemonShell {
             wait_ms,
             seen: None,
         };
-        let call = dispatched(workspace, &message)?;
+        let call = action_call(workspace, &message)?;
         let ShellReply::Action(frame) = self.ask(call).await? else {
             return Err("the daemon answered something else".to_owned());
         };
@@ -590,28 +565,6 @@ impl DaemonShell {
         };
         serde_json::from_value(self.dispatch(Some(workspace), &message).await?)
             .map_err(|error| format!("the device's verdicts do not read: {error}"))
-    }
-
-    /// [`Self::read`] from a thread that is not the runtime's.
-    ///
-    /// # Errors
-    /// As [`Self::dispatch`]; one asked on the session's loop is refused ([`OnTheLoop`]).
-    pub fn read_blocking(&self, read: ResourceReadRequest) -> Result<serde_json::Value, String> {
-        refused_on_the_loop(&|| format!("{read:?}"))?;
-        self.dispatch_blocking(None, &read_message(read))
-    }
-
-    /// Run `request`, a typed action of a resource of `workspace`, as the person, from a thread
-    /// that is not the runtime's: the value it answered.
-    ///
-    /// # Errors
-    /// As [`Self::dispatch`]; a refusal says why.
-    pub fn invoke_blocking(
-        &self,
-        workspace: &str,
-        request: InvokeRequest,
-    ) -> Result<serde_json::Value, String> {
-        self.dispatch_blocking(Some(workspace), &RemoteActionMessage::Invoke(request))
     }
 
     /// The documents the device took a write to since this connection last asked, waited for
@@ -781,13 +734,21 @@ pub fn unreached(why: &str) -> bool {
     why.contains("reconnecting") || why.contains("is not answering")
 }
 
-/// `message` as the shell link carries it.
-fn dispatched(workspace: Option<&str>, message: &RemoteActionMessage) -> Result<ShellCall, String> {
-    dispatched_pressed(workspace, message, None)
+/// `message` as the shell link carries it, in `workspace` where it is one of its resources': the
+/// call a thread that cannot await asks the daemon with ([`DaemonShell::ask_blocking`]), and the
+/// async calls build for themselves.
+///
+/// # Errors
+/// The message does not encode.
+pub fn action_call(
+    workspace: Option<&str>,
+    message: &RemoteActionMessage,
+) -> Result<ShellCall, String> {
+    action_call_pressed(workspace, message, None)
 }
 
-/// [`dispatched`] with the window the person pressed the call in, where they did.
-fn dispatched_pressed(
+/// [`action_call`] with the window the person pressed the call in, where they did.
+fn action_call_pressed(
     workspace: Option<&str>,
     message: &RemoteActionMessage,
     pressed: Option<runtime_collab::wire::shell::ShellPress>,
@@ -805,7 +766,10 @@ fn dispatched_pressed(
 /// The JSON the dispatch answered with: the readings of a read, or the value an action that
 /// settled answered; or why it refused. A receipt keeps an action's value inside its output,
 /// and what [`DaemonShell::dispatch`] and the calls on it answer is the value itself.
-fn answered(reply: ShellReply) -> Result<serde_json::Value, String> {
+///
+/// # Errors
+/// The reply carries no action, its answer does not read, or the action did not settle.
+pub fn action_value(reply: ShellReply) -> Result<serde_json::Value, String> {
     let ShellReply::Action(frame) = reply else {
         return Err(unexpected(&reply));
     };
@@ -829,6 +793,14 @@ fn answered(reply: ShellReply) -> Result<serde_json::Value, String> {
         },
         other => Err(format!("the dispatch answered something else: {other:?}")),
     }
+}
+
+/// The call that asks the daemon for the readings `read` answers.
+///
+/// # Errors
+/// The message does not encode.
+pub fn read_call(read: ResourceReadRequest) -> Result<ShellCall, String> {
+    action_call(None, &read_message(read))
 }
 
 /// `read` as the dispatch takes it.
@@ -935,7 +907,8 @@ impl DeviceDocuments for DaemonDocuments {
     ) -> Result<DocumentRead, String> {
         // A read answers the document whole, whatever the reader holds of it already.
         let _ = since;
-        document_read(&self.0.read_blocking(whole(workspace, app, resource))?)
+        let call = read_call(whole(workspace, app, resource))?;
+        document_read(&action_value(self.0.ask_blocking(call)?)?)
     }
 
     fn readable(&self, workspace: &str, app: &str, resource: &str) -> bool {
@@ -954,10 +927,11 @@ impl DeviceDocuments for DaemonDocuments {
         // The daemon lists every resource the workspace publishes, and who is in it and the keys
         // it admitted are read from what it is, never stored: no document holds them, and a
         // reader that follows the documents would ask for one that is not there.
+        let call = read_call(listing(workspace))?;
         let mut listed = tilo_actions::remote::ListedResource::read_listing(
             workspace,
             "",
-            &self.0.read_blocking(listing(workspace))?,
+            &action_value(self.0.ask_blocking(call)?)?,
         );
         listed.retain(|listed| {
             ![
