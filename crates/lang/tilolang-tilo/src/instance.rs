@@ -1736,10 +1736,16 @@ impl Instance {
                         .iter()
                         .find(|declared| declared.id == field)
                         .map(|declared| {
+                            // A field the package labels is read by that label, as its forms and
+                            // its history name it; the sentence of its name otherwise.
+                            let fallback = declared
+                                .label
+                                .clone()
+                                .unwrap_or_else(|| sentence(&declared.name));
                             host.runtime().words().word(
                                 &tilolang::messages::key_of(&declared.id),
                                 &[],
-                                &sentence(&declared.name),
+                                &fallback,
                             )
                         })
                 })

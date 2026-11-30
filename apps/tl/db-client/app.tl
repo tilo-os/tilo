@@ -63,7 +63,7 @@ type Database {
     connections: Collection<Connection>
     queries: Collection<SavedQuery>
     /// The SQL the editor holds, shared so two people work one statement together.
-    sql: Text = ""
+    sql: Text (label: "SQL") = ""
     /// Each member's own window on this device's databases.
     sessions: Collection<Session>
 }
