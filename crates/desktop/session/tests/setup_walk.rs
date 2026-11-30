@@ -319,6 +319,10 @@ fn leaving_the_backup_for_later_says_what_it_means_and_takes_one_press() {
         "the backup step says what leaving it for later means"
     );
     assert!(
+        offers(&session, "New backup passphrase"),
+        "the secret field is named by the caption the person reads, not its placeholder"
+    );
+    assert!(
         !offers(&session, "Continue without backup"),
         "no second way passes the backup without saying what that means"
     );

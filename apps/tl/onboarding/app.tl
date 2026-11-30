@@ -680,30 +680,36 @@ template view backup_page(
                     )
                     stack(gap: .tight) {
                         ui.Text("New backup passphrase", role: .label)
-                        ui.TextInput(
-                            bind: new_passphrase,
-                            placeholder: "At least 12 characters, long and unique",
-                            secret: true,
-                        ) {
-                            on changed(typed): session.enter_secret(
-                                s,
-                                field: "new-passphrase",
-                                value: typed,
-                            )
+                        // Named by the words above it, not the requirement its placeholder
+                        // states: a screen reader reaches the field by what it is for.
+                        ui.Labelled("New backup passphrase") {
+                            ui.TextInput(
+                                bind: new_passphrase,
+                                placeholder: "At least 12 characters, long and unique",
+                                secret: true,
+                            ) {
+                                on changed(typed): session.enter_secret(
+                                    s,
+                                    field: "new-passphrase",
+                                    value: typed,
+                                )
+                            }
                         }
                     }
                     stack(gap: .tight) {
                         ui.Text("Confirm new backup passphrase", role: .label)
-                        ui.TextInput(
-                            bind: confirmation,
-                            placeholder: "Confirm passphrase",
-                            secret: true,
-                        ) {
-                            on changed(typed): session.enter_secret(
-                                s,
-                                field: "new-passphrase-confirmation",
-                                value: typed,
-                            )
+                        ui.Labelled("Confirm new backup passphrase") {
+                            ui.TextInput(
+                                bind: confirmation,
+                                placeholder: "Confirm passphrase",
+                                secret: true,
+                            ) {
+                                on changed(typed): session.enter_secret(
+                                    s,
+                                    field: "new-passphrase-confirmation",
+                                    value: typed,
+                                )
+                            }
                         }
                     }
                     actions {
