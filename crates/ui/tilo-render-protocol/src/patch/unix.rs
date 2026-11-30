@@ -100,10 +100,29 @@ impl Transport for ChannelTransport {
             }
         }
     }
+
+    /// The channel is non-blocking: a reader that must have its answer waits here until the
+    /// other side sends one or its end closes.
+    fn wait(&mut self) -> Result<bool, WireError> {
+        use rustix::event::{PollFd, PollFlags, poll};
+        loop {
+            let mut waiting = [PollFd::new(&self.channel, PollFlags::IN)];
+            match poll(&mut waiting, None) {
+                Ok(_) => return Ok(true),
+                Err(rustix::io::Errno::INTR) => {}
+                Err(_) => return Err(WireError::Closed),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "a test drives a real thread and waits on the real clock, as the transport does"
+    )]
+
     use super::*;
 
     #[test]
@@ -127,5 +146,22 @@ mod tests {
             Err(WireError::Closed),
             "nothing reaches it"
         );
+    }
+
+    /// A reader that must have its answer waits for it: the other side sends a moment later,
+    /// and nothing sent yet is no error.
+    #[test]
+    fn waiting_for_an_answer_that_comes_later_reads_it() {
+        let (a, b) = Channel::pair().expect("a pair");
+        let mut reader = ChannelTransport::new(a).expect("an end");
+        let mut answering = ChannelTransport::new(b).expect("an end");
+        let sent = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            answering.send(b"late".to_vec()).expect("sends");
+        });
+        assert_eq!(reader.recv(), Ok(None), "nothing sent yet");
+        assert_eq!(reader.wait(), Ok(true), "the reader waits for the answer");
+        assert_eq!(reader.recv(), Ok(Some(b"late".to_vec())));
+        sent.join().expect("the answering end ends");
     }
 }

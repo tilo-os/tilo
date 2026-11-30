@@ -69,4 +69,12 @@ mod tests {
         window.send(vec![3]).expect("sends");
         assert_eq!(app.recv(), Ok(Some(vec![3])));
     }
+
+    /// Both ends are this thread's: a reader here can wait for no answer of its own, since only
+    /// a turn of the other end delivers one.
+    #[test]
+    fn a_pair_within_one_thread_cannot_be_waited_on() {
+        let (mut app, _window) = pair();
+        assert_eq!(app.wait(), Ok(false));
+    }
 }

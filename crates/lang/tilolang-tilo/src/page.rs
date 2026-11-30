@@ -394,11 +394,20 @@ impl tilolang_runtime::page::PageHost for SharedPage {
             .send(batch)
             .map_err(|error| format!("the window could not be asked: {error}"))?;
         loop {
-            let batch = match self.0.transport.borrow_mut().recv() {
+            // Nothing sent yet is not the window gone: a transport to the window's process
+            // waits for its answer, and one that cannot wait keeps only what the window said in
+            // the order it said it.
+            let mut transport = self.0.transport.borrow_mut();
+            let batch = match transport.recv() {
                 Ok(Some(batch)) => batch,
-                Ok(None) => return Err("the window closed".to_owned()),
+                Ok(None) => match transport.wait() {
+                    Ok(true) => continue,
+                    Ok(false) => return Err("this app's window shows no page".to_owned()),
+                    Err(_) => return Err("the window closed".to_owned()),
+                },
                 Err(error) => return Err(format!("the window could not answer: {error}")),
             };
+            drop(transport);
             let messages: Vec<ToApp> = ui::decode_batch(&batch)
                 .map_err(|error| format!("the window sent what is no batch: {error}"))?;
             let mut answered = None;
@@ -460,6 +469,58 @@ mod tests {
         fn recv(&mut self) -> Result<Option<Vec<u8>>, tilo_render_protocol::WireError> {
             Ok(self.answer.take())
         }
+    }
+
+    /// A window whose answer comes with its next frame: nothing is there when the page is
+    /// asked, and only waiting for the window brings it.
+    #[derive(Default)]
+    struct LateWindow {
+        answer: Option<Vec<u8>>,
+        waited: std::cell::Cell<bool>,
+    }
+
+    impl Transport for LateWindow {
+        fn send(&mut self, batch: Vec<u8>) -> Result<(), tilo_render_protocol::WireError> {
+            for message in ui::decode_batch::<ToUi>(&batch).unwrap() {
+                if let ToUi::Page { request_id, .. } = message {
+                    self.answer = Some(
+                        ui::encode_batch(&[ToApp::PageAnswer {
+                            request_id,
+                            answer: br#"{"ok":true}"#.to_vec(),
+                        }])
+                        .unwrap(),
+                    );
+                }
+            }
+            Ok(())
+        }
+
+        fn recv(&mut self) -> Result<Option<Vec<u8>>, tilo_render_protocol::WireError> {
+            Ok(if self.waited.get() {
+                self.answer.take()
+            } else {
+                None
+            })
+        }
+
+        fn wait(&mut self) -> Result<bool, tilo_render_protocol::WireError> {
+            self.waited.set(true);
+            Ok(true)
+        }
+    }
+
+    /// A page call reads again when the window says nothing yet: the answer is the window's next
+    /// frame, never "the window closed".
+    #[test]
+    fn a_page_call_waits_for_the_windows_next_frame() {
+        use tilolang_runtime::page::PageHost as _;
+        let transport: Box<dyn Transport> = Box::new(LateWindow::default());
+        let station = PageStation::new(Rc::new(RefCell::new(transport)), || None);
+        assert_eq!(
+            SharedPage(Rc::new(station)).call(r#"{"op":"outline"}"#),
+            Ok(r#"{"ok":true}"#.to_owned()),
+            "the answer the window's next frame brought"
+        );
     }
 
     fn page() -> (SharedPage, Rc<RefCell<Vec<Vec<u8>>>>) {

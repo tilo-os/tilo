@@ -1034,6 +1034,16 @@ pub trait Transport {
 
     /// The next batch the other side sent, when one waits.
     fn recv(&mut self) -> Result<Option<Vec<u8>>, WireError>;
+
+    /// Wait until the other side sends something, or its end closes. `Ok(false)` where this
+    /// transport cannot wait: its other end runs on this thread, so only a turn of it delivers
+    /// anything. A transport to another process waits.
+    ///
+    /// # Errors
+    /// The connection failed or closed while waiting.
+    fn wait(&mut self) -> Result<bool, WireError> {
+        Ok(false)
+    }
 }
 
 #[cfg(test)]
