@@ -322,30 +322,43 @@ impl DaemonPlace {
         let (mut started, mut joining) = (false, false);
         loop {
             if tilo_files::native::socket::connect(socket).is_ok() {
-                let who = (!self.system).then(who::who).and_then(Result::ok);
-                match who.filter(|who| !who.claimed) {
-                    // A device no person's certificate names serves nobody yet: its own account
-                    // founds its person here, as its first command always has, unless it is
-                    // being reached to become another person's device.
-                    Some(who) if who.person.is_none() => {
-                        return match when_unclaimed {
-                            Unclaimed::Joined => Ok(None),
-                            Unclaimed::Found(founding) => founding.map_or_else(
-                                || self.found(&Founding::default()),
-                                |founding| self.found(founding),
-                            ),
-                        };
-                    }
-                    // One their certificate names is still taking it up (a server spending the
-                    // ticket it started with): it is waited for, never asked to found a person,
-                    // and taking it up has a wait of its own.
-                    Some(_) => {
-                        if !std::mem::replace(&mut joining, true) {
-                            deadline = Instant::now().checked_add(within).unwrap_or(deadline);
-                            eprintln!("tilo: this computer is still joining your devices; waiting");
+                // A daemon that has bound its endpoint answers there, and only an answer means it
+                // serves: one still starting takes the connection and answers nothing, and a
+                // session started beside it waits for the answer, never for the socket.
+                let answered: Option<Option<who::Who>> = if self.system {
+                    // This computer's daemon: reaching it is its answer.
+                    Some(None)
+                } else {
+                    // Bound, and answering nothing yet: its start is still under way.
+                    who::who_at_within(socket, ANSWERS_WITHIN).ok().map(Some)
+                };
+                if let Some(who) = answered {
+                    match who.filter(|who| !who.claimed) {
+                        // A device no person's certificate names serves nobody yet: its own account
+                        // founds its person here, as its first command always has, unless it is
+                        // being reached to become another person's device.
+                        Some(who) if who.person.is_none() => {
+                            return match when_unclaimed {
+                                Unclaimed::Joined => Ok(None),
+                                Unclaimed::Found(founding) => founding.map_or_else(
+                                    || self.found(&Founding::default()),
+                                    |founding| self.found(founding),
+                                ),
+                            };
                         }
+                        // One their certificate names is still taking it up (a server spending the
+                        // ticket it started with): it is waited for, never asked to found a person,
+                        // and taking it up has a wait of its own.
+                        Some(_) => {
+                            if !std::mem::replace(&mut joining, true) {
+                                deadline = Instant::now().checked_add(within).unwrap_or(deadline);
+                                eprintln!(
+                                    "tilo: this computer is still joining your devices; waiting"
+                                );
+                            }
+                        }
+                        None => return Ok(None),
                     }
-                    None => return Ok(None),
                 }
             }
             if self.starts && !started && !self.alive() {
@@ -363,6 +376,11 @@ impl DaemonPlace {
         }
     }
 }
+
+/// How long one ask of a daemon's who waits for its answer, while a caller waits for the daemon
+/// itself: a daemon that has bound its endpoint and answers nothing is asked again, rather than
+/// taken for one that serves.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(2);
 
 /// What reaching a daemon does for a device no person's certificate names yet.
 #[derive(Clone, Copy)]

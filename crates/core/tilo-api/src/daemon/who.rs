@@ -85,9 +85,34 @@ fn home_of(home: &Value) -> Option<Device> {
 /// No daemon answers there, or its answer is no `account#who`.
 pub fn who() -> Result<Who, String> {
     let answer = ask_at(&super::this_computer()?.native(), &json!({"native": WHO}))?;
+    who_of(&answer)
+}
+
+/// [`who`] answered within `within`: a daemon that takes the ask and answers nothing is no
+/// answer, and a caller waiting for one asks again rather than waiting for good.
+///
+/// # Errors
+/// The daemon does not answer in `within`, or answered what is no account's who.
+pub fn who_within(within: Duration) -> Result<Who, String> {
+    who_at_within(&super::this_computer()?.native(), within)
+}
+
+/// [`who_within`] at `socket`, for a caller that already knows where the daemon listens.
+///
+/// # Errors
+/// As [`who_within`].
+pub fn who_at_within(socket: &Path, within: Duration) -> Result<Who, String> {
+    who_of(&ask_at_within(
+        socket,
+        &json!({"native": WHO}),
+        Some(within),
+    )?)
+}
+
+fn who_of(answer: &Value) -> Result<Who, String> {
     Ok(Who {
-        person: key_of(&answer, "person"),
-        device: key_of(&answer, "device").ok_or("the daemon named no device key")?,
+        person: key_of(answer, "person"),
+        device: key_of(answer, "device").ok_or("the daemon named no device key")?,
         label: answer
             .get("label")
             .and_then(Value::as_str)
@@ -305,12 +330,27 @@ pub fn certify_key_at(
 /// not made on this computer" when the daemon was merely starting — and left the person with no
 /// session. The wait is the daemon's to give, as it is for the shell's link.
 fn ask_at(socket: &Path, request: &Value) -> Result<Value, String> {
+    ask_at_within(socket, request, None)
+}
+
+/// [`ask_at`] answered within `within`: a daemon that takes the ask and answers nothing is no
+/// answer, and a read bound says so rather than waiting for good.
+fn ask_at_within(
+    socket: &Path,
+    request: &Value,
+    within: Option<Duration>,
+) -> Result<Value, String> {
     let mut stream = tilo_files::native::socket::connect(socket).map_err(|error| {
         format!(
             "Tilo isn't running on this computer ({}: {error})",
             socket.display(),
         )
     })?;
+    if let Some(within) = within {
+        stream
+            .set_read_timeout(Some(within))
+            .map_err(|error| error.to_string())?;
+    }
     writeln!(stream, "{request}").map_err(|error| error.to_string())?;
     let mut line = String::new();
     BufReader::new(stream.take(ANSWER_MAX))
