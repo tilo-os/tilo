@@ -1,4 +1,4 @@
-# Discord bridge: the server view before a bot is connected.
+# Discord bridge (tilolang): the window before a server is connected, and the setup it opens.
 
 [[situation]]
 name = "not-connected"
@@ -8,5 +8,5 @@ title = "Before a server is connected"
 name = "bridge-server"
 title = "Bridging a server: the bot token"
 steps = [
-  { press = "Bridge a server" },
+  { press = "Connect Discord" },
 ]

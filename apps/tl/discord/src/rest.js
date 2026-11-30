@@ -144,6 +144,18 @@ export function react({ tokenItem, origin = API }, op) {
   };
 }
 
+/// Says a person here is typing in `channel`, for the seconds Discord shows it: Discord's typing
+/// endpoint takes no body, and Discord forgets it after ten seconds, so a person who keeps typing
+/// is said again by the caller.
+export function typing({ tokenItem, origin = API }, channel) {
+  return {
+    url: `${at(origin)}/channels/${channel}/typing`,
+    key: tokenItem,
+    method: "POST",
+    reason: "a person typing in the workspace",
+  };
+}
+
 /// Starts a thread under a message: a public thread of the channel, named as the thread here is.
 /// Its answer is the thread, whose id joins the two sides.
 export function startThread({ tokenItem, origin = API }, op) {
@@ -199,7 +211,7 @@ export function member({ tokenItem, origin = API }, guild, op) {
   };
 }
 
-/// Makes one of the bridge's roles in `guild`, or brings it back in line when `op.id` names it.
+/// Makes one of the bridge's roles in `guild`, or brings it back in line when `op.role_id` names it.
 /// Its answer is the role, whose id joins it to the workspace's role.
 export function applyRole({ tokenItem, origin = API }, guild, op) {
   return {
@@ -231,6 +243,134 @@ export function memberRole({ tokenItem, origin = API }, guild, user, role, given
     key: tokenItem,
     method: given ? "PUT" : "DELETE",
     reason: "a linked member's role in the workspace",
+  };
+}
+
+/// A channel made in `guild`, or its name and topic brought back in line when `op.channel_id`
+/// names it.
+export function applyChannel({ tokenItem, origin = API, guild }, op) {
+  if (op.channel_id) {
+    const body = { name: op.name };
+    if (op.kind === "text") body.topic = op.topic;
+    return {
+      url: `${at(origin)}/channels/${op.channel_id}`,
+      key: tokenItem,
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      reason: "a workspace channel was renamed",
+    };
+  }
+  return {
+    url: `${at(origin)}/guilds/${guild}/channels`,
+    key: tokenItem,
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: op.name,
+      type: kindNumber(op.kind),
+      parent_id: op.parent ?? null,
+      position: op.position ?? 0,
+    }),
+    reason: "a workspace channel was made",
+  };
+}
+
+/// A channel deleted there, as it was deleted here: the workspace's own channel, not one this
+/// bridge only ever read.
+export function deleteChannel({ tokenItem, origin = API }, channel) {
+  return {
+    url: `${at(origin)}/channels/${channel}`,
+    key: tokenItem,
+    method: "DELETE",
+    reason: "a workspace channel was deleted",
+  };
+}
+
+/// Channels and categories put in their places with one change.
+export function arrangeChannels({ tokenItem, origin = API, guild }, op) {
+  const places = [
+    ...op.categories.map((c) => ({ id: c.category, position: c.position })),
+    ...op.channels.map((c) => ({ id: c.channel, parent_id: c.parent ?? null, position: c.position })),
+  ];
+  return {
+    url: `${at(origin)}/guilds/${guild}/channels`,
+    key: tokenItem,
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(places),
+    reason: "the workspace's order",
+  };
+}
+
+/// A workspace emoji uploaded there, or renamed when `op.emoji_id` names the bridge's emoji.
+export function applyEmoji({ tokenItem, origin = API, guild }, op, picture) {
+  if (op.emoji_id) {
+    return {
+      url: `${at(origin)}/guilds/${guild}/emojis/${op.emoji_id}`,
+      key: tokenItem,
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: op.name }),
+      reason: "a workspace emoji was renamed",
+    };
+  }
+  return {
+    url: `${at(origin)}/guilds/${guild}/emojis`,
+    key: tokenItem,
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: op.name, image: dataUrl(picture), roles: [] }),
+    reason: "a workspace emoji was added",
+  };
+}
+
+/// An emoji the bridge made deleted there.
+export function deleteEmoji({ tokenItem, origin = API, guild }, emoji) {
+  return {
+    url: `${at(origin)}/guilds/${guild}/emojis/${emoji}`,
+    key: tokenItem,
+    method: "DELETE",
+    reason: "a workspace emoji was deleted",
+  };
+}
+
+/// What Discord numbers a channel of `kind` as.
+export function kindNumber(kind) {
+  if (kind === "category") return 4;
+  if (kind === "voice") return 2;
+  return 0;
+}
+
+/// A picture's bytes as the `data:` address Discord takes for an emoji.
+function dataUrl(picture) {
+  if (typeof picture !== "string" || picture === "") return "";
+  if (picture.startsWith("data:")) return picture;
+  const bytes = picture.split(",")[1] ?? "";
+  const media = /^data:([^;]+)/.exec(picture)?.[1] ?? "image/png";
+  return `data:${media};base64,${bytes}`;
+}
+
+/// An interaction's first reply: an ephemeral message, or a deferred one. Discord answers it
+/// through the interaction's own token, so no bot token goes with it.
+export function interactionCallback(origin, interaction, token, body) {
+  return {
+    url: `${at(origin)}/interactions/${interaction}/${token}/callback`,
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    reason: "a slash command's answer",
+  };
+}
+
+/// A slash command's first reply edited to what came of it, by the interaction's own token.
+export function editInteractionReply(origin, application, token, content) {
+  return {
+    url: `${at(origin)}/webhooks/${application}/${token}/messages/@original`,
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ content, components: [] }),
+    reason: "a slash command's answer, once it was done",
   };
 }
 

@@ -110,7 +110,7 @@ pub use engine::{
     configured,
 };
 pub use error::RuntimeError;
-pub use exec::InvokeOutcome;
+pub use exec::{InvokeOutcome, Through};
 pub use ids::{Actor, ModuleHash, PackageId};
 pub use live::LiveStats;
 pub use marks::DOC_VERSIONS;

@@ -8,7 +8,7 @@
 /// Chat's app id and this app's: the id its package declares, which the launcher names to every
 /// process it starts.
 export const CHAT = "so.tilo.chat";
-export const SELF = process.env.TILO_PACKAGE_ID || "so.tilo.discord.preview";
+export const SELF = process.env.TILO_PACKAGE_ID || "so.tilo.discord";
 
 /// Discord takes a message of 2000 characters; the rest is said by the cut.
 export const MAX_CONTENT = 2000;
@@ -200,6 +200,41 @@ function valuesOf(collection) {
     .filter((value) => value !== null && value !== undefined);
 }
 
+/// Variation selector 16, which asks for an emoji's colourful presentation: Discord and the
+/// workspace may spell one emoji with it or without (`❤️` and `❤`).
+const EMOJI_PRESENTATION = "\uFE0F";
+
+/// `emoji` as the bridge compares it: without variation selectors, so two spellings of one
+/// emoji are one.
+export function emojiKey(emoji) {
+  return String(emoji ?? "").replaceAll(EMOJI_PRESENTATION, "");
+}
+
+/// A Discord reaction's `emoji` as the message here already spells it, `fields` being its read:
+/// a Unicode emoji takes the spelling a reaction on it uses, so the two show as one; a server's
+/// `:name:`, or an emoji the message has no reaction of yet, stays as Discord spells it.
+export function reactionSpelling(emoji, fields) {
+  if (/^:[a-zA-Z0-9_]{2,32}:$/.test(emoji)) return emoji;
+  const read = fields !== null && typeof fields === "object" ? fields : {};
+  const held = [
+    ...reactionsOf(read.reactions),
+    ...valuesOf(read.relayed_reactions).map((reaction) => reaction?.emoji),
+  ].filter((spelled) => typeof spelled === "string");
+  const key = emojiKey(emoji);
+  return held.find((spelled) => emojiKey(spelled) === key) ?? emoji;
+}
+
+/// The name the reaction `emoji` of the Discord account `persona` was relayed to the message with,
+/// `fields` being the message's read; empty where it holds no such reaction.
+export function relayedName(fields, emoji, persona) {
+  const read = fields !== null && typeof fields === "object" ? fields : {};
+  const key = emojiKey(emoji);
+  const held = valuesOf(read.relayed_reactions).find(
+    (reaction) => reaction?.persona === persona && emojiKey(String(reaction?.emoji ?? "")) === key,
+  );
+  return typeof held?.by === "string" ? held.by : "";
+}
+
 /// The emoji a message's people gave it, each once, for the reactions a map of emoji to them
 /// reads as.
 function reactionsOf(reactions) {
@@ -260,14 +295,96 @@ export function avatarUrl(link) {
     : "";
 }
 
-/// Who wrote a message in the workspace on Discord: the account they linked, else the name the
-/// message carries.
-export function authorOf(state, person, said) {
-  const link = person ? linkOfPerson(state, person) : null;
-  if (link) {
-    return { name: link.display_name || link.user_name, avatar: avatarUrl(link) };
+/// The most characters Discord takes in a webhook's username.
+export const MAX_USERNAME_CHARS = 80;
+/// The username of an author whose name keeps nothing Discord takes.
+export const FALLBACK_USERNAME = "Tilo member";
+
+/// `text` without every case-insensitive `word` in it.
+function withoutWord(text, word) {
+  let out = "";
+  let at = 0;
+  const lower = text.toLowerCase();
+  for (let found = lower.indexOf(word, at); found !== -1; found = lower.indexOf(word, at)) {
+    out += text.slice(at, found);
+    at = found + word.length;
   }
-  return { name: said || "Someone", avatar: "" };
+  return out + text.slice(at);
+}
+
+/// A webhook username Discord takes for `name`. Discord refuses a name holding "discord" or
+/// "clyde", and reads `@`, `#`, `:` and code fences as markup, so those go; an automated author
+/// carries the robot mark, since a webhook has no other way to say so.
+export function webhookUsername(name, automated = false) {
+  let cleaned = [...String(name ?? "")]
+    .filter((c) => !"@#:`".includes(c) && !/\p{Cc}/u.test(c))
+    .join("");
+  // Taking one word out can join the halves of another, so it repeats until neither is left.
+  for (let before = -1; before !== cleaned.length; ) {
+    before = cleaned.length;
+    for (const banned of ["discord", "clyde"]) cleaned = withoutWord(cleaned, banned);
+  }
+  cleaned = cleaned.split(/\s+/).filter((part) => part !== "").join(" ");
+  const base = cleaned === "" ? FALLBACK_USERNAME : cleaned;
+  return [...(automated ? `🤖 ${base}` : base)].slice(0, MAX_USERNAME_CHARS).join("");
+}
+
+/// The webhook username of a person who linked their Discord account: their name here and their
+/// Discord handle, "Ada (@ada)", so they read as the same person on both sides. Within Discord's
+/// limit the name gives way, ending in "…", and the handle stays whole; a handle Discord would
+/// refuse whole is left out.
+export function linkedWebhookUsername(name, handle) {
+  const cleanHandle = webhookUsername(handle);
+  if (cleanHandle === FALLBACK_USERNAME) return webhookUsername(name);
+  const suffix = ` (@${cleanHandle})`;
+  const room = Math.max(0, MAX_USERNAME_CHARS - [...suffix].length);
+  let named = webhookUsername(name);
+  if ([...named].length > room) {
+    named = `${[...named].slice(0, Math.max(0, room - 1)).join("").trimEnd()}…`;
+  }
+  return [...`${named}${suffix}`].slice(0, MAX_USERNAME_CHARS).join("");
+}
+
+/// Whether `person`, the actor's id a message names, is a person rather than an agent, an app or
+/// an automation.
+function isPerson(person) {
+  const actor = actorOf(person);
+  return typeof actor?.member?.person === "string";
+}
+
+/// Who wrote a message in the workspace, as Discord shows them: a person who linked their account
+/// by their name with their handle; anyone else by the name the message carries, an agent or an
+/// automation with the robot mark. `picture` is where the workspace's host serves the picture
+/// they set here: it stands for them on Discord whether or not they linked an account, and a
+/// linked person without one wears their Discord picture.
+export function authorOf(state, person, said, picture = "") {
+  const automated = person ? !isPerson(person) : false;
+  const link = person && !automated ? linkOfPerson(state, person) : null;
+  if (link) {
+    const name = said || link.display_name || link.user_name;
+    return { name: linkedWebhookUsername(name, link.user_name), avatar: picture || avatarUrl(link) };
+  }
+  return { name: webhookUsername(said, automated), avatar: picture || "" };
+}
+
+/// The person a row of the workspace's members names: its actor's person, or the plain id a
+/// row may carry instead.
+export function personOfMember(row) {
+  if (typeof row?.person === "string") return row.person;
+  const actor = typeof row?.actor === "string" ? actorOf(row.actor) : row?.actor;
+  const person = actor?.member?.person ?? actor?.Member?.Person;
+  return typeof person === "string" ? person : null;
+}
+
+/// Where the workspace's host serves the picture of the member `author` (an actor's id, as a
+/// message names its author) to anyone, from the workspace's `members`; empty for an author who
+/// is no person, has set no picture, or whose workspace serves no site.
+export function publicPhotoOf(members, author) {
+  if (!author || !isPerson(author)) return "";
+  const person = actorOf(author)?.member?.person;
+  const row = (members ?? []).find((member) => personOfMember(member) === person);
+  const photo = row?.public_photo;
+  return typeof photo === "string" && /^https:\/\//.test(photo) ? photo : "";
 }
 
 /// Whether the workspace blocks the Discord account `user`'s words.
@@ -405,13 +522,15 @@ export function fromDiscord(state, event) {
     return [chat("edit", { m: found.tilo, body: textFromDiscord(payload.content) })];
   }
   if (event.source === "MESSAGE_DELETED") {
+    // Every message here that Discord's one message became goes with it: a post whose files were
+    // relayed one message each is as many copies of one Discord id.
     const payload = event.payload;
-    const found = byDiscord(state, "message", payload.id);
-    if (!found) return [];
-    return [
-      chat("delete", { m: found.tilo, to: null }),
-      self("unmap", { kind: "message", tilo: found.tilo }),
-    ];
+    return mappings(state)
+      .filter((entry) => entry.kind === "message" && entry.discord === payload.id)
+      .flatMap((found) => [
+        chat("delete", { m: found.tilo, to: null }),
+        self("unmap", { kind: "message", tilo: found.tilo }),
+      ]);
   }
   if (event.source === "REACTION_ADDED" || event.source === "REACTION_REMOVED") {
     const payload = event.payload;
@@ -423,7 +542,9 @@ export function fromDiscord(state, event) {
         // A server's own emoji is the workspace's `:name:`; a Unicode one crosses as itself.
         emoji: payload.emoji?.id ? `:${payload.emoji.name}:` : (payload.emoji?.name ?? ""),
         persona: payload.user_id,
-        by: payload.user_name ?? "Someone",
+        // A removal Discord names by the member's id alone takes the name its reaction was
+        // relayed with, read from the message by the program ([`relayedName`]).
+        by: payload.user_name || linkOfUser(state, payload.user_id)?.user_name || "Someone",
         given: event.source === "REACTION_ADDED",
       }),
     ];
@@ -476,7 +597,14 @@ export function sidebarOf(read) {
     }
     const voice = kind.endsWith("VoiceChannel") || (!kind && !("messages" in value) && !("topic" in value));
     if (!voice && !kind.endsWith("TextChannel") && kind) return;
-    channels.push({ id, name: value.name, voice, category, archived: Boolean(value.archived) });
+    channels.push({
+      id,
+      name: value.name,
+      voice,
+      category,
+      topic: voice ? "" : String(value.topic ?? ""),
+      archived: Boolean(value.archived),
+    });
   };
   for (const entry of read?.channels ?? []) conversation(entry, null);
   return { categories, channels };
@@ -594,7 +722,7 @@ function valuesOrList(set) {
 export function toDiscord(state, conversation, message) {
   const there = carried(state, conversation);
   if (!there) return [];
-  const author = authorOf(state, message.author, message.by);
+  const author = authorOf(state, message.author, message.by, message.picture ?? "");
   const files = (message.attachments ?? []).map((file) => ({
     blob: bareBlob(file.blob),
     name: file.name,
@@ -772,8 +900,9 @@ export function memberToDiscord(state, event) {
   }));
 }
 
-/// The verbs that give a person here a place, whose linked accounts' roles there follow it.
-const PLACING = new Set(["set-role", "role", "add-member", "admit"]);
+/// The verbs that give a person here a place, whose linked accounts' roles there follow it: a
+/// person admitted, moved, or joining at an invitation someone sent.
+const PLACING = new Set(["set-role", "role", "add-member", "admit", "join"]);
 
 /// The links whose person a change of the workspace's people gave a role: their Discord roles
 /// follow it.

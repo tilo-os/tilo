@@ -1191,7 +1191,7 @@ impl ViewInstance {
                     .is_some_and(crate::ids::MemberId::is_person)
                 {
                     self.core.invoke_pressed(
-                        (viewer, app.as_deref()),
+                        (viewer, app.as_deref().map(crate::exec::Through::app)),
                         aref,
                         aref.from.as_ref(),
                         (gesture, self.shift_held.get()),
@@ -2113,6 +2113,7 @@ impl ViewInstance {
         let ctx = ExecCtx {
             invoker: self.live.viewer.clone(),
             app: None,
+            holds_connection: false,
             chain: vec![view_module.clone()],
             approved_by: None,
             identity: None,

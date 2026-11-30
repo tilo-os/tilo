@@ -212,6 +212,7 @@ imports! {
     (ActorKind, "actor_kind", "i", "l"),
     (ActorRole, "actor_role", "i", "i"),
     (ActorApp, "actor_app", "i", "i"),
+    (ActorHoldsConnection, "actor_holds_connection", "i", "i"),
     (ActorPrincipal, "actor_principal", "i", "i"),
 
     (EnumNew, "enum_new", "ii", "i"),

@@ -4,9 +4,6 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
-    "noEmit": true,
-    "paths": {
-      "tilo-sdk": ["../../../sdk/typescript/src/index.ts"]
-    }
+    "noEmit": true
   }
 }

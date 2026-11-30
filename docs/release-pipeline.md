@@ -158,13 +158,11 @@ before it submits the entry, so clients never receive a blank image set.
 
 ## App selection and collections
 
-Collections live in `dist/apps/app-collections.toml`. `default`, `desktop`, and
-`os` intentionally resolve `*` from checked-in `apps/*/tilo-app.toml` files, so a
-new app joins the normal fleet automatically. A tilolang package under `apps/tl`
-is named beside it, and joins in the change that retires the native app it
-replaces (`tl-notes`), so a release never ships two apps for one thing. Small
-scenario-specific sets can extend another collection and exclude entries, or list
-apps directly.
+Collections live in `dist/apps/app-collections.toml`, and each names its apps: a
+tilolang package under `apps/tl` as `tl-<name>`, a native app under `apps/` by its
+directory. A package joins in the change that retires any native app it replaces,
+so a release never ships two apps for one thing. Small scenario-specific sets can
+extend another collection and exclude entries, or list apps directly.
 
 `image` is the set an OS image bakes into its read-only store: the `default`
 collection, so every native app and the tilolang packages in place of those they

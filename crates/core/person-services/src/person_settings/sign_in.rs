@@ -28,15 +28,20 @@ use account_credentials::{
     Authorization, CredentialStore, OAuthCloud, OAuthIssuer, icloud_secret, oauth_secret,
 };
 use serde_json::{Value, json};
+use tilo_actions::{ActionAddress, ActionContext, ActionInvoker};
 use tilo_net::Url;
 use tilo_workspace_records::accounts::{
-    AccountServices, AccountsAction, BeginCloudSignIn, BeginSignIn, CloudKind, HostKeyStep,
-    Provider, SignInStep, SigningIn,
+    AccountServices, AccountsAction, BeginCloudSignIn, BeginConnectorSignIn, BeginSignIn,
+    CancelConnectorSignIn, CloudKind, ConnectorSignInStep, HostKeyStep, Provider, SignInStep,
+    SigningIn,
 };
+use tilo_workspace_records::vault::{app_tag, purpose_tag};
 use zeroize::Zeroizing;
 
+use super::kept_sign_ins::{SIGN_IN, places_of, sign_in_of};
+use crate::PersonServices as Workspaces;
 use crate::VaultAt;
-use crate::person_settings::kept_sign_ins::{SIGN_IN, places_of, sign_in_of};
+use tilo_workspace_service::tl_records::{RecordCall, member};
 
 /// How long a Nextcloud login flow may stay open.
 const NEXTCLOUD_MINUTES: u64 = 20;
@@ -86,6 +91,15 @@ enum Flow {
     /// or Microsoft's own, kept as a mail account once the browser approves it.
     OauthMail {
         provider: Provider,
+        /// Stops the loopback wait.
+        stop: Option<account_credentials::LoopbackCancel>,
+    },
+    /// An app's own sign-in on its provider's page: the loopback waits for the browser, and
+    /// the grant it leaves is sealed as the app's item, its record saying so.
+    Connector {
+        /// The app the sign-in is for, whose vault item it becomes and whose record says it
+        /// finished.
+        app: String,
         /// Stops the loopback wait.
         stop: Option<account_credentials::LoopbackCancel>,
     },
@@ -143,6 +157,7 @@ const fn provider_label(provider: Provider) -> &'static str {
         Provider::Microsoft => "Microsoft",
         Provider::Icloud => "iCloud",
         Provider::Nextcloud => "Nextcloud",
+        Provider::Discord => "Discord",
         Provider::Other => "That provider",
     }
 }
@@ -168,6 +183,8 @@ fn chosen(provider: Provider, services: AccountServices) -> AccountServices {
         Provider::Google | Provider::Microsoft | Provider::Icloud | Provider::Other => {
             services.within(provider)
         }
+        // Discord names a person, nothing of their servers.
+        Provider::Discord => AccountServices::default(),
     }
 }
 
@@ -181,7 +198,10 @@ pub(super) fn signing_in(root: &Path) -> Vec<SigningIn> {
             let (provider, server) = match &entry.flow {
                 Flow::Nextcloud { server, .. } => (Provider::Nextcloud, server.clone()),
                 Flow::OauthMail { provider, .. } => (*provider, String::new()),
-                Flow::Oauth { .. } | Flow::Icloud { .. } | Flow::Sftp { .. } => return None,
+                Flow::Oauth { .. }
+                | Flow::Icloud { .. }
+                | Flow::Sftp { .. }
+                | Flow::Connector { .. } => return None,
             };
             Some(SigningIn {
                 id: entry.id.clone(),
@@ -230,6 +250,9 @@ impl crate::PersonServices {
             }
             Provider::Google | Provider::Microsoft => {
                 self.begin_oauth_mail((person, workspace, call), provider, asking)
+            }
+            Provider::Discord => {
+                Err("Discord signs in from its app, with begin-connector-sign-in".to_owned())
             }
             Provider::Icloud | Provider::Other => Err(format!(
                 "{} signs in with a password, not on its own page",
@@ -440,6 +463,153 @@ impl crate::PersonServices {
         })
     }
 
+    /// Begin an app's sign-in on its provider's own page ([`BEGIN_CONNECTOR_SIGN_IN`]): the
+    /// loopback waits for the browser, the grant it leaves is sealed in the person's vault as
+    /// the app's own item, and the app's record says the sign-in finished, so the app releases
+    /// the grant itself and asks its service who the account is.
+    ///
+    /// # Errors
+    /// The provider is not configured in this build, the app is no package id, or too many
+    /// sign-ins are already begun.
+    pub(super) async fn begin_connector_sign_in(
+        &self,
+        (person, workspace, _call): ([u8; 32], &str, Option<&tilo_actions::remote::InvokeRequest>),
+        asking: &BeginConnectorSignIn,
+    ) -> Result<ConnectorSignInStep, String> {
+        let app = asking.app.trim();
+        if app.is_empty() || app.contains('/') || app.contains(char::is_whitespace) {
+            return Err("An app is named by its package id, such as `so.tilo.discord`".into());
+        }
+        let purpose = if asking.purpose.trim().is_empty() {
+            "sign-in"
+        } else {
+            asking.purpose.trim()
+        };
+        if purpose.len() > 64 || purpose.contains('\n') {
+            return Err("A purpose is one short line, such as `sign-in`".into());
+        }
+        prune();
+        if begun().len() >= MAX_BEGUN {
+            return Err("Too many sign-ins are open here. Finish or cancel one first".into());
+        }
+        let root = self.workspace_root(workspace);
+        let store = self.cloud_credentials(&root);
+        let authorization = store
+            .begin_sign_in_for_capabilities(
+                OAuthIssuer::Discord,
+                &[account_credentials::Capability::Identity],
+                None,
+            )
+            .map_err(|error| match error {
+                account_credentials::CredentialError::NotConfigured { provider, .. } => {
+                    format!("Signing in with {provider} is not set up in this build")
+                }
+                error => error.to_string(),
+            })?;
+        let Some(stop) = authorization.canceller() else {
+            return Err(
+                "Discord's sign-in could not wait for your browser here. Try again".to_owned(),
+            );
+        };
+        let open = authorization.url().to_owned();
+        let id = tilo_oauth::random_token().map_err(|error| error.to_string())?;
+        let until_ms = now_ms().saturating_add(minutes_ms(SIGN_IN_MINUTES));
+        begun().insert(
+            id.clone(),
+            Begun {
+                id: id.clone(),
+                person,
+                root: root.clone(),
+                until_ms,
+                failed: None,
+                flow: Flow::Connector {
+                    app: app.to_owned(),
+                    stop: Some(stop),
+                },
+            },
+        );
+        // The app's record says the page it offers, written as the person who began it: its own
+        // window waits on the record, and history names who signed in.
+        // The app's own view compares a sign-in's person to `invoker.id()`, which is the text
+        // of the invoker's actor: the record keeps the same, so it shows to the person it is for.
+        let offered_as = serde_json::to_string(&tilo_actions::Actor::Member(
+            tilo_actions::MemberId::person(hex::encode(person)),
+        ))
+        .map_err(|error| error.to_string())?;
+        let offered = self
+            .record_connector_sign_in(
+                workspace,
+                person,
+                app,
+                "sign_in_offered",
+                json!({"signIn": id.clone(), "page": open.clone(), "person": offered_as}),
+            )
+            .await;
+        if let Err(reason) = offered {
+            begun().remove(&id);
+            return Err(reason);
+        }
+        wait_for_connector_sign_in(ConnectorWait {
+            workspaces: self.clone(),
+            workspace: workspace.to_owned(),
+            app: app.to_owned(),
+            purpose: purpose.to_owned(),
+            person,
+            id: id.clone(),
+            cancelled_at: until_ms,
+            authorization,
+        });
+        Ok(ConnectorSignInStep {
+            id,
+            open,
+            code: String::new(),
+        })
+    }
+
+    /// Write a sign-in's progress in `app`'s record, as the person whose sign-in it is: the
+    /// app's own actions move it, so its window, history and every agent reading the record see
+    /// the change.
+    async fn record_connector_sign_in(
+        &self,
+        workspace: &str,
+        person: [u8; 32],
+        app: &str,
+        action: &str,
+        arguments: Value,
+    ) -> Result<(), String> {
+        // A device that mounts no runtime runs no app either: no window here reads the record,
+        // and nothing is left to tell. Every other failure to write it is the sign-in's own.
+        if self.tilolang().is_none() {
+            return Ok(());
+        }
+        let Value::Object(arguments) = arguments else {
+            return Err("a sign-in's record is written with an object of arguments".into());
+        };
+        let who = hex::encode(person);
+        let address = ActionAddress::new(app.to_owned(), action.to_owned());
+        let invoker = ActionInvoker::person(who.clone());
+        let caller = tilo_actions::remote::Caller::local_app(app)
+            .acting_for(who.clone())
+            .in_workspace(workspace);
+        let context = ActionContext::default();
+        self.apply_record_action(
+            workspace,
+            RecordCall {
+                app,
+                viewer: member(tilo_actions::MemberId::person(who)),
+                invoker: &invoker,
+                caller: &caller,
+                context: &context,
+                address: &address,
+                arguments: &arguments,
+                read: false,
+            },
+        )
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    }
+
     /// Begin the sign-in a request asks for, and wake the windows following
     /// the accounts once it is listed.
     pub(super) async fn begin_account_sign_in(
@@ -469,6 +639,35 @@ impl crate::PersonServices {
         let listed = super::mail_accounts(&self.workspace_accounts(workspace).await?, root);
         self.person_settings_changed();
         Ok(listed)
+    }
+
+    /// Stop waiting for an app's sign-in ([`CANCEL_CONNECTOR_SIGN_IN`]), and say so in the app's
+    /// record as the person who began it.
+    ///
+    /// # Errors
+    /// No such sign-in was begun by this person.
+    pub(super) async fn cancel_connector_sign_in(
+        &self,
+        person: [u8; 32],
+        workspace: &str,
+        stopping: &CancelConnectorSignIn,
+    ) -> Result<Value, String> {
+        let (app, id, failed) = cancel_connector(&person, stopping)?;
+        if let Some(reason) = failed {
+            // Its record already says it failed, and stopping it changes nothing: its person
+            // hears the reason instead.
+            return Err(reason);
+        }
+        self.record_connector_sign_in(
+            workspace,
+            person,
+            &app,
+            "sign_in_cancelled",
+            json!({"signIn": id}),
+        )
+        .await?;
+        self.person_settings_changed();
+        Ok(Value::Null)
     }
 
     /// Begin connecting a cloud-storage account for `person` in `workspace`
@@ -801,7 +1000,10 @@ impl crate::PersonServices {
                     Some(authorization) => Finish::Pasted(authorization, *cloud, name.clone()),
                     None => Finish::None,
                 },
-                Flow::Sftp { .. } | Flow::Nextcloud { .. } | Flow::OauthMail { .. } => Finish::None,
+                Flow::Sftp { .. }
+                | Flow::Nextcloud { .. }
+                | Flow::OauthMail { .. }
+                | Flow::Connector { .. } => Finish::None,
             };
             drop(entries);
             finish
@@ -876,6 +1078,7 @@ impl crate::PersonServices {
                 Flow::Icloud { .. }
                 | Flow::Oauth { .. }
                 | Flow::OauthMail { .. }
+                | Flow::Connector { .. }
                 | Flow::Nextcloud { .. } => None,
             };
             drop(entries);
@@ -1069,7 +1272,7 @@ fn keep_failed(id: &str, reason: &str, until_ms: u64) {
         match &mut entry.flow {
             Flow::Nextcloud { stop, .. } => *stop = None,
             Flow::Oauth { stop, .. } | Flow::OauthMail { stop, .. } => *stop = None,
-            Flow::Icloud { .. } | Flow::Sftp { .. } => {}
+            Flow::Icloud { .. } | Flow::Sftp { .. } | Flow::Connector { .. } => {}
         }
     }
 }
@@ -1166,6 +1369,40 @@ pub(super) async fn accounts_sign_in(
                 .cancel_account_sign_in(person, &sign_in, (workspace, &root()))
                 .await,
         ),
+        connector @ (AccountsAction::BeginConnectorSignIn { .. }
+        | AccountsAction::CancelConnectorSignIn { .. }) => {
+            connector_sign_in(workspaces, (person, workspace, request), connector).await
+        }
+        _ => Err(tilo_actions::remote::ActionCallError::UnknownAction),
+    }
+}
+
+/// Answer a connector's sign-in action: begin one for an app, or stop it.
+async fn connector_sign_in(
+    workspaces: &crate::PersonServices,
+    (person, workspace, request): ([u8; 32], &str, &tilo_actions::remote::InvokeRequest),
+    asked: AccountsAction,
+) -> Result<serde_json::Value, tilo_actions::remote::ActionCallError> {
+    match asked {
+        AccountsAction::BeginConnectorSignIn { app, purpose } => {
+            let asking = BeginConnectorSignIn {
+                app,
+                purpose: purpose.unwrap_or_default(),
+            };
+            super::answer(
+                &workspaces
+                    .begin_connector_sign_in((person, workspace, Some(request)), &asking)
+                    .await,
+            )
+        }
+        AccountsAction::CancelConnectorSignIn { id } => {
+            let stopping = CancelConnectorSignIn { id };
+            super::answer(
+                &workspaces
+                    .cancel_connector_sign_in(person, workspace, &stopping)
+                    .await,
+            )
+        }
         _ => Err(tilo_actions::remote::ActionCallError::UnknownAction),
     }
 }
@@ -1195,6 +1432,36 @@ pub(super) fn cancel(person: &[u8; 32], sign_in: &str) -> Result<(), String> {
     }
     drop(entries);
     Ok(())
+}
+
+/// Stop waiting for the app's sign-in `cancel` names, answering the app it was for and the id,
+/// so its record can say it was cancelled.
+///
+/// # Errors
+/// No such sign-in was begun by this person.
+pub(super) fn cancel_connector(
+    person: &[u8; 32],
+    cancel: &CancelConnectorSignIn,
+) -> Result<(String, String, Option<String>), String> {
+    let mut entries = begun();
+    let theirs = entries
+        .get(&cancel.id)
+        .is_some_and(|entry| &entry.person == person);
+    if !theirs {
+        return Err("That sign-in was not begun here".into());
+    }
+    match entries.remove(&cancel.id) {
+        Some(entry) => {
+            let Flow::Connector { app, stop, .. } = entry.flow else {
+                return Err("That sign-in is no app's".into());
+            };
+            if let Some(stop) = stop {
+                stop.cancel();
+            }
+            Ok((app, cancel.id.clone(), entry.failed))
+        }
+        None => Err("That sign-in was not begun here".into()),
+    }
 }
 
 /// The site a drive's sign-in belongs to: where its files are read, and the
@@ -1254,6 +1521,124 @@ async fn keep_oauth_account(
 struct Grant<'a> {
     store: &'a CredentialStore,
     tokens: &'a account_credentials::TokenSet,
+}
+
+/// What a sign-in's loopback keeps while it waits for the provider's page: everything the finish
+/// needs once the person approves.
+struct ConnectorWait {
+    workspaces: Workspaces,
+    workspace: String,
+    app: String,
+    purpose: String,
+    person: [u8; 32],
+    id: String,
+    cancelled_at: u64,
+    authorization: account_credentials::Authorization,
+}
+
+/// Wait for the provider's page in the background and keep what it leaves: the grant sealed as
+/// the app's item, and its record saying how the sign-in ended.
+fn wait_for_connector_sign_in(wait: ConnectorWait) {
+    let ConnectorWait {
+        workspaces,
+        workspace,
+        app,
+        purpose,
+        person,
+        id: kept_id,
+        cancelled_at,
+        authorization,
+    } = wait;
+    tokio::spawn(async move {
+        let finished =
+            tokio::task::spawn_blocking(move || CredentialStore::finish_sign_in(authorization))
+                .await;
+        let kept = match finished {
+            Ok(Ok(tokens)) => {
+                Box::pin(keep_connector_grant(
+                    &workspaces,
+                    &workspace,
+                    &tokens,
+                    &app,
+                    &purpose,
+                ))
+                .await
+            }
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => Err("the sign-in was not read to the end".to_owned()),
+        };
+        match kept {
+            Ok(()) => {
+                begun().remove(&kept_id);
+                let written = workspaces
+                    .record_connector_sign_in(
+                        &workspace,
+                        person,
+                        &app,
+                        "sign_in_finished",
+                        json!({"signIn": kept_id}),
+                    )
+                    .await;
+                if let Err(reason) = written {
+                    tracing::warn!(%reason, "an app's sign-in finished and its record did not");
+                }
+                workspaces.person_settings_changed();
+            }
+            Err(reason) => {
+                keep_failed(&kept_id, &reason, cancelled_at);
+                // The app's own page says why it did not finish, so its person is not left
+                // waiting on a page that will not come back.
+                let written = workspaces
+                    .record_connector_sign_in(
+                        &workspace,
+                        person,
+                        &app,
+                        "sign_in_failed",
+                        json!({"signIn": kept_id.clone(), "reason": reason}),
+                    )
+                    .await;
+                if let Err(written) = written {
+                    tracing::warn!(%written, "an app's sign-in failed and its record did not");
+                }
+            }
+        }
+    });
+}
+
+/// Keep what an app's sign-in on the provider's page left: the access token sealed in the
+/// person's vault as the app's own item, tagged with the app and the purpose, so the app alone
+/// releases it and nobody is asked.
+///
+/// The write is the person's own, not the sign-in call's: a grant kept once the page came back
+/// is written after that call has answered, and an invocation covers the action it signed.
+async fn keep_connector_grant(
+    workspaces: &Workspaces,
+    workspace: &str,
+    tokens: &account_credentials::TokenSet,
+    app: &str,
+    purpose: &str,
+) -> Result<(), String> {
+    let tags = [app_tag(app), purpose_tag(purpose)];
+    let place = accounts::vault_items::Place::parse(&format!("https://{app}"))
+        .map_err(|_| format!("{app} is no app the vault keeps a secret for"))?;
+    // What the page left the app is the access token, never the grant: a workspace hands a
+    // provider's grant to no app, and the link is read once with the token.
+    let secret = Zeroizing::new(tokens.access_token.clone());
+    let item = accounts::vault_items::NewItem::new(
+        accounts::vault_items::ItemKind::Value,
+        vec![place],
+        String::new(),
+        secret.to_string(),
+    );
+    let title = format!("{app} · {}", purpose.replace(['-', '_'], " "));
+    // The person's own device writes their vault, naming itself: there is no call left to
+    // carry, since the page came back after the sign-in's call answered.
+    workspaces
+        .changing_vault(workspace, (None, None), |items| {
+            items.keep_tagged(&tags, None, item, &title)
+        })
+        .await?;
+    Ok(())
 }
 
 /// Keep a mailbox the provider's page signed in: its grant in the workspace's

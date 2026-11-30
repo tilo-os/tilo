@@ -246,6 +246,7 @@ fn task_caller() -> tilolang_tilo::publish::Caller {
         on_behalf_of: Some("ada".to_owned()),
         handed: false,
         app: None,
+        holds_connection: false,
         run: None,
     }
 }

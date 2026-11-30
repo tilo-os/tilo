@@ -9,10 +9,10 @@
 import { standingOf } from "./permissions.js";
 
 /// The gateway events the bridge needs: guilds, members, moderation, emoji, voice states,
-/// messages, reactions, and message content.
+/// messages, reactions, typing, and message content.
 /// `GUILDS|GUILD_MEMBERS|GUILD_MODERATION|GUILD_EMOJIS_AND_STICKERS|GUILD_VOICE_STATES|
-/// GUILD_MESSAGES|GUILD_MESSAGE_REACTIONS|MESSAGE_CONTENT`.
-export const INTENTS = 34_447;
+/// GUILD_MESSAGES|GUILD_MESSAGE_REACTIONS|GUILD_MESSAGE_TYPING|MESSAGE_CONTENT`.
+export const INTENTS = 36_495;
 
 /// Discord's gateway for a fresh session. `DISCORD_GATEWAY_URL` names a fake for a test.
 export const GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json";
@@ -27,7 +27,7 @@ const REFUSED_CLOSE = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
 /// Connect `client` to Discord as `token`, handing every gateway event to `onEvent`.
 ///
 /// `make`: the client factory, given so a test can replace the gateway.
-export async function connect({ make, token, onEvent, onVoice, watch, url, log = () => {} }) {
+export async function connect({ make, token, onEvent, onVoice, onTyping, watch, url, log = () => {} }) {
   const client = make ? make() : new Gateway({ log });
   if (onVoice) {
     // What Discord hands the bot when it is moved into a voice channel: the session and token a
@@ -49,6 +49,8 @@ export async function connect({ make, token, onEvent, onVoice, watch, url, log =
   client.on("threadCreate", (thread) => onEvent(discordThread(thread)));
   client.on("command", (command) => onEvent({ source: "COMMAND", payload: command }));
   client.on("layout", (guild) => onEvent(discordLayout(guild)));
+  // Someone typing in a channel: what the bridge says here as its persona for them.
+  if (onTyping) client.on("typingStart", (typing) => onTyping(typing));
   await client.login(token, url);
   if (watch) await watch();
   return client;
@@ -115,7 +117,7 @@ export function discordReaction(source, reaction, user) {
       channel_id: reaction?.message?.channelId ?? "",
       emoji: { name: reaction?.emoji?.name ?? "", id: reaction?.emoji?.id ?? "" },
       user_id: user?.id ?? "",
-      user_name: user?.username ?? "Someone",
+      user_name: user?.username ?? "",
     },
   };
 }
@@ -452,6 +454,21 @@ export class Gateway {
       case "MESSAGE_CREATE":
         this.#emit("messageCreate", messageOf(data));
         return;
+      // Someone typing: Discord says it again about every ten seconds while they type.
+      case "TYPING_START":
+        this.#emit("typingStart", {
+          channelId: String(data?.channel_id ?? ""),
+          guildId: data?.guild_id ?? null,
+          user: {
+            id: String(data?.user_id ?? ""),
+            name:
+              data?.member?.nick ||
+              data?.member?.user?.global_name ||
+              data?.member?.user?.username ||
+              "",
+          },
+        });
+        return;
       case "MESSAGE_UPDATE":
         this.#emit("messageUpdate", null, messageOf(data));
         return;
@@ -726,7 +743,8 @@ function reactionOf(data) {
 function userOf(data) {
   return {
     id: data?.user_id ?? "",
-    username: data?.member?.user?.username ?? data?.user?.username ?? "Someone",
+    // A removal names the member by id alone: no name, rather than one made up.
+    username: data?.member?.user?.username ?? data?.user?.username ?? "",
   };
 }
 

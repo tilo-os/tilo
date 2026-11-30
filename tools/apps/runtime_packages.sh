@@ -161,6 +161,56 @@ runtime_package_interpreter() {
     esac
 }
 
+# The SDK's TypeScript package whose client a bun program imports: the tree's own
+# (`sdk/typescript`), once `tilo sdk gen` wrote the API it is written against. A check or an
+# image build that already prepared one names it in `TILO_SDK_TYPESCRIPT`.
+runtime_package_js_sdk_tree() {
+    local repo=$1 root=${TILO_SDK_TYPESCRIPT:-$repo/sdk/typescript}
+    [[ -f $root/src/index.ts && -f $root/src/types/api-v1.ts ]] \
+        || runtime_package_die \
+            "$root is not a TypeScript SDK written against the API: write it with \`tools/ci/sdk-gen.sh write\`, \`sdk-gen.sh place\`, and name it in TILO_SDK_TYPESCRIPT"
+    printf '%s\n' "$root"
+}
+
+# `tilo-sdk` as a bun program imports it, bundled into the runtime with the one dependency it
+# carries: the runtime's own bun builds the SDK's sources (its TypeScript runs as it is) with
+# @noble/hashes resolved from the pinned release beside them, and the bundle keeps the addon a
+# bare `import("tilo-sdk-native")`, which the launcher's NODE_PATH resolves. Nothing of it is
+# left for an app to ship.
+runtime_package_js_sdk() {
+    local work=$1 repo archive bun sdk_tree out
+    repo=$(runtime_package_repo)
+    sdk_tree=$(runtime_package_js_sdk_tree "$repo") || return 1
+    # The interpreter `runtime_package_interpreter` installed, the one the app runs on: the
+    # release's own file is written by a zip extraction with no mode, and running it is this
+    # build's alone.
+    bun="$work/root/bin/bun"
+    [[ -x $bun ]] \
+        || runtime_package_die "no interpreter at $bun to bundle tilo-sdk with (runtime_package_interpreter runs first)"
+    # The SDK's sources beside the dependency they import, so the bundle resolves both.
+    mkdir -p "$work/sdkbuild/node_modules/@noble/hashes"
+    cp -a "$sdk_tree/src" "$work/sdkbuild/src"
+    cp -a "$sdk_tree/package.json" "$work/sdkbuild/package.json"
+    archive=$(runtime_package_fetch "$repo" noble-hashes-2.0.1.tar.gz) || return 1
+    runtime_package_extract "$archive" "$work/noble" || return 1
+    cp -a "$work/noble/package/." "$work/sdkbuild/node_modules/@noble/hashes/"
+    out="$work/sdk/node_modules/tilo-sdk"
+    mkdir -p "$out/dist"
+    HOME="$work" "$bun" build --target=bun --outfile "$out/dist/index.js" \
+        "$work/sdkbuild/src/index.ts" >&2 \
+        || runtime_package_die "could not bundle tilo-sdk into the bun runtime"
+    python3 -I - "$work/sdkbuild/package.json" "$out/package.json" <<'PY'
+import json
+import sys
+
+source = json.load(open(sys.argv[1], encoding="utf-8"))
+json.dump({"name": source["name"], "version": source["version"], "type": "module",
+           "main": "./dist/index.js"}, open(sys.argv[2], "w", encoding="utf-8"), indent=2)
+PY
+    [[ -s $out/dist/index.js ]] \
+        || runtime_package_die "the bun bundle wrote no $out/dist/index.js"
+}
+
 # The npm platform name of the addon this machine builds: what
 # sdk/typescript/native/index.js names a binary for and what
 # sdk/typescript/native/npm/ has a package of its own for.
@@ -180,20 +230,25 @@ runtime_package_strip_debug() {
         || runtime_package_die "could not strip debug info from $*"
 }
 
-# The SDKs' native parts, staged where their language finds them in the
-# bundle, so that an app the launcher starts imports the SDK from the runtime
-# instead of carrying a build of it:
+# The SDKs' native parts, and bun's SDK itself, staged where their language
+# finds them in the bundle, so that an app the launcher starts imports the SDK
+# from the runtime instead of carrying a build of it:
 #
 #   bun     <stage>/node_modules/tilo-sdk-native/{index.js,index.d.ts,
 #           package.json,tilo-sdk-native.<platform>.node,tilo-automerge-worker}
 #           bundled as lib/node_modules/…, found through NODE_PATH, which the
 #           launcher sets for a script entrypoint whose runtime carries it.
+#           <stage>/node_modules/tilo-sdk/{dist/index.js,package.json}: the
+#           SDK's client, bundled by the runtime's own bun from the tree's
+#           `sdk/typescript`, which is what `import { Tilo } from "tilo-sdk"`
+#           in a program resolves through the same NODE_PATH. Its one
+#           dependency, @noble/hashes, is bundled in, so the app ships nothing.
 #   python  <tree>/python/lib/python3.<minor>/site-packages/tilo/{…,
 #           _native.abi3.so,tilo-automerge-worker}
 #           inside the standard library include, where CPython looks for a
 #           package in its own lib directory.
 #
-# Prints the directory to bundle, or nothing when the runtime carries none.
+# Ships the directory to bundle, or nothing when the runtime carries none.
 runtime_package_sdk() {
     local name=$1 repo=$2 bin_dir=$3 tree=$4 work=$5
     local platform dir libdir pkg
@@ -211,6 +266,7 @@ runtime_package_sdk() {
             install -D -m 0755 "$bin_dir/tilo-automerge-worker" "$dir/tilo-automerge-worker"
             runtime_package_strip_debug "$dir/tilo-sdk-native.$platform.node" \
                 "$dir/tilo-automerge-worker"
+            runtime_package_js_sdk "$work" || return 1
             printf '%s\n' "$work/sdk/node_modules"
             ;;
         python)

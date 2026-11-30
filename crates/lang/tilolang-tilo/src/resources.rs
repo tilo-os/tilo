@@ -4450,6 +4450,52 @@ impl ResourceStore {
         moment
     }
 
+    /// Where the change `note` says it was made from: the resource, named by the kind it
+    /// carries (a resource no package here declares — an event, another app's record — keeps the
+    /// kind its reference names, so what was made from it still reads so).
+    fn stamp_from(&self, note: &ChangeNote) -> Option<tilo_resource_store::Origin> {
+        let from = note.from.as_ref()?;
+        let ty = if from.ty.is_empty() {
+            self.type_of_id(&id_of(from))?
+        } else {
+            from.ty.clone()
+        };
+        let kind = tilo_failure::ignored!(
+            "a type no package here loads is a kind of its own",
+            self.kind_of_type(&ty)
+        )
+        .unwrap_or(ty);
+        Some(tilo_resource_store::Origin {
+            kind,
+            id: id_of(from),
+        })
+    }
+
+    /// Who the change `note` is by: the invoker it names (a migration's app writes as the person
+    /// whose device runs it, so their undo takes the carrying back as one step), else the reader
+    /// of the page that wrote it, else the person at this device where the platform itself writes.
+    fn stamp_invoker(&self, note: &ChangeNote, migration: bool) -> String {
+        note.invoker
+            .as_ref()
+            .map(|invoker| match invoker {
+                Actor::App(_) if migration => self
+                    .inner
+                    .writer
+                    .borrow()
+                    .as_ref()
+                    .map_or_else(|| Stamp::by(invoker), Stamp::by),
+                _ => Stamp::by(invoker),
+            })
+            .or_else(|| self.inner.serving_invoker.borrow().clone())
+            .unwrap_or_else(|| {
+                PLATFORM_WRITES
+                    .contains(&note.action.as_str())
+                    .then(|| self.inner.writer.borrow().as_ref().map(Stamp::by))
+                    .flatten()
+                    .unwrap_or_default()
+            })
+    }
+
     /// The stamp a commit of `note` carries: the action, who invoked it and when, and what the
     /// versions it makes say of it on every replica (what it was made from, the run it is a
     /// step of, who proposed it).
@@ -4498,25 +4544,7 @@ impl ResourceStore {
             })
             .or(burst)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let actor_text = Stamp::by;
-        let from = note.from.as_ref().and_then(|from| {
-            let ty = if from.ty.is_empty() {
-                self.type_of_id(&id_of(from))?
-            } else {
-                from.ty.clone()
-            };
-            // A resource no package here declares (an event, another app's record) is named by
-            // the kind its reference carries, so what was made from it still reads so.
-            let kind = tilo_failure::ignored!(
-                "a type no package here loads is a kind of its own",
-                self.kind_of_type(&ty)
-            )
-            .unwrap_or(ty);
-            Some(tilo_resource_store::Origin {
-                kind,
-                id: id_of(from),
-            })
-        });
+        let from = self.stamp_from(note);
         // A scenario's writes are the package's seed data, under the verb every store admits
         // for it.
         // What opening a resource, or closing a window of it, does is the platform's run, under
@@ -4537,33 +4565,7 @@ impl ResourceStore {
             verb,
             // A step of another action says which action was invoked.
             invoked: note.invoked.clone().unwrap_or_default(),
-            invoker: note
-                .invoker
-                .as_ref()
-                .map(|invoker| {
-                    // A migration is the platform bringing a package's document up to date on
-                    // this device, not an action someone invoked: its change is the person
-                    // whose device runs it, as the platform's other own writes are, so their
-                    // undo takes the carrying back as one step.
-                    match invoker {
-                        Actor::App(_) if migration => self
-                            .inner
-                            .writer
-                            .borrow()
-                            .as_ref()
-                            .map_or_else(|| actor_text(invoker), actor_text),
-                        _ => actor_text(invoker),
-                    }
-                })
-                // A write a page's reader made is theirs, not the person at this device's.
-                .or_else(|| self.inner.serving_invoker.borrow().clone())
-                .unwrap_or_else(|| {
-                    PLATFORM_WRITES
-                        .contains(&note.action.as_str())
-                        .then(|| self.inner.writer.borrow().as_ref().map(actor_text))
-                        .flatten()
-                        .unwrap_or_default()
-                }),
+            invoker: self.stamp_invoker(note, migration),
             acted_for,
             invocation,
             membership: Vec::new(),

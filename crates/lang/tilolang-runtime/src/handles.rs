@@ -158,6 +158,10 @@ pub struct ViewState {
     /// an answer another turn reads again ([`crate::runtime::Reading`]), so a collection it
     /// filters is the field it reads, which no item's own read names.
     pub decides: bool,
+    /// Whether the run decides a requirement for the program this device's daemon launched for
+    /// the person who holds the action's app's connection, as its host verified: what
+    /// `invoker.holds_connection()` reads while the requirement runs before the action does.
+    pub holds_connection: bool,
     /// When the time it read (`today` in a query or a filter) next reads differently, in
     /// seconds since 1970 (UTC): it runs again then. `None` when it read no time.
     pub changes_at: Option<i64>,
@@ -191,6 +195,7 @@ impl ViewState {
             person_reads: false,
             reads: Vec::new(),
             decides: false,
+            holds_connection: false,
             changes_at: None,
             colls: Vec::new(),
             listings: Vec::new(),

@@ -746,6 +746,11 @@ if ((wants_engine)) && [[ -x $engine_tree/tilo-chromium-host ]]; then
     "$bin/app" --offline-store "$TILO_APPS_DATA_DIR" runtime pin "$engine_version" >/dev/null
 fi
 
+# The runtime this session baked is the one its apps were built against and name: pinned
+# while they install, so a collection after an install — a runtime package's, whose payload is
+# hundreds of megabytes — keeps it for them.
+"$bin/app" --offline-store "$TILO_APPS_DATA_DIR" runtime pin "$runtime_version" >/dev/null
+
 # A package pins the modules of the apps it uses and leaves them out: each installs after them.
 if ((${#install_tapps[@]})); then
     install_order=$(python3 -I "$repo_root/tools/apps/tapp_install_order.py" "${install_tapps[@]}") \

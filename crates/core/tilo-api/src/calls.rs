@@ -325,6 +325,14 @@ impl Calls {
     /// # Errors
     /// No daemon answers, or it serves this account no workspace.
     pub async fn connect(socket: Option<&Path>, workspace: Option<&str>) -> Result<Self> {
+        // A program the launcher started as the app is admitted by the proof on its collaboration
+        // connection, once, for the whole process.
+        attach_executing_peer();
+        // The connection is opened as the launcher handed it, with nothing settled on it: a
+        // program is proved to be the app on its collaboration connection, the one the launcher
+        // made for it alone ([`attach_executing_peer`]), and the daemon's native endpoint answers
+        // this one as the app its launch names. A handshake waited for here is one no daemon
+        // sends, and a program that waits for it never reaches its workspace.
         let handed = (socket.is_none() && tilo_action_line::handed::was_handed())
             .then(|| {
                 tilo_action_line::handed::connection().ok_or_else(|| {
@@ -1777,6 +1785,30 @@ async fn settled(
     }
 }
 
+/// Settle the process binding on the collaboration service a launcher named, and keep the
+/// connection for the process's life: the daemon admits this program's calls as the app only
+/// after the proof, and the connection it was made on stays open while the app runs. A program
+/// the launcher did not mark executing, or one handed no collaboration service, settles nothing.
+#[cfg(target_os = "linux")]
+fn attach_executing_peer() {
+    use std::sync::OnceLock;
+    static HELD: OnceLock<Option<std::os::unix::net::UnixStream>> = OnceLock::new();
+    HELD.get_or_init(|| {
+        if std::env::var(runtime_portal::process_binding::ENV).as_deref() != Ok("1") {
+            return None;
+        }
+        // SAFETY: the launcher made this descriptor for this process alone, and this is its one
+        // owner.
+        let owned = unsafe { runtime_portal::take_service_fd("collab") }?;
+        let mut stream = std::os::unix::net::UnixStream::from(owned);
+        runtime_portal::process_binding::complete(&mut stream).ok()?;
+        Some(stream)
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn attach_executing_peer() {}
+
 /// A connection to the daemon at `socket`, else this computer's.
 fn connected(socket: Option<&Path>) -> Result<tilo_files::native::socket::Stream> {
     let socket = match socket {
@@ -1790,6 +1822,49 @@ fn connected(socket: Option<&Path>) -> Result<tilo_files::native::socket::Stream
             socket.display()
         )
     })
+}
+
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod binding_tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    /// The host's side of the process binding: it challenges the app and answers the proof's
+    /// receipt once the challenge came back.
+    fn a_host_challenging(host: UnixStream, challenge: [u8; 32]) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            let mut host = host;
+            host.set_read_timeout(Some(Duration::from_secs(10)))
+                .expect("a read bound");
+            host.write_all(&runtime_portal::process_binding::MAGIC)
+                .expect("the magic");
+            host.write_all(&challenge).expect("the challenge");
+            let mut answer = [0u8; 32];
+            host.read_exact(&mut answer)
+                .expect("the app answers the challenge on the connection it was handed");
+            assert_eq!(answer, challenge);
+            host.write_all(&[1]).expect("the receipt");
+        })
+    }
+
+    #[test]
+    fn a_program_the_launcher_started_as_the_app_answers_the_daemons_binding() {
+        use std::os::fd::AsRawFd as _;
+
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set(runtime_portal::process_binding::ENV, "1");
+        let challenge = [7u8; 32];
+        let (host, app) = UnixStream::pair().expect("a socket pair");
+        env.set("TILO_SVC_COLLAB_FD", app.as_raw_fd().to_string());
+        // The attach takes the descriptor; this test hands it over and must not close it.
+        std::mem::forget(app);
+        let answering = a_host_challenging(host, challenge);
+        attach_executing_peer();
+        answering.join().expect("the daemon's side");
+    }
 }
 
 /// The agent surface over `provider` in `workspace`, as `person`. It starts no task's host of

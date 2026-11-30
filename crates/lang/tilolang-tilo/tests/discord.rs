@@ -13,13 +13,32 @@ const DISCORD_IDS: &str = include_str!("../../../../apps/tl/discord/app.ids");
 const CHAT: &str = include_str!("../../../../apps/tl/chat/app.tl");
 const CHAT_IDS: &str = include_str!("../../../../apps/tl/chat/app.ids");
 const CHAT_APP: &str = "so.tilo.chat";
-const APP: &str = "so.tilo.discord.preview";
+const APP: &str = "so.tilo.discord";
 /// The item the person's token was put in, as the vault addresses it: 32 hexadecimal digits.
 const ITEM: &str = "vault.item:0123456789abcdef0123456789abcdef";
 
-/// The bridge as the workspace sees it: the app's own program, which alone answers the setup.
+/// The bridge's program, which alone answers the setup: [`invoke`] calls as it the way the host
+/// admits that program.
 fn bridge() -> Actor {
     Actor::App(tilo_member_types::AppId::new(APP))
+}
+
+/// Invoke `action` as `who`. The bridge calls as the host admits its program: Ada, who set
+/// Discord up and so holds its connection, acting through the app from the program the daemon
+/// launched for her, with that launch's attestation verified.
+fn invoke(
+    runtime: &tilolang_runtime::Runtime,
+    who: &Actor,
+    action: (&str, Vec<Value>),
+) -> Result<InvokeOutcome, tilolang_runtime::RuntimeError> {
+    if *who == bridge() {
+        let launched = tilolang_runtime::Through {
+            app: APP,
+            holds_connection: true,
+        };
+        return runtime.invoke_admitted_through(&person("ada"), Some(launched), action, None);
+    }
+    runtime.invoke_action(who, action)
 }
 
 /// The field `name` of `at`, as the app declares it.
@@ -59,10 +78,7 @@ fn run(
     args: Vec<Value>,
 ) -> Result<InvokeOutcome, String> {
     let action = action(replica, name);
-    replica
-        .host
-        .runtime()
-        .invoke_action(who, (action.as_str(), args))
+    invoke(replica.host.runtime(), who, (action.as_str(), args))
         .map_err(|error| format!("{error:?}"))
 }
 
@@ -100,6 +116,179 @@ fn workspace() -> (Replica, ResourceRef) {
     };
     ada.commit();
     (ada, account)
+}
+
+/// The bridge's program says when it last reached the workspace, and only the bridge says so:
+/// what the app's own read answers, so a walk of the app fails when the program never ran.
+#[test]
+fn the_bridge_says_it_runs_and_nobody_else_does() {
+    let (ada, _) = workspace();
+    let root = ada.host.root_of(APP).expect("the app's own root");
+    let at = "2026-11-27T12:00:00Z";
+    match run(
+        &ada,
+        &bridge(),
+        "bridge_ran",
+        vec![Value::resource(&root), Value::text(at)],
+    ) {
+        Ok(InvokeOutcome::Done(_)) => {}
+        other => panic!("the bridge says it runs: {other:?}"),
+    }
+    ada.commit();
+    assert_eq!(text(&ada.host, &root, "bridge_at"), at);
+    was_refused(
+        &run(
+            &ada,
+            &person("ada"),
+            "bridge_ran",
+            vec![Value::resource(&root), Value::text("2026-11-27T12:00:01Z")],
+        ),
+        "Only the bridge says that it runs",
+    );
+    assert_eq!(
+        text(&ada.host, &root, "bridge_at"),
+        at,
+        "a person's call changes nothing"
+    );
+}
+
+/// The bridge is the program the daemon launched for the connection's holder, told apart only by
+/// the launch the host verified. Bo, who does not moderate, pressing in Discord's window goes
+/// through the app too, and reaches neither what only the bridge says nor what only the bridge or
+/// a moderator changes; a program of the app the host attested no launch of is refused, even one
+/// acting for the holder, and so is the app by itself.
+#[test]
+fn only_the_attested_program_is_the_bridge() {
+    let (ada, account) = workspace();
+    let root = ada.host.root_of(APP).expect("the app's own root");
+    let meta = ada.host.package(APP).expect("the package").meta;
+    let call = |who: &Actor, through: Option<tilolang_runtime::Through<'_>>, name: &str, args| {
+        let action = fixtures::action_id(&meta, name);
+        let runtime = ada.host.runtime();
+        match through {
+            Some(through) if through.holds_connection => {
+                runtime.invoke_admitted_through(who, Some(through), (action.as_str(), args), None)
+            }
+            Some(through) => {
+                runtime.invoke_pressed_through(who, Some(through), (action.as_str(), args), None)
+            }
+            None => runtime.invoke_action(who, (action.as_str(), args)),
+        }
+    };
+    let ran = |at: &str| vec![Value::resource(&root), Value::text(at)];
+    let block = || vec![Value::resource(&account), Value::text("3001")];
+    let window = tilolang_runtime::Through::app(APP);
+
+    // Bo's press in the window is Bo's, through the app: not the bridge.
+    was_refused(
+        &call(
+            &person("bo"),
+            Some(window),
+            "bridge_ran",
+            ran("2026-11-27T12:00:00Z"),
+        ),
+        "Only the bridge says that it runs",
+    );
+    was_refused(
+        &call(&person("bo"), Some(window), "block_persona", block()),
+        "Only the workspace's moderators block a Discord account",
+    );
+    // A process of the app acting for Ada, with no launch the host verified, is not the bridge,
+    // and neither is the app by itself.
+    let unattested = |who: &Actor, name: &str, args| {
+        let action = fixtures::action_id(&meta, name);
+        ada.host.runtime().invoke_admitted_through(
+            who,
+            Some(tilolang_runtime::Through::app(APP)),
+            (action.as_str(), args),
+            None,
+        )
+    };
+    was_refused(
+        &unattested(&person("ada"), "bridge_ran", ran("2026-11-27T12:00:01Z")),
+        "Only the bridge says that it runs",
+    );
+    was_refused(
+        &unattested(&person("bo"), "block_persona", block()),
+        "Only the workspace's moderators block a Discord account",
+    );
+    was_refused(
+        &call(
+            &Actor::App(tilo_member_types::AppId::new(APP)),
+            None,
+            "bridge_ran",
+            ran("2026-11-27T12:00:02Z"),
+        ),
+        "Only the bridge says that it runs",
+    );
+    ada.commit();
+    assert_eq!(
+        text(&ada.host, &root, "bridge_at"),
+        "",
+        "no refused call wrote"
+    );
+
+    // The program launched for Ada's connection is the bridge, and carries a block there.
+    let launched = tilolang_runtime::Through {
+        app: APP,
+        holds_connection: true,
+    };
+    allowed(&call(
+        &person("ada"),
+        Some(launched),
+        "bridge_ran",
+        ran("2026-11-27T12:00:03Z"),
+    ));
+    allowed(&call(
+        &person("ada"),
+        Some(launched),
+        "block_persona",
+        block(),
+    ));
+    ada.commit();
+    assert_eq!(text(&ada.host, &root, "bridge_at"), "2026-11-27T12:00:03Z");
+}
+
+/// The bridge's call as the workspace's API carries it out, its requirement decided before it runs: the
+/// caller the host verified as the launched program passes, and the same person through the app
+/// without that verification is refused there, before anything is written.
+#[test]
+fn the_api_decides_the_bridges_requirement_for_the_caller_it_admitted() {
+    let (ada, _) = workspace();
+    let root = ada.host.root_of(APP).expect("the app's own root");
+    let meta = ada.host.package(APP).expect("the package").meta;
+    let action = fixtures::action_id(&meta, "bridge_ran");
+    let kind = tilolang_tilo::meta::MetaExt::kind_of(&meta, "Accounts");
+    let resource = root.id_string();
+    let plan = |holds_connection: bool, at: &str| {
+        let caller = tilolang_tilo::publish::Caller {
+            actor: person("ada"),
+            agent: false,
+            on_behalf_of: None,
+            handed: false,
+            app: Some(APP.to_owned()),
+            holds_connection,
+            run: None,
+        };
+        ada.carry_out(&tilolang_tilo::publish::PlanRequest {
+            app: APP,
+            kind: &kind,
+            action_id: &action,
+            resource: Some(&resource),
+            args: json!({ "at": at }).as_object().unwrap(),
+            caller: Some(&caller),
+            from: None,
+        })
+    };
+
+    was_refused(
+        &plan(false, "2026-11-27T12:00:04Z"),
+        "Only the bridge says that it runs",
+    );
+    assert_eq!(text(&ada.host, &root, "bridge_at"), "");
+    plan(true, "2026-11-27T12:00:05Z").expect("the launched program's call runs");
+    ada.commit();
+    assert_eq!(text(&ada.host, &root, "bridge_at"), "2026-11-27T12:00:05Z");
 }
 
 /// A press of `find_servers` asks the bridge's program for the bot's servers and says nothing
@@ -311,21 +500,13 @@ fn only_the_workspaces_moderators_set_a_server_up() {
 
 /// Every setup answer is the bridge's alone: a person's call of one is refused with the reason.
 fn refused_bridge_steps(ada: &Replica, account: &ResourceRef) {
-    let digest = "0".repeat(64);
-    let steps: [(&str, Vec<Value>); 5] = [
+    let steps: [(&str, Vec<Value>); 4] = [
         ("keep_token", vec![Value::text(ITEM)]),
         ("found_servers", vec![Value::List(vec![])]),
         ("found_channels", vec![Value::List(vec![])]),
         (
             "setup_failed",
             vec![Value::text("Discord could not be reached.")],
-        ),
-        (
-            "start_sign_in",
-            vec![
-                Value::text("https://discord.com/oauth2/authorize?client_id=1"),
-                Value::text(digest.as_str()),
-            ],
         ),
     ];
     for (step, args) in steps {
@@ -415,8 +596,6 @@ fn a_link_offer_opens_once_for_its_holder_until_it_runs_out() {
         matches!(&refused, Err(why) if why.contains("ran out after ten minutes")),
         "{refused:?}"
     );
-
-    a_sign_in_offer_is_its_starters(&ada, &account);
 }
 
 /// A `/link` offer opens for the person holding its code, once: the record keeps the digest of the
@@ -448,6 +627,18 @@ fn the_offer_opens_once_for_its_holder(
     assert!(
         matches!(&refused, Err(why) if why.contains("was already used or has run out")),
         "{refused:?}"
+    );
+
+    // Linking is the person's own act: their agent, holding the same proof, links nobody.
+    let by_agent = run(
+        ada,
+        &Actor::from(tilolang_tilo::runtime::ids::MemberId::agent("scout", "ada")),
+        "complete_link",
+        vec![Value::resource(account), Value::text(proof)],
+    );
+    assert!(
+        matches!(&by_agent, Err(why) if why.contains("never by their agent")),
+        "{by_agent:?}"
     );
 
     // The holder links: the Discord account is theirs here, and the code and its proof are not
@@ -489,65 +680,6 @@ fn the_offer_opens_once_for_its_holder(
     assert!(
         records(&ada.host, account, "link_offers").is_empty(),
         "the offer is used up"
-    );
-}
-
-/// An offer that started in Tilo belongs to whoever started it: another member is refused.
-fn a_sign_in_offer_is_its_starters(ada: &Replica, account: &ResourceRef) {
-    // An offer that started in Tilo belongs to whoever started it: another member is refused.
-    ada.host.set_clock(|| "2026-11-24T09:20:00Z".to_owned());
-    match run(
-        ada,
-        &person("ada"),
-        "ask_token",
-        vec![Value::resource(account)],
-    ) {
-        Ok(InvokeOutcome::Done(_)) => {}
-        other => panic!("ada asks for the token: {other:?}"),
-    }
-    ada.commit();
-    let press = text(&ada.host, account, "setup_ask");
-    let state = digest("the consent page's state");
-    match run(
-        ada,
-        &bridge(),
-        "start_sign_in",
-        vec![
-            Value::resource(account),
-            Value::text(press.as_str()),
-            Value::text("https://discord.com/oauth2/authorize?client_id=1&state=x"),
-            Value::text(state.as_str()),
-        ],
-    ) {
-        Ok(InvokeOutcome::Done(_)) => {}
-        other => panic!("the bridge starts the sign-in: {other:?}"),
-    }
-    let theirs = digest("ada's consent code");
-    match run(
-        ada,
-        &bridge(),
-        "offer_sign_in",
-        vec![
-            Value::resource(account),
-            Value::text(digest(&theirs).as_str()),
-            Value::text("2000"),
-            Value::text("ada_on_discord"),
-            Value::text(state.as_str()),
-        ],
-    ) {
-        Ok(InvokeOutcome::Done(_)) => {}
-        other => panic!("the bridge offers the signed-in account: {other:?}"),
-    }
-    ada.commit();
-    let refused = run(
-        ada,
-        &person("bo"),
-        "complete_link",
-        vec![Value::resource(account), Value::text(theirs.as_str())],
-    );
-    assert!(
-        matches!(&refused, Err(why) if why.contains("started by another account")),
-        "{refused:?}"
     );
 }
 
@@ -607,34 +739,6 @@ fn the_servers_setup_and_layout_are_the_workspaces_moderators_to_change() {
     denied(
         &joined,
         "Only the workspace's moderators connect a Discord server",
-    );
-
-    let sign_in = as_who(
-        &ada,
-        &ben,
-        "set_sign_in",
-        vec![
-            discord.clone(),
-            Value::text("https://discord.com/oauth2/authorize?client_id=1&scope=identify"),
-        ],
-    );
-    denied(
-        &sign_in,
-        "Only the workspace's moderators set up signing in with Discord",
-    );
-
-    let mo = as_who(
-        &ada,
-        &person("mo"),
-        "set_sign_in",
-        vec![
-            discord.clone(),
-            Value::text("https://discord.com/oauth2/authorize?client_id=1&scope=identify"),
-        ],
-    );
-    assert!(
-        matches!(mo, Ok(InvokeOutcome::Done(_))),
-        "a moderator sets the consent page: {mo:?}"
     );
 
     let unlink = as_who(
@@ -923,9 +1027,11 @@ fn as_who(
     args: Vec<Value>,
 ) -> Result<InvokeOutcome, tilolang_runtime::RuntimeError> {
     let meta = r.host.package(APP).unwrap().meta;
-    r.host
-        .runtime()
-        .invoke_action(who, (fixtures::action_id(&meta, action).as_str(), args))
+    invoke(
+        r.host.runtime(),
+        who,
+        (fixtures::action_id(&meta, action).as_str(), args),
+    )
 }
 
 /// Call an outbound action as `who`, with the call the bridge's program writes as its JSON.
@@ -1017,7 +1123,8 @@ fn connected_with(only: Option<&str>, mirror_channels: bool) -> (Replica, Resour
     );
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     let meta = ada.host.package(APP).unwrap().meta;
-    let done = |action: &str, args: Vec<Value>| match ada.host.runtime().invoke_action(
+    let done = |action: &str, args: Vec<Value>| match invoke(
+        ada.host.runtime(),
         &person("ada"),
         (fixtures::action_id(&meta, action).as_str(), args),
     ) {
@@ -1025,7 +1132,8 @@ fn connected_with(only: Option<&str>, mirror_channels: bool) -> (Replica, Resour
         other => panic!("{action}: {other:?}"),
     };
     // Joining a Tilo resource to its Discord id is the bridge's own work.
-    let by_bridge = |action: &str, args: Vec<Value>| match ada.host.runtime().invoke_action(
+    let by_bridge = |action: &str, args: Vec<Value>| match invoke(
+        ada.host.runtime(),
         &bridge(),
         (fixtures::action_id(&meta, action).as_str(), args),
     ) {
@@ -1073,11 +1181,11 @@ fn mirrored() -> (Replica, ResourceRef) {
     let (ada, account) = connected_with(None, true);
     let meta = ada.host.package(APP).unwrap().meta;
     let discord = Value::resource(&account);
-    let done = |who: &Actor, action: &str, args: Vec<Value>| match ada
-        .host
-        .runtime()
-        .invoke_action(who, (fixtures::action_id(&meta, action).as_str(), args))
-    {
+    let done = |who: &Actor, action: &str, args: Vec<Value>| match invoke(
+        ada.host.runtime(),
+        who,
+        (fixtures::action_id(&meta, action).as_str(), args),
+    ) {
         Ok(InvokeOutcome::Done(_)) => {}
         other => panic!("{action}: {other:?}"),
     };
@@ -1398,10 +1506,7 @@ fn run_in(
 ) -> Result<InvokeOutcome, String> {
     let meta = replica.host.package(app).expect("the package").meta;
     let action = fixtures::action_id(&meta, name);
-    replica
-        .host
-        .runtime()
-        .invoke_action(who, (action.as_str(), args))
+    invoke(replica.host.runtime(), who, (action.as_str(), args))
         .map_err(|error| format!("{error:?}"))
 }
 
@@ -1717,5 +1822,109 @@ fn what_the_bridge_hands_a_call_is_the_shape_its_actions_read() {
             }),
         ),
         "A Discord permission does not read",
+    );
+}
+
+/// A sign-in with Discord the workspace's own sign-in runs is written in the record as the
+/// person it is for, finished and stopped by that person alone, and the bridge links the account
+/// a finished one vouches for: only the bridge completes it, and the link is the person's.
+#[test]
+fn a_sign_in_is_the_persons_and_only_the_bridge_completes_it() {
+    let (ada, account) = workspace();
+    ada.host.set_clock(|| "2026-11-24T09:00:00Z".to_owned());
+    let done = |who: &Actor, action: &str, args: Vec<Value>| match run(&ada, who, action, args) {
+        Ok(InvokeOutcome::Done(_)) => {}
+        other => panic!("{action} as {who:?}: {other:?}"),
+    };
+    let refused = |who: &Actor, action: &str, args: Vec<Value>| match run(&ada, who, action, args) {
+        Ok(InvokeOutcome::Done(_)) => panic!("{action} as {who:?} is refused"),
+        Err(why) => why,
+        other => panic!("{action}: {other:?}"),
+    };
+
+    // The workspace's sign-in offers the page as the person who began it: the record names
+    // them as the language names an actor, the text of its id.
+    let ada_as = serde_json::to_string(&person("ada")).unwrap();
+    done(
+        &person("ada"),
+        "sign_in_offered",
+        vec![
+            Value::resource(&account),
+            Value::text("s1"),
+            Value::text("https://discord.com/oauth2/authorize?client_id=1"),
+            Value::text(&ada_as),
+        ],
+    );
+    ada.commit();
+    // Nobody else writes their sign-in, finishes it, or stops it.
+    refused(
+        &person("bo"),
+        "sign_in_offered",
+        vec![
+            Value::resource(&account),
+            Value::text("s2"),
+            Value::text("https://discord.com/oauth2/authorize?client_id=1"),
+            Value::text(&ada_as),
+        ],
+    );
+    refused(
+        &person("bo"),
+        "sign_in_finished",
+        vec![Value::resource(&account), Value::text("s1")],
+    );
+    // It finished: the bridge alone completes it, and the link is Ada's.
+    done(
+        &person("ada"),
+        "sign_in_finished",
+        vec![Value::resource(&account), Value::text("s1")],
+    );
+    ada.commit();
+    refused(
+        &person("ada"),
+        "complete_sign_in",
+        vec![
+            Value::resource(&account),
+            Value::text("s1"),
+            Value::text("3001"),
+            Value::text("ada_on_discord"),
+        ],
+    );
+    done(
+        &bridge(),
+        "complete_sign_in",
+        vec![
+            Value::resource(&account),
+            Value::text("s1"),
+            Value::text("3001"),
+            Value::text("ada_on_discord"),
+            Value::text("Ada on Discord"),
+            Value::text("abc"),
+        ],
+    );
+    ada.commit();
+    let linked = ada
+        .host
+        .runtime()
+        .read(&account, "links")
+        .expect("the links");
+    let Value::List(links) = linked else {
+        panic!("the links are a list: {linked:?}");
+    };
+    assert_eq!(links.len(), 1, "one link: {links:?}");
+    let Value::Ref(link) = &links[0] else {
+        panic!("a link is a resource: {:?}", links[0]);
+    };
+    // The link names the person as the app names an actor, as every link of the app does.
+    assert_eq!(
+        ada.host.runtime().read(&link.target, "person").unwrap(),
+        Value::text(&ada_as),
+        "the link is the person the sign-in was for"
+    );
+    assert_eq!(
+        ada.host
+            .runtime()
+            .read(&link.target, "discord_user")
+            .unwrap(),
+        Value::text("3001")
     );
 }

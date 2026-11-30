@@ -563,6 +563,28 @@ pub enum AccountsAction {
         #[param("The app whose connection it is.")]
         app: String,
     },
+    /// Begin signing in to an app's outside service
+    ///
+    /// Signs in at the app's outside service on that provider's own page, answering where the
+    /// person's browser goes. The grant it leaves is sealed in the person's vault as the app's
+    /// own, and the app's record says the sign-in finished so the app releases it. Only the
+    /// person asks it, from that app.
+    #[effect(kind = "undoable", returns = ConnectorSignInStep)]
+    BeginConnectorSignIn {
+        #[param("The app the sign-in is for.")]
+        app: String,
+        #[param("What the app keeps the grant for, as the vault item's purpose.")]
+        purpose: Option<String>,
+    },
+    /// Stop waiting for an app's sign-in
+    ///
+    /// Stops waiting for a sign-in begun with `begin-connector-sign-in`, and the app's record
+    /// says it was cancelled.
+    #[effect(kind = "undoable")]
+    CancelConnectorSignIn {
+        #[param("The sign-in's id, as beginning it answered.", name = "id")]
+        id: String,
+    },
 }
 
 /// Each action's id, as its declaration in [`AccountsAction`] names it.
@@ -583,7 +605,9 @@ ids! {
     CONNECT_ACCOUNT, FINISH_CONNECT_ACCOUNT,
     ADD_WEBSITE_SESSION,
     FORGET_CONNECTED_ACCOUNT,
-    HOLD_CONNECTION
+    HOLD_CONNECTION,
+    BEGIN_CONNECTOR_SIGN_IN,
+    CANCEL_CONNECTOR_SIGN_IN
 }
 
 /// The declaration of the action `action`, when it is one of [`AccountsAction`].
@@ -837,6 +861,10 @@ pub enum Provider {
     /// Any other mail provider: an address and its password.
     #[default]
     Other,
+    /// Discord, signed in on its own page with `identify`: which account a person is, for the
+    /// app that bridges a Discord server. Feeds no account Settings lists. Last: a compact
+    /// encoding names a variant by its place, and an added one goes at the end.
+    Discord,
 }
 
 impl Provider {
@@ -861,6 +889,7 @@ impl Provider {
             Self::Microsoft => "microsoft",
             Self::Icloud => "icloud",
             Self::Nextcloud => "nextcloud",
+            Self::Discord => "discord",
             Self::Other => "other",
         }
     }
@@ -869,7 +898,10 @@ impl Provider {
     /// ([`BEGIN_SIGN_IN`]) rather than with a password.
     #[must_use]
     pub const fn signs_in_on_its_page(self) -> bool {
-        matches!(self, Self::Google | Self::Microsoft | Self::Nextcloud)
+        matches!(
+            self,
+            Self::Google | Self::Microsoft | Self::Nextcloud | Self::Discord
+        )
     }
 
     /// The services an account of this provider can feed.
@@ -890,6 +922,13 @@ impl Provider {
                 mail: false,
                 calendar: true,
                 files: true,
+            },
+            // Discord names a person, nothing of their servers: an account of its own would
+            // feed nothing Settings lists.
+            Self::Discord => AccountServices {
+                mail: false,
+                calendar: false,
+                files: false,
             },
         }
     }
@@ -1187,6 +1226,41 @@ pub struct HostKeyStep {
     /// The server presents another key than the one the account trusts. The
     /// account is never sent a password; the person can only leave it be.
     pub changed: bool,
+}
+
+/// A sign-in to begin for an app ([`BEGIN_CONNECTOR_SIGN_IN`]): its outside service's page,
+/// signed in with `identify` alone. The grant it leaves is the app's, sealed in the vault where
+/// the app releases it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BeginConnectorSignIn {
+    /// The app the sign-in is for (`so.tilo.discord`): the vault item's owner, and the record
+    /// the sign-in's progress is written in.
+    pub app: String,
+    /// What the app keeps the grant for (`sign-in`), as the vault item's purpose.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub purpose: String,
+}
+
+/// Where a person's browser goes to sign in for an app ([`BEGIN_CONNECTOR_SIGN_IN`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorSignInStep {
+    /// The sign-in's id, as [`CANCEL_CONNECTOR_SIGN_IN`] and [`SUBMIT_SIGN_IN_CODE`] name it.
+    pub id: String,
+    /// The provider's page to open.
+    pub open: String,
+    /// What the sign-in waits for beyond the browser, in words the person reads; empty when
+    /// the page redirects back by itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub code: String,
+}
+
+/// An app's sign-in to stop waiting for ([`CANCEL_CONNECTOR_SIGN_IN`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelConnectorSignIn {
+    pub id: String,
 }
 
 /// An issuer an app describes, to connect a person's account there ([`CONNECT_ACCOUNT`]): its

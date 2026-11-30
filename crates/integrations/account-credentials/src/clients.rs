@@ -85,6 +85,7 @@ pub struct ClientTable {
     pub google: ClientEntry,
     pub microsoft: ClientEntry,
     pub dropbox: ClientEntry,
+    pub discord: ClientEntry,
     pub spotify: ClientEntry,
     pub openai: ClientEntry,
     pub github: ClientEntry,
@@ -214,6 +215,16 @@ static BUILT_IN: ClientTable = ClientTable {
         },
         ..ClientEntry::NONE
     },
+    // Discord's developer portal, OAuth2 client (authorization code with PKCE): who the person
+    // is, and nothing of their servers. Tilo carries no id of its own here; a build or a run
+    // names one in `TILO_OAUTH_DISCORD_CLIENT_ID`.
+    discord: ClientEntry {
+        scopes: Scopes {
+            identity: &["identify"],
+            ..Scopes::NONE
+        },
+        ..ClientEntry::NONE
+    },
     // Hugging Face OAuth app, public client (no secret). Registered redirect URIs:
     // http://localhost/callback and http://127.0.0.1/callback; Hugging Face accepts any port on a
     // loopback redirect. Its scopes allow reading the person's profile and the gated models they
@@ -241,6 +252,7 @@ impl ClientTable {
             OAuthIssuer::Google => &self.google,
             OAuthIssuer::Microsoft => &self.microsoft,
             OAuthIssuer::Dropbox => &self.dropbox,
+            OAuthIssuer::Discord => &self.discord,
             OAuthIssuer::Spotify => &self.spotify,
             OAuthIssuer::OpenAi => &self.openai,
             OAuthIssuer::GitHub => &self.github,
@@ -483,6 +495,32 @@ mod tests {
             let google = table.registration(OAuthCloud::GoogleDrive).unwrap();
             assert_eq!(google.client_id, "from-env");
             assert_eq!(google.secret(), Some("secret-from-env"));
+        }
+
+        phase discord_signs_in_with_identify_alone;
+        {
+            let table = ClientTable::defaults();
+            let mut env = tilo_test_env::ScopedEnv::new();
+            env.remove("TILO_OAUTH_DISCORD_CLIENT_ID")
+                .remove("TILO_OAUTH_DISCORD_CLIENT_SECRET");
+            // A build brings its own registration, as one does for ChatGPT's and GitHub's: the
+            // committed table names no client, and no use but `identify` is offered.
+            let identify = OAuthUse::identity(OAuthIssuer::Discord);
+            assert!(!table.is_configured(identify));
+            assert!(!table.is_configured(OAuthUse::mail(OAuthIssuer::Discord)));
+            env.set("TILO_OAUTH_DISCORD_CLIENT_ID", "discord-id")
+                .set("TILO_OAUTH_DISCORD_CLIENT_SECRET", "discord-secret");
+            let client = table
+                .client_registration(OAuthIssuer::Discord)
+                .expect("configured from the environment");
+            let provider = table.descriptor(identify);
+            assert_eq!(provider.scopes, ["identify"]);
+            assert_eq!(
+                provider.authorization_endpoint,
+                "https://discord.com/oauth2/authorize"
+            );
+            assert_eq!(provider.token_endpoint, "https://discord.com/api/oauth2/token");
+            assert_eq!(client.secret(), Some("discord-secret"));
         }
     }
 }

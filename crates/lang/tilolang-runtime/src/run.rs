@@ -268,6 +268,10 @@ pub struct Journal {
     /// across a suspension.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
+    /// Whether that process is the program launched for the app's connection
+    /// ([`crate::exec::ExecCtx::holds_connection`]), kept across a suspension.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holds_connection: bool,
     pub chain: Vec<ModuleHash>,
     /// The resource the run was invoked from, when it was made from one: what the resources its
     /// actions create were made from, kept across a suspension.

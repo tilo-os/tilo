@@ -1,0 +1,84 @@
+{
+  "app": "discord",
+  "said": "Discord",
+  "family": "apps",
+  "runtimes": ["bun"],
+  "packages": ["settings"],
+  "live": "tl",
+  "tl": {
+    "id": "so.tilo.discord",
+    "package": "discord"
+  },
+  "steps": [
+    {
+      "id": "open",
+      "said": "Open Discord on a workspace with no server bridged: it offers to bring one in",
+      "ops": [
+        {
+          "theme": false
+        },
+        {
+          "open": {
+            "app": "so.tilo.discord",
+            "answer": "Allow"
+          }
+        },
+        {
+          "wait_for": "window"
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "must": [
+            "Bring a Discord server into this workspace",
+            "Its channels become conversations here, and what people say on either side shows on both.",
+            "Connect Discord"
+          ]
+        },
+        {
+          "targets": true
+        }
+      ]
+    },
+    {
+      "id": "bridge",
+      "said": "The bridge's own program reaches the workspace and says it runs",
+      "ops": [
+        {
+          "read": {
+            "app": "so.tilo.discord",
+            "operation": "bridge_last",
+            "fresh": {
+              "": 300
+            },
+            "within": 120
+          }
+        }
+      ]
+    },
+    {
+      "id": "connect",
+      "said": "Press Connect Discord and the sheet asks for the bot's token",
+      "ops": {
+        "tl": [
+          {
+            "press": "Connect Discord"
+          },
+          {
+            "must": [
+              "Connect a Discord server",
+              {
+                "prefix": "The bot's token"
+              },
+              "Add the bot's token"
+            ]
+          },
+          {
+            "targets": true
+          }
+        ]
+      }
+    }
+  ]
+}

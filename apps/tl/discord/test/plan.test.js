@@ -12,6 +12,13 @@ import {
   chatChanges,
   changeTarget,
   messageOf,
+  authorOf,
+  reactionSpelling,
+  relayedName,
+  publicPhotoOf,
+  editToDiscord,
+  webhookUsername,
+  linkedWebhookUsername,
   sizeOf,
   textToDiscord,
   textFromDiscord,
@@ -23,6 +30,7 @@ import {
   SELF as SELF_APP,
 } from "../src/plan.js";
 import { callsOf } from "../main.js";
+import { workspace } from "./sdk.js";
 import { looksLikeToken, webhookSend } from "../src/rest.js";
 
 /// The person `ada`, as a record keeps an actor's id: the text of its JSON.
@@ -293,7 +301,8 @@ test("a workspace message goes through the webhook, cut where Discord takes it",
   const [op] = ops;
   expect(op.channel).toBe("456");
   expect(op.webhook).toBe("555");
-  expect(op.username).toBe("Ada");
+  // A person who linked their account reads as themselves there: their name and their handle.
+  expect(op.username).toBe("Ada (@ada)");
   expect(op.attachments).toEqual([
     { blob: "abc123", name: "a.png", media: "", size: 10 },
   ]);
@@ -330,13 +339,14 @@ test("a conversation is carried through its channel and webhook, a thread throug
 
 test("a call keeps what it made joined to the Discord id it was", async () => {
   const done = [];
-  const ws = {
-    async do(address, args) {
+  const sdk = workspace({
+    act({ path, action, args }) {
+      const address = `${path.split("/")[0]}#${action}`;
       done.push({ address, args });
       return { id: "made1" };
     },
-  };
-  const calls = callsOf(ws);
+  });
+  const calls = callsOf(sdk.workspace);
   await calls.do({
     app: "so.tilo.chat",
     action: "relay",
@@ -344,7 +354,7 @@ test("a call keeps what it made joined to the Discord id it was", async () => {
     map: { kind: "message", discord: "777", origin: "discord", persona: "3001" },
   });
   expect(done[0].address).toBe("so.tilo.chat#relay");
-  expect(done[1].address).toBe("so.tilo.discord.preview#map");
+  expect(done[1].address).toBe("so.tilo.discord#map");
   expect(done[1].args.tilo).toBe("tl:so.tilo.chat:made1");
   expect(done[1].args.discord).toBe("777");
 });
@@ -354,23 +364,22 @@ test("the token reaches nothing but the gateway's release", async () => {
   expect(looksLikeToken(token)).toBe(true);
   const done = [];
   const released = [];
-  const ws = {
-    async do(address, args) {
+  const sdk = workspace({
+    act({ path, action, args }) {
+      const address = `${path.split("/")[0]}#${action}`;
       done.push(JSON.stringify({ address, args }));
       return { id: "x" };
     },
-    vault: {
-      async release(item) {
-        released.push(item);
-        return token;
-      },
-      async webCall(request) {
-        done.push(JSON.stringify(request));
-        return { status: 200, body: "{}" };
-      },
+    release(item) {
+      released.push(item);
+      return token;
     },
-  };
-  const calls = callsOf(ws);
+    webCall(request) {
+      done.push(JSON.stringify(request));
+      return { status: 200, body: "{}" };
+    },
+  });
+  const calls = callsOf(sdk.workspace);
   const item = "vault.item:discord-token";
   expect(await calls.release(item)).toBe(token);
   for (const call of fromDiscord(state(), {
@@ -489,7 +498,7 @@ test("a change names the message it moved and who made it, and a bridged one is 
 
 test("the bridge's own writes and changes that are no change at all are not carried", () => {
   expect(
-    byThisBridge({ actor: { by: { app: "so.tilo.discord.preview" }, app: "so.tilo.discord.preview" } }),
+    byThisBridge({ actor: { by: { app: "so.tilo.discord" }, app: "so.tilo.discord" } }),
   ).toBe(true);
   expect(byThisBridge({ actor: { by: { member: { person: "ada" } }, app: "so.tilo.chat" } })).toBe(
     false,
@@ -701,4 +710,128 @@ test("a member Discord bans is blocked here and what was mirrored of them goes; 
   expect(blocksPersona(block("block_persona"))).toBe(true);
   expect(blocksPersona(block("unblock_persona"))).toBe(false);
   expect(blocksPersona(block("block_persona", "so.tilo.chat"))).toBe(false);
+});
+
+test("a webhook's username is one Discord takes: markup and its banned words out, agents marked", () => {
+  expect(webhookUsername("Ada @here #1 `x`")).toBe("Ada here 1 x");
+  // Discord refuses a name holding its own name or Clyde's, even one joined back up by taking one out.
+  expect(webhookUsername("Discord fan")).toBe("fan");
+  expect(webhookUsername("clyDISCORDde")).toBe("Tilo member");
+  expect(webhookUsername("")).toBe("Tilo member");
+  expect(webhookUsername("Helper", true)).toBe("🤖 Helper");
+  expect([...webhookUsername("x".repeat(200))].length).toBe(80);
+  // A linked person's handle stays whole, and a long name gives way to it.
+  const long = linkedWebhookUsername("A".repeat(100), "ada");
+  expect(long.endsWith("… (@ada)")).toBe(true);
+  expect([...long].length).toBe(80);
+  expect(linkedWebhookUsername("Ada", "discord")).toBe("Ada");
+
+  // An agent writing here is never taken for a linked person, and carries the mark.
+  const agent = JSON.stringify({ member: { agent: "helper" } });
+  expect(authorOf(state(), agent, "Helper")).toEqual({ name: "🤖 Helper", avatar: "" });
+  expect(authorOf(state(), null, "Bo")).toEqual({ name: "Bo", avatar: "" });
+  expect(authorOf(state(), ADA, "Ada Lovelace").name).toBe("Ada Lovelace (@ada)");
+});
+
+test("a Discord reaction takes the spelling the message's reactions here already use", () => {
+  // Discord spells the heart with its variation selector; the message here holds it without.
+  const fields = { reactions: { "❤": ["ada"] }, relayed_reactions: [{ id: "r", value: { emoji: "👍🏽" } }] };
+  expect(reactionSpelling("❤️", fields)).toBe("❤");
+  expect(reactionSpelling("👍🏽", fields)).toBe("👍🏽");
+  // A new emoji, and a server's own, stay as Discord spells them.
+  expect(reactionSpelling("🎉", fields)).toBe("🎉");
+  expect(reactionSpelling(":party:", fields)).toBe(":party:");
+  expect(reactionSpelling("❤️", null)).toBe("❤️");
+});
+
+test("deleting a Discord post removes every message here it became, and nothing else", () => {
+  const copies = state({
+    map: {
+      ...state().map,
+      "message:tl:so.tilo.chat:m2": { kind: "message", tilo: "tl:so.tilo.chat:m2", discord: "777", persona: "3001" },
+      "message:tl:so.tilo.chat:m3": { kind: "message", tilo: "tl:so.tilo.chat:m3", discord: "777", persona: "3001" },
+      "message:tl:so.tilo.chat:other": { kind: "message", tilo: "tl:so.tilo.chat:other", discord: "778" },
+    },
+  });
+  const calls = fromDiscord(copies, { source: "MESSAGE_DELETED", payload: { id: "777" } });
+  expect(calls.filter((call) => call.action === "delete").map((call) => call.args.m)).toEqual([
+    "tl:so.tilo.chat:m1",
+    "tl:so.tilo.chat:m2",
+    "tl:so.tilo.chat:m3",
+  ]);
+  expect(calls.filter((call) => call.action === "unmap")).toHaveLength(3);
+  expect(fromDiscord(copies, { source: "MESSAGE_DELETED", payload: { id: "999" } })).toEqual([]);
+});
+
+test("a reply to a reply answers the message it answered, which Chat quotes", () => {
+  const replies = state({
+    map: {
+      ...state().map,
+      "message:tl:so.tilo.chat:r1": { kind: "message", tilo: "tl:so.tilo.chat:r1", discord: "801", persona: "3005" },
+    },
+  });
+  const [relay] = fromDiscord(replies, {
+    source: "MESSAGE_CREATED",
+    payload: {
+      id: "802",
+      channel_id: "456",
+      content: "agreed",
+      author: { id: "3007", name: "bo" },
+      reference: { message_id: "801" },
+    },
+  });
+  expect(relay.args.reply_to).toBe("tl:so.tilo.chat:r1");
+  expect(relay.args.body).toBe("agreed");
+});
+
+test("a reaction Discord takes off by the member's id alone keeps the name it was relayed with", () => {
+  const [removed] = fromDiscord(state(), {
+    source: "REACTION_REMOVED",
+    payload: { message_id: "777", user_id: "3008", user_name: "", emoji: { name: "🎉" } },
+  });
+  expect(removed.args.given).toBe(false);
+  const fields = {
+    relayed_reactions: [
+      { id: "r1", value: { emoji: "🎉", persona: "3008", by: "Bo" } },
+      { id: "r2", value: { emoji: "🎉", persona: "3009", by: "Cy" } },
+    ],
+  };
+  expect(relayedName(fields, removed.args.emoji, removed.args.persona)).toBe("Bo");
+  expect(relayedName(fields, "👍", "3008")).toBe("");
+  // A linked account is named by its handle even before the message is read.
+  const [linked] = fromDiscord(state(), {
+    source: "REACTION_REMOVED",
+    payload: { message_id: "777", user_id: "3001", user_name: "", emoji: { name: "🎉" } },
+  });
+  expect(linked.args.by).toBe("ada");
+});
+
+test("clearing a file's caption here clears it on Discord", () => {
+  const [edit] = editToDiscord(state(), "tl:so.tilo.chat:design", { id: "m1", text: "" }, "777");
+  expect(edit).toMatchObject({ op: "edit", message: "777", content: "" });
+});
+
+test("a person only in the workspace goes to Discord wearing the picture they set here", () => {
+  const BEN = JSON.stringify({ member: { person: "ben" } });
+  const members = [
+    { actor: { member: { person: "ben" } }, name: "Ben", public_photo: "https://tilo.example/avatars/ben-1" },
+    { actor: { member: { person: "ada" } }, name: "Ada", public_photo: "https://tilo.example/avatars/ada-1" },
+  ];
+  const picture = publicPhotoOf(members, BEN);
+  expect(picture).toBe("https://tilo.example/avatars/ben-1");
+  const [op] = toDiscord(state(), "tl:so.tilo.chat:design", { id: "m8", text: "hi", author: BEN, picture });
+  expect(op.avatar_url).toBe("https://tilo.example/avatars/ben-1");
+  // A linked person's own picture here stands before their Discord one; without one, Discord's.
+  const [linked] = toDiscord(state(), "tl:so.tilo.chat:design", {
+    id: "m9",
+    text: "hi",
+    author: ADA,
+    picture: publicPhotoOf(members, ADA),
+  });
+  expect(linked.avatar_url).toBe("https://tilo.example/avatars/ada-1");
+  const [bare] = toDiscord(state(), "tl:so.tilo.chat:design", { id: "m10", text: "hi", author: ADA });
+  expect(bare.avatar_url).toBe(avatarUrl(state().links[0]));
+  // An agent, or a workspace serving no site, shows no picture of its own.
+  expect(publicPhotoOf(members, JSON.stringify({ member: { agent: { id: "a", person: "ben" } } }))).toBe("");
+  expect(publicPhotoOf([{ actor: { member: { person: "ben" } }, name: "Ben" }], BEN)).toBe("");
 });

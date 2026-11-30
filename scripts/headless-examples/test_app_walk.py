@@ -5,6 +5,7 @@ what can drift: an op the driver stopped having, a selector that names neither
 version, a read-back that no longer finds the notes an app lists. Each is held
 here, on the walk's own helpers and on every step file in `app-walks/`.
 """
+import datetime
 import importlib.util
 import json
 import re
@@ -1660,10 +1661,10 @@ class HoldingAReadToWhatWasChosen(unittest.TestCase):
             return {"Completed": {"output": {"value": {
                 "theme": "dusk", "mode": "dark", "rows": [{"title": "a"}]}}}}
 
-    def walker(self):
+    def walker(self, session=None):
         spec = {"rust": {"id": "so.tilo.settings"}}
         return walk.Walk(spec, "rust", Path("/nonexistent-out"), Path("/nonexistent-state"),
-                         session=self.Session())
+                         session=session or self.Session())
 
     def test_the_paths_named_read_what_was_chosen(self):
         found = self.walker().op_read({"do": ["so.tilo.settings", "settings.root",
@@ -1685,6 +1686,42 @@ class HoldingAReadToWhatWasChosen(unittest.TestCase):
         with self.assertRaises(walk.Failed):
             self.walker().op_read({"do": ["so.tilo.calendar", "calendar.calendar", "read"],
                                    "contains": "Walks walk"})
+
+    def at(self, text):
+        class Session(self.Session):
+            def invoke(self, provider, resource, action, args=None):
+                return {"Completed": {"output": {"value": {"at": text}}}}
+
+        return self.walker(Session())
+
+    def test_a_time_written_within_the_seconds_named_holds(self):
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        found = self.at(now).op_read({"do": ["so.tilo.discord", "accounts", "read"],
+                                      "fresh": {"at": 60}})
+        self.assertEqual(found["fresh"], {"at": 60})
+
+    def test_a_time_left_from_before_the_run_is_the_finding(self):
+        before = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2))
+        with self.assertRaises(walk.Failed):
+            self.at(before.isoformat()).op_read({"do": ["so.tilo.discord", "accounts", "read"],
+                                                 "fresh": {"at": 60}})
+
+    def test_a_place_that_is_no_time_is_the_finding(self):
+        with self.assertRaises(walk.Failed):
+            self.at("yesterday").op_read({"do": ["so.tilo.discord", "accounts", "read"],
+                                          "fresh": {"at": 60}})
+    def test_a_read_that_answers_a_time_alone_holds_it(self):
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+        class Session(self.Session):
+            def invoke(self, provider, resource, action, args=None):
+                return {"Completed": {"output": {"value": now}}}
+
+        found = self.walker(Session()).op_read({"do": ["so.tilo.discord", "accounts",
+                                                       "bridge_last"],
+                                                "fresh": {"": 60}})
+        self.assertEqual(found["fresh"], {"": 60})
+
 
 
 class KeepingWhatAnExactCallMade(unittest.TestCase):

@@ -854,6 +854,34 @@ fn dev_build(
 }
 
 /// Install the package at `path` (`source` names where it came from), saying how to run it.
+/// Install the runtimes the package at `staged` names that this device lacks: each from `registry`,
+/// through the same verified pipeline an app's own runtime takes. A package that names a language
+/// runtime (an entrypoint on `bun/…`) installs it here rather than refusing at first launch.
+fn resolve_required_runtimes(registry: &str, staged: &Path, said: &mut Said) -> Result<(), Error> {
+    let Ok(file) = std::fs::File::open(staged) else {
+        return Ok(());
+    };
+    let Ok(tapp) = tilo_app_package::tapp::read(file, &mut tilo_app_package::DiscardBlobs) else {
+        return Ok(());
+    };
+    let manifest = &tapp.meta.manifest;
+    for runtime in tilo_app_package::desktop::required_runtime_dependencies(manifest) {
+        if app_cli::runtime_installed(runtime) {
+            continue;
+        }
+        said.line(format!(
+            "installing the runtime {runtime} {registry} offers"
+        ));
+        app_cli::install::install_runtime_reporting(runtime, registry, &mut |_| {}).map_err(
+            |error| Error::Fetch {
+                app_id: runtime.clone(),
+                detail: error.user_message(),
+            },
+        )?;
+    }
+    Ok(())
+}
+
 fn install(
     target: &Target<'_>,
     path: &Path,
@@ -1052,6 +1080,10 @@ fn update_one(
         )
     } else {
         let offered = offered::fetch_from_registries(entry, request.version_req, request.trust)?;
+        // What the package needs to run travels with it, whichever path installs it: a runtime it
+        // names and this device lacks is fetched first, from the registry offering the package, as
+        // the launcher would need it the moment the app opens.
+        resolve_required_runtimes(&offered.registry, offered.staged.path(), said)?;
         let candidate = installer::Candidate::staged(offered.staged.path(), offered.source);
         (
             Some(offered.staged),

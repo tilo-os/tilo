@@ -46,15 +46,15 @@ const OTHER: &str = "made-up-other-token-fedcba9876543210";
 /// Where the bridge's token belongs.
 const GATEWAY: &str = "https://gateway.example.test";
 
-/// The bridge, installed here with what it needs; its process is the daemon's, so none runs.
-struct Bridge;
+/// The app `0`, installed here with what it needs; its process is the daemon's, so none runs.
+pub(crate) struct InstalledApp(pub(crate) &'static str);
 
-impl HostConnections for Bridge {
+impl HostConnections for InstalledApp {
     fn connections(&self) -> Vec<(String, Vec<String>)> {
-        vec![(BRIDGE.to_owned(), Vec::new())]
+        vec![(self.0.to_owned(), Vec::new())]
     }
     fn installed(&self, app: &str) -> bool {
-        app == BRIDGE
+        app == self.0
     }
     fn gives(&self, _: &str, _: &str, _: &str) -> bool {
         true
@@ -78,7 +78,7 @@ impl HostConnections for Bridge {
 }
 
 /// The release of `item`, as the bridge's process calls it: no arguments.
-fn release_of(item: &ItemRef) -> InvokeRequest {
+pub(crate) fn release_of(item: &ItemRef) -> InvokeRequest {
     InvokeRequest {
         asks: false,
         invocation: InvocationId::new(),
@@ -171,7 +171,7 @@ pub(crate) fn asked_records(workspaces: &crate::PersonServices, workspace: &str)
 }
 
 /// The order here: this is the only device that runs the bridge, so it waits for no other.
-const AT_ONCE: Order = Order {
+pub(super) const AT_ONCE: Order = Order {
     server_grace: std::time::Duration::ZERO,
     other_grace: std::time::Duration::ZERO,
 };
@@ -195,7 +195,7 @@ async fn a_held_connection_is_released_the_one_item_its_person_allowed() {
     )
     .await;
 
-    workspaces.run_connections(Arc::new(Bridge));
+    workspaces.run_connections(Arc::new(InstalledApp(BRIDGE)));
     tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
         .await
         .expect("the person holds the app's connection");
@@ -485,7 +485,7 @@ async fn every_other_caller_is_refused_a_release_saying_why() {
         ),
         release::held_elsewhere(BRIDGE)
     );
-    workspaces.run_connections(Arc::new(Bridge));
+    workspaces.run_connections(Arc::new(InstalledApp(BRIDGE)));
     tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
         .await
         .expect("the person holds the app's connection");
@@ -628,7 +628,7 @@ async fn a_kept_secret_is_adopted_once_tagged_found_and_asked_before_its_release
         None
     );
 
-    workspaces.run_connections(Arc::new(Bridge));
+    workspaces.run_connections(Arc::new(InstalledApp(BRIDGE)));
     tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
         .await
         .expect("the person holds the app's connection");
@@ -1121,7 +1121,7 @@ async fn every_other_caller_is_refused_a_keep_saying_why() {
         release::held_elsewhere(BRIDGE)
     );
 
-    workspaces.run_connections(Arc::new(Bridge));
+    workspaces.run_connections(Arc::new(InstalledApp(BRIDGE)));
     tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
         .await
         .expect("the person holds the app's connection");
@@ -1396,7 +1396,7 @@ async fn a_read_given_once_releases_the_item_once() {
     let workspaces = &crate::PersonServices::of(server.workspaces());
     let (workspace, workspace_id, service) = hosted(workspaces).await;
     let token = kept(&service, workspace_id, &owner, (GATEWAY, TOKEN)).await;
-    workspaces.run_connections(Arc::new(Bridge));
+    workspaces.run_connections(Arc::new(InstalledApp(BRIDGE)));
     tilo_workspace_service::work::hold_connection(workspaces, &workspace, BRIDGE, true)
         .await
         .expect("the person holds the app's connection");
@@ -1447,4 +1447,72 @@ async fn a_read_given_once_releases_the_item_once() {
         release::asked_first(BRIDGE),
         "the next release asks again"
     );
+}
+
+/// A grant the workspace's own sign-in sealed as `so.tilo.discord`'s item for its connector
+/// sign-in is released to that app's process alone: another app's process is asked its person
+/// first and handed nothing until they say yes, which is the refusal a different app meets.
+#[tokio::test]
+async fn a_connector_sign_ins_grant_is_released_to_its_app_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = &crate::PersonServices::of(server.workspaces());
+    let (workspace, _, _) = hosted(workspaces).await;
+    workspaces.run_connections(Arc::new(BridgeAndReader));
+    for app in [BRIDGE, READER] {
+        tilo_workspace_service::work::hold_connection(workspaces, &workspace, app, true)
+            .await
+            .expect("the person holds the app's connection");
+        takes_turn_in(
+            workspaces,
+            &workspace,
+            &Turn::connection(app, Vec::new()),
+            AT_ONCE,
+        )
+        .await
+        .expect("this device takes the app's connection");
+    }
+    // The sign-in's seal: a value item tagged with the app and the purpose, under the person.
+    let tags = [
+        workspace_vault::app_tag(BRIDGE),
+        workspace_vault::purpose_tag("sign-in"),
+    ];
+    let place = vault_items::Place::parse(&format!("https://{BRIDGE}")).unwrap();
+    let item = vault_items::NewItem::new(
+        vault_items::ItemKind::Value,
+        vec![place],
+        String::new(),
+        TOKEN.to_owned(),
+    );
+    let kept = workspaces
+        .changing_vault(&workspace, (None, None), |items| {
+            items.keep_tagged(&tags, None, item, &format!("{BRIDGE} · sign in"))
+        })
+        .await
+        .expect("the sign-in seals its grant");
+    let reference = ItemRef::from_id(kept.id.as_str()).expect("the kept item has a reference");
+    let call = release_of(&reference);
+    // Its app reads it back, asking nobody.
+    let released: Released = workspaces
+        .release_to((BRIDGE, &workspace), &AppProcess::connection(BRIDGE), &call)
+        .await
+        .expect("the app the grant was sealed for reads it");
+    assert_eq!(released.secret, TOKEN);
+    // Another app is asked its person first, and granted nothing yet: the refusal.
+    let store = workspaces.asked_store().unwrap();
+    assert_eq!(
+        refusal(
+            workspaces
+                .release_to((READER, &workspace), &AppProcess::connection(READER), &call)
+                .await
+        ),
+        release::asked_first(READER)
+    );
+    assert_eq!(
+        store.waiting_in(&workspace).len(),
+        1,
+        "one question, for the reader"
+    );
+    drop(server);
 }

@@ -31,8 +31,7 @@ For receipt-backed private macOS 27 bundles with the reviewed media/runtime over
 use the separate [staged runtime signer](collection-staged-sign.md). Its signed
 layout remains outside this generic SDK adapter's two-executable policy.
 
-The plan names every app it leaves out and why, never dropping one silently. A
-native connector such as `discord` runs on a workspace's Linux host; the
+The plan names every app it leaves out and why, never dropping one silently. The
 tilolang `tl-discord` bridge runs on the bun runtime, whose package is a Linux
 binary, so a Mac carries no copy of it. A package the catalogue does not list is
 a service rather than an app a person opens. Browser's CEF engine remains a

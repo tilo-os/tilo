@@ -553,7 +553,7 @@ inputs = [
   "tools/ui-examples/examples/dashboard_perf_bench.rs",
   # tools/perf/test_tapp_size_ratchet.py holds the budgeted apps equal to the
   # default collection.
-  "tools/apps/app_release.py", "dist/apps/app-collections.toml", "apps/*/tilo-app.toml",
+  "tools/apps/app_release.py", "dist/apps/app-collections.toml",
 ]
 suites = [
   "tools/perf/test_budgets.py",
@@ -802,12 +802,13 @@ readers = [
 
 [[cargo]]
 package = "tilo-app-package"
-# Every app's search taglines are checked in each shipped language.
+# The native apps' manifests the tree packs, and the packages the default collection ships.
 inputs = [
-  "apps/*/Cargo.toml",
-  "apps/*/tilo-app.toml",
+  "examples/apps/*/tilo-app.toml",
+  "examples/apps/*/surface.toml",
+  "apps/tl/*/app.tl",
+  "apps/tl/*/fleet.json",
   "crates/lang/*/tilo-runtime.toml",
-  "apps/*/search/*.ftl",
   "crates/engines/chromium-host/browser.tilo-app.toml",
   "dist/apps/app-collections.toml",
 ]
@@ -1040,6 +1041,7 @@ readers = [
   "crates/lang/tilolang-tilo/tests/db_client_search.rs",
   "crates/lang/tilolang-tilo/tests/device_view.rs",
   "crates/lang/tilolang-tilo/tests/discord.rs",
+  "crates/lang/tilolang-tilo/tests/discord_view.rs",
   "crates/lang/tilolang-tilo/tests/disks.rs",
   "crates/lang/tilolang-tilo/tests/document_search.rs",
   "crates/lang/tilolang-tilo/tests/files.rs",
@@ -1162,8 +1164,8 @@ readers = ["crates/lang/tilolang-service/tests/it.rs"]
 [[cargo]]
 package = "tilolang-web"
 # The page's tests compile and run every app below apps/tl from its sources, as a page holds them,
-# and read every native app's manifest and surface.
-inputs = ["apps/tl/", "apps/*/tilo-app.toml", "apps/*/surface.json"]
+# and read every native app's surface.
+inputs = ["apps/tl/", "apps/*/surface.json"]
 readers = ["crates/lang/tilolang-web/tests/apps.rs"]
 
 [[cargo]]
@@ -1403,7 +1405,6 @@ readers = ["crates/os/pam-tilo/tests/conversation.rs"]
 [[cargo]]
 package = "launcher"
 inputs = [
-  "apps/*/tilo-app.toml",
   # The apps the image packs, which the interface check counts.
   "dist/apps/app-collections.toml",
   "os/usr/lib/tilo/jit-entitled.conf",
@@ -1446,7 +1447,6 @@ package = "tilo-vm"
 # Its build plan comes from the image's component manifest; the host network's tests read the
 # dev image's files that address the VM's NIC there.
 inputs = [
-  "apps/*/tilo-app.toml",
   "os/components.toml",
   "os/dev-image/usr/libexec/tilo/tilo-vm-lan",
   "os/dev-image/usr/lib/udev/rules.d/70-tilo-vm-lan.rules",
@@ -1814,7 +1814,6 @@ inputs = [
   "crates/core/launcher/src/system_stats.rs",
   "crates/os/system-stats/src/protocol.rs",
   "crates/ui/tilo-render-protocol/src/broker.rs",
-  "apps/*/tilo-app.toml",
   # The apps the image packs, which the service test holds the table to.
   "dist/apps/app-collections.toml",
   # Every app's manifest, which the mount's service tests read the declared

@@ -2484,7 +2484,7 @@ fn bridge_package_declares_its_records() {
     let (bridge, _) = Replica::new("ada", Workspace::new(), &[(DISCORD, DISCORD_IDS)]);
     let bridge_meta = bridge
         .host
-        .package("so.tilo.discord.preview")
+        .package("so.tilo.discord")
         .expect("the Discord package")
         .meta;
     for name in [

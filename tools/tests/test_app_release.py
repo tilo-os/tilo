@@ -116,8 +116,8 @@ class AppReleaseTests(unittest.TestCase):
                 )
 
     def test_collections_and_the_promotion_push_define_the_publication_boundary(self):
-        with self.subTest(phase='wildcard collection tracks catalog'):
-            cfg = {"collections": {"default": {"include": ["*"]}}}
+        with self.subTest(phase='a collection names its apps'):
+            cfg = {"collections": {"default": {"include": ["files", "notes", "settings"]}}}
             self.assertEqual(
                 app_release.resolve_collection("default", CATALOG, cfg),
                 ["files", "notes", "settings"],
@@ -125,7 +125,7 @@ class AppReleaseTests(unittest.TestCase):
         with self.subTest(phase='collection extension and exclusion'):
             cfg = {
                 "collections": {
-                    "default": {"include": ["*"]},
+                    "default": {"include": ["files", "notes", "settings"]},
                     "small": {"extends": ["default"], "exclude": ["settings"]},
                 }
             }
@@ -212,17 +212,25 @@ class AppReleaseTests(unittest.TestCase):
                 self.assertEqual(tilolang_read, [])
 
     def test_app_manifest_changes_rebuild_the_shared_runtime_collection(self):
-        catalog = app_release.app_catalog(ROOT)
+        # A native app's manifest is read from the catalogue entry the planner gathers; the
+        # tree carries no native app any more, so the entry stands in for one.
+        catalog = {
+            "imager": {
+                "kind": "native",
+                "package": "imager",
+                "manifest": "apps/imager/tilo-app.toml",
+            }
+        }
         # An app's dependency change can alter the shared runtime's hashes while
         # ordinary reverse-dependency selection chooses only that app. Reusing
         # the old tapps then failed the production runtime-root check.
         self.assertEqual(
-            app_release.apps_from_changes(["apps/discord/Cargo.toml"], catalog),
+            app_release.apps_from_changes(["apps/imager/Cargo.toml"], catalog),
             sorted(catalog),
         )
         self.assertEqual(
-            app_release.apps_from_changes(["apps/discord/src/lib.rs"], catalog),
-            ["discord"],
+            app_release.apps_from_changes(["apps/imager/src/lib.rs"], catalog),
+            ["imager"],
         )
 
     def test_direct_changes_select_exactly_their_packaging_closure(self):
@@ -469,36 +477,6 @@ class AppReleaseTests(unittest.TestCase):
                     ),
                     ["notes"],
                 )
-        with self.subTest(phase='plan uses proven lockfile closure'):
-            args = SimpleNamespace(
-                root=ROOT,
-                config=ROOT / "dist/apps/app-collections.toml",
-                tag="",
-                apps="",
-                base="baseline",
-                collection="default",
-            )
-            metadata = {
-                "packages": [
-                    {
-                        "name": "discord",
-                        "manifest_path": str(ROOT / "apps/discord/Cargo.toml"),
-                        "dependencies": [],
-                    }
-                ]
-            }
-            with mock.patch.object(
-                app_release, "changed_paths", return_value=["Cargo.lock"]
-            ), mock.patch.object(
-                app_release.ci_select, "cargo_metadata", return_value=metadata
-            ), mock.patch.object(
-                app_release,
-                "lockfile_affected_packages",
-                return_value={"discord"},
-            ):
-                result = app_release.plan(args)
-            self.assertEqual(result["apps"], ["discord"])
-            self.assertEqual(result["input_classification"]["binary"], ["Cargo.lock"])
         with self.subTest(phase='lockfile dependency graph reaches workspace consumers'):
             old = b'''version = 4
 [[package]]

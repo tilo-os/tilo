@@ -430,26 +430,9 @@ impl crate::PersonServices {
             .await;
         }
         let asked = asked_of(request)?;
-        // An agent's connect of a calendar account the workspace keeps already adds nothing, and
-        // nobody is asked about it: signing a connected account in again is its person's.
-        if let AccountsAction::AddCalendar {
-            server, username, ..
-        } = &asked
-            && reach.agent.is_some()
-        {
-            let here = reach.workspace.to_string();
-            let kept = self
-                .vault_for(&here, &reach.acting)
-                .accounts()
-                .await
-                .map_err(ActionCallError::refused)?;
-            if let Some(id) = person_mail::calendar_account_id(server, username)
-                && kept.account(&id).is_some()
-            {
-                return Err(ActionCallError::Refused {
-                    reason: format!("That calendar account is connected already: {id}"),
-                });
-            }
+        if reach.agent.is_some() {
+            self.agent_connects_anew(&reach.workspace.to_string(), &reach.acting, &asked)
+                .await?;
         }
         let reach = self
             .allowed(reach, caller, Store::MAIL, action, request)
@@ -468,6 +451,8 @@ impl crate::PersonServices {
             // accounts as they are.
             AccountsAction::BeginSignIn { .. }
             | AccountsAction::BeginCloudSignIn { .. }
+            | AccountsAction::BeginConnectorSignIn { .. }
+            | AccountsAction::CancelConnectorSignIn { .. }
             | AccountsAction::SubmitSignInCode { .. }
             | AccountsAction::TrustHostKey { .. }
             | AccountsAction::CheckHostKey { .. }
@@ -570,6 +555,34 @@ impl crate::PersonServices {
             asked,
         ))
         .await
+    }
+
+    /// Refuse an agent's connect of a calendar account the workspace keeps already: it adds
+    /// nothing, and nobody is asked about it, since signing a connected account in again is its
+    /// person's.
+    async fn agent_connects_anew(
+        &self,
+        here: &str,
+        acting: &tilo_member_types::Acting,
+        asked: &AccountsAction,
+    ) -> Result<(), ActionCallError> {
+        let AccountsAction::AddCalendar {
+            server, username, ..
+        } = asked
+        else {
+            return Ok(());
+        };
+        let kept = self
+            .vault_for(here, acting)
+            .accounts()
+            .await
+            .map_err(ActionCallError::refused)?;
+        match person_mail::calendar_account_id(server, username) {
+            Some(id) if kept.account(&id).is_some() => Err(ActionCallError::Refused {
+                reason: format!("That calendar account is connected already: {id}"),
+            }),
+            _ => Ok(()),
+        }
     }
 }
 

@@ -1061,7 +1061,9 @@ impl Runtime {
 
     /// [`Runtime::invoke_admitted`] of a call `actor` made through `app`'s process: the dispatch
     /// admitted the connection as a process the device started for that app, and the action reads
-    /// it as `invoker.app()`. `None` is a call made through no app's process.
+    /// it as `invoker.app()`, and as `invoker.holds_connection()` whether the host verified it is
+    /// the program launched for that app's connection. `None` is a call made through no app's
+    /// process.
     ///
     /// # Errors
     ///
@@ -1069,7 +1071,7 @@ impl Runtime {
     pub fn invoke_admitted_through(
         &self,
         actor: &Actor,
-        app: Option<&str>,
+        app: Option<crate::Through<'_>>,
         action: impl Into<ActionRef>,
         from: Option<&crate::value::ResourceRef>,
     ) -> Result<InvokeOutcome, RuntimeError> {
@@ -1089,7 +1091,7 @@ impl Runtime {
     pub fn invoke_approved_through(
         &self,
         actor: &Actor,
-        app: Option<&str>,
+        app: Option<crate::Through<'_>>,
         action: impl Into<ActionRef>,
         from: Option<&crate::value::ResourceRef>,
     ) -> Result<InvokeOutcome, RuntimeError> {
@@ -1111,7 +1113,7 @@ impl Runtime {
     pub fn invoke_pressed_through(
         &self,
         actor: &Actor,
-        app: Option<&str>,
+        app: Option<crate::Through<'_>>,
         action: impl Into<ActionRef>,
         from: Option<&crate::value::ResourceRef>,
     ) -> Result<InvokeOutcome, RuntimeError> {
@@ -1507,19 +1509,23 @@ impl Runtime {
 
     /// As [`Runtime::refusal`], with what reading the requirement read: the fields it read, each
     /// once, and whether it read more than the workspace holds (the clock, the window's space,
-    /// the person's view state), which no change in the workspace moves.
+    /// the person's view state), which no change in the workspace moves. `holds_connection` says
+    /// the host verified `viewer` is the program its daemon launched for the person who holds the
+    /// action's app's connection ([`crate::Through::holds_connection`]): what
+    /// `invoker.holds_connection()` reads in the requirement.
     pub fn refusal_reading(
         &self,
         action: &str,
         target: &ResourceRef,
         viewer: &Actor,
+        holds_connection: bool,
     ) -> Result<(Option<String>, Reading), RuntimeError> {
         let target = crate::value::RefValue {
             target: Rc::new(target.clone()),
             author: None,
         };
         self.core
-            .refusal_reading(action, &target, viewer)
+            .refusal_reading(action, &target, viewer, holds_connection)
             .map_err(|error| match error {
                 crate::engine::HostFail::Trap(message) => RuntimeError::Package(message),
                 crate::engine::HostFail::Suspend => {

@@ -125,6 +125,7 @@ fn agent_field_edit(
         on_behalf_of: Some(r.name.clone()),
         handed: false,
         app: None,
+        holds_connection: false,
         run: None,
     };
     let done = r.carry_out(&PlanRequest {

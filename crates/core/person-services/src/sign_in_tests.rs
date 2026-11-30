@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use tilo_actions::remote::{ActionProvider as _, InvocationReceipt, ReceiptStatus};
-use tilo_workspace_records::accounts::{self as workspace_accounts, MailAccounts, SignInStep};
+use tilo_workspace_records::accounts::{
+    self as workspace_accounts, ConnectorSignInStep, MailAccounts, SignInStep,
+};
 
 use crate::fixtures::asking;
 use crate::fixtures::{admit, caller, hosted, settled};
@@ -757,4 +759,119 @@ async fn a_microsoft_mail_account_keeps_the_address_its_person_typed() {
     // A server at its usual port is named without one.
     assert_eq!(account["incoming"], json!("outlook.office365.com"));
     assert_eq!(account["outgoing"], json!("smtp.office365.com:587"));
+}
+
+/// An app's sign-in on the workspace's own path: the page is the provider's, and the grant it
+/// leaves is sealed as that app's item under the person who signed in. The app's own process
+/// reads the grant back, asking nobody.
+#[tokio::test]
+async fn an_apps_sign_in_seals_its_grant_for_that_app_alone() {
+    use account_credentials::{CredentialStore, OAuthIssuer, OAuthUse};
+    use tilo_workspace_records::vault::Released;
+    use tilo_workspace_service::work::{Order, Turn, takes_turn_in};
+
+    use crate::vault_release::AppProcess;
+    use crate::vault_release::release_tests::{InstalledApp, release_of};
+
+    const APP: &str = "so.tilo.discord";
+    // The order here: this is the only device that runs the app, so it waits for no other.
+    const AT_ONCE: Order = Order {
+        server_grace: std::time::Duration::ZERO,
+        other_grace: std::time::Duration::ZERO,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = &crate::PersonServices::of(server.workspaces());
+    let (workspace, workspace_id, actions) = hosted(workspaces).await;
+    let device = admit(workspaces, &workspace, &owner, 1).await;
+    let page = actions.device_page(workspace_id, &device);
+    let ada = caller(&device);
+    workspaces.run_connections(Arc::new(InstalledApp(APP)));
+    takes_turn_in(
+        workspaces,
+        &workspace,
+        &Turn::connection(APP, Vec::new()),
+        AT_ONCE,
+    )
+    .await
+    .expect("this device takes the app's connection");
+
+    let provider = tilo_oauth::fake::FakeAuthorizationServer::start();
+    provider.set_identity("ada-on-discord");
+    workspaces.cloud_sign_in_through(CredentialStore::for_root(None).with_use(
+        OAuthUse::identity(OAuthIssuer::Discord),
+        provider.provider(),
+        "test-client",
+    ));
+    let step: ConnectorSignInStep = answered(
+        settled(page.invoke(
+            &ada,
+            asking(
+                workspace_accounts::BEGIN_CONNECTOR_SIGN_IN,
+                json!({"app": APP, "purpose": "sign-in"}),
+            ),
+        ))
+        .await
+        .unwrap(),
+    );
+    assert!(step.open.starts_with(&provider.url()), "{}", step.open);
+    assert!(
+        step.code.is_empty(),
+        "Discord's page redirects back by itself"
+    );
+    // The person approves on the provider's page, which redirects back to this device.
+    tokio::task::spawn_blocking(move || tilo_oauth::fake::browse(&step.open))
+        .await
+        .unwrap()
+        .expect("the browser approves the sign-in");
+    // The grant is sealed as the app's own item, tagged with its purpose: the app releases it
+    // and nobody is asked.
+    let sealed = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            if let Some(item) = workspaces
+                .item_tagged(&workspace, APP, "sign-in")
+                .await
+                .ok()?
+            {
+                return Some(item);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    // A sign-in that did not finish says why, as its person and the app hear it.
+    let Ok(sealed) = sealed else {
+        let stopped = settled(page.invoke(
+            &ada,
+            asking(
+                workspace_accounts::CANCEL_CONNECTOR_SIGN_IN,
+                json!({"id": step.id}),
+            ),
+        ))
+        .await;
+        panic!("the sign-in did not finish: {stopped:?}")
+    };
+    let sealed = sealed.expect("the grant is sealed as the app's item");
+    let released: Released = workspaces
+        .release_to(
+            (APP, &workspace),
+            &AppProcess::connection(APP),
+            &release_of(&sealed),
+        )
+        .await
+        .expect("the app reads the grant the sign-in sealed for it");
+    assert!(
+        !released.secret.is_empty(),
+        "the grant is the one signed in"
+    );
+    assert!(
+        workspaces
+            .asked_store()
+            .unwrap()
+            .waiting_in(&workspace)
+            .is_empty(),
+        "the app's own grant asks nobody"
+    );
 }

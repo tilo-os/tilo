@@ -1,14 +1,6 @@
 import { test, expect } from "bun:test";
+import { until } from "./until.js";
 import { startCalls } from "../src/call.js";
-
-/// Wait until `check()` is true, or fail after `timeout`.
-async function until(check, what, timeout = 4_000) {
-  const end = Date.now() + timeout;
-  while (!check()) {
-    if (Date.now() > end) throw new Error(`waited for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 /// The bridge's record: one Discord account whose voice channel `458` is the workspace channel
 /// `voice-tl`.

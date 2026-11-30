@@ -33,6 +33,8 @@ tilo-accounts-finish-connect-account = Auf ein verbundenes Konto warten
 tilo-accounts-forget-connected-account = Ein verbundenes Konto vergessen
 tilo-accounts-add-website-session = Eine Website-Anmeldung behalten
 tilo-accounts-hold-connection = Die Verbindung einer App halten
+tilo-accounts-begin-connector-sign-in = Bei einem Dienst außerhalb der App anmelden
+tilo-accounts-cancel-connector-sign-in = Das Warten auf die Anmeldung einer App beenden
 
 # The workspace's vault, kept by the host that keeps the workspace.
 tilo-vault-list = Tresoreinträge auflisten

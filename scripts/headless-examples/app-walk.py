@@ -51,6 +51,7 @@ import argparse
 import array
 import base64
 import contextlib
+import datetime
 import fnmatch
 import functools
 import itertools
@@ -1789,6 +1790,19 @@ def at_path(value, path: str):
     return at
 
 
+def seconds_since(text):
+    """How many seconds ago the ISO-8601 time `text` names, or None when it names none: what a
+    step holds a time an app or its program wrote to, so a value left from an earlier run is not
+    read as one written now."""
+    try:
+        when = datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=datetime.timezone.utc)
+    return (datetime.datetime.now(datetime.timezone.utc) - when).total_seconds()
+
+
 def choices_of(row: dict) -> dict:
     """The first answer a catalogue row's action offers for each parameter that offers some: the
     values its `choices` name (a device's handle, a folder to save to), else its schema's `enum`,
@@ -2398,7 +2412,12 @@ class Walk:
         (`window_ms`) and the app's own process and window (`up_ms`)."""
         self.asking()
         began = time.monotonic()
-        self.session.open(self.v["id"])
+        answered = self.session.open(self.v["id"])
+        # An ask the system refuses is the step's finding, said in the words it refused with:
+        # waiting on a window for a launch that never started hides the reason a person reads.
+        if isinstance(answered, dict) and ("Failed" in answered or "Refused" in answered):
+            raise Failed(
+                f"opening {self.v['id']} answered {json.dumps(answered)[:800]}")
         asked = round((time.monotonic() - began) * 1000)
         took = {**self.session.opened_took, "asked_ms": asked}
         if answer is not None:
@@ -3303,10 +3322,18 @@ class Walk:
         ident = value if "." in value else real_apps.app_id(value)
         began = time.monotonic()
         if answer:
+            # The ask starts the launch, and the question holds its window: answering it lets
+            # that one launch go on. Asking again after the answer opens a second window of the
+            # same app, so the walk waits on the window this ask started.
+            self.asking()
             self.session.open(ident, deadline)
             self.op_wait_for({"shown": {"prefix": answer}})
             self.op_press_any([{"prefix": answer}])
-        opened = self.session.launch(ident, deadline)
+            until_value(f"the window of {ident}", self.window_of, deadline)
+            opened = {**self.session.opened_took,
+                      "asked_ms": round((time.monotonic() - began) * 1000)}
+        else:
+            opened = self.session.launch(ident, deadline)
         found = {"opened": ident, "waited_ms": round((time.monotonic() - began) * 1000)}
         # Where the open's time went: the ask (the action listed and invoked) and the
         # window after it, as `Session.launch` timed them.
@@ -4029,6 +4056,8 @@ class Walk:
         every run — and requires each dotted path into the answer's value to
         read the value given (`#len` for how many it lists). `contains` holds
         the whole answer's words to a text instead, for a read of a document.
+        `fresh` holds each named path's ISO time to having been written within
+        that many seconds, so a value left from before this run proves nothing.
         `"do": [provider, resource, action, args?]` calls an exact address.
         `"record": {"app": ..}` reads the app's own root record: the read
         `app` publishes on the root resource its window shows, which is its own
@@ -4089,6 +4118,19 @@ class Walk:
             if wrong:
                 return (f"{invoked} answered {json.dumps(wrong)} for "
                         f"{json.dumps({k: wanted[k] for k in wrong})}")
+            # A time an app or its program wrote: each named path must have been written within
+            # the seconds it allows, so a value left from before this run is no proof of now.
+            fresh = {path: float(each) for path, each in (value.get("fresh") or {}).items()}
+            stale = {}
+            for path, limit in fresh.items():
+                # An empty path is the answer itself: a read that answers a time and nothing else.
+                at = answer if path in ("", ".") else at_path(answer, path)
+                age = seconds_since(at)
+                if age is None or age > limit:
+                    stale[path] = at
+            if stale:
+                return (f"{invoked} last wrote {json.dumps(stale)}, not within "
+                        f"{json.dumps(fresh)} seconds")
             return None
 
         while True:
@@ -4102,7 +4144,8 @@ class Walk:
         return {"read": invoked, "is": {path: pick(each, self.variant)
                                         for path, each in (value.get("is") or {}).items()},
                 "answered": json.dumps(answer, ensure_ascii=False)[:4000],
-                **({"contains": value["contains"]} if "contains" in value else {})}
+                **({"contains": value["contains"]} if "contains" in value else {}),
+                **({"fresh": value["fresh"]} if "fresh" in value else {})}
 
     def op_do_app(self, value) -> dict:
         """Run an action the app publishes, found by the app and the operation
@@ -4924,6 +4967,12 @@ class Walk:
             build_tapp(package, out, self.state)
         return sorted(out.glob("*.tapp"))
 
+    def runtime_tapps(self) -> list[Path]:
+        """The runtime packages this walk's session installs before its apps (see
+        [`runtime_tapps`], which a family's shared session calls for every walk it holds)."""
+        return runtime_tapps(self.spec.get("runtimes") or [],
+                             self.out / "build" / self.variant, self.state)
+
 
 # --- building ---------------------------------------------------------------------------------
 
@@ -4946,6 +4995,57 @@ def tapp_name(package: str) -> str:
     declared = re.search(r"^app\s+(\S+)", (REPO / "apps/tl" / package / "app.tl").read_text(),
                          re.M)
     return declared.group(1).rsplit(".", 1)[-1] if declared else package
+
+
+def runtime_tapps(named: list[str], built: Path, state: Path) -> list[Path]:
+    """The runtime packages the walk's session installs before its apps: the ones the walk
+    names (`runtimes`, such as `bun` for an app whose entrypoint runs on it), sealed here
+    from the interpreter tree the walk's need unpacked (`TILO_WALK_RUNTIME_PACKAGES`) with
+    this state's own runtime publisher, the one a device trusts, exactly as the image's
+    `os/scripts/pack-apps.sh` puts them on a device. Empty for a walk whose apps need none."""
+    if not named:
+        return []
+    root = os.environ.get("TILO_WALK_RUNTIME_PACKAGES")
+    if not root:
+        raise Failed(f"the walk names runtimes but no TILO_WALK_RUNTIME_PACKAGES: {named}")
+    identity = runtime_publisher(state)
+    tapps = []
+    for name in named:
+        tree = Path(root) / name
+        if not (tree / "provides").is_file():
+            raise Failed(f"the walk's runtime package {name} is not unpacked at {tree}")
+        provides = (tree / "provides").read_text().strip()
+        version = provides.split("/", 1)[1]
+        bundle = built / provides
+        if not (bundle / "bundle.toml").is_file():
+            run([str(BUILD / "bin/tilo-runtime-bundle"), "build", "--binaries-only",
+                 "--version", version, "--out", str(bundle),
+                 "--include-bin", str(tree / "bin" / "bun"),
+                 "--include", str(tree / "node_modules"),
+                 "--identity", str(identity)])
+        sealed = built / f"{name}-package"
+        tapp = next(iter(sorted(sealed.glob("full-*.tapp"))), None)
+        if tapp is None:
+            run(["bash", str(REPO / "tools/apps/pack-runtime-package.sh"), str(bundle),
+                 f"so.tilo.runtime.{name}", f"{name} runtime", version, str(identity),
+                 str(BUILD / "bin"), str(sealed)],
+                env={**os.environ, "PACK_RUNTIME_KEEP_FULL": "1"})
+            tapp = next(iter(sorted(sealed.glob("full-*.tapp"))), None)
+        if tapp is None:
+            raise Failed(f"sealing {name}'s runtime package made no tapp")
+        tapps.append(tapp)
+    return tapps
+
+
+def runtime_publisher(state: Path) -> Path:
+    """The runtime publisher a session in `state` bakes its runtime with
+    (`dist/dev/nested-session.sh`): minted once per state, and the only one this device trusts to
+    sign a runtime package."""
+    identity = state / "keys" / "publisher.json"
+    if not identity.is_file():
+        identity.parent.mkdir(parents=True, exist_ok=True)
+        run([str(BUILD / "bin/tilo-runtime-bundle"), "key", "generate", "--out", str(identity)])
+    return identity
 
 
 def build_tapp(name: str, out: Path, state: Path) -> Path:
@@ -5589,11 +5689,17 @@ def main() -> int:
                     for package in packages_of(spec, variant):
                         if package not in packages:
                             packages.append(package)
+                runtimes = []
+                for _p, spec in mine:
+                    for name in spec.get("runtimes") or []:
+                        if name not in runtimes:
+                            runtimes.append(name)
                 for package in packages:
                     build_tapp(package, out / "build" / variant, state)
                 # Every package the builds wrote, the packages the apps are made with among
                 # them: a device installs each one, so a family's session does too.
-                tapps = sorted((out / "build" / variant).glob("*.tapp"))
+                tapps = runtime_tapps(runtimes, out / "build" / variant, state) + sorted(
+                    (out / "build" / variant).glob("*.tapp"))
                 session = Session(state)
                 began = time.monotonic()
 

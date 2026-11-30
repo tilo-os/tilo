@@ -5476,6 +5476,13 @@ impl Checker<'_> {
             (Ty::Actor, "app") if args.is_empty() => {
                 Ex::host(Imp::ActorApp, vec![r], Ty::Option(Box::new(Ty::Text)))
             }
+            // Whether the invoker calls through the program the device launched for this app's
+            // connection on behalf of the person who holds it (`invoker.holds_connection()`), as
+            // the host verified the daemon's attestation of that launch: what admits an app's own
+            // bridge, and never a person pressing in the app's window.
+            (Ty::Actor, "holds_connection") if args.is_empty() => {
+                Ex::host(Imp::ActorHoldsConnection, vec![r], Ty::Bool)
+            }
             // Whom the actor writes for (`invoker.principal()`): the member a Shortcut's run acts
             // for, else the actor. What an app addresses and attributes by (whose conversation a
             // run writes in), never what it decides who may do what by: that is `invoker`.

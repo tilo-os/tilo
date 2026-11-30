@@ -1874,7 +1874,7 @@ lay_out_lounge() {
     local apps=${TILO_SH_APPS:-}
     stamp=$(made_from "$programs/tilo-runtime" "$programs/discord-worker" "$fonts/manifest.toml" \
       "$repo/tools/ci/publish/lounge-context.sh" "$container/Containerfile" "$container/Containerfile.dockerignore" \
-      "$container/entrypoint.sh" "$container/install-apps.sh" "$repo/apps/discord/bridge/program.json")
+      "$container/entrypoint.sh" "$container/install-apps.sh")
     if [[ $(cat "$native/lounge.made-from" 2>/dev/null) != "$stamp" || ! -x $native/lounge/bin/tilo-runtime ]]; then
       # The apps the workspace runs: the launcher, the runtimes and the signed packages
       # (lounge-apps.sh), which a caller may hand over. TILO_SH_BUILD=t takes the whole layer

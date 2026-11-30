@@ -68,6 +68,7 @@ mod device_roots;
 mod device_view;
 mod diffmerge;
 mod discord;
+mod discord_view;
 mod discussion;
 mod disk_usage;
 mod disks;

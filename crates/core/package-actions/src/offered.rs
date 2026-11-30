@@ -12,6 +12,8 @@ use package_store::installer::Error;
 pub(super) struct Offered {
     pub(super) staged: app_cli::install::StagedPackage,
     pub(super) source: String,
+    /// The registry that offered it: the one its further runtimes are fetched from too.
+    pub(super) registry: String,
     pub(super) trust: Trust,
     pub(super) payload: Option<app_registry::HttpBlobs>,
 }
@@ -95,6 +97,7 @@ pub(super) fn fetch_from_registries(
         .map_err(|error| fetch_error(error.user_message()))?;
     Ok(Offered {
         staged,
+        registry: offer.registry.clone(),
         source: format!("{} (registry {})", offer.version, offer.registry),
         trust,
         payload: app_cli::install::payload_source(&offer).map(app_registry::HttpBlobs::new),

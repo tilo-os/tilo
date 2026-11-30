@@ -3,8 +3,8 @@
 // channels are read to choose the ones brought in.
 
 import { test, expect } from "bun:test";
-import { callsOf } from "../main.js";
-import { answerSetup, released, sha256Hex, signInStart } from "../main.js";
+import { eventLog, workspace } from "./sdk.js";
+import { ACCOUNTS, NOT_A_TOKEN, answerSetup, callsOf, released } from "../main.js";
 
 const TOKEN = "MTIz.GxYz.abcdefghij0123456789AB";
 const ITEM = `vault.item:${"a".repeat(32)}`;
@@ -14,26 +14,26 @@ function fakeWorkspace({ account, ask = ITEM, release = () => TOKEN, answer } = 
   const done = [];
   const released = [];
   const asked = [];
-  const ws = {
-    async read() {
-      return { accounts: [account] };
+  const events = eventLog();
+  const sdk = workspace({
+    read(path) {
+      return path === ACCOUNTS ? { accounts: [account] } : undefined;
     },
-    async do(address, args) {
+    act({ path, action, args }) {
+      const address = `${path.split("/")[0]}#${action}`;
       done.push({ address, args });
       return { id: "made1" };
     },
-    async *watch() {},
-    vault: {
-      async release(item) {
-        released.push(item);
-        return release(item, released.length);
-      },
-      async ask(question) {
-        asked.push(question);
-        return ask;
-      },
+    events: (path) => events.watch(path),
+    release(item) {
+      released.push(item);
+      return release(item, released.length);
     },
-  };
+    ask(question) {
+      asked.push(question);
+      return ask;
+    },
+  });
   const fetch = async (url, init) => {
     const answer_ = answer?.(url, init) ?? { status: 404, body: "{}" };
     return {
@@ -45,7 +45,7 @@ function fakeWorkspace({ account, ask = ITEM, release = () => TOKEN, answer } = 
       },
     };
   };
-  return { calls: callsOf(ws), done, released, asked, fetch };
+  return { calls: callsOf(sdk.workspace), done, released, asked, fetch };
 }
 
 /// The account the setup writes into.
@@ -147,13 +147,54 @@ test("a token Discord refuses is said in words the person can act on", async () 
   expect(failed.args.problem).toContain("did not accept the bot's token");
 });
 
+test("a kept value that is no bot token is refused before it reaches Discord, and never said back", async () => {
+  const pasted = "my discord password hunter2";
+  const asked = [];
+  const workspace = fakeWorkspace({
+    account: account("find"),
+    release: () => pasted,
+    answer: (url) => {
+      asked.push(url);
+      return { status: 200, body: [] };
+    },
+  });
+  const logged = [];
+  await answerSetup({
+    calls: workspace.calls,
+    account: account("find"),
+    fetch: workspace.fetch,
+    log: (line) => logged.push(line),
+  });
+
+  expect(asked).toEqual([]);
+  const failed = workspace.done.find((call) => call.address.endsWith("#setup_failed"));
+  expect(failed.args.problem).toBe(NOT_A_TOKEN);
+  expect(JSON.stringify(workspace.done)).not.toContain("hunter2");
+  expect(logged.join("\n")).not.toContain("hunter2");
+});
+
+test("a token kept with the spaces it was pasted with is sent without them", async () => {
+  let sent = null;
+  const workspace = fakeWorkspace({
+    account: account("find"),
+    release: () => `  ${TOKEN}\n`,
+    answer: (_url, init) => {
+      sent = init.headers.authorization;
+      return { status: 200, body: [] };
+    },
+  });
+  await answerSetup({ calls: workspace.calls, account: account("find"), fetch: workspace.fetch });
+
+  expect(sent).toBe(`Bot ${TOKEN}`);
+});
+
 test("the release is asked again once the person allowed the app to read the item", async () => {
   const waits = [];
   const calls = {
     async release(item) {
       if (waits.length === 0) {
         throw new Error(
-          "so.tilo.discord.preview may not read this vault item yet: your person is asked " +
+          "so.tilo.discord may not read this vault item yet: your person is asked " +
             "whether it may, once. Call again once they allowed it.",
         );
       }
@@ -166,14 +207,3 @@ test("the release is asked again once the person allowed the app to read the ite
   expect(waits).toEqual([2_000]);
 });
 
-test("signing in goes to the page's own state, hashed, and a fresh one otherwise", async () => {
-  const named = await signInStart("https://discord.com/oauth2/authorize?client_id=1&state=abc");
-  expect(named.url).toBe("https://discord.com/oauth2/authorize?client_id=1&state=abc");
-  expect(named.sha256).toBe(await sha256Hex("abc"));
-  expect(named.sha256).toHaveLength(64);
-
-  const fresh = await signInStart("https://discord.com/oauth2/authorize?client_id=1");
-  const state = new URL(fresh.url).searchParams.get("state");
-  expect(state).toMatch(/^[0-9a-f]{32}$/);
-  expect(fresh.sha256).toBe(await sha256Hex(state));
-});

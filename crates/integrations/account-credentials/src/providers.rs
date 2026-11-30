@@ -37,6 +37,9 @@ pub enum OAuthIssuer {
     Google,
     Microsoft,
     Dropbox,
+    /// Discord, signed in on its own page with `identify`: which Discord account a person is,
+    /// for a connector that bridges a server.
+    Discord,
     Spotify,
     OpenAi,
     GitHub,
@@ -74,10 +77,11 @@ impl OAuthIssuer {
         })
     }
 
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Google,
         Self::Microsoft,
         Self::Dropbox,
+        Self::Discord,
         Self::Spotify,
         Self::OpenAi,
         Self::GitHub,
@@ -89,6 +93,7 @@ impl OAuthIssuer {
             Self::Google => "google",
             Self::Microsoft => "microsoft",
             Self::Dropbox => "dropbox",
+            Self::Discord => "discord",
             Self::Spotify => "spotify",
             Self::OpenAi => "openai",
             Self::GitHub => "github",
@@ -101,6 +106,7 @@ impl OAuthIssuer {
             Self::Google => "Google",
             Self::Microsoft => "Microsoft",
             Self::Dropbox => "Dropbox",
+            Self::Discord => "Discord",
             Self::Spotify => "Spotify",
             Self::OpenAi => "OpenAI",
             Self::GitHub => "GitHub",
@@ -126,6 +132,10 @@ impl OAuthIssuer {
                 "TILO_OAUTH_DROPBOX_CLIENT_ID",
                 option_env!("TILO_OAUTH_DROPBOX_CLIENT_ID"),
             ),
+            Self::Discord => ClientId::new(
+                "TILO_OAUTH_DISCORD_CLIENT_ID",
+                option_env!("TILO_OAUTH_DISCORD_CLIENT_ID"),
+            ),
             Self::OpenAi => ClientId::new(
                 "TILO_OAUTH_OPENAI_CLIENT_ID",
                 option_env!("TILO_OAUTH_OPENAI_CLIENT_ID"),
@@ -148,6 +158,12 @@ impl OAuthIssuer {
             Self::Google => Some(ClientId::new(
                 "TILO_OAUTH_GOOGLE_CLIENT_SECRET",
                 option_env!("TILO_OAUTH_GOOGLE_CLIENT_SECRET"),
+            )),
+            // Discord's token endpoint takes the secret its application page issued, as
+            // Google's does: the code exchange sends it.
+            Self::Discord => Some(ClientId::new(
+                "TILO_OAUTH_DISCORD_CLIENT_SECRET",
+                option_env!("TILO_OAUTH_DISCORD_CLIENT_SECRET"),
             )),
             _ => None,
         }
@@ -186,17 +202,11 @@ impl OAuthIssuer {
                 refresh: Refresh::RefreshToken,
                 device_authorization_endpoint: None,
             },
-            Self::Spotify => Provider {
-                id: self.id().into(),
-                label: self.label().into(),
-                authorization_endpoint: "https://accounts.spotify.com/authorize".into(),
-                token_endpoint: "https://accounts.spotify.com/api/token".into(),
-                revocation: Revocation::Unsupported,
-                scopes: Vec::new(),
-                authorization_params: Vec::new(),
-                refresh: Refresh::RefreshToken,
-                device_authorization_endpoint: None,
-            },
+            Self::Spotify => self.oauth_page(
+                "https://accounts.spotify.com/authorize",
+                "https://accounts.spotify.com/api/token",
+                None,
+            ),
             Self::Dropbox => Provider {
                 id: self.id().into(),
                 label: self.label().into(),
@@ -225,28 +235,47 @@ impl OAuthIssuer {
                 refresh: Refresh::RefreshToken,
                 device_authorization_endpoint: None,
             },
-            Self::GitHub => Provider {
-                id: self.id().into(),
-                label: self.label().into(),
-                authorization_endpoint: "https://github.com/login/oauth/authorize".into(),
-                token_endpoint: "https://github.com/login/oauth/access_token".into(),
-                revocation: Revocation::Unsupported,
-                scopes: Vec::new(),
-                authorization_params: Vec::new(),
-                refresh: Refresh::RefreshToken,
-                device_authorization_endpoint: Some("https://github.com/login/device/code".into()),
+            Self::GitHub => self.oauth_page(
+                "https://github.com/login/oauth/authorize",
+                "https://github.com/login/oauth/access_token",
+                Some("https://github.com/login/device/code"),
+            ),
+            Self::HuggingFace => self.oauth_page(
+                "https://huggingface.co/oauth/authorize",
+                "https://huggingface.co/oauth/token",
+                Some("https://huggingface.co/oauth/device"),
+            ),
+            // Discord's own page, the `identify` scope alone: which account a person is, and
+            // nothing of their servers (a bot's token is the bridge's, kept apart).
+            Self::Discord => Provider {
+                authorization_params: pairs(&[("prompt", "consent")]),
+                ..self.oauth_page(
+                    "https://discord.com/oauth2/authorize",
+                    "https://discord.com/api/oauth2/token",
+                    None,
+                )
             },
-            Self::HuggingFace => Provider {
-                id: self.id().into(),
-                label: self.label().into(),
-                authorization_endpoint: "https://huggingface.co/oauth/authorize".into(),
-                token_endpoint: "https://huggingface.co/oauth/token".into(),
-                revocation: Revocation::Unsupported,
-                scopes: Vec::new(),
-                authorization_params: Vec::new(),
-                refresh: Refresh::RefreshToken,
-                device_authorization_endpoint: Some("https://huggingface.co/oauth/device".into()),
-            },
+        }
+    }
+
+    /// A provider that signs a person in on OAuth 2.0's own page: its token refreshed by its
+    /// refresh token, no revocation endpoint, and nothing asked for beyond its scopes.
+    fn oauth_page(
+        self,
+        authorization_endpoint: &str,
+        token_endpoint: &str,
+        device_code: Option<&str>,
+    ) -> Provider {
+        Provider {
+            id: self.id().into(),
+            label: self.label().into(),
+            authorization_endpoint: authorization_endpoint.into(),
+            token_endpoint: token_endpoint.into(),
+            revocation: Revocation::Unsupported,
+            scopes: Vec::new(),
+            authorization_params: Vec::new(),
+            refresh: Refresh::RefreshToken,
+            device_authorization_endpoint: device_code.map(str::to_owned),
         }
     }
 }
@@ -313,6 +342,7 @@ impl OAuthUse {
             (OAuthIssuer::Microsoft, Capability::Mail) => "Outlook",
             (OAuthIssuer::Dropbox, Capability::Files) => "Dropbox",
             (OAuthIssuer::Dropbox, Capability::Mail) => "Dropbox mail",
+            (OAuthIssuer::Discord, _) => "Discord",
         }
     }
 }

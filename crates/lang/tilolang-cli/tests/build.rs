@@ -1103,7 +1103,9 @@ fn a_package_that_carries_a_program_ships_it_beside_its_module() {
     let manifest =
         Manifest::from_toml_str(&std::fs::read_to_string(&built.manifest).unwrap()).unwrap();
     let entrypoint = manifest.entrypoint.as_ref().expect("an entrypoint");
-    assert_eq!(entrypoint.r#type, EntrypointType::Cli);
+    // The module draws a window and the program is the app's connection: both entrypoints, so the
+    // device lists the app among the ones a person may open.
+    assert_eq!(entrypoint.r#type, EntrypointType::Both);
     assert_eq!(entrypoint.runtime.as_deref(), Some("bun/1.4.5+bun"));
     assert_eq!(entrypoint.bin, Path::new("bin/bun"));
     assert_eq!(
@@ -1198,7 +1200,7 @@ fn the_discord_bridge_packages_its_program_as_the_entrypoint() {
     };
     let apps = package::build(&options, &identity).unwrap();
     let built = apps.last().expect("the package is built");
-    assert_eq!(built.app, "so.tilo.discord.preview");
+    assert_eq!(built.app, "so.tilo.discord");
     let manifest =
         Manifest::from_toml_str(&std::fs::read_to_string(&built.manifest).unwrap()).unwrap();
     let entrypoint = manifest.entrypoint.as_ref().expect("an entrypoint");

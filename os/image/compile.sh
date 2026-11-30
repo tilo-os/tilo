@@ -175,7 +175,7 @@ if [[ ${1:-} == --apps ]]; then
   # (`crates/lang/tilolang-process/tilo-runtime.toml`) and standard library
   # (`crates/lang/tilolang/std`) name its version.
   for f in "${files[@]}" runtime-bundle-publisher.hex thin-apps prebuilt-apps prebuilt-runtime fonts app-plan.json \
-      tilolang tilolang-std crates; do
+      tilolang tilolang-std crates sdk; do
     [[ -e $from/$f ]] || continue
     cp -a "$from/$f" "$out/"
   done
@@ -290,8 +290,8 @@ export LC_ALL=C.UTF-8 TZ=UTC CARGO_INCREMENTAL=0 SOURCE_DATE_EPOCH=0
 : "${TILO_PREBUILT_APPS:=0}"
 : "${TILO_PREBUILT_DESKTOP:=0}"
 # The app set the image ships, as a collection in dist/apps/app-collections.toml:
-# the release plans a collection the same way, and an image's is every native app
-# plus the tilolang packages it ships before the native app they replace retires.
+# the release plans a collection the same way, and an image's is the apps the default
+# collection names.
 # A build given a prebuilt app collection (TILO_PREBUILT_APPS) ships exactly what
 # that release packed, which is the `default` collection: it plans that one, so it
 # builds neither the tilolang packages nor the compiler that builds them.
@@ -605,6 +605,17 @@ python3 -I tools/apps/language_packs.py build . "$out/language-packs"
 if [[ $TILO_PREBUILT_APPS != 1 ]]; then
   python3 -I tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts "$out/fonts" --scope product
 fi
+
+# The TypeScript SDK a bun program imports (`import { Tilo } from "tilo-sdk"`): the bun
+# runtime package bundles its client (tools/apps/runtime_packages.sh), so the package's
+# sources and the API this build's `tilo sdk gen` writes travel with the compiled tree, and
+# the image's packing needs no source tree of its own. Nothing compiles it here; the
+# runtime's own bun bundles it when the package is built.
+build_phase sdk-typescript
+rm -rf "$out/sdk/typescript"
+mkdir -p "$out/sdk/typescript"
+tar -C sdk/typescript --exclude=node_modules -cf - . | tar -C "$out/sdk/typescript" -xf -
+$target/release/tilo sdk gen --lang ts --out "$out/sdk/typescript/src/types" >/dev/null
 
 build_phase elf-hardening
 os/scripts/verify-elf-hardening.sh "$out" \

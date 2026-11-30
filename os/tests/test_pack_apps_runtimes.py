@@ -69,7 +69,7 @@ set -eu
 test "$1" = --offline-store && test "$3" = install || exit 28
 store=$2
 tapp=$4
-printf '%s|%s|%s|%s\\n' "$tapp" "${{TILO_RUNTIME_BUNDLE_DIR:-}}" "$5" "$6" >> '{self.log}'
+printf '%s|%s|%s|%s\\n' "$tapp" "${{TILO_RUNTIME_BUNDLE_DIR:-}}" "${{5:-}}" "${{6:-}}" >> '{self.log}'
 if [ -n "${{TILO_RUNTIME_BUNDLE_DIR:-}}" ]; then
   mkdir -p "$TILO_RUNTIME_BUNDLE_DIR/1.4.5+bun" "$TILO_RUNTIME_BUNDLE_DIR/3.13.18+python"
   printf 'signed\\n' > "$TILO_RUNTIME_BUNDLE_DIR/1.4.5+bun/bundle.toml"
@@ -130,6 +130,44 @@ class RuntimePackageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(packer.installed(), [])
             self.assertNotIn('installed runtime', result.stderr)
+
+    def test_a_packaged_app_brings_the_runtime_its_own_manifest_names(self):
+        # One rule for every app, planned or prebuilt: an app names bun in its own manifest, and
+        # the packing installs bun's package before it, with no plan to read the set from.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            packer = Packer(root, [], ['bun'])
+            tapps = root / 'tapps'
+            tapps.mkdir()
+            (tapps / 'discord.tapp').write_text('so.tilo.discord\n')
+            inspect = root / 'inspect'
+            inspect.write_text('''#!/bin/sh
+[ "$1" = verify ] && exit 0
+[ "$1" = inspect ] || exit 9
+cat <<'MANIFEST'
+id  = "so.tilo.discord"
+identity  = "ed25519:0000000000000000000000000000000000000000000000000000000000000001"
+--- manifest.toml ---
+
+[package]
+id = "so.tilo.discord"
+kind = "app"
+name = "Discord"
+optional-runtimes = ["bun/1.4.5+bun"]
+
+[entrypoint]
+type = "cli"
+runtime = "bun/1.4.5+bun"
+bin = "bin/bun"
+MANIFEST
+''')
+            inspect.chmod(0o755)
+            result = packer.pack(TAPP_DIR=str(tapps), PKG_BIN=str(inspect), APP_PLAN='')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installed = [Path(tapp).name for tapp, *_ in packer.installed()]
+            self.assertEqual(installed, ['bun.tapp', 'discord.tapp'],
+                             'the runtime installs before the app that names it')
+            self.assertIn('installed runtime bun/1.4.5+bun', result.stderr)
 
     def test_a_runtime_the_image_did_not_stage_fails_the_packing(self):
         # The bundle bake and the packing read the same plan: a plan naming a

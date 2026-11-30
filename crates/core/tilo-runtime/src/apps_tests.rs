@@ -593,7 +593,7 @@ tilo_test_env::scenario! {
         let launcher = tilo_test_env::stand_in(
             root.join("tilo-launcher"),
             &format!(
-                "printf '%s\\n' \"$@\" > '{said}.args'\nenv > '{said}.env'\nhold\n",
+                "printf '%s\\n' \"$@\" > '{said}.args.part' && mv '{said}.args.part' '{said}.args'\nenv > '{said}.env.part' && mv '{said}.env.part' '{said}.env'\nhold\n",
                 said = said.display()
             ),
         )
@@ -822,7 +822,7 @@ tilo_test_env::scenario! {
         let said = root.join("said");
         let launcher = tilo_test_env::stand_in(
             root.join("tilo-launcher"),
-            &format!("printf '%s\\n' \"$@\" > '{said}.args'\nhold\n", said = said.display()),
+            &format!("printf '%s\\n' \"$@\" > '{said}.args.part' && mv '{said}.args.part' '{said}.args'\nhold\n", said = said.display()),
         )
         .unwrap();
         let apps = apps(&store, &root, vec![launcher.path().to_owned()]);
@@ -1251,7 +1251,7 @@ tilo_test_env::scenario! {
         let said = root.join("said");
         let launcher = tilo_test_env::stand_in(
             root.join("tilo-launcher"),
-            &format!("env > '{said}.env'\nhold\n", said = said.display()),
+            &format!("env > '{said}.env.part' && mv '{said}.env.part' '{said}.env'\nhold\n", said = said.display()),
         )
         .unwrap();
         let apps = apps(&store, &root, vec![launcher.path().to_owned()]);
@@ -1330,7 +1330,7 @@ tilo_test_env::scenario! {
         let said = root.join("said");
         let launcher = tilo_test_env::stand_in(
             root.join("tilo-launcher"),
-            &format!("env > '{said}.env'\nhold\n", said = said.display()),
+            &format!("env > '{said}.env.part' && mv '{said}.env.part' '{said}.env'\nhold\n", said = said.display()),
         )
         .unwrap();
         let apps = apps(&store, &root, vec![launcher.path().to_owned()]);
@@ -1416,7 +1416,7 @@ tilo_test_env::scenario! {
         let said = root.join("said");
         let launcher = tilo_test_env::stand_in(
             root.join("tilo-launcher"),
-            &format!("env > '{said}.env'\nhold\n", said = said.display()),
+            &format!("env > '{said}.env.part' && mv '{said}.env.part' '{said}.env'\nhold\n", said = said.display()),
         )
         .unwrap();
         let apps = apps(&store, &root, vec![launcher.path().to_owned()]);
@@ -1889,8 +1889,9 @@ fn app_host_at(socket: &Path) -> Arc<std::sync::Mutex<Vec<std::process::Child>>>
     hosts
 }
 
-/// What a stand-in wrote to `path`, once it wrote it: a launch's own arguments and environment
-/// are the launcher's to record, and the process runs on until the test ends.
+/// What a stand-in wrote to `path`, once it wrote it whole (each renames its file into place): a
+/// launch's own arguments and environment are the launcher's to record, and the process runs on
+/// until the test ends.
 #[cfg(target_os = "linux")]
 fn wait_for(path: &str) -> String {
     let until = std::time::Instant::now()

@@ -2,7 +2,7 @@
 # attested as this app. Its held connection carries the Discord gateway and the call lane a
 # paired voice channel's call is bridged through, placed on one device.
 [package]
-id = "so.tilo.discord.preview"
+id = "so.tilo.discord"
 kind = "app"
 optional-runtimes = ["bun/1.4.5+bun"]
 
@@ -13,6 +13,9 @@ bin = "bin/bun"
 script = "main.js"
 connection = true
 
+# The account's side of Discord's voice: the launcher hands the native service's own fd
+# (`TILO_SVC_NATIVE_FD`, `callLane`) to an app that names it, and the bridge opens the call's
+# lane over it.
 [sandbox.services]
 native = "required@71"
 

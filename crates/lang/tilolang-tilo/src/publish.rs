@@ -75,6 +75,10 @@ pub struct Caller {
     /// The app whose process the call came through, as the API admitted the connection: what the
     /// action reads as `invoker.app()`.
     pub app: Option<String>,
+    /// Whether that process is the program the device launched for the app's connection, on
+    /// behalf of the person who holds it, as the host verified its launch attestation: what the
+    /// action reads as `invoker.holds_connection()`.
+    pub holds_connection: bool,
     /// What bounds the caller beside its person when it is a Shortcut's unattended run.
     pub run: Option<ShortcutRun>,
 }
@@ -136,6 +140,7 @@ impl From<&tilo_actions::ActionInvoker> for Caller {
             on_behalf_of: invoker.acting.acted_for_person().map(str::to_owned),
             handed: invoker.acting.handed,
             app: invoker.acting.app().map(|app| app.as_str().to_owned()),
+            holds_connection: invoker.holds_connection,
             run: invoker.acting.is_automation().then(|| ShortcutRun {
                 through: invoker.acting.acting_agent().cloned(),
                 grant: invoker.grant.clone(),

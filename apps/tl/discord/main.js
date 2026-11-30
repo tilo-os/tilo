@@ -22,13 +22,18 @@ import {
   chatChanges,
   changeTarget,
   messageOf,
+  reactionSpelling,
+  relayedName,
   importOf,
   sidebarOf,
   byDiscord,
   memberToDiscord,
   placedByChange,
   personOfLink,
+  personOfMember,
+  publicPhotoOf,
   linkOfUser,
+  carried as carriedTo,
   blockedToChat,
   BLOB_SCHEME,
   blocksPersona,
@@ -36,8 +41,20 @@ import {
   SELF,
 } from "./src/plan.js";
 import {
+  layoutPlan,
+  orderPlan,
+  emojiPlan,
+  layoutChanged,
+  emojiChanged,
+  chatMoves,
+  movedInDiscord,
+  shownWhole,
+} from "./src/layout.js";
+import { typingFromDiscord, typingToDiscord } from "./src/typing.js";
+import {
   API,
   ORIGIN,
+  looksLikeToken,
   SENT_IN,
   channelsOf,
   guildChannels,
@@ -57,6 +74,13 @@ import {
   memberRole,
   registerCommands,
   answerCommand,
+  interactionCallback,
+  editInteractionReply,
+  applyChannel,
+  deleteChannel,
+  arrangeChannels,
+  applyEmoji,
+  deleteEmoji,
   whyRefused,
 } from "./src/rest.js";
 
@@ -85,39 +109,56 @@ export function publishedOf(id) {
   return text.startsWith("tl:") ? text : `tl:so.tilo.chat:${text}`;
 }
 
-/// The workspace as the bridge uses it: the SDK's one client, its calls by address, and the map
-/// joining what a call made to the Discord id it is.
+/// The workspace as the bridge uses it: the SDK's one `Workspace`, its operations as the API
+/// publishes them, and the map joining what a call made to the Discord id it is. An app's own
+/// actions are its `accounts` root's, which is the resource path `<app>/accounts`.
 export function callsOf(ws) {
+  // The API's resource path is `<app>/<root>`: the bridge's own record, and the Conversations
+  // Chat's relay and channel actions are on.
+  const ROOTS = { "so.tilo.discord": "accounts", "so.tilo.chat": "conversations" };
+  const rootOf = (app) => `${app}/${ROOTS[app] ?? "root"}`;
   return {
     ws,
     async do(call) {
-      const made = await ws.do(`${call.app}#${call.action}`, call.args);
+      const answer = await ws.runAction(
+        { path: call.path ?? rootOf(call.app), action: call.action },
+        call.args ?? {},
+      );
+      const made = answer?.result ?? answer;
       const id = referenceId(made);
       if (call.map && id) {
         const tilo = call.app === "so.tilo.chat" ? publishedOf(id) : id;
-        await ws.do(`${SELF}#map`, {
-          kind: call.map.kind,
-          tilo,
-          discord: call.map.discord,
-          origin: call.map.origin ?? "discord",
-          persona: call.map.persona ?? "",
-          root: call.map.root ?? "",
-        });
+        await ws.runAction(
+          { path: rootOf(SELF), action: "map" },
+          {
+            kind: call.map.kind,
+            tilo,
+            discord: call.map.discord,
+            origin: call.map.origin ?? "discord",
+            persona: call.map.persona ?? "",
+            root: call.map.root ?? "",
+          },
+        );
       }
       return made;
     },
     async state(path) {
-      const read = await ws.read(path);
+      const read = await ws.readResource({ path });
       return read?.fields ?? read;
     },
-    watch(path) {
-      return ws.watch(path);
+    /// The workspace's changes, as the API sends them: an event's own change is its `data`.
+    async *watch(path) {
+      for await (const event of ws.events({ path })) {
+        yield event?.data ?? event;
+      }
     },
     ask(question) {
       return ws.vault.ask(question);
     },
     webCall(request) {
-      return ws.vault.webCall(request);
+      // What the call is for is ours to log, not the API's to read: the vault takes its own.
+      const { reason, ...call } = request;
+      return ws.vault.webCall(call);
     },
     release(item) {
       return ws.vault.release(item);
@@ -127,11 +168,32 @@ export function callsOf(ws) {
       return ws.vault.find ? ws.vault.find(tags) : null;
     },
     content(bytes) {
-      return ws.files?.upload ? ws.files.upload(bytes) : null;
+      return ws.upload ? ws.upload(bytes) : null;
     },
-    /// The workspace's people, each with their role.
+    /// The link a person opens for `path`: the system's `share-link` for it, or null when the
+    /// app's client offers none.
+    async link(path) {
+      try {
+        return await ws.link(path);
+      } catch {
+        return null;
+      }
+    },
+    /// The workspace's people, each with their role: the rows the API lists under the members
+    /// resource.
     async members() {
-      return ws.members?.list ? ws.members.list() : [];
+      const page = await ws.listResources({ path: "workspace/members" });
+      const rows = page?.rows ?? [];
+      return rows.map((row) => (row?.value && typeof row.value === "object" ? row.value : row));
+    },
+    /// Who is composing a message in the resource the published address `address` names now,
+    /// as a window drawing it shows "… is typing": the SDK's presence lane.
+    composing(address) {
+      return ws.presenceLane.composing(address);
+    },
+    /// Say one presence word in the workspace: the bridge's persona for someone on Discord.
+    sayPresence(said) {
+      return ws.presenceLane.say(said);
     },
     /// This app's call lane (the SDK's `callLane`): the daemon's side of a call carried from an
     /// outside service. `null` for a workspace client that carries none, which is a bridge that
@@ -153,6 +215,8 @@ export function callsOf(ws) {
 /// How long to wait before asking again for a vault item whose person is being asked whether the
 /// app may read it, and how many times.
 export const RELEASE_RETRY_MS = 2_000;
+/// How often the bridge looks at who is typing in the conversations it carries.
+export const TYPING_LOOK_MS = 1_000;
 export const RELEASE_TRIES = 90;
 
 /// A procedure the process runs once: the bridge starts, answers the setup its person asks for,
@@ -169,6 +233,19 @@ export async function run({
   log = () => {},
 }) {
   const calls = callsOf(tilo.workspace ? tilo.workspace() : tilo);
+  // Say this side runs before it holds anything: the account records when the program last
+  // reached the workspace, so a person and an agent read that the bridge's own half is up, and
+  // a walk of the app fails when it is not.
+  try {
+    // Bounded: a workspace that never answers would otherwise leave the bridge silent about the
+    // one thing it says first, with no line telling a person or an agent that it never got there.
+    await Promise.race([
+      calls.do({ app: SELF, action: "bridge_ran", args: { at: new Date().toISOString() } }),
+      silence(20_000),
+    ]);
+  } catch (error) {
+    log(`the bridge was not said to run: ${error?.message ?? error}`);
+  }
   // The setup is answered beside whatever the bridge carries: a press reaches this process
   // through the record, and nothing else does.
   const setup = serveSetup({ calls, fetch, wait, log }).catch((error) =>
@@ -178,6 +255,13 @@ export async function run({
     log(`the gateway stopped: ${error?.message ?? error}`),
   );
   await Promise.all([setup, holding]);
+}
+
+/// A promise that fails after `ms`, for a wait that must end in words rather than silence.
+function silence(ms) {
+  return new Promise((_, fail) =>
+    setTimeout(() => fail(new Error(`the workspace did not answer within ${ms / 1000} s`)), ms),
+  );
 }
 
 /// The server a bridge's record names, as what the held connection is keyed by: the gateway is
@@ -217,6 +301,10 @@ export async function held({ calls, makeClient, makeVoice, fetch = globalThis.fe
       }
     }
     current.account = account;
+    // A `/link` someone took from the workspace: its reply in Discord says whom it linked.
+    await answerLinked({ calls, account, fetch, log }).catch((error) =>
+      log(`a link's reply was not edited: ${error?.message ?? error}`),
+    );
     const next = connectionOf(account);
     if (next === key) {
       await connection?.refresh?.(account);
@@ -254,6 +342,7 @@ export async function openGateway({
 }) {
   const account = current.account;
   const token = await released(calls, account.token_item, { wait });
+  const rest = { tokenItem: account.token_item, origin: account.api_origin };
   const stop = { stopped: false };
   // The overwrites asked of Discord on this connection: each is asked once.
   const asked = new Set();
@@ -280,17 +369,62 @@ export async function openGateway({
   if (!carried) {
     log("this build carries no call lane: the bridge reads and writes but joins no call");
   }
+  // Typing in a conversation the bridge carries shows in its Discord channel, read from the
+  // system's presence once a second: Discord shows it for ten seconds, and the presence lane
+  // hands over who is typing as soon as they start.
+  const lookForTyping = typingToDiscord({
+    rest,
+    conversations: () =>
+      mappings(current.account)
+        .filter((entry) => entry.kind === "channel" || entry.kind === "thread")
+        .map((entry) => ({ path: entry.tilo, channel: carriedTo(current.account, entry.tilo)?.channel ?? null })),
+    composing: (address) => calls.composing(address),
+    send: (request) => calls.webCall(request),
+    log,
+  });
+  // Someone typing on Discord is said here as the bridge's persona for them, in the conversation
+  // their channel pairs with, until they send or Discord stops saying they type.
+  const typingIn = typingFromDiscord({
+    conversationOf: (channel) => {
+      const entry =
+        byDiscord(current.account, "channel", channel) ?? byDiscord(current.account, "thread", channel);
+      if (!entry) return null;
+      const address = published(entry.tilo);
+      return {
+        app: CHAT,
+        id: address.slice(`tl:${CHAT}:`.length),
+        kind: entry.kind === "thread" ? "Thread" : "TextChannel",
+      };
+    },
+    say: (said) => calls.sayPresence(said),
+    self: () => client?.user?.id ?? null,
+    log,
+  });
   client = await import("./src/gateway.js").then(({ connect }) =>
     connect({
       make: makeClient,
       token,
       url: account.gateway_url || undefined,
-      onEvent: (event) => carryFromDiscord({ calls, account: current.account, event, fetch, asked, log }),
+      onEvent: (event) => {
+        if (event.source === "MESSAGE_CREATED" && event.payload) {
+          typingIn.heard({ channel: event.payload.channel_id, user: event.payload.author?.id, sent: true });
+        }
+        return carryFromDiscord({ calls, account: current.account, event, fetch, asked, log });
+      },
       onVoice: (event) => carried?.hear(event),
+      onTyping: (typing) =>
+        typingIn.heard({ channel: typing?.channelId, user: typing?.user?.id, name: typing?.user?.name }),
       log,
     }),
   );
   await carried?.start();
+  let looking = null;
+  const typing = setInterval(() => {
+    looking ??= Promise.all([lookForTyping(), typingIn.look()]).finally(() => {
+      looking = null;
+    });
+  }, TYPING_LOOK_MS);
+  typing.unref?.();
   // `/link` and `/unlink`, registered once the gateway names the bot's application. A bridge of
   // one channel adds nothing to the server.
   if (client?.application && account.guild_id && !account.only_channel) {
@@ -318,6 +452,8 @@ export async function openGateway({
     },
     async close() {
       stop.stopped = true;
+      clearInterval(typing);
+      await looking;
       carried?.close();
       if (typeof client?.destroy === "function") await client.destroy();
     },
@@ -341,17 +477,28 @@ export async function released(
     throw new Error("this bridge keeps no bot's token in the workspace's vault");
   }
   for (let left = tries; left > 0; left -= 1) {
+    let token;
     try {
-      return await calls.release(item);
+      token = await calls.release(item);
     } catch (error) {
       if (!askedFirst(error)) throw error;
       await wait(retryMs);
+      continue;
     }
+    // What was kept is checked before it goes anywhere, and never said back: a value pasted
+    // into the wrong field must not reach Discord, a log or the person's screen.
+    const trimmed = String(token ?? "").trim();
+    if (!looksLikeToken(trimmed)) throw new Error(NOT_A_TOKEN);
+    return trimmed;
   }
   throw new Error(
     "the person was asked whether the bridge may read the bot's token, and did not answer in time",
   );
 }
+
+/// What the setup says of a kept value that is no bot token, without repeating it.
+export const NOT_A_TOKEN =
+  "That does not look like a Discord bot token. Copy the token again from the Bot page of your application in Discord's developer portal, and connect again.";
 
 /// Whether `error` says the vault is waiting for the person to allow the app to read the item,
 /// which a later call answers once they did.
@@ -413,12 +560,6 @@ export async function answerSetup({ calls, account, fetch = globalThis.fetch, wa
       const answer = await discord(fetch, token, guildChannels(account.setup_server), {}, account.api_origin);
       return await did("found_channels", { channels: channelsOf(answer) });
     }
-    if (want === "sign-in") {
-      if (!account.sign_in_page) {
-        return await failed("This device does not offer signing in with Discord.");
-      }
-      return await did("start_sign_in", await signInStart(account.sign_in_page));
-    }
     return await failed("This bridge does not know that step of the setup.");
   } catch (error) {
     return await failed(String(error?.message ?? error));
@@ -447,16 +588,6 @@ async function discord(fetch, token, path, init = {}, origin = API) {
   }
   const body = await answer.text();
   return { status, body };
-}
-
-/// Where the person goes to sign in with Discord, and the digest of the state that binds what
-/// comes back to them: the page's own state when it names one, else a fresh one the page is
-/// given.
-export async function signInStart(page) {
-  const named = /[?&]state=([^&]+)/.exec(page);
-  const state = named ? decodeURIComponent(named[1]) : hex(crypto.getRandomValues(new Uint8Array(16)));
-  const url = named ? page : `${page}&state=${state}`;
-  return { url, sha256: await sha256Hex(state) };
 }
 
 /// `bytes` as lowercase hexadecimal.
@@ -503,6 +634,22 @@ export async function carryFromDiscord({
         }
         delete call.avatar;
       }
+      if (call.action === "relay_reaction") {
+        // A Unicode emoji takes the spelling the message's reactions here already use.
+        const fields = await readMessage(calls, { app: "chat", message: call.args.m, record: "", id: "" });
+        const emoji = reactionSpelling(call.args.emoji, fields);
+        // Taken off, it keeps the name it was given: Discord's removal names nobody.
+        const by = call.args.given ? call.args.by : relayedName(fields, emoji, call.args.persona) || call.args.by;
+        call.args = { ...call.args, emoji, by };
+      }
+      // A file larger than the workspace keeps is linked where Discord serves it, so the message
+      // still says it had the file; Discord's links run out, so the rest are kept here.
+      const larger = (call.attachments ?? []).filter((file) => Number(file?.size ?? 0) > MAX_FILE_BYTES);
+      if (larger.length > 0) {
+        const lines = larger.map((file) => `📎 ${String(file?.name || "file")} ${String(file?.url ?? "")}`.trim());
+        const body = String(call.args.body ?? "");
+        call.args = { ...call.args, body: [body, ...lines].filter((line) => line !== "").join("\n") };
+      }
       const files = await keptFiles(calls, call.attachments, { fetch, log });
       if (files.length > 0) call.args = { ...call.args, attachments: files };
       delete call.attachments;
@@ -513,12 +660,16 @@ export async function carryFromDiscord({
   }
   if (event.source === "LAYOUT_CHANGED") {
     const adopted = await adoptServer({ calls, account, layout: event.payload, log });
+    await followDiscordOrder({ calls, before: account, account: adopted, layout: event.payload, log });
     await keepRoles({ calls, account: adopted, layout: event.payload, asked, log });
     // What the server said meanwhile is read once it was (re)joined, never on each change.
     if (event.payload.fresh !== false) await readBack({ calls, account: adopted, fetch, log });
+    // What the workspace held before, or made while the bridge was away, and its emoji, are
+    // carried from the server's new layout.
+    await reconcile({ calls, account: adopted, emoji: true, log });
   }
   if (event.source === "COMMAND" && String(event.payload.guild_id) === String(account.guild_id)) {
-    await answerSlash({ calls, account, command: event.payload, log });
+    await answerSlash({ calls, account, command: event.payload, fetch, log });
   }
   // A linked member whose Discord roles were changed by hand holds the one their role here
   // gives them again.
@@ -557,6 +708,44 @@ export async function readBack({ calls, account, fetch = globalThis.fetch, log =
     for (const data of [...listed].reverse()) {
       if (byDiscord(account, "message", String(data?.id ?? ""))) continue;
       await carryFromDiscord({ calls, account, event: restMessage(data), fetch, log });
+    }
+  }
+}
+
+/// The orders the bridge sent Discord that it does not show whole yet, each with when it was
+/// sent. An order reaches Discord as one update per channel, so the layout events that follow
+/// show it half done: while it is here, those are its echo, never a move made in Discord.
+const arranging = [];
+
+/// How long an order sent is waited for, at most, before what Discord shows is taken as it is.
+const ARRANGE_SETTLES_MS = 60_000;
+
+/// The orders still on their way to Discord, given the layout it just reported.
+function inFlight(channels, now = Date.now()) {
+  for (let i = arranging.length - 1; i >= 0; i -= 1) {
+    const { op, sent } = arranging[i];
+    if (now - sent > ARRANGE_SETTLES_MS || (channels && shownWhole(channels, op))) arranging.splice(i, 1);
+  }
+  return arranging.map(({ op }) => op);
+}
+
+/// Someone moving a channel or category in Discord rearranges Chat to Discord's order, and so
+/// does the layout the bot gets on (re)connecting, for what moved while it was away. `before` is
+/// the account as it held the last layout, `account` as it holds the new one.
+export async function followDiscordOrder({ calls, before, account, layout, log = () => {} }) {
+  if (!account?.guild_id) return;
+  if (String(account.ownership ?? "").replace(/^\./, "") !== "adopted") return;
+  const workspace = await conversationsOf(calls, log);
+  if (!workspace) return;
+  const asked = inFlight(layout.channels);
+  const after = { ...account, channels: layout.channels ?? [] };
+  const then = { ...account, channels: before?.channels ?? [] };
+  if (layout.fresh === false && !movedInDiscord(then, after, workspace, asked)) return;
+  for (const move of chatMoves(after, workspace, asked)) {
+    try {
+      await calls.do(move);
+    } catch (error) {
+      log(`Chat did not follow Discord's order: ${error?.message ?? error}`);
     }
   }
 }
@@ -623,10 +812,8 @@ export async function keptFiles(
     const url = String(attachment?.url ?? "");
     if (url === "") continue;
     const size = Number(attachment?.size ?? 0);
-    if (size > MAX_FILE_BYTES) {
-      log(`a Discord file is larger than the workspace keeps (${size} bytes): it stays there`);
-      continue;
-    }
+    // Larger than the workspace keeps: the message links it instead ([`carryFromDiscord`]).
+    if (size > MAX_FILE_BYTES) continue;
     try {
       const answer = await fetch(url);
       if (!answer?.ok) throw new Error(`Discord answered ${answer?.status ?? 0}`);
@@ -704,6 +891,26 @@ export async function carryFromWorkspace({ calls, current, log = () => {}, stop 
         log(`a workspace change did not reach Discord: ${error?.message ?? error}`);
       }
     }
+    // A sign-in with Discord moved in this app's own record: the workspace's sign-in sealed the
+    // grant, and the bridge releases it to ask Discord who the person is and finish the link.
+    if ((event.resources ?? []).some((resource) => resource?.app === SELF)) {
+      try {
+        await completeSignIns({ calls, account, fetch, log });
+      } catch (error) {
+        log(`a sign-in with Discord was not completed: ${error?.message ?? error}`);
+      }
+    }
+    // What the change says of the server itself: the channels and categories made, renamed,
+    // moved or deleted here, and the workspace's emoji.
+    const arranged = layoutChanged(account, event);
+    const emoji = emojiChanged(event);
+    if (arranged || emoji) {
+      try {
+        await reconcile({ calls, account, arranged, emoji, log });
+      } catch (error) {
+        log(`the workspace's layout did not reach Discord: ${error?.message ?? error}`);
+      }
+    }
   }
 }
 
@@ -748,7 +955,7 @@ export async function keepRoles({ calls, account, layout, asked = new Set(), log
 async function followRole({ calls, account, link, current, log }) {
   const person = personOfLink(link);
   const members = await calls.members();
-  const role = members.find((member) => member?.person === person)?.role ?? null;
+  const role = members.find((member) => personOfMember(member) === person)?.role ?? null;
   const op = memberRoles(account, link.discord_user, role, current);
   if (!op || !(await carries(calls, "set_member_roles", op, log))) return;
   const rest = { tokenItem: account.token_item, origin: account.api_origin };
@@ -764,7 +971,7 @@ async function followRole({ calls, account, link, current, log }) {
 
 /// A slash command answered, seen only by who ran it. `/unlink` unlinks their account and says
 /// from whom; `/link` says where linking is done: from the workspace, signing in with Discord.
-export async function answerSlash({ calls, account, command, log = () => {} }) {
+export async function answerSlash({ calls, account, command, fetch = globalThis.fetch, log = () => {} }) {
   let content;
   if (command.name === "unlink") {
     const link = linkOfUser(account, command.user_id);
@@ -772,15 +979,14 @@ export async function answerSlash({ calls, account, command, log = () => {} }) {
       await calls.do({ app: SELF, action: "unlink", args: { discord_user: command.user_id } });
       const person = personOfLink(link);
       const members = await calls.members().catch(() => []);
-      const name = members.find((member) => member?.person === person)?.name?.trim() || "your Tilo account";
+      const name = members.find((member) => personOfMember(member) === person)?.name?.trim() || "your Tilo account";
       content = `Unlinked from ${name}. What you write here shows under your Discord name again.`;
     } else {
       content = "This Discord account isn't linked to a Tilo account, so there was nothing to unlink.";
     }
   } else if (command.name === "link") {
-    content = account.sign_in_page
-      ? "Link this account from Tilo: open Discord in your workspace and choose Connect. You sign in with Discord there, and what you write here then shows as you."
-      : "Linking isn't set up for this server: its Tilo workspace offers no signing in with Discord.";
+    await offerLink({ calls, account, command, fetch, log });
+    return;
   } else {
     return;
   }
@@ -789,6 +995,149 @@ export async function answerSlash({ calls, account, command, log = () => {} }) {
   await calls.webCall(
     answerCommand({ tokenItem: account.token_item, origin: account.api_origin }, command, content),
   );
+}
+
+/// How long a `/link` offer stands: what its record keeps, and when its reply says it ran out.
+export const OFFER_TTL_MS = 10 * 60 * 1000;
+
+/// What a `/link` reply says once its offer ran out unused.
+export const EXPIRED_REPLY = "That link expired. Run /link again to get a new one.";
+
+/// What a `/link` reply says once the person took it in the workspace, as `name`.
+export function linkedReply(name) {
+  return `Linked to ${name}. What you write here now shows as you in Tilo.`;
+}
+
+/// The `/link` replies still waiting on their offer, by the interaction they answer: Discord edits
+/// an interaction's reply only through that interaction's token, which this process alone holds,
+/// never a record.
+const linkReplies = new Map();
+
+/// Edit the reply of each `/link` whose offer a person took to say whom it linked: the link the
+/// record now holds names the interaction its offer answered, and the person's name is the one the
+/// workspace knows them by.
+export async function answerLinked({ calls, account, fetch = globalThis.fetch, log = () => {} }) {
+  if (linkReplies.size === 0) return;
+  const links = (account?.links ?? []).map((link) => link?.value ?? link);
+  for (const link of links) {
+    const waiting = link?.interaction ? linkReplies.get(String(link.interaction)) : null;
+    if (!waiting) continue;
+    linkReplies.delete(String(link.interaction));
+    const person = personOfLink(link);
+    const members = await calls.members().catch(() => []);
+    const name = members.find((member) => personOfMember(member) === person)?.name?.trim() || "your Tilo account";
+    const content = linkedReply(name);
+    if (!(await carries(calls, "answer_interaction", { op: "answer-interaction", interaction: link.interaction, content }, log))) {
+      continue;
+    }
+    const request = editInteractionReply(
+      account.api_origin,
+      waiting.command.application || account.bot_user || "",
+      waiting.command.token,
+      content,
+    );
+    try {
+      await fetch(request.url, { method: request.method, headers: request.headers, body: request.body });
+    } catch (error) {
+      log(`a link's reply did not reach Discord: ${error?.message ?? error}`);
+    }
+  }
+}
+
+/// Offer the account `/link` was run by: a one-time token whose button opens Tilo, seen only by
+/// who ran it. The offer stands for ten minutes; an unused one edits its reply to say so. A bridge
+/// of one channel offers nothing, as `/link` is the whole server's.
+async function offerLink({ calls, account, command, fetch, log }) {
+  if (account.only_channel) return;
+  const secret = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const check = await sha256Hex(secret);
+  await calls.do({
+    app: SELF,
+    action: "offer_link",
+    args: {
+      check,
+      discord_user: String(command.user_id ?? ""),
+      user_name: String(command.user_name ?? ""),
+      display_name: String(command.display_name ?? ""),
+      avatar: String(command.avatar ?? ""),
+      interaction: command.interaction,
+    },
+  });
+  const url = await calls.link(account.address ?? ACCOUNTS);
+  const body = {
+    type: 4,
+    data: {
+      flags: 64,
+      content: url
+        ? "Link this Discord account to your Tilo account, so what you write shows as you on both sides. The button works for 10 minutes and only for you."
+        : "Linking isn't set up for this server: its Tilo workspace offers no link to link in.",
+      ...(url
+        ? {
+            components: [
+              {
+                type: 1,
+                components: [
+                  {
+                    type: 2,
+                    style: 5,
+                    label: "Link in Tilo",
+                    url: `${String(url).split("#")[0]}#?link=${secret}`,
+                  },
+                ],
+              },
+            ],
+          }
+        : {}),
+    },
+  };
+  await answerInteraction({ fetch, account, command, body, log });
+  if (url) linkReplies.set(String(command.interaction), { command });
+  const timer = setTimeout(() => {
+    linkReplies.delete(String(command.interaction));
+    expireOffer({ calls, account, command, check, fetch, log }).catch((error) =>
+      log(`a link's reply was not edited: ${error?.message ?? error}`),
+    );
+  }, OFFER_TTL_MS);
+  timer?.unref?.();
+}
+
+/// Post an interaction's first reply through the endpoint its own token opens: no bot token goes
+/// with it, so it is fetched directly rather than through the vault.
+async function answerInteraction({ fetch, account, command, body, log }) {
+  try {
+    const request = interactionCallback(account.api_origin, command.interaction, command.token, body);
+    await fetch(request.url, { method: request.method, headers: request.headers, body: request.body });
+  } catch (error) {
+    log(`a slash command's answer did not reach Discord: ${error?.message ?? error}`);
+  }
+}
+
+/// Edit a `/link` reply to say its offer ran out, when the offer is still standing: an offer
+/// someone took is the link's own reply, which already says what came of it.
+export async function expireOffer({ calls, account, command, check, fetch = globalThis.fetch, log = () => {} }) {
+  const fresh = await accountOf(calls).catch((error) => {
+    log(`the link offers were not read: ${error?.message ?? error}`);
+    return null;
+  });
+  const offers = (fresh?.link_offers ?? []).map((offer) => offer?.value ?? offer);
+  if (!offers.some((offer) => offer?.check === check)) return false;
+  await calls.do({
+    app: SELF,
+    action: "answer_interaction",
+    args: { op: { op: "answer-interaction", interaction: command.interaction, content: EXPIRED_REPLY } },
+  });
+  const request = editInteractionReply(
+    account.api_origin,
+    command.application || account.bot_user || "",
+    command.token,
+    EXPIRED_REPLY,
+  );
+  try {
+    await fetch(request.url, { method: request.method, headers: request.headers, body: request.body });
+  } catch (error) {
+    log(`a link's reply was not edited: ${error?.message ?? error}`);
+  }
+  return true;
 }
 
 /// A moderator blocked a Discord account: what was mirrored of it here is removed. The record is
@@ -851,7 +1200,10 @@ async function carryChange({ calls, account, event, target, known, hooks, log })
     at: number(event.time_ms),
   });
   if (!there) {
-    // A message written here the bridge has not sent: it goes there once.
+    // A message written here the bridge has not sent: it goes there once, wearing the picture
+    // its author set here where the workspace serves it.
+    const members = await calls.members().catch(() => []);
+    message.picture = publicPhotoOf(members, message.author);
     for (const op of toDiscord(account, target.conversation, message)) {
       if (!(await carries(calls, "send_there", op, log))) continue;
       const answer = await calls.webCall(
@@ -1081,6 +1433,234 @@ function messageIdOf(answer) {
     }
   }
   return typeof body?.id === "string" ? body.id : null;
+}
+
+// ---- the workspace's layout and emoji, carried to Discord --------------------------------
+
+/// The sign-ins with Discord the workspace's own sign-in finished: the grant it sealed in the
+/// person's vault is released to this app alone, and with it the bridge asks Discord who the
+/// account is and links it to the person the sign-in was for.
+export async function completeSignIns({ calls, account, fetch = globalThis.fetch, log = () => {} }) {
+  const held = await accountOf(calls).catch(() => null);
+  const signIns = (held?.sign_ins ?? []).map((entry) => entry?.value ?? entry);
+  for (const signIn of signIns) {
+    if (!signIn || signIn.state !== "finished" || !signIn.sign_in) continue;
+    let token;
+    try {
+      const item = await calls.find({ app: SELF, purpose: "sign-in" });
+      if (!item) throw new Error("the sign-in's grant is not in the vault");
+      token = await calls.release(item);
+    } catch (error) {
+      log(`a sign-in's grant was not released: ${error?.message ?? error}`);
+      continue;
+    }
+    let me;
+    try {
+      const origin = account.api_origin || API;
+      const answer = await fetch(`${origin}/users/@me`, {
+        headers: {
+          authorization: `Bearer ${token}`,
+          "user-agent": "tilo-discord/0.1",
+        },
+      });
+      if (!answer?.ok) throw new Error(`Discord answered ${answer?.status ?? 0}`);
+      me = JSON.parse(await answer.text());
+    } catch (error) {
+      log(`a sign-in's account was not read from Discord: ${error?.message ?? error}`);
+      continue;
+    }
+    try {
+      await calls.do({
+        app: SELF,
+        action: "complete_sign_in",
+        args: {
+          sign_in: signIn.sign_in,
+          discord_user: String(me?.id ?? ""),
+          user_name: String(me?.username ?? ""),
+          display_name: String(me?.global_name ?? ""),
+          avatar: String(me?.avatar ?? ""),
+        },
+      });
+    } catch (error) {
+      log(`a sign-in was not linked: ${error?.message ?? error}`);
+    }
+  }
+}
+
+/// The account the bridge's record names, with the address a link to it takes.
+async function accountOf(calls) {
+  const accounts = await calls.state(ACCOUNTS);
+  const entry = accounts?.accounts?.[0] ?? accounts;
+  const account = entry?.value ?? entry;
+  if (account && typeof account === "object") {
+    account.address = entry?.id ? `${ACCOUNTS}/${entry.id}` : ACCOUNTS;
+  }
+  return account ?? null;
+}
+
+/// The bot's requests in `account`'s server, as the vault item they go through names them.
+function bot(account) {
+  return { tokenItem: account.token_item, origin: account.api_origin, guild: account.guild_id };
+}
+
+/// What a web call's answer holds, as its JSON.
+function bodyOf(answer) {
+  let body = answer?.body ?? answer;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      return null;
+    }
+  }
+  return body ?? null;
+}
+
+/// Have the bridge's own action take `op`, then make the Discord change it names: the guards say
+/// what the bridge may do and where, so a call they refuse is never sent.
+async function take(calls, action, request, op, log) {
+  if (!(await carries(calls, action, op, log))) return null;
+  return await calls.webCall(request);
+}
+
+/// The mapping a made object joins: what the bridge made there is its own to change again.
+async function mapped(calls, kind, tilo, discord) {
+  if (!discord) return;
+  await calls.do({ app: SELF, action: "map", args: { kind, tilo, discord, origin: "tilo" } });
+}
+
+/// Bring Discord in line with the workspace's conversations: the channels and categories made,
+/// renamed, moved or deleted here, the order they stand in, and the workspace's emoji. Each pass
+/// plans again from the record, so a category made now is followed by the channels inside it.
+export async function reconcile({
+  calls,
+  account,
+  log = () => {},
+  arranged = false,
+  emoji = false,
+} = {}) {
+  if (!account?.guild_id) return;
+  if (String(account.ownership ?? "").replace(/^\./, "") !== "adopted") return;
+  let state = account;
+  const queued = new Set();
+  let workspace = null;
+  for (let pass = 0; pass < 6; pass += 1) {
+    workspace = await conversationsOf(calls, log);
+    if (!workspace) return;
+    const plan = layoutPlan(state, workspace, queued);
+    for (const item of plan.unmap) await calls.do(item);
+    for (const item of plan.delete) {
+      await take(calls, "delete_channel_there", deleteChannel(bot(state), item.op.channel), item.op, log);
+    }
+    let created = false;
+    for (const item of plan.apply) {
+      if (await applyChannelOne({ calls, account: state, item, queued, log })) created = true;
+    }
+    if (!created) break;
+    state = (await accountOf(calls).catch(() => null)) ?? state;
+  }
+  // Only once everything is made: what Discord shows moves into the workspace's order.
+  if (arranged && workspace) {
+    const order = orderPlan(state, workspace);
+    if (order) {
+      // Its echo can come back before Discord answers, so it is in flight from the start.
+      const sending = { op: order, sent: Date.now() };
+      arranging.push(sending);
+      const answer = await take(calls, "arrange_channels", arrangeChannels(bot(state), order), order, log);
+      if (!answer || Number(answer.status ?? 200) >= 300) arranging.splice(arranging.indexOf(sending), 1);
+    }
+  }
+  if (emoji) await reconcileEmoji({ calls, account: state, log });
+}
+
+/// The workspace's conversations as Chat's root reads them, or null when it does not.
+async function conversationsOf(calls, log) {
+  try {
+    return sidebarOf(await calls.state(SIDEBAR));
+  } catch (error) {
+    log(`the workspace's conversations were not read: ${error?.message ?? error}`);
+    return null;
+  }
+}
+
+/// Make a channel there, or bring it in line; `true` when it was made afresh.
+async function applyChannelOne({ calls, account, item, queued, log }) {
+  if (queued.has(item.op.tilo)) return false;
+  const answer = await take(calls, "apply_channel", applyChannel(bot(account), item.op), item.op, log);
+  if (!answer) return false;
+  const body = bodyOf(answer);
+  const discord = typeof body?.id === "string" ? body.id : item.op.channel_id;
+  if (!item.op.channel_id && discord) {
+    queued.add(item.op.tilo);
+    await mapped(calls, item.kind, item.op.tilo, discord);
+    return true;
+  }
+  return false;
+}
+
+/// The workspace's emoji as Discord takes them: each name, the content address of its picture and
+/// the picture itself.
+export async function wantedEmoji(calls, log = () => {}) {
+  const record = "so.tilo.chat/derived:tilo.workspace.emoji@tab:0000000000000000";
+  let read;
+  try {
+    read = await calls.state(record);
+  } catch (error) {
+    log(`the workspace's emoji were not read: ${error?.message ?? error}`);
+    return [];
+  }
+  const wanted = [];
+  for (const [name, entry] of Object.entries(read?.emoji ?? {})) {
+    const image = typeof entry?.image === "string" ? entry.image : "";
+    if (!image) continue;
+    const picture = await calls.content(Uint8Array.from(Buffer.from(image, "base64")));
+    if (picture) wanted.push({ name, picture, image });
+  }
+  return wanted;
+}
+
+/// Upload, rename and delete the server's emoji to match the workspace's.
+async function reconcileEmoji({ calls, account, log }) {
+  const wanted = await wantedEmoji(calls, log);
+  const plan = emojiPlan(account, wanted);
+  for (const item of plan.deletes) {
+    const answer = await take(calls, "delete_emoji", deleteEmoji(bot(account), item.op.emoji), item.op, log);
+    if (!answer) continue;
+    await settleEmoji(calls, { tilo: item.op.tilo, deleted: true });
+  }
+  for (const item of plan.applies) {
+    const answer = await take(
+      calls,
+      "apply_emoji",
+      applyEmoji(bot(account), item.op, emojiData(item.image)),
+      item.op,
+      log,
+    );
+    const body = bodyOf(answer);
+    const emojiId = typeof body?.id === "string" ? body.id : item.op.emoji_id ?? "";
+    if (!answer || !emojiId) {
+      await settleEmoji(calls, { tilo: item.op.tilo, problem: whyRefused(answer ?? { status: 0 }) });
+      continue;
+    }
+    await settleEmoji(calls, {
+      tilo: item.op.tilo,
+      emoji_id: emojiId,
+      picture: item.picture ?? "",
+      was: item.was ?? "",
+    });
+  }
+}
+
+/// A workspace emoji's base64 picture as the data URL Discord takes for an upload.
+function emojiData(image) {
+  const bytes = Buffer.from(String(image ?? ""), "base64");
+  const webp = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57;
+  return `data:${webp ? "image/webp" : "image/png"};base64,${image}`;
+}
+
+/// Record what became of an emoji, through the bridge's own action.
+async function settleEmoji(calls, args) {
+  await calls.do({ app: SELF, action: "settle_emoji", args });
 }
 
 /// Whether this file is the process's entry: the daemon starts the package's script with no

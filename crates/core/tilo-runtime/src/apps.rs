@@ -2064,13 +2064,12 @@ impl WindowLink {
 /// Whether a window of the app `manifest` declares is hosted: a tilolang app's instance runs in
 /// its app's tilolang process, and its window shows it. A launch that shows nothing has no window.
 #[cfg(target_os = "macos")]
-fn hosts_window(manifest: &launcher::manifest::ManifestView, shows: Shows) -> bool {
-    shows == Shows::Window
-        && manifest
-            .entrypoint
-            .runtime
-            .as_deref()
-            .is_some_and(launcher::manifest::is_tilolang)
+fn hosts_window(
+    manifest: &launcher::manifest::ManifestView,
+    payload: &std::path::Path,
+    shows: Shows,
+) -> bool {
+    shows == Shows::Window && launcher::manifest::code_runtime(manifest, payload).is_some()
 }
 
 /// One launched app: the process the runtime started, which is the one the

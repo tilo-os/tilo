@@ -1,10 +1,11 @@
-app so.tilo.discord.preview "Discord" (
+app so.tilo.discord "Discord" (
     icon: .discord,
     category: .network,
     tagline: "Discord servers in the workspace's conversations",
     keywords: ["discord", "chat", "server", "channels", "voice chat", "communities", "community servers", "sprachchat", "gemeinschaften", "community-server"],
 )
 
+use tilo.accounts as accounts
 use tilo.workspace as workspace
 
 /// A connected Discord account: the server it bridges, what the bridge knows of both sides, and
@@ -53,13 +54,9 @@ type Discord (origin: discord.account) {
     links: Collection<Link>
     /// Discord accounts offered for linking, each to whoever holds its one-time token.
     link_offers: Collection<LinkOffer>
-    /// People on their way through Discord's consent page, by person.
-    connects: Collection<Connect>
-    /// Discord's consent page for signing in through this device, without its state: empty when
-    /// the device offers none.
-    sign_in_page: Text = ""
-    /// Where a sign-in the person just started sends them, while it waits for what comes back.
-    sign_in_url: Text = ""
+    /// Sign-ins with Discord the workspace service runs for a person, which this app waits on:
+    /// where their browser goes, and what came of it.
+    sign_ins: Collection<DiscordSignIn>
     /// A Discord avatar's hash and the address its image is kept at.
     avatars: Map<Text>
     /// Discord accounts whose messages are not mirrored.
@@ -231,13 +228,29 @@ type LinkOffer {
     expires: Text = ""
 }
 
-/// Someone on their way through Discord's consent page: the round trip's state, hashed, binds
-/// what comes back to them.
-type Connect {
+/// How signing in with Discord is going for one person.
+enum SignInState {
+    offered
+    finished
+    cancelled
+    failed
+}
+
+/// A sign-in with Discord for one person, run by the workspace's own sign-in: the page their
+/// browser goes to, and what came of it. The workspace service writes it, as the person whose
+/// sign-in it is; the bridge waits on it and finishes the link.
+type DiscordSignIn {
+    /// The sign-in's id, as the workspace's sign-in names it.
+    sign_in: Text
+    /// Who it is for.
     person: Text
-    state_sha256: Text
+    state: SignInState
+    /// The provider's page, while it is offered.
+    page: Text = ""
     /// When it runs out, as ISO text.
     expires: Text = ""
+    /// What went wrong, when it failed.
+    reason: Text = ""
 }
 
 /// A server the bot is in.
@@ -439,6 +452,10 @@ type DeleteEmojiOp {
 /// The servers this app bridges: one account per connected Discord server.
 type Accounts {
     accounts: Collection<Discord>
+    /// When the bridge's own program last said it runs, as ISO text; empty until it first does.
+    /// Its held connection is the process that answers the setup and carries the gateway, so the
+    /// workspace and an agent read here whether that side is up.
+    bridge_at: Text = ""
 }
 
 root accounts: Accounts
@@ -450,10 +467,11 @@ fn moderates(who: Actor) -> Bool {
 }
 
 /// Whether `who` is the bridge's own program, carrying the workspace's changes to Discord: the
-/// app's process the daemon attested, which the invoker names in `app`, acting for nobody. A
-/// person's press in the app's window goes through the app as well, and is theirs.
+/// program the daemon launched for this app's connection, for the person who holds it, as the
+/// host verified the daemon's attestation of that launch. A person's press in the app's window
+/// goes through the app as well, and is theirs.
 fn the_bridge(who: Actor) -> Bool {
-    who.person() == "" and (who.app() ?? "") == "so.tilo.discord.preview"
+    who.holds_connection()
 }
 
 /// Whether `who` may change the bridge's own setup and server on Discord: the workspace's
@@ -474,8 +492,10 @@ view accounts_view(accounts: Accounts) {
             "Bring a Discord server into this workspace",
             icon: .message_circle,
             message: "Its channels become conversations here, and what people say on either side shows on both.",
-        )
-        std.add_entry("Connect Discord", begin_setup(accounts))
+            action: "Connect Discord",
+        ) {
+            on act: begin_setup(accounts)
+        }
     }
 }
 
@@ -493,8 +513,10 @@ view account(d: Discord) {
             "Bring a Discord server into this workspace",
             icon: .message_circle,
             message: "Its channels become conversations here, and what people say on either side shows on both.",
-        )
-        std.add_entry("Connect Discord", open_setup(d))
+            action: "Connect Discord",
+        ) {
+            on act: open_setup(d)
+        }
     } else {
         ui.NavShell(content_kind: .page, sidebar_title: "Discord") {
             sidebar: {
@@ -565,7 +587,7 @@ view account(d: Discord) {
                                     button(unlink_mine(d))
                                 }
                             }
-                        } else if d.sign_in_page != "" {
+                        } else if d.guild_id != "" {
                             ui.ListRow(
                                 "Link your Discord account",
                                 secondary: "What you say there then shows as you.",
@@ -574,9 +596,21 @@ view account(d: Discord) {
                                     button(connect_account(d))
                                 }
                             }
-                            let mine = d.connects.any(c -> c.person == invoker.id())
-                            if mine and d.sign_in_url != "" {
-                                ui.Link(d.sign_in_url, label: "Continue signing in with Discord")
+                            let starting = d.sign_ins.find(
+                                s -> s.person == invoker.id() and s.state == .offered,
+                            )
+                            if let offered = starting {
+                                ui.Link(offered.page, label: "Continue signing in with Discord")
+                            }
+                            let failing = d.sign_ins.find(
+                                s -> s.person == invoker.id() and s.state == .failed,
+                            )
+                            if let failed = failing {
+                                ui.Banner(
+                                    "Signing in with Discord did not finish",
+                                    message: .some(failed.reason),
+                                    kind: .error,
+                                )
                             }
                         } else {
                             ui.ListRow(
@@ -714,7 +748,7 @@ fn step_words(d: Discord) -> Text {
         "Asking Discord which servers the bot is in."
     } else if d.setup_wants == "channels" {
         "Reading the server's channels from Discord."
-    } else if d.setup_wants == "sign-in" { "Starting the sign-in with Discord." } else { "" }
+    } else { "" }
 }
 
 /// What the account calls a linked account: the name it shows, else its Discord user name.
@@ -1024,6 +1058,20 @@ action connect(
     d.ownership = .importing
 }
 
+/// When the bridge's own program last said it runs, as ISO text; empty until it first does.
+/// A read: an agent or a walk of the app asks it to tell the program's side is up.
+action bridge_last(a: Accounts) -> Text {
+    a.bridge_at
+}
+
+/// The bridge's program says it runs, at `at`: the app records when it last said so, so the
+/// workspace and an agent read that the program that answers the setup and holds the gateway
+/// reached the workspace at all.
+action bridge_ran(a: Accounts, at: Text) {
+    require the_bridge(invoker) "Only the bridge says that it runs"
+    a.bridge_at = at
+}
+
 /// Records Discord's layout as the latest event reported it: channels and roles the layout no
 /// longer lists go, the ones it lists are brought up to date, and new ones come in.
 action observe_layout(
@@ -1141,28 +1189,11 @@ action unmap(d: Discord, kind: MappedKind, tilo: Text, keep_apart: Bool = false)
 /// Starts signing in with Discord, as the person looking: the bridge's program builds the
 /// consent page and the state that binds what comes back to them.
 // ---- linking accounts -------------------------------------------------------------------
-action connect_account(d: Discord) uses random (icon: .link, label: "Connect") {
+action connect_account(d: Discord) (icon: .link, label: "Connect") {
     require d.guild_id != "" "This workspace is not bridged to a Discord server"
-    require d.sign_in_page != "" "This device does not offer signing in with Discord"
-    d.setup_wants = "sign-in"
-    d.setup_ask = random.id()
-    d.setup_person = invoker.id()
-    d.setup_problem = ""
-}
-
-/// Where the person goes to sign in with Discord, and the digest of the state that binds what
-/// comes back to them: the program's answer to `connect_account`.
-action start_sign_in(d: Discord, ask: Text, url: Text, sha256: Text) uses time {
-    require the_bridge(invoker) "Only the bridge starts a sign-in with Discord"
-    require answers_now(d, ask) "That is no press this setup waits on"
-    require url.starts_with("https://") "A consent page is an https address"
-    require is_digest(sha256) "A digest is 64 hex digits"
-    let person = d.setup_person
-    for c in d.connects.filter(c -> c.person == person) {
-        d.connects.remove(c)
-    }
-    d.connects.insert(Connect(person: person, state_sha256: sha256, expires: "{now + 10m}"))
-    d.sign_in_url = url
+    // The workspace's own sign-in runs it: this app never sees a secret, and the grant it
+    // leaves is sealed as this app's item for the bridge to release.
+    accounts.begin_connector_sign_in(app: "so.tilo.discord", purpose: "sign-in")
     d.setup_wants = ""
     d.setup_problem = ""
 }
@@ -1197,40 +1228,84 @@ action offer_link(
     )
 }
 
-/// Offers the account that signed in on Discord's consent page, to the person who started the
-/// round trip `state_sha256` names.
-action offer_sign_in(
+/// The sign-in the workspace's sign-in offers this person: where their browser goes, while it
+/// waits for them.
+action sign_in_offered(d: Discord, sign_in: Text, page: Text, person: Text) uses time {
+    require person == invoker.id() "A sign-in is written as the person whose it is"
+    require page.starts_with("https://") "A sign-in's page is an https address"
+    if let held = d.sign_ins.find(s -> s.person == person) { d.sign_ins.remove(held) }
+    d.sign_ins.insert(
+        DiscordSignIn(
+            sign_in: sign_in,
+            person: person,
+            state: .offered,
+            page: page,
+            expires: "{now + 15m}",
+        ),
+    )
+}
+
+/// The sign-in the person began finished: the workspace's sign-in sealed the grant this app
+/// releases, and the bridge links the account.
+action sign_in_finished(d: Discord, sign_in: Text) uses time {
+    require d.sign_ins.any(s -> s.sign_in == sign_in and s.person == invoker.id()) "A sign-in is finished as the person it is for"
+    let mine = d.sign_ins.find(s -> s.sign_in == sign_in and s.state == .offered)
+    if let held = mine {
+        held.state = .finished
+        held.expires = "{now}"
+    }
+}
+
+/// The sign-in the person began was stopped before it finished.
+action sign_in_cancelled(d: Discord, sign_in: Text) uses time {
+    require d.sign_ins.any(s -> s.sign_in == sign_in and s.person == invoker.id()) "A sign-in is stopped as the person it is for"
+    let mine = d.sign_ins.find(s -> s.sign_in == sign_in and s.state == .offered)
+    if let held = mine {
+        held.state = .cancelled
+        held.expires = "{now}"
+    }
+}
+
+/// The sign-in the person began could not finish: the workspace's sign-in says why, so their
+/// page tells them instead of waiting on a page that will not come back.
+action sign_in_failed(d: Discord, sign_in: Text, reason: Text) uses time {
+    require d.sign_ins.any(s -> s.sign_in == sign_in and s.person == invoker.id()) "A sign-in fails as the person it is for"
+    let mine = d.sign_ins.find(s -> s.sign_in == sign_in and s.state == .offered)
+    if let held = mine {
+        held.state = .failed
+        held.reason = reason
+        held.expires = "{now}"
+    }
+}
+
+/// Links the Discord account a finished sign-in vouches for to the person it was for: the
+/// bridge read the account with the grant the workspace's sign-in sealed, and says who it is.
+action complete_sign_in(
     d: Discord,
-    check: Text,
+    sign_in: Text,
     discord_user: Text,
     user_name: Text,
-    state_sha256: Text,
     display_name: Text = "",
     avatar: Text = "",
 ) uses time {
-    require the_bridge(invoker) "Only the bridge offers a link"
-    require is_digest(check) "A digest is 64 hex digits"
-    require d.connects.any(c -> c.state_sha256 == state_sha256 and stands(c.expires, now)) "That sign-in with Discord was not started here, or took too long"
-    let started = d.connects.find(c -> c.state_sha256 == state_sha256 and stands(c.expires, now))
-    if let start = started {
-        let person = start.person
-        for c in d.connects.filter(c -> c.person == person) {
-            d.connects.remove(c)
+    require the_bridge(invoker) "Only the bridge completes a sign-in"
+    require discord_user != "" "A Discord account is named by its id"
+    if let held = d.sign_ins.find(s -> s.sign_in == sign_in and s.state == .finished) {
+        let person = held.person
+        for l in d.links.filter(l -> l.person == person or l.discord_user == discord_user) {
+            d.links.remove(l)
         }
-        for o in offers_replaced(d, check, now) {
-            d.link_offers.remove(o)
-        }
-        d.link_offers.insert(
-            LinkOffer(
-                check: check,
+        d.links.insert(
+            Link(
                 discord_user: discord_user,
+                person: person,
+                linked_at: "{now}",
                 user_name: user_name,
                 display_name: display_name,
                 avatar: avatar,
-                person: person,
-                expires: "{now + 10m}",
             ),
         )
+        d.sign_ins.remove(held)
     }
 }
 
@@ -1242,6 +1317,7 @@ fn offers_replaced(d: Discord, check: Text, at: Time) -> List<LinkOffer> {
 /// Links the Discord account a one-time token offers to the person looking. The offer is used
 /// up, and a link the person had before is replaced.
 action complete_link(d: Discord, proof: Text) uses time {
+    require invoker.kind() != .agent "A Discord account is linked by its person, never by their agent"
     require offered_to(d, proof) != .none "This link was already used or has run out. Start again from Discord with /link"
     require offer_current(offered_to(d, proof), now) "This link ran out after ten minutes. Start again with /link"
     require offer_mine(offered_to(d, proof), invoker) "This link was started by another account. Sign in as that account, or start again"
@@ -1289,15 +1365,6 @@ fn offer_mine(found: Option<LinkOffer>, me: Actor) -> Bool {
     if let offered = found {
         offered.person == "" or offered.person == me.id()
     } else { false }
-}
-
-/// Offers signing in with Discord: this device's consent page, without its state; empty for
-/// none.
-action set_sign_in(d: Discord, page: Text) {
-    require may_configure(invoker) "Only the workspace's moderators set up signing in with Discord"
-    require page == ""
-        or (page.starts_with("https://") or page.starts_with("http://")) and page.contains("?") "A consent page is an http(s) address with its query"
-    d.sign_in_page = page
 }
 
 /// Edits a slash command's reply to what came of it.
@@ -1396,8 +1463,6 @@ action finish_import(d: Discord, tilo_only: List<Text>) {
     }
 }
 
-/// The kind a mapping the app of old kept names.
-// ---- the app it was ----
 /// The call the bridge's program wrote, as its own record: an unreadable one reads as one that
 /// names no channel, which every action below refuses.
 fn read_send(op: json.Value) -> SendOp {

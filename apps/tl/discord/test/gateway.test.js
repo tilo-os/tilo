@@ -1,15 +1,7 @@
 import { test, expect } from "bun:test";
+import { until } from "./until.js";
 import { connect, INTENTS } from "../src/gateway.js";
 import { missingToSpeak } from "../src/permissions.js";
-
-/// Wait until `check()` is true, or fail the test after `timeout`.
-async function until(check, what, timeout = 3_000) {
-  const end = Date.now() + timeout;
-  while (!check()) {
-    if (Date.now() > end) throw new Error(`waited for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 /// A fake Discord gateway: Hello, then whatever the test sends to the identified client.
 function fakeGateway() {
@@ -96,7 +88,7 @@ test("the gateway identifies with the bridge's intents and carries Discord's eve
   const identify = discord.received.find((frame) => frame.op === 2);
   expect(identify.d.token).toBe("MTIz.GxYz.abcdefghij0123456789AB");
   expect(identify.d.intents).toBe(INTENTS);
-  expect(INTENTS).toBe(34_447);
+  expect(INTENTS).toBe(36_495);
 
   await until(() => events.some((event) => event.source === "LAYOUT_CHANGED"), "the layout");
   const layout = events.find((event) => event.source === "LAYOUT_CHANGED").payload;

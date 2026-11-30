@@ -253,6 +253,7 @@ imports! {
     ActorKind = "actor_kind" ([H] -> [I64]);
     ActorRole = "actor_role" ([H] -> [H]);
     ActorApp = "actor_app" ([H] -> [H]);
+    ActorHoldsConnection = "actor_holds_connection" ([H] -> [I32]);
     ActorPrincipal = "actor_principal" ([H] -> [H]);
 
     EnumNew = "enum_new" ([H, H] -> [H]);

@@ -240,9 +240,7 @@ doc = false
 "digest-0_11_3" = { package = "digest", version = "^0.11.3", default-features = false, features = ["alloc", "block-api", "default", "mac", "oid", "rand_core"] }
 "dirs-5_0_1" = { package = "dirs", version = "^5.0.1", default-features = false, features = [] }
 "dirs-sys-0_4_1" = { package = "dirs-sys", version = "^0.4.1", default-features = false, features = [] }
-"discord" = { path = "../../apps/discord", default-features = false, features = ["samples"] }
-"discord-bridge" = { path = "../../crates/engines/discord-bridge", default-features = false, features = [] }
-"discord-wire" = { path = "../../crates/engines/discord-wire", default-features = false, features = ["resource"] }
+"discord-wire" = { path = "../../crates/engines/discord-wire", default-features = false, features = [] }
 "discord-worker" = { path = "../../crates/engines/discord-worker", default-features = false, features = [] }
 "dlib-0_5_3" = { package = "dlib", version = "^0.5.3", default-features = false, features = [] }
 "downcast-rs-1_2_1" = { package = "downcast-rs", version = "^1.2.1", default-features = false, features = ["default", "std"] }
@@ -2766,8 +2764,6 @@ doc = false
 "digest-0_11_3" = { package = "digest", version = "^0.11.3", default-features = false, features = ["alloc", "block-api", "default", "mac", "oid", "rand_core"] }
 "dirs-5_0_1" = { package = "dirs", version = "^5.0.1", default-features = false, features = [] }
 "dirs-sys-0_4_1" = { package = "dirs-sys", version = "^0.4.1", default-features = false, features = [] }
-"discord" = { path = "../../apps/discord", default-features = false, features = ["samples"] }
-"discord-bridge" = { path = "../../crates/engines/discord-bridge", default-features = false, features = [] }
 "discord-wire" = { path = "../../crates/engines/discord-wire", default-features = false, features = ["resource"] }
 "discord-worker" = { path = "../../crates/engines/discord-worker", default-features = false, features = [] }
 "dlib-0_5_3" = { package = "dlib", version = "^0.5.3", default-features = false, features = [] }
@@ -5516,7 +5512,6 @@ doc = false
 "tilo-identity-client" = { path = "../../crates/core/tilo-identity-client", default-features = false, features = [] }
 "tilo-image-codec" = { path = "../../crates/platform/image-codec", default-features = false, features = [] }
 "tilo-image-info" = { path = "../../crates/platform/image-info", default-features = false, features = [] }
-"tilo-invocation-journal" = { path = "../../crates/core/invocation-journal", default-features = false, features = [] }
 "tilo-key-group" = { path = "../../crates/core/key-group", default-features = false, features = [] }
 "tilo-keyboard-catalog" = { path = "../../crates/desktop/tilo-keyboard-catalog", default-features = false, features = [] }
 "tilo-live" = { path = "../../crates/core/tilo-live", default-features = false, features = ["default", "iroh", "live_session"] }

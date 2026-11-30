@@ -1720,6 +1720,29 @@ impl Core {
         }
     }
 
+    /// Whether `who`, the running action's invoker, calls through the program the device launched
+    /// for the app's connection on behalf of the person who holds it, as the host that verified
+    /// its launch attestation said. False for anyone else, and for a call that code made on.
+    pub(crate) fn holds_connection(&self, who: &Actor) -> bool {
+        let frames = self.frames.borrow();
+        let Some(frame) = frames.deciding() else {
+            return false;
+        };
+        match &frame.kind {
+            FrameKind::Action(state) => {
+                state.invocations.is_empty()
+                    && state.invoker == *who
+                    && state.run.journal.app.is_some()
+                    && state.run.journal.holds_connection
+            }
+            // A requirement decided before the action runs, for the program its host verified.
+            FrameKind::View(state) => {
+                state.decides && state.holds_connection && state.viewer == *who
+            }
+            _ => false,
+        }
+    }
+
     /// `person`'s seen mark of `resource`, as the runtime holds it.
     pub(crate) fn seen_mark(&self, person: &Actor, resource: &str) -> Option<SeenMark> {
         let key = crate::seen::seen_key(person, resource);
@@ -3103,7 +3126,9 @@ impl Core {
         let mut available = true;
         let mut why = String::new();
         // An action the person's state denies them (a viewer's change) stands disabled too.
-        if let (Some(refused), _) = self.decided(&action.id, args, viewer, Decides::Applies)? {
+        if let (Some(refused), _) =
+            self.decided(&action.id, args, (viewer, false), Decides::Applies)?
+        {
             applies = false;
             available = false;
             why = refused;
@@ -3116,7 +3141,7 @@ impl Core {
                  access.",
             );
         } else if let (Some(refused), _) =
-            self.decided(&action.id, args, viewer, Decides::Requirement)?
+            self.decided(&action.id, args, (viewer, false), Decides::Requirement)?
         {
             available = false;
             why = refused;
@@ -3237,7 +3262,7 @@ impl Core {
         target: &RefValue,
         viewer: &Actor,
     ) -> HResult<Option<String>> {
-        self.refusal_reading(action, target, viewer)
+        self.refusal_reading(action, target, viewer, false)
             .map(|(reason, _)| reason)
     }
 
@@ -3249,11 +3274,12 @@ impl Core {
         action: &str,
         target: &RefValue,
         viewer: &Actor,
+        holds_connection: bool,
     ) -> HResult<(Option<String>, Reading)> {
         self.decided(
             action,
             &self.target_args(action, target),
-            viewer,
+            (viewer, holds_connection),
             Decides::Requirement,
         )
     }
@@ -3261,15 +3287,20 @@ impl Core {
     /// Why the invocation `run` does not apply where it was offered, as its action's `applies`
     /// says it in `viewer`'s words: what leaves it out of a menu.
     pub(crate) fn inapplicable(&self, run: &ActionRef, viewer: &Actor) -> HResult<Option<String>> {
-        self.decided(&run.action, &run.args, viewer, Decides::Applies)
+        self.decided(&run.action, &run.args, (viewer, false), Decides::Applies)
             .map(|(reason, _)| reason)
     }
 
     /// Why the invocation `run` would be refused now, as its action's `require` says it in
     /// `viewer`'s words: what a control bound to it says while it stands dimmed.
     pub(crate) fn unmet(&self, run: &ActionRef, viewer: &Actor) -> HResult<Option<String>> {
-        self.decided(&run.action, &run.args, viewer, Decides::Requirement)
-            .map(|(reason, _)| reason)
+        self.decided(
+            &run.action,
+            &run.args,
+            (viewer, false),
+            Decides::Requirement,
+        )
+        .map(|(reason, _)| reason)
     }
 
     /// Why the action `action` cannot apply to `target` where a view offers it, as its
@@ -3284,7 +3315,7 @@ impl Core {
         self.decided(
             action,
             &self.target_args(action, target),
-            viewer,
+            (viewer, false),
             Decides::Applies,
         )
     }
@@ -3356,7 +3387,7 @@ impl Core {
         &self,
         action: &str,
         args: &[Value],
-        viewer: &Actor,
+        (viewer, holds_connection): (&Actor, bool),
         which: Decides,
     ) -> HResult<(Option<String>, Reading)> {
         let (pkg, params, export) = {
@@ -3386,6 +3417,7 @@ impl Core {
             pkg.hash.clone(),
             FrameKind::View(ViewState {
                 decides: true,
+                holds_connection,
                 ..ViewState::of(viewer.clone())
             }),
         );

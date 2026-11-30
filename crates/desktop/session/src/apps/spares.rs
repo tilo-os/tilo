@@ -26,6 +26,7 @@
 //! process says of itself, and never its process id, which the system may give another process.
 
 use std::os::fd::OwnedFd;
+use std::path::Path;
 use std::rc::Rc;
 
 use launcher::seccomp::SeccompProfile;
@@ -128,7 +129,8 @@ impl WindowPackage {
     fn read(app: &str, installed: &package_store::InstalledPackage) -> Result<Self, String> {
         let manifest = launcher::manifest::read_manifest(&installed.manifest_path)
             .map_err(|error| format!("{app}'s manifest: {error}"))?;
-        let runtimes = runtimes_of(&manifest).ok_or_else(|| format!("{app} is no tilolang app"))?;
+        let runtimes = runtimes_of(&manifest, &installed.payload_root)
+            .ok_or_else(|| format!("{app} is no tilolang app"))?;
         let mut files = package_store::integrity::signed_files(
             installed,
             &[
@@ -177,12 +179,8 @@ impl WindowPackage {
 }
 
 /// The runtimes `manifest` names, when it is a tilolang app's.
-fn runtimes_of(manifest: &launcher::manifest::ManifestView) -> Option<Runtimes> {
-    let runtime = manifest
-        .entrypoint
-        .runtime
-        .clone()
-        .filter(|runtime| launcher::manifest::is_tilolang(runtime))?;
+fn runtimes_of(manifest: &launcher::manifest::ManifestView, payload: &Path) -> Option<Runtimes> {
+    let runtime = launcher::manifest::code_runtime(manifest, payload)?.to_owned();
     Some((runtime, manifest.runtime.clone()?))
 }
 
@@ -198,7 +196,7 @@ fn installed_runtimes() -> Option<Runtimes> {
         launcher::manifest::read_manifest(&app.manifest_path)
             .ok()
             .as_ref()
-            .and_then(runtimes_of)
+            .and_then(|manifest| runtimes_of(manifest, &app.payload_root))
     })
 }
 
@@ -630,5 +628,69 @@ impl Apps {
             "a window was bound to the app"
         );
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A package that carries a program of its own (`[entrypoint] script`) and draws its views:
+    /// its entrypoint runs the program, while its module runs in the app's tilolang host.
+    fn a_program_package() -> launcher::manifest::ManifestView {
+        let text = "\
+[package]
+id = \"so.tilo.bridge\"
+name = \"Bridge\"
+version = \"1.0.0\"
+kind = \"app\"
+runtime = \"tilo-runtime/2026.07\"
+optional-runtimes = [\"tilolang/0.1.0\", \"bun/1.4.5+bun\"]
+
+[publisher]
+identity = \"ed25519:0000000000000000000000000000000000000000000000000000000000000000\"
+
+[capabilities]
+required = []
+
+[sandbox]
+namespaces = []
+seccomp = \"tilo-default\"
+landlock = \"strict\"
+
+[sandbox.net]
+mode = \"off\"
+
+[entrypoint]
+runtime = \"bun/1.4.5+bun\"
+bin = \"bin/bun\"
+type = \"both\"
+script = \"main.js\"
+connection = true
+";
+        launcher::manifest::ManifestView::from_toml_str(text).expect("a manifest")
+    }
+
+    /// A spare shows a window of an app that carries a program on the runtime its module runs on,
+    /// never on the program's: the program is the app's process, and its module draws its window.
+    #[test]
+    fn a_package_that_carries_a_program_binds_its_window_on_its_modules_runtime() {
+        let temp = tempfile::tempdir().expect("a payload");
+        let payload = temp.path();
+        let manifest = a_program_package();
+        assert_eq!(
+            runtimes_of(&manifest, payload),
+            None,
+            "a program whose payload carries no module is no tilolang app"
+        );
+        std::fs::write(payload.join("app.wasm"), b"module").expect("the module");
+        assert_eq!(
+            runtimes_of(&manifest, payload),
+            Some((
+                "tilolang/0.1.0".to_owned(),
+                "tilo-runtime/2026.07".to_owned()
+            )),
+            "the program's runtime keeps no spare from the window the module draws"
+        );
     }
 }

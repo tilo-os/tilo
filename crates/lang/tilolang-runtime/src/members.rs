@@ -567,6 +567,12 @@ impl Core {
                         .map_or_else(Value::none, |app| Value::some(Value::Text(app))),
                 )
             }
+            // Whether the invoker is the program the device launched for the app's connection,
+            // as the host that verified its launch attestation said.
+            Imp::ActorHoldsConnection => {
+                let who = self.actor_arg(a.h(0)?)?;
+                crate::core::ret_i32(i32::from(self.holds_connection(&who)))
+            }
             // Whom the actor acts for, as an app addresses and attributes what it writes: the
             // member an automation the host admitted runs for, else the actor itself. Never what
             // decides who may do what: that is the actor.

@@ -90,6 +90,29 @@ fn reads_plainly(named: &str) -> bool {
         && address.chars().all(|c| c.is_ascii_graphic() && c != '"')
 }
 
+/// The app whose process a call came through, as the action API admitted the connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Through<'a> {
+    /// The app: what `invoker.app()` reads.
+    pub app: &'a str,
+    /// Whether the process is the program the device launched for the app's connection, on
+    /// behalf of the person who holds it: what `invoker.holds_connection()` reads. Only a host
+    /// that verified the daemon's launch attestation of that program says so; a person's press in
+    /// the app's window, or any other process of the app, does not.
+    pub holds_connection: bool,
+}
+
+impl<'a> Through<'a> {
+    /// A call through `app`'s process, which is no program launched for its connection.
+    #[must_use]
+    pub const fn app(app: &'a str) -> Self {
+        Self {
+            app,
+            holds_connection: false,
+        }
+    }
+}
+
 /// Who an invocation runs for, and through which code.
 #[derive(Clone, Debug)]
 pub struct ExecCtx {
@@ -97,6 +120,10 @@ pub struct ExecCtx {
     /// The app whose process the invoker calls through, when the action API admitted the call from
     /// a process the device started for that app: what `invoker.app()` reads.
     pub app: Option<String>,
+    /// Whether that process is the program the device launched for the app's connection, on
+    /// behalf of the person who holds it: what `invoker.holds_connection()` reads. Only the host
+    /// that verified the program's launch attestation says so ([`Through::holds_connection`]).
+    pub holds_connection: bool,
     pub chain: Vec<ModuleHash>,
     pub approved_by: Option<Actor>,
     /// The run this invocation already is, when something every replica reads names it (a
@@ -125,6 +152,7 @@ impl ExecCtx {
             args: aref.args.clone(),
             invoker: self.invoker.clone(),
             app: self.app.clone(),
+            holds_connection: self.holds_connection,
             chain: self.chain.clone(),
             from: self.from.clone(),
             at: self.at.clone(),
@@ -965,6 +993,7 @@ impl Core {
                 args: vec![Value::resource(&made)],
                 invoker: app.clone(),
                 app: None,
+                holds_connection: false,
                 chain: Vec::new(),
                 from: None,
                 at: None,
@@ -1202,7 +1231,7 @@ impl Core {
     fn invoke_many(
         &self,
         identity: Option<&RunId>,
-        (invoker, app): (&Actor, Option<&str>),
+        (invoker, app): (&Actor, Option<Through<'_>>),
         aref: &ActionRef,
         from: Option<&ResourceRef>,
         gesture: Option<&str>,
@@ -1252,7 +1281,8 @@ impl Core {
         push_chain(&mut chain, first.author.as_ref());
         let ctx = ExecCtx {
             invoker: invoker.clone(),
-            app: app.map(str::to_owned),
+            app: app.map(|through| through.app.to_owned()),
+            holds_connection: app.is_some_and(|through| through.holds_connection),
             chain,
             approved_by: None,
             identity: identity.cloned(),
@@ -1472,7 +1502,7 @@ impl Core {
     /// As [`Core::invoke_direct`].
     pub(crate) fn invoke_admitted(
         &self,
-        (invoker, app): (&Actor, Option<&str>),
+        (invoker, app): (&Actor, Option<Through<'_>>),
         aref: &ActionRef,
         from: Option<&ResourceRef>,
         admission: Admission,
@@ -1492,7 +1522,7 @@ impl Core {
     /// As [`Core::invoke_direct`].
     pub(crate) fn invoke_pressed(
         &self,
-        (invoker, app): (&Actor, Option<&str>),
+        (invoker, app): (&Actor, Option<Through<'_>>),
         aref: &ActionRef,
         from: Option<&ResourceRef>,
         (gesture, shift): (Option<&str>, bool),
@@ -1511,7 +1541,7 @@ impl Core {
     fn invoke_direct_as_in(
         &self,
         identity: Option<&RunId>,
-        (invoker, app): (&Actor, Option<&str>),
+        (invoker, app): (&Actor, Option<Through<'_>>),
         aref: &ActionRef,
         from: Option<&ResourceRef>,
         gesture: Option<&str>,
@@ -1530,7 +1560,7 @@ impl Core {
     fn invoke_direct_inner(
         &self,
         identity: Option<&RunId>,
-        (invoker, app): (&Actor, Option<&str>),
+        (invoker, app): (&Actor, Option<Through<'_>>),
         aref: &ActionRef,
         from: Option<&ResourceRef>,
         gesture: Option<&str>,
@@ -1558,7 +1588,8 @@ impl Core {
         push_chain(&mut chain, aref.author.as_ref());
         let ctx = ExecCtx {
             invoker: invoker.clone(),
-            app: app.map(str::to_owned),
+            app: app.map(|through| through.app.to_owned()),
+            holds_connection: app.is_some_and(|through| through.holds_connection),
             chain,
             approved_by: None,
             identity: identity.cloned(),
@@ -1652,6 +1683,7 @@ impl Core {
         let ctx = ExecCtx {
             invoker: invoker.clone(),
             app: None,
+            holds_connection: false,
             chain,
             approved_by: None,
             identity: None,
@@ -1851,6 +1883,7 @@ impl Core {
         let ctx = ExecCtx {
             invoker: invoker.clone(),
             app: None,
+            holds_connection: false,
             chain,
             approved_by: None,
             identity: None,
@@ -2145,6 +2178,7 @@ impl Core {
         ExecCtx {
             invoker: journal.invoker.clone(),
             app: journal.app.clone(),
+            holds_connection: journal.holds_connection,
             chain: journal.chain.clone(),
             approved_by: journal.approved_by.clone(),
             identity: Some(run.clone()),
@@ -2306,6 +2340,7 @@ impl Core {
             } else {
                 journal.app.clone()
             },
+            holds_connection: step.who.is_none() && journal.holds_connection,
             chain,
             approved_by: None,
             identity: None,

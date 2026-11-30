@@ -2,18 +2,10 @@
 // is what the proxy hands out, and each datagram carries the voice server it is for.
 
 import { test, expect } from "bun:test";
+import { until } from "./until.js";
 import { createSocket } from "node:dgram";
 import { callProxy, proxyUdp, unwrap, wrap } from "../src/socks.js";
 import { fakeProxy } from "./fake-socks.js";
-
-/// Wait until `check()` is true, or fail after `timeout`.
-async function until(check, what, timeout = 4_000) {
-  const end = Date.now() + timeout;
-  while (!check()) {
-    if (Date.now() > end) throw new Error(`waited for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 test("the proxy a sandbox names is read from all_proxy, socks5h or plain", () => {
   expect(callProxy({ ALL_PROXY: "socks5h://127.0.0.1:9050" })).toEqual({

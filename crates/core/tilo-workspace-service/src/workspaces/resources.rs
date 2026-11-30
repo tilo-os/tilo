@@ -3332,6 +3332,15 @@ fn is_workspace_members_read(command: &collab_types::store::wire::Command) -> bo
     )
 }
 
+/// Where the workspace's host serves the picture `photo` of the person `root` to anyone, when it
+/// serves a site: what a place outside the workspace (a Discord webhook's avatar) shows them by.
+fn public_photo(workspaces: &Workspaces, root: &[u8; 32], photo: Option<&[u8]>) -> Option<String> {
+    workspaces
+        .public_origin()
+        .zip(photo)
+        .map(|(origin, photo)| tilo_server_protocol::public_avatars::url(&origin, root, photo))
+}
+
 /// The workspace's members' resource as its governance has them: its owner and its members,
 /// none who are blocked (they hold nothing), then the agents its grants admit and the bots they
 /// installed. Each row carries what a view shows of them — the name the workspace keeps, their
@@ -3365,10 +3374,15 @@ fn workspace_members(
             continue;
         }
         let mut row = member.clone().joined_at(policy.joined_at(&person));
-        row.avatar = workspaces
-            .person_profile_photo(&root)
-            .map(collab_types::AvatarBytes);
+        let photo = workspaces.person_profile_photo(&root);
+        let public_photo = public_photo(workspaces, &root, photo.as_deref());
+        row.avatar = photo.map(collab_types::AvatarBytes);
         let mut row = row.members_row(root == owner);
+        if let Some(public_photo) = public_photo
+            && let Some(fields) = row.as_object_mut()
+        {
+            fields.insert("public_photo".into(), serde_json::json!(public_photo));
+        }
         // The parts of the workspace someone holds a role over, when it is not all of it.
         if let Some(scope) = policy.member_scope(&person).filter(|_| !member.removed)
             && let Some(fields) = row.as_object_mut()

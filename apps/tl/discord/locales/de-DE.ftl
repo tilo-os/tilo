@@ -1,8 +1,11 @@
 # Discord auf Deutsch. Keys are the declarations' stable ids (app.ids); the source's words are written from the package's sources.
 
-d-so-tilo-discord-preview = Discord
+d-so-tilo-discord = Discord
 
-d-so-tilo-discord-preview-keywords = discord, chat, server, kanäle
+# Der Ein-Satz unter dem Namen, wie ihn der Store und die Suche zeigen.
+d-so-tilo-discord-tagline = Discord-Server in den Unterhaltungen des Arbeitsbereichs
+
+d-so-tilo-discord-keywords = discord, chat, server, kanäle
 
 d-dxitdnte = Discord
     .doc = Ein verbundenes Discord-Konto: der Server, den es überbrückt, was die Bridge von beiden Seiten kennt, und wer hier sein Discord-Konto verknüpft hat.
@@ -55,15 +58,6 @@ d-ec3vplzb = Verknüpfungen
 
 d-pf7f3cf2 = Verknüpfungsangebote
     .doc = Discord-Konten, die zum Verknüpfen angeboten wurden, jedes für den, der sein Einmal-Token hält.
-
-d-kaj3zmhy = Anmeldungen
-    .doc = Personen auf dem Weg durch Discords Zustimmungsseite, nach Person.
-
-d-db4wn64y = Anmeldeseite
-    .doc = Discords Zustimmungsseite zum Anmelden über dieses Gerät, ohne ihren Zustand: leer, wenn das Gerät keine anbietet.
-
-d-bkxzddk4 = Anmelde-URL
-    .doc = Wohin eine gerade begonnene Anmeldung die Person schickt, solange sie auf die Antwort wartet.
 
 d-bdu3hrmn = Avatare
     .doc = Der Hash eines Discord-Avatars und die Adresse, unter der sein Bild liegt.
@@ -320,20 +314,6 @@ d-umtbptha = Interaktion
 
 d-lrq3epw3 = Läuft ab
     .doc = Wann es abläuft, als ISO-Text.
-
-d-x7orbrgf = Anmeldung
-    .doc = Jemand auf dem Weg durch Discords Zustimmungsseite: der gehashte Zustand der Runde bindet, was zu ihm zurückkommt.
-    .noun = { $count ->
-        [one] Anmeldung
-       *[other] Anmeldungen
-    }
-
-d-3eaw5xx6 = Person
-
-d-ljxvxizk = Zustand-Sha256
-
-d-jpa253sd = Läuft ab
-    .doc = Wann sie abläuft, als ISO-Text.
 
 d-rgyetce5 = Serverauswahl
     .doc = Ein Server, in dem der Bot ist.
@@ -899,24 +879,6 @@ d-ifm75o6j-tilo = Tilo
 
 d-ifm75o6j-keep_apart = Getrennt halten
 
-d-r6ym2m7o = Verbinden
-    .doc = Beginnt das Anmelden mit Discord, als die Person, die hinsieht: das Programm der Bridge baut die Zustimmungsseite und den Zustand, der bindet, was zu ihr zurückkommt.
-    .w-this-workspace-is-not-bridged-to = Dieser Arbeitsbereich ist nicht mit einem Discord-Server überbrückt
-    .w-this-device-does-not-offer-signing = Dieses Gerät bietet kein Anmelden mit Discord an
-
-d-tyngolsv = Anmeldung starten
-    .doc = Wohin die Person zum Anmelden mit Discord geht, und der Digest des Zustands, der bindet, was zu ihr zurückkommt: die Antwort des Programms auf `connect_account`.
-    .w-only-the-bridge-starts-a-sign = Nur die Bridge startet eine Anmeldung mit Discord
-    .w-that-is-no-press-this-setup = Das ist keine Anfrage, auf die diese Einrichtung wartet
-    .w-a-consent-page-is-an-https = Eine Zustimmungsseite ist eine https-Adresse
-    .w-a-digest-is-64-hex-digits = Ein Digest hat 64 Hexziffern
-
-d-tyngolsv-ask = Anfrage
-
-d-tyngolsv-url = URL
-
-d-tyngolsv-sha256 = Sha256
-
 d-zxwz5hgy = Verknüpfung anbieten
     .doc = Bietet ein Discord-Konto zum Verknüpfen an, vom Server aus: `/link` mit einem Einmal-Token beantwortet, dessen Prüfwert dies ist. Das Angebot steht zehn Minuten und ersetzt jedes abgelaufene und jedes andere unter demselben Prüfwert behaltene Angebot.
     .w-only-the-bridge-offers-a-link = Nur die Bridge bietet eine Verknüpfung an
@@ -934,38 +896,14 @@ d-zxwz5hgy-avatar = Avatar
 
 d-zxwz5hgy-interaction = Interaktion
 
-d-ozurd2aj = Anmeldung anbieten
-    .doc = Bietet das Konto an, das sich auf Discords Zustimmungsseite angemeldet hat, der Person, die die von `state_sha256` genannte Runde begonnen hat.
-    .w-only-the-bridge-offers-a-link = Nur die Bridge bietet eine Verknüpfung an
-    .w-a-digest-is-64-hex-digits = Ein Digest hat 64 Hexziffern
-    .w-that-sign-in-with-discord-was = Diese Anmeldung mit Discord wurde nicht hier begonnen oder hat zu lange gedauert
-
-d-ozurd2aj-check = Prüfwert
-
-d-ozurd2aj-discord_user = Discord-Benutzer
-
-d-ozurd2aj-user_name = Benutzername
-
-d-ozurd2aj-state_sha256 = Zustand-Sha256
-
-d-ozurd2aj-display_name = Anzeigename
-
-d-ozurd2aj-avatar = Avatar
-
 d-m7tzo2pv = Verknüpfung abschließen
     .doc = Verknüpft das Discord-Konto, das ein Einmal-Token anbietet, mit der Person, die hinsieht.
+    .w-a-discord-account-is-linked-by = Ein Discord-Konto verknüpft die Person selbst, nie ihr Agent
     .w-this-link-was-already-used-or = Diese Verknüpfung wurde schon benutzt oder ist abgelaufen. Tippe im Discord-Server erneut /link ein
     .w-this-link-ran-out-after-ten = Diese Verknüpfung ist nach zehn Minuten abgelaufen. Tippe erneut /link ein
     .w-this-link-was-started-by-another = Diese Verknüpfung wurde von einem anderen Konto begonnen. Melde dich als dieses Konto an oder beginne erneut
 
 d-m7tzo2pv-proof = Nachweis
-
-d-t6hjvvtg = Anmeldung einrichten
-    .doc = Bietet das Anmelden mit Discord an: die Zustimmungsseite dieses Geräts, ohne ihren Zustand; leer für keine.
-    .w-only-the-workspace-s-moderators-set = Nur die Moderierenden des Arbeitsbereichs richten das Anmelden mit Discord ein
-    .w-a-consent-page-is-an-http = Eine Zustimmungsseite ist eine http(s)-Adresse mit ihrer Abfrage
-
-d-t6hjvvtg-page = Seite
 
 d-tvemn4rz = Interaktion beantworten
     .doc = Ändert die Antwort eines Slash-Befehls auf das, was aus ihm wurde.
@@ -1268,7 +1206,6 @@ d-wodtz62p = Schrittwörter
     .w-type-the-token-on-the-card = Tippe den Token auf der Karte ein, die dich danach fragt.
     .w-asking-discord-which-servers-the-bot = Discord wird gefragt, in welchen Servern der Bot ist.
     .w-reading-the-server-s-channels-from = Die Kanäle des Servers werden von Discord gelesen.
-    .w-starting-the-sign-in-with-discord = Die Anmeldung bei Discord wird gestartet.
 
 d-rohfey6t = Kontenansicht
     .w-bring-a-discord-server-into-this = Hol einen Discord-Server in diesen Arbeitsbereich
@@ -1281,6 +1218,7 @@ d-3bzkicj7 = Konto
     .w-bring-a-discord-server-into-this = Hol einen Discord-Server in diesen Arbeitsbereich
     .w-its-channels-become-conversations-here-and = Seine Kanäle werden Unterhaltungen hier, und was Menschen auf beiden Seiten sagen, zeigt sich auf beiden.
     .w-connect-discord = Discord verbinden
+    .w-signing-in-with-discord-did-not = Die Anmeldung bei Discord wurde nicht abgeschlossen
     .w-discord = Discord
     .w-people = Personen
     .w-being-brought-in = Wird hereingeholt
@@ -1351,15 +1289,9 @@ d-dh6uikuf = Zuordnung lösen~present
 
 d-cd5gzjfe = Konto verbinden~present
 
-d-hy7asmwn = Anmeldung starten~present
-
 d-b32fs3at = Verknüpfung anbieten~present
 
-d-rb65cd7t = Anmeldung anbieten~present
-
 d-hrryc5cp = Verknüpfung abschließen~present
-
-d-mkojtijn = Anmeldung einrichten~present
 
 d-djx423kw = Interaktion beantworten~present
 
@@ -1443,3 +1375,117 @@ d-fvyrqodk = Op
 d-rhmxfpcn = Kanal
 
 d-eginj4va-channel = Kanal
+
+d-pdk35h5c = Grund
+    .doc = Was schiefgegangen ist, als es fehlschlug.
+
+d-i2kzrzin = Fehlgeschlagen
+
+d-3rpfyitv = Anmeldung fehlgeschlagen
+    .doc = Die Anmeldung, die die Person begonnen hat, ließ sich nicht abschließen: die Anmeldung des Arbeitsbereichs sagt, warum, damit ihre Seite es ihr sagt, statt auf eine Seite zu warten, die nicht zurückkommt.
+    .w-a-sign-in-fails-as-the = Eine Anmeldung schlägt fehl als die Person, für die sie ist
+
+d-3rpfyitv-sign_in = Anmeldung
+
+d-3rpfyitv-reason = Grund
+
+d-ojcfsa6s = Anmeldung fehlgeschlagen~present
+
+d-5hhsvepb = Anmeldung
+    .doc = Die Kennung der Anmeldung, wie die Anmeldung des Arbeitsbereichs sie nennt.
+
+d-66w6ezwz = Anmeldungen
+    .doc = Anmeldungen bei Discord, die der Dienst des Arbeitsbereichs für eine Person ausführt und auf die diese App wartet: wohin ihr Browser geht und was daraus wurde.
+
+d-bbj76j3p = Discord-Anmeldung
+    .doc = Eine Anmeldung bei Discord für eine Person, ausgeführt von der Anmeldung des Arbeitsbereichs selbst: die Seite, zu der ihr Browser geht, und was daraus wurde.
+    .noun = { $count ->
+        [one] Discord-Anmeldung
+       *[other] Discord-Anmeldungen
+    }
+
+d-om74vqw7 = Person
+    .doc = Für wen sie ist.
+
+d-irb4e6sm = Status
+
+d-uuvpegpw = Seite
+    .doc = Die Seite des Anbieters, solange sie angeboten wird.
+
+d-suvz4amb = Läuft ab
+    .doc = Wann sie abläuft, als ISO-Text.
+
+d-bbj76j3p-filter-state = Status
+
+d-pbt7m2ip = Anmeldestatus
+    .doc = Wie die Anmeldung bei Discord für eine Person läuft.
+
+d-hrfjgduc = Angeboten
+
+d-dpf4wndy = Abgeschlossen
+
+d-pnzqxwzr = Abgebrochen
+
+d-dyxcja5m = Anmeldung angeboten
+    .doc = Die Anmeldung, die die Anmeldung des Arbeitsbereichs dieser Person anbietet: wohin ihr Browser geht, während sie auf sie wartet.
+    .w-a-sign-in-is-written-as = Eine Anmeldung wird geschrieben als die Person, für die sie ist
+    .w-a-sign-in-s-page-is = Die Seite einer Anmeldung ist eine https-Adresse
+
+d-dyxcja5m-sign_in = Anmeldung
+
+d-dyxcja5m-page = Seite
+
+d-dyxcja5m-person = Person
+
+d-6qkvqaww = Anmeldung abgeschlossen
+    .doc = Die Anmeldung, die die Person begonnen hat, ist abgeschlossen: die Anmeldung des Arbeitsbereichs hat die Vollmacht versiegelt, die diese App herausgibt, und die Bridge verknüpft das Konto.
+    .w-a-sign-in-is-finished-as = Eine Anmeldung wird abgeschlossen als die Person, für die sie ist
+
+d-6qkvqaww-sign_in = Anmeldung
+
+d-5t574bum = Anmeldung abgebrochen
+    .doc = Die Anmeldung, die die Person begonnen hat, wurde vor ihrem Abschluss gestoppt.
+    .w-a-sign-in-is-stopped-as = Eine Anmeldung wird gestoppt als die Person, für die sie ist
+
+d-5t574bum-sign_in = Anmeldung
+
+d-qbvnpbgn = Anmeldung abschließen
+    .doc = Verknüpft das Discord-Konto, für das eine abgeschlossene Anmeldung bürgt, mit der Person, für die sie war: die Bridge hat das Konto mit der Vollmacht gelesen, die die Anmeldung des Arbeitsbereichs versiegelt hat, und sagt, wer es ist.
+    .w-only-the-bridge-completes-a-sign = Nur die Bridge schließt eine Anmeldung ab
+    .w-a-discord-account-is-named-by = Ein Discord-Konto wird durch seine Id benannt
+
+d-qbvnpbgn-sign_in = Anmeldung
+
+d-qbvnpbgn-discord_user = Discord-Benutzer
+
+d-qbvnpbgn-user_name = Benutzername
+
+d-qbvnpbgn-display_name = Anzeigename
+
+d-qbvnpbgn-avatar = Avatar
+
+d-uv4ghpy2 = Anmeldung angeboten~present
+
+d-ctijnpfs = Anmeldung abgeschlossen~present
+
+d-thpk3v6u = Anmeldung abgebrochen~present
+
+d-b2aez7q5 = Anmeldung abschließen~present
+
+d-bz4xv2z7 = Bridge-Zeitpunkt
+    .doc = Wann das Programm der Bridge zuletzt gesagt hat, dass es läuft, als ISO-Text; leer, bis es das zum ersten Mal tut.
+
+d-nv6ns4bj = Bridge lief
+    .doc = Das Programm der Bridge sagt, dass es läuft, um `at`: die App hält fest, wann es das zuletzt gesagt hat, sodass der Arbeitsbereich und ein Agent lesen, dass das Programm, das die Einrichtung beantwortet und das Gateway hält, den Arbeitsbereich überhaupt erreicht hat.
+    .w-only-the-bridge-says-that-it = Nur die Bridge sagt, dass sie läuft
+
+d-nv6ns4bj-at = Zeitpunkt
+
+d-c5ughsk6 = Bridge lief~present
+
+d-27u4zd42 = Bridge-Zeitpunkt
+    .doc = Wann das Programm der Bridge zuletzt gesagt hat, dass es läuft, als ISO-Text; leer, bis es das zum ersten Mal tut.
+
+d-r6ym2m7o = Verbinden
+    .doc = Startet die Anmeldung bei Discord für die Person, die schaut: das Programm der Bridge baut die Zustimmungsseite und den Zustand, der das Zurückkommende an sie bindet.
+    .w-this-workspace-is-not-bridged-to = Dieser Arbeitsbereich ist mit keinem Discord-Server verbunden

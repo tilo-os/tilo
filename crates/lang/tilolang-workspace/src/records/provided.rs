@@ -105,8 +105,12 @@ impl BuiltInRecords {
             InvokeArgument::None => Map::new(),
             InvokeArgument::Text(_) => return Err("a record's action takes named arguments".into()),
         };
-        let invoker =
+        let mut invoker =
             ActionInvoker::admitted(caller.acting()).named(caller.agent_name().map(str::to_owned));
+        // The program this device's daemon launched for the person who holds this app's
+        // connection: the broker verified its attestation before the call reached here, so the
+        // record's code may tell it apart from that person pressing in the app's window.
+        invoker.holds_connection = caller.launched_for_holder(self.app);
         // The invocation the caller signed travels into what the action writes, as it does
         // through the broker: a change made for a caller keeps the call that asked for it.
         let mut context: ActionContext = request.context.clone().unwrap_or_default();
@@ -593,7 +597,7 @@ mod tests {
         register(&workspaces);
         for app in [
             "so.tilo.chat",
-            "so.tilo.discord.preview",
+            "so.tilo.discord",
             "so.tilo.clocks",
             DISCUSSION,
             "so.tilo.notes",

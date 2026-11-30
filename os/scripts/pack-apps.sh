@@ -265,6 +265,61 @@ export TILO_APPS_DATA_DIR="$STORE"
 # which runtimes the app set needs, so the two cannot disagree; a runtime the
 # plan names and nothing staged is a failed image, not a silently broken app.
 runtime_shipped=()
+
+# The runtime package `tools/apps/runtime_packages.sh` builds for the language runtime
+# `name/version`, installed so the bundle lands where the launcher mounts it and the store records
+# what provides it.
+install_language_runtime() {
+    local name=$1 version=$2 staged runtime_tapp
+    staged="${LANGUAGE_RUNTIME_PACKAGES:-$REPO/language-runtime-packages}/$name"
+    runtime_tapp=$(find "$staged" -maxdepth 1 -name '*.tapp' -print -quit 2>/dev/null || true)
+    [ -n "$runtime_tapp" ] \
+        || die "no $name runtime package staged at $staged, which an app of this set runs on ($name/$version)"
+    if ! TILO_RUNTIME_BUNDLE_DIR="$RUNTIME_ROOT" \
+            "$INSTALL_BIN" --offline-store "$STORE" install "$runtime_tapp" \
+            --allow-self-signed --pinned \
+            >"$STAGE/runtime-$name.install.log" 2>&1; then
+        die "installing the $name runtime package failed — $(tail -3 "$STAGE/runtime-$name.install.log" | tr '\n' ' ')"
+    fi
+    [ -f "$RUNTIME_ROOT/$version/bundle.toml" ] \
+        || die "the $name runtime package installed no bundle at $RUNTIME_ROOT/$version"
+    runtime_shipped+=("$name/$version")
+}
+
+# The language runtimes a package's own manifest names, as `name<TAB>version` rows: what the app
+# runs on beside the Tilo runtime, which the image bakes itself.
+language_runtimes_of() {
+    "$PKG_BIN" inspect "$1" 2>/dev/null | python3 -c '
+import sys, tomllib
+text = sys.stdin.read()
+marker = "--- manifest.toml ---"
+if marker not in text:
+    sys.exit(0)
+manifest = tomllib.loads(text.split(marker, 1)[1])
+names = set(manifest.get("package", {}).get("optional-runtimes", []))
+entry = manifest.get("entrypoint", {}).get("runtime", "")
+if entry:
+    names.add(entry)
+for runtime in sorted(names):
+    name, _, version = runtime.partition("/")
+    if name not in ("tilo-runtime", "tilolang"):
+        print("\t".join([name, version]))
+'
+}
+
+# One rule for every app, planned or prebuilt: install the runtimes it names before it, so no app
+# ships into a device that cannot run it.
+ship_app_runtimes() {
+    local tapp=$1 name version shipped
+    while IFS=$'\t' read -r name version; do
+        [ -n "$name" ] || continue
+        case " ${runtime_shipped[*]} " in
+            *" $name/$version "*) continue ;;
+        esac
+        install_language_runtime "$name" "$version"
+    done < <(language_runtimes_of "$tapp")
+}
+
 if [ -n "$APP_PLAN" ]; then
     runtime_rows=$(python3 - "$APP_PLAN" <<'PY'
 import json, sys
@@ -277,19 +332,7 @@ PY
 ) || die "cannot read the runtimes of $APP_PLAN"
     while IFS=$'\t' read -r runtime_name runtime_version; do
         [ -n "$runtime_name" ] || continue
-        staged="${LANGUAGE_RUNTIME_PACKAGES:-$REPO/language-runtime-packages}/$runtime_name"
-        runtime_tapp=$(find "$staged" -maxdepth 1 -name '*.tapp' -print -quit 2>/dev/null || true)
-        [ -n "$runtime_tapp" ] \
-            || die "no $runtime_name runtime package staged at $staged for the app set ($APP_PLAN names $runtime_name/$runtime_version)"
-        if ! TILO_RUNTIME_BUNDLE_DIR="$RUNTIME_ROOT" \
-                "$INSTALL_BIN" --offline-store "$STORE" install "$runtime_tapp" \
-                --allow-self-signed --pinned \
-                >"$STAGE/runtime-$runtime_name.install.log" 2>&1; then
-            die "installing the $runtime_name runtime package failed — $(tail -3 "$STAGE/runtime-$runtime_name.install.log" | tr '\n' ' ')"
-        fi
-        [ -f "$RUNTIME_ROOT/$runtime_version/bundle.toml" ] \
-            || die "the $runtime_name runtime package installed no bundle at $RUNTIME_ROOT/$runtime_version"
-        runtime_shipped+=("$runtime_name/$runtime_version")
+        install_language_runtime "$runtime_name" "$runtime_version"
     done <<<"$runtime_rows"
 fi
 
@@ -330,6 +373,7 @@ if [ "$prebuilt" = 1 ]; then
             failed+=("$(basename "$tapp"): collection mixes publisher identities")
             continue
         fi
+        ship_app_runtimes "$tapp"
         if ! "$INSTALL_BIN" --offline-store "$STORE" install "$tapp" --allow-self-signed \
                 >"$STAGE/$(basename "$tapp").install.log" 2>&1; then
             failed+=("$(basename "$tapp"): install failed")
@@ -425,7 +469,9 @@ for manifest in "$REPO"/apps/*/tilo-app.toml; do
 
     # Self-signed is what this is: the image publisher signed it, and no
     # third-party attestor vouched for it. Saying so explicitly is honest,
-    # and it is the same flag a user passes for their own local package.
+    # and it is the same flag a user passes for their own local package. The
+    # runtimes it names go in first, as for any package.
+    ship_app_runtimes "$tapp"
     if ! "$INSTALL_BIN" --offline-store "$STORE" install "$tapp" --allow-self-signed \
             >"$STAGE/$id.install.log" 2>&1; then
         failed+=("$app ($id): install failed — $(tail -3 "$STAGE/$id.install.log" | tr '\n' ' ')")
@@ -494,6 +540,7 @@ PY
                 failed+=("$tl_name ($tl_id): verify failed — $(tail -3 "$STAGE/$tl_id.verify.log" | tr '\n' ' ')")
                 continue
             fi
+            ship_app_runtimes "$tl_tapp"
             if ! "$INSTALL_BIN" --offline-store "$STORE" install "$tl_tapp" --allow-self-signed \
                     >"$STAGE/$tl_id.install.log" 2>&1; then
                 failed+=("$tl_name ($tl_id): install failed — $(tail -3 "$STAGE/$tl_id.install.log" | tr '\n' ' ')")

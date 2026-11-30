@@ -280,15 +280,7 @@ def resolve_collection(name: str, catalog: dict[str, dict], cfg: dict) -> list[s
         selected: set[str] = set()
         for parent in spec.get("extends", []):
             selected.update(visit(parent))
-        includes = spec.get("include", [])
-        if "*" in includes:
-            # `*` is every native app. A tilolang package is named beside it (`tl-notes`), in
-            # the change that retires the native app it replaces, so the collection never grows
-            # a package nothing asked for.
-            selected.update(
-                name for name, app in catalog.items() if kind_of(app) == "native"
-            )
-        selected.update(item for item in includes if item != "*")
+        selected.update(spec.get("include", []))
         selected.difference_update(spec.get("exclude", []))
         visiting.remove(current)
         return selected
@@ -709,11 +701,14 @@ def main() -> int:
             )
             return 0
         if args.native_packages:
-            print("\n".join(native_packages(args.collection, args.root, config(args.config))))
+            # One per line, and no line at all for a collection with none.
+            for package in native_packages(args.collection, args.root, config(args.config)):
+                print(package)
             return 0
         if args.native_binaries:
             apps = native_apps(args.collection, args.root, config(args.config))
-            print("\n".join(app["binary"] for app in apps))
+            for app in apps:
+                print(app["binary"])
             return 0
         result = plan(args)
     except (KeyError, OSError, subprocess.CalledProcessError, tomllib.TOMLDecodeError, ValueError) as error:

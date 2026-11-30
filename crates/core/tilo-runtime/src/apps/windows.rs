@@ -37,12 +37,8 @@ pub(super) fn launch(
     verify_installed(catalog, app, &revoked)?;
     let manifest = launcher::manifest::read_manifest(&app.manifest_path)
         .map_err(|error| format!("refusing to launch {}: {error}", app.app_id))?;
-    let runtime = manifest
-        .entrypoint
-        .runtime
-        .as_deref()
-        .filter(|runtime| launcher::manifest::is_tilolang(runtime))
-        .ok_or_else(|| {
+    let runtime =
+        launcher::manifest::code_runtime(&manifest, &app.payload_root).ok_or_else(|| {
             format!(
                 "refusing to launch {}: only tilolang apps run on this Windows device",
                 app.app_id

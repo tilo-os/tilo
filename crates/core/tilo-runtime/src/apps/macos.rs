@@ -59,7 +59,7 @@ pub(super) fn launch(
         return Err("refusing to launch: HOME is not set, so the app has nowhere to write".into());
     }
     // A tilolang app's instance runs in its app's process; the window shows it.
-    let hosted = super::hosts_window(&manifest, shows)
+    let hosted = super::hosts_window(&manifest, &app.payload_root, shows)
         .then(|| apps.hosted_window_link(&app.app_id, workspace))
         .transpose()?;
     let container =

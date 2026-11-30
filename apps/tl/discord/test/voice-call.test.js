@@ -5,6 +5,7 @@
 // says, hands it the workspace's frames, and asks it in and out as the daemon does.
 
 import { test, expect } from "bun:test";
+import { until } from "./until.js";
 import { startCalls } from "../src/call.js";
 import { connect } from "../src/voice.js";
 import { fakeProxy } from "./fake-socks.js";
@@ -12,14 +13,6 @@ import { USER, fakeVoiceServer } from "./fake-voice.js";
 import { standingOf } from "../src/permissions.js";
 
 const HASH = "ab".repeat(32);
-
-async function until(check, what, timeout = 4_000) {
-  const end = Date.now() + timeout;
-  while (!check()) {
-    if (Date.now() > end) throw new Error(`waited for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 function account() {
   return {
@@ -256,9 +249,13 @@ test("a workspace that grants the bridge no call is said so, and the bot joins n
   const host = await bridge({ refuse: "this workspace grants the bridge no call" });
   try {
     await host.carried.start();
+    // The app's record and the daemon's report are written one after the other; a test that
+    // reads both waits for both, so the order between them never decides it.
     await until(
-      () => host.recorded.some((call) => call.action === "report_voice"),
-      "the refusal recorded",
+      () =>
+        host.recorded.some((call) => call.action === "report_voice") &&
+        host.lane.reports.length > 0,
+      "the refusal recorded and reported",
     );
     const problem = host.recorded.find((call) => call.action === "report_voice").args.problem;
     expect(problem).toBe("this workspace grants the bridge no call");
@@ -295,7 +292,7 @@ test("a channel the bot may not speak in is said so by the permission's name, an
 
     // Someone gives the bot Speak in Discord: the call it was asked into is joined.
     host.gateway.server = server(VIEW | CONNECT | SPEAK | SET_STATUS);
-    await until(() => host.gateway.joined.length === 1, "the bot in once it may speak", 4_000);
+    await until(() => host.gateway.joined.length === 1, "the bot in once it may speak");
     expect(host.gateway.joined).toEqual([["123", "458"]]);
     expect(host.shown).toEqual([["458", "On Tilo: Grace"]]);
   } finally {

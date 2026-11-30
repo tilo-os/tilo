@@ -192,3 +192,9 @@ kinds = [
 app = "settings"
 change = "removed"
 lost = "What a person set in each settings section, kept in the per-profile settings document. Each section is a resource of the workspace now (`settings/<section>`, `devices/<id>/settings/<section>`), which the session publishes and Settings shows, and nothing reads the old document, so every section starts at its defaults."
+
+[[change]]
+kind = "discord.guild"
+app = "discord"
+change = "removed"
+lost = "The server the Rust app kept and everything in it: its channels, threads, messages, webhooks, roles and emoji, the accounts people linked, the blocked accounts, and the one channel the bridge was confined to. The bridge reads the server from Discord and the record carries what the workspace shows, so the old record is no longer read."

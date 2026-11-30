@@ -756,6 +756,7 @@ fn entrypoint_lines(
     program: Option<&SourceProgram>,
     options: &BuildOptions,
     signs_in: bool,
+    has_views: bool,
 ) -> EntrypointLines {
     let Some(entry) = program.and_then(|program| program.entrypoint.as_ref()) else {
         return EntrypointLines {
@@ -783,7 +784,10 @@ fn entrypoint_lines(
     EntrypointLines {
         runtime: toml_string(&entry.runtime),
         bin: toml_string(&entry.bin.to_string_lossy()),
-        kind: toml_string(entry.kind),
+        // A package whose module draws a window is a windowed app that carries a program, not a
+        // command: the catalogue offers it no open while its entrypoint says `cli`, because only
+        // a gui entrypoint has a window.
+        kind: toml_string(if has_views { "both" } else { entry.kind }),
         program: lines,
     }
 }
@@ -851,7 +855,7 @@ fn manifest_text(
     let namespaces = plan.namespaces();
     let services = services_block(program);
     let runtimes = runtime_list(meta, options, program);
-    let entry = entrypoint_lines(program, options, signs_in(&origins));
+    let entry = entrypoint_lines(program, options, signs_in(&origins), !meta.views.is_empty());
     let EntrypointLines {
         runtime: entry_runtime,
         bin: entry_bin,

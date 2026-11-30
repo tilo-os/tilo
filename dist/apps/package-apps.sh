@@ -456,6 +456,21 @@ fi
 # bundle it offers under runtime/<name>/<version>. A runtime the release
 # already ships with the Tilo runtime has no package here.
 mkdir -p "$out/runtime-package/language"
+# The SDK's client a bun program imports is bundled into bun's runtime package
+# (tools/apps/runtime_packages.sh), and it is written against the API `tilo sdk gen`
+# writes: a release that ships bun writes both now, the way `sdk-gen` does.
+if [[ " ${language_runtimes[*]} " == *" bun "* && -z ${TILO_SDK_TYPESCRIPT:-} ]]; then
+    sdk_work=$(mktemp -d "${TMPDIR:-/tmp}/tilo-app-sdk.XXXXXX")
+    mkdir -p "$sdk_work/sdk/typescript"
+    tar -C "$repo_root/sdk/typescript" --exclude=node_modules -cf - . \
+        | tar -C "$sdk_work/sdk/typescript" -xf -
+    if ! TILO_SDK_GEN="$sdk_work/gen" bash "$repo_root/tools/ci/sdk-gen.sh" write "$sdk_work/gen" \
+        || ! bash "$repo_root/tools/ci/sdk-gen.sh" place "$sdk_work/sdk" "$sdk_work/gen"; then
+        printf 'the SDK the bun runtime package bundles was not written\n' >&2
+        exit 1
+    fi
+    export TILO_SDK_TYPESCRIPT="$sdk_work/sdk/typescript"
+fi
 # shellcheck source=/dev/null
 . "$repo_root/tools/apps/runtime_packages.sh"
 for runtime in "${language_runtimes[@]}"; do

@@ -298,14 +298,20 @@ app is live. Its TCP stays what `hosts` names.
 
 `$TILO_SVC_NATIVE_FD` is a socket to the device daemon that the launcher
 already connected. It carries action frames, one JSON line each, and the API's
-`/v1` requests, and the daemon admits every call on it as this app in
-`$TILO_WORKSPACE_ID`, with the app's own grants. A tilolang action
-reads the app through `invoker.app()`, so it can admit one app's program and
-refuse everything else:
+`/v1` requests. A held connection's program is launched on behalf of the
+person who holds the connection (`accounts.hold_connection(app:)`), and the
+daemon signs what it launched: the package, the runtime, the holder and the
+connection. Every call on the socket is admitted as that person acting through
+the app in `$TILO_WORKSPACE_ID`, and only while that attestation verifies. A
+tilolang action reads the app a call came through as `invoker.app()`, and
+whether the caller is that launched program as `invoker.holds_connection()`:
+true only for the program the host verified, never for a person pressing in
+the app's window or for any other process of the app. An app admits its own
+bridge by it:
 
 ```
 fn the_bridge(who: Actor) -> Bool {
-    (who.app() ?? "") == "so.tilo.discord"
+    who.holds_connection()
 }
 
 action relay(b: Bridge, text: Text) {
@@ -343,11 +349,14 @@ and `python/3.13.18+python` are the releases those two packages carry today;
 package from `os/external-assets/github-assets.tsv`, which pins every asset's
 SHA-256.
 
-Each runtime package also carries the SDK's native part, so a program reaches
-this computer's daemon without shipping a build of it: bun resolves
+Each runtime package also carries the SDK, so a program uses it without shipping
+a build of it: bun resolves `import { Tilo } from "tilo-sdk"` and
 `import("tilo-sdk-native")` from the runtime's own modules (the launcher names
 that directory in `NODE_PATH` for a script entrypoint), and CPython imports
-`tilo` and its `_native` extension from the runtime's own lib directory.
+`tilo` and its `_native` extension from the runtime's own lib directory. The
+bun package bundles the SDK's client from the tree when it is built, with the one
+dependency it carries, so an app's payload holds its own program and nothing of
+the SDK.
 
 ## Publish
 

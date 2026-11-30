@@ -33,6 +33,8 @@ tilo-accounts-finish-connect-account = Wait for a connected account
 tilo-accounts-forget-connected-account = Forget a connected account
 tilo-accounts-add-website-session = Keep a website sign-in
 tilo-accounts-hold-connection = Hold an app's connection
+tilo-accounts-begin-connector-sign-in = Sign in to an app's outside service
+tilo-accounts-cancel-connector-sign-in = Stop waiting for an app's sign-in
 
 # The workspace's vault, kept by the host that keeps the workspace.
 tilo-vault-list = List vault items

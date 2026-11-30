@@ -1,4 +1,5 @@
 import { test, expect } from "bun:test";
+import { until } from "./until.js";
 import { AVATAR_MAX_BYTES, avatarAddress, contentHash, keepAvatar } from "../src/avatars.js";
 import { callPeople, voicePairs } from "../src/plan.js";
 import { startCalls } from "../src/call.js";
@@ -6,15 +7,6 @@ import { startCalls } from "../src/call.js";
 const HASH = "ab".repeat(32);
 const AVATAR = "https://cdn.discordapp.com/avatars/7001/9f3.png?size=128";
 const BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
-
-/// Wait until `check()` is true, or fail after `timeout`.
-async function until(check, what, timeout = 4_000) {
-  const end = Date.now() + timeout;
-  while (!check()) {
-    if (Date.now() > end) throw new Error(`waited for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 /// A fetch that answers `body` for every address, recording what it was asked for.
 function pictureFetch({ status = 200, type = "image/png", body = BYTES, length } = {}) {

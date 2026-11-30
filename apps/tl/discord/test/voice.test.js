@@ -1,16 +1,8 @@
 import { test, expect } from "bun:test";
+import { until } from "./until.js";
 import { fakeProxy } from "./fake-socks.js";
 import { USER, fakeVoiceServer } from "./fake-voice.js";
 import { SILENCE, closeMeaning, connect, voiceUrl } from "../src/voice.js";
-
-/// Wait until `check()` is true, or fail after `timeout`.
-async function until(check, what, timeout = 4_000) {
-  const end = Date.now() + timeout;
-  while (!check()) {
-    if (Date.now() > end) throw new Error(`waited for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 /// A voice connection to `fake`, recording the frames it hears and where it ended.
 function join(fake, options = {}) {

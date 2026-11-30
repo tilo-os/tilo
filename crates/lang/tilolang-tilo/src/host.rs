@@ -1001,14 +1001,15 @@ impl HostInner {
     /// Asked of the one resource a caller names, when it names it: an action directory answers
     /// the rows it is asked for, an invoked action is refused before it runs, and a window
     /// published the answer for what it shows, so no surface carries a condition's answer for
-    /// every item it holds.
+    /// every item it holds. `holds_connection` is the caller's
+    /// ([`crate::publish::Caller::holds_connection`]), for an invoked action's requirement.
     fn availability(
         &self,
         resource: &str,
         action: &str,
-        who: &Actor,
+        (who, holds_connection): (&Actor, bool),
     ) -> Option<tilo_actions::Availability> {
-        self.offered_reading(resource, action, who)
+        self.offered_reading(resource, action, (who, holds_connection))
             .and_then(|(offered, _)| offered.availability)
     }
 
@@ -1022,7 +1023,7 @@ impl HostInner {
         &self,
         resource: &str,
         action: &str,
-        who: &Actor,
+        (who, holds_connection): (&Actor, bool),
     ) -> Option<(Offered, Reading)> {
         // What asking reads of the app's package: the action's declaration and the type of its
         // target. Copied out of the registry by value, not the package: a package is the whole
@@ -1095,7 +1096,10 @@ impl HostInner {
             offered.availability = Some(decided(None));
             return Some((offered, read));
         }
-        match self.runtime.refusal_reading(action, &target, who) {
+        match self
+            .runtime
+            .refusal_reading(action, &target, who, holds_connection)
+        {
             Ok((reason, guard)) => {
                 offered.availability = Some(decided(reason));
                 Some((offered, merged(read, guard)))
@@ -1105,7 +1109,7 @@ impl HostInner {
     }
 
     /// Run the call the API admitted for `invoker`, made through `through`'s process when it
-    /// names one. A call the person approved on the system's confirm is the run they answered:
+    /// names one, which the host may have verified is the program launched for its connection. A call the person approved on the system's confirm is the run they answered:
     /// what its own code calls runs on that yes. One they made with a press the host attested
     /// (a palette's row, a menu's item, a shortcut's key) is their act, as a press in the app's
     /// window is: what its own code calls runs, though a rule that asks them first still waits
@@ -1113,7 +1117,7 @@ impl HostInner {
     fn run_admitted(
         &self,
         invoker: &Actor,
-        through: Option<&str>,
+        through: Option<tilolang_runtime::Through<'_>>,
         action: (&str, Vec<Value>),
         from: Option<&ResourceRef>,
     ) -> Result<InvokeOutcome, RuntimeError> {
@@ -1235,8 +1239,16 @@ impl HostInner {
         // while its rule held, or one an agent addresses by name, is refused here, before it
         // runs, with its rule's reason, decided for the invoker it then runs as.
         if let Some(target) = request.resource
-            && let Some(tilo_actions::Availability::Unavailable { reason, .. }) =
-                self.availability(target, request.action_id, invoker)
+            && let Some(tilo_actions::Availability::Unavailable { reason, .. }) = self.availability(
+                target,
+                request.action_id,
+                (
+                    invoker,
+                    request
+                        .caller
+                        .is_some_and(|caller| caller.app.is_some() && caller.holds_connection),
+                ),
+            )
         {
             return Err(reason);
         }
@@ -1266,7 +1278,12 @@ impl HostInner {
         let outcome = self
             .run_admitted(
                 invoker,
-                request.caller.and_then(|caller| caller.app.as_deref()),
+                request.caller.and_then(|caller| {
+                    Some(tilolang_runtime::Through {
+                        app: caller.app.as_deref()?,
+                        holds_connection: caller.holds_connection,
+                    })
+                }),
                 (request.action_id, args),
                 request.from,
             )
@@ -1636,7 +1653,8 @@ impl Host {
     #[must_use]
     pub fn availability(&self, resource: &str, action: &str) -> Option<tilo_actions::Availability> {
         let id = self.published_action(resource, action)?.id;
-        self.inner.availability(resource, &id, &self.inner.viewer)
+        self.inner
+            .availability(resource, &id, (&self.inner.viewer, false))
     }
 
     /// What the action published as `action` offers on the published resource `resource` now, as
@@ -1649,7 +1667,7 @@ impl Host {
     pub fn offered_reading(&self, resource: &str, action: &str) -> Option<(Offered, Reading)> {
         let id = self.published_action(resource, action)?.id;
         self.inner
-            .offered_reading(resource, &id, &self.inner.viewer)
+            .offered_reading(resource, &id, (&self.inner.viewer, false))
     }
 
     /// Whether `app` says anything of the action it publishes as `action` per target: what it is

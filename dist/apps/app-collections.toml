@@ -1,8 +1,7 @@
-# Release sets resolve `*` from tracked app manifests. A tilolang package is named
-# beside it: `*` is every native app, and a package joins the collection in the
-# change that retires the native app it replaces.
+# A collection names its apps: a tilolang package as `tl-<name>` (apps/tl/<name>),
+# and a native app by its directory under apps/.
 [collections.default]
-include = ["*", "tl-activity", "tl-api-tester", "tl-assistant", "tl-backups", "tl-browser", "tl-calculator", "tl-calendar", "tl-camera", "tl-canvas", "tl-chat", "tl-chip-design", "tl-clocks", "tl-code-editor", "tl-console", "tl-contacts", "tl-containers", "tl-db-client", "tl-diffmerge", "tl-disk-usage", "tl-disks", "tl-ebook", "tl-feeds", "tl-files", "tl-firewall", "tl-git-client", "tl-hex-editor", "tl-logs", "tl-mail", "tl-messages", "tl-maps", "tl-monitor", "tl-music", "tl-notes", "tl-osk", "tl-passwords", "tl-pdf", "tl-photos", "tl-poker", "tl-print-centre", "tl-publisher", "tl-remote", "tl-scratchpad", "tl-settings", "tl-sheets", "tl-shell", "tl-shortcuts", "tl-slides", "tl-snippets", "tl-speed-test", "tl-store", "tl-tasks", "tl-terminal", "tl-totp", "tl-tube", "tl-typst-editor", "tl-video", "tl-video-editor", "tl-weather", "tl-windows", "tl-word-processor"]
+include = ["tl-activity", "tl-api-tester", "tl-assistant", "tl-backups", "tl-browser", "tl-calculator", "tl-calendar", "tl-camera", "tl-canvas", "tl-chat", "tl-chip-design", "tl-clocks", "tl-code-editor", "tl-console", "tl-contacts", "tl-containers", "tl-db-client", "tl-diffmerge", "tl-discord", "tl-disk-usage", "tl-disks", "tl-ebook", "tl-feeds", "tl-files", "tl-firewall", "tl-git-client", "tl-hex-editor", "tl-logs", "tl-mail", "tl-messages", "tl-maps", "tl-monitor", "tl-music", "tl-notes", "tl-osk", "tl-passwords", "tl-pdf", "tl-photos", "tl-poker", "tl-print-centre", "tl-publisher", "tl-remote", "tl-scratchpad", "tl-settings", "tl-sheets", "tl-shell", "tl-shortcuts", "tl-slides", "tl-snippets", "tl-speed-test", "tl-store", "tl-tasks", "tl-terminal", "tl-totp", "tl-tube", "tl-typst-editor", "tl-video", "tl-video-editor", "tl-weather", "tl-windows", "tl-word-processor"]
 
 [collections.desktop]
 extends = ["default"]

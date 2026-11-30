@@ -86,11 +86,7 @@ pub(super) fn launch(
     let manifest = launcher::manifest::read_manifest(&app.manifest_path)
         .map_err(|error| format!("refusing to launch {}: {error}", app.app_id))?;
     if shows == super::Shows::Window
-        && manifest
-            .entrypoint
-            .runtime
-            .as_deref()
-            .is_some_and(launcher::manifest::is_tilolang)
+        && launcher::manifest::code_runtime(&manifest, &app.payload_root).is_some()
     {
         let hosted = apps.hosted_window(&app.app_id, workspace)?;
         return window(apps, (app, workspace), (&manifest, original), hosted);
