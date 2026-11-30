@@ -5,10 +5,12 @@
 //! with its doc text), so the description cannot drift from the widget: a prop or an event whose
 //! type has no description does not compile, and an event is an [`Event`], data, never a closure.
 //!
-//! The widget takes its props through [`Described`]: built from them, and takes changed props in
-//! place. Its Rust builder is the same widget; the props are the declarative form, which the
-//! generic host adapter, tilolang (the package `ui`) and serialized graphs use. Each widget takes
-//! its props apart field by field, so a prop it does not take does not compile either.
+//! The widget stores its props and takes changed props in place through [`Described`]. Its Rust
+//! builder methods are generated from the same struct by `#[derive(Builders)]`, each carrying the
+//! prop's doc text, so a widget declares its configurable parts once: the props are both the
+//! declarative form the generic host adapter, tilolang (the package `ui`) and serialized graphs
+//! use, and what the retained widget holds. A part with no declaration (a runtime cache, a
+//! pointer's press) is either a skipped prop or a field beside the props.
 //!
 //! The [`catalogue`] of every described widget ships as data
 //! (`tilo_ui_graph::component::SHIPPED`), so tools that do not link the toolkit read it; a test
@@ -75,7 +77,7 @@ pub use tilo_ui_graph::component::{
     Catalogue, Description, EnumDescription, Event as EventDescription, FORMAT_VERSION, File,
     Merge, Offered, Part, Picture, Prop, Semantics, State as StateDescription, Type, Value,
 };
-pub use tilo_ui_macros::{Component, not_a_component};
+pub use tilo_ui_macros::{Builders, Component, not_a_component};
 
 /// Why an instance's props could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]

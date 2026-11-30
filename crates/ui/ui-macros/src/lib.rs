@@ -674,3 +674,269 @@ impl Generated {
 fn option_tokens(value: Option<&str>) -> Tokens {
     value.map_or_else(|| quote!(None), |v| quote!(Some(#v.into())))
 }
+
+/// Derive the builder setters of a described widget from its props struct: one method, documented
+/// by the prop's own doc text, per prop that is a plain value.
+///
+/// The widget keeps its props (`props: Props`) and every builder writes one prop, so the props
+/// struct is the one place a widget's configurable parts are declared.
+///
+/// Struct attributes:
+///
+/// - `#[builders(widget = ListRow)]`: the widget the setters are generated on (required);
+/// - `#[builders(props = props)]`: the field holding the props (default `props`);
+/// - `#[builders(touch = "self.dirty = true")]`: a statement each setter runs after writing its
+///   prop, such as marking the widget dirty.
+///
+/// Field attributes:
+///
+/// - `#[builders(setter = "title")]`: the builder's name (default the field's);
+/// - `#[builders(into)]`: take `impl Into<T>` (and `Some` it for an `Option<T>`);
+/// - `#[builders(flag)]`: a `bool` set by a builder with no argument (`quiet()`);
+/// - `#[builders(clear)]`: also generate `clear_<name>` and `set_clear_<name>` for an `Option`;
+/// - `#[builders(skip)]`: no setter (a value the host supplies another way);
+/// - `#[builders(keep)]`: a setter is written by hand;
+/// - `#[builders(no_set)]`: generate the consuming builder only, not `set_<name>`;
+/// - `#[builders(touch = "...")]`: this field's own statement, instead of the struct's.
+#[proc_macro_derive(Builders, attributes(builders))]
+pub fn derive_builders(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match expand_builders(&input) {
+        Ok(tokens) => tokens.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
+/// The struct attribute of [`Builders`].
+#[derive(Default)]
+struct BuilderHead {
+    widget: Option<syn::Path>,
+    props: Option<syn::Ident>,
+    touch: Option<syn::Block>,
+}
+
+/// What a field's `#[builders(..)]` says.
+#[derive(Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag names one independent part of a setter, not a state machine"
+)]
+struct BuilderField {
+    setter: Option<String>,
+    set: Option<String>,
+    into: bool,
+    flag: bool,
+    clear: bool,
+    skip: bool,
+    keep: bool,
+    no_builder: bool,
+    no_set: bool,
+    touch: Option<syn::Block>,
+}
+
+fn builder_block(text: &str) -> syn::Result<syn::Block> {
+    syn::parse_str::<syn::Block>(&format!("{{ {text} }}"))
+}
+
+fn builder_head(attrs: &[Attribute]) -> syn::Result<BuilderHead> {
+    let mut head = BuilderHead::default();
+    for attr in attrs.iter().filter(|a| a.path().is_ident("builders")) {
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("widget") {
+                head.widget = Some(meta.value()?.parse::<syn::Path>()?);
+            } else if meta.path.is_ident("props") {
+                head.props = Some(meta.value()?.parse::<syn::Ident>()?);
+            } else if meta.path.is_ident("touch") {
+                let text = meta.value()?.parse::<LitStr>()?.value();
+                head.touch = Some(builder_block(&text)?);
+            } else {
+                return Err(meta.error(
+                    "builders takes `widget = Type`, `props = field` and `touch = \"..\"`",
+                ));
+            }
+            Ok(())
+        })?;
+    }
+    Ok(head)
+}
+
+fn builder_field(attrs: &[Attribute]) -> syn::Result<BuilderField> {
+    let mut field = BuilderField::default();
+    for attr in attrs.iter().filter(|a| a.path().is_ident("builders")) {
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("setter") {
+                field.setter = Some(meta.value()?.parse::<LitStr>()?.value());
+            } else if meta.path.is_ident("set") {
+                field.set = Some(meta.value()?.parse::<LitStr>()?.value());
+            } else if meta.path.is_ident("into") {
+                field.into = true;
+            } else if meta.path.is_ident("flag") {
+                field.flag = true;
+            } else if meta.path.is_ident("clear") {
+                field.clear = true;
+            } else if meta.path.is_ident("skip") {
+                field.skip = true;
+            } else if meta.path.is_ident("keep") {
+                field.keep = true;
+            } else if meta.path.is_ident("no_set") {
+                field.no_set = true;
+            } else if meta.path.is_ident("no_builder") {
+                field.no_builder = true;
+            } else if meta.path.is_ident("touch") {
+                let text = meta.value()?.parse::<LitStr>()?.value();
+                field.touch = Some(builder_block(&text)?);
+            } else {
+                return Err(meta.error(
+                    "a builders field takes `setter = \"..\"`, `set = \"..\"`, `into`, `flag`, `clear`, `skip`, `keep`, `no_builder`, `no_set` and `touch = \"..\"`",
+                ));
+            }
+            Ok(())
+        })?;
+    }
+    Ok(field)
+}
+
+/// The type inside an `Option<T>`, when the field is one.
+fn option_inner(ty: &syn::Type) -> Option<&syn::Type> {
+    let syn::Type::Path(path) = ty else {
+        return None;
+    };
+    let segment = path.path.segments.last()?;
+    if segment.ident != "Option" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+        return None;
+    };
+    arguments.args.iter().find_map(|argument| match argument {
+        syn::GenericArgument::Type(ty) => Some(ty),
+        _ => None,
+    })
+}
+
+fn expand_builders(input: &DeriveInput) -> syn::Result<Tokens> {
+    let Data::Struct(data) = &input.data else {
+        return Err(syn::Error::new(
+            input.span(),
+            "a props struct has named fields",
+        ));
+    };
+    let Fields::Named(fields) = &data.fields else {
+        return Err(syn::Error::new(
+            input.span(),
+            "a props struct has named fields",
+        ));
+    };
+    let head = builder_head(&input.attrs)?;
+    let Some(widget) = head.widget.clone() else {
+        return Err(syn::Error::new(
+            input.span(),
+            "name the widget the setters are generated on: `#[builders(widget = ListRow)]`",
+        ));
+    };
+    let props = head
+        .props
+        .clone()
+        .unwrap_or_else(|| syn::Ident::new("props", input.span()));
+    let mut out = Tokens::new();
+    for field in &fields.named {
+        out.extend(field_setters(field, &head, &props)?);
+    }
+    Ok(quote! {
+        impl #widget {
+            #out
+        }
+    })
+}
+
+/// The setters one field generates: its builder, its `set_` method and, asked for, its clearers.
+fn field_setters(
+    field: &syn::Field,
+    head: &BuilderHead,
+    props: &syn::Ident,
+) -> syn::Result<Tokens> {
+    let Some(member) = &field.ident else {
+        return Ok(Tokens::new());
+    };
+    let spec = builder_field(&field.attrs)?;
+    if spec.skip || spec.keep {
+        return Ok(Tokens::new());
+    }
+    let doc = doc_of(&field.attrs);
+    let ty = &field.ty;
+    let bare = member.to_string();
+    let bare = bare.strip_prefix("r#").unwrap_or(&bare).to_owned();
+    let name = syn::Ident::new(
+        &spec.setter.clone().unwrap_or_else(|| bare.clone()),
+        member.span(),
+    );
+    let set_name = syn::Ident::new(
+        &spec.set.clone().unwrap_or_else(|| format!("set_{bare}")),
+        member.span(),
+    );
+    let touch = spec.touch.clone().or_else(|| head.touch.clone());
+    let touch = touch.map_or_else(Tokens::new, |block| quote!(#block));
+    let inner = option_inner(ty);
+    let (args, value) = if spec.flag {
+        (quote!(), quote!(true))
+    } else if spec.into {
+        match inner {
+            Some(inner) => (
+                quote!(value: impl ::core::convert::Into<#inner>),
+                quote!(::core::option::Option::Some(value.into())),
+            ),
+            None => (
+                quote!(value: impl ::core::convert::Into<#ty>),
+                quote!(value.into()),
+            ),
+        }
+    } else {
+        (quote!(value: #ty), quote!(value))
+    };
+    let doc = if doc.is_empty() {
+        Tokens::new()
+    } else {
+        quote!(#[doc = #doc])
+    };
+    let mut out = Tokens::new();
+    if !spec.no_builder {
+        out.extend(quote! {
+            #doc
+            #[must_use]
+            pub fn #name(mut self, #args) -> Self {
+                self.#props.#member = #value;
+                #touch
+                self
+            }
+        });
+    }
+    if !spec.no_set {
+        out.extend(quote! {
+            #doc
+            pub fn #set_name(&mut self, #args) {
+                self.#props.#member = #value;
+                #touch
+            }
+        });
+    }
+    if spec.clear && inner.is_some() {
+        let clear = syn::Ident::new(&format!("clear_{name}"), member.span());
+        let set_clear = syn::Ident::new(&format!("set_clear_{name}"), member.span());
+        out.extend(quote! {
+            #doc
+            #[must_use]
+            pub fn #clear(mut self) -> Self {
+                self.#props.#member = ::core::option::Option::None;
+                #touch
+                self
+            }
+
+            #doc
+            pub fn #set_clear(&mut self) {
+                self.#props.#member = ::core::option::Option::None;
+                #touch
+            }
+        });
+    }
+    Ok(out)
+}
