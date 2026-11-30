@@ -8628,6 +8628,17 @@ on = ["dispatch", "idle", "stable"]
 dispatch_inputs = { only = "", discover = "", walk = "" }
 [check.matrix]
 walk = ["activity", "assistant", "browser", "calculator", "calendar", "camera", "canvas", "chat", "chip-design", "console", "contacts", "containers", "db-client", "diffmerge", "discord", "disk-usage", "disks", "docs", "ebook", "feeds", "files", "firewall", "gallery", "hex-editor", "logs", "mail", "messages", "monitor", "pdf-viewer", "photos", "poker", "print-centre", "publisher", "sheets", "slides", "snippets", "speed-test", "tasks", "terminal", "typst-editor", "weather", "windows"]
+
+# The Disks walk's drive: a small GPT disk with one FAT32 partition, labelled WALKDISK, holding
+# one file. A micro-VM step attaches it as a second disk (`vm = { disks = [...] }`), so a walk
+# over the app lists a real drive rather than an empty machine. A need writes it from its layout
+# in Python, which every job has, so no binary is committed.
+[[check]]
+name = "walk-disk"
+run = "python3 -I tools/ci/walk-disk.py /target/walk-disk/disk.img"
+outputs = ["/target/walk-disk/disk.img"]
+default = false
+
 # Typing in a tilolang app on the headless session, key to the frame that shows it
 # (tools/ci/key-latency.sh): Notes' package built from the tree, a note opened, keys typed into it.
 # The distribution: `t outputs key-latency/notes --to DIR` (table.md, notes.json).
