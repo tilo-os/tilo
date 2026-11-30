@@ -22,7 +22,8 @@ const START_MS = 30_000;
  *
  * `ready()` starts the daemon once, and resolves when it answers; it rejects
  * with why not when its socket never opens. `tilo(args, {input, timeout})`
- * resolves to how one command ended, as the agent reads it.
+ * resolves to how one command ended, as the agent reads it. `stop()` ends the
+ * daemon, if it started, so nothing of the computer outlives its flow.
  */
 export function agentComputer({home, tiloBin, log = join(home, 'daemon.log'), vars = {}}) {
   mkdirSync(join(home, 'bin'), {recursive: true});
@@ -37,9 +38,10 @@ export function agentComputer({home, tiloBin, log = join(home, 'daemon.log'), va
     ...vars,
   };
   let started = null;
+  let daemon = null;
   const ready = () => (started ??= (async () => {
     const written = openSync(log, 'a');
-    const daemon = spawn(join(dirname(tiloBin), 'tilo-runtime'), [], {
+    daemon = spawn(join(dirname(tiloBin), 'tilo-runtime'), [], {
       env, stdio: ['ignore', written, written], detached: true,
     });
     closeSync(written);
@@ -56,5 +58,6 @@ export function agentComputer({home, tiloBin, log = join(home, 'daemon.log'), va
       (error, stdout, stderr) => resolve({code: error ? (error.code ?? 1) : 0, stdout, stderr}));
     if (input !== undefined) child.stdin.end(input);
   });
-  return {home, env, ready, tilo};
+  const stop = () => daemon?.kill('SIGTERM');
+  return {home, env, ready, tilo, stop};
 }

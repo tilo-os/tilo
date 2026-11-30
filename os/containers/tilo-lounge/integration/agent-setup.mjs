@@ -45,6 +45,8 @@ const browsers = [];
 // renderer or the GPU process died is said.
 const browserArgs = ['--enable-logging=stderr', '--v=0'];
 
+// Ends the computer's daemon once the computer is made; a flow that ends before has none.
+let stopDaemon = () => {};
 const finish = async (code, message) => {
   if (message) report.error = message;
   // Said first: what follows reads every tab, and a tab that stopped answering
@@ -97,7 +99,7 @@ const finish = async (code, message) => {
   writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 2));
   for (const browser of browsers) await browser.close().catch(() => {});
   // The computer's daemon goes with the flow: nothing of it is left running.
-  daemon?.kill('SIGTERM');
+  stopDaemon();
   if (message) {
     for (const {name} of tabs) console.error(`--- ${name} at ${report[`${name}At`]}, answering ${report[`${name}Answers`]}\n--- ${name} kept: ${report[`${name}Kept`]}\n--- ${name} people: ${report[`${name}People`]}\n--- ${name} channels: ${report[`${name}Channels`]}\n--- ${name} layout: ${report[`${name}Layout`]}`);
     console.error(`FAIL: ${message}`);
@@ -156,6 +158,7 @@ const agent = agentComputer({home: computer, tiloBin, log: join(out, 'daemon.log
   RUST_LOG: 'tilo_runtime::mcp::agent::link=debug,warn',
 }});
 const {env, tilo} = agent;
+stopDaemon = agent.stop;
 try {
   await agent.ready();
 } catch (error) {
