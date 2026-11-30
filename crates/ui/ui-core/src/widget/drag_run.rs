@@ -497,13 +497,19 @@ impl DragRun {
         let pack = |views: &mut Vec<Option<Element>>,
                     indices: Vec<usize>,
                     distribute: Distribute,
+                    fill: bool,
                     trailing: &mut Vec<Element>|
          -> (Element, Vec<usize>) {
+            // A run that holds nothing takes no room: an empty run inside a row (a dock's, beside
+            // its running apps) would otherwise take the room its neighbours leave and push them
+            // past the edge.
             let mut row = FlexRow::row()
-                .fill_width()
                 .gap(self.gap)
                 .align(self.align)
                 .distribute(distribute);
+            if fill {
+                row = row.fill_width();
+            }
             let mut held = Vec::with_capacity(indices.len());
             for index in indices {
                 let Some(view) = views.get_mut(index).and_then(Option::take) else {
@@ -539,6 +545,7 @@ impl DragRun {
                         &mut views,
                         indices,
                         distribute,
+                        true,
                         if held_trailing {
                             &mut trailing
                         } else {
@@ -557,7 +564,14 @@ impl DragRun {
             }
             RunAxis::Horizontal => {
                 let all: Vec<usize> = (0..self.keys.len()).collect();
-                let (row, held) = pack(&mut views, all, self.distribute, &mut trailing);
+                let holds_anything = !self.keys.is_empty() || !trailing.is_empty();
+                let (row, held) = pack(
+                    &mut views,
+                    all,
+                    self.distribute,
+                    holds_anything,
+                    &mut trailing,
+                );
                 let groups = held.iter().map(|index| Some(vec![*index])).collect();
                 (row, groups, false)
             }
@@ -979,6 +993,9 @@ impl Widget for DragRun {
         theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
+        // A run that holds nothing takes no width of its own: a dock's body, hugging the run and
+        // the apps running beside it, keeps those on its own edge.
+        let holds_anything = !self.keys.is_empty() || !self.trailing.is_empty();
         if self.items.is_none() {
             let views = std::mem::take(&mut self.views);
             let (items, groups, nested) = self.build_items(views);
@@ -1000,8 +1017,13 @@ impl Widget for DragRun {
         if let Ok(style) = taffy.style(node) {
             let mut style = style.clone();
             style.size.width = taffy::Dimension::auto();
-            style.min_size.width = taffy::Dimension::percent(1.0);
-            style.max_size.width = taffy::Dimension::percent(1.0);
+            let width = if holds_anything {
+                taffy::Dimension::percent(1.0)
+            } else {
+                taffy::Dimension::auto()
+            };
+            style.min_size.width = width;
+            style.max_size.width = width;
             style.flex_shrink = 1.0;
             let _ = taffy.set_style(node, style);
         }

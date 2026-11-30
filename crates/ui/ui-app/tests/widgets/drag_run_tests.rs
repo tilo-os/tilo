@@ -291,3 +291,36 @@ fn dragging_past_the_end_lands_after_the_last_item() {
     assert_eq!(drops.len(), 1);
     assert_eq!(drops[0].before, None, "the end of the run");
 }
+
+/// A run that holds nothing takes no room: an empty run beside an item in a row leaves the item
+/// at the row's edge, rather than taking half the row and pushing it past the end.
+#[test]
+fn a_run_that_holds_nothing_takes_no_room() {
+    let mut row = Row::new().with_rhythm(Rhythm::Sibling);
+    row = row.push(Box::new(DragRun::new("dock")));
+    row = row.push(Box::new(
+        Container::new()
+            .with_size(48.0, 32.0)
+            .with_child(Box::new(Spacer::fixed(1.0))),
+    ));
+    let host = Driver::for_root(tilo_ui_app::State::new(), row, (600, 200), Theme::dark());
+    let row = host.root::<Row>();
+    let rects: Vec<Rect> = row
+        .children()
+        .iter()
+        .map(|child| child.get_rect())
+        .collect();
+    assert!(
+        rects[0].width() < 0.5,
+        "the empty run takes no width: {rects:?}"
+    );
+    let gap = f64::from(Theme::dark().tokens.spacing.rhythm.sibling);
+    assert!(
+        (rects[1].x0 - gap).abs() < 0.5,
+        "the item beside it stands one gap on, not past the run's empty share: {rects:?}"
+    );
+    assert!(
+        (rects[1].width() - 48.0).abs() < 0.5,
+        "the item keeps its own width: {rects:?}"
+    );
+}
