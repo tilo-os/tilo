@@ -326,6 +326,21 @@ fn io_errno(error: &io::Error) -> Errno {
     error.raw_os_error().unwrap_or(libc::EIO)
 }
 
+/// How far the volume knows its account's tree: what a lookup in a folder that names nothing yet
+/// may answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Known {
+    /// The tree was listed: by a sync pass, or by an earlier run that saved it.
+    Listed,
+    /// Never listed, and no sync loop runs to list it: what the folders name is what they hold.
+    Unlisted,
+    /// Never listed, and the sync loop's first pass is running: a folder names nothing yet
+    /// because nothing was read, not because the account holds nothing.
+    Listing,
+    /// Never listed, and the last pass failed: the account could not be read.
+    Unreachable,
+}
+
 pub struct CloudVolume {
     source: Arc<dyn CloudSource>,
     dir: PathBuf,
@@ -345,6 +360,9 @@ pub struct CloudVolume {
     /// Sync passes may update metadata, but must never delay ordinary writes.
     syncing: Mutex<()>,
     health: Mutex<Option<MountHealth>>,
+    /// Whether the account's tree is known yet; [`Self::listed`] waits on it.
+    known: Mutex<Known>,
+    listed: Condvar,
     quota: Mutex<Option<cloud_source::Quota>>,
     on_health: Box<dyn Fn(MountHealth) + Send + Sync>,
     wake: Condvar,
@@ -381,6 +399,11 @@ impl CloudVolume {
         let root = source.root();
         let mut tree = Tree::new(root.clone());
         let saved: TreeFile = read_json(&config.dir.join("tree.json")).unwrap_or_default();
+        let known = if saved.items.is_empty() && saved.cursor.is_none() {
+            Known::Unlisted
+        } else {
+            Known::Listed
+        };
         for item in saved.items {
             tree.upsert(item);
         }
@@ -428,6 +451,8 @@ impl CloudVolume {
             mutation: Mutex::new(()),
             syncing: Mutex::new(()),
             health: Mutex::new(None),
+            known: Mutex::new(known),
+            listed: Condvar::new(),
             quota: Mutex::new(None),
             on_health,
             wake: Condvar::new(),
@@ -474,6 +499,42 @@ impl CloudVolume {
 
     pub fn health(&self) -> Option<MountHealth> {
         *self.health.lock_recover()
+    }
+
+    /// A sync pass ended: the tree is listed, or, never listed, could not be.
+    fn know(&self, now: Known) {
+        let mut known = self.known.lock_recover();
+        if *known != Known::Listed {
+            *known = now;
+            drop(known);
+            self.listed.notify_all();
+        }
+    }
+
+    /// Wait until the account's tree is known, so a fresh mount never answers that a folder holds
+    /// nothing while its first listing is still on its way. The wait is the listing's own: it
+    /// ends when the sync loop's first pass does, bounded as that pass's requests are. A pass
+    /// that failed answers `EIO`, as the account could not be read; a paused or stopped volume
+    /// answers from what it has.
+    fn listed(&self) -> Result<(), Errno> {
+        let mut known = self.known.lock_recover();
+        loop {
+            match *known {
+                Known::Listed | Known::Unlisted => return Ok(()),
+                Known::Unreachable => return Err(libc::EIO),
+                Known::Listing
+                    if self.paused.load(Ordering::SeqCst) || self.stop.load(Ordering::SeqCst) =>
+                {
+                    return Ok(());
+                }
+                Known::Listing => {
+                    known = self
+                        .listed
+                        .wait(known)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                }
+            }
+        }
     }
 
     fn staged_path(&self, name: &str) -> PathBuf {
@@ -652,6 +713,7 @@ impl CloudVolume {
     }
 
     pub fn lookup(&self, parent: u64, name: &str) -> Result<Attr, Errno> {
+        self.listed()?;
         let inner = self.inner();
         let folder = Self::folder_id(&inner, parent)?;
         let id = inner
@@ -669,6 +731,7 @@ impl CloudVolume {
     )]
     pub fn readdir(&self, ino: u64) -> Result<Vec<(String, DirectoryEntry)>, Errno> {
         self.touched();
+        self.listed()?;
         let mut inner = self.inner();
         let folder = Self::folder_id(&inner, ino)?;
         let children: Vec<(String, ItemId)> = inner
@@ -1927,6 +1990,11 @@ impl CloudVolume {
             Ok(_) => self.report(MountHealth::Healthy),
             Err(error) => self.report(health_of(error)),
         }
+        self.know(if result.is_ok() {
+            Known::Listed
+        } else {
+            Known::Unreachable
+        });
         self.save_tree()?;
         self.flush_content()?;
         result
@@ -2126,6 +2194,9 @@ impl CloudVolume {
     /// Pause background sync and uploads until [`Self::resume`]; a pass already running finishes.
     pub fn pause(&self) {
         self.paused.store(true, Ordering::SeqCst);
+        // A paused volume lists nothing: what waits on its first listing answers from what it has.
+        drop(self.known.lock_recover());
+        self.listed.notify_all();
     }
 
     pub fn resume(&self) {
@@ -2143,6 +2214,12 @@ impl CloudVolume {
 
     /// Run sync and write-back on background threads until [`Self::shutdown`].
     pub fn spawn_workers(self: &Arc<Self>) -> Vec<std::thread::JoinHandle<()>> {
+        {
+            let mut known = self.known.lock_recover();
+            if *known == Known::Unlisted {
+                *known = Known::Listing;
+            }
+        }
         let syncer = Arc::clone(self);
         let uploader = Arc::clone(self);
         vec![
@@ -2236,6 +2313,8 @@ impl CloudVolume {
 
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        drop(self.known.lock_recover());
+        self.listed.notify_all();
         self.kick();
         let _ = self.save_local();
         let _ = self.save_tree();

@@ -2545,7 +2545,13 @@ view files(f: Files) {
                             ) {
                                 on act: refresh(f)
                             }
-                        } else if not l.read and visible.is_empty() {
+                        } else if visible.is_empty()
+                            and (not l.read
+                                or device.folders.cloud.any(
+                                    c -> c.path == s.here and c.health == "syncing",
+                                )) {
+                            // A cloud account's folder whose first listing has not landed is
+                            // not filled yet, never empty: it reads until the account answers.
                             ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder)
                         } else if visible.is_empty()
                             and s.here == "~/Remote"

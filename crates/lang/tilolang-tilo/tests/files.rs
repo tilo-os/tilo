@@ -2095,6 +2095,47 @@ fn a_files_version_history_asks_the_system_history_for_that_file() {
     );
 }
 
+/// A cloud account's folder whose first listing has not landed reads as loading, never as an
+/// empty folder; once the account was listed, an empty folder is empty.
+#[test]
+fn a_cloud_folder_not_listed_yet_reads_as_loading_never_as_empty() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    std::fs::create_dir_all(home.join("Remote/Drive")).expect("the account's folder");
+    let health = |health: &str| {
+        app.host
+            .runtime()
+            .set_reading(
+                &reading("folders"),
+                &format!(
+                    r#"{{"folders": [], "cloud_ready": true, "cloud": [{{"account": "acct-1",
+                        "name": "Drive", "path": "~/Remote/Drive", "health": "{health}",
+                        "paused": false}}]}}"#
+                ),
+            )
+            .expect("the folders reading is set");
+    };
+    health("syncing");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Remote/Drive")]);
+    let words = shown(&mut app.window());
+    assert!(
+        words.iter().any(|word| word == "Reading “Drive”…"),
+        "the folder reads while its account is listed: {words:?}"
+    );
+    assert!(
+        !words.iter().any(|word| word == "This folder is empty"),
+        "and is never called empty: {words:?}"
+    );
+
+    health("in-sync");
+    let words = shown(&mut app.window());
+    assert!(
+        words.iter().any(|word| word == "This folder is empty"),
+        "listed, an empty account's folder is empty: {words:?}"
+    );
+}
+
 #[test]
 fn a_cloud_folder_whose_sign_in_was_refused_says_so_in_the_sidebar() {
     let app = Files::new();

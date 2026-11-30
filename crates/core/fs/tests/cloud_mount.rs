@@ -1512,6 +1512,77 @@ fn fuse_available() -> bool {
     Path::new("/dev/fuse").exists()
 }
 
+/// A fresh mount whose account cannot be reached says so: its folder answers `EIO`, never that
+/// it holds nothing, and the account's sync is reported offline, which Settings and Files show.
+#[test]
+fn an_account_that_cannot_be_reached_is_no_empty_folder() {
+    tilo_test_env::require_capability!(
+        Fuse,
+        fuse_available(),
+        "requires /dev/fuse and fusermount3"
+    );
+    let server = FakeDav::nextcloud();
+    server.put("Docs/hello.txt", b"hello from the cloud");
+    server.set_offline(true);
+    let config_root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = config_root.path();
+    let mut account = accounts::Account::new("cloud-1", "nextcloud");
+    account.display_name = "Cloud".into();
+    account.config =
+        serde_json::json!({"server_url": server.server_url().as_str(), "username": USER});
+    session(root).keep_account(account);
+    publish(root, "cloud-1", PASSWORD);
+
+    let mut service = CloudService::new(
+        service_config(root, home.path()),
+        Box::new(tilo_fs::cloud::ProcessLauncher {
+            executable: tilo_test_env::package_binary!("fs"),
+            ready_timeout: Duration::from_secs(30),
+        }),
+    );
+    service.reconcile();
+    let mount = home.path().join("Remote/Cloud");
+    assert_eq!(service.mounted(), [("cloud-1".to_owned(), mount.clone())]);
+
+    let listed = std::fs::read_dir(&mount).and_then(Iterator::collect::<Result<Vec<_>, _>>);
+    assert_eq!(
+        listed
+            .map(|entries| entries.len())
+            .map_err(|error| error.raw_os_error()),
+        Err(Some(libc::EIO)),
+        "a folder whose account could not be read is no empty folder"
+    );
+    assert_eq!(
+        std::fs::read_to_string(mount.join("Docs/hello.txt")).map_err(|error| error.raw_os_error()),
+        Err(Some(libc::EIO)),
+        "nor does it say a file is missing"
+    );
+    assert!(
+        service.wait_for_health("cloud-1", MountHealth::Offline, tilo_test_env::hang_bound()),
+        "the mount says its account is offline"
+    );
+    assert_eq!(
+        session(root).reported().last(),
+        Some(&("cloud-1".to_owned(), accounts::SyncHealth::Offline)),
+        "and the account's sync is reported offline, as Settings and Files show it"
+    );
+
+    // Back online, the next pass lists it and the folder holds the account's files.
+    server.set_offline(false);
+    service.request(
+        CloudRequest::SyncNow {
+            account: "cloud-1".into(),
+        },
+        tilo_test_env::hang_bound(),
+    );
+    assert!(service.wait_for_health("cloud-1", MountHealth::Healthy, tilo_test_env::hang_bound()));
+    assert_eq!(
+        std::fs::read_to_string(mount.join("Docs/hello.txt")).unwrap(),
+        "hello from the cloud"
+    );
+}
+
 #[test]
 fn posix_tools_see_the_account_through_the_kernel_mount() {
     tilo_test_env::require_capability!(
@@ -1738,25 +1809,13 @@ fn a_confined_mount_serves_its_account_through_the_sessions_mounter() {
 
     let (mut child, stdin) = start(&confinement.state_root.join("cloud-1"));
     let stdout = child.stdout.take().unwrap();
-    // Mounted, the folder answers from the tree its first listing fills: its files are there once
-    // it says it is healthy, which it may say before or after it is ready.
-    let healthy = format!(
-        "{}{}",
-        tilo_fs::cloud::credential::HEALTH_PREFIX,
-        MountHealth::Healthy.as_str()
-    );
-    let (mut ready, mut listed) = (false, false);
-    for said in std::io::BufReader::new(stdout)
+    let ready = std::io::BufReader::new(stdout)
         .lines()
         .map_while(Result::ok)
-    {
-        ready |= said == tilo_fs::cloud::credential::READY_LINE;
-        listed |= said == healthy;
-        if ready && listed {
-            break;
-        }
-    }
-    assert!(ready && listed, "the confined mount is ready and listed");
+        .any(|said| said == tilo_fs::cloud::credential::READY_LINE);
+    assert!(ready, "the confined mount is ready");
+    // Read at once: a fresh mount's first listing may still be on its way, and the folder waits
+    // for it instead of naming nothing.
     assert_eq!(
         std::fs::read_to_string(mount.join("Docs/hello.txt")).unwrap(),
         "hello from the cloud"
