@@ -40,6 +40,7 @@ mod person_records;
 #[cfg(all(feature = "apps", feature = "test-support"))]
 mod reads_beside_writes;
 mod replacing;
+mod replay_bursts;
 mod sent_message;
 mod stopped_writer;
 #[cfg(all(feature = "apps", feature = "test-support"))]
