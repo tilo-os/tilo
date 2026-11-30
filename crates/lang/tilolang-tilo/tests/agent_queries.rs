@@ -438,7 +438,10 @@ fn a_session_of_the_agents_doc_examples() {
 /// one of its fields, so a program that asks a field for it, or the clock, is taught the filter.
 #[test]
 fn what_changed_in_the_notes_this_week_is_found_by_when_each_last_changed() {
-    let apps = Rc::new(Apps::new(&[&[app!("discussion"), app!("notes")]]));
+    let apps = Rc::new(Apps::new(&[&[
+        crate::fixtures::DISCUSSION,
+        crate::fixtures::NOTES,
+    ]]));
     let clock = Rc::new(std::cell::RefCell::new("2026-10-01T09:00:00Z".to_owned()));
     {
         let notes = apps.replica("so.tilo.notes");
