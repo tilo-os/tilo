@@ -33,6 +33,7 @@ use tilo_peer_state::join_transport::WorkspaceJoinClient;
 use tilo_peer_state::owner::WriteRefusal;
 use tilo_peer_state::owner::session::hosted_by;
 use tilo_server_protocol::WorkspaceId;
+use tilo_server_protocol::ended::{Ended, WorkspaceDeletion};
 use tilo_server_protocol::refusal::Refusal;
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_join::{
@@ -42,7 +43,7 @@ use tilo_workspace_join::{
 
 use super::actions::NAME;
 use super::resources::Restored;
-use super::{Held, HostedWorkspace, Workspaces, peer_parts};
+use super::{Held, HostedWorkspace, WeakWorkspaces, Workspaces, peer_parts};
 
 /// How long naming the person in a workspace they just joined may take.
 const NAMING_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
@@ -136,6 +137,10 @@ pub(super) struct Members {
     /// taken in yet, as the device holds it with its own admission on it
     /// ([`Workspaces::keep_entered_list`]): its proof of membership is sent only the rest.
     entered: std::sync::Mutex<std::collections::HashMap<WorkspaceId, Vec<Vec<u8>>>>,
+    /// The member copies whose host no longer admits this device, kept with what they hold, and
+    /// those a verified deletion or removal ended here, by workspace: what the daemon publishes
+    /// beside each link's state ([`Workspaces::member_standing`]).
+    standing: tokio::sync::watch::Sender<std::collections::BTreeMap<String, super::sync::Status>>,
 }
 
 impl Default for Members {
@@ -154,6 +159,7 @@ impl Default for Members {
             served: std::sync::Mutex::default(),
             served_changed: tokio::sync::watch::channel(0).0,
             entered: std::sync::Mutex::default(),
+            standing: tokio::sync::watch::channel(std::collections::BTreeMap::new()).0,
         }
     }
 }
@@ -377,6 +383,10 @@ impl MemberDevice {
     }
 }
 
+/// Why a member copy's dial was refused, and what the device serving it said ended for this
+/// device's person, unchecked.
+type DialRefused = (Refusal, Vec<Ended>);
+
 /// A link to the device serving a member copy, at `addr` from `endpoint`, on which this device
 /// proved itself as `device` and that device as `host`, its pinned certificate: the first thing a
 /// serving device's workspace link asks, before the dial names the workspace.
@@ -385,7 +395,7 @@ async fn proved_link(
     addr: &iroh_base::EndpointAddr,
     device: &MemberDevice,
     host: &DeviceCert,
-) -> Result<Arc<dyn tilo_peer_state::transport::Transport>, Refusal> {
+) -> Result<Arc<dyn tilo_peer_state::transport::Transport>, DialRefused> {
     use tilo_server_client::link::{Dialer, Purpose};
     let dialer = Dialer::from_endpoint(
         tilo_server_client::host::ServerAddress::at(addr.clone()),
@@ -394,20 +404,119 @@ async fn proved_link(
     let link = dialer
         .link(Purpose::Records)
         .await
-        .map_err(|error| Refusal::Other(error.to_string()))?;
-    link.prove_member(&device.cert, device.signer.as_ref(), host)
+        .map_err(|error| (Refusal::Other(error.to_string()), Vec::new()))?;
+    link.prove_member_hearing(&device.cert, device.signer.as_ref(), host)
         .await
-        .map_err(|error| match error {
+        .map_err(|refused| match refused.error {
             // The host says, under its own signature, that it admits nobody of this person: no
-            // workspace it serves has them, this one among them.
+            // workspace it serves has them, this one among them. What it says ended them is
+            // checked before anything of it is believed.
             tilo_server_client::LinkError::Refused(code)
                 if code == tilo_server_protocol::auth::HelloRefusal::NotAdmitted.code() =>
             {
-                Refusal::NotAMember(code)
+                (Refusal::NotAMember(code), refused.ended)
             }
-            error => Refusal::Other(error.to_string()),
+            error => (Refusal::Other(error.to_string()), Vec::new()),
         })?;
     Ok(Arc::new(link))
+}
+
+/// What a member copy's dialling does with `refusal`, its dial's or its link's refusal of the copy
+/// `name`, and `ended`, what the device serving it said ended for `device`'s person: whether it
+/// stops dialling, the copy let go or being let go.
+///
+/// The copy goes only on what whoever ended the workspace signed, checked here against what the
+/// copy itself holds: its owner's deletion, verified against the owner it names, or the
+/// membership operation that removed this person, judged by the membership it holds. On the
+/// host's word alone it stays, with everything in it readable, marked as one its host no longer
+/// admits this device to ([`super::sync::Status::NotAdmitted`]), for the person to remove
+/// themselves: a host that is misconfigured, compromised or confused never makes this device drop
+/// what its person kept.
+async fn dial_refused(
+    workspaces: &WeakWorkspaces,
+    name: &str,
+    device: &MemberDevice,
+    (refusal, ended): DialRefused,
+) -> bool {
+    let Some(copies) = workspaces.upgrade() else {
+        return true;
+    };
+    if let refusal @ Refusal::Revoked(_) = refusal {
+        tracing::debug!(%name, ?refusal, "a member copy's device says the key is retired");
+        // The serving device says the person's root retired this device's key,
+        // with the entry the root signed: kept only once the entry verifies.
+        copies.take_refusal(refusal).await;
+        return false;
+    }
+    let Some(workspace) = WorkspaceId::parse(name) else {
+        return false;
+    };
+    let mut deletions: Vec<WorkspaceDeletion> = Vec::new();
+    let mut removals: Vec<Vec<u8>> = Vec::new();
+    if let Refusal::Deleted(deletion) = &refusal {
+        deletions.push((**deletion).clone());
+    }
+    for told in ended
+        .into_iter()
+        .filter(|told| told.workspace() == workspace)
+    {
+        match told {
+            Ended::Deleted(deletion) => deletions.push(*deletion),
+            Ended::Removed { operation, .. } => removals.push(operation),
+        }
+    }
+    // Said once: a host that keeps sending what does not verify is answered the same each dial.
+    let said_before = copies.marked_not_admitted(name);
+    for deletion in deletions {
+        match copies.deletion_verifies(name, &deletion).await {
+            Ok(()) => {
+                copies.deleted_by_its_owner(name, deletion);
+                return true;
+            }
+            Err(why) if !said_before => {
+                tracing::warn!(%name, %why, "a deletion the workspace's host sent does not verify: this device keeps its copy");
+            }
+            Err(_) => {}
+        }
+    }
+    let person = device.cert.user_public_key;
+    for operation in removals {
+        match copies.removal_verifies(name, &operation, &person).await {
+            Ok(()) => {
+                copies.removed_from(name, person);
+                return true;
+            }
+            Err(why) if !said_before => {
+                tracing::warn!(%name, %why, "a removal the workspace's host sent does not verify: this device keeps its copy");
+            }
+            Err(_) => {}
+        }
+    }
+    let removed = tilo_peer_state::direct::REMOVED;
+    let not_admitted = tilo_server_protocol::auth::HelloRefusal::NotAdmitted.code();
+    // The link that ended said the workspace removed this person, and the copy's own governance,
+    // signed as every membership change is, says so too: the device was online when the change
+    // that removed them came.
+    if matches!(&refusal, Refusal::NotAMember(said) if said == removed)
+        && copies.removed_here(name, device.device()).await
+    {
+        copies.removed_from(name, person);
+        return true;
+    }
+    match refusal {
+        refusal @ (Refusal::WorkspaceDeleted | Refusal::Deleted(_)) => {
+            copies.not_admitted(name, &refusal);
+            false
+        }
+        Refusal::NotAMember(said) if said == removed || said == not_admitted => {
+            copies.not_admitted(name, &Refusal::NotAMember(said));
+            false
+        }
+        error => {
+            tracing::debug!(%name, %error, "a member copy's device is unavailable");
+            false
+        }
+    }
 }
 
 /// The device a member copy syncs with: the address its enrollment pinned,
@@ -1837,6 +1946,13 @@ impl Workspaces {
         {
             up.send_replace(true);
         }
+        // Its host admits this device again.
+        let named = workspace.to_string();
+        self.inner.member.standing.send_if_modified(|standing| {
+            standing
+                .remove(&named)
+                .is_some_and(|was| was == super::sync::Status::NotAdmitted)
+        });
         for message in away.remove(&workspace).unwrap_or_default() {
             if let Err(error) = link.send(message) {
                 tracing::debug!(%workspace, %error, "a write made while the serving device was away did not go");
@@ -2223,6 +2339,100 @@ impl Workspaces {
         Ok(())
     }
 
+    /// The member copies whose host no longer admits this device, kept here, and those a verified
+    /// deletion or removal ended here, by workspace id: what the device's daemon publishes to its
+    /// person's shell beside each link's state.
+    #[must_use]
+    pub fn member_standing(
+        &self,
+    ) -> tokio::sync::watch::Receiver<std::collections::BTreeMap<String, super::sync::Status>> {
+        self.inner.member.standing.subscribe()
+    }
+
+    /// Say `workspace`, a member copy, stands as `status` here now.
+    pub(super) fn member_ended(&self, workspace: &str, status: super::sync::Status) {
+        self.inner.member.standing.send_if_modified(|standing| {
+            standing.insert(workspace.to_owned(), status) != Some(status)
+        });
+    }
+
+    /// `workspace`'s host refused this device for `refusal` with nothing signed to show for it:
+    /// the copy stays, readable as it is, marked as one its host no longer admits this device to,
+    /// and is dialled again in case the host takes it back.
+    fn not_admitted(&self, workspace: &str, refusal: &Refusal) {
+        if !self.marked_not_admitted(workspace) {
+            tracing::info!(
+                %workspace,
+                %refusal,
+                "the workspace's host no longer admits this device, and showed nothing signed:                  this device keeps its copy"
+            );
+        }
+        self.member_ended(workspace, super::sync::Status::NotAdmitted);
+    }
+
+    /// Whether `workspace`'s copy is marked as one its host no longer admits this device to.
+    fn marked_not_admitted(&self, workspace: &str) -> bool {
+        self.inner.member.standing.borrow().get(workspace)
+            == Some(&super::sync::Status::NotAdmitted)
+    }
+
+    /// Whether `deletion` ends `workspace`, as the copy held here names its owner.
+    async fn deletion_verifies(
+        &self,
+        workspace: &str,
+        deletion: &WorkspaceDeletion,
+    ) -> Result<(), String> {
+        let id = WorkspaceId::parse(workspace).ok_or("not a workspace id")?;
+        let state = self
+            .state(workspace)
+            .await
+            .ok_or("this device holds no copy of the workspace")?;
+        let owner = state.governance().owner_user_public_key();
+        deletion
+            .verify(id, &owner, tilo_clock::unix_now_ns())
+            .map_err(|error| error.to_string())
+    }
+
+    /// Whether `operation` removes `person` from `workspace` by whoever had the authority to, as
+    /// the copy held here judges it.
+    async fn removal_verifies(
+        &self,
+        workspace: &str,
+        operation: &[u8],
+        person: &[u8; 32],
+    ) -> Result<(), String> {
+        self.state(workspace)
+            .await
+            .ok_or("this device holds no copy of the workspace")?
+            .governance()
+            .removal_verifies(operation, person)
+    }
+
+    /// Whether the governance of `workspace` held here, signed as every membership change is,
+    /// removed the person of `device`.
+    async fn removed_here(&self, workspace: &str, device: [u8; 32]) -> bool {
+        self.state(workspace)
+            .await
+            .is_some_and(|state| state.governance().removed_device(device))
+    }
+
+    /// `workspace`'s membership removed `person`, this device's, as signed membership changes
+    /// show: the copy is let go, so what the Files mounts enforce for it goes with it, and it
+    /// leaves the person's list, which every device of theirs follows. Off the member copy's own
+    /// dialling, which letting the copy go ends.
+    fn removed_from(&self, workspace: &str, person: [u8; 32]) {
+        tracing::info!(%workspace, "a workspace that removed this device's person leaves this device");
+        self.member_ended(workspace, super::sync::Status::Removed);
+        let released = self.clone();
+        let workspace = workspace.to_owned();
+        tokio::spawn(async move {
+            if let Err(error) = released.release(&workspace).await {
+                tracing::warn!(%workspace, %error, "a workspace this device's person was removed from was not let go");
+            }
+            released.unlist_for(&person, &workspace).await;
+        });
+    }
+
     /// `workspace`'s member copy coming up: the signal is `true` while its link to the device
     /// serving it is up, and false when that link ends. What a session lent the device's member
     /// copies waits on instead of dialling a link of its own.
@@ -2507,62 +2717,48 @@ impl Workspaces {
         let dialing = tokio::spawn(async move {
             loop {
                 let dialed = match proved_link(&endpoint, &member.addr, &device, &host).await {
-                    Ok(carrier) => link.dial_over(carrier, serving).await,
-                    Err(refusal) => Err(refusal),
+                    Ok(carrier) => link
+                        .dial_over(carrier, serving)
+                        .await
+                        .map_err(|refusal| (refusal, Vec::new())),
+                    Err(refused) => Err(refused),
                 };
                 match dialed {
                     Ok(dialed) => {
-                        let Some(workspaces) = workspaces.upgrade() else {
+                        let Some(reached) = workspaces.upgrade() else {
                             return;
                         };
-                        workspaces.member_link_reached(workspace_id);
-                        drop(workspaces);
+                        reached.member_link_reached(workspace_id);
+                        drop(reached);
                         let ended = dialed.run(&link).await;
                         up.send_replace(false);
                         match ended {
                             // Its own row is on the member list now: it dials
                             // again at once, as the member device it is.
                             Err(Refusal::Listed) => continue,
+                            // The link ended as the workspace was deleted or this person removed:
+                            // the copy goes only on what whoever did it signed.
+                            Err(
+                                refusal @ (Refusal::WorkspaceDeleted
+                                | Refusal::Deleted(_)
+                                | Refusal::NotAMember(_)),
+                            ) => {
+                                if dial_refused(&workspaces, &name, &device, (refusal, Vec::new()))
+                                    .await
+                                {
+                                    return;
+                                }
+                            }
                             Err(refusal) => {
                                 tracing::debug!(%name, ?refusal, "a member copy's link ended");
                             }
                             Ok(()) => {}
                         }
                     }
-                    Err(refusal @ Refusal::Revoked(_)) => {
-                        tracing::debug!(%name, ?refusal, "a member copy's device says the key is retired");
-                        // The serving device says the person's root retired this device's key,
-                        // with the entry the root signed: kept only once the entry verifies.
-                        if let Some(workspaces) = workspaces.upgrade() {
-                            workspaces.take_refusal(refusal).await;
-                        }
-                    }
-                    Err(Refusal::NotAMember(said))
-                        if said == tilo_peer_state::direct::REMOVED
-                            || said
-                                == tilo_server_protocol::auth::HelloRefusal::NotAdmitted.code() =>
-                    {
-                        // The device serving the workspace answers that it removed this device's
-                        // person, or that none of its workspaces has them any more: the copy is
-                        // let go rather than kept and dialled again, so what the Files mounts
-                        // enforce for it goes with it. A device it does not know yet, or whose
-                        // certificate lapsed, is not told this, and dials again. Off this task,
-                        // which letting the copy go ends along with its other syncs.
-                        let refusal = Refusal::NotAMember(said);
-                        tracing::info!(%name, ?refusal, "this device is no longer a member of the workspace");
-                        let Some(released) = workspaces.upgrade() else {
+                    Err(refused) => {
+                        if dial_refused(&workspaces, &name, &device, refused).await {
                             return;
-                        };
-                        let name = name.clone();
-                        tokio::spawn(async move {
-                            if let Err(error) = released.release(&name).await {
-                                tracing::warn!(%name, %error, "a workspace this device is no longer a member of was not let go");
-                            }
-                        });
-                        return;
-                    }
-                    Err(error) => {
-                        tracing::debug!(%name, %error, "a member copy's device is unavailable");
+                        }
                     }
                 }
                 tokio::time::sleep(REDIAL).await;
@@ -3084,6 +3280,10 @@ mod entry;
 #[cfg(test)]
 #[path = "member_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "member_ended_tests.rs"]
+mod ended_tests;
 
 #[cfg(test)]
 #[path = "agent_turn_tests.rs"]

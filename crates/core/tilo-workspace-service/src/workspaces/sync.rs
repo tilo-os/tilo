@@ -24,6 +24,15 @@ pub enum Status {
     Synced,
     /// It synced before, and its host is not reached now.
     Unreachable,
+    /// Its host no longer admits this device, and showed nothing signed by whoever could end it:
+    /// this device keeps what it holds, readable, until its person removes it here.
+    NotAdmitted,
+    /// Its owner deleted it, as the deletion one of their devices signed says: it left this
+    /// device.
+    Deleted,
+    /// Its membership removed this device's person, as the signed change that did says: it left
+    /// this device.
+    Removed,
 }
 
 /// One member workspace of this device's, as the daemon publishes it.

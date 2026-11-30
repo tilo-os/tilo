@@ -31,6 +31,10 @@ pub(crate) struct WorkspaceSync {
     states: Mutex<BTreeMap<String, Tracked>>,
     /// The member copies a watcher already follows.
     watched: Mutex<BTreeSet<String>>,
+    /// How the copies stand beside their links, as the copies say: kept though their host no
+    /// longer admits this device, or ended here by a verified deletion or removal. It says more
+    /// than the link does.
+    standing: Mutex<BTreeMap<String, Status>>,
     /// Moves with every change of the reading: what a follower reads again.
     moved: tokio::sync::watch::Sender<u64>,
 }
@@ -43,15 +47,28 @@ impl WorkspaceSync {
         let sync = Arc::new(Self {
             states: Mutex::default(),
             watched: Mutex::default(),
+            standing: Mutex::default(),
             moved,
         });
         sync.follow(copies);
         sync
     }
 
-    /// Follow each member workspace this device keeps now, and each taken in later.
+    /// Follow each member workspace this device keeps now, and each taken in later, and how the
+    /// copies stand beside their links.
     fn follow(self: &Arc<Self>, copies: &Workspaces) {
         self.watch_kept(copies);
+        let mut standing = copies.member_standing();
+        self.stand(standing.borrow_and_update().clone());
+        let sync = Arc::downgrade(self);
+        tilo_rt::part().spawn(async move {
+            while standing.changed().await.is_ok() {
+                let Some(sync) = sync.upgrade() else {
+                    return;
+                };
+                sync.stand(standing.borrow_and_update().clone());
+            }
+        });
         let copies = copies.clone();
         let sync = Arc::downgrade(self);
         let mut kept = copies.holds_changed();
@@ -117,6 +134,18 @@ impl WorkspaceSync {
             .send_modify(|moved| *moved = moved.wrapping_add(1));
     }
 
+    /// Say how the copies stand beside their links, and publish the reading if it moved.
+    fn stand(&self, standing: BTreeMap<String, Status>) {
+        let mut held = self.standing.lock_recover();
+        if *held == standing {
+            return;
+        }
+        *held = standing;
+        drop(held);
+        self.moved
+            .send_modify(|moved| *moved = moved.wrapping_add(1));
+    }
+
     /// The reading the person's shell follows over the shell link.
     pub(crate) fn published(self: &Arc<Self>) -> Served {
         let reading = Arc::clone(self);
@@ -128,7 +157,7 @@ impl WorkspaceSync {
     }
 
     fn reading(&self) -> Value {
-        let workspaces: BTreeMap<String, Workspace> = self
+        let mut workspaces: BTreeMap<String, Workspace> = self
             .states
             .lock_recover()
             .iter()
@@ -142,6 +171,11 @@ impl WorkspaceSync {
                 )
             })
             .collect();
+        // A copy's own standing says more than its link: one its host no longer admits is kept,
+        // and one that ended here is said ended though no link of it is left.
+        for (workspace, status) in self.standing.lock_recover().iter() {
+            workspaces.entry(workspace.clone()).or_default().status = *status;
+        }
         serde_json::json!({ "workspaces": workspaces })
     }
 }
@@ -158,6 +192,7 @@ mod tests {
         let sync = WorkspaceSync {
             states: Mutex::default(),
             watched: Mutex::default(),
+            standing: Mutex::default(),
             moved,
         };
         let workspace = "5eed0001-0000-4000-8000-000000000001";

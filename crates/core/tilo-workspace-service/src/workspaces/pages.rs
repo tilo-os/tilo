@@ -661,7 +661,7 @@ impl Workspaces {
                 return Err(CollaborationError::new("other people are in the workspace"));
             }
         }
-        self.delete(workspace)
+        self.delete(workspace, None)
             .await
             .map_err(CollaborationError::new)?;
         Ok(WorkspacesReply::Deleted)

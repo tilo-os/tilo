@@ -243,6 +243,7 @@ workspace-sync-not-renewed = This workspace no longer lets this device in, and r
 workspace-sync-holders-unreadable = This device couldn’t read which devices and servers keep this workspace.
 workspace-sync-no-holders = No other device or server keeps this workspace.
 workspace-sync-own-service-stopped = This workspace is kept on this device, but Tilo couldn’t open it here. Restart Tilo.
+workspace-sync-not-admitted = This workspace’s host no longer lets this device in. What’s here stays on this device. To remove it, leave the workspace.
 workspace-link-server-unreachable = Couldn’t reach the workspace’s server. It opens by itself once the server is back.
 workspace-link-connection-ended = The connection to the workspace’s server dropped. It opens by itself once it’s back.
 workspace-link-not-admitted = This workspace hasn’t let you in. Ask whoever manages it for access, then try again.

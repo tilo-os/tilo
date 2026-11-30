@@ -1378,12 +1378,21 @@ impl ServerProtocol {
         R: tokio::io::AsyncRead + Unpin + Send,
         W: tokio::io::AsyncWrite + Unpin + Send,
     {
+        // A person this service admits nowhere is told what ended each workspace they were in,
+        // as whoever ended it signed it.
+        let admin = Arc::clone(&self.admin);
+        let tells =
+            move |person: [u8; 32]| -> crate::handshake::EntryFuture<'static, Option<Vec<u8>>> {
+                let workspaces = admin.get().cloned();
+                Box::pin(async move { workspaces?.endings_for(person).await })
+            };
         self.identity
-            .authenticate(
+            .authenticate_telling(
                 EndpointTrust::LiveHolders(&self.trust_policy, &self.holders),
                 recv,
                 send,
                 MAX_FRAME_BYTES,
+                &tells,
             )
             .await
     }

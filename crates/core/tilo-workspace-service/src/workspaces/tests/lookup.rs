@@ -43,7 +43,7 @@ async fn a_host_answers_each_listed_workspace_by_its_own_id() {
         assert_eq!(policy.workspace, created.workspace);
     }
     let gone = made.pop().unwrap();
-    workspaces.delete(&gone.workspace).await.unwrap();
+    workspaces.delete(&gone.workspace, None).await.unwrap();
     assert!(
         workspaces
             .resource_view_policy(gone.workspace_id, &caller, "so.tilo.chat", "")

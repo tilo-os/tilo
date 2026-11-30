@@ -243,6 +243,37 @@ impl LiveIdentity {
         .await
     }
 
+    /// [`Self::authenticate`], saying after a refusal of a device whose person this server admits
+    /// nowhere what `tells` answers for that person ([`Tells`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::authenticate`].
+    pub async fn authenticate_telling<R, W>(
+        &self,
+        trust: EndpointTrust<'_>,
+        recv: &mut R,
+        send: &mut W,
+        max_frame: usize,
+        tells: &Tells,
+    ) -> Result<AuthenticatedPeer, HandshakeError>
+    where
+        R: AsyncRead + Unpin + Send,
+        W: AsyncWrite + Unpin + Send,
+    {
+        authenticate_telling(
+            self,
+            trust,
+            None,
+            recv,
+            send,
+            max_frame,
+            &PENDING_HANDSHAKES,
+            Some(tells),
+        )
+        .await
+    }
+
     /// Finish the handshake for a [`Hello`] the endpoint already read: check
     /// it, send the [`HelloAck`], and verify the client's [`HelloAck2`].
     ///
@@ -288,16 +319,35 @@ async fn say_refusal<W: AsyncWrite + Unpin + Send>(
     hello: &Hello,
     error: &AuthError,
     send: &mut W,
+    tells: Option<&Tells>,
 ) -> bool {
     let Some(refused) = identity.refusal(trust, hello, error) else {
         return false;
     };
+    let not_admitted = refused.refusal == auth::HelloRefusal::NotAdmitted;
     let Ok(refused) = postcard::to_allocvec(&refused) else {
         return false;
     };
     // The hello stays refused whether this reaches the device or not.
-    write_refusal(send, &refused).await.is_ok()
+    if write_refusal(send, &refused).await.is_err() {
+        return false;
+    }
+    // A person admitted nowhere hears next what ended the workspaces they were in, as whoever
+    // ended each signed it: their device checks it, and lets a copy go only on what verifies.
+    if not_admitted
+        && let Some(tells) = tells
+        && let Some(told) = tells(hello.cert.user_public_key).await
+        && let Err(error) = write_frame(send, &told).await
+    {
+        tracing::debug!(%error, "what ended a refused person's workspaces did not reach their device");
+    }
+    true
 }
+
+/// What a server says after refusing a device whose person it admits nowhere, by that person's
+/// root: the frame that follows the refusal ([`tilo_server_protocol::ended::Endings`]), or `None`
+/// where it has nothing to say.
+pub type Tells = dyn Fn([u8; 32]) -> EntryFuture<'static, Option<Vec<u8>>> + Send + Sync;
 
 /// Hold the stream of a device that was just told why its hello is refused
 /// ([`say_refusal`]): finished, until the device lets go of its end or
@@ -342,6 +392,25 @@ where
     R: AsyncRead + Unpin + Send,
     W: AsyncWrite + Unpin + Send,
 {
+    authenticate_telling(identity, trust, hello, recv, send, max_frame, budget, None).await
+}
+
+/// [`authenticate_bounded`], saying after a refusal of a person admitted nowhere what `tells`
+/// answers for them.
+async fn authenticate_telling<R, W>(
+    identity: &LiveIdentity,
+    trust: EndpointTrust<'_>,
+    hello: Option<&Hello>,
+    recv: &mut R,
+    send: &mut W,
+    max_frame: usize,
+    budget: &Semaphore,
+    tells: Option<&Tells>,
+) -> Result<AuthenticatedPeer, HandshakeError>
+where
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
+{
     let max_frame = max_frame.min(MAX_HANDSHAKE_FRAME_BYTES);
     let mut said = false;
     let authenticated = n0_future::time::timeout(HANDSHAKE_DEADLINE, async {
@@ -362,7 +431,7 @@ where
         let (pending, ack) = match identity.begin(trust, hello) {
             Ok(begun) => begun,
             Err(error) => {
-                said = say_refusal(identity, trust, hello, &error, send).await;
+                said = say_refusal(identity, trust, hello, &error, send, tells).await;
                 return Err(error.into());
             }
         };

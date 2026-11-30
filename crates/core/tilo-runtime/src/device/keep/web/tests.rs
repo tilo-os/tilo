@@ -291,7 +291,7 @@ async fn the_host_says_a_workspace_was_deleted_to_whoever_names_it() {
         .await
         .unwrap()
         .workspace;
-    workspaces.delete(&deleted).await.unwrap();
+    workspaces.delete(&deleted, None).await.unwrap();
     let (addr, serving) = serve_web(Arc::new(web_of(&server, &host))).await;
 
     let path = tilo_server_protocol::web::WORKSPACE_DELETED_PATH;

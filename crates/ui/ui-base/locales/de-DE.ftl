@@ -244,6 +244,7 @@ workspace-sync-not-renewed = Dieser Arbeitsbereich lässt dieses Gerät nicht me
 workspace-sync-holders-unreadable = Dieses Gerät konnte nicht lesen, welche Geräte und Server diesen Arbeitsbereich speichern.
 workspace-sync-no-holders = Kein anderes Gerät und kein Server speichert diesen Arbeitsbereich.
 workspace-sync-own-service-stopped = Dieser Arbeitsbereich liegt auf diesem Gerät, aber Tilo konnte ihn hier nicht öffnen. Starte Tilo neu.
+workspace-sync-not-admitted = Der Host dieses Arbeitsbereichs lässt dieses Gerät nicht mehr herein. Was hier liegt, bleibt auf diesem Gerät. Um es zu entfernen, verlasse den Arbeitsbereich.
 workspace-link-server-unreachable = Der Server des Arbeitsbereichs war nicht erreichbar. Sobald er wieder da ist, öffnet sich das Fenster von selbst.
 workspace-link-connection-ended = Die Verbindung zum Server des Arbeitsbereichs ist abgebrochen. Sobald sie wieder steht, öffnet sich das Fenster von selbst.
 workspace-link-not-admitted = Dieser Arbeitsbereich hat dich nicht hereingelassen. Bitte die Person, die ihn verwaltet, um Zugang, und versuche es dann erneut.

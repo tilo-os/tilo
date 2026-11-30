@@ -190,6 +190,14 @@ fn workspace_sync(
         Some(tilo_workspace_service::workspaces::sync::Status::Unreachable) => {
             WorkspaceSyncState::Unreachable
         }
+        // What the copy holds stays readable; nothing more arrives, and the window says why.
+        Some(
+            tilo_workspace_service::workspaces::sync::Status::NotAdmitted
+            | tilo_workspace_service::workspaces::sync::Status::Deleted
+            | tilo_workspace_service::workspaces::sync::Status::Removed,
+        ) => WorkspaceSyncState::Unavailable(
+            tilo_ui_base::workspace_sync::WorkspaceUnavailable::NotAdmitted,
+        ),
         // A workspace this device hosts, or one it keeps but not as a member, has no state of its
         // own: an app in it is told it is synced as far as it goes, as it always was.
         None if member => WorkspaceSyncState::Synced,

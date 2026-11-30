@@ -83,6 +83,7 @@ use iroh::{Endpoint, EndpointAddr};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
+use tilo_server_protocol::ended::WorkspaceDeletion;
 use tilo_server_protocol::refusal::Refusal;
 use tokio::sync::{broadcast, watch};
 use web_time::SystemTime;
@@ -5525,12 +5526,28 @@ impl ProtocolHandler for DirectSync {
 pub struct Serving {
     links: Arc<RwLock<BTreeMap<WorkspaceId, DirectSync>>>,
     /// The workspaces deleted here, refused as deleted to whoever names one
-    /// ([`Self::delete`]).
-    deleted: Arc<RwLock<std::collections::BTreeSet<WorkspaceId>>>,
+    /// ([`Self::delete`]), each with its owner's signed deletion where its owner deleted it.
+    deleted: Arc<RwLock<BTreeMap<WorkspaceId, Option<Arc<DeletedHere>>>>>,
     /// What admits the device at the other end of a link to the workspace it
     /// names, before the link listens ([`Self::admitting`]).
     #[cfg(not(target_arch = "wasm32"))]
     admitting: Option<Arc<Admitting>>,
+}
+
+/// A workspace its owner deleted here: the deletion one of their devices signed, and the people
+/// (their roots) it had as members then, the only ones told of it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeletedHere {
+    pub deletion: WorkspaceDeletion,
+    pub members: Vec<[u8; 32]>,
+}
+
+/// What a device naming a deleted workspace is told: its owner's signed deletion, where there is
+/// one.
+fn refusal_of_deleted(by_its_owner: Option<&DeletedHere>) -> Refusal {
+    by_its_owner.map_or(Refusal::WorkspaceDeleted, |deleted| {
+        Refusal::Deleted(Box::new(deleted.deletion.clone()))
+    })
 }
 
 /// What hears a device's hello naming a peer protocol this build does not work with: the device
@@ -5598,22 +5615,42 @@ impl Serving {
     }
 
     /// `workspace` was deleted here, for good: every link of it ends and a
-    /// device that names it from now on is refused, each told
-    /// [`Refusal::WorkspaceDeleted`].
+    /// device that names it from now on is refused. Where its owner deleted it
+    /// (`by_its_owner`), each is told so with the deletion they signed
+    /// ([`Refusal::Deleted`]), which a device holding a copy checks before it
+    /// lets the copy go; a workspace this host deleted on its own call has no
+    /// such deletion, and is said deleted with nothing to check
+    /// ([`Refusal::WorkspaceDeleted`]).
     /// A device that knows the workspace's random id learns nothing more than
     /// that it is gone.
-    pub fn delete(&self, workspace: WorkspaceId) {
-        self.deleted.write_recover().insert(workspace);
+    pub fn delete(&self, workspace: WorkspaceId, by_its_owner: Option<DeletedHere>) {
+        let by_its_owner = by_its_owner.map(Arc::new);
+        let refusal = refusal_of_deleted(by_its_owner.as_deref());
+        self.deleted.write_recover().insert(workspace, by_its_owner);
         let link = self.links.write_recover().remove(&workspace);
         if let Some(link) = link {
-            link.end(Refusal::WorkspaceDeleted);
+            link.end(refusal);
         }
     }
 
     /// Whether `workspace` was deleted here ([`Self::delete`]).
     #[must_use]
     pub fn deleted(&self, workspace: WorkspaceId) -> bool {
-        self.deleted.read_recover().contains(&workspace)
+        self.deleted.read_recover().contains_key(&workspace)
+    }
+
+    /// The deletions their owners signed of the workspaces deleted here that had `person` (a
+    /// root) among their members: what a device of theirs is told when this host admits them
+    /// nowhere any more. Nobody else hears of them.
+    #[must_use]
+    pub fn deletions_for(&self, person: &[u8; 32]) -> Vec<WorkspaceDeletion> {
+        self.deleted
+            .read_recover()
+            .values()
+            .flatten()
+            .filter(|deleted| deleted.members.contains(person))
+            .map(|deleted| deleted.deletion.clone())
+            .collect()
     }
 
     /// The link serving `workspace`, when this host serves it.
@@ -5627,8 +5664,12 @@ impl Serving {
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn serve_link(&self, transport: &dyn Transport) -> Result<(), String> {
         let dialed = dialed_workspace(transport).await?;
-        if self.deleted(dialed.workspace) {
-            return Err(refuse(transport, &Refusal::WorkspaceDeleted));
+        let deleted = self.deleted.read_recover().get(&dialed.workspace).cloned();
+        if let Some(by_its_owner) = deleted {
+            return Err(refuse(
+                transport,
+                &refusal_of_deleted(by_its_owner.as_deref()),
+            ));
         }
         let link = self.link(dialed.workspace).ok_or_else(|| {
             refuse(

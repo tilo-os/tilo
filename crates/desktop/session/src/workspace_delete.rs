@@ -6,6 +6,10 @@
 //! nothing of the workspace goes until the person says yes there. Only their yes takes the
 //! workspace off the shell, which is what the person's list follows; this device's daemon then
 //! deletes it where it is kept, and it goes out of this device's record.
+//! A workspace its owner deleted somewhere else leaves this device the same way once the device's
+//! daemon checked the owner's signed deletion, and the person is told who deleted it; one whose
+//! host no longer admits this device, showing nothing signed, stays, and the person is told how to
+//! remove it ([`Shared::follow_workspace_standing`]).
 
 use std::future::Future as _;
 use std::sync::Arc;
@@ -145,6 +149,59 @@ impl Shared {
                     tracing::warn!(%workspace, %refusal, "a workspace was not deleted where it is kept");
                     self.handle.acknowledge(refusal);
                 }
+            }
+        }
+    }
+
+    /// Tell the person of each workspace whose standing on this device moved, as the device's
+    /// daemon says it: one its owner deleted, or that removed them, as what whoever did it signed
+    /// shows, leaves the shell, and they are told so, since someone else did it; one whose host no
+    /// longer admits this device with nothing signed to show stays, and they are told how to
+    /// remove it themselves.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn follow_workspace_standing(&self) {
+        use tilo_workspace_service::workspaces::sync::Status;
+        let (Some(sync), Some(personal)) = (&self.workspace_sync, &self.personal) else {
+            return;
+        };
+        for (workspace, entry) in sync.get().workspaces {
+            let Some(workspace) = WorkspaceId::parse(&workspace) else {
+                continue;
+            };
+            let words = match entry.status {
+                Status::Deleted => (
+                    "session-owner-deleted-workspace",
+                    "session-owner-deleted-workspace-body",
+                ),
+                Status::Removed => (
+                    "session-removed-from-workspace",
+                    "session-removed-from-workspace-body",
+                ),
+                Status::NotAdmitted => (
+                    "session-host-no-longer-admits",
+                    "session-host-no-longer-admits-body",
+                ),
+                Status::Connecting | Status::Synced | Status::Unreachable => continue,
+            };
+            if !personal.borrow_mut().tell_standing(workspace, entry.status) {
+                continue;
+            }
+            let name = self.handle.read(|tree| {
+                tree.workspaces
+                    .iter()
+                    .find(|held| held.id() == workspace)
+                    .map(|held| held.name.clone())
+            });
+            if entry.status != Status::NotAdmitted {
+                self.release_workspace(workspace);
+            }
+            // A workspace this session never showed is news to nobody here.
+            if let Some(name) = name {
+                crate::directory::workspace_notice(
+                    &*self.telling(),
+                    (words.0, Some(words.1)),
+                    &name,
+                );
             }
         }
     }

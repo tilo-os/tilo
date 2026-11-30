@@ -18,7 +18,9 @@
 //!
 //! A marker beside where its record was is written first and stays
 //! (`<workspace>.deleted`): a host stopped halfway finishes deleting it when it
-//! opens again, and the workspace is never made again under its identity.
+//! opens again, and the workspace is never made again under its identity. Where
+//! its owner deleted it, the marker holds the deletion they signed and who it
+//! had as members, which this host hands on to their devices from then on.
 //!
 //! A branch that did not take everything was never anyone's: nobody was
 //! answered its identity, so it is discarded rather than deleted
@@ -34,7 +36,9 @@ use super::Workspaces;
 use tilo_lock::MutexRecover as _;
 #[cfg(feature = "agents")]
 use tilo_lock::RwLockRecover as _;
+use tilo_peer_state::direct::DeletedHere;
 use tilo_server_protocol::WorkspaceId;
+use tilo_server_protocol::ended::{Ended, Endings, WorkspaceDeletion};
 
 /// The extension of the marker of a workspace this host deleted.
 pub(super) const DELETED: &str = "deleted";
@@ -47,12 +51,23 @@ impl Workspaces {
     /// Whose it is to delete the caller decides (the host's operation checks
     /// its owner).
     ///
+    /// `by_its_owner` is the deletion a device of the workspace's owner signed, where its owner
+    /// deleted it: this host keeps it, with the people the workspace had then, and hands it to
+    /// every device of theirs it turns away from then on ([`Self::endings_for`]), which lets its
+    /// copy go once the signature verifies against the owner the copy names. This host mints
+    /// none: a workspace it deletes on its own call is said deleted with nothing to check, and its
+    /// members' devices keep what they hold of it.
+    ///
     /// # Errors
     ///
-    /// The workspace is not hosted here, its Linux machine could not be
-    /// deleted, or the deletion could not be recorded. Once recorded, what is
-    /// left of it is removed when the host opens again.
-    pub async fn delete(&self, workspace: &str) -> Result<(), String> {
+    /// The workspace is not hosted here, the deletion names another one, its Linux machine could
+    /// not be deleted, or the deletion could not be recorded. Once recorded, what is left of it is
+    /// removed when the host opens again.
+    pub async fn delete(
+        &self,
+        workspace: &str,
+        by_its_owner: Option<WorkspaceDeletion>,
+    ) -> Result<(), String> {
         let owner = self
             .own()
             .and_then(|own| own.owner_of(workspace))
@@ -70,12 +85,34 @@ impl Workspaces {
         self.delete_machine(workspace).await?;
         let hosted = hosted.lock().await;
         let workspace_id = hosted.workspace_id();
-        // Recorded first: a host stopped halfway finishes when it opens.
+        if by_its_owner
+            .as_ref()
+            .is_some_and(|deletion| deletion.workspace != workspace_id)
+        {
+            return Err("the deletion names another workspace".to_owned());
+        }
+        // Who it had as members is what the deletion is told to: their devices, and nobody else's.
+        let by_its_owner = by_its_owner.map(|deletion| DeletedHere {
+            deletion,
+            members: hosted
+                .peer()
+                .governance()
+                .member_list_access(tilo_clock::wall())
+                .map(|access| access.member_user_roots)
+                .unwrap_or_default(),
+        });
+        let kept = match &by_its_owner {
+            Some(deleted) => postcard::to_stdvec(deleted).map_err(|error| error.to_string())?,
+            None => Vec::new(),
+        };
+        // Recorded first, with the owner's deletion in the marker: a host stopped halfway finishes
+        // when it opens, and still hands the deletion on.
         // Written off the runtime's threads: a sync of a new file is disk
         // latency, which every other request on this runtime would wait for.
         let marker = hosted.path.with_extension(DELETED);
         tokio::task::spawn_blocking(move || -> Result<(), String> {
-            let file = std::fs::File::create(&marker).map_err(|error| error.to_string())?;
+            std::fs::write(&marker, &kept).map_err(|error| error.to_string())?;
+            let file = std::fs::File::open(&marker).map_err(|error| error.to_string())?;
             file.sync_all().map_err(|error| error.to_string())?;
             if let Some(dir) = marker.parent() {
                 std::fs::File::open(dir)
@@ -91,7 +128,7 @@ impl Workspaces {
         // A workspace gone from here admits nobody at the handshake either.
         self.inner.memberships.forget(workspace);
         self.inner.host.access.people_moved();
-        self.inner.direct.delete(workspace_id);
+        self.inner.direct.delete(workspace_id, by_its_owner);
         // Every link to it ends with the workspace's own deletion
         // ([`tilo_peer_state::direct::Serving::delete`]), told why; nobody is
         // let in again.
@@ -107,6 +144,69 @@ impl Workspaces {
         // Gone from their list too, remembered as gone so a device that was away lets it go.
         self.unlist_for(&owner, workspace).await;
         Ok(())
+    }
+
+    /// `workspace`, a copy this device holds as a member, was deleted by its owner: `deletion`,
+    /// signed by a device of theirs, verified against the owner the copy names. The copy goes as a
+    /// workspace deleted here does, with everything this device keeps of it, and off its person's
+    /// list, which every device of theirs follows: each takes it off its shell, and one that was
+    /// away lets it go when it is back. The deletion stays here too, for any device that dials
+    /// this one for it. Off the member copy's own dialling, which letting the copy go ends.
+    pub(super) fn deleted_by_its_owner(&self, workspace: &str, deletion: WorkspaceDeletion) {
+        tracing::info!(%workspace, "a workspace its owner deleted leaves this device");
+        self.member_ended(workspace, super::sync::Status::Deleted);
+        let workspaces = self.clone();
+        let workspace = workspace.to_owned();
+        tokio::spawn(async move {
+            if let Some(id) = WorkspaceId::parse(&workspace) {
+                workspaces.let_go_member(id);
+            }
+            if let Err(error) = workspaces.delete(&workspace, Some(deletion)).await {
+                tracing::warn!(
+                    %workspace,
+                    %error,
+                    "a workspace its owner deleted was not let go here"
+                );
+            }
+        });
+    }
+
+    /// What ended each workspace this host had `person` (a root) in, as whoever ended it signed
+    /// it, encoded as the frame a device of theirs is sent when it is turned away
+    /// ([`tilo_server_protocol::ended::Endings`]): the deletions their owners signed, and the
+    /// membership operations that removed them. `None` when nothing ended any.
+    pub async fn endings_for(&self, person: [u8; 32]) -> Option<Vec<u8>> {
+        let mut ended: Vec<Ended> = self
+            .inner
+            .direct
+            .deletions_for(&person)
+            .into_iter()
+            .map(|deletion| Ended::Deleted(Box::new(deletion)))
+            .collect();
+        let states: Vec<_> = self
+            .inner
+            .workspaces
+            .lock()
+            .await
+            .values()
+            .cloned()
+            .collect();
+        for state in states {
+            let hosted = state.lock().await;
+            let workspace = hosted.workspace_id();
+            let removal = hosted.peer().governance().removal_of(&person);
+            drop(hosted);
+            if let Some(operation) = removal {
+                ended.push(Ended::Removed {
+                    workspace,
+                    operation,
+                });
+            }
+        }
+        if ended.is_empty() {
+            return None;
+        }
+        postcard::to_stdvec(&Endings { ended }).ok()
     }
 
     /// Let go of `workspace` (`workspace_id`) here with everything this host
@@ -203,7 +303,24 @@ pub(super) fn passed_over(
     match path.extension().and_then(|extension| extension.to_str()) {
         Some(DELETED) => {
             if let Some(workspace_id) = stem.and_then(tilo_server_protocol::WorkspaceId::parse) {
-                direct.delete(workspace_id);
+                // The marker holds the owner's deletion where they deleted it: empty for one this
+                // host deleted on its own call.
+                // One that does not read is still refused as deleted, with nothing to show.
+                let by_its_owner = match std::fs::read(path) {
+                    Ok(kept) if kept.is_empty() => None,
+                    Ok(kept) => match postcard::from_bytes::<DeletedHere>(&kept) {
+                        Ok(deleted) => Some(deleted),
+                        Err(error) => {
+                            tracing::warn!(%workspace_id, %error, "a deleted workspace's marker does not read: its owner's deletion is not shown to its members");
+                            None
+                        }
+                    },
+                    Err(error) => {
+                        tracing::warn!(%workspace_id, %error, "a deleted workspace's marker does not read: its owner's deletion is not shown to its members");
+                        None
+                    }
+                };
+                direct.delete(workspace_id, by_its_owner);
             }
             true
         }

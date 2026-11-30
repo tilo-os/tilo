@@ -660,6 +660,48 @@ impl CachedDocument {
         self.workspace_policy = Arc::new(OnceLock::from(Arc::new(policy)));
         self
     }
+    /// The signed membership operation of `workspace` that removed `person` (a root, hex), as
+    /// the document stores it: the latest that did, while they are no member. `None` for a
+    /// member, and for someone no operation removed.
+    pub(crate) fn removal_of(&self, workspace: &str, person: &str) -> Option<Vec<u8>> {
+        if self.workspace_policy(workspace).is_member(person) {
+            return None;
+        }
+        crate::members::replay::ops(self.doc.get())
+            .into_values()
+            .filter(|op| removes(op, person))
+            .max_by_key(|op| op.at_ns)
+            .and_then(|op| op.to_bytes().ok())
+    }
+    /// Whether `operation`, a signed membership operation of `workspace` another device relays,
+    /// removes `person` (a root, hex) by whoever had the authority to, as this state judges it:
+    /// its author's signature and certificate verify, it removes them, and the membership this
+    /// state holds lets its author make that change. One this state holds already removed them
+    /// where they are no member here.
+    pub(crate) fn removal_verifies(
+        &self,
+        workspace: &str,
+        operation: &[u8],
+        person: &str,
+    ) -> Result<(), String> {
+        let op = crate::members::SignedMembershipOp::verified(operation)?;
+        if !removes(&op, person) {
+            return Err("the operation does not remove this person".into());
+        }
+        let doc = self.doc.get();
+        if crate::members::replay::ops(doc).contains_key(&op.id()?) {
+            return if self.workspace_policy(workspace).is_member(person) {
+                Err("the removal did not take: they are still a member here".into())
+            } else {
+                Ok(())
+            };
+        }
+        let policy = crate::members::replay::stored(doc, workspace);
+        match crate::members::replay::refused(doc, &policy, &op) {
+            None => Ok(()),
+            Some(why) => Err(format!("its author could not remove them: {why}")),
+        }
+    }
     /// Whether the replay of the document moved `workspace`'s owner from the
     /// one its `owner` row names: the transfer it carries
     /// ([`crate::members::replay::owner_moved`]).
@@ -1219,6 +1261,18 @@ fn join_runs(runs: &mut Vec<Arc<[u8]>>) {
         runs.push(joined);
     }
 }
+/// Whether `op` removes `person` (a root, hex) from its workspace.
+fn removes(op: &crate::members::SignedMembershipOp, person: &str) -> bool {
+    matches!(
+        &op.command,
+        crate::members::MembershipOpCommand::Project { changes }
+            if changes.iter().any(|change| matches!(
+                change,
+                tilo_action_policy::Change::RemoveMember { person: removed } if removed == person
+            ))
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

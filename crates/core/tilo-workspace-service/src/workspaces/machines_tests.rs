@@ -296,7 +296,7 @@ async fn a_workspace_is_deleted_after_its_machine_and_stays_when_that_fails() {
         Ok(true),
         Err("tilo-vm-host-0 does not answer".into()),
     );
-    let refused = workspaces.delete(&kept).await.unwrap_err();
+    let refused = workspaces.delete(&kept, None).await.unwrap_err();
     assert!(
         refused.contains("Linux machine was not deleted") && refused.ends_with("does not answer"),
         "the deletion says the machine stopped it: {refused}"
@@ -309,7 +309,7 @@ async fn a_workspace_is_deleted_after_its_machine_and_stays_when_that_fails() {
     assert_eq!(asked(&noted), [(format!("delete {kept}"), true)]);
 
     let noted = machines(workspaces, Ok(true), Ok(()));
-    workspaces.delete(&gone).await.unwrap();
+    workspaces.delete(&gone, None).await.unwrap();
     assert_eq!(
         asked(&noted),
         [(format!("delete {gone}"), true)],
@@ -326,7 +326,7 @@ async fn a_workspace_its_owner_deleted_stays_refused_under_its_identity() {
     let server = test_host(dir.path(), &key, &cert).await;
     let workspaces = server.workspaces();
     let made = workspaces.create("Gone").await.unwrap();
-    workspaces.delete(&made.workspace).await.unwrap();
+    workspaces.delete(&made.workspace, None).await.unwrap();
     assert!(workspaces.deleted(made.workspace_id));
     let again = workspaces
         .create_workspace("Gone", Some(&made.workspace))
@@ -355,7 +355,7 @@ async fn a_host_that_runs_no_machines_deletes_as_before() {
     let server = test_host(dir.path(), &key, &cert).await;
     let workspaces = server.workspaces();
     let gone = workspaces.create("Gone").await.unwrap().workspace;
-    workspaces.delete(&gone).await.unwrap();
+    workspaces.delete(&gone, None).await.unwrap();
     assert!(workspaces.summary(&gone).await.is_err());
     server.shutdown().await;
 }

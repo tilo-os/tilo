@@ -231,6 +231,40 @@ impl PeerGovernance<'_> {
         })
     }
 
+    /// The workspace's signed membership operation that removed `person` (a root), as its
+    /// document stores it: what a host tells a device of theirs it admits nowhere any more, for
+    /// the device to judge itself ([`Self::removal_verifies`]). `None` while they are a member,
+    /// and for someone no operation removed.
+    #[must_use]
+    pub fn removal_of(self, person: &[u8; 32]) -> Option<Vec<u8>> {
+        let doc = self.peer.core.workspace_doc.as_ref()?;
+        // Only a workspace that still names a device of theirs had them: the rest are not read.
+        let named = doc.policy().identities.values().any(|bytes| {
+            DeviceRow::decode(bytes)
+                .is_ok_and(|identity| identity.device_cert.user_public_key == *person)
+        });
+        if !named {
+            return None;
+        }
+        doc.removal_of(&self.peer.core.workspace, &hex::encode(person))
+    }
+
+    /// Whether `operation`, a signed membership operation a host relays, removes `person` (a
+    /// root) from this workspace by whoever had the authority to, as the membership held here
+    /// judges it: what a device that was away believes before it lets its copy go.
+    ///
+    /// # Errors
+    ///
+    /// Why it does not: it does not verify, removes someone else, or its author could not.
+    pub fn removal_verifies(self, operation: &[u8], person: &[u8; 32]) -> Result<(), String> {
+        self.peer
+            .core
+            .workspace_doc
+            .as_ref()
+            .ok_or("workspace governance missing")?
+            .removal_verifies(&self.peer.core.workspace, operation, &hex::encode(person))
+    }
+
     /// Whether the workspace's governance names `device` as a device of a
     /// person it no longer has as a member: one it removed, or whose part
     /// ended. A device it never named is not one; neither is any while no

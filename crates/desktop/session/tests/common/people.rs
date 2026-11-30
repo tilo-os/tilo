@@ -143,6 +143,10 @@ pub struct Site {
     pub host: DeviceCert,
     /// The workspace the site serves here, by id.
     pub workspace: String,
+    /// A device of the owner's beside the site, with the key it signs with: what signs the
+    /// owner's deletion of the workspace ([`Self::delete`]). The site deletes on the owner's word,
+    /// never minting one of its own.
+    owners_device: (ed25519_dalek::SigningKey, DeviceCert),
     /// The workspace's name.
     pub name: String,
     /// Where the site is reached: its entry, as a link names it.
@@ -195,6 +199,15 @@ impl Site {
         let host = owner.certify_as_host(&paths, "The site");
         let host_key = tilo_device_identity::persist::read_device_key(&paths.device_privkey)
             .expect("the site's device key");
+        let owners = IdentityPaths::under(state.path().join("owners-device"));
+        std::fs::create_dir_all(state.path().join("owners-device"))
+            .expect("a directory for the owner's device");
+        let owners_cert = owner.certify(&owners, "The owner's phone");
+        let owners_device = (
+            tilo_device_identity::persist::read_device_key(&owners.device_privkey)
+                .expect("the owner's device key"),
+            owners_cert,
+        );
         let (server, workspaces, workspace) = runtime.block_on(async {
             // The site relays through this machine's loopback relay, as its people's devices do:
             // neither side reaches number 0.
@@ -251,6 +264,7 @@ impl Site {
             owner: owner.public,
             host,
             workspace,
+            owners_device,
             name: name.to_owned(),
             entry,
             line,
@@ -260,10 +274,19 @@ impl Site {
         }
     }
 
-    /// Delete the workspace, as its owner does: final, for everyone in it.
+    /// Delete the workspace, as its owner does: final, for everyone in it. A device of the owner's
+    /// signs the deletion, and the site keeps it and hands it to every member's device.
     pub fn delete(&self) {
+        let (key, cert) = &self.owners_device;
+        let deletion = tilo_server_protocol::ended::WorkspaceDeletion::signed(
+            tilo_server_protocol::WorkspaceId::parse(&self.workspace).expect("a workspace id"),
+            tilo_clock::unix_now_ns(),
+            cert.clone(),
+            key,
+        )
+        .expect("the owner signs the deletion");
         self.runtime
-            .block_on(self.workspaces.delete(&self.workspace))
+            .block_on(self.workspaces.delete(&self.workspace, Some(deletion)))
             .expect("the site deletes its workspace");
     }
 

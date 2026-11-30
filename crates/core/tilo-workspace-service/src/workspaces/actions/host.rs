@@ -125,7 +125,7 @@ pub(super) const ACCOUNT_VERBS: [(Verb, ServiceOperation); 21] = [
             label: "Delete your workspace",
             check: DELETE_WORKSPACE,
             kind: roles::GOVERNANCE_KIND,
-            params: workspace_params,
+            params: delete_params,
         },
         ServiceOperation::DeleteOwnWorkspace,
     ),
@@ -461,6 +461,37 @@ fn frames_params() -> Vec<ActionParam> {
             "Whether the round ends with this piece.",
         ),
     ]);
+    params
+}
+
+/// The deletion a device of the workspace's owner signed, as a delete asks with it (`deletion`).
+fn deletion_of(
+    args: &Args,
+) -> Result<Option<tilo_server_protocol::ended::WorkspaceDeletion>, ActionCallError> {
+    args.text("deletion")?
+        .map(|signed| {
+            hex::decode(signed)
+                .ok()
+                .and_then(|bytes| postcard::from_bytes(&bytes).ok())
+                .ok_or_else(|| {
+                    ActionCallError::invalid_request(
+                        "`deletion` is a signed workspace deletion, as hex",
+                    )
+                })
+        })
+        .transpose()
+}
+
+/// Deleting a workspace: the workspace, and the deletion its owner's device signed, which the host
+/// keeps and hands to the devices of the people it had.
+fn delete_params() -> Vec<ActionParam> {
+    let mut params = workspace_params();
+    params.push(ActionParam::optional(
+        "deletion",
+        ParamType::Text,
+        "The deletion a device of the workspace's owner signed, as hex: its members' devices let \
+         their copies go on it. Without one, they keep what they hold.",
+    ));
     params
 }
 
@@ -822,7 +853,7 @@ impl Workspaces {
                 self.authorize(device, None, WorkspaceOp::Host(operation), now)
                     .map_err(|error| ActionCallError::refused(error.to_string()))?;
                 let workspace = args.required_text("workspace")?;
-                self.delete(workspace)
+                self.delete(workspace, deletion_of(&args)?)
                     .await
                     .map_err(ActionCallError::refused)?;
                 Ok(serde_json::json!({ "deleted": workspace }))

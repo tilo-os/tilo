@@ -524,6 +524,8 @@ impl Shared {
         self.follow_nearby_shares();
         self.follow_delete_workspace();
         self.follow_deletions();
+        #[cfg(target_os = "linux")]
+        self.follow_workspace_standing();
         self.follow_boot_join();
         self.follow_hosted_browser();
         // An agent program of this login works in the workspace in front of the person, one its

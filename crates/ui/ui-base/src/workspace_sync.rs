@@ -39,6 +39,9 @@ pub enum WorkspaceUnavailable {
     NoHolders,
     /// The workspace is kept on this device, whose own workspace service did not open.
     OwnServiceStopped,
+    /// The workspace's host no longer admits this device, and showed nothing signed by whoever
+    /// could end it: this device keeps what it holds, readable, until the person removes it here.
+    NotAdmitted,
 }
 
 impl WorkspaceUnavailable {
@@ -49,6 +52,7 @@ impl WorkspaceUnavailable {
             Self::HoldersUnreadable => "workspace-sync-holders-unreadable",
             Self::NoHolders => "workspace-sync-no-holders",
             Self::OwnServiceStopped => "workspace-sync-own-service-stopped",
+            Self::NotAdmitted => "workspace-sync-not-admitted",
         }
     }
 }

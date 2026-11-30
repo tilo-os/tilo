@@ -27,7 +27,7 @@
 //! workspaces it makes are its own on this shell.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use tilo_desktop_model::{Workspace, WorkspaceId};
@@ -95,6 +95,9 @@ pub(crate) struct Personal {
     seen: Cell<u64>,
     /// The workspaces whose host has not taken this device in yet that the person was told of.
     told_awaiting: BTreeSet<WorkspaceId>,
+    /// How each workspace stood on this device when the person was last told, as the device's
+    /// daemon says it: told once each time it moves.
+    told_standing: BTreeMap<WorkspaceId, tilo_workspace_service::workspaces::sync::Status>,
     /// The workspaces the daemon's list has named: one it names no more has gone.
     listed_seen: RefCell<BTreeSet<WorkspaceId>>,
     /// The workspaces whose member list named this device: one that names it no more has left it.
@@ -112,6 +115,7 @@ impl Personal {
             sent: RefCell::default(),
             seen: Cell::new(0),
             told_awaiting: BTreeSet::new(),
+            told_standing: BTreeMap::new(),
             listed_seen: RefCell::default(),
             in_members: RefCell::default(),
         }
@@ -241,6 +245,16 @@ impl Personal {
     /// Whether the person is to be told `workspace` waits for its host: once, not on every pass.
     pub(crate) fn told_awaiting(&mut self, workspace: WorkspaceId) -> bool {
         self.told_awaiting.insert(workspace)
+    }
+
+    /// Whether the person is yet to hear that `workspace` stands as `status` on this device: once
+    /// each time it moves.
+    pub(crate) fn tell_standing(
+        &mut self,
+        workspace: WorkspaceId,
+        status: tilo_workspace_service::workspaces::sync::Status,
+    ) -> bool {
+        self.told_standing.insert(workspace, status) != Some(status)
     }
 
     /// Keep the workspaces the daemon lists: one it lists no more has gone from this device.
@@ -940,7 +954,7 @@ impl crate::Shared {
 
     /// Take a workspace off this session through the session's own action, which refuses to leave the
     /// person with none.
-    fn release_workspace(&self, workspace: WorkspaceId) {
+    pub(crate) fn release_workspace(&self, workspace: WorkspaceId) {
         let Some((name, strips)) = self.handle.read(|tree| {
             tree.workspaces
                 .iter()
