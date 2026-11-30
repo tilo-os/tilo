@@ -1,6 +1,6 @@
 //! The tickets one device serves, whoever issued them there: the one place a ticket is served,
 //! spent, followed, answered and approved ([`Tickets`]). A device has one, its action service's
-//! ([`ActionService::tickets`](crate::actions::ActionService::tickets)), which answers the scope a
+//! (`ActionService::tickets`), which answers the scope a
 //! device with no certificate calls ([`SCOPE`]) and `tilo.device`'s actions a certified device of
 //! the person calls about a ticket. A daemon's `tilo device add`, a planned machine's ticket, an
 //! agent's key and a page's tickets are all served here; what differs is only who issued them.
@@ -40,7 +40,7 @@ use tilo_actions::remote::{
     InvocationState, InvokeArgument, InvokeRequest, Pending,
 };
 use tilo_actions::{ActionFailure, ActionOutput, InvocationId, InvocationUpdate};
-use tilo_device_identity::login::{
+use crate::login::{
     ANSWER, APPROVE, Approval, Approved, Approver, Asked, CERTIFY, Declined, Direction, Entry,
     FOLLOW, ISSUE, KeyFor, PENDING, PROVIDER, REPORTED, RESOURCE, Reached, Report, SigningIn, Step,
     TICKET_LIFETIME_NS, Tab, Ticket, tab_capability,

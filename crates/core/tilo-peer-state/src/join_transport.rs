@@ -585,7 +585,7 @@ mod tests {
     async fn typed_exchange_binds_request_to_authenticated_remote_endpoint() {
         let service = Capture::default();
         let server =
-            crate::loopback::endpoint(&ed25519_dalek::SigningKey::from_bytes(&[1; 32])).await;
+            tilo_workspace_service::workspaces::fixtures::loopback_endpoint(&ed25519_dalek::SigningKey::from_bytes(&[1; 32])).await;
         let router = iroh::protocol::Router::builder(server.clone())
             .accept(
                 WORKSPACE_JOIN_ALPN,
@@ -593,14 +593,14 @@ mod tests {
             )
             .spawn();
         let client_endpoint =
-            crate::loopback::endpoint(&ed25519_dalek::SigningKey::from_bytes(&[2; 32])).await;
+            tilo_workspace_service::workspaces::fixtures::loopback_endpoint(&ed25519_dalek::SigningKey::from_bytes(&[2; 32])).await;
         let client = WorkspaceJoinClient::new(client_endpoint.clone());
         let request = JoinTransportRequest::Inspect {
             signed_invitation: vec![3, 1, 4, 1, 5],
         };
 
         let response = client
-            .request(crate::loopback::addr(&server), request.clone())
+            .request(tilo_workspace_service::workspaces::fixtures::loopback_addr(&server), request.clone())
             .await
             .unwrap();
         assert_eq!(

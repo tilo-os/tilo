@@ -1,7 +1,7 @@
 //! What a host tells its device's tickets about the pages it serves
-//! ([`tilo_peer_state::new_device::PageHost`]): a tab has no iroh endpoint of its own, so the host
+//! ([`tilo_device_identity::new_device::PageHost`]): a tab has no iroh endpoint of its own, so the host
 //! a page is on serves the tickets the page shows, through the device's one set of tickets
-//! ([`tilo_peer_state::new_device::Tickets`]). The host names where it is dialled and the
+//! ([`tilo_device_identity::new_device::Tickets`]). The host names where it is dialled and the
 //! certificate a device entering through it pins, refuses what its revocations refuse, and keeps
 //! each device a page's ticket added in its person's record.
 
@@ -22,7 +22,7 @@ pub(crate) struct PageTickets {
     pub(crate) records: Option<WeakWorkspaces>,
 }
 
-impl tilo_peer_state::new_device::PageHost for PageTickets {
+impl tilo_device_identity::new_device::PageHost for PageTickets {
     fn reached(&self) -> Option<Reached> {
         let addr = self.endpoint.addr();
         Some(Reached {

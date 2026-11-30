@@ -67,6 +67,12 @@ workspace-hack = { version = "0.1" }
 anyhow.workspace = true
 tilo-paths.workspace = true
 tilo-machine.workspace = true
+# Serving a ticket is an action provider: the calls a computer with no certificate yet makes,
+# and the answers it follows.
+tilo-actions = { version = "0.1.0", path = "../actions", features = ["answer-reads"] }
+tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
+tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
+tokio = { workspace = true, features = ["sync"] }
 
 
 [target.'cfg(unix)'.dependencies]

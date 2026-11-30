@@ -18,7 +18,7 @@
 //! there, until the machine takes the plan, the plan goes, or the ticket runs out. A restarted
 //! issuer serves every such ticket it issued again ([`TicketServer::restore`]), as it does when a
 //! computer brings a secret nothing served here knows. Every ticket is served through the
-//! device's one [`Tickets`](tilo_peer_state::new_device::Tickets). Only the device a ticket names serves it:
+//! device's one [`Tickets`](tilo_device_identity::new_device::Tickets). Only the device a ticket names serves it:
 //! another device of the person's reads the entry and leaves it.
 //!
 //! What is the embedder's own (its endpoint and action service, how it signs, where its root and
@@ -37,7 +37,7 @@ use tilo_device_identity::login::{
 };
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::actions::ActionService;
-use tilo_peer_state::new_device::{Keeping, ServedTicket};
+use tilo_device_identity::new_device::{Keeping, ServedTicket};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, StatementSigner};
 use tilo_workspace_records::vault_items::{SecretId, SecretItem, SecretItemKind, VaultChange};
 
@@ -486,7 +486,7 @@ impl Approver for RootApprover {
 struct KeptInRecord(Workspaces);
 
 impl Keeping for KeptInRecord {
-    fn keep(&self, cert: DeviceCert) -> tilo_peer_state::new_device::Kept {
+    fn keep(&self, cert: DeviceCert) -> tilo_device_identity::new_device::Kept {
         let workspaces = self.0.clone();
         Box::pin(async move {
             if let Err(error) = person_workspace::devices::keep(&workspaces, &cert).await {

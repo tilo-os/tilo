@@ -220,7 +220,7 @@ fn start_update() -> Result<(), String> {
 
 /// What this device answers the person's other devices on its action service: the device
 /// actions that are its own to carry out, and the calls about a ticket it serves, which the
-/// device's one set of tickets answers ([`tilo_peer_state::new_device::Tickets`]). Their caller
+/// device's one set of tickets answers ([`tilo_device_identity::new_device::Tickets`]). Their caller
 /// was admitted by the workspace's grants before a request reaches it.
 pub(crate) struct OnThisDevice(pub(crate) Tickets);
 
@@ -287,7 +287,7 @@ impl ActionProvider for OnThisDevice {
         }
         // A ticket this device serves, shown to, approved by or reported to a device of the
         // person's: the device's tickets answer it, as they do on a device without a daemon.
-        if tilo_peer_state::new_device::Tickets::answers_certified(&request) {
+        if tilo_device_identity::new_device::Tickets::answers_certified(&request) {
             return self
                 .0
                 .0

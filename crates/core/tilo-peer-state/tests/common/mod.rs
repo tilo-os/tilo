@@ -15,7 +15,9 @@ use tilo_user_identity::DeviceCert;
 
 pub use tilo_peer_state::fixture::certify as device_with;
 
-pub use tilo_peer_state::loopback::{addr, endpoint as localhost_endpoint};
+pub use tilo_workspace_service::workspaces::fixtures::{
+    loopback_addr as addr, loopback_endpoint as localhost_endpoint,
+};
 
 /// The workspace `workspace`, made by `a` with `roster` in it, held as an
 /// empty peer.

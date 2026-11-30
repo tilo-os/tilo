@@ -24,8 +24,6 @@ mod kept_states;
 pub mod key_directory;
 #[cfg(not(target_arch = "wasm32"))]
 mod link_proof;
-#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
-pub mod loopback;
 pub mod member_list_since;
 pub mod membership;
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
@@ -59,10 +57,6 @@ mod cached_document;
 pub mod direct;
 pub mod document;
 pub mod document_frame;
-/// The one call a computer with no certificate makes: asking the device that issued its ticket
-/// to have it certified.
-#[cfg(not(target_arch = "wasm32"))]
-pub mod new_device;
 pub mod opening;
 mod ordered;
 mod postcard_sink;

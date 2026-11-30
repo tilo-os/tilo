@@ -3,7 +3,7 @@
 //! the ordinary way (`tilo device add <ticket>`): `devices#pending` shows the key and what
 //! certifying it makes it, and `devices#approve` hands back the certificate the root signed. The
 //! certificate is the agent's grant in one workspace, and nothing more. The device's tickets serve
-//! it ([`tilo_peer_state::new_device::Tickets::serve_key`]), as they serve any key asked for
+//! it ([`tilo_device_identity::new_device::Tickets::serve_key`]), as they serve any key asked for
 //! something narrower than a browser.
 //!
 //! A ticket for an agent's key lasts until it is spent, or until the same agent's key is served

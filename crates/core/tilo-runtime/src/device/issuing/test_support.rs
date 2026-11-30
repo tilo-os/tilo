@@ -10,7 +10,7 @@ use tilo_device_identity::login::{
     Approval, Approved, Approver, Asked, Declined, Entry, Reached, TICKET_LIFETIME_NS, Ticket,
 };
 use tilo_peer_state::actions::{ActionService, NoActions};
-use tilo_peer_state::new_device::{Keeping, ServedTicket};
+use tilo_device_identity::new_device::{Keeping, ServedTicket};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, sign_device_cert};
 
 use tilo_workspace_service::workspaces::{Workspaces, person_workspace};
@@ -116,7 +116,7 @@ impl Approver for RootSigns {
 struct KeptInRecord(Workspaces);
 
 impl Keeping for KeptInRecord {
-    fn keep(&self, cert: DeviceCert) -> tilo_peer_state::new_device::Kept {
+    fn keep(&self, cert: DeviceCert) -> tilo_device_identity::new_device::Kept {
         let workspaces = self.0.clone();
         Box::pin(async move {
             let kept = person_workspace::devices::keep(&workspaces, &cert).await;

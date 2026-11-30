@@ -1,7 +1,7 @@
 //! How a workspace's VM joins: with a join request, never a key.
 //!
 //! Placing a workspace's VM serves one ticket for it on this host's device action service
-//! ([`tilo_peer_state::new_device::Tickets`], the one every device serves its tickets through),
+//! ([`tilo_device_identity::new_device::Tickets`], the one every device serves its tickets through),
 //! and hands that ticket to the machine keeper in the [`Material`] it starts the VM's daemon
 //! with. The daemon makes the VM's one device key and calls the ticket's certify action here.
 //! This host certifies that key at once, with its own device key, for the VM's two records alone
@@ -27,7 +27,7 @@ use tilo_device_identity::login::{
 };
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::actions::ActionService;
-use tilo_peer_state::new_device::ServedTicket;
+use tilo_device_identity::new_device::ServedTicket;
 use tilo_user_identity::{
     DeviceCapabilities, DeviceCert, MAX_PLACED_DEVICE_LIFETIME_NS, PlacedRecords, RevocationList,
 };

@@ -1384,7 +1384,7 @@ impl HostedBrowsers {
     fn unjoined(
         &self,
         workspace_id: WorkspaceId,
-        served: &tilo_peer_state::new_device::ServedTicket,
+        served: &tilo_device_identity::new_device::ServedTicket,
     ) {
         let certified = served.certified().borrow().clone();
         self.unplace(workspace_id);

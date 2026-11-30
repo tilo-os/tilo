@@ -332,7 +332,7 @@ struct Inner {
     /// ([`ActionService::admit_host_operations`]).
     host_operations: Mutex<Option<Arc<dyn ActionProvider + Send + Sync>>>,
     /// The tickets this device serves, once asked for ([`ActionService::tickets`]).
-    tickets: std::sync::OnceLock<crate::new_device::Tickets>,
+    tickets: std::sync::OnceLock<tilo_device_identity::new_device::Tickets>,
     /// The certificate this device answers under, which it hands whoever asks
     /// ([`ActionService::answer_under`]).
     certificate: Mutex<Option<tilo_user_identity::DeviceCert>>,
@@ -590,17 +590,17 @@ impl ActionService {
     }
 
     /// The one set of tickets this device serves, whoever issued them here
-    /// ([`crate::new_device::Tickets`]): made the first time they are asked for, when they start
+    /// ([`tilo_device_identity::new_device::Tickets`]): made the first time they are asked for, when they start
     /// answering the scope a device with no certificate calls
     /// ([`tilo_device_identity::login::SCOPE`]) and the ticket actions of `tilo.device` a
     /// certified device calls, beside this device's dispatcher. A dispatcher that answers
     /// `tilo.device` itself hands those to the same tickets
-    /// ([`crate::new_device::Tickets::certified_invoke`]).
-    pub fn tickets(&self) -> crate::new_device::Tickets {
+    /// ([`tilo_device_identity::new_device::Tickets::certified_invoke`]).
+    pub fn tickets(&self) -> tilo_device_identity::new_device::Tickets {
         self.0
             .tickets
             .get_or_init(|| {
-                let tickets = crate::new_device::Tickets::new(self.0.runtime.clone());
+                let tickets = tilo_device_identity::new_device::Tickets::new(self.0.runtime.clone());
                 self.admit_uncertified(tilo_device_identity::login::SCOPE, tickets.uncertified());
                 self.add_provider(tickets.certified());
                 tickets
@@ -639,7 +639,7 @@ impl ActionService {
     }
 
     /// The tickets this device serves, for a call a certified device makes about one of them
-    /// ([`crate::new_device::Tickets::answers_certified`]): they answer it beside the dispatcher,
+    /// ([`tilo_device_identity::new_device::Tickets::answers_certified`]): they answer it beside the dispatcher,
     /// which on a host serving a workspace's apps would answer it as one of theirs and refuse it.
     fn certified_tickets(
         &self,
@@ -648,8 +648,8 @@ impl ActionService {
         self.0
             .tickets
             .get()
-            .filter(|_| crate::new_device::Tickets::answers_certified(invoke))
-            .map(crate::new_device::Tickets::certified)
+            .filter(|_| tilo_device_identity::new_device::Tickets::answers_certified(invoke))
+            .map(tilo_device_identity::new_device::Tickets::certified)
     }
 
     /// The provider that alone answers a request [`Self::authorize`] handed to `dispatcher`: one

@@ -24,6 +24,10 @@ pub mod clock;
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
 pub mod fixture;
 pub mod login;
+/// The certify call a computer with no certificate yet makes to the device that issued its
+/// ticket, and the tickets that device serves.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod new_device;
 #[cfg(target_os = "linux")]
 pub mod nofollow;
 #[cfg(not(target_arch = "wasm32"))]

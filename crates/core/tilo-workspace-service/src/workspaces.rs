@@ -61,6 +61,7 @@ pub use default_apps::{held_release, release_of_held};
 pub use installed_apps::install_arguments;
 mod delete;
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
 mod machines;
 mod mcp_server;

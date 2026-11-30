@@ -67,7 +67,7 @@ struct InProcessEnvironments {
     /// still waking.
     waking: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     /// The server's tickets, where a VM's daemon logs in.
-    tickets: std::sync::OnceLock<tilo_peer_state::new_device::Tickets>,
+    tickets: std::sync::OnceLock<tilo_device_identity::new_device::Tickets>,
     /// The server's register of the workspaces' VM devices: where the certificate a VM's
     /// daemon was given is read back.
     registry: std::sync::OnceLock<tilo_workspace_service::environment::EnvironmentRegistry>,

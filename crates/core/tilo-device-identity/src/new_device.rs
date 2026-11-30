@@ -1,10 +1,10 @@
 //! Serving a ticket: the certify action a computer with no certificate yet calls on the device
-//! that issued its ticket ([`tilo_device_identity::login`]).
+//! that issued its ticket ([`crate::login`]).
 //!
 //! [`ServedTicket`] answers [`CERTIFY`] alone, under [`PROVIDER`], on the scope an
-//! [`ActionService`](crate::actions::ActionService) admits a device with no certificate to
-//! ([`ActionService::admit_uncertified`](crate::actions::ActionService::admit_uncertified) with
-//! [`SCOPE`](tilo_device_identity::login::SCOPE)). The call is checked here, in this order: it
+//! `ActionService` admits a device with no certificate to
+//! (`ActionService::admit_uncertified` with
+//! [`SCOPE`](crate::login::SCOPE)). The call is checked here, in this order: it
 //! names the certify action; its input is a [`CertifyInput`] whose key is the key the connection
 //! came from; it spends the ticket's secret, once, while the ticket is live. The computer is then
 //! told its call was accepted and follows it, while the [`Approver`] is asked. Its answer is
@@ -23,7 +23,7 @@ use tilo_actions::remote::{
     InvocationState, InvokeArgument, InvokeRequest, Pending,
 };
 use tilo_actions::{ActionFailure, ActionOutput, InvocationId, InvocationUpdate};
-use tilo_device_identity::login::{
+use crate::login::{
     Approver, CERTIFY, CertifyAnswer, CertifyInput, Entry, PROVIDER, RESOURCE, Secret, Ticket,
     asked, check_approval,
 };
@@ -293,7 +293,7 @@ impl ServedTicket {
         };
         let person = self.0.user_public_key;
         let agent_id = tilo_actions::remote::device_agent_id(&person, agent);
-        tilo_device_identity::login::agent_grant(
+        crate::login::agent_grant(
             person,
             (key, agent, &agent_id),
             &self.0.enter.workspace,

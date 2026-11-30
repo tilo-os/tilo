@@ -5,7 +5,9 @@
 
 use super::{DIRECT_ALPN, DirectSync, Replica};
 use crate::StatePeer;
-use crate::loopback::{addr, endpoint};
+use tilo_workspace_service::workspaces::fixtures::{
+    loopback_addr as addr, loopback_endpoint as endpoint,
+};
 use crate::owner::testing::{APP, WORKSPACE, finalize, hosted_fixture_at, member_key};
 use crate::owner::{DeviceWorkspaces, open_file};
 use crate::store::{Appetite, Store};
