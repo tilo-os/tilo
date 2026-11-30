@@ -2754,10 +2754,14 @@ action ask_page(p: Page, request: Text) -> Answer uses page (icon: .send, label:
     let ok = json_flag(value, "ok")
     // A find puts the element it found in its findings, not in the reading.
     let found = json_field(value, "data") ?? value
+    // A call the window could not make answers the reason in words under `error`, where a
+    // page's own answer says it under `message`: either way the person reads why.
+    let message = json_text(value, "message")
+    let message = if message == "" { json_text(value, "error") } else { message }
     let answer = Answer(
         ok: ok,
         code: json_text(value, "code"),
-        message: json_text(value, "message"),
+        message: message,
         url: json_text(value, "url"),
         title: json_text(value, "title"),
         navigation: json_text(value, "navigation"),
