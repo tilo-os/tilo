@@ -1312,6 +1312,11 @@ portal-network-calls = Anrufe dürfen Audio und Video an jede Internetadresse se
 portal-network-site-domain = jede Adresse unter { $domain }
 app-network-declined-title = { $app } wurde nicht geöffnet
 app-network-declined = Du hast es hier nicht ins Internet gelassen.
+## Der native Teil eines Pakets
+native-part-title = { $app } möchte ein eigenes natives Programm auf diesem Gerät ausführen
+native-part-process = Es läuft als eigener Prozess außerhalb der Sandbox der App-Sprache, mit nur dem, was die Sandbox der App erlaubt.
+native-part-gpu = Es verwendet die Grafikkarte direkt.
+native-part-revoke = Du kannst das in den Einstellungen unter Berechtigungen zurücknehmen. Der Rest der App funktioniert auch ohne.
 
 ## Die weiteren Fragen des Portals
 portal-account-title = Deine Identität mit { $app } teilen?

@@ -327,10 +327,11 @@ mod migrations;
 #[cfg(target_os = "linux")]
 mod model_steps;
 #[cfg(target_os = "linux")]
+#[cfg(target_os = "linux")]
+#[cfg(target_os = "linux")]
+mod native_part;
+#[cfg(target_os = "linux")]
 mod nearby_send;
-#[cfg(target_os = "linux")]
-#[cfg(target_os = "linux")]
-#[cfg(target_os = "linux")]
 mod network_reach;
 #[cfg(target_os = "linux")]
 pub mod night_light;

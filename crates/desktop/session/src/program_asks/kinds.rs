@@ -365,6 +365,7 @@ pub(crate) fn put(
         #[cfg(target_os = "linux")]
         crate::app_socket::PROGRAM_KIND => program(&who, details)?,
         crate::network_reach::KIND => reach(&who, details)?,
+        crate::native_part::KIND => native_part(&who),
         #[cfg(target_os = "linux")]
         crate::workspace_delete::KIND => delete_workspace(details)?,
         #[cfg(target_os = "linux")]
@@ -519,6 +520,23 @@ fn what(capability: &str) -> String {
         | "secret" | "host-shell" => t(&format!("portal-access-{capability}")),
         _ => words("portal-access-generic", &[("capability", capability)]),
     }
+}
+
+/// A package that carries a native part, before it first starts it on this device: what running it
+/// gives the package, and for how long.
+fn native_part(who: &str) -> (AskedFacts, Reply) {
+    let mut facts = asking(
+        words("native-part-title", &[("app", who)]),
+        Some(t("native-part-process")),
+    );
+    facts.facts.extend(
+        ["native-part-gpu", "native-part-revoke"]
+            .into_iter()
+            .map(|key| line(t(key))),
+    );
+    let (choices, reply) = durations(true);
+    facts.choices = choices;
+    (facts, reply)
 }
 
 /// An app the person installed, before it first starts in a workspace: whether it may reach what

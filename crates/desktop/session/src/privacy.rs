@@ -758,6 +758,7 @@ fn capability_of_device(cap: tilo_capabilities::DeviceCap) -> Option<Capability>
         DeviceCap::Input => Some(Capability::Input),
         DeviceCap::SystemAudio => Some(Capability::SystemAudio),
         DeviceCap::Api => Some(Capability::Api),
+        DeviceCap::Native => Some(Capability::Native),
         _ => None,
     }
 }
@@ -783,6 +784,7 @@ const fn capability_name(cap: Capability) -> &'static str {
         Capability::Input => "input",
         Capability::SystemAudio => "system-audio",
         Capability::Api => "api",
+        Capability::Native => "native",
     }
 }
 

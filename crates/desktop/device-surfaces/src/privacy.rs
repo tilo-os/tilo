@@ -41,6 +41,8 @@ pub enum Capability {
     SystemAudio,
     /// Acting as the person through Tilo's API: a program of theirs outside Tilo.
     Api,
+    /// Running a package's own native part on the device: a process of its own, with the GPU.
+    Native,
 }
 
 /// Whether the machine's own switch lets its camera or microphone be used.

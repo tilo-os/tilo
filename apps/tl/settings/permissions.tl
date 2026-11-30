@@ -52,7 +52,7 @@ view permissions_pane() {
     }
     ui.Section("Your answers") {
         ui.Text(
-            "What you answered when an application asked for the camera, the microphone, the screen or the keyboard and pointer, or a program asked to act as you. An answer holds only on the device it names.",
+            "What you answered when an application asked for the camera, the microphone, the screen or the keyboard and pointer, or to run its own native program, or a program asked to act as you. An answer holds only on the device it names.",
             role: .caption,
             secondary: true,
         )
@@ -71,7 +71,9 @@ view permissions_pane() {
                     .monitor
                 } else if answered.capability == .location {
                     .map_pin
-                } else if answered.capability == .api { .terminal } else { .keyboard },
+                } else if answered.capability == .api {
+                    .terminal
+                } else if answered.capability == .native { .cpu } else { .keyboard },
             ) {
                 trailing: {
                     row(gap: .tight, align: .center, wrap: true) {
@@ -222,7 +224,11 @@ fn capability_title(capability: device.Capability) -> Text {
         "Location"
     } else if capability == .input {
         "Keyboard and pointer"
-    } else if capability == .api { "Acting as you" } else { "Sound the machine plays" }
+    } else if capability == .api {
+        "Acting as you"
+    } else if capability == .native {
+        "Its own native program, with the graphics card"
+    } else { "Sound the machine plays" }
 }
 
 /// Whether a device is blocked by a switch, as the reading says.
@@ -272,6 +278,8 @@ fn answer_words(answered: device.Answer) -> Text {
         "May not use the location"
     } else if answered.capability == .api {
         "May not act as you"
+    } else if answered.capability == .native {
+        "May not run its own native program"
     } else {
         "May not use the sound the machine plays"
     }

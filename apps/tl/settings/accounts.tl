@@ -396,11 +396,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                 secondary: true,
             )
             row(gap: .related, align: .center, wrap: true) {
-                ui.TextInput(
-                    bind: address,
-                    placeholder: "Apple ID email address",
-                    fill,
-                )
+                ui.TextInput(bind: address, placeholder: "Apple ID email address", fill)
                 ui.TextInput(
                     bind: password,
                     placeholder: "App-specific password",
@@ -410,9 +406,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
             }
             row(gap: .related, align: .center, wrap: true) {
                 ui.Button("Cancel") {
-                    on press: set(cloud_kind, "")
-                        .then(set(address, ""))
-                        .then(set(password, ""))
+                    on press: set(cloud_kind, "").then(set(address, "")).then(set(password, ""))
                 }
                 ui.Button("Add account", role: .primary) {
                     on press: accounts
@@ -426,11 +420,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                             outgoingPort: 587,
                             password: password,
                             services: .some(
-                                accounts.AccountServices(
-                                    mail: true,
-                                    calendar: true,
-                                    files: false,
-                                ),
+                                accounts.AccountServices(mail: true, calendar: true, files: false),
                             ),
                         )
                         .then(set(cloud_kind, ""))

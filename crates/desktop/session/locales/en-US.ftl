@@ -1303,6 +1303,12 @@ portal-network-site-domain = every address under { $domain }
 app-network-declined-title = { $app } did not open
 app-network-declined = You didn't let it use the internet here.
 
+## A package's native part
+native-part-title = { $app } wants to run its own native program on this device
+native-part-process = It runs as a process of its own, outside the app language's sandbox, with only what the app's own sandbox allows.
+native-part-gpu = It uses the graphics card directly.
+native-part-revoke = You can take this back in Settings, under Permissions. The rest of the app keeps working without it.
+
 ## The portal's other questions
 portal-account-title = Share your identity with { $app }?
 portal-account-detail = { $app } asks for your name and account identifier.

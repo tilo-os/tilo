@@ -126,6 +126,10 @@ pub enum DeviceCap {
     /// Tilo's API as the person: a program of theirs outside Tilo that acts
     /// as them, named by its executable.
     Api,
+    /// The package's own native part: a program of the package's, run as a
+    /// process of its own on this device, in the package's sandbox and with
+    /// the GPU, outside the language's sandbox.
+    Native,
 }
 
 /// How the person's answers name a program outside Tilo ([`DeviceCap::Api`]): one run of it,
@@ -155,7 +159,7 @@ pub fn program_of(app: &str) -> Option<(&std::path::Path, u32, u64)> {
 
 impl DeviceCap {
     /// Every device, in the order a prompt lists them.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Camera,
         Self::Microphone,
         Self::Screen,
@@ -171,6 +175,7 @@ impl DeviceCap {
         Self::Clipboard,
         Self::DesktopControl,
         Self::Api,
+        Self::Native,
     ];
 
     /// The name a capability is stored and shown under.
@@ -192,6 +197,7 @@ impl DeviceCap {
             Self::Clipboard => "clipboard",
             Self::DesktopControl => "desktop-control",
             Self::Api => "api",
+            Self::Native => "native",
         }
     }
 
@@ -202,14 +208,15 @@ impl DeviceCap {
     }
 
     /// Whether only the person at the device answers for it: the camera, the
-    /// microphone, the screen, the input and acting as them. A workspace may refuse these to
+    /// microphone, the screen, the input, acting as them and running a
+    /// package's native part there. A workspace may refuse these to
     /// the apps in it, but never allows them on a member's device: the
     /// person's own answer, kept for that device, does.
     #[must_use]
     pub const fn is_personal(self) -> bool {
         matches!(
             self,
-            Self::Camera | Self::Microphone | Self::Screen | Self::Input | Self::Api
+            Self::Camera | Self::Microphone | Self::Screen | Self::Input | Self::Api | Self::Native
         )
     }
 
@@ -224,7 +231,8 @@ impl DeviceCap {
             | Self::HostShell
             | Self::Clipboard
             | Self::DesktopControl
-            | Self::Api => Access::Write,
+            | Self::Api
+            | Self::Native => Access::Write,
             _ => Access::Read,
         }
     }

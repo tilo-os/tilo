@@ -994,3 +994,63 @@ fn the_card_admitting_an_agent_offers_presets_or_the_answers_it_already_holds() 
         .expect("what it may do now is said");
     assert_eq!(now.value, lines[0], "and says exactly what it holds");
 }
+
+/// A package asks to run its native part: the person reads what that gives it (a process of its
+/// own, the graphics card) and where they take it back, and may keep their yes beyond this session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_packages_native_part_is_asked_in_words_of_what_it_gets() {
+    let (sender, device) = session();
+    let answer = sender.ask(tilo_service::Question {
+        handle: format!("{}:com.example.shapes", crate::native_part::KIND),
+        kind: crate::native_part::KIND.into(),
+        app_id: Some("com.example.shapes".into()),
+        label: "Shapes".into(),
+        details: serde_json::Value::Null,
+    });
+    let asked = device.asked().await;
+    let said: Vec<&str> = std::iter::once(asked.facts.words.as_str())
+        .chain(asked.facts.facts.iter().map(|fact| fact.value.as_str()))
+        .collect();
+    assert!(
+        said[0].contains("wants to run its own native program on this device"),
+        "{said:?}"
+    );
+    for words in [
+        "a process of its own",
+        "graphics card",
+        "Settings, under Permissions",
+    ] {
+        assert!(
+            said.iter().any(|line| line.contains(words)),
+            "the question says {words:?}: {said:?}"
+        );
+    }
+    let always = asked
+        .facts
+        .choices
+        .iter()
+        .position(|choice| choice == "Always allow")
+        .expect("a yes may be kept");
+    device
+        .resolve(
+            &asked,
+            Resolve {
+                resolution: Offer::Approve,
+                choice: Some(always),
+                ..Resolve::default()
+            },
+        )
+        .await
+        .unwrap();
+    let answered = tokio::time::timeout(WAIT, answer)
+        .await
+        .expect("the package is answered")
+        .expect("the person allowed it");
+    assert_eq!(
+        answered
+            .choice
+            .and_then(|choice| tilo_action_types::Lifetime::chosen(choice, 0)),
+        Some(tilo_action_types::Lifetime::UntilRevoked),
+        "the yes is kept until taken back"
+    );
+}
