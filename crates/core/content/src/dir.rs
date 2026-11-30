@@ -1140,20 +1140,28 @@ impl ContentBackend for DirBackend {
         // and the index again for every one of a folder's files was most of what asking after
         // them cost. A batch whose index cannot be read is answered a content at a time.
         let generation = self.read_generation();
-        let packed: Vec<Option<Packed>> = {
-            let Ok(mut packs) = self.packs.lock() else {
-                return hashes.iter().map(|hash| self.has(hash)).collect();
-            };
-            if !packs.read_at(generation) && packs.load(generation).is_err() {
-                return hashes.iter().map(|hash| self.has(hash)).collect();
+        let packed: Option<Vec<Option<Packed>>> = match self.packs.lock() {
+            Ok(mut packs) => {
+                if packs.read_at(generation) || packs.load(generation).is_ok() {
+                    Some(
+                        hashes
+                            .iter()
+                            .map(|hash| {
+                                let hash = hash.to_ascii_lowercase();
+                                valid_hash(&hash).then(|| packs.get(&hash)).flatten()
+                            })
+                            .collect(),
+                    )
+                } else {
+                    None
+                }
             }
-            hashes
-                .iter()
-                .map(|hash| {
-                    let hash = hash.to_ascii_lowercase();
-                    valid_hash(&hash).then(|| packs.get(&hash)).flatten()
-                })
-                .collect()
+            // The packs cannot be read here: answer each as a single look does, once the
+            // lock is given back, which that look takes again.
+            Err(_) => None,
+        };
+        let Some(packed) = packed else {
+            return hashes.iter().map(|hash| self.has(hash)).collect();
         };
         hashes
             .iter()
