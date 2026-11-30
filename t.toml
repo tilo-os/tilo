@@ -4319,9 +4319,10 @@ default = false
 # the shots in a window that tall, so the lower part of a long page shows, `hover=640,980` rests
 # the pointer there for the shots (a chart's readout), `state=picked=studio` stages a view state's
 # value before anyone picks, so a screen behind a pick is the one shot, and `locale=de-DE` lays
-# the windows out for a person reading in that language. A check of one scenario fails on a
-# finding the allow-list does not name; what the allow-list no longer names and what no scenario
-# reaches are the merged report's verdict.
+# the windows out for a person reading in that language. A check of one scenario says what it
+# found and passes — its report is an input to the merged run — and a run that cannot lay its
+# scenario out fails. The merged report is the verdict: its findings, the allow-list lines no
+# longer named and the views no scenario reaches.
 [[check]]
 name = "layout-check/{scenario}"
 # Heavy only across the whole tree: one scenario is one window laid out every way, a minute or

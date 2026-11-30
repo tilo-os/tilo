@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lay the views of the tilolang apps out headlessly at the standard window sizes, on the build
-# server, one scenario at a time: what `tilo-layout-check` finds is the check's verdict, and the
-# report, the layout of each frame a finding came from (dump.txt), the same report as JSON and,
+# server, one scenario at a time: the report, the layout of each frame a finding came from
+# (dump.txt), the same report as JSON and,
 # when a run asks for them, PNG captures (one per window, in its light and dark theme) are its
 # outputs. It runs the command as `tilo-layout-check` (tools/layout-check), which stages the Mail
 # and Tube apps over the sample data their outside services hold, as the published `tilolang`
@@ -13,7 +13,8 @@
 # The `layout-check/{scenario}` checks run it one scenario each, and `layout-check/report` runs
 # it with `--merge` over the reports they wrote: their findings together, and the views no
 # scenario showed laid out once, so the allow-list's stale lines and the views no scenario
-# reaches are still judged. A check of one scenario reads that scenario's file and no other
+# reaches are still judged. The merged run is the verdict; a scenario's check says what it found
+# and passes, and fails only when it could not lay its scenario out. A check of one scenario reads that scenario's file and no other
 # scenario of its app (t.toml sets the inputs from tools/layout-check/scenarios.toml), so an edit
 # to a scenario reruns its check alone.
 #
@@ -194,6 +195,12 @@ else
         "${verdict[@]}" "${opens[@]}" "${frames[@]}" "${presses[@]}" "${pointing[@]}" "${tall[@]}" \
         "${states[@]}" "${scenes[@]}" "${reading[@]}" --report-json "$out/report.json" \
         >"$out/report.txt" 2>"$out/dump.txt" || status=$?
+    # A scenario's findings are data for the run that merges every scenario's report, which is
+    # the verdict: this check passes when it laid its scenario out and says what it found. A run
+    # that could not lay it out exits 2 and fails here.
+    if [[ -n $name && $status -eq 1 ]]; then
+        status=0
+    fi
 fi
 cat -- "$out/report.txt"
 if [[ ! -s $out/report.txt ]]; then

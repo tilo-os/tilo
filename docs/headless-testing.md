@@ -442,11 +442,11 @@ today — the tool's run reads only its own scenario and its build is cached acr
 the extra dependency is in t's key — and an app's checks then rerun in parallel. The sizes are
 320x568 and 390x844 (a phone's) and 1280x800 (a laptop's), and each keeps its own frames and shots.
 
-The check of one scenario is not the whole app's verdict: a finding the allow-list
-(`tools/layout-check/tests/layout_check/allowed`) does not name fails it, but the allow-list
-lines no longer named and the views no scenario reaches are `layout-check/report`'s to judge. It
-reads every scenario's report, lays out the views no scenario showed once, and reports the whole
-tree as one pass used to; it runs whenever the checks it needs ran.
+A check of one scenario says what it found and passes: its report is an input to
+`layout-check/report`, which is the verdict. The report reads every scenario's report, lays out
+the views no scenario showed once, and fails on a finding the allow-list
+(`tools/layout-check/tests/layout_check/allowed`) does not name, on an allow-list line no longer
+named and on a view no scenario reaches, reporting the whole tree as one pass used to.
 
 ```bash
 t test layout-check/shell/an-afternoon-of-work   # one scenario
