@@ -304,12 +304,13 @@ install_language_runtime() {
 # runs on beside the Tilo runtime, which the image bakes itself.
 language_runtimes_of() {
     "$PKG_BIN" inspect "$1" 2>/dev/null | python3 -c '
-import sys, tomllib
+import re, sys, tomllib
 text = sys.stdin.read()
 marker = "--- manifest.toml ---"
 if marker not in text:
     sys.exit(0)
-manifest = tomllib.loads(text.split(marker, 1)[1])
+# `inspect` prints the payload after the manifest: its size, then its files.
+manifest = tomllib.loads(re.split(r"\n(?:payload-size: |--- payload \()", text.split(marker, 1)[1], maxsplit=1)[0])
 names = set(manifest.get("package", {}).get("optional-runtimes", []))
 entry = manifest.get("entrypoint", {}).get("runtime", "")
 if entry:

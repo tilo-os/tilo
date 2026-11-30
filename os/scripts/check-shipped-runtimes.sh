@@ -29,13 +29,14 @@ checked=0
 for manifest in "$STORE"/pkgs/*.pkg/manifest.toml; do
     [ -e "$manifest" ] || continue
     # `runtime = "..."` and every string of the optional-runtimes array,
-    # which may span lines.
+    # which may span lines. A package that pins neither (a script app on a
+    # language runtime, that runtime's own package) has none to check.
     refs="$(awk '
         /^runtime[ \t]*=/ { print; next }
         /^optional-runtimes[ \t]*=/ { inlist = 1 }
         inlist { print }
         inlist && /\]/ { inlist = 0 }
-    ' "$manifest" | grep -oE '"(tilo-runtime|tilolang)/[^"]*"' | tr -d '"' | sort -u)"
+    ' "$manifest" | { grep -oE '"(tilo-runtime|tilolang)/[^"]*"' || true; } | tr -d '"' | sort -u)"
     for ref in $refs; do
         # `<name>/<version>`, found at RUNTIME_ROOT/<version> for every name: the
         # Tilo runtime build, its Chromium engine, and the tilolang runtime.
