@@ -706,10 +706,10 @@ pub fn headless(options: Options) -> Session {
 /// the shell is 888 KB of source, and nextest starts a process for each test, so without it every
 /// test that opens a session compiles the shell again.
 ///
-/// It installs into the test environment's own store ([`tilo_test_env::TestHome`]'s sibling,
-/// `$XDG_DATA_HOME/tilo-apps`) and only there: a process outside the test environment compiles
-/// the fallback copy rather than write a person's store. A test that named a store of its own
-/// (`TILO_APPS_DATA_DIR`) keeps it, and installs the shell itself when it needs one.
+/// It installs into the test environment's own store (the one `$XDG_DATA_HOME/tilo-apps` names)
+/// and only there: a process outside the test environment compiles the fallback copy rather than
+/// write a person's store. A test that named a store of its own (`TILO_APPS_DATA_DIR`) keeps it,
+/// and installs the shell itself when it needs one.
 fn install_headless_shell() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {

@@ -67,6 +67,9 @@ apps = [
     "dep:launcher",
     "dep:tilo-ui-base",
     "dep:tilo-paths",
+    # A device's install compiles the machine code its apps run, which the runtime offers to
+    # tests (`compile_installed_at`): the feature that builds it.
+    "tilo-runtime/test-support",
 ]
 
 [lints]

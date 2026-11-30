@@ -13,6 +13,13 @@
 //! test, and each built the same packages again before its first line. Every process still
 //! installs the packages into a store of its own.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::too_many_lines,
+    reason = "test support: a package that does not build is the test's failure, and one builder describes a whole runtime bundle"
+)]
+
 use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
