@@ -72,7 +72,7 @@ fn a_window_on_another_device_is_said_not_shared_until_it_is_and_again_once_its_
     // The other shell lists the window as the workspace's layout does: as one that runs on its
     // device, before anything is shared.
     let mut viewer = member_minting_under(0xA2, showing(device(0xA1), APP, tab), 1);
-    let where_it_runs = "Notes runs on Framework";
+    let where_it_runs = "Notes on Framework";
     let named = Some((0xA1, "Framework"));
 
     // Nothing was heard of the window's device in the workspace.
@@ -164,7 +164,7 @@ fn a_window_this_device_asks_for_is_awaited_until_something_of_it_arrives() {
         (tab, "awaited"),
         named,
     );
-    assert!(shell_says(&viewer, "Notes runs on Framework"));
+    assert!(shell_says(&viewer, "Notes on Framework"));
     assert!(
         viewer.session.handle().peer_surface_tabs().is_empty(),
         "nothing of the window arrived"

@@ -1849,11 +1849,12 @@ fn a_member_the_workspace_lets_edit_shares_and_reaches_input() {
 
     // Its own stream reaches the host's shell: the window it shares is recorded there, waiting for
     // the tab the sender names. The host's shell shows no tab 4, so nothing decodes it here.
-    tell(&host, &member, page_start(4));
+    let shared_in = 4;
+    tell(&host, &member, page_start(shared_in));
     until(&mut host, &mut window, &mut member, |host, _, _| {
         rows(&shares(&host.session), "received")
             .first()
-            .is_some_and(|stream| stream["surface"].as_u64() == Some(991))
+            .is_some_and(|stream| stream["surface"].as_u64() == Some(shared_in))
     });
     assert_eq!(
         rows(&shares(&host.session), "received")
@@ -2741,17 +2742,26 @@ fn hosted(session: &Session, tab: u64) -> Option<String> {
 }
 
 /// Carry `from` 's governance to `to` 's shell, as the workspace's document carries it between the
-/// workspace's devices.
+/// workspace's devices: the grants it hands out, and the parts it shares with everyone, which a
+/// window's share is.
 fn carry_governance(from: &Session, to: &Session) {
-    let grants = from.handle().read(|tree| {
-        tree.workspaces
+    let (grants, shared) = from.handle().read(|tree| {
+        let grants = tree
+            .workspaces
             .iter()
             .flat_map(|workspace| workspace.policy.grants.clone())
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        let shared = tree
+            .workspaces
+            .iter()
+            .flat_map(|workspace| workspace.policy.everyone.clone())
+            .collect::<Vec<_>>();
+        (grants, shared)
     });
     let mut shell = to.handle().read(Clone::clone);
     for workspace in &mut shell.workspaces {
         workspace.policy.grants.clone_from(&grants);
+        workspace.policy.everyone.clone_from(&shared);
     }
     to.handle().replace_tree(shell);
 }
