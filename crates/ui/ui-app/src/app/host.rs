@@ -1435,14 +1435,27 @@ mod secret_capture_tests;
 /// The widgets under `widget` that still ask for their structure to be built again, by name: a
 /// composition that never settles names what it kept rebuilding.
 fn unsettled_widgets(widget: &mut dyn tilo_ui_base::widget::Widget, out: &mut Vec<String>) {
+    unsettled_widgets_below(widget, "", out);
+}
+
+fn unsettled_widgets_below(
+    widget: &mut dyn tilo_ui_base::widget::Widget,
+    path: &str,
+    out: &mut Vec<String>,
+) {
+    let here = if path.is_empty() {
+        widget.name().to_owned()
+    } else {
+        format!("{path} > {}", widget.name())
+    };
     if !matches!(
         widget.take_structure_change(),
         tilo_ui_base::widget::StructureChange::None
     ) {
-        out.push(widget.name().to_owned());
+        out.push(here.clone());
     }
     for child in widget.children_mut() {
-        unsettled_widgets(child, out);
+        unsettled_widgets_below(child, &here, out);
     }
 }
 

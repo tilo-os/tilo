@@ -3455,444 +3455,495 @@ view page_view(p: Page) {
                 }
             }
             content: {
-                stack {
-                    if not p.shared {
-                        ui.Banner(
-                            "Private window",
-                            message: "This window keeps nothing when it closes: no history, no sign-ins, and no cookies but the page's own.",
-                            kind: .info,
-                        )
-                    }
-                    if p.visitor {
-                        ui.Banner(
-                            "Not signed in",
-                            message: "An agent browses this page as any visitor would: none of your sign-ins, cookies or saved logins reach it.",
-                            kind: .info,
-                        )
-                    }
-                    if p.account_notice != "" {
-                        ui.Banner(p.account_notice, kind: .info)
-                    }
-                    stack(padding: .related) {
-                        ui.TextInput(
-                            bind: address,
-                            placeholder: if p.url == "" { "Address and search" } else { p.url },
-                            key: "l",
-                        ) {
-                            on changed(typed: Text): typed_address(p, typed)
-                            on blur: address_left(p)
-                            on submit(typed: Text): submit_address(p, typed).then(set(address, ""))
-                        }
-                        // What the bar offers follows the typing once it pauses, not every key.
-                        if settled != address {
-                            ui.Timer(after: 0.15, restart: address) {
-                                on tick: set(settled, address)
-                            }
-                        }
-                        ui.Button("Bookmark", icon: .star, role: .plain) {
-                            on press: bookmark(b, p.url, .some(p.title))
-                        }
-                        if is_store_page(p.url) {
-                            ui.Button("Add to Browser", icon: .puzzle, role: .plain) {
-                                on press: install_store_extension(p, p.url).then(list_extensions(p))
-                            }
-                        }
-                        ui.Button("Questions", icon: .triangle_alert, role: .plain) {
-                            on press: refresh_page(p)
-                        }
-                        page_menu(b, p, zoom, reading)
-                    }
-                    if let om = p.omnibox {
-                        stack(padding: .related) {
-                            ui.Section(if om.name == "" { "From the address" } else { om.name }) {
-                                for r in om.rows {
-                                    omnibox_row(p, r)
-                                }
-                            }
-                        }
-                    }
-                    if not p.buttons.is_empty() {
-                        row {
-                            for button in p.buttons {
-                                ui.Button(button_label(b, button), icon: .puzzle, role: .plain) {
-                                    on press: click_extension(p, button)
-                                }
-                            }
-                        }
-                    }
-                    for n in p.notices {
-                        stack(padding: .related) {
+                ui.Scroll(fill_height: true) {
+                    stack {
+                        if not p.shared {
                             ui.Banner(
-                                if n.title == "" { "Notification" } else { n.title },
-                                message: n.message,
+                                "Private window",
+                                message: "This window keeps nothing when it closes: no history, no sign-ins, and no cookies but the page's own.",
                                 kind: .info,
                             )
-                            row {
-                                for offered in n.buttons {
-                                    ui.Button(offered, role: .plain) {
-                                        on press: choose_extension_notice(
-                                            p,
-                                            n,
-                                            "{n.buttons.index_of(offered) ?? 0}",
-                                        )
-                                    }
+                        }
+                        if p.visitor {
+                            ui.Banner(
+                                "Not signed in",
+                                message: "An agent browses this page as any visitor would: none of your sign-ins, cookies or saved logins reach it.",
+                                kind: .info,
+                            )
+                        }
+                        if p.account_notice != "" {
+                            ui.Banner(p.account_notice, kind: .info)
+                        }
+                        stack(padding: .related) {
+                            ui.TextInput(
+                                bind: address,
+                                placeholder: if p.url == "" {
+                                    "Address and search"
+                                } else { p.url },
+                                key: "l",
+                            ) {
+                                on changed(typed: Text): typed_address(p, typed)
+                                on blur: address_left(p)
+                                on submit(typed: Text): submit_address(p, typed)
+                                    .then(set(address, ""))
+                            }
+                            // What the bar offers follows the typing once it pauses, not every key.
+                            if settled != address {
+                                ui.Timer(after: 0.15, restart: address) {
+                                    on tick: set(settled, address)
                                 }
-                                ui.Button("Dismiss", icon: .x, role: .plain) {
-                                    on press: dismiss_extension_notice(p, n)
+                            }
+                            ui.Button("Bookmark", icon: .star, role: .plain) {
+                                on press: bookmark(b, p.url, .some(p.title))
+                            }
+                            if is_store_page(p.url) {
+                                ui.Button("Add to Browser", icon: .puzzle, role: .plain) {
+                                    on press: install_store_extension(p, p.url)
+                                        .then(
+                                            list_extensions(p),
+                                        )
+                                }
+                            }
+                            ui.Button("Questions", icon: .triangle_alert, role: .plain) {
+                                on press: refresh_page(p)
+                            }
+                            page_menu(b, p, zoom, reading)
+                        }
+                        if let om = p.omnibox {
+                            stack(padding: .related) {
+                                ui.Section(
+                                    if om.name == "" { "From the address" } else { om.name },
+                                ) {
+                                    for r in om.rows {
+                                        omnibox_row(p, r)
+                                    }
                                 }
                             }
                         }
-                    }
-                    if address.trim() != "" {
-                        let found = suggestions(b, settled)
-                        if not found.is_empty() {
+                        if not p.buttons.is_empty() {
+                            row {
+                                for button in p.buttons {
+                                    ui.Button(
+                                        button_label(b, button),
+                                        icon: .puzzle,
+                                        role: .plain,
+                                    ) {
+                                        on press: click_extension(p, button)
+                                    }
+                                }
+                            }
+                        }
+                        for n in p.notices {
                             stack(padding: .related) {
-                                ui.Section("Suggestions") {
-                                    // Choosing one opens what it names, and the bar empties.
-                                    for s in found {
-                                        ui.ListRow(
-                                            title: s.title,
-                                            secondary: s.secondary,
-                                            icon: if s.kind == .bookmark {
-                                                .star
-                                            } else if s.kind == .search {
-                                                .search
-                                            } else { .clock },
-                                        ) {
-                                            on activate: navigate(p, s.url).then(set(address, ""))
+                                ui.Banner(
+                                    if n.title == "" { "Notification" } else { n.title },
+                                    message: n.message,
+                                    kind: .info,
+                                )
+                                row {
+                                    for offered in n.buttons {
+                                        ui.Button(offered, role: .plain) {
+                                            on press: choose_extension_notice(
+                                                p,
+                                                n,
+                                                "{n.buttons.index_of(offered) ?? 0}",
+                                            )
+                                        }
+                                    }
+                                    ui.Button("Dismiss", icon: .x, role: .plain) {
+                                        on press: dismiss_extension_notice(p, n)
+                                    }
+                                }
+                            }
+                        }
+                        if address.trim() != "" {
+                            let found = suggestions(b, settled)
+                            if not found.is_empty() {
+                                stack(padding: .related) {
+                                    ui.Section("Suggestions") {
+                                        // Choosing one opens what it names, and the bar empties.
+                                        for s in found {
+                                            ui.ListRow(
+                                                title: s.title,
+                                                secondary: s.secondary,
+                                                icon: if s.kind == .bookmark {
+                                                    .star
+                                                } else if s.kind == .search {
+                                                    .search
+                                                } else { .clock },
+                                            ) {
+                                                on activate: navigate(p, s.url)
+                                                    .then(
+                                                        set(address, ""),
+                                                    )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    if p.find_count > 0 {
-                        row(gap: .related, align: .center, padding: .related) {
-                            text("{p.find_at} of {p.find_count}", role: .caption, secondary: true)
-                            ui.Button(
-                                "Previous match",
-                                icon: .arrow_up,
-                                role: .plain,
-                                icon_only: true,
-                            ) {
-                                on press: find_in_page(p, p.find_text, forward: false, next: true)
-                            }
-                            ui.Button(
-                                "Next match",
-                                icon: .arrow_down,
-                                role: .plain,
-                                icon_only: true,
-                            ) {
-                                on press: find_in_page(p, p.find_text, next: true)
-                            }
-                            ui.Button("Clear the find", icon: .x, role: .plain, icon_only: true) {
-                                on press: find_in_page(p, "")
-                            }
-                        }
-                    }
-                    if p.loading and p.progress > 0.0 and p.progress < 1.0 {
-                        ui.ProgressBar(p.progress)
-                    }
-                    if failed != "" {
-                        ui.EmptyState(
-                            "This page could not be shown",
-                            message: failed,
-                            icon: .globe,
-                            error: true,
-                        ) {
-                            on act: set(failed, "")
-                        }
-                    } else {
-                        row(gap: .none, align: .stretch) {
-                            layers(fill: 1.0) {
-                                ui.WebView(
-                                    title: if p.title == "" { p.url } else { p.title },
-                                    uri: p.url,
-                                    pip: p.pip,
+                        if p.find_count > 0 {
+                            row(gap: .related, align: .center, padding: .related) {
+                                text(
+                                    "{p.find_at} of {p.find_count}",
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                                ui.Button(
+                                    "Previous match",
+                                    icon: .arrow_up,
+                                    role: .plain,
+                                    icon_only: true,
                                 ) {
-                                    on navigate(address: Text): went_to(p, address)
-                                        .then(
-                                            refresh_page(p),
-                                        )
-                                    on fail(why: Text): set(failed, why)
-                                    on picture_in_picture_closed: float_page_video(p, false)
+                                    on press: find_in_page(
+                                        p,
+                                        p.find_text,
+                                        forward: false,
+                                        next: true,
+                                    )
                                 }
-                                if let menu = p.menu {
-                                    ui.ContextMenu {
-                                        items: {
-                                            for row in menu.items {
-                                                if row.separator {
-                                                    ui.MenuSeparator {
-                                                    }
-                                                } else {
-                                                    ui.MenuItem(
-                                                        row.label,
-                                                        checked: .some(row.checked),
-                                                        disabled: row.disabled,
-                                                    ) {
-                                                        on choose: context_menu_action(
-                                                                p,
-                                                                menu.request,
-                                                                row.command,
-                                                            )
-                                                            .then(
-                                                                refresh_page(p),
-                                                            )
+                                ui.Button(
+                                    "Next match",
+                                    icon: .arrow_down,
+                                    role: .plain,
+                                    icon_only: true,
+                                ) {
+                                    on press: find_in_page(p, p.find_text, next: true)
+                                }
+                                ui.Button(
+                                    "Clear the find",
+                                    icon: .x,
+                                    role: .plain,
+                                    icon_only: true,
+                                ) {
+                                    on press: find_in_page(p, "")
+                                }
+                            }
+                        }
+                        if p.loading and p.progress > 0.0 and p.progress < 1.0 {
+                            ui.ProgressBar(p.progress)
+                        }
+                        if failed != "" {
+                            ui.EmptyState(
+                                "This page could not be shown",
+                                message: failed,
+                                icon: .globe,
+                                error: true,
+                            ) {
+                                on act: set(failed, "")
+                            }
+                        } else {
+                            row(gap: .none, align: .stretch) {
+                                layers(fill: 1.0) {
+                                    ui.WebView(
+                                        title: if p.title == "" { p.url } else { p.title },
+                                        uri: p.url,
+                                        pip: p.pip,
+                                    ) {
+                                        on navigate(address: Text): went_to(p, address)
+                                            .then(
+                                                refresh_page(p),
+                                            )
+                                        on fail(why: Text): set(failed, why)
+                                        on picture_in_picture_closed: float_page_video(p, false)
+                                    }
+                                    if let menu = p.menu {
+                                        ui.ContextMenu {
+                                            items: {
+                                                for row in menu.items {
+                                                    if row.separator {
+                                                        ui.MenuSeparator {
+                                                        }
+                                                    } else {
+                                                        ui.MenuItem(
+                                                            row.label,
+                                                            checked: .some(row.checked),
+                                                            disabled: row.disabled,
+                                                        ) {
+                                                            on choose: context_menu_action(
+                                                                    p,
+                                                                    menu.request,
+                                                                    row.command,
+                                                                )
+                                                                .then(
+                                                                    refresh_page(p),
+                                                                )
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            }
-                            if let panel = p.panel {
-                                stack(min: 18rem, max: 30rem, fill: 0.0, gap: .tight) {
-                                    row(gap: .related, align: .center) {
-                                        text(
-                                            panel_name(b, panel),
-                                            role: .label,
-                                            truncate: true,
-                                            fill: 1.0,
-                                        )
-                                        ui.Button("Close", icon: .x, role: .plain) {
-                                            on press: close_panel(p)
+                                if let panel = p.panel {
+                                    stack(min: 18rem, max: 30rem, fill: 0.0, gap: .tight) {
+                                        row(gap: .related, align: .center) {
+                                            text(
+                                                panel_name(b, panel),
+                                                role: .label,
+                                                truncate: true,
+                                                fill: 1.0,
+                                            )
+                                            ui.Button("Close", icon: .x, role: .plain) {
+                                                on press: close_panel(p)
+                                            }
                                         }
-                                    }
-                                    layers(fill: 1.0) {
-                                        ui.WebView(title: panel_name(b, panel), surface: "panel") {
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let ask = p.dialog {
-                        ui.ModalDialog(
-                            title: "This page asks",
-                            description: .some(ask.origin),
-                            open: true,
-                            primary: if ask.kind == "prompt" { "Send" } else { "Close" },
-                            secondary: if ask.kind == "alert" { .none } else { .some("Cancel") },
-                        ) {
-                            body: {
-                                ui.Text(ask.message)
-                                if ask.kind == "prompt" {
-                                    ui.Labelled("Your answer") {
-                                        ui.TextInput(bind: answer_text, autofocus: true) {
-                                        }
-                                    }
-                                }
-                            }
-                            on act_primary: answer_page_dialog(
-                                    p,
-                                    ask.request,
-                                    true,
-                                    .some(if ask.kind == "prompt" { answer_text } else { "" }),
-                                )
-                                .then(refresh_page(p))
-                            on dismiss: answer_page_dialog(p, ask.request, false)
-                                .then(refresh_page(p))
-                        }
-                    }
-                    if p.login_notice != "" {
-                        ui.Banner("Logins", message: p.login_notice, kind: .info)
-                    }
-                    if p.print_notice != "" {
-                        ui.Banner("Printing", message: p.print_notice, kind: .warning)
-                    }
-                    stack(padding: .related) {
-                        ui.Button("Find this page’s logins", icon: .key, role: .plain) {
-                            on press: discover_logins(p)
-                        }
-                        ui.Button("Saved logins", icon: .key, role: .plain) {
-                            on press: list_saved_logins(p)
-                        }
-                        if p.capture != "" {
-                            ui.Button("Save the login", icon: .check, role: .plain) {
-                                on press: save_login(p)
-                            }
-                        }
-                    }
-                    if not p.login_forms.is_empty() {
-                        stack(padding: .related) {
-                            ui.Section("Logins on this page") {
-                                for f in p.login_forms {
-                                    stack(padding: .related) {
-                                        ui.ListRow(
-                                            title: if f.username == "" {
-                                                login_kind_words(f.kind)
-                                            } else { f.username },
-                                            secondary: login_kind_words(f.kind),
-                                            mark: .key,
-                                        )
-                                        ui.Button("Save this login", icon: .key, role: .plain) {
-                                            on press: capture_login(p, f)
-                                        }
-                                        if let a = p.login_accounts.find(
-                                                x -> f.username != "" and x.username == f.username,
+                                        layers(fill: 1.0) {
+                                            ui.WebView(
+                                                title: panel_name(b, panel),
+                                                surface: "panel",
                                             ) {
-                                            ui.Button(
-                                                "Update the saved login",
-                                                icon: .refresh,
-                                                role: .plain,
-                                            ) {
-                                                on press: update_saved_login(p, f, a)
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    if not p.login_accounts.is_empty() {
-                        stack(padding: .related) {
-                            ui.Section("Saved logins") {
-                                for a in p.login_accounts {
-                                    stack(padding: .related) {
-                                        ui.ListRow(
-                                            title: a.username,
-                                            secondary: if a.own {
-                                                "Saved by Browser in your vault"
-                                            } else { "In your vault: fills once you allow it" },
-                                            mark: .key,
-                                        )
-                                        if let f = p.login_forms.find(x -> true) {
-                                            ui.Button("Fill", icon: .key, role: .plain) {
-                                                on press: fill_saved_login(p, f, a)
-                                            }
-                                        }
-                                        ui.Button("Delete", icon: .trash, role: .plain) {
-                                            on press: delete_saved_login(p, a)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    stack(padding: .related) {
-                        ui.Section("Extensions") {
-                            if b.extension_notice != "" {
-                                ui.Banner("Extensions", message: b.extension_notice, kind: .info)
-                            }
-                            ui.Button(
-                                "Read the installed extensions",
-                                icon: .puzzle,
-                                role: .plain,
+                        if let ask = p.dialog {
+                            ui.ModalDialog(
+                                title: "This page asks",
+                                description: .some(ask.origin),
+                                open: true,
+                                primary: if ask.kind == "prompt" { "Send" } else { "Close" },
+                                secondary: if ask.kind == "alert" {
+                                    .none
+                                } else { .some("Cancel") },
                             ) {
-                                on press: list_extensions(p)
-                            }
-                            for e in b.extensions {
-                                stack(padding: .related) {
-                                    ui.ListRow(
-                                        title: e.name,
-                                        secondary: if e.enabled {
-                                            "On ({e.version})"
-                                        } else { "Off ({e.version})" },
-                                        mark: .puzzle,
+                                body: {
+                                    ui.Text(ask.message)
+                                    if ask.kind == "prompt" {
+                                        ui.Labelled("Your answer") {
+                                            ui.TextInput(bind: answer_text, autofocus: true) {
+                                            }
+                                        }
+                                    }
+                                }
+                                on act_primary: answer_page_dialog(
+                                        p,
+                                        ask.request,
+                                        true,
+                                        .some(if ask.kind == "prompt" { answer_text } else { "" }),
                                     )
-                                    if e.description != "" {
-                                        ui.Text(e.description)
+                                    .then(refresh_page(p))
+                                on dismiss: answer_page_dialog(p, ask.request, false)
+                                    .then(refresh_page(p))
+                            }
+                        }
+                        if p.login_notice != "" {
+                            ui.Banner("Logins", message: p.login_notice, kind: .info)
+                        }
+                        if p.print_notice != "" {
+                            ui.Banner("Printing", message: p.print_notice, kind: .warning)
+                        }
+                        stack(padding: .related) {
+                            ui.Button("Find this page’s logins", icon: .key, role: .plain) {
+                                on press: discover_logins(p)
+                            }
+                            ui.Button("Saved logins", icon: .key, role: .plain) {
+                                on press: list_saved_logins(p)
+                            }
+                            if p.capture != "" {
+                                ui.Button("Save the login", icon: .check, role: .plain) {
+                                    on press: save_login(p)
+                                }
+                            }
+                        }
+                        if not p.login_forms.is_empty() {
+                            stack(padding: .related) {
+                                ui.Section("Logins on this page") {
+                                    for f in p.login_forms {
+                                        stack(padding: .related) {
+                                            ui.ListRow(
+                                                title: if f.username == "" {
+                                                    login_kind_words(f.kind)
+                                                } else { f.username },
+                                                secondary: login_kind_words(f.kind),
+                                                mark: .key,
+                                            )
+                                            ui.Button("Save this login", icon: .key, role: .plain) {
+                                                on press: capture_login(p, f)
+                                            }
+                                            if let a = p.login_accounts.find(
+                                                    x -> f.username != ""
+                                                        and x.username == f.username,
+                                                ) {
+                                                ui.Button(
+                                                    "Update the saved login",
+                                                    icon: .refresh,
+                                                    role: .plain,
+                                                ) {
+                                                    on press: update_saved_login(p, f, a)
+                                                }
+                                            }
+                                        }
                                     }
-                                    if e.permissions != "" {
-                                        ui.Text("May use {e.permissions}")
+                                }
+                            }
+                        }
+                        if not p.login_accounts.is_empty() {
+                            stack(padding: .related) {
+                                ui.Section("Saved logins") {
+                                    for a in p.login_accounts {
+                                        stack(padding: .related) {
+                                            ui.ListRow(
+                                                title: a.username,
+                                                secondary: if a.own {
+                                                    "Saved by Browser in your vault"
+                                                } else { "In your vault: fills once you allow it" },
+                                                mark: .key,
+                                            )
+                                            if let f = p.login_forms.find(x -> true) {
+                                                ui.Button("Fill", icon: .key, role: .plain) {
+                                                    on press: fill_saved_login(p, f, a)
+                                                }
+                                            }
+                                            ui.Button("Delete", icon: .trash, role: .plain) {
+                                                on press: delete_saved_login(p, a)
+                                            }
+                                        }
                                     }
+                                }
+                            }
+                        }
+                        stack(padding: .related) {
+                            ui.Section("Extensions") {
+                                if b.extension_notice != "" {
+                                    ui.Banner(
+                                        "Extensions",
+                                        message: b.extension_notice,
+                                        kind: .info,
+                                    )
+                                }
+                                ui.Button(
+                                    "Read the installed extensions",
+                                    icon: .puzzle,
+                                    role: .plain,
+                                ) {
+                                    on press: list_extensions(p)
+                                }
+                                for e in b.extensions {
+                                    stack(padding: .related) {
+                                        ui.ListRow(
+                                            title: e.name,
+                                            secondary: if e.enabled {
+                                                "On ({e.version})"
+                                            } else { "Off ({e.version})" },
+                                            mark: .puzzle,
+                                        )
+                                        if e.description != "" {
+                                            ui.Text(e.description)
+                                        }
+                                        if e.permissions != "" {
+                                            ui.Text("May use {e.permissions}")
+                                        }
+                                        ui.Button(
+                                            if e.enabled {
+                                                "Turn the extension off"
+                                            } else { "Turn the extension on" },
+                                            icon: .check,
+                                            role: .plain,
+                                        ) {
+                                            on press: enable_extension(p, e)
+                                                .then(
+                                                    list_extensions(p),
+                                                )
+                                        }
+                                        ui.Button("Remove", icon: .trash, role: .plain) {
+                                            on press: remove_extension(p, e)
+                                                .then(
+                                                    list_extensions(p),
+                                                )
+                                        }
+                                    }
+                                }
+                                stack(padding: .related) {
                                     ui.Button(
-                                        if e.enabled {
-                                            "Turn the extension off"
-                                        } else { "Turn the extension on" },
-                                        icon: .check,
+                                        "Install from a file",
+                                        icon: .file_plus,
                                         role: .plain,
                                     ) {
-                                        on press: enable_extension(p, e).then(list_extensions(p))
+                                        on press: file
+                                            .choose(
+                                                install_extension(p),
+                                            )
+                                            .then(
+                                                list_extensions(p),
+                                            )
                                     }
-                                    ui.Button("Remove", icon: .trash, role: .plain) {
-                                        on press: remove_extension(p, e).then(list_extensions(p))
+                                    ui.TextInput(
+                                        bind: store_link,
+                                        placeholder: "Link to a Chrome Web Store extension",
+                                        key: "e",
+                                    )
+                                    ui.Button("Add from the store", icon: .puzzle, role: .plain) {
+                                        on press: install_store_extension(p, store_link)
+                                            .then(
+                                                list_extensions(p),
+                                            )
                                     }
-                                }
-                            }
-                            stack(padding: .related) {
-                                ui.Button("Install from a file", icon: .file_plus, role: .plain) {
-                                    on press: file
-                                        .choose(
-                                            install_extension(p),
-                                        )
-                                        .then(
-                                            list_extensions(p),
-                                        )
-                                }
-                                ui.TextInput(
-                                    bind: store_link,
-                                    placeholder: "Link to a Chrome Web Store extension",
-                                    key: "e",
-                                )
-                                ui.Button("Add from the store", icon: .puzzle, role: .plain) {
-                                    on press: install_store_extension(p, store_link)
-                                        .then(
-                                            list_extensions(p),
-                                        )
-                                }
-                                ui.Button("Check for updates", icon: .refresh, role: .plain) {
-                                    on press: update_extensions(p).then(list_extensions(p))
+                                    ui.Button("Check for updates", icon: .refresh, role: .plain) {
+                                        on press: update_extensions(p).then(list_extensions(p))
+                                    }
                                 }
                             }
                         }
-                    }
-                    if let site = p.site {
-                        stack(padding: .related) {
-                            ui.Section("Site information") {
-                                ui.ListRow(
-                                    title: site.origin,
-                                    secondary: security_words(site.security),
-                                    mark: .shield,
-                                )
-                                ui.ListRow(
-                                    title: "Requests blocked",
-                                    secondary: "{site.blocked}",
-                                    mark: .shield,
-                                )
-                                if site.issuer != "" {
+                        if let site = p.site {
+                            stack(padding: .related) {
+                                ui.Section("Site information") {
                                     ui.ListRow(
-                                        title: "Certificate",
-                                        secondary: site.issuer,
-                                        mark: .lock,
+                                        title: site.origin,
+                                        secondary: security_words(site.security),
+                                        mark: .shield,
                                     )
-                                }
-                                for permission in site.permissions {
-                                    ui.Text(permission_line(permission))
-                                }
-                                stack(padding: .related) {
-                                    ui.Button("Clear this site's data", icon: .trash) {
-                                        on press: clear_site_data(p)
+                                    ui.ListRow(
+                                        title: "Requests blocked",
+                                        secondary: "{site.blocked}",
+                                        mark: .shield,
+                                    )
+                                    if site.issuer != "" {
+                                        ui.ListRow(
+                                            title: "Certificate",
+                                            secondary: site.issuer,
+                                            mark: .lock,
+                                        )
                                     }
-                                    ui.Button("Block what this site asks for", icon: .shield) {
-                                        on press: block_site_permissions(p)
+                                    for permission in site.permissions {
+                                        ui.Text(permission_line(permission))
                                     }
-                                    if site.can_reset {
-                                        ui.Button("Let the site ask again", icon: .refresh) {
-                                            on press: ask_site_permissions_again(p)
+                                    stack(padding: .related) {
+                                        ui.Button("Clear this site's data", icon: .trash) {
+                                            on press: clear_site_data(p)
+                                        }
+                                        ui.Button("Block what this site asks for", icon: .shield) {
+                                            on press: block_site_permissions(p)
+                                        }
+                                        if site.can_reset {
+                                            ui.Button("Let the site ask again", icon: .refresh) {
+                                                on press: ask_site_permissions_again(p)
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    if not b.downloads.is_empty() {
-                        stack(padding: .group) {
-                            ui.Section("Downloads") {
-                                for d in b.downloads {
-                                    download_row(p, d)
-                                }
-                                ui.Button("Cancel every download", icon: .x, role: .plain) {
-                                    on press: cancel_all_downloads()
+                        if not b.downloads.is_empty() {
+                            stack(padding: .group) {
+                                ui.Section("Downloads") {
+                                    for d in b.downloads {
+                                        download_row(p, d)
+                                    }
+                                    ui.Button("Cancel every download", icon: .x, role: .plain) {
+                                        on press: cancel_all_downloads()
+                                    }
                                 }
                             }
                         }
-                    }
-                    if not p.steps.is_empty() {
-                        stack(padding: .group) {
-                            ui.Section("What was done") {
-                                for s in p.steps {
-                                    step_row(s)
+                        if not p.steps.is_empty() {
+                            stack(padding: .group) {
+                                ui.Section("What was done") {
+                                    for s in p.steps {
+                                        step_row(s)
+                                    }
                                 }
                             }
                         }

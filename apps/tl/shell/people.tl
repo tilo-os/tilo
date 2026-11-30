@@ -1482,8 +1482,18 @@ view wave_notice() {
 /// clears it when its moment is over.
 view arrival_notice(terse: Bool) {
     let board = device.people
+    // A narrow bar gives the news the clock's room, and the clock's size is a time's: there the
+    // news stands as the one face of whoever came, named by what it says to assistive technology,
+    // rather than widening the bar past its window.
     if board.arrived_seen != "" {
-        ui.Button(board.arrived_seen, icon: .eye, size: .small, role: .plain, live: .polite) {
+        ui.Button(
+            board.arrived_seen,
+            icon: .eye,
+            icon_only: terse,
+            size: .small,
+            role: .plain,
+            live: .polite,
+        ) {
             on press: device.show_person(device.people, person: "self")
         }
     } else if not board.arrived.is_empty() {
@@ -1500,14 +1510,36 @@ view arrival_notice(terse: Bool) {
         // Whoever nobody named reads as "Someone" here, as a roster row names them: their face is
         // still theirs, found by the person they are and not by the name they arrived with.
         let arriving = board.arrived_keys.first() ?? ""
-        let shown = if terse { short } else { label }
-        let said = if terse { label } else { "" }
         if let face = face_arriving(board, arriving) {
-            ui.Chip(shown, faces: [face], tone: .success, live: .polite, description: said) {
+            if terse {
+                ui.Button(
+                    label,
+                    faces: [face],
+                    icon_only: true,
+                    size: .small,
+                    role: .plain,
+                    live: .polite,
+                ) {
+                    on press: device.show(device.people)
+                }
+            } else {
+                ui.Chip(label, faces: [face], tone: .success, live: .polite) {
+                    on press: device.show(device.people)
+                }
+            }
+        } else if terse {
+            ui.Button(
+                label,
+                icon: .users,
+                icon_only: true,
+                size: .small,
+                role: .plain,
+                live: .polite,
+            ) {
                 on press: device.show(device.people)
             }
         } else {
-            ui.Chip(shown, icon: .users, tone: .success, live: .polite, description: said) {
+            ui.Chip(label, icon: .users, tone: .success, live: .polite) {
                 on press: device.show(device.people)
             }
         }

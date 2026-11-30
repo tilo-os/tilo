@@ -303,11 +303,16 @@ fn room_height(taffy: &TaffyTree<()>, node: NodeId) -> Option<f32> {
     loop {
         let held = taffy.layout(current).ok()?;
         // A box that sizes itself to what it holds offers a panel no ceiling: the room is the
-        // first box over it whose height comes from somewhere else, or the window itself.
+        // first box over it whose height comes from somewhere else, or the window itself. A box
+        // pinned to both edges of what holds it takes that box's height, as a laid-out layer's
+        // child does, even though its own style names no height.
         let given = taffy.style(current).is_ok_and(|style| {
             style.size.height != taffy::Dimension::auto()
                 || style.flex_grow > 0.0
                 || matches!(style.align_self, Some(taffy::AlignSelf::Stretch))
+                || (style.position == taffy::Position::Absolute
+                    && style.inset.top != taffy::LengthPercentageAuto::auto()
+                    && style.inset.bottom != taffy::LengthPercentageAuto::auto())
         });
         if given || taffy.parent(current).is_none() {
             return Some((held.size.height - held.padding.top - held.padding.bottom).max(0.0));
