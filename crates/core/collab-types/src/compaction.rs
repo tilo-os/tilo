@@ -503,7 +503,14 @@ impl SealedCheckpoint {
         if !is_sealed_checkpoint(op) {
             return Err(CompactionError::InvalidSealed("not a sealed checkpoint"));
         }
-        from_canonical_bytes(&op.payload).map_err(CompactionError::Malformed)
+        match from_canonical_bytes(&op.payload) {
+            Ok(checkpoint) => Ok(checkpoint),
+            Err(_) if is_bare_envelope(&op.payload) => Ok(Self {
+                floors: Vec::new(),
+                ciphertext: op.payload.clone(),
+            }),
+            Err(error) => Err(CompactionError::Malformed(error)),
+        }
     }
 
     /// The last write of `author` the checkpoint `op` holds, 0 for none,
@@ -517,15 +524,31 @@ impl SealedCheckpoint {
             return Err(CompactionError::InvalidSealed("not a sealed checkpoint"));
         }
         // The floors come first in its encoding, the snapshot after them.
-        let (floors, _) = postcard::take_from_bytes::<Vec<(Ed25519PublicKey, u64)>>(&op.payload)
-            .map_err(|error| {
-                CompactionError::Malformed(CanonicalError::Deserialize(error.to_string()))
-            })?;
+        let floors = match postcard::take_from_bytes::<Vec<(Ed25519PublicKey, u64)>>(&op.payload) {
+            Ok((floors, _)) => floors,
+            Err(_) if is_bare_envelope(&op.payload) => return Ok(0),
+            Err(error) => {
+                return Err(CompactionError::Malformed(CanonicalError::Deserialize(
+                    error.to_string(),
+                )));
+            }
+        };
         Ok(floors
             .iter()
             .find(|(held, _)| held == author)
             .map_or(0, |(_, seq)| *seq))
     }
+}
+
+/// The first bytes of every content-key envelope (`tilo_seal::envelope::MAGIC` and its format
+/// version).
+const ENVELOPE_PREFIX: &[u8] = b"TSEAL\x01";
+
+/// Whether `payload` is a checkpoint written before checkpoints named the writes they hold: the
+/// sealed snapshot alone, an envelope from its first byte. A checkpoint that names its floors
+/// decodes as one first, so this is asked only of a payload that does not.
+fn is_bare_envelope(payload: &[u8]) -> bool {
+    payload.starts_with(ENVELOPE_PREFIX)
 }
 
 /// Whether `op` is a sealed checkpoint: a change whose content-key retention
@@ -878,6 +901,49 @@ mod tests {
                 assert!(SealedCompaction::parse(&op).is_err(), "{why} parses");
                 assert!(sealed_ciphertext(&op).is_err(), "{why} opens");
             }
+        }
+    }
+
+    tilo_test_env::scenario! {
+        /// A checkpoint written before checkpoints named the writes they hold carries its sealed
+        /// snapshot alone: it still opens, holding no author's floor, and anything else that does
+        /// not decode is refused.
+        fn a_checkpoint_from_before_floors_still_opens;
+
+        phase a_bare_checkpoint_opens_whole;
+        {
+            let mut envelope = b"TSEAL\x01\x01\x01".to_vec();
+            envelope.extend((0..1200_u16).map(|byte| byte.to_le_bytes()[0]));
+            let op = sealed_op(envelope.clone(), OpKind::Change, ContentRetention::Checkpoint);
+            let checkpoint =
+                SealedCheckpoint::parse(&op).expect("the bare snapshot is the checkpoint");
+            assert!(checkpoint.floors.is_empty(), "it names no author's floor");
+            assert_eq!(checkpoint.ciphertext, envelope);
+            assert_eq!(sealed_ciphertext(&op).unwrap().as_ref(), envelope.as_slice());
+            assert_eq!(SealedCheckpoint::floor_of(&op, &op.author).unwrap(), 0);
+        }
+
+        phase a_checkpoint_naming_floors_reads_as_written;
+        {
+            let author = dummy_op(1).author;
+            let written = SealedCheckpoint::new([(author, 7)], b"TSEAL\x01sealed".to_vec());
+            let op = sealed_op(
+                written.encode().unwrap(),
+                OpKind::Change,
+                ContentRetention::Checkpoint,
+            );
+            assert_eq!(SealedCheckpoint::parse(&op).unwrap(), written);
+            assert_eq!(SealedCheckpoint::floor_of(&op, &author).unwrap(), 7);
+        }
+
+        phase other_payloads_are_refused;
+        {
+            let op = sealed_op(vec![0x54, 1, 2, 3], OpKind::Change, ContentRetention::Checkpoint);
+            assert!(matches!(
+                SealedCheckpoint::parse(&op),
+                Err(CompactionError::Malformed(_))
+            ));
+            assert!(SealedCheckpoint::floor_of(&op, &op.author).is_err());
         }
     }
 }
