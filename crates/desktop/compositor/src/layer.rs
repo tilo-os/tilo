@@ -589,13 +589,16 @@ impl State {
     }
 
     /// Where the session's layer surface `namespace` stands now, in logical layout coordinates:
-    /// the size its app asked for inside the room it was given. `None` before it stands anywhere.
+    /// where its client has drawn it, which is where the person sees it and where the pointer
+    /// aimed at it lands. A surface whose page asked for another size than it has drawn yet
+    /// stands where its last frame is, never where the larger room it will fill begins. `None`
+    /// before it stands anywhere.
     pub(crate) fn layer_rect(&self, namespace: &str) -> Option<Rectangle<i32, Logical>> {
         self.layers
             .surfaces
             .iter()
             .find(|placed| placed.namespace == namespace && placed.output.is_some())
-            .map(|placed| placed.rect)
+            .map(|placed| placed.drawn)
             .filter(|rect| rect.size.w > 0 && rect.size.h > 0)
     }
 

@@ -557,3 +557,84 @@ fn a_placed_surface_holding_its_sized_frame_shows_at_once() {
         "and it does wait for one"
     );
 }
+
+/// A panel that rests on the bottom edge of its room asks for a taller page than it has drawn.
+/// Until that frame comes, the person sees the frame it drew, hung on the same bottom edge, and
+/// the session publishes the panel there: the pointer aimed at the published rectangle lands on
+/// the panel exactly where its pixels are, never in the room its taller page would begin in.
+#[test]
+fn a_panel_asking_a_taller_page_is_published_where_its_frame_is_drawn() {
+    const PANEL: [u8; 4] = [255, 255, 0, 255];
+    let mut compositor = headless();
+    let mut panel = TestClient::connect_trusted(&mut compositor);
+    pump(&mut compositor, &mut [&mut panel], |_, clients| {
+        clients[0].seen.layer_shell.is_some() && clients[0].seen.pointer.is_some()
+    });
+    let (surface, layer) = panel.layer_surface(
+        zwlr_layer_shell_v1::Layer::Overlay,
+        zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Left,
+        (380, 336),
+        0,
+        zwlr_layer_surface_v1::KeyboardInteractivity::None,
+    );
+    pump(&mut compositor, &mut [&mut panel], |_, clients| {
+        clients[0].seen.layer_size == Some((380, 336))
+    });
+    // The session hangs it by the bottom of the room it opens in, as it hangs a panel it edits
+    // under.
+    compositor.place_layer_in("test", Some((40, 32, 380, 440)), true);
+    panel.show(380, 336, PANEL);
+    pump(&mut compositor, &mut [&mut panel], |_, _| true);
+    assert_eq!(
+        compositor.layer_rect("test"),
+        Some((40, 136, 380, 336)),
+        "the panel stands on the room's bottom edge"
+    );
+
+    // Its page asks to be taller, and the client is configured for the room it will take: its
+    // frame at that size has not come yet.
+    layer.set_size(380, 408);
+    surface.commit();
+    pump(&mut compositor, &mut [&mut panel], |_, clients| {
+        clients[0].seen.layer_size == Some((380, 408))
+    });
+    assert_eq!(
+        compositor.layer_rect("test"),
+        Some((40, 136, 380, 336)),
+        "the person sees the 336-tall frame it is drawn at, and the panel is published there, \
+         not 72 pixels higher where its taller page will begin"
+    );
+
+    // The pointer reaches the panel where it is published: inside the band of its frame, and not
+    // in the 72 pixels the taller page would have claimed above it.
+    compositor
+        .input(InputEvent::PointerMotion { x: 230.0, y: 300.0 })
+        .unwrap();
+    pump(&mut compositor, &mut [&mut panel], |_, clients| {
+        clients[0].seen.pointer_inside
+    });
+    assert!(
+        panel.seen.pointer_inside,
+        "the pointer is on the panel where it is drawn"
+    );
+    compositor
+        .input(InputEvent::PointerMotion { x: 230.0, y: 100.0 })
+        .unwrap();
+    pump(&mut compositor, &mut [&mut panel], |_, clients| {
+        !clients[0].seen.pointer_inside
+    });
+    assert!(
+        !panel.seen.pointer_inside,
+        "the room above the panel's frame is nobody's panel"
+    );
+
+    // And what the session draws agrees with both: the frame's pixels, never the taller page's.
+    compositor.draw_frame().expect("a frame");
+    let frame = compositor.screenshot("HEADLESS-1").unwrap();
+    assert_eq!(
+        frame.pixel(230, 100),
+        Some(BACKGROUND),
+        "above the panel's frame"
+    );
+    assert_eq!(frame.pixel(230, 300), Some(PANEL), "the panel's frame");
+}

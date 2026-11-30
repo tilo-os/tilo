@@ -2980,8 +2980,8 @@ impl Compositor {
     }
 
     /// Where the session's layer surface `namespace` stands now (`x, y, w, h` , logical layout
-    /// coordinates): a panel that fits its content is as tall as its page. `None` before it
-    /// stands anywhere.
+    /// coordinates): where its app has drawn it, which is where the person sees it and where the
+    /// pointer lands, never the room its next page will fill. `None` before it stands anywhere.
     #[must_use]
     pub fn layer_rect(&self, namespace: &str) -> Option<(i32, i32, i32, i32)> {
         self.data
