@@ -98,10 +98,15 @@ pub mod widget {
     pub use tilo_ui_chrome::widget::*;
     pub use tilo_ui_controls::widget::*;
     /// The widgets' test-only internals, the toolkit's and the controls'.
-    #[cfg(feature = "test-support")]
+    ///
+    /// The module is named in every build, empty without this crate's test support, so the globs
+    /// above never re-export the two `internals` of their own: a build can carry the toolkits'
+    /// test support while this crate's is off.
     #[doc(hidden)]
     pub mod internals {
+        #[cfg(feature = "test-support")]
         pub use tilo_ui::widget::internals::*;
+        #[cfg(feature = "test-support")]
         pub use tilo_ui_controls::widget::internals::*;
     }
     #[cfg(feature = "model")]
