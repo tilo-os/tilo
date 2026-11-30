@@ -3195,27 +3195,12 @@ fn a_chosen_action_runs_at_the_app_and_the_task_offers_its_own() {
 }
 
 /// Whether the page of the task the window has open, beside its list, shows the task's box
-/// checked.
+/// checked: the box the window draws, as a person sees it, rather than the key its composed
+/// tree names the control by.
 fn the_opened_tasks_box_is_checked(session: &mut Session) -> bool {
-    fn boxes(node: &tilo_app_window::UiNode, out: &mut Vec<String>) {
-        if node.kind == "ui.Checkbox" && node.key.starts_with(tilo_app_window::shell::DETAIL) {
-            out.push(node.key.clone());
-        }
-        for child in &node.children {
-            boxes(child, out);
-        }
-    }
-    let view = session.hosted().view().expect("the window is connected");
-    let mut keys = Vec::new();
-    if let Some(shown) = view.composed() {
-        boxes(shown, &mut keys);
-    }
-    keys.iter().any(|key| {
-        matches!(
-            view.bound_value(key),
-            Some(tilo_app_window::Value::Bool(true))
-        )
-    })
+    let mut found = Vec::new();
+    boxes(session.window.root(), &mut found);
+    found.iter().any(|(_, marked)| *marked)
 }
 
 /// The window's command palette as captured, when shots are asked for with
