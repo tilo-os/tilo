@@ -313,15 +313,8 @@ tilo-wasm-aot = { path = "../../platform/tilo-wasm-aot", features = ["compile"] 
 # included: the files crate this daemon links already carries fuser for both, and the daemon
 # refuses to show the folder when the kernel has no /dev/fuse at run time.
 fuser.workspace = true
-
-[target.'cfg(all(target_os = "linux", not(target_env = "musl")))'.dependencies]
-# The render broker this daemon serves while no session does, and the render service its
-# executable runs as: a tilolang window draws through it on another desktop's display too. The
-# static musl release links no libgbm (a Linux machine's is the distribution's, not a static
-# one), so there it serves no render broker and starts no windowless render service.
-tilo-render-service = { path = "../../desktop/render-service" }
 # The desktop's daemon runs the checks its projects' hosts approved, and a check's commands are
-# ush's own: a device with no Linux shell to run them with carries none of it.
+# ush's own: a Linux device runs them on a static build as on a glibc one.
 ush = { path = "../../vm/ush", features = ["quic"] }
 # The environment record a workspace's machine is: the daemon reads the records its workspace
 # keeps as any other record of it, and publishes them to the apps it serves.
@@ -335,6 +328,13 @@ tilo-dialogs = { path = "../../platform/tilo-dialogs" }
 # The workspace's trust list as a launch is handed it, and as a task's programs read it from
 # the desktop.
 tilo-control = { path = "../../desktop/control-cli" }
+
+[target.'cfg(all(target_os = "linux", not(target_env = "musl")))'.dependencies]
+# The render broker this daemon serves while no session does, and the render service its
+# executable runs as: a tilolang window draws through it on another desktop's display too. The
+# static musl release links no libgbm (a Linux machine's is the distribution's, not a static
+# one), so there it serves no render broker and starts no windowless render service.
+tilo-render-service = { path = "../../desktop/render-service" }
 
 # App Sandbox or Seatbelt: how every app launches on stock macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
