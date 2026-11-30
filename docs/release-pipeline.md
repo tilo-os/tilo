@@ -68,6 +68,29 @@ set it published, and the other architecture's set is published by a dispatch on
 of it. An image never installs from another architecture's set, and never signs one that
 is not published.
 
+## Cutting and stabilizing a release (`main` → `stable`)
+
+`main` is the unstable integration branch: commits land continuously and only fast, affected checks
+run on every push. Releases are never cut directly from an unverified `main` head; they go through
+the `stable` branch:
+
+1. **Pick a candidate from `main`**: run `t main --repo tilo` and `t stable --repo tilo` to see
+   how far `stable` lags `main` and which recent commits have the cleanest verdict. Exclude known-bad
+   commits with `t stable exclude <commit> --reason "..."` when needed.
+2. **Verify the candidate before moving `stable`**: run `t stable verify <commit>` to run the
+   candidate's missing checks (including the `on = ["idle", "stable"]` release-grade suites) without
+   blocking `main`.
+3. **Cut or advance `stable` and stabilize**: branch or merge the candidate onto `stable`. Every
+   push to `stable` runs all `on = ["stable"]` checks in `t.toml` (`t` never moves `stable`
+   automatically). Fix release blockers directly on `stable` until every required check is green.
+4. **Tag and publish from `stable`**: tag `vX.Y.Z` on the green `stable` commit (or dispatch
+   component releases with `t dispatch <check> --ref stable ... --publish`).
+5. **Port stabilization fixes back to `main`**: cherry-pick or merge every fix made on `stable`
+   back onto `main` so the next release does not regress.
+
+Note: `t stable --repo tilo` requires `stable = "stable"` under `[[repo]] name = "tilo"` in
+`tilo/infra` (`clusters/prod/apps/t-staging-aws/config.sops.yaml`).
+
 ## Fast validation versus release checks
 
 Pull requests use the cheapest job that proves the affected boundary:
