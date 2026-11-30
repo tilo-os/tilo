@@ -831,6 +831,12 @@ impl Spawner {
         }
     }
 
+    /// Whether the launch `id` still runs.
+    #[must_use]
+    pub fn runs(&self, id: u64) -> bool {
+        running(&self.running).contains_key(&id)
+    }
+
     /// End the launch `id` as a logout would; its end is reported as any other.
     pub fn end_one(&self, id: u64) {
         if let Some(app) = running(&self.running).get(&id) {

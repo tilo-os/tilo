@@ -59,6 +59,11 @@ struct Held {
 }
 
 impl Apps {
+    /// Where the person is asked about an app before it first starts, once the session lent it.
+    pub(super) fn questions(&self) -> Option<AskSender> {
+        self.reach.questions.borrow().clone()
+    }
+
     /// Lend where the person is asked what an app may reach before it first starts.
     pub(crate) fn lend_questions(&self, questions: AskSender) {
         *self.reach.questions.borrow_mut() = Some(questions);

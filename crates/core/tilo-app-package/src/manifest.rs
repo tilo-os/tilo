@@ -98,6 +98,14 @@ impl Native {
     pub fn program_for(&self, target: &str) -> Option<&std::path::Path> {
         self.programs.get(target).map(PathBuf::as_path)
     }
+
+    /// The Rust target a native part runs as on this machine, `None` where none runs: Linux
+    /// alone. macOS's launcher runs no package's own program yet, and Android runs no program
+    /// that is not in its APK.
+    #[must_use]
+    pub fn host_target() -> Option<String> {
+        cfg!(target_os = "linux").then(|| format!("{}-unknown-linux-gnu", std::env::consts::ARCH))
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

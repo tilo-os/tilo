@@ -424,6 +424,15 @@ impl Links {
         start_alone(alone);
     }
 
+    /// Whether a process of `app` serves `workspace` here, running or starting: what a part of
+    /// the app that lives only while its windows do follows.
+    #[must_use]
+    pub fn serves(&self, app: &str, workspace: &str) -> bool {
+        self.links()
+            .get(&key(app, workspace))
+            .is_some_and(serves_invocations)
+    }
+
     /// Reserve the link of a process about to start for `app` in `workspace`
     /// with no window: `None` when a process of the app there can take
     /// invocations already ([`serves_invocations`]), running or starting, and

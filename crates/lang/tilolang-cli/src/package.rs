@@ -1542,8 +1542,11 @@ fn assembled(
         // The package's native part, built for this machine's target and carried in the payload
         // beside the module: the manifest names it, so it is signed with the package.
         if let Some(native) = package.source.native_crate() {
-            let built = tilolang::carried_native::build(&package.dir.join(&native))
-                .map_err(|why| format!("{}: {why}", package.dir.display()))?;
+            let built = tilolang::carried_native::build(
+                &package.dir.join(&native),
+                tilo_app_package::manifest::Native::host_target(),
+            )
+            .map_err(|why| format!("{}: {why}", package.dir.display()))?;
             let path = built.payload_path();
             let _ = write!(
                 manifest,

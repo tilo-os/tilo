@@ -81,6 +81,11 @@ pub struct RunArgs {
     /// Launch this package's headless entrypoint as a desktop-managed service.
     #[arg(long, conflicts_with_all = ["wayland_socket", "open", "open_uri"])]
     pub service: bool,
+    /// Launch this package's native part, its program for this machine's target, in place of
+    /// its entrypoint: only with the person's `native` answer in `--capabilities`
+    /// (`LaunchMode::Native`).
+    #[arg(long, conflicts_with_all = ["service", "open", "open_uri", "tilolang_connector"])]
+    pub native: bool,
     /// A tilolang app's connector for the origin named (`imap`), not a window: the process the
     /// session runs for an app whose types hold an outside service's resources, with the socket its
     /// instances attach over (`LaunchOptions::tilolang_connector`).
@@ -182,6 +187,9 @@ impl RunArgs {
         }
         if self.service {
             argv.push("--service".to_owned());
+        }
+        if self.native {
+            argv.push("--native".to_owned());
         }
         if let Some(value) = &self.tilolang_connector {
             push(&mut argv, "tilolang-connector", value);

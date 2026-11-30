@@ -560,9 +560,14 @@ pub fn declared(
     caps
 }
 
-/// Whether `manifest` declares `device` among its `[capabilities]`.
+/// Whether `manifest` declares `device` among its `[capabilities]`, or, for its native part, in
+/// `[native.programs]`.
 #[must_use]
 pub fn declares(manifest: &crate::manifest::ManifestView, device: DeviceCap) -> bool {
+    // A package declares its native part by carrying one.
+    if device == DeviceCap::Native {
+        return !manifest.native.is_empty();
+    }
     device
         .declaration()
         .is_some_and(|name| manifest.declares_capability(name))

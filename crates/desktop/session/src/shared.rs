@@ -547,6 +547,7 @@ impl Shared {
         }
         self.program_notices.follow(&self.notifications);
         self.follow_reach();
+        self.follow_native_parts();
         self.shortcut_guide.follow();
         self.app_sheets.follow(self.downloaded_apps().as_ref());
     }

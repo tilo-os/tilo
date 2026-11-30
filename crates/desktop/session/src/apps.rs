@@ -31,7 +31,9 @@ use tilo_session_core::desktop::outcome::{Closed, Outcome};
 
 mod items;
 mod launch;
+mod native;
 mod reach;
+pub(crate) use native::NativeAnswer;
 pub(crate) use reach::{ReachFirst, Reached};
 #[cfg(target_os = "linux")]
 mod outdated;
@@ -127,6 +129,8 @@ pub struct Apps {
     link_home: RefCell<Option<LinkHomeOf>>,
     /// What the person is asked about an app's network before it first starts ([`reach`]).
     reach: reach::Reach,
+    /// The packages' native parts this session asked about and runs ([`native`]).
+    native: native::NativeParts,
     /// The files and search hits under way for the apps whose windows each show one item of
     /// their library ([`items`]).
     items: items::Items,
@@ -472,6 +476,7 @@ impl Apps {
             admission: RefCell::new(None),
             link_home: RefCell::new(None),
             reach: reach::Reach::default(),
+            native: native::NativeParts::default(),
             items: items::Items::default(),
             published: Arc::default(),
             shown_workspaces: RefCell::default(),
@@ -1231,6 +1236,7 @@ impl Apps {
         self.follow_ended();
         self.follow_workspaces();
         self.forget_closed_content();
+        self.follow_native_parts();
         #[cfg(target_os = "linux")]
         self.follow_kept();
         #[cfg(target_os = "linux")]
@@ -2363,7 +2369,10 @@ impl Apps {
             // The tab is the window's instance; a session with no shell behind it names one
             // itself.
             let instance = instance.unwrap_or_else(|| links.next_instance());
-            return self.open_tilolang_window(launch, workspace, instance, &opens, timed, links);
+            let opened =
+                self.open_tilolang_window(launch, workspace, instance, &opens, timed, links)?;
+            self.open_native_part(app, workspace);
+            return Ok(opened);
         }
         let mut planned = match self
             .planned_or_failed(launch, workspace, new_window, instance, timed)?

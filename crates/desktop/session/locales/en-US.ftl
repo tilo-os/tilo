@@ -1308,6 +1308,8 @@ native-part-title = { $app } wants to run its own native program on this device
 native-part-process = It runs as a process of its own, outside the app language's sandbox, with only what the app's own sandbox allows.
 native-part-gpu = It uses the graphics card directly.
 native-part-revoke = You can take this back in Settings, under Permissions. The rest of the app keeps working without it.
+native-part-off-title = { $app } runs without its own program
+native-part-off = You didn't let it run its own program on this device. The rest of the app works.
 
 ## The portal's other questions
 portal-account-title = Share your identity with { $app }?

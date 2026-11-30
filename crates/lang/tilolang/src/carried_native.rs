@@ -17,13 +17,6 @@ use std::path::{Path, PathBuf};
 /// Where a target's program sits in a package's payload: `native/<target>/<program>`.
 pub const PAYLOAD_DIR: &str = "native";
 
-/// The Rust target a package's native part is compiled for on this machine, `None` where none is
-/// built ([`self`]).
-#[must_use]
-pub fn host_target() -> Option<String> {
-    cfg!(target_os = "linux").then(|| format!("{}-unknown-linux-gnu", std::env::consts::ARCH))
-}
-
 /// One build of a native part: the target it runs on and its program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Built {
@@ -45,19 +38,19 @@ impl Built {
     }
 }
 
-/// Build the crate in `crate_dir` for this machine's target ([`host_target`]) and answer its
-/// program.
+/// Build the crate in `crate_dir` for `target`, the one this machine runs a native part as
+/// (`None` where none runs), and answer its program.
 ///
 /// # Errors
 ///
 /// This machine builds no native part, Cargo could not be run, the crate did not build (Cargo's
 /// own diagnostics go to stderr), or it built no one program.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn build(crate_dir: &Path) -> Result<Built, String> {
+pub fn build(crate_dir: &Path, target: Option<String>) -> Result<Built, String> {
     use std::io::Read as _;
     use std::process::{Command, Stdio};
 
-    let target = host_target().ok_or_else(|| {
+    let target = target.ok_or_else(|| {
         format!(
             "the package's native part at {} is built on Linux, for the Tilo devices that run \
              one; this system builds none",
@@ -138,7 +131,7 @@ pub fn build(crate_dir: &Path) -> Result<Built, String> {
 ///
 /// Always.
 #[cfg(target_arch = "wasm32")]
-pub fn build(crate_dir: &Path) -> Result<Built, String> {
+pub fn build(crate_dir: &Path, _target: Option<String>) -> Result<Built, String> {
     Err(format!(
         "the native part at {} is built where Cargo runs, not on a page",
         crate_dir.display()

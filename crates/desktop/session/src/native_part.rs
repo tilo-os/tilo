@@ -10,3 +10,25 @@
 /// It names the app and nothing else: what running the part gives it is the same for every
 /// package.
 pub(crate) const KIND: &str = "app.native";
+
+impl crate::Shared {
+    /// Tell the person about each native part they declined since the last pass: the rest of the
+    /// app runs, and its own program is off. One they allowed started already.
+    pub(crate) fn follow_native_parts(&self) {
+        let Some(apps) = &self.launch else {
+            return;
+        };
+        for (answer, app) in apps.answered_native() {
+            if matches!(answer, crate::apps::NativeAnswer::Declined) {
+                let name = crate::app_names::claimant(&app);
+                let notice = crate::platform::notice::Notice::new(
+                    name.clone(),
+                    1,
+                    crate::i18n::t_args("native-part-off-title", &[("app", name.into())]),
+                    crate::i18n::t("native-part-off"),
+                );
+                self.notifications.borrow().tell(&notice);
+            }
+        }
+    }
+}

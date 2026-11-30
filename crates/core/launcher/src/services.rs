@@ -30,6 +30,17 @@ pub const COLLAB_SERVICE: &str = "collab";
 /// its own process before the sandbox starts, so the daemon reads the launch it recorded from the
 /// connection's peer and admits it as the app it started, in its workspace, and as nothing else.
 pub const NATIVE_SERVICE: &str = "native";
+
+/// What a package's native part requires of [`NATIVE_SERVICE`]: its one link to the device, at
+/// the interface this launcher's runtime serves.
+#[must_use]
+pub fn native_part_requirement() -> crate::manifest::ServiceReq {
+    crate::manifest::ServiceReq {
+        protocol: NATIVE_SERVICE.to_owned(),
+        requirement: tilo_app_package::manifest::Requirement::Required,
+        version: runtime_interface::RUNTIME_INTERFACE_VERSION,
+    }
+}
 pub const IDENTITY_SERVICE: &str = "identity";
 pub const SHELL_UI_SERVICE: &str = "shell-ui";
 /// Version of the launcher-written shell-UI authentication envelope.

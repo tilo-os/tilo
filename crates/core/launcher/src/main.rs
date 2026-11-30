@@ -1008,12 +1008,18 @@ fn run_gui_command(args: launcher::command::RunArgs) -> ExitCode {
             LaunchMode::Service {
                 passthrough_argv: args.rest.clone(),
             }
+        } else if args.native {
+            LaunchMode::Native
         } else {
             LaunchMode::Gui
         },
         // A GUI launch's `--` tail is the app's own argv, exactly as a CLI launch's is: the app's
         // parser decides what it means.
-        gui_argv: if args.service { Vec::new() } else { args.rest },
+        gui_argv: if args.service || args.native {
+            Vec::new()
+        } else {
+            args.rest
+        },
         allow_missing_runtime: args.allow_missing_runtime,
         allow_unsigned_runtime: args.allow_unsigned_runtime,
         require_runtime_publisher: args.require_runtime_publisher,

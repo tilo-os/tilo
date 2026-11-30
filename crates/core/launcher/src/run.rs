@@ -163,6 +163,8 @@ pub enum LaunchError {
     InterfacesUnmet { package: String, unmet: String },
     #[error("refusing managed-service launch: {0}")]
     InvalidServiceLaunch(String),
+    #[error("refusing to run the native part of `{package}`: {why}")]
+    NativePart { package: String, why: String },
     #[error(
         "refusing to launch `{package}`: a launch names the workspace it belongs to, and this one \
          names none, so the app would have no directory of its own to write to."
@@ -445,6 +447,12 @@ fn validate_launch_mode(manifest: &ManifestView, opts: &LaunchOptions) -> Result
             app_id: app_id.to_owned(),
             package: manifest.package_id.clone(),
         });
+    }
+    if matches!(&opts.mode, LaunchMode::Native) {
+        // Refused before anything is set up: the grant is checked again with the plan the
+        // launch resolves ([`native_program`]).
+        native_program(manifest, &resolve_capabilities(manifest, opts))?;
+        return Ok(());
     }
     if !matches!(&opts.mode, LaunchMode::Service { .. }) {
         return Ok(());
@@ -1319,6 +1327,47 @@ pub enum LaunchMode {
         /// Desktop-file id of the entry, e.g. `com.spotify.Client`.
         desktop_id: String,
     },
+    /// The package's native part (`[native.programs]`): its program for this machine's target, in
+    /// the package's sandbox, in place of its entrypoint. Only with the person's `native` answer
+    /// for the package, which is also what gives it the GPU; its link to the device's daemon is
+    /// the package's, so what it changes it changes through the package's own actions.
+    Native,
+}
+
+/// The program a native-part launch runs, as a path of the payload: refused when the person did
+/// not allow the package's native part here, or it carries none for this machine.
+fn native_program<'a>(
+    manifest: &'a ManifestView,
+    capabilities: &CapabilityPlan,
+) -> Result<&'a Path, LaunchError> {
+    let refused = |why: String| LaunchError::NativePart {
+        package: manifest.package_id.clone(),
+        why,
+    };
+    if !capabilities
+        .devices
+        .contains(&tilo_capabilities::DeviceCap::Native)
+    {
+        return Err(refused(
+            "the person did not allow its native part on this device".into(),
+        ));
+    }
+    let target = tilo_app_package::manifest::Native::host_target()
+        .ok_or_else(|| refused("no native part runs on this platform".into()))?;
+    manifest
+        .native
+        .get(&target)
+        .map(PathBuf::as_path)
+        .ok_or_else(|| refused(format!("it carries no native part built for {target}")))
+}
+
+/// Whether this launch is a native part the person allowed, which opens the GPU itself: what their
+/// `native` answer allows, beside a `gpu` the manifest declares and the workspace grants.
+fn native_part_gpu(opts: &LaunchOptions, capabilities: &CapabilityPlan) -> bool {
+    matches!(opts.mode, LaunchMode::Native)
+        && capabilities
+            .devices
+            .contains(&tilo_capabilities::DeviceCap::Native)
 }
 
 /// Whether a launch opens a window, which gets the shell-UI connection: a command, a headless service
@@ -1936,7 +1985,7 @@ fn splice_gpu(
         crate::sandbox::push_pipeline_seed(argv, seed);
         argv.push(entry);
     }
-    if seed.is_some() && matches!(&opts.mode, LaunchMode::Gui) {
+    if seed.is_some() && matches!(&opts.mode, LaunchMode::Gui | LaunchMode::Native) {
         let entry = pop_entry(argv)?;
         argv.extend([
             "--setenv".to_string(),
@@ -2616,6 +2665,9 @@ fn launch_entry_bin<'a>(manifest: &'a ManifestView, mode: &LaunchMode) -> Option
                 .cli_bin()
                 .unwrap_or(&manifest.entrypoint.bin),
         ),
+        LaunchMode::Native => tilo_app_package::manifest::Native::host_target()
+            .and_then(|target| manifest.native.get(&target))
+            .and_then(|program| program.to_str()),
         LaunchMode::Host { .. } => None,
     }
 }
@@ -2767,6 +2819,21 @@ fn build_entry_argv(
             );
             Ok((argv, None, passthrough_argv.clone()))
         }
+        LaunchMode::Native => {
+            let program = native_program(manifest, capabilities)?
+                .display()
+                .to_string();
+            let argv = crate::sandbox::build_bwrap_argv_for_entry(
+                manifest,
+                payload_root,
+                runtime_arg,
+                binds,
+                dbus_plan,
+                &program,
+                capabilities,
+            );
+            Ok((argv, None, Vec::new()))
+        }
         // Refused at the top of `launch_with`, before any of the setup above ran.
         LaunchMode::Host { desktop_id } => Err(LaunchError::HostAppNotAPackage {
             desktop_id: desktop_id.clone(),
@@ -2915,7 +2982,7 @@ pub(crate) fn launch_with_context(
         manifest,
         &capabilities,
         package_store::layout::image_shipped(payload_root),
-    );
+    ) || native_part_gpu(opts, &capabilities);
     tilo_startup_metrics::handoff_mark("seccomp-staged");
 
     // D-Bus proxy decision.
@@ -2977,6 +3044,16 @@ pub(crate) fn launch_with_context(
         let mut services = manifest.sandbox.services.clone();
         if opts.tilolang_connector.is_some() {
             services.remove(crate::services::COLLAB_SERVICE);
+        }
+        // A native part reaches the workspace by its link to the device's daemon alone, which
+        // the daemon admits as the package: what it changes, it changes through the package's
+        // own actions. It holds no collaboration connection to write records over.
+        if matches!(opts.mode, LaunchMode::Native) {
+            services.remove(crate::services::COLLAB_SERVICE);
+            services.insert(
+                crate::services::NATIVE_SERVICE.to_owned(),
+                crate::services::native_part_requirement(),
+            );
         }
         let mut resolved = resolve_service_binds_for_launch(
             &services,
@@ -3710,7 +3787,7 @@ fn launch_with_capture_spawn<T>(
         manifest,
         &capabilities,
         package_store::layout::image_shipped(payload_root),
-    );
+    ) || native_part_gpu(opts, &capabilities);
 
     // As in `launch_with_context`: held from before the lookup until the sandbox has exited.
     let _leases = crate::lease::LaunchLeases::take(manifest, payload_root, opts)?;
@@ -4519,6 +4596,68 @@ mod debug_output_tests {
             assert!(said.starts_with('…'), "{said}");
             assert!(said.ends_with("échec"), "{said}");
         }
+    }
+}
+
+#[cfg(test)]
+mod native_part_tests {
+    use super::*;
+
+    /// A package carrying a native part for this machine, and a capability plan holding the
+    /// person's `native` answer for it or not.
+    fn native_package(answered: bool) -> (ManifestView, CapabilityPlan) {
+        let target = tilo_app_package::manifest::Native::host_target().expect("a Linux target");
+        let manifest: ManifestView = crate::manifest::test_manifest(
+            "id = \"com.example.shapes\"\nversion = \"0.1.0\"\nkind = \"app\"",
+            &format!(
+                "[entrypoint]\nbin = \"bin/app\"\n\n[native.programs]\n{target} = \"native/{target}/shapes\"\n"
+            ),
+        );
+        let grants = if answered {
+            vec![
+                tilo_capabilities::CapOverride::grant(
+                    tilo_action_policy::Grantee::person("person-1".to_owned()),
+                    tilo_capabilities::Scope::Device(tilo_capabilities::DeviceCap::Native),
+                    tilo_capabilities::Access::Write,
+                )
+                .through("com.example.shapes"),
+            ]
+        } else {
+            Vec::new()
+        };
+        let declared = crate::capabilities::declared(&manifest, grants);
+        let plan = CapabilityPlan::for_app("com.example.shapes", &declared, None);
+        (manifest, plan)
+    }
+
+    #[test]
+    fn a_native_part_runs_its_own_program_with_the_gpu_only_once_the_person_allowed_it() {
+        let native = LaunchOptions {
+            mode: LaunchMode::Native,
+            ..LaunchOptions::default()
+        };
+        let (manifest, refused) = native_package(false);
+        let error = native_program(&manifest, &refused).expect_err("refused without an answer");
+        assert!(
+            error.to_string().contains("did not allow its native part"),
+            "{error}"
+        );
+        assert!(!native_part_gpu(&native, &refused));
+
+        let (manifest, allowed) = native_package(true);
+        let target = tilo_app_package::manifest::Native::host_target().expect("a Linux target");
+        assert_eq!(
+            native_program(&manifest, &allowed).expect("allowed"),
+            Path::new(&format!("native/{target}/shapes"))
+        );
+        assert_eq!(
+            launch_entry_bin(&manifest, &LaunchMode::Native),
+            Some(format!("native/{target}/shapes").as_str())
+        );
+        // The answer opens the GPU for the native part, and for nothing else of the package.
+        assert!(native_part_gpu(&native, &allowed));
+        assert!(!native_part_gpu(&LaunchOptions::default(), &allowed));
+        assert!(!crate::gpu::granted(&manifest, &allowed, false));
     }
 }
 

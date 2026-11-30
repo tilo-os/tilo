@@ -605,6 +605,21 @@ impl Planned {
         self.kind.is_host()
     }
 
+    /// This package launch as the package's native part (`tilo-launcher run --native`): its own
+    /// program for this machine in the package's sandbox, in place of its entrypoint. The
+    /// launcher runs it only with the person's `native` answer among the grants this plan wrote.
+    #[must_use]
+    pub fn native_part(mut self) -> Self {
+        // A flag of the launcher's own, ahead of the app's argv after `--`.
+        let at = self
+            .args
+            .iter()
+            .rposition(|arg| arg == "--")
+            .unwrap_or(self.args.len());
+        self.args.insert(at, "--native".to_owned());
+        self
+    }
+
     /// One line saying what this launch starts, for a log before it starts.
     #[must_use]
     pub fn describe(&self) -> String {

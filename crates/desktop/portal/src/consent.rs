@@ -28,7 +28,8 @@ pub const ACCESS_QUESTION: &str = "portal.access";
 
 /// How long `answer` allows it: the offered duration it chose, until taken back when the person
 /// ticked Remember, and this once when it chose none.
-fn lifetime_of(answer: &Answer) -> Lifetime {
+#[must_use]
+pub fn lifetime_of(answer: &Answer) -> Lifetime {
     if answer.remember {
         return Lifetime::UntilRevoked;
     }
