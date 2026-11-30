@@ -221,25 +221,29 @@ fn undo(device: &Device) {
     }
 }
 
-/// One version of the note as its history lists it: who made it (`actor`, `by`), the action it
-/// was (`verb`), its change (`change`), and for an undo the changes it took back (`takes_back`).
+/// One version of the note as its history lists it: who made it (`who`), the action it was
+/// (`action`), and, once an undo took it back, the fields it had changed (`taken_back`).
 type Step = Value;
 
-/// Whether the member whose key is `member` (hex) made `step`: the member the change names as its
-/// author, or the one its version is listed by.
+/// Whether the member whose key is `member` (hex) made `step`.
 fn by(step: &Step, member: &str) -> bool {
-    ["actor", "by"].iter().any(|key| {
-        step.get(*key)
-            .is_some_and(|who| who.to_string().contains(member))
-    })
+    step.get("who")
+        .is_some_and(|who| who.to_string().contains(member))
 }
 
-/// Whether `step` is words typed into the note, not an undo of them.
+/// Whether an undo took `step` back.
+fn taken_back(step: &Step) -> bool {
+    step["taken_back"]
+        .as_array()
+        .is_some_and(|fields| !fields.is_empty())
+}
+
+/// Whether `step` is words typed into the note that still stand.
 fn is_typing(step: &Step) -> bool {
-    step.get("takes_back").is_none()
-        && step["verb"]
+    !taken_back(step)
+        && step["action"]
             .as_str()
-            .is_some_and(|verb| verb.starts_with("edit"))
+            .is_some_and(|action| action.starts_with("edit"))
 }
 
 /// The note's versions as `device`'s history lists them to the person looking at it, oldest
@@ -485,8 +489,8 @@ fn an_edit_on_one_members_note_reaches_the_other_with_its_caret_and_history() {
     wait_for_text(&second, &site.workspace, TYPED);
     wait_for_text(&first, &site.workspace, TYPED);
 
-    // The second device's history still lists the first member's words as theirs, and the undo
-    // as the second member's, taking back only words the second member typed.
+    // The second device's history still lists the first member's words as theirs, and what the
+    // undo took back is words the second member typed, and only those.
     let steps = history(&second);
     assert!(
         steps
@@ -494,29 +498,12 @@ fn an_edit_on_one_members_note_reaches_the_other_with_its_caret_and_history() {
             .any(|step| by(step, &ada_hex) && is_typing(step)),
         "the second's history still lists the first's words as theirs: {steps:#?}"
     );
-    let undo_step = steps
-        .iter()
-        .find(|step| step.get("takes_back").is_some() && by(step, &bob_hex))
-        .unwrap_or_else(|| panic!("the second's history lists its undo as its own: {steps:#?}"));
-    let undone: Vec<&str> = undo_step["takes_back"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let taken_back: Vec<&Step> = steps
-        .iter()
-        .filter(|step| {
-            step["change"]
-                .as_str()
-                .is_some_and(|change| undone.contains(&change))
-        })
-        .collect();
+    let undone: Vec<&Step> = steps.iter().filter(|step| taken_back(step)).collect();
     assert!(
-        !undone.is_empty() && taken_back.len() == undone.len(),
-        "the undo names the steps it took back, each listed: {undo_step:#?}\n{steps:#?}"
+        !undone.is_empty(),
+        "the second's history lists what its undo took back: {steps:#?}"
     );
-    for step in taken_back {
+    for step in undone {
         assert!(
             by(step, &bob_hex),
             "the undo took back only the second member's words: {step:#?}"

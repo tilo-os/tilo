@@ -212,22 +212,26 @@ fn press_key(device: &Device, key: &str) {
     );
 }
 
-/// One version of the checklist as its history lists it: who made it (`actor`, `by`), the action
-/// it was (`verb`), its change (`change`), and for an undo the changes it took back (`takes_back`).
+/// One version of the checklist as its history lists it: who made it (`who`), the action it was
+/// (`action`), and, once an undo took it back, the fields it had changed (`taken_back`).
 type Step = Value;
 
-/// Whether the member whose key is `member` (hex) made `step`: the member the change names as its
-/// author, or the one its version is listed by.
+/// Whether the member whose key is `member` (hex) made `step`.
 fn by(step: &Step, member: &str) -> bool {
-    ["actor", "by"].iter().any(|key| {
-        step.get(*key)
-            .is_some_and(|who| who.to_string().contains(member))
-    })
+    step.get("who")
+        .is_some_and(|who| who.to_string().contains(member))
+}
+
+/// Whether an undo took `step` back.
+fn taken_back(step: &Step) -> bool {
+    step["taken_back"]
+        .as_array()
+        .is_some_and(|fields| !fields.is_empty())
 }
 
 /// Whether `step` is text typed into a field: the only field this test types in is a title.
 fn is_title_edit(step: &Step) -> bool {
-    step.get("takes_back").is_none() && step["verb"] == json!("edit-text")
+    step["action"] == json!("edit-text")
 }
 
 /// The checklist's versions as `device`'s history lists them to the person looking at it, oldest
@@ -517,13 +521,13 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
     );
 
     // The second device's history names each change by the member who made it: the first
-    // member's added item and title edits, the second member's concurrent edit, and the first
-    // member's undo taking back only their own step.
+    // member's added item and title edits, the second member's concurrent edit, and what the
+    // first member's undo took back: their own step, and only that.
     let steps = history(&second);
     assert!(
         steps
             .iter()
-            .any(|step| by(step, &ada_hex) && step["verb"] == json!(declared("add@Checklist"))),
+            .any(|step| by(step, &ada_hex) && step["action"] == json!(declared("add@Checklist"))),
         "the second device reads the first's added item as theirs: {steps:#?}"
     );
     assert!(
@@ -544,31 +548,12 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
             "every title edit names one of the two members: {step:#?}"
         );
     }
-    let undo_step = steps
-        .iter()
-        .find(|step| step.get("takes_back").is_some() && by(step, &ada_hex))
-        .unwrap_or_else(|| {
-            panic!("the second device reads the first's undo as theirs: {steps:#?}")
-        });
-    let undone: Vec<&str> = undo_step["takes_back"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let taken_back = steps
-        .iter()
-        .filter(|step| {
-            step["change"]
-                .as_str()
-                .is_some_and(|change| undone.contains(&change))
-        })
-        .collect::<Vec<_>>();
+    let undone: Vec<&Step> = steps.iter().filter(|step| taken_back(step)).collect();
     assert!(
-        !undone.is_empty() && taken_back.len() == undone.len(),
-        "the undo names the steps it took back, each listed: {undo_step:#?}\n{steps:#?}"
+        !undone.is_empty(),
+        "the second device reads what the first's undo took back: {steps:#?}"
     );
-    for step in taken_back {
+    for step in undone {
         assert!(
             by(step, &ada_hex),
             "the undo took back only the first member's step: {step:#?}"
@@ -578,10 +563,4 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
             "the step it took back is a title edit: {step:#?}"
         );
     }
-    assert!(
-        !steps
-            .iter()
-            .any(|step| step.get("takes_back").is_some() && by(step, &bob_hex)),
-        "the second member took nothing back: {steps:#?}"
-    );
 }
