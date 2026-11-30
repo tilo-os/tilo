@@ -52,10 +52,15 @@ pub(crate) fn readout_of(osd: &Osd, display: Option<&str>) -> Readout {
         display: display.map(str::to_owned),
         ..Readout::default()
     };
+    let spoken = osd.caption();
     match osd {
         Osd::Level(level) => {
             readout.level = Some(f64::from(level.level.clamp(0.0, 1.0)));
             readout.on = level.on;
+            readout.label = level.device_name();
+            readout.value = Some(level.value_text());
+            readout.value_widest = Some(level.widest_text());
+            readout.spoken = Some(spoken.clone());
             if let Some(device) = &level.device {
                 readout.name = Some(device.name.clone());
                 readout.glyph = serde_json::to_value(device.glyph)
@@ -67,6 +72,8 @@ pub(crate) fn readout_of(osd: &Osd, display: Option<&str>) -> Readout {
             readout.on = hint.on;
             readout.name.clone_from(&hint.name);
             readout.chord.clone_from(&hint.chord);
+            readout.label = hint.words();
+            readout.spoken = Some(spoken);
         }
     }
     readout

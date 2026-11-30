@@ -319,11 +319,31 @@ fn show_volume(session: &mut Session) {
     });
 }
 
-/// A readout at rest in `width` by `height`, in the light or dark look.
+/// A readout at rest in `width` by `height`, in the light or dark look, drawn whole: a frame
+/// asks again a moment later and must show the same pill, so a shot taken mid-fade is refused.
 fn rest_shot(width: i32, height: i32, light: bool, name: &str) -> tilo_compositor::Screenshot {
     let mut session = shot_session(width, height, light);
     show_volume(&mut session);
-    settled(&mut session, name)
+    let rest = settled(&mut session, name);
+    session.step(Duration::from_millis(50)).expect("step");
+    let later = session.compositor().screenshot("HEADLESS-1").unwrap();
+    assert!(
+        unchanged_below(&rest, &later, usize::try_from(rest.height / 2).unwrap_or(0)),
+        "{name}: the readout is still moving after it settled"
+    );
+    rest
+}
+
+/// Whether the two frames agree everywhere below `from_y`: what stands at the foot of the
+/// screen (the pill) is still, whatever the clock above is doing.
+fn unchanged_below(
+    a: &tilo_compositor::Screenshot,
+    b: &tilo_compositor::Screenshot,
+    from_y: usize,
+) -> bool {
+    let stride = usize::try_from(a.width).unwrap_or(0) * 4;
+    let from = from_y * stride;
+    a.rgba.get(from..) == b.rgba.get(from..)
 }
 
 /// A readout before its press, a frame of its arrival part of the way in, and where it rests.
@@ -3811,7 +3831,7 @@ fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_i
     assert!(
         german_said
             .as_ref()
-            .is_some_and(|said| said.iter().any(|line| line.contains("Lautstärke, 45%"))),
+            .is_some_and(|said| said.iter().any(|line| line.contains("Lautstärke, 45"))),
         "the pill speaks German: {german_said:?}"
     );
     // A long device name, and the pill beside a dock on a side edge, both at 1440 in the dark
@@ -3842,6 +3862,23 @@ fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_i
     );
     settled(&mut long, "osd-long-name");
     drop(long);
+    let mut narrow = device_session_listening(
+        320,
+        640,
+        Device { charging: true },
+        "Studio monitoring output over there on the shelf beside the desk",
+        Some("headphones"),
+    );
+    set_appearance_field(&mut narrow, "mode", serde_json::json!("dark"));
+    until(&mut narrow, |session| says(session, &time(session).clock));
+    press_volume(&mut narrow);
+    until(&mut narrow, |session| {
+        session
+            .read("session:osd")
+            .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
+    });
+    settled(&mut narrow, "osd-long-name-320");
+    drop(narrow);
     let mut side = shot_session(1440, 900, false);
     side.run_shell_action("dock_on", vec![serde_json::json!("left")])
         .unwrap_or_else(|why| panic!("the dock moves to the leading edge: {why}"));

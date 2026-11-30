@@ -466,6 +466,17 @@ impl Level {
         }
     }
 
+    /// The longest the value a level reads can be, in the person's language: the column the bar
+    /// keeps for it, so the pill stays one shape from "9%" to "100%" and from a level to the
+    /// sound going mute.
+    #[must_use]
+    pub fn widest_text(&self) -> String {
+        match self.kind {
+            OsdKind::Volume => t("osd-muted"),
+            _ => t_args("osd-percent", &[("percent", 100.into())]),
+        }
+    }
+
     /// What the pill calls the thing it read: the device's name, else the kind's.
     #[must_use]
     pub fn device_name(&self) -> String {

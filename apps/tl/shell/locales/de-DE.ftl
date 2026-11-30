@@ -1228,43 +1228,8 @@ d-lpwr6szi = Ungelesen-Zeile
     .w-1-unread = 1 ungelesen
     .w-unread = { $waiting } ungelesen
 
-d-76ufqa7r = Bildschirmanzeige-Name
-    .w-volume = Lautstärke
-    .w-brightness = Helligkeit
-    .w-keyboard = Tastatur
 
-d-glfjge4b = Bildschirmanzeige-Wert
-    .w-muted = Stumm
-    .w-off = Aus
 
-d-ow4oy2u7 = Bildschirmanzeige-Wörter
-    .w-volume = Lautstärke
-    .w-brightness = Helligkeit
-    .w-keyboard-backlight = Tastaturbeleuchtung
-    .w-microphone-on = Mikrofon an
-    .w-microphone-muted = Mikrofon stumm
-    .w-airplane-mode-on = Flugmodus an
-    .w-airplane-mode-off = Flugmodus aus
-    .w-touchpad-on = Touchpad an
-    .w-touchpad-off = Touchpad aus
-    .w-playing = Spielt { $named }
-    .w-play = Abspielen
-    .w-paused = Pausiert { $named }
-    .w-pause = Pause
-    .w-next-track = Nächster Titel
-    .w-previous-track = Vorheriger Titel
-    .w-stop = Stopp
-    .w-no-adjustable-display = Kein verstellbarer Bildschirm
-    .w-night-light-on = Nachtlicht an
-    .w-night-light-off = Nachtlicht aus
-    .w-do-not-disturb-on = Nicht stören an
-    .w-do-not-disturb-off = Nicht stören aus
-    .w-magnifier-on = Lupe an
-    .w-magnifier-off = Lupe aus
-    .w-input-source = Eingabequelle
-    .w-keys-captured = Tasten eingefangen
-    .w-pointer-released = Zeiger freigegeben
-    .w-changed = Geändert
 
 d-6t5hb2z7 = Anfrageansicht
     .w-retry = Erneut versuchen

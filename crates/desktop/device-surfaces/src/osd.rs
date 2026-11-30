@@ -30,6 +30,15 @@ pub struct Readout {
     pub placement: String,
     /// The display whose key changed it, by connector.
     pub display: Option<String>,
+    /// What the pill calls it, in the person's language: the device's name, or the kind's own
+    /// word where no device is named.
+    pub label: String,
+    /// The value a level reads, in the person's language: "65%", "Muted", "Off".
+    pub value: Option<String>,
+    /// The longest the value column ever reads, so the pill keeps one shape.
+    pub value_widest: Option<String>,
+    /// The whole line a person who cannot see the pill is told.
+    pub spoken: Option<String>,
 }
 
 /// The readout as a view of another language reads it (`device.osd`).
