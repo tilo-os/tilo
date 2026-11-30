@@ -958,6 +958,11 @@ pub trait ShellSurface {
         true
     }
 
+    /// What kind of surface this is, as the phases of a slow open name the time its frames took.
+    fn phase(&self) -> &'static str {
+        "a surface"
+    }
+
     /// Wait until every frame of its layers that a draw on another thread was handed shows that
     /// draw: what a look at what the surface shows (a check, a screenshot) waits for, where the
     /// shell's own frames never do.
@@ -1116,6 +1121,7 @@ impl<T: ShellSurface + ?Sized> ShellSurface for Rc<RefCell<T>> {
         backdrops() -> Vec<BackdropRequest>;
         next_deadline() -> Option<std::time::Instant>;
         cursor() -> CursorIcon;
+        phase() -> &'static str;
     }
     forwards! {
         write:

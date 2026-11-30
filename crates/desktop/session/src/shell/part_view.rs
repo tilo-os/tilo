@@ -1093,6 +1093,10 @@ impl ShellSurface for PartView {
             .map_or(CursorIcon::Default, |open| open.widgets.cursor())
     }
 
+    fn phase(&self) -> &'static str {
+        "a part view"
+    }
+
     fn prepare_frame(&mut self) -> bool {
         let wanted = self.wants_keyboard();
         let Some(open) = self.open.as_mut() else {

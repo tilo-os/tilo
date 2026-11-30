@@ -420,19 +420,23 @@ impl Session {
         // `testctl_us`): the turn's `after_us`.
         let after = Instant::now();
         let answering = self.serve_drawn_frame();
+        tilo_startup_metrics::launch_present_phase("served");
         self.follow_shell_over_frame()?;
+        tilo_startup_metrics::launch_present_phase("shell over frame");
         // A notification the person handed to their agent, and a send taken since this pass's
         // settle — a tool's, answered over the frame just drawn, or the canvas's, asked as the
         // shell was read over it — go to Chat now: a message never waits for the next wake of the
         // loop, nor for the frame that wake draws.
         self.shared.deliver_hands();
         self.shared.deliver_sends(Some(self.content.as_ref()));
+        tilo_startup_metrics::launch_present_phase("delivered");
         // What search and the session's steps read of what the session publishes is read once the
         // frame is out: a key's turn draws what it opens before anything is read, and the reading
         // never delays a frame. A session that keeps drawing is still read, every tenth of a second.
         if !self.compositor.owes_frame() || self.kept_at.elapsed() >= KEEP_INTERVAL {
             self.kept_at = Instant::now();
             self.shared.observe();
+            tilo_startup_metrics::launch_present_phase("observed");
             self.follow_session_actions();
             self.follow_settings_steps();
         }
@@ -866,14 +870,17 @@ impl Session {
         self.shared.serve_activity();
         self.shared.serve_mentions();
         self.follow_collaboration();
+        tilo_startup_metrics::launch_present_phase("collaboration");
         // A workspace's strips and windows are the workspace's: what its members put there —
         // before this device joined, and since — is this device too, and what this device
         // arranges there is theirs to see. A session with no one else on it writes its workspaces'
         // layouts through the same records.
         self.shared.follow_layouts();
         self.follow_automation();
+        tilo_startup_metrics::launch_present_phase("layouts");
         // The person's list takes in the workspaces of theirs the device's daemon holds on hosts.
         self.shared.follow_records();
+        tilo_startup_metrics::launch_present_phase("records");
         // The person's settings follow them between their devices in the workspace whose only
         // member is them, and the device's are kept in its owner's: what was set since the last
         // pass is written there, and what another device or an agent set there is taken in.
@@ -898,6 +905,7 @@ impl Session {
             &sealing,
             &self.shared.wake_handle,
         );
+        tilo_startup_metrics::launch_present_phase("settings");
         // A setting that could not be left for this computer's own programs is said where the
         // person changed it, not only logged: they may still act on what was set before.
         if let Some(reason) = self.shared.settings.take_failure() {
@@ -941,6 +949,7 @@ impl Session {
         if let Some(studio) = &mut self.capture_studio {
             studio.serve(&mut self.compositor);
         }
+        tilo_startup_metrics::launch_present_phase("captures");
         if let Some(portal) = &mut self.portal {
             // A choice is answered with its reference whether or not the app was started in a
             // sandbox: the session keeps one table of them either way.
@@ -955,6 +964,7 @@ impl Session {
         self.feed_portal();
         self.feed_capabilities();
         self.feed_window_artwork();
+        tilo_startup_metrics::launch_present_phase("portal");
         // What Files copied goes on the desktop's clipboard, as a file manager's copy does: the
         // person pastes it into any app.
         if let Some(app_wire) = &self.app_wire {
@@ -970,6 +980,7 @@ impl Session {
         if let Some(clipboard) = self.shared.table.clipboard() {
             clipboard.follow(&self.shared.clipboard, &mut self.compositor);
         }
+        tilo_startup_metrics::launch_present_phase("clipboard");
         // The question about a display change, before the sheets are placed: one that just opened
         // stands on this pass's displays.
         {
@@ -990,7 +1001,9 @@ impl Session {
         self.place_captures();
         // What the async work this session started answered since the last pass.
         self.shared.landings.land();
+        tilo_startup_metrics::launch_present_phase("landings");
         self.settle_asks()?;
+        tilo_startup_metrics::launch_present_phase("asks");
         // Who each workspace on the shell is whose, once this pass has opened the ones it was asked
         // for: the person's own are theirs, and one joined keeps its host's owner. A workspace the
         // session shows is claimed in the pass that shows it, never a pass later — a person's action in
@@ -999,6 +1012,7 @@ impl Session {
         // What the bar and the session's roles asked of the chrome is carried out: the session
         // this pass lays out and publishes names it, not the one after.
         self.shared.follow_intents();
+        tilo_startup_metrics::launch_present_phase("intents");
         // Which apps stopped answering reaches the session, and the person's Wait or Force quit
         // reaches the compositor.
         self.follow_app_liveness();
@@ -1010,6 +1024,7 @@ impl Session {
         self.follow_window_menu();
         // Each open window takes the temperature of the workspace it is in, as this pass left it.
         self.follow_window_warmth();
+        tilo_startup_metrics::launch_present_phase("windows");
         self.serve_clipboard_asks();
         // A paste of files runs on its own thread; the loop only asks whether it is over and tells
         // the person how it went.
@@ -1020,6 +1035,7 @@ impl Session {
         // the clipboard here: the device's daemon carries both, and this session shares and reads
         // them over its link to it.
         self.shared.clipboard.sync_continuity();
+        tilo_startup_metrics::launch_present_phase("continuity");
         // What became of each saved network's password the person shared with their devices, in
         // the words the Devices section names them by.
         self.shared.tell_wifi_notices();

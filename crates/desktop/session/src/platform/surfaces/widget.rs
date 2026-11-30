@@ -1311,6 +1311,10 @@ impl ShellSurface for WidgetSurface {
         self.cadence.set_interval(interval);
     }
 
+    fn phase(&self) -> &'static str {
+        "a widget surface"
+    }
+
     fn prepare_frame(&mut self) -> bool {
         // The tree draws carets only while this surface holds the keyboard: the same answer that
         // decides whether keys reach it ([`ShellSurface::wants_keyboard`]), from the owner that

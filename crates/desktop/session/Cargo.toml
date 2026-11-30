@@ -42,6 +42,13 @@ name = "main_thread_reads"
 path = "tests/main_thread_reads.rs"
 harness = false
 
+# The instructions the session's share of an app's open takes, counted by callgrind: the same on
+# any machine at any load, where a timed open on a shared node mostly measures its waits.
+[[bench]]
+name = "open"
+path = "benches/open.rs"
+harness = false
+
 [features]
 # Stamps the developer-entry build marker into the binary so the package's
 # developer session entry can tell a session someone deliberately built from
@@ -526,6 +533,8 @@ tilo-ui-choosers = { version = "0.1.0", path = "../../ui/ui-choosers" }
 tilo-ui-drawing = { version = "0.1.0", path = "../../ui/ui-drawing" }
 tilo-ui-window-widgets = { version = "0.1.0", path = "../../ui/ui-window-widgets" }
 [dev-dependencies]
+# CPU instructions of the session's work during an open, deterministic across machines.
+iai-callgrind = "=0.16.1"
 # The notification service's socket, as an app connects it in tests.
 tilo-socket = { version = "0.1.0", path = "../../platform/tilo-socket" }
 # The canonical compiled form of the surface this crate publishes.

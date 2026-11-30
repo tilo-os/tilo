@@ -17890,6 +17890,7 @@ dependencies = [
  "tilo-files",
  "tilo-lock",
  "tilo-paths",
+ "tilo-startup-metrics",
  "tilo-test-env",
  "workspace-hack",
 ]
@@ -20884,6 +20885,7 @@ dependencies = [
  "hex",
  "hex-engine",
  "host-fs",
+ "iai-callgrind",
  "image",
  "iroh",
  "iroh-relay",

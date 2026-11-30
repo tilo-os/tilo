@@ -254,9 +254,11 @@ impl SlowestStep {
     }
 
     /// Close the step named `name`, which ran from the previous step (or the
-    /// start) until now.
+    /// start) until now. An open waiting on the loop hears it as one of its
+    /// phases, so a slow open's log says which step held it.
     pub fn step(&mut self, name: &'static str) {
         self.step_at(name, Instant::now());
+        tilo_startup_metrics::launch_present_phase(name);
     }
 
     fn step_at(&mut self, name: &'static str, now: Instant) {

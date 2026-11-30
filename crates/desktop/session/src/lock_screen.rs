@@ -291,6 +291,10 @@ impl ShellSurface for LockLayer {
         self.up()
     }
 
+    fn phase(&self) -> &'static str {
+        "the lock screen"
+    }
+
     fn prepare_frame(&mut self) -> bool {
         let drew = self.part.prepare_frame();
         // The frame that took the leaving reading starts the view's leave.

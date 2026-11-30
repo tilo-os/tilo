@@ -1671,12 +1671,16 @@ impl ShellPart {
         for _ in 0..EXCHANGES {
             let mut at = std::time::Instant::now();
             self.change_window(AppWindow::flush);
+            tilo_startup_metrics::launch_present_phase("the shell's flush");
             let updated = self.instance.update();
+            tilo_startup_metrics::launch_present_phase("the shell's views");
             self.hand_own_calls();
             self.work.updating = self.work.updating.saturating_add(lap(&mut at));
             let committed = self.commit();
+            tilo_startup_metrics::launch_present_phase("the shell's commit");
             self.work.committing = self.work.committing.saturating_add(lap(&mut at));
             let received = self.change_window(AppWindow::receive);
+            tilo_startup_metrics::launch_present_phase("the shell's patches");
             self.hear_notices();
             self.work.receiving = self.work.receiving.saturating_add(lap(&mut at));
             shown |= received;
@@ -1688,6 +1692,7 @@ impl ShellPart {
         if shown {
             let at = std::time::Instant::now();
             self.widgets.draw_changes();
+            tilo_startup_metrics::launch_present_phase("the shell's changes");
             self.work.laying_out = self.work.laying_out.saturating_add(at.elapsed());
         }
         // A change another display's part of this shell wrote reaches this one: the store it
@@ -2140,6 +2145,9 @@ fn drawn_text(widget: &dyn tilo_ui_base::widget::Widget, text: &str) -> Option<D
     }
     walk(widget, text, None)
 }
+#[cfg(feature = "test-support")]
+pub mod bench;
+
 #[cfg(test)]
 mod tests_support;
 

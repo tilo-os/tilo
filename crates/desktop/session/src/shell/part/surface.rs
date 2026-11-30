@@ -455,6 +455,10 @@ impl ShellSurface for ShellPart {
         self.widgets.set_frame_interval(interval);
     }
 
+    fn phase(&self) -> &'static str {
+        "the shell part"
+    }
+
     fn prepare_frame(&mut self) -> bool {
         // A full-screen presenter stands where the part would draw: the pictures it names hold
         // where they were, and go on from there once it leaves.
@@ -470,13 +474,17 @@ impl ShellSurface for ShellPart {
         self.follow_cover();
         if input || self.due() {
             self.turn();
+            tilo_startup_metrics::launch_present_phase("the shell's turn");
         }
         let mut drew = self.draw();
+        tilo_startup_metrics::launch_present_phase("the shell's draw");
         // The frame's layout gave the views their space: the app hears of it now, so the next
         // frame shows what a view makes of the space it has, and a part nobody touches is told
         // it rather than waiting for the person's first press.
         if self.owes() && self.turn() {
+            tilo_startup_metrics::launch_present_phase("the shell's turn for its space");
             drew |= self.draw();
+            tilo_startup_metrics::launch_present_phase("the shell's draw of its space");
         }
         // The toolkit takes input in at its frame: what the person pressed reports there, and
         // the instance hears of it now rather than at the next input.
@@ -496,7 +504,9 @@ impl ShellSurface for ShellPart {
         // the bar or the dock — not on a first frame, and not while either changes size. Only a
         // frame that drew can have moved the chrome: a pass that drew nothing reads no tree.
         if drew && self.measure_room() && self.turn() {
+            tilo_startup_metrics::launch_present_phase("the shell's turn for its room");
             drew |= self.draw();
+            tilo_startup_metrics::launch_present_phase("the shell's draw of its room");
         }
         // What the person's wheel or fingers asked of the row in front is the pan the desktop
         // keeps for it: the row they see and the pan beside the tree are one state.

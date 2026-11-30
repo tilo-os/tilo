@@ -1383,6 +1383,10 @@ impl ShellSurface for Layer {
         }
     }
 
+    fn phase(&self) -> &'static str {
+        "the captures"
+    }
+
     fn prepare_frame(&mut self) -> bool {
         // The bar on its way out has drawn its leave: only then is nothing of
         // the studio on screen.

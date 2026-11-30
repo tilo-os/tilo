@@ -67,12 +67,14 @@ struct PendingLaunch {
     surface_id: Option<u64>,
     mapped_at: Option<Instant>,
     /// Where the compositor's dispatch got to before the spawn ([`launch_phase`]), and where
-    /// the session's loop got to between the map and the first presented frame
-    /// ([`launch_present_phase`]), in order.
+    /// the session's loop got to before the spawn and between the map and the first presented
+    /// frame ([`launch_present_phase`]), in order.
     phases: Vec<(&'static str, Instant)>,
 }
 
-const LAUNCH_PHASES_MAX: usize = 64;
+/// The most phases one launch keeps: every step of the session's loop over the few passes an
+/// open takes, with room left for a slow one.
+const LAUNCH_PHASES_MAX: usize = 512;
 
 /// The most launches the table keeps. More than a person's desktop opens at
 /// once, so a launch whose window never comes (an app that failed inside its
@@ -87,6 +89,20 @@ static LAUNCHES: Mutex<Vec<PendingLaunch>> = Mutex::new(Vec::new());
 /// a look in the table.
 static AWAITING_FIRST_PRESENT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether a launch was asked for and has started nothing yet: the session's loop marks its
+/// steps for it ([`launch_present_phase`]) as it does for a window awaiting its first frame. Every
+/// step of every pass reads this, so it is an atomic rather than a look in the table.
+static DISPATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Say in [`DISPATCHING`] whether `launches` holds one that has started nothing yet: called with
+/// the table held, after each change to it.
+fn note_dispatching(launches: &[PendingLaunch]) {
+    DISPATCHING.store(
+        launches.iter().any(|launch| launch.spawned_at.is_none()),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
 
 pub const LAUNCH_LATENCY_TARGET: &str = "tilo::launch_latency";
 
@@ -217,6 +233,8 @@ pub fn launch_requested(key: impl Into<String>) -> u64 {
             mapped_at: None,
             phases: Vec::new(),
         });
+        note_dispatching(&launches);
+        drop(launches);
         retired
     };
     if let Some(retired) = retired {
@@ -249,17 +267,21 @@ pub fn launch_phase(key: &str, phase: &'static str) {
     }
 }
 
-/// Note that the session's loop reached `phase` now, for every launch whose window is mapped and
-/// whose first frame is not presented yet: [`launch_first_present`] reports them, so the time
-/// between the two is split where the loop spends it.
+/// Note that the session's loop reached `phase` now, for every launch that has started nothing
+/// yet and every one whose window is mapped and whose first frame is not presented yet:
+/// [`launch_spawned`] and [`launch_first_present`] report them, so the time an open waits on the
+/// loop (for it to take up the daemon's decision, or to draw the frame that shows the window) is
+/// split where the loop spends it.
 pub fn launch_present_phase(phase: &'static str) {
-    if AWAITING_FIRST_PRESENT.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+    if AWAITING_FIRST_PRESENT.load(std::sync::atomic::Ordering::Relaxed) == 0
+        && !DISPATCHING.load(std::sync::atomic::Ordering::Relaxed)
+    {
         return;
     }
     let now = Instant::now();
     for launch in launch_table()
         .iter_mut()
-        .filter(|launch| launch.mapped_at.is_some())
+        .filter(|launch| launch.mapped_at.is_some() || launch.spawned_at.is_none())
     {
         if launch.phases.len() < LAUNCH_PHASES_MAX {
             launch.phases.push((phase, now));
@@ -269,7 +291,8 @@ pub fn launch_present_phase(phase: &'static str) {
 
 /// `phase:ms,...`: each phase's interval, ending at that phase and starting at
 /// the one before (`from` for the first), then `last`, the rest of the way to
-/// `to`. Milliseconds to 0.1.
+/// `to`. Milliseconds to 0.1; a phase that took less than that is left out, its
+/// time too little to say.
 fn format_launch_phases(
     from: Instant,
     phases: &[(&'static str, Instant)],
@@ -280,7 +303,9 @@ fn format_launch_phases(
     let mut out = Vec::with_capacity(phases.len().saturating_add(1));
     for (name, at) in phases.iter().copied().chain(std::iter::once((last, to))) {
         let tenths = at.saturating_duration_since(previous).as_micros() / 100;
-        out.push(format!("{name}:{}.{}", tenths / 10, tenths % 10));
+        if tenths > 0 || name == last {
+            out.push(format!("{name}:{}.{}", tenths / 10, tenths % 10));
+        }
         previous = previous.max(at);
     }
     out.join(",")
@@ -298,6 +323,7 @@ pub fn launch_spawned(id: u64, pid: u32) {
     launch.spawned_at = Some(now);
     let (key, requested_at) = (launch.key.clone(), launch.requested_at);
     let phases = std::mem::take(&mut launch.phases);
+    note_dispatching(&launches);
     // Log after releasing the table: a subscriber must never extend the
     // critical section every launch path contends on.
     drop(launches);
@@ -392,7 +418,10 @@ pub fn launch_first_present(surface_id: u64, frame_seq: u64) {
         else {
             return;
         };
-        launches.remove(index)
+        let retired = launches.remove(index);
+        note_dispatching(&launches);
+        drop(launches);
+        retired
     };
     AWAITING_FIRST_PRESENT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     let Some(mapped_at) = retired.mapped_at else {
@@ -472,7 +501,10 @@ pub fn launch_window_closed(surface_id: u64) {
         else {
             return;
         };
-        launches.remove(index)
+        let retired = launches.remove(index);
+        note_dispatching(&launches);
+        drop(launches);
+        retired
     };
     retire(&retired, "application window closed before its first frame");
 }
@@ -523,7 +555,10 @@ pub fn launch_failed(id: u64) {
         let Some(index) = launches.iter().position(|launch| launch.id == id) else {
             return;
         };
-        launches.remove(index)
+        let retired = launches.remove(index);
+        note_dispatching(&launches);
+        drop(launches);
+        retired
     };
     retire(
         &retired,

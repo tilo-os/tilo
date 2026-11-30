@@ -663,6 +663,10 @@ impl ShellSurface for ShellDesktop {
 
     /// Only what is asked of it brings it a pass: a command queued on its handle, or a change
     /// to its windows. Whether it ran one, so the frame shows what the pass settled.
+    fn phase(&self) -> &'static str {
+        "the desktop surface"
+    }
+
     fn prepare_frame(&mut self) -> bool {
         let asked = self.desktop.borrow().asked.load(Ordering::Acquire);
         asked && {

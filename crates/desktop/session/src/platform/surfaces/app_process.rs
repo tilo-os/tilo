@@ -573,6 +573,10 @@ impl ShellSurface for AppProcess {
         self.app.surface_next_frame(ui::time::now())
     }
 
+    fn phase(&self) -> &'static str {
+        "an app process surface"
+    }
+
     fn prepare_frame(&mut self) -> bool {
         if self.api.has_queued() {
             self.serve_api();

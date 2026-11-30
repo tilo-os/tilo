@@ -2369,6 +2369,7 @@ impl Compositor {
             surface.set_frame_interval(interval);
             let preparing = tilo_session_core::surface::drawing::preparing();
             drew |= surface.prepare_frame();
+            tilo_startup_metrics::launch_present_phase(surface.phase());
             let draws = preparing.hold();
             if surface.backdrops().is_empty() {
                 draws.start();
@@ -2384,6 +2385,7 @@ impl Compositor {
         for index in self.data.backend.serve_backdrops(&mut self.data.state) {
             if let Some(surface) = self.data.state.surfaces.get_mut(index) {
                 drew |= surface.prepare_frame();
+                tilo_startup_metrics::launch_present_phase(surface.phase());
             }
         }
         for draws in material {

@@ -154,6 +154,10 @@ impl ShellSurface for PressesOutside {
         self.overlays.press_ended();
     }
 
+    fn phase(&self) -> &'static str {
+        "a shell mount"
+    }
+
     fn prepare_frame(&mut self) -> bool {
         false
     }

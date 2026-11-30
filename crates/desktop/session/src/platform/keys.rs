@@ -338,6 +338,10 @@ impl ShellSurface for NativeKeys {
 
     /// The session's keys draw nothing: they take chords and hand the rest on, so no frame is
     /// theirs to ask for.
+    fn phase(&self) -> &'static str {
+        "the keys"
+    }
+
     fn prepare_frame(&mut self) -> bool {
         false
     }
