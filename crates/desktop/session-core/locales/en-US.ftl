@@ -492,7 +492,7 @@ workspace-settings-member-extra = { $count ->
 }
 # The parts of the workspace a member holds a role over, when it is not all of it.
 workspace-settings-member-scope = Only { $parts }
-workspace-settings-remove = Remove
+workspace-settings-remove = Delete
 workspace-settings-owner-only = Only the workspace owner can change permissions.
 workspace-settings-refused = The workspace refused that change
 workspace-settings-refused-own-role = Nobody changes their own role.
@@ -508,7 +508,7 @@ workspace-settings-cancel = Cancel
 workspace-settings-agents-empty-title = No agents yet
 workspace-settings-agents-empty-detail = An agent works alongside you here, with the access you allow it.
 workspace-settings-agents-header = Agents
-workspace-settings-retire-agent = Remove
+workspace-settings-retire-agent = Delete
 workspace-settings-agent-name = Name
 workspace-settings-agent-name-number = Agent { $number }
 workspace-settings-agent-added-by-you = Added by you
@@ -630,7 +630,7 @@ workspace-settings-servers-title = Servers
 workspace-settings-servers-description = A change on one reaches the others, and people can open the workspace from any of them.
 workspace-settings-servers-origin-label = Another server's site
 workspace-settings-servers-add = Add
-workspace-settings-servers-remove = Remove
+workspace-settings-servers-remove = Delete
 workspace-settings-servers-here = This server
 workspace-settings-servers-connected = You're connected here
 workspace-settings-servers-unnamed = Another server

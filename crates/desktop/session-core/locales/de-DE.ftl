@@ -529,7 +529,7 @@ workspace-settings-member-extra = { $count ->
    *[other] { $count } zusätzliche Berechtigungen
 }
 workspace-settings-member-scope = Nur { $parts }
-workspace-settings-remove = Entfernen
+workspace-settings-remove = Löschen
 workspace-settings-owner-only = Nur der Eigentümer des Arbeitsbereichs kann Berechtigungen ändern.
 workspace-settings-refused = Der Arbeitsbereich hat die Änderung abgelehnt
 workspace-settings-refused-own-role = Niemand ändert die eigene Rolle.
@@ -545,7 +545,7 @@ workspace-settings-cancel = Abbrechen
 workspace-settings-agents-empty-title = Noch keine Agenten
 workspace-settings-agents-empty-detail = Ein Agent arbeitet hier mit dir, mit dem Zugriff, den du ihm erlaubst.
 workspace-settings-agents-header = Agenten
-workspace-settings-retire-agent = Entfernen
+workspace-settings-retire-agent = Löschen
 workspace-settings-agent-name = Name
 workspace-settings-agent-model-default-choice = Dein Standardmodell
 workspace-settings-agent-name-number = Agent { $number }
@@ -663,7 +663,7 @@ workspace-settings-servers-title = Server
 workspace-settings-servers-description = Eine Änderung auf einem erreicht die anderen, und Menschen können den Arbeitsbereich von jedem aus öffnen.
 workspace-settings-servers-origin-label = Adresse eines anderen Servers
 workspace-settings-servers-add = Hinzufügen
-workspace-settings-servers-remove = Entfernen
+workspace-settings-servers-remove = Löschen
 workspace-settings-servers-here = Dieser Server
 workspace-settings-servers-connected = Hierüber bist du verbunden
 workspace-settings-servers-unnamed = Ein weiterer Server
