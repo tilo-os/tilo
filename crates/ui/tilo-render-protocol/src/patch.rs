@@ -317,6 +317,11 @@ pub struct Invocation {
     /// gives it. A page writes it on the control, and the press a person signs there is for that
     /// call alone. `None` where the window laying the view out does not say.
     pub press: Option<String>,
+    /// The press fires the control's whole event, of which `action` is the first step
+    /// (`answer(t, draft).then(set(draft, ""))`): the control names that action so a person, an
+    /// agent or a reader finds it, and the window neither binds the press to it nor hands it
+    /// over as its call. The view runs the event, every step of it.
+    pub whole: bool,
 }
 
 /// One change of a level's tree, against the tree the ones before it left. Paths are keys from

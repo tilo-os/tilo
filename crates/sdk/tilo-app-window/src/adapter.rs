@@ -1038,6 +1038,11 @@ impl NodeSource<'_> {
             return None;
         }
         let invoked = self.node.events.get(name)?.invokes.as_ref()?;
+        // A control whose press fires the view's whole event names the action it starts with,
+        // and runs nothing of it in the window: binding it would run that step alone.
+        if invoked.whole {
+            return None;
+        }
         self.reconciler
             .adapter()
             .bind(&invoked.resource, &invoked.action)
@@ -1064,6 +1069,11 @@ impl NodeSource<'_> {
             return None;
         }
         let invoked = self.node.events.get(name)?.invokes.as_ref()?;
+        // A control whose press fires the view's whole event is the view's own, not this one
+        // action's invocation: told as that action alone, the app would run one step of a chain.
+        if invoked.whole {
+            return None;
+        }
         self.reconciler
             .adapter()
             .published

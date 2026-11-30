@@ -48,12 +48,14 @@ fn apps(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// One control of a window: the resource and action its event runs, whether its view gave it the
+/// One control of a window: the resource and action its event runs, whether the press fires the
+/// control's whole event (of which that action is the first step), whether its view gave it the
 /// label of an action it draws (a banner's "Retry"), the key it is drawn by and the kind of node
 /// it is.
 struct Control {
     resource: String,
     action: String,
+    whole: bool,
     drawn_action: bool,
     key: String,
     kind: String,
@@ -71,6 +73,7 @@ fn controls(tree: &UiNode) -> Vec<Control> {
             out.push(Control {
                 resource: invoked.resource.clone(),
                 action: invoked.action.clone(),
+                whole: invoked.whole,
                 drawn_action,
                 key: tree.key.clone(),
                 kind: tree.kind.clone(),
@@ -240,6 +243,7 @@ fn walk(dir: &Path) -> (String, Walked) {
         let Control {
             resource,
             action,
+            whole,
             drawn_action,
             key,
             kind,
@@ -248,6 +252,13 @@ fn walk(dir: &Path) -> (String, Walked) {
             // A reading over another app's record: the id the control names is the resource that
             // app publishes it under, and its own action API resolves it there.
             walked.readings = walked.readings.saturating_add(1);
+            continue;
+        }
+        if whole {
+            // The press fires the control's whole event, of which this action is the first step
+            // (`answer(t, draft).then(set(draft, ""))`): the control names it and the view runs
+            // it, every step, so the window binds no press to that step alone.
+            walked.view_runs = walked.view_runs.saturating_add(1);
             continue;
         }
         let Some(spec) = catalogue

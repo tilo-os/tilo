@@ -447,19 +447,19 @@ pub(crate) fn invokes(
     event: &str,
 ) -> Option<wire::Invoked> {
     let action = view.event_action(key, event)?;
-    // An event that runs more than one step (`begin_presenting(d).then(set(presenting, true))`)
-    // is the view's own: the window fires this control's event, so every step runs. Named as
-    // the one action it starts with, a window binding it would run that step alone.
-    if action.action == crate::runtime::value::THEN_ACTION {
-        return None;
-    }
-    let aref = action;
+    // An event that runs more than one step (`answer(t, draft).then(set(draft, ""))`) is the
+    // view's own: the window fires this control's event, so every step runs. It still names the
+    // action it starts with — what the control does is that action and then more — so a person's
+    // reader, an agent or a test finds the control where that action is, without the window
+    // binding the press to the first step alone.
+    let whole = action.action == crate::runtime::value::THEN_ACTION;
+    let aref = action.acting();
     // The host's own action on an invocation record (`host.resolve`): the record's verb, which
     // the dispatch answers at the workspace's invocations provider before any package's action
     // ([`crate::call::Callees::call`]). Its address is the record's id there and the verb, so a
     // test or an agent that names the control names what the press runs.
-    if let Some(invoked) = invocation_record_action(&aref) {
-        return Some(invoked);
+    if let Some(invoked) = invocation_record_action(aref) {
+        return Some(wire::Invoked { whole, ..invoked });
     }
     let given = aref
         .args
@@ -519,6 +519,7 @@ pub(crate) fn invokes(
         key: None,
         action: published,
         press,
+        whole,
     })
 }
 
@@ -545,6 +546,7 @@ fn invocation_record_action(aref: &crate::runtime::ActionRef) -> Option<wire::In
         key: answer_key(aref),
         action: aref.action.clone(),
         press: None,
+        whole: false,
     })
 }
 

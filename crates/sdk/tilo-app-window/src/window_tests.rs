@@ -2642,6 +2642,7 @@ fn chooser_shell(content: Vec<UiNode>) -> UiNode {
                 key: None,
                 action: "new".to_owned(),
                 press: None,
+                whole: false,
             }),
             ..crate::Event::default()
         },
@@ -3800,6 +3801,7 @@ fn action_shell(listing: bool) -> Vec<ToUi> {
                 key: None,
                 action: "new".to_owned(),
                 press: None,
+                whole: false,
             }),
             ..Event::default()
         },
@@ -3867,6 +3869,7 @@ fn late_bar_and_row() -> (Vec<ToUi>, Vec<ToUi>) {
                     key: None,
                     action: action.to_owned(),
                     press: None,
+                    whole: false,
                 }),
                 ..Event::default()
             },
@@ -5288,6 +5291,7 @@ fn a_context_menus_rows_bind_the_actions_offered_after_the_first_frame() {
                 key: None,
                 action: "new".to_owned(),
                 press: None,
+                whole: false,
             }),
             ..Event::default()
         },
@@ -5352,6 +5356,7 @@ fn a_page_buttons_press_goes_at_once_before_any_actions() {
                 key: None,
                 action: "go".to_owned(),
                 press: None,
+                whole: false,
             }),
             ..Event::default()
         },
@@ -5555,6 +5560,7 @@ fn a_pages_button_answers_a_pointer_press() {
                 key: None,
                 action: "draft".to_owned(),
                 press: None,
+                whole: false,
             }),
             ..crate::Event::default()
         },
@@ -5662,6 +5668,7 @@ fn a_press_with_a_frame_before_its_release_still_runs_the_control() {
             key: None,
             action: action.to_owned(),
             press: None,
+            whole: false,
         }),
         ..crate::Event::default()
     };
@@ -5785,6 +5792,7 @@ fn a_press_still_runs_its_control_when_the_window_is_drawn_again_before_the_rele
                     key: None,
                     action: "draft".to_owned(),
                     press: None,
+                    whole: false,
                 }),
                 ..crate::Event::default()
             },
@@ -5871,6 +5879,7 @@ fn a_control_the_window_drew_again_takes_a_press_the_pointer_has_not_moved_for()
                     key: None,
                     action: "draft".to_owned(),
                     press: None,
+                    whole: false,
                 }),
                 ..crate::Event::default()
             },
@@ -6099,6 +6108,7 @@ fn bar_button(key: &str, label: &str, role: Option<&str>, action: &str) -> UiNod
                 key: None,
                 action: action.to_owned(),
                 press: None,
+                whole: false,
             }),
             ..crate::Event::default()
         },
@@ -6127,6 +6137,7 @@ fn view_switch() -> UiNode {
                 key: None,
                 action: "show".to_owned(),
                 press: None,
+                whole: false,
             }),
             ..crate::Event::default()
         },

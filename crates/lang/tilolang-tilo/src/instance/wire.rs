@@ -41,6 +41,8 @@ pub struct Invoked {
     pub action: String,
     /// The one call a press of the control makes ([`super::press::call`]).
     pub press: Option<String>,
+    /// The press fires the control's whole event, of which `action` is the first step.
+    pub whole: bool,
 }
 
 /// What a conversion reads beside the tree.
@@ -128,6 +130,7 @@ impl Convert<'_> {
                             key: invoked.key,
                             action: invoked.action,
                             press: invoked.press,
+                            whole: invoked.whole,
                         });
                     (event.clone(), wire::Event { toggles, invokes })
                 })
