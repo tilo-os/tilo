@@ -225,155 +225,155 @@
   },
   "so.tilo.tasks tasks.issues#activate-window": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#activate-window",
-    "test": "crates/lang/tilolang-process/tests/process.rs:775"
+    "test": "crates/lang/tilolang-process/tests/process.rs::the_instance_answers_what_every_app_is_asked_on_its_connection"
   },
   "so.tilo.tasks tasks.issues#add-label": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#label",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:866"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::labels_are_given_to_one_task_and_to_a_group"
   },
   "so.tilo.tasks tasks.issues#apply": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.tasks tasks.issues#assign": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#assign",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:266"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::giving_a_task_to_an_agent_keeps_who_gave_it_and_when"
   },
   "so.tilo.tasks tasks.issues#attach": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#attach",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:237"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_file_is_attached_and_detached"
   },
   "so.tilo.tasks tasks.issues#checkpoint": {
     "to": "so.tilo.activity activity.window#checkpoint",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:55"
+    "test": "crates/core/resource-store/tests/it.rs::a_restore_to_a_checkpoint_brings_back_what_stood_then_and_is_undone_as_one_step"
   },
   "so.tilo.tasks tasks.issues#comment": {
     "to": "so.tilo.lang.discussion tl.so.tilo.lang.discussion.Comments#comment",
-    "test": "crates/lang/tilolang-tilo/tests/discussion.rs:73"
+    "test": "crates/lang/tilolang-tilo/tests/discussion.rs::a_comment_is_made_from_the_task_it_is_about_and_changes_it"
   },
   "so.tilo.tasks tasks.issues#create": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#new_task",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_menu.rs:23"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_menu.rs::a_tasks_row_asked_for_its_menu_holds_the_tasks_commands_and_one_chosen_runs"
   },
   "so.tilo.tasks tasks.issues#create-many": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#new_tasks",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:309"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_batch_of_tasks_is_one_change_and_a_blank_one_makes_none"
   },
   "so.tilo.tasks tasks.issues#delete": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#remove",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:969"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::duplicating_copies_the_subtree_and_deleting_takes_it"
   },
   "so.tilo.tasks tasks.issues#detach": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#detach",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:244"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_file_is_attached_and_detached"
   },
   "so.tilo.tasks tasks.issues#diff": {
     "to": "so.tilo.activity activity.window#diff",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:57"
+    "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_range_compares_the_workspace_either_side_of_it"
   },
   "so.tilo.tasks tasks.issues#field-edit": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#edit-text",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:2901"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_settles.rs::an_agents_field_edit_of_the_status_is_set_status"
   },
   "so.tilo.tasks tasks.issues#group": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.tasks tasks.issues#history": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#history",
-    "test": "crates/core/collab-types/src/history/verbs.rs:975"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/tasks_board.rs::a_tasks_history_shows_its_due_day_before_and_after_and_who_set_it"
   },
   "so.tilo.tasks tasks.issues#link": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#relate",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:2890"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::a_task_offers_its_commands_menus_and_moves"
   },
   "so.tilo.tasks tasks.issues#link-note": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#write_note",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:977"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_tasks_note_is_written_in_notes_made_from_the_task"
   },
   "so.tilo.tasks tasks.issues#move-under": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#indent",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:1109"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::a_tasks_outline_moves_nests_and_checks_its_steps"
   },
   "so.tilo.tasks tasks.issues#open": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#open",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:596"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::the_lists_read_and_count_what_they_hold"
   },
   "so.tilo.tasks tasks.issues#open-issue": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#open",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:1016"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_number.rs::a_number_finds_and_opens_its_task"
   },
   "so.tilo.tasks tasks.issues#open-link": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#open-link",
-    "test": "crates/lang/tilolang-process/tests/process.rs:2475"
+    "test": "crates/lang/tilolang-process/tests/process.rs::a_window_opened_with_a_tube_link_shows_the_video_it_names"
   },
   "so.tilo.tasks tasks.issues#outline": {
     "to": "so.tilo.session desktop.window#read",
-    "test": "crates/desktop/session/src/window_share/tests.rs:973"
+    "test": "crates/desktop/session/src/window_share/tests.rs::a_window_the_session_does_not_run_is_read_and_pictured"
   },
   "so.tilo.tasks tasks.issues#place": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#file",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:415"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::the_lists_read_and_count_what_they_hold"
   },
   "so.tilo.tasks tasks.issues#plan": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#schedule",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_time.rs:30"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_time.rs::a_task_made_a_later_time_takes_its_reminder_with_its_moment"
   },
   "so.tilo.tasks tasks.issues#read": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#read",
-    "test": "crates/lang/tilolang-process/tests/process.rs:774"
+    "test": "crates/lang/tilolang-process/tests/process.rs::the_instance_answers_what_every_app_is_asked_on_its_connection"
   },
   "so.tilo.tasks tasks.issues#redo": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#redo",
-    "test": "crates/lang/tilolang-process/tests/process.rs:732"
+    "test": "crates/lang/tilolang-process/tests/process.rs::what_a_window_or_the_broker_asks_runs_as_a_step_that_undo_takes_back"
   },
   "so.tilo.tasks tasks.issues#rename": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#retitle",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:2901"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::a_task_offers_its_commands_menus_and_moves"
   },
   "so.tilo.tasks tasks.issues#render": {
     "to": "so.tilo.session desktop.window#look",
-    "test": "crates/desktop/session/src/window_share/tests.rs:987"
+    "test": "crates/desktop/session/src/window_share/tests.rs::a_window_the_session_does_not_run_is_read_and_pictured"
   },
   "so.tilo.tasks tasks.issues#restore": {
     "to": "so.tilo.history workspace.activity#restore",
-    "test": "crates/desktop/session/src/activity.rs:1876"
+    "test": "crates/desktop/session/src/activity.rs::a_restore_from_the_history_writes_the_shell_back"
   },
   "so.tilo.tasks tasks.issues#restore-reviewed": {
     "to": "so.tilo.activity activity.window#restore-reviewed",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:53"
+    "test": "crates/core/resource-store/tests/it.rs::a_drafted_restore_refuses_a_stale_review_and_answers_one_that_already_stands"
   },
   "so.tilo.tasks tasks.issues#resume": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#resume",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:377"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_task_waits_and_goes_on_with_its_work_kept"
   },
   "so.tilo.tasks tasks.issues#review-restore": {
     "to": "so.tilo.activity activity.window#review-restore",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:54"
+    "test": "crates/core/resource-store/tests/it.rs::a_drafted_restore_sees_the_resources_nested_in_what_it_restores"
   },
   "so.tilo.tasks tasks.issues#session-began": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#session_began",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:441"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_session_begins_only_where_the_task_may_still_be_worked"
   },
   "so.tilo.tasks tasks.issues#session-ended": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#session_ended",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:424"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_session_begins_only_where_the_task_may_still_be_worked"
   },
   "so.tilo.tasks tasks.issues#set-budget": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#set_budget",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:414"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_tasks_work_records_its_budget_its_sessions_and_what_stopped_it"
   },
   "so.tilo.tasks tasks.issues#set-pieces-at-once": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#set_pieces_at_once",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:1043"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_waits_place_pieces_and_the_task_page_are_kept"
   },
   "so.tilo.tasks tasks.issues#set-place": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#set_place",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:1036"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_waits_place_pieces_and_the_task_page_are_kept"
   },
   "so.tilo.tasks tasks.issues#set-project": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#file",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:199"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::an_entry_makes_the_task_its_words_say"
   },
   "so.tilo.tasks tasks.issues#share-link": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#share-link",
@@ -381,99 +381,99 @@
   },
   "so.tilo.tasks tasks.issues#show-board": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#open-board",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:888"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::on_a_projects_board_a_dropped_task_lands_in_its_column_where_it_was_dropped"
   },
   "so.tilo.tasks tasks.issues#show-list": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#open",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:596"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::the_lists_read_and_count_what_they_hold"
   },
   "so.tilo.tasks tasks.issues#show-thread": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#open",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:1016"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_number.rs::a_number_finds_and_opens_its_task"
   },
   "so.tilo.tasks tasks.issues#start": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#set_status",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:142"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_task_has_a_number_a_status_and_moves_between_columns"
   },
   "so.tilo.tasks tasks.issues#stop": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#stop",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:444"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::a_finished_task_is_not_stopped_and_a_stop_says_why"
   },
   "so.tilo.tasks tasks.issues#undo": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#undo",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs:130"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
   },
   "so.tilo.tasks tasks.issues#wait": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#wait",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:357"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_task_waits_and_goes_on_with_its_work_kept"
   },
   "so.tilo.tasks tasks.tracker#activate-window": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#activate-window",
-    "test": "crates/lang/tilolang-process/tests/process.rs:775"
+    "test": "crates/lang/tilolang-process/tests/process.rs::the_instance_answers_what_every_app_is_asked_on_its_connection"
   },
   "so.tilo.tasks tasks.tracker#apply": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.tasks tasks.tracker#checkpoint": {
     "to": "so.tilo.activity activity.window#checkpoint",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:55"
+    "test": "crates/core/resource-store/tests/it.rs::a_restore_to_a_checkpoint_brings_back_what_stood_then_and_is_undone_as_one_step"
   },
   "so.tilo.tasks tasks.tracker#create-area": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#new_project",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:100"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_project_is_a_project_or_an_area_and_names_its_people"
   },
   "so.tilo.tasks tasks.tracker#delete-area": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Project#remove_project",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:206"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::an_entry_makes_the_task_its_words_say"
   },
   "so.tilo.tasks tasks.tracker#diff": {
     "to": "so.tilo.activity activity.window#diff",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:57"
+    "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_range_compares_the_workspace_either_side_of_it"
   },
   "so.tilo.tasks tasks.tracker#field-edit": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Project#edit-text",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_places.rs:31"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_places.rs::the_tasks_window_has_its_places"
   },
   "so.tilo.tasks tasks.tracker#group": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.tasks tasks.tracker#history": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#history",
-    "test": "crates/core/collab-types/src/history/verbs.rs:975"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/tasks_board.rs::a_tasks_history_shows_its_due_day_before_and_after_and_who_set_it"
   },
   "so.tilo.tasks tasks.tracker#involve": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Project#involve",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:206"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_project_is_a_project_or_an_area_and_names_its_people"
   },
   "so.tilo.tasks tasks.tracker#new-project": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#new_project",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:100"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_project_is_a_project_or_an_area_and_names_its_people"
   },
   "so.tilo.tasks tasks.tracker#open": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#open",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:596"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::the_lists_read_and_count_what_they_hold"
   },
   "so.tilo.tasks tasks.tracker#open-issue": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#open",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:1016"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_number.rs::a_number_finds_and_opens_its_task"
   },
   "so.tilo.tasks tasks.tracker#open-link": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#open-link",
-    "test": "crates/lang/tilolang-process/tests/process.rs:2475"
+    "test": "crates/lang/tilolang-process/tests/process.rs::a_window_opened_with_a_tube_link_shows_the_video_it_names"
   },
   "so.tilo.tasks tasks.tracker#outline": {
     "to": "so.tilo.session desktop.window#read",
-    "test": "crates/desktop/session/src/window_share/tests.rs:973"
+    "test": "crates/desktop/session/src/window_share/tests.rs::a_window_the_session_does_not_run_is_read_and_pictured"
   },
   "so.tilo.tasks tasks.tracker#read": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#read",
-    "test": "crates/lang/tilolang-process/tests/process.rs:774"
+    "test": "crates/lang/tilolang-process/tests/process.rs::the_instance_answers_what_every_app_is_asked_on_its_connection"
   },
   "so.tilo.tasks tasks.tracker#redo": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#redo",
-    "test": "crates/lang/tilolang-process/tests/process.rs:732"
+    "test": "crates/lang/tilolang-process/tests/process.rs::what_a_window_or_the_broker_asks_runs_as_a_step_that_undo_takes_back"
   },
   "so.tilo.tasks tasks.tracker#remove-person": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Project#remove_person",
@@ -481,27 +481,27 @@
   },
   "so.tilo.tasks tasks.tracker#rename-area": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Project#rename",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_places.rs:31"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_places.rs::the_tasks_window_has_its_places"
   },
   "so.tilo.tasks tasks.tracker#render": {
     "to": "so.tilo.session desktop.window#look",
-    "test": "crates/desktop/session/src/window_share/tests.rs:987"
+    "test": "crates/desktop/session/src/window_share/tests.rs::a_window_the_session_does_not_run_is_read_and_pictured"
   },
   "so.tilo.tasks tasks.tracker#restore": {
     "to": "so.tilo.history workspace.activity#restore",
-    "test": "crates/desktop/session/src/activity.rs:1876"
+    "test": "crates/desktop/session/src/activity.rs::a_restore_from_the_history_writes_the_shell_back"
   },
   "so.tilo.tasks tasks.tracker#restore-reviewed": {
     "to": "so.tilo.activity activity.window#restore-reviewed",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:53"
+    "test": "crates/core/resource-store/tests/it.rs::a_drafted_restore_refuses_a_stale_review_and_answers_one_that_already_stands"
   },
   "so.tilo.tasks tasks.tracker#review-restore": {
     "to": "so.tilo.activity activity.window#review-restore",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:54"
+    "test": "crates/core/resource-store/tests/it.rs::a_drafted_restore_sees_the_resources_nested_in_what_it_restores"
   },
   "so.tilo.tasks tasks.tracker#set-kind": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Project#set_kind",
-    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs:201"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_project_is_a_project_or_an_area_and_names_its_people"
   },
   "so.tilo.tasks tasks.tracker#share-link": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#share-link",
@@ -509,19 +509,19 @@
   },
   "so.tilo.tasks tasks.tracker#show-board": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#open-board",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:888"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::on_a_projects_board_a_dropped_task_lands_in_its_column_where_it_was_dropped"
   },
   "so.tilo.tasks tasks.tracker#show-list": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#open",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:596"
+    "test": "crates/lang/tilolang-tilo/tests/tasks.rs::the_lists_read_and_count_what_they_hold"
   },
   "so.tilo.tasks tasks.tracker#show-thread": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#open",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:1016"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_number.rs::a_number_finds_and_opens_its_task"
   },
   "so.tilo.tasks tasks.tracker#undo": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#undo",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs:130"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
   },
   "so.tilo.terminal tilo.ui.control#activate": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#restart",
