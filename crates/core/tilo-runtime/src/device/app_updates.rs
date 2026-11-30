@@ -249,20 +249,28 @@ async fn move_app(
 
 /// The release `running` moves to from `offers`: the newest one of its app, when it is newer.
 /// A workspace that went back from a newer release (`earlier` holds one) stays where it went,
-/// unless the release it went to does not run here (`stuck`).
+/// unless the release it went to does not run here (`stuck`): then the newest release that does
+/// run here is the one to run, even one older than the version it holds, and only the release it
+/// already runs is no move.
 fn next_release(
     running: &AppRelease,
     offers: &[app_cli::CatalogueApp],
     earlier: &[AppRelease],
     stuck: bool,
 ) -> Option<app_cli::CatalogueApp> {
-    let newer =
-        |version: &str| tilo_app_package::version::compare(version, &running.version).is_gt();
     let newest = offers
         .iter()
         .filter(|offer| offer.package_id == running.app)
-        .max_by(|left, right| tilo_app_package::version::compare(&left.version, &right.version))
-        .filter(|offer| newer(&offer.version))?;
+        .max_by(|left, right| tilo_app_package::version::compare(&left.version, &right.version))?;
+    if stuck {
+        let already = newest.version == running.version
+            && newest
+                .tapp_root_hash_hex
+                .eq_ignore_ascii_case(&running.package);
+        return (!already).then(|| newest.clone());
+    }
+    let newer =
+        |version: &str| tilo_app_package::version::compare(version, &running.version).is_gt();
     let went_back = earlier.iter().any(|before| newer(&before.version));
-    (stuck || !went_back).then(|| newest.clone())
+    (!went_back && newer(&newest.version)).then(|| newest.clone())
 }

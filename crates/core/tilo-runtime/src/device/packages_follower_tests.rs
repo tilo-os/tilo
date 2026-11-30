@@ -1175,9 +1175,19 @@ fn a_workspace_whose_app_release_runtime_is_gone_moves_to_the_stores_current_rel
 
     assert_eq!(
         runs(true),
-        ("0.2.0".to_owned(), current_package, true),
-        "a release that does not run here, with nothing newer in the store, stays and is asked \
+        ("0.2.0".to_owned(), current_package.clone(), true),
+        "a release that does not run here, with nothing else in the store, stays and is asked \
          about again soon"
+    );
+
+    // A workspace that ran a build newer than the store lists, one this Tilo cannot run, moves
+    // to the store's release that it can, even though that version is older.
+    let future = author(APP, "0.3.0");
+    install(&future, "0.3.0");
+    assert_eq!(
+        runs(true),
+        ("0.2.0".to_owned(), current_package, false),
+        "the newest release that runs here is the one to run, older or not"
     );
 }
 
