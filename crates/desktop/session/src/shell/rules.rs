@@ -48,6 +48,12 @@ impl SessionRules {
             members: None,
         }
     }
+
+    /// Whether this session knows its person's root key. A person's workspaces are the ones their
+    /// devices keep; a shell with no identity yet keeps its own.
+    fn person_is_identified(&self) -> bool {
+        crate::identity::persons_workspace(&self.person).is_some()
+    }
 }
 
 impl DesktopRules for SessionRules {
@@ -113,22 +119,30 @@ impl DesktopRules for SessionRules {
     /// from the person's list or joined by an invitation, the session puts it there itself. One
     /// it holds nothing of would be founded here afresh under the existing workspace's id.
     ///
-    /// A session that reaches no daemon holds none of any workspace and has no host to hand it
-    /// one: it says so, and founds nothing of its own.
+    /// A session that knows its person's key holds none of a workspace it did not reach through
+    /// its daemon, and says so. One with no identity yet — a login's screen, or a shell kept before
+    /// the person signed in — keeps the workspace it opens itself, as it always has.
     fn may_open_workspace(&self, workspace: WorkspaceId) -> Result<(), String> {
-        match &self.view {
-            Some(view) if !view.holds(workspace) => Err(t("desktop-workspace-not-held")),
-            Some(_) => Ok(()),
-            None => Err(t("desktop-workspace-not-held")),
+        let reached = match &self.view {
+            Some(view) => view.holds(workspace),
+            None => !self.person_is_identified(),
+        };
+        if reached {
+            Ok(())
+        } else {
+            Err(t("desktop-workspace-not-held"))
         }
     }
 
-    /// A workspace is founded at the device that keeps it, which this session reaches through its
-    /// daemon: a session with none makes none, and says so.
+    /// A workspace is founded at the device that keeps it, which a session with an identity
+    /// reaches through its daemon: one that reaches none makes none, and says so, rather than keep
+    /// a workspace nothing else could enter. A session with no identity yet keeps the workspace it
+    /// makes itself, so a person can work before one is set up.
     fn may_make_workspace(&self) -> Result<(), String> {
-        match &self.view {
-            Some(_) => Ok(()),
-            None => Err(t("desktop-workspace-not-held")),
+        if self.view.is_some() || !self.person_is_identified() {
+            Ok(())
+        } else {
+            Err(t("desktop-workspace-not-held"))
         }
     }
 

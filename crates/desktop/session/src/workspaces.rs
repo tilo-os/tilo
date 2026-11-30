@@ -21,8 +21,10 @@
 //! is shown here once the daemon holds it, one taken off the list or kept off
 //! this device is let go, and the shell takes the list's order. A workspace
 //! the person joins is on the list too: the daemon lists it as it joins. Nothing
-//! asks the devices on a timer. A session that reaches no daemon has no list to
-//! write and founds none: what it is asked to make or open fails, saying why.
+//! asks the devices on a timer. A session that knows its person's key and reaches no
+//! daemon has no list to write and founds none: what it is asked to make or open
+//! fails, saying why. One with no identity yet keeps no list either, and the
+//! workspaces it makes are its own on this shell.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
