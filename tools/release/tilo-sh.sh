@@ -77,10 +77,10 @@ mkdir -p "$(dirname -- "$work")"
 preflight=(uv run -q --no-project --with pyyaml python3 "$here/tilo_sh_preflight.py" --infra "$infra" --work "$work")
 [[ -z $state ]] || preflight+=(--state "$state")
 # The live pods' step of the preflight, beside the build (step 3 goes on from its volume).
-live=
+live_pods=
 if ((${#images[@]} == 0)); then
   "${preflight[@]}" --live-only > "$work.live.log" 2>&1 &
-  live=$!
+  live_pods=$!
 fi
 
 # -- 1. the images -----------------------------------------------------------------------------
@@ -134,8 +134,8 @@ done
 git -C "$infra" --no-pager diff --stat >&2
 
 # -- 3. the preflight --------------------------------------------------------------------------
-if [[ -n $live ]]; then
-  wait "$live" || { cat "$work.live.log" >&2; die "the preflight's live pods failed: their logs are in $work/logs; nothing was pushed"; }
+if [[ -n $live_pods ]]; then
+  wait "$live_pods" || { cat "$work.live.log" >&2; die "the preflight's live pods failed: their logs are in $work/logs; nothing was pushed"; }
   cat "$work.live.log" >&2
   preflight+=(--live-ran)
 fi
