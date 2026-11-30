@@ -517,7 +517,7 @@ fn stage(receipt: &mut Receipt, staging: &Staging, index: usize, progress: &Mute
     let name = display_name(&source);
     let leaf = index.to_string();
     let copied = staging
-        .stage(&source, Path::new(&leaf), &mut ())
+        .stage_copy(&source, Path::new(&leaf))
         .and_then(|()| {
             let metadata = fs::symlink_metadata(&staged)?;
             Ok(Identity::of(&metadata))

@@ -207,6 +207,15 @@ impl Staging {
         self.stage(source, Path::new(PAYLOAD), observer)
     }
 
+    /// Copy the tree at `source` to `name` in this folder, admitting every
+    /// step ordinarily: [`Self::stage`] without an observer.
+    ///
+    /// # Errors
+    /// As [`Self::stage`].
+    pub fn stage_copy(&self, source: &Path, name: &Path) -> io::Result<()> {
+        self.stage(source, name, &mut ())
+    }
+
     /// Copy the tree at `source` to `name` in this folder. Nothing is flushed
     /// here: [`Self::sync`] commits the whole batch at once.
     pub(crate) fn stage(

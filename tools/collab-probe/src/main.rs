@@ -240,7 +240,7 @@ async fn write(workspace_id: &str, text: &str) -> ExitCode {
     }
     // Every change names the action it ran and the person whose certified
     // device's store signs it: here, an edit of the text.
-    doc.commit_edit(RECORD_KIND, FIELD, &identity.metadata().group_public_key());
+    doc.commit_edit(RECORD_KIND, FIELD, &identity.metadata().group_public_key);
     let command = Command::RecordChange {
         changes: Bytes(doc.save_after(&[])),
         more: false,
