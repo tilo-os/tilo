@@ -755,7 +755,7 @@ fn staged_ws_as(
             status: "Removing someone takes them out of every document here.",
             header: "People",
             you_tag: "You",
-            remove: "Remove",
+            remove: "Delete",
             people: [
                 device.Member(
                     key: "ada",
@@ -821,7 +821,7 @@ fn staged_ws_as(
             ],
             review: review,
             review_label: "Review access",
-            retire_label: "Remove",
+            retire_label: "Delete",
             empty: device.Empty(title: "No agents", detail: "Make one to work here."),
         ),
         permissions: device.Permissions(

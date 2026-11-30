@@ -18,7 +18,7 @@ scenario "workspace settings, an agent's review" {
                     note: "In apps, outside effects ask you first or are denied.",
                     editable: true,
                     can_retire: true,
-                    retire: "Remove",
+                    retire: "Delete",
                     reset: "Use defaults",
                     custom: "Set here",
                     apps: [

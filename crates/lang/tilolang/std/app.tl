@@ -760,14 +760,22 @@ view document<R>(of: R, content: View) {
 /// window of the document alone wraps it in one (`std.document`); a window that lists its type
 /// beside it gives it the content column of its own shell, so the list stays beside the page
 /// instead of the page growing out of the row it was opened from.
-template view document_page(content: View) {
+template view document_page(content: View, wide: Bool = false) {
     ui.Scroll(fill_height: true) {
-        page {
-            // A document's blocks are groups of their own: the gutter between groups stands
-            // over each section's heading, which keeps its content a step under it, so a
-            // heading reads with what it opens.
-            stack(gap: .group) {
-                content
+        if wide {
+            page(full) {
+                // A document's blocks are groups of their own: the gutter between groups stands
+                // over each section's heading, which keeps its content a step under it, so a
+                // heading reads with what it opens.
+                stack(gap: .group) {
+                    content
+                }
+            }
+        } else {
+            page {
+                stack(gap: .group) {
+                    content
+                }
             }
         }
     }

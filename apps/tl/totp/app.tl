@@ -586,54 +586,60 @@ view vault_window(v: Vault) {
                         .then(set(screen, "form"))
                 }
             } else {
-                stack(gap: .related) {
-                    // The window's own second, drawn while it lists accounts: the vault answers
-                    // each code again, so the digits and their countdown move. Nothing is kept.
-                    every 1s: set(second, second + 1)
-                    clock_warning()
-                    text(
-                        "Codes are hidden until you ask to see one; they stay readable for ten seconds.",
-                        role: .caption,
-                        secondary: true,
-                    )
-                    ui.CardGrid(name: "Accounts", card_width: .regular) {
-                        // The selection the arrow keys move is the grid's, and the keys a card
-                        // answers are its own: Enter reveals, F2 edits, Delete deletes.
-                        on edit(a: Account): set(editing, .some(a))
-                            .then(set(issuer, a.issuer))
-                            .then(set(label, a.label))
-                            .then(set(secret, ""))
-                            .then(set(algorithm, algorithm_of(a)))
-                            .then(set(digits, digits_of(a)))
-                            .then(set(period, period_of(a)))
-                            .then(set(was_algorithm, algorithm_of(a)))
-                            .then(set(was_digits, digits_of(a)))
-                            .then(set(was_period, period_of(a)))
-                            .then(set(color, a.color))
-                            .then(set(advanced, false))
-                            .then(set(screen, "form"))
-                        on delete(a: Account): delete_account(v, a)
-                        for a in v.accounts {
-                            account_card(
-                                v,
-                                a,
-                                second,
-                                shown,
-                                shown_until,
-                                screen,
-                                editing,
-                                issuer,
-                                label,
-                                secret,
-                                algorithm,
-                                digits,
-                                period,
-                                color,
-                                advanced,
-                                was_algorithm,
-                                was_digits,
-                                was_period,
-                            )
+                std.document_page {
+                    stack(gap: .related) {
+                        // The window's own second, drawn while it lists accounts: the vault answers
+                        // each code again, so the digits and their countdown move. Nothing is kept.
+                        every 1s: set(second, second + 1)
+                        clock_warning()
+                        text(
+                            "Codes are hidden until you ask to see one; they stay readable for ten seconds.",
+                            role: .caption,
+                            secondary: true,
+                        )
+                        ui.CardGrid(name: "Accounts", card_width: .regular) {
+                            // The selection the arrow keys move is the grid's, and the keys a card
+                            // answers are its own: Enter reveals, F2 edits, Delete deletes.
+                            on edit(a: Account): set(editing, .some(a))
+                                .then(set(issuer, a.issuer))
+                                .then(set(label, a.label))
+                                .then(set(secret, ""))
+                                .then(
+                                    set(algorithm, algorithm_of(a)),
+                                )
+                                .then(set(digits, digits_of(a)))
+                                .then(set(period, period_of(a)))
+                                .then(
+                                    set(was_algorithm, algorithm_of(a)),
+                                )
+                                .then(set(was_digits, digits_of(a)))
+                                .then(set(was_period, period_of(a)))
+                                .then(set(color, a.color))
+                                .then(set(advanced, false))
+                                .then(set(screen, "form"))
+                            on delete(a: Account): delete_account(v, a)
+                            for a in v.accounts {
+                                account_card(
+                                    v,
+                                    a,
+                                    second,
+                                    shown,
+                                    shown_until,
+                                    screen,
+                                    editing,
+                                    issuer,
+                                    label,
+                                    secret,
+                                    algorithm,
+                                    digits,
+                                    period,
+                                    color,
+                                    advanced,
+                                    was_algorithm,
+                                    was_digits,
+                                    was_period,
+                                )
+                            }
                         }
                     }
                 }

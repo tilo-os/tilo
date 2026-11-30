@@ -402,7 +402,7 @@ d-g2agvnl7 = Timerseite
     .w-resume = Fortsetzen
     .w-restart = Neu starten
     .w-pause = Pause
-    .w-remove = Entfernen
+    .w-delete = Löschen
 
 d-k3yetx4r = Stoppuhrseite
     .w-stopwatch = Stoppuhr

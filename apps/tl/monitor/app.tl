@@ -427,28 +427,30 @@ view window(m: Monitor) {
                 on press: set(with_children, not with_children)
             }
         }
-        stack {
-            ui.ViewTabs(selected: tab_index(tab), label: "Monitor") {
-                ui.Segment("Processes")
-                ui.Segment("Resources")
-                on change(index): set(tab, tab_key(index))
-            }
-            if not now.serving {
-                engine_missing(now)
-            } else if tab == "processes" {
-                processes_pane(
-                    now,
-                    chosen,
-                    sort,
-                    descending,
-                    tree,
-                    kernel,
-                    filter,
-                    with_children,
-                    closed,
-                )
-            } else {
-                resources_pane(now)
+        std.document_page(wide: true) {
+            stack {
+                ui.ViewTabs(selected: tab_index(tab), label: "Monitor") {
+                    ui.Segment("Processes")
+                    ui.Segment("Resources")
+                    on change(index): set(tab, tab_key(index))
+                }
+                if not now.serving {
+                    engine_missing(now)
+                } else if tab == "processes" {
+                    processes_pane(
+                        now,
+                        chosen,
+                        sort,
+                        descending,
+                        tree,
+                        kernel,
+                        filter,
+                        with_children,
+                        closed,
+                    )
+                } else {
+                    resources_pane(now)
+                }
             }
         }
     }

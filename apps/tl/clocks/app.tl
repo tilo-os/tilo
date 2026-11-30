@@ -192,6 +192,7 @@ action add_world_clock(c: Clocks, city: Text, zone: Text) -> WorldClock (
 /// Removes a city's clock.
 destructive action remove_world_clock(c: Clocks, w: WorldClock) (
     icon: .trash,
+    label: "Delete world clock",
     did: "removed a city",
 ) {
     c.world_clocks.remove(w)
@@ -298,7 +299,11 @@ action toggle_day(a: Alarm, d: Weekday) uses time (
 }
 
 /// Removes an alarm.
-destructive action remove_alarm(c: Clocks, a: Alarm) (icon: .trash, did: "removed an alarm") {
+destructive action remove_alarm(c: Clocks, a: Alarm) (
+    icon: .trash,
+    label: "Delete alarm",
+    did: "removed an alarm",
+) {
     c.alarms.remove(a)
 }
 
@@ -424,7 +429,11 @@ action add_minute(t: Timer) uses time (icon: .plus, did: "added a minute to a ti
 }
 
 /// Removes a timer.
-destructive action remove_timer(c: Clocks, t: Timer) (icon: .trash, did: "removed a timer") {
+destructive action remove_timer(c: Clocks, t: Timer) (
+    icon: .trash,
+    label: "Delete timer",
+    did: "removed a timer",
+) {
     c.timers.remove(t)
     c.active = anything_running(c)
 }
@@ -529,14 +538,16 @@ view clocks_page(c: Clocks) {
             }
         }
         content: {
-            if place == "world" {
-                world_place(c)
-            } else if place == "alarms" {
-                alarms_place(c)
-            } else if place == "stopwatch" {
-                stopwatch_place(c)
-            } else {
-                timers_place(c)
+            ui.Scroll(fill_height: true) {
+                if place == "world" {
+                    world_place(c)
+                } else if place == "alarms" {
+                    alarms_place(c)
+                } else if place == "stopwatch" {
+                    stopwatch_place(c)
+                } else {
+                    timers_place(c)
+                }
             }
         }
     }
@@ -678,7 +689,7 @@ view alarms_place(c: Clocks) {
                         ) {
                             on activate: set_alarm_device(a, "")
                         }
-                        row(gap: .tight) {
+                        row(gap: .tight, wrap: true) {
                             for d in weekdays() {
                                 ui.Button(
                                     day_name(d),
@@ -738,7 +749,7 @@ view alarms_place(c: Clocks) {
                             )
                         }
                         ui.Text("Repeat days", role: .caption, secondary: true)
-                        row(gap: .tight) {
+                        row(gap: .tight, wrap: true) {
                             for d in weekdays() {
                                 ui.Button(
                                     day_name(d),
@@ -860,7 +871,7 @@ view timers_place(c: Clocks) {
                                 }
                             }
                             button(rename_timer(t))
-                            ui.Button("Remove", role: .destructive) {
+                            ui.Button("Delete", role: .destructive) {
                                 on press: remove_timer(c, t)
                             }
                         }
@@ -890,7 +901,7 @@ view timers_place(c: Clocks) {
             ui.Card(title: "Custom timer") {
                 stack(gap: .related) {
                     input(bind: timer_label, placeholder: "What is this timer for?")
-                    row(gap: .related) {
+                    row(gap: .related, wrap: true) {
                         ui.NumberInput(
                             bind: timer_hours,
                             min: 0.0,

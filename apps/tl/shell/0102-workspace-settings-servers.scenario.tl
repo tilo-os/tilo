@@ -16,7 +16,7 @@ scenario "workspace settings, servers" {
                     ),
                     host_label: "Server address",
                     add_label: "Add",
-                    remove_label: "Remove",
+                    remove_label: "Delete",
                     rows: [
                         device.WorkspaceServer(
                             key: "here",

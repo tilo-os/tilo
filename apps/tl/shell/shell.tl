@@ -178,7 +178,9 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
         // Undo that reopens it, or why a press did nothing. It stands over the shell rather than
         // in it, so what the person was looking at does not move under a passing word.
         if device.said.text != "" {
-            row(at: .bottom, fill, align: .center, distribute: .center) {
+            // The notice is a card over the shell's foot: it keeps the page's gutter from the
+            // window's edges rather than painting them.
+            row(at: .bottom, fill, align: .center, distribute: .center, padding: .group) {
                 pass_notice()
             }
         }

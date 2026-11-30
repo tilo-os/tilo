@@ -134,7 +134,7 @@ destructive action forget(x: Calculation) (
 /// Clears the record of everything worked out so far.
 destructive action clear(c: Calculator) (
     icon: .trash,
-    label: "Clear calculations",
+    label: "Delete calculations",
     did: "cleared the calculations",
 ) {
     c.calculations.remove_where(x -> true)
