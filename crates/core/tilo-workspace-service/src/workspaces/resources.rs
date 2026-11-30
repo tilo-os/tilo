@@ -1757,6 +1757,35 @@ impl HostedWorkspace {
         Ok(if kept { Taken::Kept } else { Taken::Refused })
     }
 
+    /// Take `writes`, this device's own changes of `doc` of `app` drafted against the store, into
+    /// the store as `author`'s write `envelope` carries them: judged as every holder judges the
+    /// write ([`Self::take_resources`]), from the changes the frame was sealed from rather than
+    /// from the frame opened again.
+    ///
+    /// # Errors
+    /// The store cannot keep it.
+    pub(super) fn take_drafted(
+        &mut self,
+        author: [u8; 32],
+        (app, doc): (&str, &str),
+        envelope: &collab_types::SignedOp,
+        writes: &[tilo_resource_store::Written],
+    ) -> Result<Taken, String> {
+        let readers = writes
+            .first()
+            .ok_or("a resource write writes no change")?
+            .readers
+            .clone();
+        let changes = writes.iter().map(|write| write.change.clone()).collect();
+        Ok(
+            if self.receive_changes(author, (app, doc), envelope, &readers, changes)? {
+                Taken::Kept
+            } else {
+                Taken::Refused
+            },
+        )
+    }
+
     /// The bytes of `envelope`, a write of `doc` of `app`: its own when it is written in the
     /// clear, else its readers' keys open it, which is what this device may not hold yet.
     async fn opened_payload(
@@ -2816,10 +2845,18 @@ impl Workspaces {
             else {
                 return Err("a resource write must name its document".into());
             };
-            match hosted
-                .take_resources(author, (app, document), envelope, readers.as_deref(), whole)
-                .await?
-            {
+            // A write kept whole in one frame is taken as it was drafted: the frame was sealed
+            // from these very changes, and opening it again here would decrypt and parse what
+            // this device holds in hand. One of segments, or one part of an action whose other
+            // parts are still to come, is taken as any holder takes it.
+            let taken = if whole && count == 1 {
+                hosted.take_drafted(author, (app, document), envelope, writes)?
+            } else {
+                hosted
+                    .take_resources(author, (app, document), envelope, readers.as_deref(), whole)
+                    .await?
+            };
+            match taken {
                 // Held, its part is taken with the action's last.
                 Taken::Kept | Taken::Held => {}
                 Taken::Refused => {
