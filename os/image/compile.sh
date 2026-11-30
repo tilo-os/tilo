@@ -544,6 +544,7 @@ case "$TILO_RUST_LTO" in \
            && { [ -z "$TILO_CARGO_TIMINGS" ] || python3 -I os/scripts/cargo-timings-summary.py $target/cargo-timings/cargo-timing.html; }; \
          fi \
          && for m in apps/*/tilo-app.toml; do \
+              [ -e "$m" ] || continue; \
               p="$(sed -n 's/^name *= *"\([^"]*\)".*/\1/p' "$(dirname "$m")/Cargo.toml" | head -1)"; \
               b="$(basename "$(sed -n 's/^bin  *= *"\([^"]*\)".*/\1/p' "$m" | head -1)")"; \
               case " ${THIN_EXCLUDES} " in *" $p "*) continue ;; esac; \
@@ -585,7 +586,10 @@ case "$TILO_RUST_LTO" in \
 # only) and, for the runtime bundle, the product font catalog's faces.
 build_phase app-sources
 rm -rf "$out/apps" "$out/language-packs" "$out/fonts"
+mkdir -p "$out/apps"
+# Every app may be a tilolang package, so no Rust app's manifest matches.
 for manifest in apps/*/tilo-app.toml; do
+  [[ -e $manifest ]] || continue
   app=$(dirname "$manifest")
   install -D -m 0644 "$manifest" "$out/$app/tilo-app.toml"
   [[ ! -f $app/surface.json ]] || install -m 0644 "$app/surface.json" "$out/$app/surface.json"
