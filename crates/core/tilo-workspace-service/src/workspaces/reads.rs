@@ -226,6 +226,32 @@ impl Workspaces {
         Ok(listed)
     }
 
+    /// The documents of `workspace`'s store that hold `app`'s resources, by their ids: what the
+    /// app keeps there, read whole by a person's own app that runs on a computer keeping none of
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// This service holds no such workspace.
+    pub(crate) fn app_store_documents(
+        &self,
+        workspace: &str,
+        app: &str,
+    ) -> Result<Vec<String>, String> {
+        let held = self
+            .inner
+            .readings
+            .held(workspace)
+            .ok_or("this service does not hold the workspace")?;
+        Ok(held
+            .replica
+            .read(crate::documents::listing)
+            .into_iter()
+            .filter(|(of, document)| of == app && collab_types::is_store_document(document))
+            .map(|(_, document)| document)
+            .collect())
+    }
+
     /// Every document `workspace` holds here, by its app and route: what is stored of it, which
     /// a copy of the workspace takes. The documents of the workspace's store are listed by the
     /// records they hold, each with its kind.

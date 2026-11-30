@@ -1211,8 +1211,10 @@ fn hosted(provider: &str) -> bool {
 
 impl Answers {
     /// Answer `request`, a call `call` on the caller's own shell record (its address's resource),
-    /// in the workspace the caller was admitted to: a read answers the record as its document,
-    /// read through the device's one record reader and decided there as every read of it is.
+    /// in the workspace the caller was admitted to. A read answers what the shell keeps for its
+    /// person there: every document of the workspace's store that holds the shell's resources,
+    /// each whole, read through the device's one record reader and decided there as every read
+    /// of it is (`{"records": [{"record", "document"}, ...]}`, the documents in hex).
     fn own_shell_record(
         &self,
         caller: &Caller,
@@ -1227,40 +1229,88 @@ impl Answers {
         if call != collab_types::ShellRecordCall::Read {
             return Pending::ready(Err(ActionCallError::UnknownAction));
         }
-        let read = tilo_actions::remote::ResourceReadRequest {
-            workspace: workspace.to_owned(),
-            app: tilo_app_id::apps::SHELL.to_owned(),
-            record: request.target.address.resource.clone(),
-            joined: false,
-            after: None,
-            wait_ms: None,
-            answer: tilo_actions::remote::ReadAnswer::Document,
+        let documents = match self
+            .work
+            .turns
+            .get()
+            .and_then(super::WeakWorkspaces::upgrade)
+        {
+            Some(workspaces) => workspaces.app_store_documents(workspace, tilo_app_id::apps::SHELL),
+            None => Err("this device holds no workspaces yet".to_owned()),
         };
-        let (caller, invocation) = (caller.clone(), request.invocation);
+        let documents = match documents {
+            Ok(documents) => documents,
+            Err(reason) => {
+                return Pending::ready(Err(ActionCallError::Unavailable { reason }));
+            }
+        };
+        let (caller, invocation, workspace) =
+            (caller.clone(), request.invocation, workspace.to_owned());
         let (completer, answer) = tilo_actions::remote::pending();
         self.work.runtime.spawn(async move {
-            let read = reads.answer_read(&caller, 0, read).await;
-            completer.complete(match read {
-                tilo_actions::remote::RemoteActionMessage::ResourceReading {
-                    result: Ok(readings),
-                    ..
-                } => Ok(InvocationReceipt {
-                    invocation,
-                    status: tilo_actions::remote::ReceiptStatus::Completed {
-                        output: ActionOutput {
-                            value: Some(serde_json::Value::String(readings)),
-                            resources: Vec::new(),
-                        },
+            let mut records = Vec::with_capacity(documents.len());
+            for document in documents {
+                let read = tilo_actions::remote::ResourceReadRequest {
+                    workspace: workspace.clone(),
+                    app: tilo_app_id::apps::SHELL.to_owned(),
+                    record: document,
+                    joined: false,
+                    after: None,
+                    wait_ms: None,
+                    answer: tilo_actions::remote::ReadAnswer::Document,
+                };
+                let readings = match Arc::clone(&reads).answer_read(&caller, 0, read).await {
+                    tilo_actions::remote::RemoteActionMessage::ResourceReading {
+                        result: Ok(readings),
+                        ..
+                    } => readings,
+                    tilo_actions::remote::RemoteActionMessage::ResourceReading {
+                        result: Err(refused),
+                        ..
+                    } => {
+                        completer.complete(Err(refused));
+                        return;
+                    }
+                    _ => {
+                        completer.complete(Err(ActionCallError::Unavailable {
+                            reason: "the record's read answered something else".into(),
+                        }));
+                        return;
+                    }
+                };
+                let read: serde_json::Value = match serde_json::from_str(&readings) {
+                    Ok(read) => read,
+                    Err(error) => {
+                        completer.complete(Err(ActionCallError::Unavailable {
+                            reason: format!("the record's read is no readings: {error}"),
+                        }));
+                        return;
+                    }
+                };
+                records.extend(
+                    read.get("records")
+                        .and_then(serde_json::Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter(|record| {
+                            record
+                                .get("document")
+                                .is_some_and(serde_json::Value::is_string)
+                        })
+                        .cloned(),
+                );
+            }
+            completer.complete(Ok(InvocationReceipt {
+                invocation,
+                status: tilo_actions::remote::ReceiptStatus::Completed {
+                    output: ActionOutput {
+                        value: Some(serde_json::Value::String(
+                            serde_json::json!({ "records": records }).to_string(),
+                        )),
+                        resources: Vec::new(),
                     },
-                }),
-                tilo_actions::remote::RemoteActionMessage::ResourceReading {
-                    result: Err(refused),
-                    ..
-                } => Err(refused),
-                _ => Err(ActionCallError::Unavailable {
-                    reason: "the record's read answered something else".into(),
-                }),
-            });
+                },
+            }));
         });
         answer
     }

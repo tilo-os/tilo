@@ -35,7 +35,7 @@ impl crate::key_sessions::OwnRecords for MembersDevices {
         };
         let (completer, answer) = tilo_actions::remote::pending();
         let desktop = desktop.to_owned();
-        tokio::spawn(async move {
+        tilo_rt::part().handle().spawn(async move {
             completer.complete(carried(&workspaces, &desktop, call).await);
         });
         answer

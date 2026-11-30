@@ -1489,6 +1489,113 @@ fn an_agents_pick_and_a_press_change_the_shells_record_the_computer_merges() {
     });
 }
 
+/// What a person's shell keeps is read whole by a call they sign on their own shell record, as
+/// their page on another member's computer asks it of their devices: a device that keeps their
+/// own workspace answers the documents of its store that hold the shell's resources, each whole,
+/// the style they picked among them. Someone else's key reads none of it.
+#[test]
+fn a_persons_signed_read_of_their_shell_record_answers_what_their_shell_keeps() {
+    host::run_with(&["shell", "tasks"], |host| async move {
+        use tilo_actions::remote::{
+            ActionProvider as _, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionTarget,
+        };
+        let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
+        let own = own_workspace(&host);
+        let computer = Computer::of(&daemon, &workspace);
+        computer.open_first(host.person(), (TASKS, "Tasks")).await;
+        let _ = computer.writes(&own, SHELL).await;
+        let agent = host.agent();
+        let (picked, failed) = act(&agent, "shell#show_style", json!({ "style": FRAMES })).await;
+        assert!(!failed, "the agent picks the canvas: {picked}");
+        let document = computer.picked(&own, FRAMES).await;
+
+        let record = collab_types::record_id::person_document_for_workspace(
+            &format!("tl.{SHELL}"),
+            uuid::Uuid::parse_str(&workspace).unwrap(),
+        );
+        let read = |caller: &Caller| {
+            let request = InvokeRequest {
+                asks: false,
+                invocation: tilo_actions::InvocationId::new(),
+                target: RemoteActionTarget {
+                    provider: SHELL.into(),
+                    address: tilo_actions::ActionAddress::new(
+                        &record,
+                        collab_types::ShellRecordCall::Read.action(),
+                    ),
+                },
+                argument: InvokeArgument::None,
+                context: None,
+                confirmation: None,
+                revision: None,
+                on_behalf_of: None,
+                wait_ms: None,
+                appearance: None,
+                signed: None,
+            };
+            answered(daemon.workspaces().device_actions().invoke(caller, request))
+        };
+        // As this device's actions are handed a call the person's browser signed and their
+        // signature admitted: as that key, from another device, in their own workspace.
+        let (_, cert) = browser(&host);
+        let theirs = Caller::authenticated(cert.user_public_key, cert.device_public_key)
+            .from_another_device()
+            .in_workspace(&own);
+        let receipt = read(&theirs).await.expect("their read is answered");
+        let ReceiptStatus::Completed { output } = receipt.status else {
+            panic!("the read completes: {:?}", receipt.status);
+        };
+        let Some(serde_json::Value::String(readings)) = output.value else {
+            panic!("a read answers its readings");
+        };
+        let readings: serde_json::Value = serde_json::from_str(&readings).unwrap();
+        let records = readings["records"].as_array().unwrap();
+        assert!(
+            records.iter().all(|read| read["record"]
+                .as_str()
+                .is_some_and(collab_types::is_store_document)),
+            "each is a document of their own workspace's store: {readings}"
+        );
+        let held = records
+            .iter()
+            .find(|read| read["record"] == document.as_str())
+            .unwrap_or_else(|| panic!("the document their pick changed is read: {readings}"));
+        let bytes = hex::decode(held["document"].as_str().unwrap()).unwrap();
+        assert!(
+            bytes
+                .windows(FRAMES.len())
+                .any(|window| window == FRAMES.as_bytes()),
+            "whole, with the style they picked"
+        );
+
+        // A stranger's key, admitted to nothing of theirs, reads none of it.
+        let stranger = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+        let (_, other) = host::certified(
+            &stranger,
+            stranger.verifying_key().to_bytes(),
+            "a stranger's browser",
+            tilo_user_identity::DeviceCapabilities::member(),
+        );
+        let strangers = Caller::authenticated(other.user_public_key, other.device_public_key)
+            .from_another_device()
+            .in_workspace(&own);
+        let strangers_read = read(&strangers).await;
+        if let Ok(receipt) = &strangers_read {
+            let ReceiptStatus::Completed { output } = &receipt.status else {
+                panic!("a stranger's read is refused or completes: {receipt:?}");
+            };
+            let readings = output.value.as_ref().and_then(serde_json::Value::as_str);
+            let readings: serde_json::Value =
+                serde_json::from_str(readings.unwrap_or("null")).unwrap();
+            assert_eq!(
+                readings["records"].as_array().map(Vec::len),
+                Some(0),
+                "a stranger reads nothing of theirs: {readings}"
+            );
+        }
+    });
+}
+
 /// The device's styles are read by the person's own workspace's rules: the person reads them where
 /// they are not this device acting for itself, as their desktop page does, and a stranger is
 /// refused; where the device's folders stand is this device's alone.
