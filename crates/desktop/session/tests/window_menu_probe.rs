@@ -23,6 +23,7 @@ use crate::common::probe::{probe_binary, reading, until_reported};
 use crate::common::tree::{holds, layout_tree};
 use serde_json::{Value, json};
 use tilo_desktop_model::Layout;
+use tilo_session::daemon_fixture::TestDaemon;
 use tilo_session::shell::state::WINDOW_MENU;
 use tilo_session::surfaces::Surface;
 use tilo_session::{AppSocket, Options, Session};
@@ -31,10 +32,15 @@ use tilo_test_env::ScopedEnv;
 /// One display's refresh: how often the session asks its clients for their next frame.
 const REFRESH: Duration = Duration::from_millis(16);
 
-/// The session the probe talks to: headless, its app wire on `socket` , showing one window.
+/// The session the probe talks to: headless, its app wire on `socket` , showing one window. The
+/// device's daemon decides the probe's launch and serves the connection the session attests for
+/// it.
 fn session_with(socket: &Path, tree: Layout) -> Session {
+    let daemon = TestDaemon::deciding();
     let mut session = crate::common::headless(Options {
         collab: false,
+        shell_link: Some(daemon.shell_link()),
+        shell_daemon: Some(Box::new(daemon)),
         app_socket: AppSocket::At(socket.to_path_buf()),
         ..Options::default()
     });

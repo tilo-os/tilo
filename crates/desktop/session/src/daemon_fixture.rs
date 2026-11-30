@@ -206,7 +206,20 @@ impl TestDaemon {
     /// open the session's link to it. The daemon carries out the shell's window steps on the
     /// apps it admits, as a device's daemon does.
     pub fn launching(launcher: Option<Arc<dyn LauncherServices>>) -> Self {
-        Self::start_as(hosting_device(), None, launcher)
+        Self::start_as(hosting_device(), None, launcher, None)
+    }
+
+    /// A daemon that decides its shell's launches: a package the shell asks for runs in the
+    /// device's tilolang host, which the test is for the apps it plays, and a surface the session
+    /// starts is adopted as the test's own program. A device's daemon decides a surface by the
+    /// package its image installed, which a test's probe is not.
+    pub fn deciding() -> Self {
+        Self::start_as(
+            hosting_device(),
+            None,
+            None,
+            Some(Arc::new(TestLauncher::default())),
+        )
     }
 
     /// The person's two devices, each with its daemon: the first founds `workspace` as `name`
@@ -214,7 +227,7 @@ impl TestDaemon {
     /// first, so the two daemons carry each other's writes to it. Both hold the workspace's keys.
     pub fn two_devices(workspace: WorkspaceId, name: &str) -> (Self, Self) {
         let keys = Arc::new(TestGroupKeys::default());
-        let first = Self::start_as(hosting_device(), Some(Arc::clone(&keys)), None);
+        let first = Self::start_as(hosting_device(), Some(Arc::clone(&keys)), None, None);
         first.found(workspace, name);
         let person = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
         let second = Self::start_as(
@@ -224,6 +237,7 @@ impl TestDaemon {
                 tilo_user_identity::DeviceCapabilities::member(),
             ),
             Some(keys),
+            None,
             None,
         );
         let id = workspace.to_string();
@@ -265,6 +279,7 @@ impl TestDaemon {
         (key, cert): (ed25519_dalek::SigningKey, DeviceCert),
         keys: Option<Arc<TestGroupKeys>>,
         launcher: Option<Arc<dyn LauncherServices>>,
+        decides: Option<Arc<dyn tilo_app_host::shell::ShellLauncher>>,
     ) -> Self {
         let runtime = tilo_rt::app();
         let dir = tempfile::tempdir().expect("a state directory");
@@ -292,7 +307,10 @@ impl TestDaemon {
         runtime
             .block_on(async { tilo_workspace_service::resource_actions::register(&workspaces) })
             .expect("the runtime runs");
-        let launcher_present = launcher.is_some();
+        // Whether the daemon serves its shell's apps at all: through the launcher it was given, or
+        // by deciding the launches itself. Only a daemon that starts no app has no identity to
+        // answer an app's connection with.
+        let apps_served = launcher.is_some() || decides.is_some();
         // The launcher this test starts its apps through execs them without a launcher's launch
         // hold, so an app can reach the daemon before the session has recorded its launch.
         let launcher =
@@ -317,7 +335,29 @@ impl TestDaemon {
         let nearby =
             Online::new(tilo_workspace_service::workspaces::person_workspace::devices::NEARBY);
         let speakers = Arc::new(SpeakersSaid::default());
+        // What this device publishes to the apps attached to it: the readings it keeps, and what
+        // the desktop session signed in here serves on its seat. The seat is the session's, served
+        // over the shell link; until one serves it, a call it would answer says so.
+        let readings = || {
+            tilo_runtime::device::published::Published::new()
+                .serving(
+                    &[tilo_workspace_service::workspaces::person_workspace::devices::ONLINE],
+                    Arc::clone(&online) as Arc<dyn PublishedResources>,
+                )
+                .serving(
+                    &[tilo_workspace_service::workspaces::person_workspace::devices::NEARBY],
+                    Arc::clone(&nearby) as Arc<dyn PublishedResources>,
+                )
+        };
+        let seat = tilo_app_host::seat::Seat::new(workspaces.providers(), runtime.handle().clone());
+        let shell_published = Arc::new(readings());
+        let apps_published = Arc::new(
+            readings().serving_the_rest(Arc::new(tilo_app_host::seat::SeatPublished::new(seat))),
+        );
         let services = ProcessServices {
+            // The apps it admits read what this device publishes, the session's seat among it, as
+            // they do on a device's daemon.
+            published: Some(apps_published),
             shell: Some(Arc::new(ShellServices {
                 links: Arc::clone(&links),
                 socket: socket.clone(),
@@ -329,17 +369,7 @@ impl TestDaemon {
                 }),
                 actions,
                 standing,
-                published: Some(Arc::new(
-                    tilo_runtime::device::published::Published::new()
-                        .serving(
-                            &[tilo_workspace_service::workspaces::person_workspace::devices::ONLINE],
-                            Arc::clone(&online) as Arc<dyn PublishedResources>,
-                        )
-                        .serving(
-                            &[tilo_workspace_service::workspaces::person_workspace::devices::NEARBY],
-                            Arc::clone(&nearby) as Arc<dyn PublishedResources>,
-                        ),
-                )),
+                published: Some(shell_published),
                 workspaces: workspaces.clone(),
                 identity: None,
                 api: None,
@@ -347,14 +377,14 @@ impl TestDaemon {
                 vpn: None,
                 speakers: Some(speakers_links(&speakers)),
                 speaking: None,
-                launcher: None,
+                launcher: decides,
                 agent_sessions: None,
             })),
             // The providers registered on the device, the seat a shell serves among them.
             providers: Some(workspaces.providers()),
             // The apps it admits act as the device's person, as the device's certificate
             // authority answers for each workspace.
-            native_certificates: launcher_present.then(|| {
+            native_certificates: apps_served.then(|| {
                 Arc::new(ThisDevice(cert.clone()))
                     as Arc<dyn tilo_app_host::certificate_authority::CertificateAuthority>
             }),
@@ -363,7 +393,7 @@ impl TestDaemon {
         };
         // The apps it admits are checked against the workspaces it holds, as a device's daemon
         // checks them.
-        let membership = launcher_present.then(|| {
+        let membership = apps_served.then(|| {
             Arc::new(workspaces.clone()) as tilo_app_host::services::WorkspaceAuthorityHandle
         });
         let fanout = Arc::new(tilo_app_host::collab_broker::FanoutState::new());
@@ -745,7 +775,27 @@ impl TestDaemon {
         elsewhere: Option<(&str, [u8; 32])>,
         launcher: Option<Arc<dyn LauncherServices>>,
     ) -> Self {
-        let daemon = Self::holding_launched_for(workspaces, elsewhere, launcher);
+        Self::writing_deciding_for(workspaces, elsewhere, launcher, None)
+    }
+
+    /// [`Self::writing`] whose daemon also decides its shell's launches, as [`Self::deciding`]
+    /// does: what a test that plays an app in one of these workspaces needs.
+    pub fn writing_and_deciding(workspaces: &[&str]) -> Self {
+        Self::writing_deciding_for(
+            workspaces,
+            None,
+            None,
+            Some(Arc::new(TestLauncher::default())),
+        )
+    }
+
+    fn writing_deciding_for(
+        workspaces: &[&str],
+        elsewhere: Option<(&str, [u8; 32])>,
+        launcher: Option<Arc<dyn LauncherServices>>,
+        decides: Option<Arc<dyn tilo_app_host::shell::ShellLauncher>>,
+    ) -> Self {
+        let daemon = Self::holding_launched_for(workspaces, elsewhere, launcher, decides);
         let service = daemon.workspaces().clone();
         service.set_member_device(Arc::new(tilo_workspace_service::workspaces::MemberDevice {
             cert: daemon.cert.clone(),
@@ -769,7 +819,7 @@ impl TestDaemon {
 
     /// A daemon holding each of `workspaces`.
     pub fn holding(workspaces: &[&str]) -> Self {
-        Self::holding_launched_for(workspaces, None, None)
+        Self::holding_launched_for(workspaces, None, None, None)
     }
 
     /// A daemon holding each of `workspaces`, and the one `elsewhere` names founded for its
@@ -778,8 +828,9 @@ impl TestDaemon {
         workspaces: &[&str],
         elsewhere: Option<(&str, [u8; 32])>,
         launcher: Option<Arc<dyn LauncherServices>>,
+        decides: Option<Arc<dyn tilo_app_host::shell::ShellLauncher>>,
     ) -> Self {
-        let daemon = Self::launching(launcher);
+        let daemon = Self::start_as(hosting_device(), None, launcher, decides);
         for workspace in workspaces {
             let id = WorkspaceId::parse(workspace).expect("a workspace");
             match elsewhere {
@@ -983,6 +1034,151 @@ fn link(
             runtime_collab::ShellClient::open(link).0
         })
         .expect("the runtime runs")
+}
+
+/// What a test's daemon decides of its shell's launches ([`TestDaemon::deciding`]): a package the
+/// shell asks for runs in the device's tilolang host, which the test is for the apps it plays, and
+/// a surface the session starts is adopted as the process it is — the test's own program, where a
+/// device's daemon decides a surface by the package its image installed.
+#[derive(Default)]
+struct TestLauncher {
+    next: std::sync::atomic::AtomicU64,
+    admitted:
+        std::sync::Mutex<std::collections::HashMap<u64, tilo_app_host::shell::AdmittedLaunch>>,
+}
+
+impl TestLauncher {
+    /// Record the launch of `app` in `workspace` and answer its ticket.
+    fn record(
+        &self,
+        app: String,
+        workspace: String,
+        window: Option<u64>,
+        windowless: bool,
+        member: Option<String>,
+    ) -> u64 {
+        let ticket = self
+            .next
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            .wrapping_add(1);
+        self.admitted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                ticket,
+                tilo_app_host::shell::AdmittedLaunch {
+                    app,
+                    workspace,
+                    window,
+                    windowless,
+                    member,
+                },
+            );
+        ticket
+    }
+}
+
+impl tilo_app_host::shell::ShellLauncher for TestLauncher {
+    fn launch(
+        &self,
+        ask: runtime_collab::wire::shell::LaunchAsk,
+    ) -> Result<runtime_collab::wire::shell::LaunchOrder, String> {
+        if !matches!(
+            ask.kind,
+            runtime_collab::wire::shell::LaunchKind::Package
+                | runtime_collab::wire::shell::LaunchKind::Hosted
+        ) {
+            return Err(format!(
+                "{} is no package this test's daemon starts",
+                ask.app
+            ));
+        }
+        let ticket = self.record(
+            ask.app.clone(),
+            ask.workspace.clone(),
+            ask.window,
+            ask.windowless,
+            ask.member.clone(),
+        );
+        Ok(runtime_collab::wire::shell::LaunchOrder {
+            ticket,
+            app: ask.app.clone(),
+            title: ask.app.clone(),
+            workspace: ask.workspace.clone(),
+            window: ask.window,
+            windowless: ask.windowless,
+            // The session starts it: a tilolang app's run goes to the device's tilolang host,
+            // which the test is for the apps it plays, and any other app to the launcher the
+            // test stood in.
+            command: runtime_collab::wire::shell::OrderCommand::Package(
+                runtime_collab::wire::shell::PackageCommand {
+                    manifest: std::path::PathBuf::new(),
+                    payload_root: std::path::PathBuf::new(),
+                    package_hash: String::new(),
+                    open: ask.open.clone(),
+                    visitor: ask.visitor,
+                },
+            ),
+        })
+    }
+
+    fn orders(
+        &self,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Vec<runtime_collab::wire::shell::LaunchOrder>> + Send>,
+    > {
+        Box::pin(std::future::pending())
+    }
+
+    fn started(
+        &self,
+        _ticket: u64,
+        _pid: u32,
+        _window: Option<u64>,
+        _process: runtime_portal::descriptors::Owned,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn admitted(&self, ticket: u64) -> Option<tilo_app_host::shell::AdmittedLaunch> {
+        self.admitted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&ticket)
+            .cloned()
+    }
+
+    fn link_ended(&self, tickets: &[u64]) {
+        let mut admitted = self
+            .admitted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for ticket in tickets {
+            admitted.remove(ticket);
+        }
+    }
+
+    fn event(
+        &self,
+        _ticket: u64,
+        _event: runtime_collab::wire::shell::LaunchEvent,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn adopt(
+        &self,
+        adopt: runtime_collab::wire::shell::Adopt,
+        _process: runtime_portal::descriptors::Owned,
+    ) -> Result<u64, String> {
+        Ok(self.record(
+            adopt.app,
+            adopt.workspace,
+            adopt.window,
+            adopt.windowless,
+            None,
+        ))
+    }
 }
 
 /// How long an app's connection waits for the launch record the session makes of it: the real

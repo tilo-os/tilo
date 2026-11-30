@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use tilo_audio_service::sound::{Graph, SoundService};
 use tilo_compositor::OutputConfig;
 use tilo_service::LoopWake;
+use tilo_session::daemon_fixture::TestDaemon;
 use tilo_session::surfaces::Surface;
 use tilo_session::{AppSocket, Options, Service, Session};
 use tilo_test_env::ScopedEnv;
@@ -61,16 +62,20 @@ fn panel_binary() -> PathBuf {
 }
 
 /// The session the panel talks to: headless, hosting the sound service, with its app wire on `socket`
-/// and the panel started the way it starts the on-screen keyboard.
+/// and the panel started the way it starts the on-screen keyboard. The device's daemon decides the
+/// panel's launch and serves the connection the session attests for it.
 fn session_with_panel(socket: &Path) -> Session {
     let wake = LoopWake::default();
     let services: Vec<Box<dyn Service>> = sound(&wake);
+    let daemon = TestDaemon::deciding();
     crate::common::headless_on(
         &[OutputConfig::new("HEADLESS-1", 1280, 720)],
         Options {
             services,
             collab: false,
             wake,
+            shell_link: Some(daemon.shell_link()),
+            shell_daemon: Some(Box::new(daemon)),
             app_socket: AppSocket::At(socket.to_path_buf()),
             surfaces: vec![Surface::new("probe", panel_binary())],
             ..Options::default()
@@ -82,12 +87,15 @@ fn session_with_panel(socket: &Path) -> Session {
 fn session_alone(socket: &Path) -> Session {
     let wake = LoopWake::default();
     let services: Vec<Box<dyn Service>> = sound(&wake);
+    let daemon = TestDaemon::deciding();
     crate::common::headless_on(
         &[OutputConfig::new("HEADLESS-1", 1280, 720)],
         Options {
             services,
             collab: false,
             wake,
+            shell_link: Some(daemon.shell_link()),
+            shell_daemon: Some(Box::new(daemon)),
             app_socket: AppSocket::At(socket.to_path_buf()),
             ..Options::default()
         },
