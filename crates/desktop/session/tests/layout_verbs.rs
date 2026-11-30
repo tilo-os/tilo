@@ -17,8 +17,8 @@ use tilo_session::Session;
 
 use crate::common::until;
 use crate::layout_shortcuts::{
-    CHROME, focused, group, new_strip, open, session, settle, strip_holding, strips, tree, windows,
-    workspace,
+    CHROME, focused, group, new_strip, open, session, session_on_its_daemon, settle, strip_holding,
+    strips, tree, windows, workspace,
 };
 
 /// Ask `desktop:chrome` for `verb` with `arguments`, as a caller of its published action does.
@@ -295,7 +295,7 @@ fn a_closed_window_reopens_by_verb() {
 #[test]
 fn workspaces_are_made_stepped_and_named_by_verb() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let (mut session, notes) = session();
+    let (mut session, notes) = session_on_its_daemon();
     open(&mut session, &notes, 1);
     let home = workspace(&session);
     verb(&mut session, "new-workspace", &json!({ "name": "Taxes" }));

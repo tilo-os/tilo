@@ -2248,16 +2248,11 @@ fn workspace_settings_shows_a_tab_and_moves_the_workspace() {
         .map(|(name, _)| name)
         .collect();
     assert_eq!(names.len(), 2, "two workspaces: {names:?}");
-    // A place's own `move` is offered on each place, not on the layout, so the one `move` the
-    // session publishes unbound is the sheet's.
+    // The sheet publishes its own `move` beside the ones a place and a window's menu offer, so
+    // the move is asked of the resource the sheet's other effects come from.
     let moved = WorkspaceSettingsEffect::MOVE.id;
-    let moved_sheet = publisher(&session, moved).expect("the open sheet publishes moving");
     session
-        .invoke(
-            &moved_sheet,
-            moved,
-            &arguments(serde_json::json!({ "step": -1 })),
-        )
+        .invoke(&sheet, moved, &arguments(serde_json::json!({ "step": -1 })))
         .expect("move");
     session.step(Duration::from_millis(1)).unwrap();
     let after: Vec<String> = workspaces(&session)
@@ -2669,6 +2664,67 @@ fn tabs_in(session: &Session, workspace: tilo_desktop_model::WorkspaceId) -> Vec
     })
 }
 
+/// A window of `app` placed in the workspace in front, with no app of this device's behind it: a
+/// window whose tab the shell moves by itself, where one an app runs is carried by the session so
+/// its app opens in the workspace the person sends it to. Answers the tab's id.
+fn placed_window(session: &mut Session, app: &str) -> u64 {
+    let handle = session.handle().clone();
+    let mut tree = handle.read(Clone::clone);
+    let tab = handle.mint_id();
+    let workspace_id = tree.active;
+    let made = {
+        let workspace = tree
+            .workspaces
+            .iter_mut()
+            .find(|workspace| workspace.id() == workspace_id)
+            .expect("a workspace is in front");
+        if workspace.strips.is_empty() {
+            let strip = tilo_desktop_model::StripId(handle.mint_id());
+            workspace
+                .strips
+                .push(tilo_desktop_model::Strip::new(strip, ""));
+            Some(strip)
+        } else {
+            None
+        }
+    };
+    if let Some(strip) = made {
+        tree.active_strip.insert(workspace_id, strip);
+    }
+    let group = handle.mint_id();
+    let workspace = tree
+        .workspaces
+        .iter_mut()
+        .find(|workspace| workspace.id() == workspace_id)
+        .expect("a workspace is in front");
+    let strip = workspace
+        .strips
+        .last_mut()
+        .expect("the workspace has a strip");
+    strip.window_groups.push(tilo_desktop_model::WindowGroup {
+        id: group,
+        tabs: vec![tilo_desktop_model::Tab {
+            id: tab,
+            title: app.to_owned(),
+            tile: tilo_desktop_model::TileContent::LocalApp {
+                app_id: app.to_owned(),
+                label: app.to_owned(),
+                note: String::new(),
+            },
+            app_title: None,
+            view: String::new(),
+            pinned: false,
+        }],
+        active_tab: tab,
+        width: tilo_desktop_model::WindowWidth::Normal,
+        maximized: false,
+        focus_history: Vec::new(),
+    });
+    handle.replace_tree(tree);
+    session.step(Duration::from_millis(1)).unwrap();
+    tab
+}
+
 /// The names of the strips the window `tab` stands on.
 fn strips_holding(session: &Session, tab: u64) -> Vec<String> {
     session.handle().read(|tree| {
@@ -2780,8 +2836,9 @@ fn the_next_session_comes_up_where_this_one_was() {
 fn the_desktop_sends_a_window_where_the_overview_offers_to() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session();
-    let _client = mapped(&mut session, "org.example.Editor");
-    let tab = tab_of(&session, "org.example.Editor");
+    // A window the shell moves by its tab: one an app of this device runs is carried by the
+    // session instead, so its app opens where the person sends it.
+    let tab = placed_window(&mut session, "org.example.Editor");
     add_strip(&session, "Second");
     let second = strip_id(&session, "Second");
     invoke_with(

@@ -39,6 +39,28 @@ pub(crate) fn session() -> (Session, Vec<String>) {
     (session, notes)
 }
 
+/// A session as the shell of a device daemon of the test's own: the workspace in front is the
+/// person's, held by the daemon, and a workspace the shell makes is founded there. A workspace's
+/// name is its governance's, which the device writes there, so renaming one is this session's
+/// only on a daemon.
+pub(crate) fn session_on_its_daemon() -> (Session, Vec<String>) {
+    let (notebook, notes) = notes(&TITLES);
+    let mut session = crate::common::on_its_daemon(
+        &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
+        Options {
+            collab: false,
+            services: vec![Box::new(notebook)],
+            ..Options::default()
+        },
+    );
+    until(&mut session, "the workspace the daemon holds", |session| {
+        session
+            .handle()
+            .read(|tree| tree.active_workspace().is_some())
+    });
+    (session, notes)
+}
+
 /// Run the shortcut `action` as its chord does.
 fn shortcut(session: &mut Session, action: ShortcutAction) {
     let id = serde_json::to_value(action).expect("a shortcut has an id");

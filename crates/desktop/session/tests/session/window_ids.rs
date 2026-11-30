@@ -41,8 +41,9 @@ fn device_salt_past_an_integer() -> u16 {
 fn the_desktop_sends_a_window_whose_id_is_past_an_integer() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session_minting_under(device_salt_past_an_integer());
-    let _client = mapped(&mut session, "org.example.Editor");
-    let tab = tab_of(&session, "org.example.Editor");
+    // A window the shell moves by its tab: one an app of this device runs is carried by the
+    // session instead, so its app opens where the person sends it.
+    let tab = placed_window(&mut session, "org.example.Editor");
     assert!(
         tab > u64::try_from(i64::MAX).expect("an i64 is a u64"),
         "the window's id is the device's own, past an action's integer: {tab}"
