@@ -60,8 +60,8 @@ from rust_source import is_test_file, line_number, production_source  # noqa: E4
 
 
 ROOT = Path(__file__).resolve().parents[2]
-# The toolkit, the session (shell, desktop) and the apps: everything that draws UI.
-SCANNED = (group("sdk"), group("desktop"), Path("apps"))
+# The SDK and the apps: everything that draws UI, beside the desktop crates below.
+SCANNED = (group("sdk"), Path("apps"))
 # Crates of the same kind that live in other groups.
 SCANNED += (
     crate("tilo-media-controls"),

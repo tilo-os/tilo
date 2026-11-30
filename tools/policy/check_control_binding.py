@@ -20,6 +20,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from crate_paths import crate  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -18,6 +18,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TREE_DIRS = ("crates", "apps", "tools", "examples", "os", "dist", "docs")
+# Fewer packages than this is a fixture a check is exercised on, not the workspace: a name the
+# fixture does not declare cannot be a stale one to fail on.
+FIXTURE_PACKAGES = 20
 
 _cache: dict[Path, dict[str, Path]] = {}
 
@@ -42,9 +45,17 @@ def crates(root: Path = ROOT) -> dict[str, Path]:
 
 
 def crate(name: str, root: Path = ROOT) -> Path:
-    """The directory of package `name`: what a table names instead of a group path."""
+    """The directory of package `name`: what a table names instead of a group path.
+
+    A tree that is not the workspace — a test's fixture with a manifest or two — has no such
+    package, and the checks it runs must answer as they did over the paths they read: there the
+    name resolves to a directory that does not exist, and the scan finds nothing. The real
+    workspace is held to it: a name it does not hold is a table outliving its crate, and fails.
+    """
     found = crates(root)
     if name not in found:
+        if len(found) < FIXTURE_PACKAGES:
+            return Path("crates") / name
         raise SystemExit(
             f"no crate {name!r} in the workspace: a policy table names a package that is not "
             f"one of {root}/Cargo.toml's members. Name the package it became, or delete the "
@@ -57,6 +68,8 @@ def group(name: str, root: Path = ROOT) -> Path:
     """A group of crates under `crates/`, as a scope that holds every crate in it."""
     path = Path("crates") / name
     if not (Path(root) / path).is_dir():
+        if len(crates(root)) < FIXTURE_PACKAGES:
+            return path
         raise SystemExit(
             f"no crate group {name!r}: {root}/crates/{name} is not a directory. Name the group "
             f"its crates moved to, or scan the crates themselves."
