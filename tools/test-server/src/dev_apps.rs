@@ -752,6 +752,8 @@ const LIBRARIES: &str = "libraries";
 /// bundle is copied and signed once rather than once per shard.
 fn runtimes_revision() -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    // What this builder writes, so a cache an earlier one made is never read as this one's.
+    "runtimes-v1".hash(&mut hasher);
     for (name, binary) in [
         ("tilolang-process", "tilolang-process"),
         ("launcher", "tilo-launcher"),
