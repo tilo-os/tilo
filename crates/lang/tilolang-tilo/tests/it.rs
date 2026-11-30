@@ -93,6 +93,7 @@ mod library;
 mod library_hits;
 mod link_editor;
 mod links;
+mod listing_waits;
 mod lock_screen;
 mod logs;
 mod mail_export;

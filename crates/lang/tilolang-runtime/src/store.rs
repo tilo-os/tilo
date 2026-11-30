@@ -1155,6 +1155,17 @@ pub trait PagedItems: std::fmt::Debug {
         true
     }
 
+    /// Whether the store answered what [`Self::len`] reads: [`NOT_ANSWERED`] while its answer
+    /// is on its way, where [`Self::len`] would read a listing still being answered as one that
+    /// holds less, or nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`NOT_ANSWERED`], or why the store could not be read.
+    fn answered(&self) -> Result<(), String> {
+        Ok(())
+    }
+
     /// The item at `index`, `None` past the end.
     fn get(&self, index: usize) -> Option<Rc<str>>;
 
@@ -1221,6 +1232,15 @@ impl Listing {
     /// showing that as the length says it is up to that many.
     pub fn len_is_exact(&self) -> bool {
         self.paged.as_ref().is_none_or(|paged| paged.len_is_exact())
+    }
+
+    /// Whether the store answered what [`Self::len`] reads ([`PagedItems::answered`]).
+    ///
+    /// # Errors
+    ///
+    /// [`NOT_ANSWERED`] while its answer is on its way.
+    pub fn answered(&self) -> Result<(), String> {
+        self.paged.as_ref().map_or(Ok(()), |paged| paged.answered())
     }
 
     /// The items it holds: [`Self::len`] where that is its length, a listing that checks its

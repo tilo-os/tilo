@@ -5578,6 +5578,11 @@ fn apply_edit(content: &mut serde_json::Map<String, Json>, edit: &Edit) {
     }
 }
 
+/// What a read the store has not answered yet fails with: its answer is on its way.
+fn not_answered() -> StoreError {
+    StoreError::Pending(tilolang_runtime::store::NOT_ANSWERED.to_owned())
+}
+
 /// A listing read from the store a page at a time, as it is asked for.
 struct Pages {
     store: Weak<Inner>,
@@ -5707,20 +5712,59 @@ impl Pages {
         far.get(&at).cloned()
     }
 
+    /// How many items it lists, as [`PagedItems::len`] reads it: [`StoreError::Pending`] while
+    /// the store has not answered what that takes, a listing it is still answering, never one
+    /// that holds nothing.
+    fn measured(&self) -> Result<usize, StoreError> {
+        if let Some(len) = self.len.get() {
+            return Ok(len);
+        }
+        let counted = match self.store.upgrade().map(|inner| {
+            inner.port.command(Command::Count {
+                kind: self.kind.clone(),
+                filters: self.query.filters.clone(),
+            })
+        }) {
+            Some(Ok(Reply::Count(count))) => Some(count),
+            Some(Ok(Reply::Pending)) => return Err(not_answered()),
+            _ => None,
+        };
+        let read = self.ids.borrow().len();
+        let len = match counted {
+            // The count is the length only where the first place it counts answers.
+            Some(count) if read >= count || self.page()? => count,
+            Some(_) => return Ok(read),
+            None => {
+                while self.page()? {}
+                self.ids.borrow().len()
+            }
+        };
+        self.len.set(Some(len));
+        Ok(len)
+    }
+
     /// Reads the next page; false when there is none.
     fn more(&self) -> bool {
+        self.page().unwrap_or(false)
+    }
+
+    /// Reads the next page: whether it held any items, or [`StoreError::Pending`] when the store
+    /// has not answered it yet.
+    fn page(&self) -> Result<bool, StoreError> {
         if self.done.get() || self.frozen() {
-            return false;
+            return Ok(false);
         }
         let Some(inner) = self.store.upgrade() else {
             self.done.set(true);
-            return false;
+            return Ok(false);
         };
         let mut query = self.query.clone();
         query.after.clone_from(&self.next.borrow());
         // A page the store cannot answer is not the listing's end: it is asked for again.
-        let Ok(Reply::Page(page)) = inner.port.command(Command::Query(query)) else {
-            return false;
+        let page = match inner.port.command(Command::Query(query)) {
+            Ok(Reply::Page(page)) => page,
+            Ok(Reply::Pending) => return Err(not_answered()),
+            _ => return Ok(false),
         };
         let mut cache = inner.cache.borrow_mut();
         let mut ids = self.ids.borrow_mut();
@@ -5734,36 +5778,20 @@ impl Pages {
             Some(next) if !page.resources.is_empty() => *self.next.borrow_mut() = Some(next),
             _ => self.done.set(true),
         }
-        !page.resources.is_empty()
+        Ok(!page.resources.is_empty())
     }
 }
 
 impl PagedItems for Pages {
     fn len(&self) -> usize {
-        if let Some(len) = self.len.get() {
-            return len;
-        }
-        let counted = self.store.upgrade().and_then(|inner| {
-            match inner.port.command(Command::Count {
-                kind: self.kind.clone(),
-                filters: self.query.filters.clone(),
-            }) {
-                Ok(Reply::Count(count)) => Some(count),
-                _ => None,
-            }
-        });
-        let read = self.ids.borrow().len();
-        let len = match counted {
-            // The count is the length only where the first place it counts answers.
-            Some(count) if read >= count || self.more() => count,
-            Some(_) => return read,
-            None => {
-                while self.more() {}
-                self.ids.borrow().len()
-            }
-        };
-        self.len.set(Some(len));
-        len
+        // A read the store has not answered yet lists what was read so far: a view's first tree
+        // asks whether it was answered first ([`PagedItems::answered`]) and draws its waiting
+        // state.
+        self.measured().unwrap_or_else(|_| self.ids.borrow().len())
+    }
+
+    fn answered(&self) -> Result<(), String> {
+        self.measured().map(drop).map_err(|error| error.to_string())
     }
 
     /// The item at `index`: from the pages read from the start when it is among them or the

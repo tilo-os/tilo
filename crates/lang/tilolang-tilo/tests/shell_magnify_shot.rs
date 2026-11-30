@@ -34,6 +34,9 @@ fn tiles(targets: &HashMap<String, Rect>, foot: bool) -> Vec<Rect> {
     let mut out: Vec<Rect> = targets
         .values()
         .copied()
+        // The dock stands on the screen: a window the desktop scrolled past its edge draws its
+        // own square buttons there.
+        .filter(|rect| rect.x1 <= 1280.0 && rect.y1 <= 800.0)
         .filter(|rect| {
             (rect.width() - rect.height()).abs() < 1.5
                 && rect.width() > 26.0
