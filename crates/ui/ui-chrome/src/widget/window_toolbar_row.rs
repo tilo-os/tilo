@@ -837,11 +837,6 @@ impl ToolbarRow {
     }
 
     #[cfg(test)]
-    pub(crate) fn crumb_at_for_tests(&self, p: Point) -> Option<String> {
-        self.crumb_at(p)
-    }
-
-    #[cfg(test)]
     pub(crate) fn field_text(&self) -> Option<&str> {
         self.field.as_ref().map(TextInput::value)
     }
@@ -1718,7 +1713,7 @@ impl ToolbarRow {
             || self.reactions_moving()
     }
 
-    fn crumb_at(&self, p: Point) -> Option<String> {
+    pub(crate) fn crumb_at(&self, p: Point) -> Option<String> {
         let (_, crumbs) = self.crumbs.as_ref()?;
         let index = crumbs.ancestor_at(p)?;
         self.toolbar()?

@@ -217,33 +217,6 @@ impl EmbeddedApp {
         &self.app
     }
 
-    /// What the last painted frame handed its host, for a test reading why a
-    /// change repainted more than it should: the generations, the damage
-    /// (or none), why the app last repainted whole, and its tooltip.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn damage_report_for_test(&self) -> String {
-        format!(
-            "{}->{} damage={:?} copies={:?} repainted={:?} tooltip={:?} tooltip_pending={}",
-            self.painted_damage.from,
-            self.painted_damage.to,
-            self.painted_damage.rects,
-            self.painted_damage.copies,
-            self.damage.repainted(),
-            self.app.input.tooltips.visible(),
-            self.app.input.tooltips.needs_frame(),
-        )
-    }
-
-    /// `event`, in the region's own logical pixels, as the host hands it
-    /// input, and a frame for it: what a benchmark or test drives the app
-    /// with without a host's layout and focus.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn input_for_test(&mut self, event: WindowEvent) {
-        self.runs();
-        self.app.surface_input(&self.region, event, false);
-        self.wants_frame.set(true);
-    }
-
     /// The app shown, to drive it.
     /// When the app next wants to run with nothing waking it. Its widgets
     /// change their deadlines only as the app runs (a pump, a frame, an
@@ -1483,12 +1456,11 @@ mod theme_repaint_tests {
             );
             let damage = tilo_ui_base::scene_parts::damage(&hovered.0, &hovered.1, &shown.0, &shown.1)
                 .expect("the tooltip is proven");
-            let chip = tile.damage_report_for_test();
             assert!(!damage.is_empty(), "the tooltip is repainted");
             let repainted: f64 = damage.iter().map(|rect| rect.area()).sum();
             assert!(
                 repainted < region.area(),
-                "{damage:?} repaints the tooltip ({chip:?}), not the app's {region:?}"
+                "{damage:?} repaints the tooltip, not the app's {region:?}"
             );
         }
 

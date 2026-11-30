@@ -172,9 +172,7 @@ fn labeled_controls_share_one_key_for_visible_and_spoken_labels() {
         let field = Column::new()
             .with_no_padding()
             .with_intrinsic_height()
-            .push(Box::new(
-                Text::new("Display name").naming_its_control_for_tests(),
-            ))
+            .push(Box::new(Text::new("Display name").naming_its_control()))
             .push(Box::new(Labelled::new(
                 "Display name",
                 Box::new(TextInput::local().with_id("display-name")),

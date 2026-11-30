@@ -66,9 +66,9 @@ tilo_test_env::scenario! {
     phase a_lone_tab_is_closed_with_its_frame;
     {
         let one = TabStrip::from_props("frame", props(vec![tab("a", "Only")], 0));
-        assert!(!one.bar().closable_for_tests());
+        assert!(!one.bar().is_closable());
         let two = TabStrip::from_props("frame", props(vec![tab("a", "A"), tab("b", "B")], 0));
-        assert!(two.bar().closable_for_tests());
+        assert!(two.bar().is_closable());
     }
 
     // Who is at a resource is presence the strip draws live; a face its view declares says
@@ -96,7 +96,7 @@ tilo_test_env::scenario! {
             "a declared face is not who holds the tab"
         );
         assert!(
-            strip.bar().closable_for_tests(),
+            strip.bar().is_closable(),
             "the pill keeps its close chip"
         );
         let changed = strip.bar().tabs()[1].id;
@@ -205,7 +205,7 @@ tilo_test_env::scenario! {
             strip.bar().holder(adas).is_some_and(|holder| !holder.keeps),
             "she opened it, and it stays this person's to close and move"
         );
-        assert!(strip.bar().closable_for_tests(), "its close chip stays");
+        assert!(strip.bar().is_closable(), "its close chip stays");
         let agent = strip.bar().author(agents).expect("the agent's face leads its tab");
         assert!(agent.agent && agent.name == "Scribe", "drawn as the agent: {agent:?}");
         assert_eq!(

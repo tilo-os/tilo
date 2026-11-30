@@ -20,7 +20,7 @@ fn new_headless_app() -> App {
 fn remote_cursor_moves_populate_and_update_presence() {
     {
         let mut app = new_headless_app();
-        app.apply_collab_event_for_test(CollabEvent::RemoteCursorMoved {
+        app.apply_collab_event(CollabEvent::RemoteCursorMoved {
             member: MemberId::person("alice"),
             x: 120.0,
             y: 80.0,
@@ -44,12 +44,12 @@ fn remote_cursor_moves_populate_and_update_presence() {
 
     {
         let mut app = new_headless_app();
-        app.apply_collab_event_for_test(CollabEvent::RemoteCursorMoved {
+        app.apply_collab_event(CollabEvent::RemoteCursorMoved {
             member: MemberId::person("bob"),
             x: 10.0,
             y: 10.0,
         });
-        app.apply_collab_event_for_test(CollabEvent::RemoteCursorMoved {
+        app.apply_collab_event(CollabEvent::RemoteCursorMoved {
             member: MemberId::person("bob"),
             x: 200.0,
             y: 300.0,
@@ -67,13 +67,13 @@ fn remote_cursor_moves_populate_and_update_presence() {
     {
         let mut app = new_headless_app();
         // The workspace's members' resource names the agent; the cursor's label is its name.
-        app.apply_members_answer_for_test(&serde_json::json!({
+        app.apply_members_answer(&serde_json::json!({
             "people": [{
                 "actor": { "member": { "agent": { "id": "release", "person": "alice" } } },
                 "name": "Release assistant",
             }],
         }));
-        app.apply_collab_event_for_test(CollabEvent::RemoteCursorMoved {
+        app.apply_collab_event(CollabEvent::RemoteCursorMoved {
             member: MemberId::agent("release", "alice"),
             x: 24.0,
             y: 36.0,

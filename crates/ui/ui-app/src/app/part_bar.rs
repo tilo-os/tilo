@@ -556,8 +556,7 @@ mod tests {
 
     /// The row as shown in a window 800 wide, without a platform window.
     fn shown(bar: &mut PartBar) {
-        bar.row
-            .show_for_test(Rect::new(8.0, 0.0, 792.0, TOOLBAR_ROW_HEIGHT));
+        bar.row.show(Rect::new(8.0, 0.0, 792.0, TOOLBAR_ROW_HEIGHT));
     }
 
     // Outside a session the runner's row is the window's bar, and its search is

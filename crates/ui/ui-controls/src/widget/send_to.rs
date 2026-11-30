@@ -985,12 +985,6 @@ impl SendToBox {
         self.take_recipient(recipient);
     }
 
-    /// The recipient a person chose, as a press on its row chooses it.
-    #[cfg(test)]
-    pub fn choose_for_test(&mut self, recipient: Recipient) {
-        self.take_recipient(recipient);
-    }
-
     fn take_row(&mut self, index: usize) {
         let Some(recipient) = self.rows.get(index).cloned() else {
             return;
@@ -1033,7 +1027,7 @@ impl SendToBox {
     /// new agent when the person is making one, and the keyboard goes on to
     /// the message. A report is the one place reports go and stands alone: it
     /// takes the place of everyone else, and anyone else takes its place.
-    fn take_recipient(&mut self, recipient: Recipient) {
+    pub fn take_recipient(&mut self, recipient: Recipient) {
         self.focus = SendToFocus::Message;
         self.search.clear();
         self.search_selection = Selection::default();

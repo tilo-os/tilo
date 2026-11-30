@@ -46,12 +46,20 @@ tilo_test_env::scenario! {
             slot.emit(expected_b.clone()),
             Ok(LocalEmission::Queued(_))
         ));
-        assert_eq!(slot.controlled_pending_for_test(), Some(expected_b));
+        // A replace-one slot keeps only the last it was handed: the domain drains that one.
+        let domain = ControlDomain::outer();
+        slot.attach(&domain, DomainAttachment::Initial).unwrap();
+        let drained = domain.drain_live();
+        assert_eq!(drained.len(), 1);
+        assert_eq!(drained[0].invocation, expected_b);
 
+        let domain = ControlDomain::outer();
+        let mut slot = RawControlSlot::replace_one();
         slot.emit(raw_request("resource-c", "clear", "copied-c"))
             .unwrap();
         slot.clear();
-        assert_eq!(slot.controlled_pending_for_test(), None);
+        slot.attach(&domain, DomainAttachment::Initial).unwrap();
+        assert!(domain.drain_live().is_empty(), "a cleared slot hands nothing over");
     }
 
     phase control_ownership_raw_holder_initial_transfer_is_once_and_registered_never_takes;

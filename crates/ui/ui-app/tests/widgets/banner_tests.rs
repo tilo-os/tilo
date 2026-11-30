@@ -431,11 +431,8 @@ fn a_banner_whose_dismiss_is_bound_runs_the_action_it_names_once() {
             tilo_ui_controls::Bind::bound(binding),
         )),
     );
-    banner.dismiss_now_for_tests();
-    assert!(
-        banner.is_dismissed_for_tests(),
-        "the press dismisses the banner"
-    );
+    banner.dismiss_now();
+    assert!(banner.is_dismissed(), "the press dismisses the banner");
     let taken = tilo_ui_base::widget::controls::take_control_invocation(&mut banner);
     assert_eq!(
         taken.as_ref().map(|taken| taken.address.clone()),

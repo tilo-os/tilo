@@ -411,7 +411,7 @@ fn definitive_local_capture_failures_release_pins_and_editing_recovers() {
                 false,
             ),
         };
-        fixture.app.apply_collab_event_for_test(reply);
+        fixture.app.apply_collab_event(reply);
         assert_eq!(fixture.app.local_input_capture.pending_count(), 0);
         assert_eq!(fixture.app.local_input_capture.ownership_size(), 0);
         assert!(
@@ -429,7 +429,7 @@ fn definitive_local_capture_failures_release_pins_and_editing_recovers() {
         .invoke_local_resource_action(&address, &serde_json::Map::new())
         .unwrap();
     let (request_id, report) = capture_reports(&sent).pop().unwrap();
-    fixture.app.apply_collab_event_for_test(capture_reply(
+    fixture.app.apply_collab_event(capture_reply(
         request_id,
         report.invocation,
         tilo_actions::InvocationUpdate::Accepted {
@@ -517,7 +517,7 @@ tilo_test_env::scenario! {
             if !enqueue_failure {
                 fixture
                     .app
-                    .apply_collab_event_for_test(CollabEvent::LocalDocumentActionReported {
+                    .apply_collab_event(CollabEvent::LocalDocumentActionReported {
                         request_id,
                         result: Err(runtime_collab::LocalDocumentActionError::Uncertain(
                             "reply lost".into(),
@@ -562,7 +562,7 @@ tilo_test_env::scenario! {
                     .unwrap(),
                 heads
             );
-            fixture.app.apply_collab_event_for_test(capture_reply(
+            fixture.app.apply_collab_event(capture_reply(
                 request_id,
                 original.invocation,
                 tilo_actions::InvocationUpdate::Accepted {
@@ -620,7 +620,7 @@ tilo_test_env::scenario! {
             let (request_id, _) = reports.pop().unwrap();
             fixture
                 .app
-                .apply_collab_event_for_test(CollabEvent::LocalDocumentActionReported {
+                .apply_collab_event(CollabEvent::LocalDocumentActionReported {
                     request_id,
                     result: Err(runtime_collab::LocalDocumentActionError::Uncertain(
                         "reply lost".into(),
@@ -655,7 +655,7 @@ tilo_test_env::scenario! {
         for (request_id, _) in capture_reports(&sent) {
             fixture
                 .app
-                .apply_collab_event_for_test(CollabEvent::LocalDocumentActionReported {
+                .apply_collab_event(CollabEvent::LocalDocumentActionReported {
                     request_id,
                     result: Err(runtime_collab::LocalDocumentActionError::Rejected(
                         "policy refused".into(),
@@ -710,7 +710,7 @@ tilo_test_env::scenario! {
         drop(requests);
         fixture
             .app
-            .apply_collab_event_for_test(CollabEvent::LocalDocumentActionReported {
+            .apply_collab_event(CollabEvent::LocalDocumentActionReported {
                 request_id,
                 result: Err(runtime_collab::LocalDocumentActionError::Uncertain(
                     "reply lost after admission".into(),
@@ -744,7 +744,7 @@ tilo_test_env::scenario! {
             .unwrap();
         fixture
             .app
-            .apply_collab_event_for_test(CollabEvent::LocalDocumentActionReported {
+            .apply_collab_event(CollabEvent::LocalDocumentActionReported {
                 request_id,
                 result: Ok(runtime_collab::PublishedInvocationObservation {
                     host: [1; 16],
@@ -940,7 +940,7 @@ fn a_change_that_cannot_be_saved_says_so_and_can_be_retried() {
     let (request_id, _) = capture_reports(&sent).pop().unwrap();
     fixture
         .app
-        .apply_collab_event_for_test(CollabEvent::LocalDocumentActionReported {
+        .apply_collab_event(CollabEvent::LocalDocumentActionReported {
             request_id,
             result: Err(runtime_collab::LocalDocumentActionError::Rejected(
                 "policy refused".into(),
@@ -996,7 +996,7 @@ fn the_header_retry_button_runs_the_windows_retry() {
     let (request_id, _) = capture_reports(&sent).pop().unwrap();
     fixture
         .app
-        .apply_collab_event_for_test(CollabEvent::LocalDocumentActionReported {
+        .apply_collab_event(CollabEvent::LocalDocumentActionReported {
             request_id,
             result: Err(runtime_collab::LocalDocumentActionError::Rejected(
                 "policy refused".into(),
@@ -1042,7 +1042,7 @@ fn edits_on_a_connection_that_admits_no_reports_land_and_say_history_misses_them
     let (request_id, _) = capture_reports(&sent).pop().unwrap();
     fixture
         .app
-        .apply_collab_event_for_test(CollabEvent::LocalDocumentActionReported {
+        .apply_collab_event(CollabEvent::LocalDocumentActionReported {
             request_id,
             result: Err(runtime_collab::LocalDocumentActionError::Rejected(
                 runtime_collab::LOCAL_DOCUMENT_CONNECTION_REPORTS_NOTHING.into(),
@@ -1199,7 +1199,7 @@ fn a_local_report_follows_the_executed_child_owner_and_never_another_connection(
     ));
     fixture
         .app
-        .apply_collab_event_for_test(CollabEvent::LocalDocumentActionReported {
+        .apply_collab_event(CollabEvent::LocalDocumentActionReported {
             request_id: retried[0].0,
             result: Err(runtime_collab::LocalDocumentActionError::Rejected(
                 "refused".into(),

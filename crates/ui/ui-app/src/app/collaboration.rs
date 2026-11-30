@@ -585,7 +585,7 @@ impl App {
         let _entry = self.enter_wake_scope();
         let events = self.collaboration.manager.poll();
         for event in events {
-            self.apply_collab_event_for_test(event);
+            self.apply_collab_event(event);
         }
         self.collaboration.manager.finish_event_batch();
         self.drain_local_input_capture();
@@ -645,9 +645,7 @@ impl App {
             self.needs_sync = true;
         }
         for answer in answered {
-            self.apply_collab_event_for_test(::collaboration::CollabEvent::RemoteAction {
-                message: answer,
-            });
+            self.apply_collab_event(::collaboration::CollabEvent::RemoteAction { message: answer });
         }
         if self.collaboration.members_waiting {
             self.request_workspace_members();
@@ -1222,15 +1220,9 @@ impl App {
 
     /// Take the workspace's members' resource as its governance answers it, a complete list each
     /// time: each with the name, role, join time and picture the workspace keeps.
-    pub(crate) fn apply_members_answer(&mut self, content: &serde_json::Value) {
+    pub fn apply_members_answer(&mut self, content: &serde_json::Value) {
         let members = ::collaboration::Member::members_of(content, &self.local_author);
         self.apply_collab_context(members);
-    }
-
-    /// [`Self::apply_members_answer`] for a test with no store behind it.
-    #[doc(hidden)]
-    pub fn apply_members_answer_for_test(&mut self, content: &serde_json::Value) {
-        self.apply_members_answer(content);
     }
 
     /// The self row carries the address others use for this member (so
@@ -1281,11 +1273,9 @@ impl App {
         any
     }
 
-    /// Bypasses the collab manager's socket/poll path — for tests using a
-    /// `MemoryRelay` — through the routing the window's loop applies every
+    /// Apply one collab event through the routing the window's loop applies every
     /// event with ([`Self::apply_collab_presence_event`]).
-    #[doc(hidden)]
-    pub fn apply_collab_event_for_test(&mut self, event: CollabEvent) {
+    pub fn apply_collab_event(&mut self, event: CollabEvent) {
         let _entry = self.enter_wake_scope();
         let action_surface_may_have_changed = Self::collab_event_may_change_action_surface(&event);
         self.forward_session_notification(&event);

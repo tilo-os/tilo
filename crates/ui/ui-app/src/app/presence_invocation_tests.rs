@@ -197,7 +197,7 @@ fn deliver(
     actor: &tilo_actions::Actor,
     context: Option<tilo_actions::ActionContext>,
 ) {
-    app.apply_collab_event_for_test(CollabEvent::Invocation {
+    app.apply_collab_event(CollabEvent::Invocation {
         role: None,
         invocation: tilo_actions::InvocationId(uuid::Uuid::from_u128(u128::from(id))),
         id,

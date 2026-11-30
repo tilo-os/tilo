@@ -300,9 +300,7 @@ impl App {
             })
     }
 
-    pub(crate) fn native_admission_snapshot(
-        &self,
-    ) -> tilo_startup_metrics::NativeAdmissionSnapshot {
+    pub fn native_admission_snapshot(&self) -> tilo_startup_metrics::NativeAdmissionSnapshot {
         let manager = &self.collaboration.manager;
         let observation = self.document_routes.observation.as_ref();
         let route = observation.map(|observation| observation.route());

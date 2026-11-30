@@ -122,7 +122,7 @@ fn application_launch_receipts_are_bounded_terminal_and_admitted() {
                     cancellation_requested: false,
                 },
             );
-            app.apply_collab_event_for_test(CollabEvent::RemoteAction {
+            app.apply_collab_event(CollabEvent::RemoteAction {
                 message: RemoteActionMessage::Receipt(InvocationReceipt {
                     invocation: launch,
                     status,
@@ -135,7 +135,7 @@ fn application_launch_receipts_are_bounded_terminal_and_admitted() {
             );
             assert!(!app.actions.directed_invocations.contains_key(&invocation));
             // A duplicate broker receipt cannot emit a second terminal update.
-            app.apply_collab_event_for_test(CollabEvent::RemoteAction {
+            app.apply_collab_event(CollabEvent::RemoteAction {
                 message: RemoteActionMessage::Receipt(InvocationReceipt {
                     invocation: launch,
                     status: ReceiptStatus::Rejected {
@@ -399,7 +399,7 @@ fn view_presence_broadcasts_and_follow_binds_the_local_viewport() {
                 .is_none(),
             "no View known for the peer before their broadcast arrives"
         );
-        receiver.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        receiver.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: tilo_ui_base::permissions::MemberId::person("alice"),
             key: key.clone(),
             payload: PresencePayload::Arrived,
@@ -429,7 +429,7 @@ fn view_presence_broadcasts_and_follow_binds_the_local_viewport() {
                 viewport: crate::view::ViewRect::default(),
                 view_mode: Some(mode.into()),
             };
-            app.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+            app.apply_collab_event(CollabEvent::RemotePresenceUpdate {
                 member: tilo_ui_base::permissions::MemberId::person(peer),
                 key: PresenceKey::view(&subset),
                 payload: PresencePayload::Arrived,
@@ -525,7 +525,7 @@ fn someone_an_app_carries_in_types_by_their_name_in_a_rust_window() {
     };
     tilo_test_env::wait_until("Dana typing in the window", || {
         for event in broker.poll() {
-            app.apply_collab_event_for_test(event);
+            app.apply_collab_event(event);
         }
         !typing(&app).is_empty()
     });

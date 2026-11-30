@@ -32,7 +32,7 @@ fn framework_history_menu_lists_recent_changes_and_opens_at_the_chosen_one() {
     let chosen: Rc<RefCell<Vec<ChromeRequest>>> = Rc::default();
     let sink = Rc::clone(&chosen);
     let chrome = MacChrome::new(mtm, move |request| sink.borrow_mut().push(request));
-    chrome.update(app.host_commands_for_test(true));
+    chrome.update(app.host_commands(true));
 
     let history = submenu(&chrome.menu_bar, "History");
     let items = titles(&history);
@@ -52,9 +52,9 @@ fn framework_history_menu_lists_recent_changes_and_opens_at_the_chosen_one() {
     let Some(ChromeRequest::Command(invocation)) = chosen.borrow_mut().pop() else {
         panic!("choosing a recent change dispatches its command");
     };
-    assert!(app.invoke_host_command_for_test(&invocation));
+    assert!(app.invoke_host_command(&invocation));
     framework_history_tests::layout(&mut app);
-    chrome.update(app.host_commands_for_test(true));
+    chrome.update(app.host_commands(true));
     assert_eq!(
         titles(&submenu(&chrome.menu_bar, "History"))[0],
         "Hide History"
@@ -69,7 +69,7 @@ fn framework_history_apps_search_from_the_title_bar_and_the_edit_menu() {
     let chosen: Rc<RefCell<Vec<ChromeRequest>>> = Rc::default();
     let sink = Rc::clone(&chosen);
     let chrome = MacChrome::new(mtm, move |request| sink.borrow_mut().push(request));
-    chrome.update(app.host_commands_for_test(false));
+    chrome.update(app.host_commands(false));
     assert!(titles(&submenu(&chrome.menu_bar, "Edit")).contains(&"Search…".to_owned()));
 
     let field = tilo_ui_app::objc2_app_kit::NSSearchField::new(mtm);
@@ -81,7 +81,7 @@ fn framework_history_apps_search_from_the_title_bar_and_the_edit_menu() {
     };
     assert_eq!(query, "notes");
     assert!(
-        app.invoke_host_shortcut_for_test(tilo_ui_base::platform::HostShortcut::Search),
+        app.invoke_host_shortcut(tilo_ui_base::platform::HostShortcut::Search),
         "the palette opens"
     );
 }

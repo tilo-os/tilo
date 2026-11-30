@@ -821,9 +821,6 @@ pub(super) struct AccessibilityRuntime {
     /// How many times [`Self::semantic_tree_stale`] was set, so a caller
     /// can tell whether anything marked it during some work.
     pub(super) semantic_tree_marks: u64,
-    /// The refreshes that rebuilt [`Self::semantic_tree`] rather than
-    /// finding nothing changed.
-    pub(super) semantic_tree_builds: u64,
     #[cfg(feature = "native")]
     /// Physical pixels per logical pixel, as the window reports it: the scale
     /// its tree is built at for the session's export, whose bounds an
@@ -863,7 +860,6 @@ impl AccessibilityRuntime {
             semantic_tree: crate::a11y_tree::SemanticTree::new(),
             semantic_tree_stale: true,
             semantic_tree_marks: 0,
-            semantic_tree_builds: 0,
             #[cfg(feature = "native")]
             export_scale: 1.0,
             semantic_tree_presentation: 0,

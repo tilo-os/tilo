@@ -131,7 +131,7 @@ fn a_paste_arriving_on_the_records_route_reaches_the_store_the_peer_window_reads
     // The parts arrive on the record's route, as the window's collaboration
     // loop hands them over.
     for (address, sealed) in offers {
-        app.apply_collab_event_for_test(CollabEvent::DocumentContent {
+        app.apply_collab_event(CollabEvent::DocumentContent {
             route: route.clone(),
             hash: address,
             bytes: sealed,

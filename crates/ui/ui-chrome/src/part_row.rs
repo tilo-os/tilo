@@ -1005,7 +1005,7 @@ impl PartRow {
 
     /// Lay the row out across `rect` without a host's frame, for a test.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn show_for_test(&mut self, rect: Rect) {
+    pub fn show(&mut self, rect: Rect) {
         let spare = self.place_controls(rect);
         self.row.lay_out(spare);
         self.place_search(rect, spare);
@@ -1286,7 +1286,7 @@ mod tests {
     fn the_bar_runs_the_window_it_decorates() {
         let mut row = PartRow::new();
         row.set_window_controls(true);
-        row.show_for_test(Rect::new(0.0, 0.0, 800.0, TOOLBAR_ROW_HEIGHT));
+        row.show(Rect::new(0.0, 0.0, 800.0, TOOLBAR_ROW_HEIGHT));
         let mut host = NoApp::new();
 
         let close = row.controls.close.center();

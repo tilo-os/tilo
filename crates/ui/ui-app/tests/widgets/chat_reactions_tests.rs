@@ -86,7 +86,7 @@ fn a_strip_of_the_map_form_shows_each_emoji_in_key_order_with_who_reacted() {
         ),
         ("🎉".to_owned(), BTreeSet::from([person("u_leo", "Leo")])),
     ]);
-    let groups = ReactionsProps::groups_for_tests(reactions.clone(), Vec::new(), Vec::new());
+    let groups = ReactionsProps::groups(reactions.clone(), Vec::new(), Vec::new());
     assert_eq!(
         groups
             .iter()

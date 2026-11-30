@@ -1,5 +1,5 @@
 //! Real-path tests for the rich presence layer: they drive the exact `App`
-//! collab pump a live app runs each frame (`apply_collab_event_for_test`
+//! collab pump a live app runs each frame (`apply_collab_event`
 //! routes through the same `apply_remote_presence` the socket path uses),
 //! and assert on the production `PresenceCtx` surface the widgets render
 //! from — not a bespoke helper.
@@ -32,7 +32,7 @@ fn workspace_arrivals_status_and_follow_reach_the_right_surface() {
             id: "calendar".into(),
         };
 
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: contacts.clone(),
             payload: PresencePayload::Arrived,
@@ -49,7 +49,7 @@ fn workspace_arrivals_status_and_follow_reach_the_right_surface() {
         );
 
         // Alice switches screens: the flag moves, it doesn't accumulate.
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: calendar.clone(),
             payload: PresencePayload::Arrived,
@@ -70,7 +70,7 @@ fn workspace_arrivals_status_and_follow_reach_the_right_surface() {
         let mut a = app();
         // A 100x100 visible area; the peer's cursor is far to the right.
         let viewport = Rect::new(0.0, 0.0, 100.0, 100.0);
-        a.apply_collab_event_for_test(CollabEvent::RemoteCursorMoved {
+        a.apply_collab_event(CollabEvent::RemoteCursorMoved {
             member: MemberId::person("bob"),
             x: 260.0,
             y: 50.0,
@@ -105,7 +105,7 @@ fn workspace_arrivals_status_and_follow_reach_the_right_surface() {
             id: "finance-workspace".into(),
         };
         let bob = MemberId::person("bob");
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: bob.clone(),
             key: workspace.clone(),
             payload: PresencePayload::Status {
@@ -123,7 +123,7 @@ fn workspace_arrivals_status_and_follow_reach_the_right_surface() {
             tilo_ui_app::StatusOrigin::Inferred { .. }
         ));
 
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: bob.clone(),
             key: workspace,
             payload: PresencePayload::Status {
@@ -153,7 +153,7 @@ fn remote_writing_tints_once_per_run() {
         let key = PresenceKey::Widget {
             path: vec![tilo_ui_base::presence::PathSegment::Index(2)],
         };
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: key.clone(),
             payload: PresencePayload::Typing { start: 4, end: 11 },
@@ -190,13 +190,13 @@ fn remote_writing_tints_once_per_run() {
         };
         // Caret before the edit, then after it; the delta between them is what
         // tells the advance apart from somebody reading.
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("agent"),
             key: key.clone(),
             payload: PresencePayload::Caret { pos: 0 },
         });
         a.presence_ctx_mut().note_remote_text_edit(Instant::now());
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("agent"),
             key: key.clone(),
             payload: PresencePayload::Caret { pos: 11 },
@@ -223,18 +223,18 @@ fn remote_writing_tints_once_per_run() {
         let key = PresenceKey::Widget {
             path: vec![tilo_ui_base::presence::PathSegment::Index(7)],
         };
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: key.clone(),
             payload: PresencePayload::Caret { pos: 4 },
         });
         // The order `App::broadcast_focus_presence` sends them in.
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: key.clone(),
             payload: PresencePayload::Typing { start: 4, end: 9 },
         });
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: key.clone(),
             payload: PresencePayload::Caret { pos: 9 },
@@ -258,7 +258,7 @@ fn remote_writing_tints_once_per_run() {
         let key = PresenceKey::Widget {
             path: vec![tilo_ui_base::presence::PathSegment::Index(5)],
         };
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: key.clone(),
             payload: PresencePayload::Typing { start: 0, end: 6 },
@@ -284,7 +284,7 @@ fn caret_motion_that_is_not_writing_marks_nothing() {
             path: vec![tilo_ui_base::presence::PathSegment::Index(1)],
         };
         for pos in [9usize, 4] {
-            a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+            a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
                 member: MemberId::person("bob"),
                 key: key.clone(),
                 payload: PresencePayload::Caret { pos },
@@ -310,7 +310,7 @@ fn caret_motion_that_is_not_writing_marks_nothing() {
         // A long forward sweep, exactly as reading produces it, with no
         // document change anywhere near it.
         for pos in [0usize, 12, 30, 64, 90] {
-            a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+            a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
                 member: MemberId::person("reader"),
                 key: key.clone(),
                 payload: PresencePayload::Caret { pos },
@@ -336,13 +336,13 @@ fn caret_motion_that_is_not_writing_marks_nothing() {
         let key = PresenceKey::Widget {
             path: vec![tilo_ui_base::presence::PathSegment::Index(4)],
         };
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("bob"),
             key: key.clone(),
             payload: PresencePayload::Caret { pos: 0 },
         });
         a.presence_ctx_mut().note_remote_text_edit(Instant::now());
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("bob"),
             key: key.clone(),
             payload: PresencePayload::Caret { pos: 4000 },
@@ -368,14 +368,14 @@ fn caret_motion_that_is_not_writing_marks_nothing() {
             path: vec![tilo_ui_base::presence::PathSegment::Index(9)],
         };
 
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("me"),
             key: key.clone(),
             payload: PresencePayload::Caret { pos: 0 },
         });
         // Arm the pulse — a real edit really did land — and advance anyway.
         a.presence_ctx_mut().note_remote_text_edit(Instant::now());
-        a.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        a.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("me"),
             key: key.clone(),
             payload: PresencePayload::Caret { pos: 14 },

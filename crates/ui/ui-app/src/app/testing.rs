@@ -13,7 +13,6 @@
 use super::*;
 use crate::State;
 use crate::history_mode::*;
-use crate::host_chrome::model::HostCommand;
 use automerge::{ROOT, transaction::Transactable};
 
 pub static HISTORY: HistoryDefinition = HistoryDefinition {
@@ -85,43 +84,6 @@ pub fn native_chrome_app() -> App {
     app.prepare_native_presentation(crate::host_chrome::HostChrome::Native);
     layout(&mut app);
     app
-}
-
-/// The host commands a native chrome presents, as the tests above the toolkit ask for them.
-impl App {
-    #[doc(hidden)]
-    pub fn host_commands_for_test(&mut self, with_recent_changes: bool) -> Vec<HostCommand> {
-        self.host_commands(with_recent_changes)
-    }
-
-    #[doc(hidden)]
-    pub fn invoke_host_command_for_test(
-        &mut self,
-        invocation: &tilo_actions::ControlInvocation,
-    ) -> bool {
-        self.invoke_host_command(invocation)
-    }
-
-    #[doc(hidden)]
-    pub fn invoke_host_shortcut_for_test(
-        &mut self,
-        service: tilo_ui_base::platform::HostShortcut,
-    ) -> bool {
-        self.invoke_host_shortcut(service)
-    }
-
-    #[doc(hidden)]
-    #[cfg(feature = "native")]
-    pub fn native_input_snapshot_for_test(&self) -> Option<serde_json::Value> {
-        self.native_input_snapshot()
-    }
-
-    #[doc(hidden)]
-    pub fn native_admission_snapshot_for_test(
-        &self,
-    ) -> tilo_startup_metrics::NativeAdmissionSnapshot {
-        self.native_admission_snapshot()
-    }
 }
 
 /// One prepared component's frame: laid out and drawn as a window's runner does, without a window.

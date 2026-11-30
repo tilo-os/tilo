@@ -359,13 +359,13 @@ fn owned_routes_isolate_documents_and_admit_only_owned_bytes() {
             &foreign,
             collab_types::DocumentMutation::Snapshot(doc.save()),
         );
-        app.apply_collab_event_for_test(envelope);
+        app.apply_collab_event(envelope);
         assert_eq!(
             probe.collab_events.get(),
             0,
             "generic mutable widgets never receive unadmitted document traffic"
         );
-        app.apply_collab_event_for_test(CollabEvent::FollowChanged { peer_id: None });
+        app.apply_collab_event(CollabEvent::FollowChanged { peer_id: None });
         assert_eq!(
             probe.collab_events.get(),
             1,
@@ -443,7 +443,7 @@ fn owned_routes_isolate_documents_and_admit_only_owned_bytes() {
             collab_types::DocumentMutation::Snapshot(outer_peer.save()),
         );
         for event in [first, foreign_op, second, primary_op] {
-            fixture.app.apply_collab_event_for_test(event);
+            fixture.app.apply_collab_event(event);
         }
         assert_eq!(
             fixture.value(0, "scrollback-first").as_deref(),
@@ -1048,7 +1048,7 @@ tilo_test_env::scenario! {
         peer.commit();
         fixture
             .app
-            .apply_collab_event_for_test(routed_document(
+            .apply_collab_event(routed_document(
                 &binding.broker_route().unwrap(),
                 collab_types::DocumentMutation::Snapshot(peer.save()),
             ));

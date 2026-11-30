@@ -673,11 +673,11 @@ tilo_test_env::scenario! {
             &tilo_ui_base::a11y::Action::SetValue("ada".to_owned())
         ));
         let ada = Recipient::found(RecipientKind::Person, "ad".repeat(32), "Ada");
-        send_to.choose_for_test(ada.clone());
+        send_to.take_recipient(ada.clone());
         assert_eq!(send_to.recipients(), std::slice::from_ref(&ada));
         assert!(!send_to.reporting(), "a message to a person, not a report");
         // And the report stands alone again when it is chosen.
-        send_to.choose_for_test(destination.clone());
+        send_to.take_recipient(destination.clone());
         assert_eq!(send_to.recipients(), std::slice::from_ref(&destination));
         send_to.focus_first();
         assert_eq!(send_to.focus(), SendToFocus::Message, "still the message");
@@ -717,7 +717,7 @@ tilo_test_env::scenario! {
 
         // The person sends it to a person instead: that is a message, and it goes.
         let ada = Recipient::found(RecipientKind::Person, "ad".repeat(32), "Ada");
-        send_to.choose_for_test(ada);
+        send_to.take_recipient(ada);
         assert!(!send_to.reporting());
         assert!(send_to.can_send());
         send_to.send();

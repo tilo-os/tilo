@@ -1277,31 +1277,6 @@ fn rows_of(list: &NavList) -> Vec<std::sync::Arc<tilo_ui_base::a11y::AccessNode>
         .children
 }
 
-struct Region;
-
-impl tilo_ui_app::app::AppSurface for Region {
-    fn scale_factor(&self) -> f64 {
-        1.0
-    }
-    fn inner_size(&self) -> winit::dpi::PhysicalSize<u32> {
-        winit::dpi::PhysicalSize::new(1280, TALL.1)
-    }
-    fn request_redraw(&self) {}
-    fn set_cursor(&self, _cursor: winit::window::CursorIcon) {}
-}
-
-/// One host frame: app frames until the app is at rest, then the walk.
-fn host_frame(app: &mut tilo_ui_app::app::App, damage: &mut tilo_ui_app::app::SurfaceDamage) {
-    let mut scene = vello::Scene::new();
-    for _ in 0..3 {
-        scene.reset();
-        if !app.surface_frame_with_damage(&Region, &mut scene, damage) || !app.unsettled() {
-            break;
-        }
-    }
-    let _ = app.refresh_semantic_tree();
-}
-
 #[test]
 fn the_first_tap_after_pointer_use_chooses_the_row_it_landed_on() {
     let chosen = Rc::new(Cell2::new(Vec::<String>::new()));

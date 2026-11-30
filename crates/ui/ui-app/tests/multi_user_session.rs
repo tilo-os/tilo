@@ -118,7 +118,7 @@ fn peer_carets_pointers_and_tabs_render_on_the_remote_app() {
 
         // The relay itself does not yet translate a Presence mutation to an
         // event, so bypass polling and apply directly via the test-only hook.
-        bob_app.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        bob_app.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: key.clone(),
             payload: PresencePayload::Caret { pos: 7 },
@@ -138,7 +138,7 @@ fn peer_carets_pointers_and_tabs_render_on_the_remote_app() {
         let (mut bob_app, _) = headless_app("bob", bob_peer);
 
         let ws_key = PresenceKey::Workspace { id: "ws".into() };
-        bob_app.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        bob_app.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: ws_key.clone(),
             payload: PresencePayload::Pointer { x: 100.0, y: 50.0 },
@@ -151,7 +151,7 @@ fn peer_carets_pointers_and_tabs_render_on_the_remote_app() {
             Some((100.0, 50.0))
         );
 
-        bob_app.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        bob_app.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: ws_key.clone(),
             payload: PresencePayload::Pointer { x: 200.0, y: 70.0 },
@@ -175,7 +175,7 @@ fn peer_carets_pointers_and_tabs_render_on_the_remote_app() {
         let key = PresenceKey::Widget {
             path: vec![PathSegment::Field("doc".into())],
         };
-        bob_app.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        bob_app.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: key.clone(),
             payload: PresencePayload::Caret { pos: 5 },
@@ -216,7 +216,7 @@ fn peer_carets_pointers_and_tabs_render_on_the_remote_app() {
         let tab_b = PresenceKey::Tab { id: "bbbb".into() };
         let alice = MemberId::person("alice");
 
-        bob_app.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        bob_app.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: tab_a.clone(),
             payload: PresencePayload::Arrived,
@@ -227,7 +227,7 @@ fn peer_carets_pointers_and_tabs_render_on_the_remote_app() {
         );
         assert!(bob_app.presence_ctx().peers_on(&tab_b).is_empty());
 
-        bob_app.apply_collab_event_for_test(CollabEvent::RemotePresenceUpdate {
+        bob_app.apply_collab_event(CollabEvent::RemotePresenceUpdate {
             member: MemberId::person("alice"),
             key: tab_b.clone(),
             payload: PresencePayload::Arrived,

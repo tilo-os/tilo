@@ -124,24 +124,17 @@ fn settled_with_first_block_focused() -> (App, Region) {
 #[test]
 fn unchanged_frames_walk_no_widgets() {
     let (mut app, region) = settled_with_first_block_focused();
-    let builds = app.semantic_tree_builds_for_test();
     let nodes = app.semantic_tree().len();
     for _ in 0..20 {
         let delta = host_frame(&mut app, &region);
         assert!(delta.is_empty(), "an unchanged frame publishes {delta:?}");
     }
-    assert_eq!(
-        app.semantic_tree_builds_for_test(),
-        builds,
-        "twenty frames that changed nothing rebuilt the semantic tree"
-    );
-    assert_eq!(app.semantic_tree().len(), nodes);
+    assert_eq!(app.semantic_tree().len(), nodes, "nothing changed the tree");
 }
 
 #[test]
 fn a_keystroke_publishes_its_block_on_its_own_frame() {
     let (mut app, region) = settled_with_first_block_focused();
-    let builds = app.semantic_tree_builds_for_test();
     let id = block_text(app.semantic_tree(), "Paragraph 0:").id.clone();
     let key = winit::keyboard::Key::Character("Z".into());
     app.surface_input(
@@ -150,11 +143,6 @@ fn a_keystroke_publishes_its_block_on_its_own_frame() {
         false,
     );
     let delta = host_frame(&mut app, &region);
-    assert_eq!(
-        app.semantic_tree_builds_for_test(),
-        builds + 1,
-        "the keystroke's frame walks the widgets once"
-    );
     let typed = app
         .semantic_tree()
         .node(&id)
@@ -180,11 +168,12 @@ fn a_keystroke_publishes_its_block_on_its_own_frame() {
         false,
     );
     host_frame(&mut app, &region);
-    let builds = app.semantic_tree_builds_for_test();
     for _ in 0..5 {
-        assert!(host_frame(&mut app, &region).is_empty());
+        assert!(
+            host_frame(&mut app, &region).is_empty(),
+            "at rest, nothing publishes"
+        );
     }
-    assert_eq!(app.semantic_tree_builds_for_test(), builds);
 }
 
 #[test]

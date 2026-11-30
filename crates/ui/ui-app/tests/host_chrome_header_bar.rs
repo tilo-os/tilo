@@ -28,7 +28,7 @@ fn driver(commands: &[HostCommand], theme: tilo_ui_base::Theme) -> Driver {
 #[test]
 fn history_menu_lists_the_command_model_and_hands_back_the_chosen_command() {
     let mut app = app_with_history();
-    let commands = app.host_commands_for_test(true);
+    let commands = app.host_commands(true);
     let mut driver = driver(&commands, tilo_ui_base::Theme::dark());
     let below = vello::kurbo::Point::new(600.0, 110.0);
     assert!(
@@ -61,12 +61,12 @@ fn history_menu_lists_the_command_model_and_hands_back_the_chosen_command() {
     };
     assert_eq!(Some(invocation.clone()), history[0].invocation());
     assert!(
-        app.invoke_host_command_for_test(invocation),
+        app.invoke_host_command(invocation),
         "the palette's API opens it"
     );
     tilo_ui_app::app::testing::layout(&mut app);
     assert!(
-        app.host_commands_for_test(false)
+        app.host_commands(false)
             .iter()
             .any(|command| command.binding.address().action == "hide"),
         "History opened"
@@ -76,7 +76,7 @@ fn history_menu_lists_the_command_model_and_hands_back_the_chosen_command() {
 #[test]
 fn a_live_window_sizes_every_control_to_its_content() {
     let mut app = app_with_history();
-    let mut bar = HeaderBar::new("Notes", &app.host_commands_for_test(true));
+    let mut bar = HeaderBar::new("Notes", &app.host_commands(true));
     let (mut tree, mut nodes) = (taffy::TaffyTree::new(), std::collections::HashMap::new());
     let theme = tilo_ui_base::Theme::light();
     let mut text = tilo_ui_base::TextRenderer::new();
@@ -104,10 +104,10 @@ fn a_live_window_sizes_every_control_to_its_content() {
 #[test]
 fn a_bar_is_kept_until_what_it_presents_changes() {
     let mut app = app_with_history();
-    let commands = app.host_commands_for_test(true);
+    let commands = app.host_commands(true);
     let bar = HeaderBar::new("Notes", &commands);
     assert!(
-        bar.presents("Notes", &app.host_commands_for_test(true)),
+        bar.presents("Notes", &app.host_commands(true)),
         "a refresh keeps it"
     );
     assert!(!bar.presents("Other", &commands), "a new title replaces it");
@@ -116,9 +116,9 @@ fn a_bar_is_kept_until_what_it_presents_changes() {
         .find(|command| command.group == CommandGroup::Search)
         .and_then(HostCommand::invocation)
         .unwrap();
-    assert!(app.invoke_host_command_for_test(&search));
+    assert!(app.invoke_host_command(&search));
     assert!(
-        !bar.presents("Notes", &app.host_commands_for_test(true)),
+        !bar.presents("Notes", &app.host_commands(true)),
         "Search stepping aside while the palette is open replaces it"
     );
 }
@@ -126,7 +126,7 @@ fn a_bar_is_kept_until_what_it_presents_changes() {
 #[test]
 fn framework_history_apps_search_from_the_header_bar() {
     let mut app = tilo_ui_app::app::testing::native_chrome_app();
-    let commands = app.host_commands_for_test(false);
+    let commands = app.host_commands(false);
     let mut driver = driver(&commands, tilo_ui_base::Theme::light());
     driver.click_named("host-header-search").unwrap();
     let requests = driver.root_mut::<HeaderBar>().take_requests();
@@ -134,11 +134,11 @@ fn framework_history_apps_search_from_the_header_bar() {
         panic!("the search toggle hands back its command: {requests:?}");
     };
     assert!(
-        app.invoke_host_command_for_test(invocation),
+        app.invoke_host_command(invocation),
         "the palette's API opens it"
     );
     let search = app
-        .host_commands_for_test(false)
+        .host_commands(false)
         .into_iter()
         .find(|command| command.group == CommandGroup::Search)
         .unwrap();
@@ -148,7 +148,7 @@ fn framework_history_apps_search_from_the_header_bar() {
 #[test]
 fn framework_history_menu_opens_at_a_recent_change() {
     let mut app = tilo_ui_app::app::testing::native_chrome_app();
-    let commands = app.host_commands_for_test(true);
+    let commands = app.host_commands(true);
     let mut driver = driver(&commands, tilo_ui_base::Theme::light());
     driver.click_named("host-header-history").unwrap();
     let bar = driver.root_mut::<HeaderBar>();
@@ -167,10 +167,10 @@ fn framework_history_menu_opens_at_a_recent_change() {
     let [HeaderRequest::Command(invocation)] = requests.as_slice() else {
         panic!("choosing a change hands back one command: {requests:?}");
     };
-    assert!(app.invoke_host_command_for_test(invocation));
+    assert!(app.invoke_host_command(invocation));
     tilo_ui_app::app::testing::layout(&mut app);
     let show = app
-        .host_commands_for_test(false)
+        .host_commands(false)
         .into_iter()
         .find(|command| command.group == CommandGroup::History)
         .unwrap();
@@ -180,7 +180,7 @@ fn framework_history_menu_opens_at_a_recent_change() {
 #[test]
 fn search_toggle_and_window_controls_ask_the_app_and_the_runner() {
     let mut app = app_with_history();
-    let commands = app.host_commands_for_test(false);
+    let commands = app.host_commands(false);
     let mut driver = driver(&commands, tilo_ui_base::Theme::light());
     for id in [
         "host-header-search",
@@ -235,7 +235,7 @@ fn header_bar_shots_in_every_theme() {
         return;
     };
     let mut app = app_with_history();
-    let commands = app.host_commands_for_test(true);
+    let commands = app.host_commands(true);
     for (name, theme) in [
         ("light", tilo_ui_base::Theme::light()),
         ("dark", tilo_ui_base::Theme::dark()),

@@ -928,7 +928,7 @@ impl App {
     }
 
     #[cfg(feature = "native")]
-    pub(crate) fn native_input_snapshot(&self) -> Option<serde_json::Value> {
+    pub fn native_input_snapshot(&self) -> Option<serde_json::Value> {
         self.native_input_probe
             .as_ref()
             .map(|probe| probe())

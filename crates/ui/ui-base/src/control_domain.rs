@@ -623,17 +623,6 @@ impl ControlHolder {
             queue.clear();
         }
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn controlled_pending_for_test(&self) -> Option<ControlInvocation> {
-        self.queue
-            .as_ref()?
-            .producer
-            .borrow()
-            .pending
-            .front()
-            .map(|(_, invocation, _)| invocation.clone())
-    }
 }
 
 /// Retained raw descriptor ownership for a single last-write-wins producer.
@@ -673,13 +662,6 @@ impl RawControlSlot {
 
     pub fn clear(&mut self) {
         self.holder.clear();
-    }
-
-    /// Inspect the retained descriptor in deterministic controlled fixtures.
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn controlled_pending_for_test(&self) -> Option<ControlInvocation> {
-        self.holder.controlled_pending_for_test()
     }
 }
 #[derive(Default)]

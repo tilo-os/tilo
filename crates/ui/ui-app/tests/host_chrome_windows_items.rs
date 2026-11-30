@@ -6,7 +6,7 @@ use tilo_ui_base::{platform::Platform, platform::PlatformConventions};
 fn commands() -> Vec<tilo_ui_app::host_chrome_testing::HostCommand> {
     let mut app = tilo_ui_app::app::testing::native_chrome_app();
     app.set_platform_conventions(PlatformConventions::new(Platform::Windows));
-    app.host_commands_for_test(true)
+    app.host_commands(true)
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn jump_tasks_relaunch_with_the_exact_invocation_their_command_makes() {
 fn framework_history_apps_get_search_history_and_recent_changes_as_jump_tasks() {
     let mut app = tilo_ui_app::app::testing::native_chrome_app();
     app.set_platform_conventions(PlatformConventions::new(Platform::Windows));
-    let commands = app.host_commands_for_test(true);
+    let commands = app.host_commands(true);
     let titles: Vec<_> = jump_tasks(&commands)
         .into_iter()
         .map(|task| task.title)

@@ -447,9 +447,5 @@ fn a_host_that_does_not_accept_copies_gets_damage_only() {
     tile.wants_frame.set(true);
     let _ = section(&mut tile, &theme, Host::default(), &mut text);
     assert!(tile.painted_damage.copies.is_empty());
-    assert!(
-        tile.painted_damage.rects.is_some(),
-        "the scroll is damage: {}",
-        tile.damage_report_for_test()
-    );
+    assert!(tile.painted_damage.rects.is_some(), "the scroll is damage");
 }

@@ -1382,7 +1382,7 @@ impl crate::view::FreezeThaw for App {
 
 // View presence: exercised on the real broadcast/receive path —
 // `broadcast_view_presence` through the presence sink, and
-// `apply_collab_event_for_test` through `apply_remote_presence`.
+// `apply_collab_event` through `apply_remote_presence`.
 #[cfg(test)]
 #[allow(
     clippy::float_cmp,

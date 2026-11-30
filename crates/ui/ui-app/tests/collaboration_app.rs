@@ -284,7 +284,7 @@ fn held_directory_observation(refused: bool) {
         !captures.lock().unwrap().directory_attempts.is_empty()
     });
     app.pump_collab_presence();
-    let before = app.native_admission_snapshot_for_test();
+    let before = app.native_admission_snapshot();
     while wakes.try_recv().is_ok() {}
     ack.notify_one();
     let deadline = tilo_test_env::hang_deadline();
@@ -296,7 +296,7 @@ fn held_directory_observation(refused: bool) {
             break false;
         }
         app.pump_collab_presence();
-        let snapshot = app.native_admission_snapshot_for_test();
+        let snapshot = app.native_admission_snapshot();
         if snapshot.directory.transport_directory_rpc_successes == Some(u64::from(!refused))
             && snapshot.directory.transport_directory_rpc_failures == Some(u64::from(refused))
         {

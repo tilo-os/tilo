@@ -14,17 +14,11 @@ pub(crate) fn title_style(
 
 /// The height a chart's title takes over what follows it: its line and the related gap under
 /// it; nothing for a chart without one.
-pub(crate) fn title_band(theme: &tilo_ui_base::theme::Theme, title: &str) -> f64 {
+pub fn title_band(theme: &tilo_ui_base::theme::Theme, title: &str) -> f64 {
     if title.is_empty() {
         return 0.0;
     }
     f64::from(title_style(theme).line_height_px()) + f64::from(theme.tokens.spacing.rhythm.related)
-}
-
-/// [`title_band`] for a test that checks a chart's own title against the band it takes.
-#[cfg(any(test, feature = "test-support"))]
-pub fn title_band_for_tests(theme: &tilo_ui_base::theme::Theme, title: &str) -> f64 {
-    title_band(theme, title)
 }
 
 /// A chart's title on the chart's own top-left corner, where the words over and beside the chart

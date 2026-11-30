@@ -562,7 +562,7 @@ fn accepted_delivery_is_refused_after_its_document_is_replaced() {
     // The window moves to another document generation before dispatch.
     app.advance_autosave_generation();
     app.refresh_document_routes();
-    app.apply_collab_event_for_test(queued);
+    app.apply_collab_event(queued);
     app.collaboration.manager.finish_event_batch();
     assert_eq!(
         calls.get(),

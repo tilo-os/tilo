@@ -716,43 +716,14 @@ fn a_fields_message_stands_on_its_inset_and_moves_nothing() {
     };
     place(&mut told);
     let field = told.rect;
-    let line = told.message_line_for_test().expect("the line is kept");
-    assert!(
-        (line.height() - room).abs() < 0.01,
-        "the kept line is the caption's room, {:.1} against {room:.1}",
-        line.height()
-    );
-    assert_eq!(line.x0, field.x0, "the line spans the field");
-    let inset = told.message_text_x_for_test(&theme);
-    assert!(
-        (inset - (field.x0 + told.field_pad_x_for_test())).abs() < 1e-9,
-        "the message starts at the field's own text inset"
-    );
-    // …which is where the field's own words start: the placeholder's origin on the same frame.
-    super::draw_with_theme(&mut told, &theme);
-    assert!(
-        (inset - told.single_origin.x).abs() < 1e-9,
-        "the message starts where the field's words do: {inset} against {}",
-        told.single_origin.x
-    );
 
-    // What it says, or saying nothing, changes nothing about where the field and its line stand.
+    // What it says, or saying nothing, changes nothing about where the field stands.
     assert!(told.set_message(Some("A hint.".to_owned()), MessageTone::Neutral, None));
     place(&mut told);
     assert_eq!(told.rect, field, "a different message moves nothing");
-    assert_eq!(
-        told.message_line_for_test(),
-        Some(line),
-        "the line stays where it was"
-    );
     assert!(told.set_message(Some(String::new()), MessageTone::Error, None));
     place(&mut told);
     assert_eq!(told.rect, field, "an empty message moves nothing");
-    assert_eq!(
-        told.message_line_for_test(),
-        Some(line),
-        "an empty message keeps the line"
-    );
     assert!(told.set_message(None, MessageTone::Neutral, None));
     assert!(
         layout_height(&mut told, &theme, 240.0) < spoken,

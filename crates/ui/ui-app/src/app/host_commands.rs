@@ -235,7 +235,7 @@ impl App {
 impl App {
     /// The commands the host chrome presents. Recent changes are read from
     /// the document history, so only a History menu asks for them.
-    pub(crate) fn host_commands(&mut self, with_recent_changes: bool) -> Vec<HostCommand> {
+    pub fn host_commands(&mut self, with_recent_changes: bool) -> Vec<HostCommand> {
         let mut resources = vec![self.focused_edit_resource()];
         resources.extend(self.history_local_resources());
         if self.palette_presented()
@@ -297,10 +297,7 @@ impl App {
 
     /// Activate a host command through the same local API the palette and
     /// assistive technology enter. Returns whether the API accepted it.
-    pub(crate) fn invoke_host_command(
-        &mut self,
-        invocation: &tilo_actions::ControlInvocation,
-    ) -> bool {
+    pub fn invoke_host_command(&mut self, invocation: &tilo_actions::ControlInvocation) -> bool {
         let argument = (!invocation.arguments.is_empty()).then(|| {
             format!(
                 "{}{}",
@@ -313,7 +310,7 @@ impl App {
 
     /// The command a host shortcut stands for, invoked; `false` when it is
     /// unavailable, so the key can still reach the app.
-    pub(crate) fn invoke_host_shortcut(&mut self, service: HostShortcut) -> bool {
+    pub fn invoke_host_shortcut(&mut self, service: HostShortcut) -> bool {
         let shortcut = service.shortcut(self.input.platform);
         let invocation = self
             .host_commands(false)

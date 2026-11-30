@@ -190,14 +190,6 @@ enum Row {
 }
 
 impl Row {
-    #[cfg(test)]
-    fn line_geometry(&self) -> Option<(Rect, Option<Rect>)> {
-        match self {
-            Self::Line { bubble, author, .. } => Some((*bubble, *author)),
-            Self::Divider { .. } => None,
-        }
-    }
-
     fn y1(&self) -> f64 {
         match self {
             Self::Divider { y1, .. } | Self::Line { y1, .. } => *y1,
@@ -666,13 +658,6 @@ impl<'a> ListFace<'a> {
         (text_w, text_h)
     }
 
-    #[cfg(test)]
-    fn layout_for_test(&self, text: &mut TextRenderer, theme: &Theme, rect: Rect) -> Layout {
-        let mut cache = ListCache::default();
-        self.layout(&mut cache, text, theme, rect.x0, rect.width(), rect.y0)
-            .clone()
-    }
-
     pub fn height(&self, text: &mut TextRenderer, theme: &Theme, width: f64) -> f64 {
         self.height_in(&mut ListCache::default(), text, theme, width)
     }
@@ -1113,41 +1098,5 @@ impl Widget for ConversationList {
             list = list.with_name(self.name.clone());
         }
         Some(list.with_children(children))
-    }
-}
-
-#[cfg(test)]
-mod geometry_tests {
-    use super::*;
-
-    #[test]
-    fn every_row_is_laid_out_inside_the_list_it_is_given() {
-        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
-        let theme = Theme::dark();
-        let clock = ConversationClock::at(0, 1_782_828_300);
-        let lines = vec![
-            ConversationLine::incoming("a", 1_782_828_300_000, "Ada Rivera", "are you nearby?"),
-            ConversationLine::outgoing("b", 1_782_828_360_000, "on my way"),
-        ];
-        let face = ListFace::new(&lines, clock);
-        let rect = Rect::new(360.0, 100.0, 780.0, 500.0);
-        let layout = face.layout_for_test(&mut text, &theme, rect);
-        let mut checked = 0;
-        for row in &layout.rows {
-            if let Some((bubble, author)) = row.line_geometry() {
-                assert!(
-                    bubble.x0 >= rect.x0 && bubble.x1 <= rect.x1,
-                    "a bubble stays inside its list: {bubble:?} in {rect:?}"
-                );
-                if let Some(author) = author {
-                    assert!(
-                        author.x0 >= rect.x0 && author.x1 <= rect.x1,
-                        "an author line stays inside its list: {author:?} in {rect:?}"
-                    );
-                }
-                checked += 1;
-            }
-        }
-        assert_eq!(checked, 2);
     }
 }

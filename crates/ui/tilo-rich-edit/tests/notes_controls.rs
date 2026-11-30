@@ -62,7 +62,7 @@ fn image_edit_and_done_buttons_dispatch_through_the_real_host_without_authoring_
     // This production helper sends CursorMoved and actual press/release
     // events through the root, then drains the host's control invocations.
     // It does not call the button's semantic Activate implementation.
-    assert!(app.semantic_click_for_test(edit_rect.center().x, edit_rect.center().y));
+    assert!(app.dispatch_semantic_click(edit_rect.center().x, edit_rect.center().y));
     frame(&mut app);
     let done_rect = control_bounds(&app.root_widget_mut().accessibility().unwrap(), &done)
         .expect("pointer activation must enter source editing");
@@ -75,7 +75,7 @@ fn image_edit_and_done_buttons_dispatch_through_the_real_host_without_authoring_
         heads,
         "opening image controls is view state only"
     );
-    assert!(app.semantic_click_for_test(done_rect.center().x, done_rect.center().y));
+    assert!(app.dispatch_semantic_click(done_rect.center().x, done_rect.center().y));
     frame(&mut app);
     let accessibility = app.root_widget_mut().accessibility().unwrap();
     assert!(control_bounds(&accessibility, &edit).is_some());

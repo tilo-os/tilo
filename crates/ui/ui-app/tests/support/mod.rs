@@ -198,7 +198,7 @@ pub fn document_mutation(event: &CollabEvent) -> Option<collab_types::DocumentMu
 ///
 /// The returned `App` is not driven by a real `winit` event loop; it has a
 /// minimal widget tree (`Column` with a single `Text`) and is primarily used
-/// to drive `apply_collab_event_for_test` / `poll_and_apply_collab_events`
+/// to drive `apply_collab_event` / `poll_and_apply_collab_events`
 /// against `presence_ctx`.
 ///
 /// The second `State` value is returned so the test can construct mutations

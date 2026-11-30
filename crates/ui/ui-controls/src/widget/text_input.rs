@@ -3740,32 +3740,6 @@ impl TextInput {
         }
     }
 
-    /// The line the message keeps, as it was placed: what a toolkit test reads to see that
-    /// showing or hiding it moves nothing.
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    #[must_use]
-    pub fn message_line_for_test(&self) -> Option<Rect> {
-        self.message_line
-    }
-
-    /// Where the message's words start, in the field's place: its own text inset, past the glyph
-    /// when it has one.
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    #[must_use]
-    pub fn message_text_x_for_test(&self, theme: &Theme) -> f64 {
-        self.message_text_x(theme)
-    }
-
-    /// The field's own text inset, as the theme gives it.
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    #[must_use]
-    pub fn field_pad_x_for_test(&self) -> f64 {
-        self.field_pad_x
-    }
-
     /// Paint the field's message in the line reserved under it: the glyph, then the sentence, on
     /// the field's own text inset, elided at the band's end.
     fn paint_message(

@@ -1065,7 +1065,7 @@ impl TabBar {
     }
 
     #[must_use]
-    pub fn closable_for_tests(&self) -> bool {
+    pub fn is_closable(&self) -> bool {
         self.closable
     }
 
@@ -6508,7 +6508,7 @@ mod tests {
             let home = (0..900_u32)
                 .map(|x| Point::new(f64::from(x), location.center().y))
                 .filter(|p| location.contains(*p))
-                .find(|p| b.toolbar_row.crumb_at_for_tests(*p).is_some())
+                .find(|p| b.toolbar_row.crumb_at(*p).is_some())
                 .expect("the Home level is painted in the location");
             let mut handled = false;
             dispatch_cursor(&mut b, home, &mut handled);

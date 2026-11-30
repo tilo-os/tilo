@@ -1760,15 +1760,10 @@ impl App {
     /// target has already resolved to this exact point; routing the usual
     /// move/press/release sequence through the widget tree preserves the same
     /// behavior as hardware input instead of reporting a false success.
-    pub(super) fn dispatch_semantic_click(&mut self, x: f64, y: f64) -> bool {
-        self.dispatch_semantic_press(x, y, winit::event::MouseButton::Left)
-    }
-
     /// Activate the control at `(x, y)` as assistive technology does: the pointer moves there,
     /// presses and releases. Whether a control took it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn semantic_click_for_test(&mut self, x: f64, y: f64) -> bool {
-        self.dispatch_semantic_click(x, y)
+    pub fn dispatch_semantic_click(&mut self, x: f64, y: f64) -> bool {
+        self.dispatch_semantic_press(x, y, winit::event::MouseButton::Left)
     }
 
     /// [`Self::dispatch_semantic_click`] with `button`: a secondary click opens a menu.
@@ -1833,8 +1828,6 @@ impl App {
         if self.semantic_tree_current() {
             return self.unchanged_semantic_tree();
         }
-        self.accessibility.semantic_tree_builds =
-            self.accessibility.semantic_tree_builds.wrapping_add(1);
         self.rebuild_semantic_tree()
     }
 
@@ -1844,13 +1837,6 @@ impl App {
         self.accessibility.semantic_tree_stale = true;
         self.accessibility.semantic_tree_marks =
             self.accessibility.semantic_tree_marks.wrapping_add(1);
-    }
-
-    /// The refreshes that walked the widgets and rebuilt the semantic tree,
-    /// rather than finding that nothing it is read from had changed.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn semantic_tree_builds_for_test(&self) -> u64 {
-        self.accessibility.semantic_tree_builds
     }
 
     /// Whether the tree already says what a walk would find: nothing it is
