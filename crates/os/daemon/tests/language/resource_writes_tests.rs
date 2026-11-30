@@ -2359,3 +2359,122 @@ async fn two_processes_of_one_app_keep_every_change_of_one_resource() {
     drop(workspaces);
     server.shutdown().await;
 }
+
+// USER REQUIREMENT: an app's own process writes the records of the kinds its surface declares,
+// and no other app's: a store document holds the placements of many apps' kinds, so a write
+// aimed at another app's kind there is refused.
+#[tokio::test]
+async fn an_app_writes_no_kind_of_another() {
+    use serde_json::json;
+    use tilo_resource_store::Stamp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(TestGroupKeys::default());
+    let (key, cert) = hosting_device_with(tilo_user_identity::DeviceCapabilities::member());
+    let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
+    let workspaces = server.workspaces().clone();
+    workspaces.set_member_device(Arc::new(MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    let workspace = workspaces.create("Two apps").await.unwrap().workspace;
+    let (pdf, word) = ("so.tilo.pdf-viewer", "so.tilo.word-processor");
+    let page = "tl.so.tilo.pdf-viewer.Page";
+    // Each app's package declares its own kinds, and the host's own state every app keeps.
+    let surface = |kinds: &[&str]| {
+        let resources: Vec<_> = kinds
+            .iter()
+            .map(|kind| {
+                json!({
+                    "kind": kind,
+                    "label": kind,
+                    "version": 1,
+                    "readers": {"author": {}},
+                    "verbs": [{
+                        "id": "view-state",
+                        "kind": "undoable",
+                        "label": "Keep a view's state",
+                        "writes": ["record"],
+                    }],
+                })
+            })
+            .collect();
+        let surface = json!({"format": 2, "resources": resources});
+        collab_types::surface::canonical_json(&surface.to_string()).expect("a surface")
+    };
+    declare_app(&server, pdf, surface(&[PERSONAL, page]).as_bytes());
+    declare_app(&server, word, surface(&[PERSONAL]).as_bytes());
+    for app in [pdf, word] {
+        install_app_rooted(&workspaces, &workspace, app)
+            .await
+            .unwrap_or_else(|error| panic!("{app} is installed: {error}"));
+    }
+    let process = |app: &str| {
+        ResourceRequestContext::authenticated(
+            app,
+            workspace.clone(),
+            tilo_actions::remote::Caller::authenticated(
+                cert.user_public_key,
+                cert.device_public_key,
+            )
+            .in_workspace(workspace.clone())
+            .through_app(app),
+        )
+        .of_app_process()
+    };
+    let (theirs, ours) = (process(pdf), process(word));
+    let person = tilo_member_types::PersonId::from_root(cert.user_public_key).to_string();
+    let stamp = |app: &str, invocation: &str| {
+        let acting = tilo_actions::Acting::by_app(app)
+            .acting_for(tilo_actions::Acting::person(person.clone()));
+        Stamp {
+            verb: "view-state".to_owned(),
+            invoker: Stamp::by(&acting.by),
+            acted_for: Some(person.clone()),
+            invocation: invocation.to_owned(),
+            ..Stamp::default()
+        }
+    };
+    let page_record = |app: &str, id: &str| Command::Put {
+        kind: page.to_owned(),
+        id: id.to_owned(),
+        resource: Resource::default(),
+        stamp: stamp(app, &format!("page-{id}")),
+    };
+    // The app that declares the kind keeps its record.
+    workspaces
+        .resource_command(&theirs, page_record(pdf, "p-1"))
+        .await
+        .unwrap_or_else(|error| panic!("{pdf} keeps its own page: {error}"));
+    // Another app's process may not write that kind: neither its record nor a new one of it.
+    let kept = workspaces
+        .resource_command(&ours, page_record(word, "p-1"))
+        .await
+        .expect_err("another app overwrites no record of it");
+    assert!(
+        kept.contains(page) && kept.contains(word),
+        "the refusal names the kind and the app: {kept}"
+    );
+    let made = workspaces
+        .resource_command(&ours, page_record(word, "p-2"))
+        .await;
+    assert!(
+        made.is_err(),
+        "another app founds no record of it either: {made:?}"
+    );
+    // The host's own state is every app's to keep.
+    workspaces
+        .resource_command(
+            &ours,
+            Command::Put {
+                kind: PERSONAL.to_owned(),
+                id: "so.tilo.word-processor@ada".to_owned(),
+                resource: Resource::default(),
+                stamp: stamp(word, "personal"),
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{word} keeps its own state: {error}"));
+    drop(workspaces);
+    server.shutdown().await;
+}

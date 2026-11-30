@@ -111,11 +111,20 @@ impl Workspaces {
             tracing::debug!(%workspace, app, document, %why, "the write waits for its keys");
             WriteRefusal::Waiting(tilo_peer_state::MissingPrerequisite::PersistedMls)
         };
+        // The app a document of the workspace's store is written under: the one whose route
+        // already holds it, whichever app's process writes it ([`super::resources::routed_app`])
+        // — a store document sealed under one app's keys opens under no other. A write an action
+        // names keeps its caller's app, which the action's parts name.
+        let mut routed = app.to_owned();
         // The keys are looked up under the workspace's lock; keys this device holds none of yet
         // are waited for with the lock let go, and the write is drafted under the next hold.
         let mut waits = KeyWaits::default();
         let (envelopes, author) = loop {
             let hosted = said_if_long("the workspace's lock", state.lock()).await;
+            if commit.is_none() {
+                routed = super::resources::routed_app(&hosted, &hosted.peer(), &routed, document);
+            }
+            let app = routed.as_str();
             let picked = match sealed {
                 Some(_) => None,
                 None => match self.sealing_keys(&hosted, app, document).await {
@@ -156,7 +165,7 @@ impl Workspaces {
                 "the commit to the workspace",
                 Box::pin(self.commit_local_document(
                     workspace,
-                    app,
+                    &routed,
                     document,
                     readers,
                     envelope.clone(),
@@ -169,7 +178,7 @@ impl Workspaces {
             last.ok_or_else(|| WriteRefusal::Refused("a write that carries no frame".into()))?;
         Ok(AppWrite {
             peer: neighbour_wire::peer_handle(&device.device()),
-            app_id: app.to_owned(),
+            app_id: routed,
             cluster_id: workspace.to_owned(),
             document_id: document.to_owned(),
             author,

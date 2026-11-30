@@ -3730,6 +3730,32 @@ impl Workspaces {
         Ok(waiting)
     }
 
+    /// Refuse `command`, an app's own process's write, where it writes the records of a kind the
+    /// app's surface does not declare: a store document holds the records of many apps' kinds,
+    /// and a write addressed to another app's kind would otherwise reach it as this device's own.
+    #[cfg(feature = "apps")]
+    fn app_writes_only_its_kinds(
+        &self,
+        context: &tilo_broker_core::services::ResourceRequestContext,
+        command: &collab_types::store::wire::Command,
+    ) -> Result<(), String> {
+        if !command.writes() || !context.serves_app_process() {
+            return Ok(());
+        }
+        let declared = self.inner.host.surfaces.kinds_of(context.app_id());
+        let Some(kind) = written_kinds(command)
+            .into_iter()
+            .find(|kind| !declared.iter().any(|declared| declared.as_str() == *kind))
+        else {
+            return Ok(());
+        };
+        Err(format!(
+            "`{kind}` is not a kind {} declares, and an app writes only the records of its \
+             own kinds",
+            context.app_id()
+        ))
+    }
+
     #[cfg(feature = "apps")]
     async fn answer_resource_command(
         &self,
@@ -3785,6 +3811,7 @@ impl Workspaces {
         if writing && writes_kind(&command, tilo_resource_store::WORKSPACE_MEMBERS_KIND) {
             return Err("the workspace's members change through its member actions".into());
         }
+        self.app_writes_only_its_kinds(context, &command)?;
         let (acting, unserved) = stamp_resource_write(
             context,
             &self.inner.host.surfaces,
@@ -4555,7 +4582,7 @@ fn routed_apps(
 /// holder keeps the document by, so a second app's write continues that app's history rather than
 /// founding a second copy of the same document under its own name, as the record's own app names
 /// a change whichever store opened the record ([`collab_types::app_surface::app_of_kind`]).
-fn routed_app(
+pub(super) fn routed_app(
     hosted: &HostedWorkspace,
     peer: &tilo_peer_state::StatePeer,
     app: &str,
@@ -4985,6 +5012,43 @@ fn writes_kind(command: &collab_types::store::wire::Command, kind: &str) -> bool
         | Command::Checkpoint { kind: written, .. } => written == kind,
         Command::Batch(commands) => commands.iter().any(|command| writes_kind(command, kind)),
         _ => false,
+    }
+}
+
+/// The kinds of the records `command` writes, in order and each once: the kinds an app's own
+/// process may write only where its surface declares them (`Surfaces::kinds_of`).
+#[cfg(feature = "apps")]
+fn written_kinds(command: &collab_types::store::wire::Command) -> Vec<&str> {
+    let mut kinds = Vec::new();
+    collect_kinds(command, &mut kinds);
+    kinds
+}
+
+/// [`written_kinds`]: `kinds` with each kind `command` writes, in order and each once.
+#[cfg(feature = "apps")]
+fn collect_kinds<'a>(command: &'a collab_types::store::wire::Command, kinds: &mut Vec<&'a str>) {
+    use collab_types::store::wire::Command;
+    let mut add = |kind: &'a str| {
+        if !kind.is_empty() && !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    };
+    match command {
+        Command::Put { kind, .. }
+        | Command::Remove { kind, .. }
+        | Command::Edit { kind, .. }
+        | Command::Checkpoint { kind, .. } => add(kind),
+        Command::Restore { resources, .. } => {
+            for (kind, _) in resources {
+                add(kind);
+            }
+        }
+        Command::Batch(commands) => {
+            for command in commands {
+                collect_kinds(command, kinds);
+            }
+        }
+        _ => {}
     }
 }
 
