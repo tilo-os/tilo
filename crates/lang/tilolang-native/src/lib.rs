@@ -135,14 +135,14 @@ impl Link {
         self.act("read", &Value::Null).map(Record)
     }
 
-    /// The revision of the package's record in the workspace once it moved past `after` (at once
-    /// without one): the device holds the ask until the record is written, so a follower hears
-    /// each change as it lands, whoever made it, and waits on nothing else.
-    fn changed(&self, after: Option<&str>) -> Result<String, String> {
+    /// The revision of the package's record `record` once it moved past `after` (at once without
+    /// one): the device holds the ask until the record is written, so a follower hears each
+    /// change as it lands, whoever made it, and waits on nothing else.
+    fn changed(&self, record: &str, after: Option<&str>) -> Result<String, String> {
         let read = ResourceReadRequest {
             workspace: self.workspace.clone(),
             app: self.app.clone(),
-            record: String::new(),
+            record: record.to_owned(),
             joined: false,
             after: after.map(str::to_owned),
             wait_ms: after.map(|_| MAX_REMOTE_WAIT_MS),
@@ -177,6 +177,12 @@ fn said(error: ActionCallError) -> String {
 pub struct Record(pub Value);
 
 impl Record {
+    /// The record's id in its workspace: what a follower of it waits on.
+    #[must_use]
+    pub fn id(&self) -> Option<&str> {
+        self.0.get("id").and_then(Value::as_str)
+    }
+
     /// The record's field `name`.
     #[must_use]
     pub fn field(&self, name: &str) -> Option<&Value> {
@@ -327,9 +333,18 @@ enum Followed {
 /// timer: a change made anywhere reaches the part as it lands.
 fn follow(link: Arc<Link>, proxy: EventLoopProxy<Followed>) {
     std::thread::spawn(move || {
+        // The record's revision is taken before each read of it, so a write between the two is
+        // read on the next turn rather than missed.
+        let record = link.read().and_then(|first| {
+            first
+                .id()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("the package's record names no id: {}", first.0))
+        });
         let mut after: Option<String> = None;
         loop {
-            let followed = link.changed(after.as_deref()).and_then(|revision| {
+            let followed = record.clone().and_then(|record| {
+                let revision = link.changed(&record, after.as_deref())?;
                 let moved = after.as_ref() != Some(&revision);
                 after = Some(revision);
                 moved.then(|| link.read()).transpose()
@@ -359,10 +374,20 @@ struct Surface {
 }
 
 impl Surface {
-    fn open(event_loop: &ActiveEventLoop, title: &str) -> Result<Self, String> {
+    fn open(event_loop: &ActiveEventLoop, app: &str, title: &str) -> Result<Self, String> {
+        let attributes = Window::default_attributes().with_title(title);
+        // The window is the package's, as its other windows are: the shell names it, and keeps it
+        // in the dock, by the package's id.
+        #[cfg(target_os = "linux")]
+        let attributes = {
+            use winit::platform::wayland::WindowAttributesExtWayland;
+            attributes.with_name(app, "")
+        };
+        #[cfg(not(target_os = "linux"))]
+        let _ = app;
         let window = Arc::new(
             event_loop
-                .create_window(Window::default_attributes().with_title(title))
+                .create_window(attributes)
                 .map_err(|error| format!("the part's window could not open: {error}"))?,
         );
         let instance = wgpu::Instance::default();
@@ -444,7 +469,7 @@ impl<P: Part> ApplicationHandler<Followed> for Running<P> {
         if self.surface.is_some() {
             return;
         }
-        match Surface::open(event_loop, &self.title) {
+        match Surface::open(event_loop, &self.link.app, &self.title) {
             Ok(surface) => {
                 surface.window.request_redraw();
                 self.since = Instant::now();
