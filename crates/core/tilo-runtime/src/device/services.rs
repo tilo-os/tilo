@@ -2045,7 +2045,11 @@ impl Daemon {
         self: &Arc<Self>,
         workspace: &str,
     ) -> io::Result<(tilo_api::session::Provider, Caller)> {
-        let caller = Caller::local_person(&self.actor).in_workspace(workspace);
+        let person = self
+            .workspaces
+            .known_person(workspace)
+            .map_or_else(|| self.actor.clone(), hex::encode);
+        let caller = Caller::local_person(person.as_str()).in_workspace(workspace);
         self.tree_in(workspace, caller)
     }
 
@@ -2059,10 +2063,16 @@ impl Daemon {
     /// person's own connection: a same-account peer there is no more their own act than a
     /// program is, so its calls ask.
     fn connection_caller(&self, workspace: Option<&str>) -> Caller {
+        // The person this workspace knows the device as, where it says: a device certified again
+        // for another person acts in the workspaces it joined under the first as the one it
+        // joined as, so the windows and views a program finds there are its own.
+        let person = workspace
+            .and_then(|workspace| self.workspaces.known_person(workspace))
+            .map_or_else(|| self.actor.clone(), hex::encode);
         let person = if self.cert.capabilities.workspace_name().is_none() {
-            Caller::own_person(&self.actor)
+            Caller::own_person(person.as_str())
         } else {
-            Caller::local_person(&self.actor)
+            Caller::local_person(person.as_str())
         };
         match workspace {
             Some(workspace) => person.in_workspace(workspace),
@@ -5523,9 +5533,16 @@ pub(super) fn wait_while_joining(
 }
 
 impl PersonDispatch {
-    /// Who the person's calls in `workspace` are made as.
+    /// Who the person's calls in `workspace` are made as: the person the workspace knows this
+    /// device as, where it says. A device certified again for another person stays in the
+    /// workspaces it joined under the first and acts there as the one it joined as, in its
+    /// folder, its app actions and the windows its shell opens.
     pub(super) fn caller(&self, workspace: &str) -> Caller {
-        Caller::local_person(&self.actor).in_workspace(workspace)
+        let person = self
+            .workspaces
+            .known_person(workspace)
+            .map_or_else(|| self.actor.clone(), hex::encode);
+        Caller::local_person(person.as_str()).in_workspace(workspace)
     }
 
     /// The dispatch the person's calls in `workspace` reach.

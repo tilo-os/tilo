@@ -613,6 +613,18 @@ impl ServiceWorkspaces {
         }
     }
 
+    /// The person `workspace` knows this device as, where it says: its own rows for the device,
+    /// or the signed address naming it among those keeping the workspace. `None` while the copy
+    /// is not here or it names the device as no one's. A device certified again for another
+    /// person stays in the workspaces it joined under the first, and acts there as the one it
+    /// joined as.
+    pub(crate) fn known_person(&self, workspace: &str) -> Option<[u8; 32]> {
+        use tilo_server_protocol::WorkspaceId;
+        let copy = self.copies().copy_now(WorkspaceId::parse(workspace)?)?;
+        copy.peer
+            .person_of_device(&self.device_cert().device_public_key)
+    }
+
     /// `workspace`'s replica as this device holds it: its member copy, or the
     /// workspace the service hosts here.
     pub(crate) fn peer(&self, workspace: WorkspaceId) -> Option<Arc<StatePeer>> {
