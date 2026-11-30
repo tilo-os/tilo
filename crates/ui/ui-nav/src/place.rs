@@ -225,7 +225,7 @@ fn place_header(
     }
     let mut full = Vec::with_capacity(items.len());
     let mut compact = Vec::with_capacity(items.len());
-    for (i, (_, w, _)) in items.iter().enumerate() {
+    for (i, (index, w, _)) in items.iter().enumerate() {
         let capable = fit.capable.get(i).copied().unwrap_or(false);
         let now = fit.compact_now.get(i).copied().unwrap_or(false);
         if capable && now {
@@ -236,7 +236,15 @@ fn place_header(
                 *slot = Some(*w);
             }
             full.push(*w);
-            compact.push(if capable { m.chip } else { *w });
+            // A control that folds takes its folded width in a chip's room, not the chip's:
+            // a picker carries its words and its chevron, and a row that gave it a chip's
+            // few points would show a press too small to take.
+            let narrow = if capable {
+                measure(ctx, *index, Some(m.chip))?.0.max(m.chip)
+            } else {
+                *w
+            };
+            compact.push(narrow);
         }
     }
     let more = index_of(Part::More(column));
