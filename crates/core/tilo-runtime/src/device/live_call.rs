@@ -47,8 +47,8 @@ pub(crate) struct CallSession {
 }
 
 /// What this device joins `workspace`'s live session with: the endpoint it reaches the relay on,
-/// its certificate, the relay it serves or follows, the device it is, and the keys, roster and
-/// base word it seals and reads under.
+/// its certificate, the relay it serves or follows, the device it is, the keys it seals under, the
+/// devices the workspace admits, and its base word.
 pub(crate) struct Joining<'a> {
     pub endpoint: &'a iroh::Endpoint,
     pub certificate: &'a tilo_user_identity::DeviceCert,
@@ -56,8 +56,26 @@ pub(crate) struct Joining<'a> {
     pub device: [u8; 32],
     pub workspace: WorkspaceId,
     pub keys: LiveKeys,
-    pub roster: Roster,
+    /// The devices the workspace admits now: who may send, and the person each speaks for.
+    pub devices: &'a [Device],
     pub base: Own,
+}
+
+/// Each of `devices` with the person and the name its certificate names: what a device says in
+/// the live session, and in its apps, is that person's.
+fn certified(devices: &[Device]) -> Vec<([u8; 32], String, String)> {
+    devices
+        .iter()
+        .map(|held| {
+            (
+                held.device,
+                hex::encode(held.cert.user_public_key),
+                tilo_user_identity::device_name(&held.cert.device_label)
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect()
 }
 
 impl CallSession {
@@ -75,9 +93,10 @@ impl CallSession {
             device,
             workspace,
             keys,
-            roster,
+            devices,
             base,
         } = joining;
+        let roster = Roster::new(devices.iter().map(|device| device.device));
         let scope = Scope::workspace(workspace.to_string());
         let epoch = keys.epoch();
         let join = Join {
@@ -108,6 +127,7 @@ impl CallSession {
         };
         let session = Arc::new(session);
         let speaker = Speaker::start(&session, workspace.to_string(), device, base);
+        speaker.certify(certified(devices));
         Ok(Self {
             workspace,
             device,
@@ -195,6 +215,7 @@ impl CallSession {
         self.session.set_keys(keys);
         self.session
             .set_roster(Roster::new(devices.iter().map(|device| device.device)));
+        self.speaker.certify(certified(devices));
         let (rules, persons) = rules;
         self.session.set_calls(rules, persons);
     }

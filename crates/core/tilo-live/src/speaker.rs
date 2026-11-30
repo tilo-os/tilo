@@ -27,7 +27,7 @@ use tilo_lock::MutexRecover as _;
 
 use crate::live::Track;
 use crate::live_session::{Heard, LiveSession};
-use crate::presence::{Board, BridgedMember, Call, LiveCall, Own, Present};
+use crate::presence::{Board, BridgedMember, Call, Device, LiveCall, Own, Present};
 
 /// How long the schedule waits at most between two looks at what is due: a word set from
 /// elsewhere wakes it at once.
@@ -69,9 +69,22 @@ struct State {
     personas: Vec<BridgedMember>,
     /// Every other member's words in their apps, as last handed on, with the persona each is.
     handed: HashMap<Word, (Option<Persona>, Payload)>,
+    /// The person and the name of each device the workspace admits, as its certificate names
+    /// them: what makes a device's word its person's ([`Speaker::certify`]).
+    certified: HashMap<Device, (String, String)>,
 }
 
 impl State {
+    /// Name `device` on the board as the person its certificate names, if it is one the
+    /// workspace admits and the board heard: a word from a device nobody named is nobody's, and
+    /// no app is handed it. Whether that changed what the board knows.
+    fn name(&mut self, device: Device) -> bool {
+        let Some((person, name)) = self.certified.get(&device).cloned() else {
+            return false;
+        };
+        self.board.present(device).is_some() && self.board.certify(device, person, &name)
+    }
+
     /// The device's word: none while nobody is there, neither a person's shell, a call one of
     /// its apps joined, nor a run it speaks for — an agent working here is someone at it.
     fn own(&self) -> Option<Own> {
@@ -166,6 +179,7 @@ impl Speaker {
                 bridged: Vec::new(),
                 personas: Vec::new(),
                 handed: HashMap::new(),
+                certified: HashMap::new(),
             }),
             moved: tokio::sync::Notify::new(),
             heard: Mutex::new(None),
@@ -192,6 +206,30 @@ impl Speaker {
     /// tile is no news of who is here, and wakes nobody.
     pub fn on_here_changed(&self, changed: Arc<dyn Fn() + Send + Sync>) {
         *self.here.lock_recover() = Some(changed);
+    }
+
+    /// The devices the workspace admits now, each with the person and the name its certificate
+    /// names (`(device, person, name)`): what each says here, and in its apps, is that person's.
+    /// Every device already heard is named at once; one heard later is named by its first word.
+    pub fn certify(&self, devices: impl IntoIterator<Item = (Device, String, String)>) {
+        let moved = {
+            let mut state = self.state.lock_recover();
+            state.certified = devices
+                .into_iter()
+                .map(|(device, person, name)| (device, (person, name)))
+                .collect();
+            let heard: Vec<Device> = state.certified.keys().copied().collect();
+            let mut named = false;
+            for device in heard {
+                named |= state.name(device);
+            }
+            if !named {
+                return;
+            }
+            state.moved_words()
+        };
+        self.here_may_have_moved();
+        self.hand(&moved);
     }
 
     /// Everyone here now, as the board heard them: the names they go by, the members they are,
@@ -431,7 +469,11 @@ impl Speaker {
     fn hear(&self, heard: &Heard) {
         let moved = {
             let mut state = self.state.lock_recover();
-            if !state.board.heard(heard.sender, &heard.body, now_ms()) {
+            let took = state.board.heard(heard.sender, &heard.body, now_ms());
+            // A device heard for the first time, or again after it left, is its person's from
+            // its first word: the certificate named them before it spoke.
+            let named = state.name(heard.sender);
+            if !took && !named {
                 return;
             }
             state.moved_words()
@@ -447,12 +489,17 @@ impl Speaker {
         {
             self.here_may_have_moved();
         }
+        self.hand(&moved);
+    }
+
+    /// Hand `moved`, what other members said in their apps that changed, to this device's apps.
+    fn hand(&self, moved: &[(MemberId, Option<Persona>, Presence)]) {
         if moved.is_empty() {
             return;
         }
         let hand = self.heard.lock_recover().clone();
         if let Some(hand) = hand {
-            for (who, persona, frame) in &moved {
+            for (who, persona, frame) in moved {
                 hand(who, persona.as_ref(), frame);
             }
         }

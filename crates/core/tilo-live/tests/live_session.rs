@@ -2637,3 +2637,84 @@ async fn a_device_a_call_left_out_opens_nothing_said_after_with_every_key_it_had
     });
     assert_eq!(opened, 0, "C opened what was said after it was left out");
 }
+
+/// Ada's checklist says where her caret stands in an item's title, on her laptop; Bo's phone hands
+/// it to his apps as Ada's, because the workspace's certificate names her laptop as hers. The two
+/// speakers are the ones a device's daemon runs, over live sessions through one relay.
+#[cfg(feature = "app_call")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caret_an_app_says_on_one_device_reaches_the_other_devices_apps_as_its_persons() {
+    use collab_types::MemberId;
+    use collab_types::presence::{Payload, PresenceKey};
+    use tilo_live::presence::Own;
+    use tilo_live::speaker::Speaker;
+
+    let authority = Authority::new();
+    let (relay_endpoint, laptop_endpoint, phone_endpoint) =
+        (endpoint().await, endpoint().await, endpoint().await);
+    let (laptop, phone) = (
+        *laptop_endpoint.id().as_bytes(),
+        *phone_endpoint.id().as_bytes(),
+    );
+    let (laptop_cert, phone_cert) = (
+        authority.admit_device(laptop),
+        authority.admit_device(phone),
+    );
+    let relay = Relay::new(authority.clone());
+    let _router = serve(&relay, &relay_endpoint);
+    let keys = keys();
+    let roster = Roster::new([laptop, phone]);
+    let ada_session = Arc::new(
+        LiveSession::join(
+            Arc::new(native::Iroh::new(laptop_endpoint, addr(&relay_endpoint))),
+            &grant_for(&laptop_cert),
+            join(laptop, roster.clone(), keys.clone()),
+        )
+        .await
+        .unwrap(),
+    );
+    let bo_session = Arc::new(
+        LiveSession::join(
+            Arc::new(native::Iroh::new(phone_endpoint, addr(&relay_endpoint))),
+            &grant_for(&phone_cert),
+            join(phone, roster, keys.clone()),
+        )
+        .await
+        .unwrap(),
+    );
+    let ada = Speaker::start(&ada_session, WORKSPACE, laptop, Own::default());
+    let bo = Speaker::start(&bo_session, WORKSPACE, phone, Own::default());
+    // What each device's daemon reads off the workspace's certificates of its devices.
+    let certified = || {
+        vec![
+            (laptop, "ada".to_owned(), "laptop".to_owned()),
+            (phone, "bo".to_owned(), "phone".to_owned()),
+        ]
+    };
+    ada.certify(certified());
+    bo.certify(certified());
+    let handed: Arc<Mutex<Vec<(MemberId, PresenceKey, Payload)>>> = Arc::default();
+    bo.on_heard({
+        let handed = Arc::clone(&handed);
+        Arc::new(move |who, _, frame| {
+            handed
+                .lock()
+                .unwrap()
+                .push((who.clone(), frame.key.clone(), frame.payload.clone()));
+        })
+    });
+
+    // Ada is at her laptop: her shell says so, and her checklist says her caret.
+    let app = "so.tilo.example.shared-checklist";
+    let title = PresenceKey::resource(app, "item-1", "Item");
+    ada.set_shell(Some(Own {
+        label: "Ada".into(),
+        user: Some("ada".into()),
+        ..Own::default()
+    }));
+    ada.set_app_word(app, None, title.clone(), Some(Payload::Caret { pos: 4 }));
+    let wanted = (MemberId::person("ada"), title, Payload::Caret { pos: 4 });
+    wait_until("Bo's apps are handed Ada's caret", || {
+        handed.lock().unwrap().contains(&wanted)
+    });
+}

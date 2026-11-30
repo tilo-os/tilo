@@ -49,7 +49,6 @@ use tilo_live::native;
 use tilo_live::relay::{
     Admission, Denied, Direction, Peer, Relay, RelayAuthority, SessionAuthorization,
 };
-use tilo_live::roster::Roster;
 use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::auth::AuthenticatedPeer;
 use tilo_session_client::workspace_keys::{Device, admitted_devices};
@@ -1480,7 +1479,6 @@ impl Live {
         };
         let own = self.shared.device;
         let gate = self.call_gate(workspace);
-        let roster = Roster::new(devices.iter().map(|device| device.device));
         let local = matches!(held, Held::Hosts).then_some(&self.relay);
         let certificate = self.workspaces.device_cert().clone();
         match super::live_call::CallSession::join(
@@ -1493,7 +1491,7 @@ impl Live {
                 device: own,
                 workspace,
                 keys,
-                roster,
+                devices,
                 base: self.base_word(devices),
             },
         )
