@@ -1437,11 +1437,11 @@ fn the_shells_apply_and_the_daemons_leave_the_same_record() {
             });
         let mut daemons = before.clone();
         let view = stored_view(&session);
-        let written = tilo_layout::apply_to_document(
+        let written = tilo_desktop_model::layout::apply_to_document(
             &before,
             &view,
             &action,
-            &tilo_layout::Applying {
+            &tilo_desktop_model::layout::Applying {
                 by_the_person: true,
                 author: &person,
                 shows: &none,

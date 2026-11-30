@@ -52,7 +52,7 @@ pub const RESOURCE: &str = tilo_actions::remote::LAYOUT_RESOURCE;
 struct LayoutRow;
 
 /// What a caller asks of the layout of the workspace they call in, by the keys a reading of it
-/// names windows by: each but `Read` is one [`tilo_layout::LayoutAction`], applied as the layout's
+/// names windows by: each but `Read` is one [`tilo_desktop_model::layout::LayoutAction`], applied as the layout's
 /// one writer applies it.
 #[derive(Clone, Debug, PartialEq, tilo_resource::Effect)]
 #[effect(operation = "so.tilo.layout")]
@@ -254,7 +254,7 @@ impl DeviceLayouts {
                 return self.write(workspace, &ask.save());
             }
         };
-        let action = tilo_layout::LayoutAction::OpenWindow {
+        let action = tilo_desktop_model::layout::LayoutAction::OpenWindow {
             app: app.to_owned(),
             title: title.to_owned(),
             record: document.to_owned(),
@@ -275,7 +275,7 @@ impl DeviceLayouts {
         &self,
         workspace: &str,
         person: &str,
-        action: &tilo_layout::LayoutAction,
+        action: &tilo_desktop_model::layout::LayoutAction,
     ) -> Result<(), String> {
         let LayoutHere::Here(layout) = self.layout(workspace) else {
             return Ok(());
@@ -289,19 +289,19 @@ impl DeviceLayouts {
         workspace: &str,
         layout: &automerge::AutoCommit,
         person: &str,
-        action: &tilo_layout::LayoutAction,
+        action: &tilo_desktop_model::layout::LayoutAction,
     ) -> Result<(), String> {
         // What a resource is shown as is the shell's to resolve, where what is published is: the
         // daemon's actions name windows of apps, never resources.
         let shows = |_: &str, _: &str| None;
-        let applying = tilo_layout::Applying {
+        let applying = tilo_desktop_model::layout::Applying {
             by_the_person: true,
             author: person,
             shows: &shows,
             records: &[],
         };
         let view = self.view_record(workspace, person);
-        let written = tilo_layout::apply_to_document(layout, &view, action, &applying, now())
+        let written = tilo_desktop_model::layout::apply_to_document(layout, &view, action, &applying, now())
             .map_err(|why| why.to_string())?;
         if let Some(change) = written.layout {
             self.write(workspace, &change)?;
@@ -338,7 +338,7 @@ impl DeviceLayouts {
             Some(place) => self.apply(
                 workspace,
                 &person,
-                &tilo_layout::LayoutAction::Activate { place },
+                &tilo_desktop_model::layout::LayoutAction::Activate { place },
             )?,
             None => {
                 self.place(workspace, &person, (app, title, document), None)?;
@@ -387,7 +387,7 @@ impl DeviceLayouts {
         let message =
             |doc: &automerge::AutoCommit| person_view::pressed_change_message(person, press, doc);
         let view = self.view_record(workspace, person);
-        let Some(changes) = tilo_layout::written_view(&view, &desktop.tree, place, &message, now())
+        let Some(changes) = tilo_desktop_model::layout::written_view(&view, &desktop.tree, place, &message, now())
             .map_err(|why| why.to_string())?
         else {
             return Ok(());
@@ -706,7 +706,7 @@ fn run(
             layouts.apply(
                 workspace,
                 &person,
-                &tilo_layout::LayoutAction::Close { place },
+                &tilo_desktop_model::layout::LayoutAction::Close { place },
             )?;
             // The window closed whether or not their view takes the next one in front: on a
             // device not theirs, only a press of theirs changes it.
@@ -714,7 +714,7 @@ fn run(
                 && let Err(refusal) = layouts.apply(
                     workspace,
                     &person,
-                    &tilo_layout::LayoutAction::Activate { place: next },
+                    &tilo_desktop_model::layout::LayoutAction::Activate { place: next },
                 )
             {
                 tracing::debug!(%refusal, "a window closed, the next not brought forward in its person's view");
@@ -727,7 +727,7 @@ fn run(
                 .apply(
                     workspace,
                     &person,
-                    &tilo_layout::LayoutAction::Position { place, x, y },
+                    &tilo_desktop_model::layout::LayoutAction::Position { place, x, y },
                 )
                 .map(|()| None)
         }
@@ -741,7 +741,7 @@ fn run(
                 .apply(
                     workspace,
                     &person,
-                    &tilo_layout::LayoutAction::Size {
+                    &tilo_desktop_model::layout::LayoutAction::Size {
                         place,
                         width,
                         height,
@@ -762,7 +762,7 @@ fn run(
                 None => layouts.apply(
                     workspace,
                     &person,
-                    &tilo_layout::LayoutAction::Activate { place },
+                    &tilo_desktop_model::layout::LayoutAction::Activate { place },
                 ),
             }
             .map(|()| None)

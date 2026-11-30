@@ -1,11 +1,11 @@
 //! What each action does to the layout's tree.
 
-use tilo_desktop_model::{
+use crate::{
     FloatPlace, GroupId, Layout as Tree, LayoutKind, Strip, StripId, Tab, TabId, TileContent,
     WindowGroup, WindowWidth, Workspace, WorkspaceId,
 };
 
-use crate::{Applied, Applying, LayoutAction, Shows, canvas_size};
+use super::{Applied, Applying, LayoutAction, Shows, canvas_size};
 
 /// Make the place `place` the one in front of `tree`: its workspace, its strip, its window and
 /// its tab, as a focus of it would.
@@ -36,7 +36,7 @@ pub(crate) fn bring_to_front(tree: &mut Tree, place: TabId) {
     }
 }
 
-/// One change of `tree`, as `action` names it: what [`crate::apply`] does to the tree, and the
+/// One change of `tree`, as `action` names it: what [`super::apply`] does to the tree, and the
 /// record side of the change it reports.
 pub(crate) fn change(
     tree: &mut Tree,
@@ -51,7 +51,7 @@ pub(crate) fn change(
         // and what the daemon writes are the same layout.
         for workspace in &mut tree.workspaces {
             workspace.forget_gone_places();
-            let tilo_desktop_model::Workspace { strips, layout, .. } = workspace;
+            let crate::Workspace { strips, layout, .. } = workspace;
             layout.place_missing(strips);
         }
     }
@@ -161,7 +161,7 @@ fn change_only(
             title,
             record,
             opened_by: _,
-        } => return crate::window::open_window(tree, applying, (app, title, record)),
+        } => return super::window::open_window(tree, applying, (app, title, record)),
     };
     Ok(Applied {
         changed,
@@ -259,7 +259,7 @@ fn close(tree: &mut Tree, place: u64) -> Result<bool, String> {
 /// Remove the empty row `row` from its workspace, as a strip's own menu does. A row holding a
 /// window, or a workspace's only row, is refused. Whether the layout changed.
 fn remove_row(tree: &mut Tree, row: u64) -> Result<bool, String> {
-    let strip = tilo_desktop_model::StripId(row);
+    let strip = crate::StripId(row);
     for workspace in &mut tree.workspaces {
         let Some(at) = workspace.strips.iter().position(|held| held.id == strip) else {
             continue;
@@ -425,9 +425,9 @@ fn move_window(
             .collect()
     };
     let was = order(held);
-    tilo_desktop_model::commands::apply_command(
+    crate::commands::apply_command(
         held,
-        &tilo_desktop_model::commands::DesktopCommand::MoveGroup {
+        &crate::commands::DesktopCommand::MoveGroup {
             group,
             strip: row.0,
             before,
@@ -841,7 +841,7 @@ fn show_at(
 
 /// Float the place `group` at `float` , when the place asked to float at all.
 fn float_new(
-    workspace: &mut tilo_desktop_model::Workspace,
+    workspace: &mut crate::Workspace,
     group: GroupId,
     float: Option<FloatPlace>,
 ) {
@@ -853,7 +853,7 @@ fn float_new(
 /// Take `window` into the group `group` already on the workspace's layout, as its tab in front: a
 /// place of this workspace's, whichever row it stands in.
 fn join_strip(
-    workspace: &mut tilo_desktop_model::Workspace,
+    workspace: &mut crate::Workspace,
     row: usize,
     group: GroupId,
     window: Tab,
@@ -882,4 +882,4 @@ pub fn clamp_side(value: i64) -> u32 {
 }
 
 /// The id space's counter mask, for an id this build derives rather than mints.
-const PEER_MASK: u64 = tilo_desktop_model::PEER_ID_COUNTER_MASK;
+const PEER_MASK: u64 = crate::PEER_ID_COUNTER_MASK;

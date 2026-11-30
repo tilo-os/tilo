@@ -431,7 +431,6 @@ members = [
     "crates/desktop/session-core",
     "crates/desktop/session-search",
     "crates/desktop/desktop-model",
-    "crates/desktop/layout",
     "crates/desktop/window-placement",
     "crates/desktop/desktop-search",
     "crates/desktop/dictation",

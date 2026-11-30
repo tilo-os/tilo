@@ -7,14 +7,14 @@
 //! notes its windows' (the record's wire spelling, the empty one for an app's primary record) and
 //! told apart by their app as well.
 
-use tilo_desktop_model::commands::{
+use crate::commands::{
     DesktopCommand, OpenContext, apply_command, namespace_counter, open_app_placement,
 };
-use tilo_desktop_model::{IdMinter, Layout, TabId, TileContent};
+use crate::{IdMinter, Layout, TabId, TileContent};
 
-use crate::{Applied, Applying};
+use super::{Applied, Applying};
 
-/// Open a window of `app` titled `title` on `record` on `tree`, as [`crate::LayoutAction::OpenWindow`]
+/// Open a window of `app` titled `title` on `record` on `tree`, as [`super::LayoutAction::OpenWindow`]
 /// does.
 pub(crate) fn open_window(
     tree: &mut Layout,
@@ -103,5 +103,5 @@ fn salt_of(author: &str) -> u16 {
         hash = hash.wrapping_mul(0x0100_0193);
     }
     let folded = (hash >> 16) ^ (hash & 0xffff);
-    tilo_desktop_model::ids::device_salt(u16::try_from(folded).unwrap_or(1))
+    crate::ids::device_salt(u16::try_from(folded).unwrap_or(1))
 }

@@ -1,15 +1,15 @@
 //! An action applied to the layout's documents: the layout the workspace shares, read, changed by
-//! [`crate::apply`] and written back as one change by its author, with what the layout notes of its
+//! [`super::apply`] and written back as one change by its author, with what the layout notes of its
 //! windows (the record each shows, whose it is, and the agent run that opened it) kept with them;
-//! and the author's own view of it ([`tilo_desktop_model::person_view`]), where the window the
+//! and the author's own view of it ([`crate::person_view`]), where the window the
 //! action brings in front is kept. Which window a person looks at is theirs: every device of theirs
 //! shows it, and no one else's layout moves.
 
 use automerge::AutoCommit;
-use tilo_desktop_model::person_view::{self, PersonView};
-use tilo_desktop_model::shared_resource;
+use crate::person_view::{self, PersonView};
+use crate::shared_resource;
 
-use crate::{Applying, LayoutAction};
+use super::{Applying, LayoutAction};
 
 /// Why an action was not applied to a layout's document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +75,7 @@ pub fn apply_to_document(
         return Ok(Written::default());
     }
     let records = desktop.records.clone();
-    let applied = crate::apply(
+    let applied = super::apply(
         &mut desktop.tree,
         action,
         &Applying {
@@ -140,8 +140,8 @@ pub fn apply_to_document(
 /// The view did not write.
 pub fn written_view(
     view: &AutoCommit,
-    tree: &tilo_desktop_model::Layout,
-    front: tilo_desktop_model::TabId,
+    tree: &crate::Layout,
+    front: crate::TabId,
     message: &dyn Fn(&AutoCommit) -> String,
     time: i64,
 ) -> Result<Option<Vec<u8>>, NotApplied> {

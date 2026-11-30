@@ -1,11 +1,11 @@
-//! The views asked of a layout ([`tilo_desktop_model::asked`]), placed by the device that holds it:
+//! The views asked of a layout ([`crate::asked`]), placed by the device that holds it:
 //! each is a window opened ([`LayoutAction::OpenWindow`]) as any other is.
 
 use automerge::{AutoCommit, ROOT, transaction::Transactable as _};
 use tilo_automerge::ApplyIncoming as _;
-use tilo_desktop_model::asked::asked;
+use crate::asked::asked;
 
-use crate::{Applying, LayoutAction, NotApplied, apply_to_document};
+use super::{Applying, LayoutAction, NotApplied, apply_to_document};
 
 /// Put every view asked for `person` on the layout `doc` holds, and take each ask out once its
 /// window is there. Whether `doc` changed: a layout not here yet keeps its asks for when it is.
@@ -53,9 +53,9 @@ pub fn place_asked(doc: &mut AutoCommit, person: &str, time: i64) -> Result<bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tilo_desktop_model::asked::{AskedView, ask};
-    use tilo_desktop_model::ownership::{OpenedBy, SharedDesktop};
-    use tilo_desktop_model::{Layout, Strip, StripId, Workspace, WorkspaceId, shared_resource};
+    use crate::asked::{AskedView, ask};
+    use crate::ownership::{OpenedBy, SharedDesktop};
+    use crate::{Layout, Strip, StripId, Workspace, WorkspaceId, shared_resource};
 
     /// When the tests' changes are made.
     const AT: i64 = 1_763_000_000;

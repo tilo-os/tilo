@@ -1062,7 +1062,7 @@ doc = false
 "tilo-bot-directory" = { path = "../../crates/integrations/bot-directory", default-features = false, features = [] }
 "tilo-bounded-command" = { path = "../../crates/platform/bounded-command", default-features = false, features = [] }
 "tilo-bounded-zip" = { path = "../../crates/engines/bounded-zip", default-features = false, features = ["default", "epub"] }
-"tilo-broker-core" = { path = "../../crates/core/broker-core", default-features = false, features = [] }
+"tilo-broker-core" = { path = "../../crates/core/broker-core", default-features = false, features = ["test-support"] }
 "tilo-browser-continuity-core" = { path = "../../crates/core/browser-continuity-core", default-features = false, features = [] }
 "tilo-browser-runtime" = { path = "../../crates/core/tilo-browser-runtime", default-features = false, features = ["default"] }
 "tilo-callstream" = { path = "../../crates/engines/tilo-callstream", default-features = false, features = ["recording", "surface-decoder", "unit-chain"] }
@@ -1170,7 +1170,6 @@ doc = false
 "tilo-keyboard-catalog" = { path = "../../crates/desktop/tilo-keyboard-catalog", default-features = false, features = [] }
 "tilo-keyboard-engine" = { path = "../../crates/engines/keyboard", default-features = false, features = [] }
 "tilo-keyboard-map" = { path = "../../crates/desktop/tilo-keyboard-map", default-features = false, features = ["default", "native"] }
-"tilo-layout" = { path = "../../crates/desktop/layout", default-features = false, features = [] }
 "tilo-libvirt-domain" = { path = "../../crates/vm/libvirt-domain", default-features = false, features = [] }
 "tilo-live" = { path = "../../crates/core/tilo-live", default-features = false, features = ["app_call", "default", "iroh", "live_session", "mix", "relay"] }
 "tilo-liveness" = { path = "../../crates/platform/liveness", default-features = false, features = [] }

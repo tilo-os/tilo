@@ -610,16 +610,16 @@ impl Computer {
         );
         let none = |_: &str, _: &str| None;
         // The computer's own layout: what it shows in front is its own, never the daemon's.
-        let change = tilo_layout::apply_to_document(
+        let change = tilo_desktop_model::layout::apply_to_document(
             &layout,
             &automerge::AutoCommit::new(),
-            &tilo_layout::LayoutAction::OpenWindow {
+            &tilo_desktop_model::layout::LayoutAction::OpenWindow {
                 app: app.to_owned(),
                 title: title.to_owned(),
                 record: String::new(),
                 opened_by: None,
             },
-            &tilo_layout::Applying {
+            &tilo_desktop_model::layout::Applying {
                 by_the_person: true,
                 author: person,
                 shows: &none,

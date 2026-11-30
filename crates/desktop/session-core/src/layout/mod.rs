@@ -39,7 +39,7 @@ use queries::{query_resource, query_state_from_outcome, query_target, settle};
 /// never the app's whole catalogue.
 pub const RECENTS_PER_APP: usize = 100;
 
-use tilo_layout::{DEFAULT_HEIGHT, DEFAULT_WIDTH, clamp_side, locate};
+use tilo_desktop_model::layout::{DEFAULT_HEIGHT, DEFAULT_WIDTH, clamp_side, locate};
 
 /// How long a text typed on the canvas waits for its search before answering with the hits that
 /// came: a source reading a disk, a mailbox or a service has its own time, and the pass that placed
@@ -57,7 +57,7 @@ const FLOAT_INSET: i64 = 24;
 const FLOAT_WIDTH: u32 = 640;
 const FLOAT_HEIGHT: u32 = 480;
 
-pub use tilo_layout::OPERATION;
+pub use tilo_desktop_model::layout::OPERATION;
 /// The resource the person's layout is published as. Its id is the one every api that names
 /// the system's `open` names ([`session_actions::LAYOUT_RESOURCE`]): the broker rewrites a
 /// served app's `open` into the layout's own, so the two are one address.
@@ -103,7 +103,7 @@ impl Item {
     }
 }
 
-pub use tilo_layout::LayoutAction;
+pub use tilo_desktop_model::layout::LayoutAction;
 
 /// Where a place made on the layout now goes: the workspace in front, its row, and the ids the
 /// place's own strip and the place take.
@@ -442,9 +442,9 @@ impl Target {
 
     /// How a place shows the resource through `view`, as the layout's actions take it.
     #[must_use]
-    pub fn shown(&self, view: &str) -> tilo_layout::Shown {
+    pub fn shown(&self, view: &str) -> tilo_desktop_model::layout::Shown {
         let view = self.chosen_view(view);
-        tilo_layout::Shown {
+        tilo_desktop_model::layout::Shown {
             app: self.app.clone(),
             label: self.title.clone(),
             title: self.title_through(&view),
@@ -1763,10 +1763,10 @@ impl Layout {
                 .get(resource)
                 .map(|target| target.shown(view))
         };
-        let applied = tilo_layout::apply(
+        let applied = tilo_desktop_model::layout::apply(
             &mut tree,
             action,
-            &tilo_layout::Applying {
+            &tilo_desktop_model::layout::Applying {
                 by_the_person,
                 author: &self.person,
                 shows: &shows,

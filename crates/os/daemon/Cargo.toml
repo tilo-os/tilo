@@ -200,8 +200,6 @@ tilo-session-client = { path = "../../core/session-client" }
 tilo-control = { path = "../../desktop/control-cli" }
 # The desktop layout and its ownership, which the session's windows are read as.
 tilo-desktop-model = { path = "../../desktop/desktop-model" }
-# A window opened on a computer's layout as the daemon opens one.
-tilo-layout = { path = "../../desktop/layout" }
 # The Files record a test's device keeps, and the tree its writes are read back from.
 fs-protocol = { package = "tilo-fs-protocol", path = "../../core/fs-protocol" }
 # A migration's fixture profile, which the migration tests read.

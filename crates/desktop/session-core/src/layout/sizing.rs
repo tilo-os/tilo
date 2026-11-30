@@ -4,7 +4,7 @@
 use super::Layout;
 use super::beside::canvas_place;
 use super::turns::CanvasRect;
-use tilo_layout::{DEFAULT_HEIGHT, DEFAULT_WIDTH, clamp_coord, clamp_side};
+use tilo_desktop_model::layout::{DEFAULT_HEIGHT, DEFAULT_WIDTH, clamp_coord, clamp_side};
 
 /// How wide a thing at canvas x `x` with no rectangle of its own stands as far as the
 /// view goes: `want`, or the room from `x` to the trailing edge of what the person sees (`seen`)

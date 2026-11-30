@@ -7,15 +7,15 @@
 
 use automerge::AutoCommit;
 use tilo_automerge::ApplyIncoming as _;
-use tilo_desktop_model::ownership::{OpenedBy, SharedDesktop};
-use tilo_desktop_model::{
+use crate::ownership::{OpenedBy, SharedDesktop};
+use crate::{
     Layout, Strip, StripId, Tab, TileContent, WindowGroup, WindowWidth, Workspace, WorkspaceId,
     shared_resource,
 };
 
-use tilo_desktop_model::person_view::PersonView;
+use crate::person_view::PersonView;
 
-use crate::{Applying, LayoutAction, NotApplied, Shown, Written};
+use super::{Applying, LayoutAction, NotApplied, Shown, Written};
 
 /// When the tests' changes are made.
 const AT: i64 = 1_763_000_000;
@@ -51,7 +51,7 @@ fn apply_to_document(
     applying: &Applying<'_>,
     at: i64,
 ) -> Result<Option<Vec<u8>>, NotApplied> {
-    crate::apply_to_document(doc, &AutoCommit::new(), action, applying, at)
+    super::apply_to_document(doc, &AutoCommit::new(), action, applying, at)
         .map(|written| written.layout)
 }
 
@@ -256,7 +256,7 @@ fn a_window_still_opening_its_apps_primary_record_gets_no_second() {
 #[test]
 fn a_device_without_the_layout_starts_none() {
     assert_eq!(
-        crate::apply_to_document(
+        super::apply_to_document(
             &AutoCommit::new(),
             &AutoCommit::new(),
             &open("so.tilo.files", "files-record"),
@@ -290,7 +290,7 @@ fn an_action_on_a_window_gone_changes_nothing() {
 #[test]
 fn a_window_just_opened_comes_forward_in_the_persons_view() {
     let doc = layout();
-    let written = crate::apply_to_document(
+    let written = super::apply_to_document(
         &doc,
         &AutoCommit::new(),
         &open("so.tilo.tasks", ""),
@@ -344,7 +344,7 @@ fn a_window_just_opened_comes_forward_in_the_persons_view() {
 fn bringing_a_window_forward_is_the_persons_view_alone() {
     let doc = layout();
     let activate = LayoutAction::Activate { place: 31 };
-    let written = crate::apply_to_document(&doc, &AutoCommit::new(), &activate, &applying(), AT)
+    let written = super::apply_to_document(&doc, &AutoCommit::new(), &activate, &applying(), AT)
         .expect("the view writes");
     assert_eq!(written.layout, None, "the shared layout does not move");
     let view = with(
@@ -356,7 +356,7 @@ fn bringing_a_window_forward_is_the_persons_view_alone() {
     assert_eq!(kept.front_group.get(&StripId(11)), Some(&30));
     assert_eq!(kept.front_tab.get(&30), Some(&31));
     assert_eq!(
-        crate::apply_to_document(&doc, &view, &activate, &applying(), AT),
+        super::apply_to_document(&doc, &view, &activate, &applying(), AT),
         Ok(Written::default()),
         "a window in front already changes nothing"
     );

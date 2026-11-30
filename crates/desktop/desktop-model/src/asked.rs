@@ -2,7 +2,7 @@
 //! until a device that holds the layout puts it there.
 //!
 //! Nothing waits for a window: an action does its work, and the view it attaches is asked for
-//! here. A device that holds the layout places it at once (`tilo_layout`); one that does not
+//! here. A device that holds the layout places it at once (`crate::layout`); one that does not
 //! (the device serving the workspace, before the person's page has shown it the layout) writes the
 //! ask into the layout's document instead, and the person's page places every view asked of their
 //! layout when it holds it: at once, or when it next comes up. Each ask is its own root entry

@@ -16988,7 +16988,6 @@ dependencies = [
  "tilo-fs",
  "tilo-fs-protocol",
  "tilo-identity",
- "tilo-layout",
  "tilo-lock",
  "tilo-machine",
  "tilo-mcp",
@@ -17179,6 +17178,7 @@ dependencies = [
  "tilo-capabilities",
  "tilo-collab-types",
  "tilo-default-apps",
+ "tilo-failure",
  "tilo-key-group",
  "tilo-member-types",
  "tilo-sort",
@@ -18288,20 +18288,6 @@ dependencies = [
  "tilo-winit",
  "workspace-hack",
  "xkbcommon",
-]
-
-[[package]]
-name = "tilo-layout"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tilo-automerge",
- "tilo-automerge-fork",
- "tilo-desktop-model",
- "tilo-failure",
- "tilo-member-types",
- "workspace-hack",
 ]
 
 [[package]]
@@ -20230,7 +20216,6 @@ dependencies = [
  "tilo-identity-client",
  "tilo-invocations",
  "tilo-key-group",
- "tilo-layout",
  "tilo-live",
  "tilo-liveness",
  "tilo-local-identity",
@@ -20844,7 +20829,6 @@ dependencies = [
  "tilo-key-group",
  "tilo-keyboard-engine",
  "tilo-keyboard-map",
- "tilo-layout",
  "tilo-live",
  "tilo-liveness",
  "tilo-local-time",
@@ -21102,7 +21086,6 @@ dependencies = [
  "tilo-desktop-search",
  "tilo-failure",
  "tilo-fs-protocol",
- "tilo-layout",
  "tilo-live",
  "tilo-lock",
  "tilo-media",
@@ -29148,7 +29131,6 @@ dependencies = [
  "tilo-keyboard-catalog",
  "tilo-keyboard-engine",
  "tilo-keyboard-map",
- "tilo-layout",
  "tilo-libvirt-domain",
  "tilo-live",
  "tilo-liveness",

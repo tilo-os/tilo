@@ -6,6 +6,7 @@
 //! document then holds settles it. Both go through [`apply`], so the two never disagree on what an
 //! action does.
 
+mod model;
 mod asked;
 mod document;
 mod tree;
@@ -14,12 +15,13 @@ mod window;
 #[cfg(test)]
 mod tests;
 
+pub use model::*;
 pub use asked::place_asked;
 pub use document::{NotApplied, Written, apply_to_document, written_view};
 pub use tree::{clamp_coord, clamp_side, locate};
 
-use tilo_desktop_model::ownership::OpenedBy;
-use tilo_desktop_model::{FloatPlace, Layout, TabId, WorkspaceId};
+use crate::ownership::OpenedBy;
+use crate::{Layout, TabId, WorkspaceId};
 
 /// The operation type every layout action carries.
 pub const OPERATION: &str = "tilo.shell.layout";
