@@ -729,7 +729,12 @@ impl<'a, R: RuntimeRegistry> SandboxPlanner<'a, R> {
         ] {
             argv.extend(["--dir".to_string(), directory.to_string()]);
         }
-        launcher::profile::push_system_profile(&mut argv, network == NetworkShape::Unrestricted);
+        let grant = match network {
+            NetworkShape::Offline => launcher::profile::NetworkGrant::NONE,
+            NetworkShape::Filtered => launcher::profile::NetworkGrant::PROXIED,
+            NetworkShape::Unrestricted => launcher::profile::NetworkGrant::HOST,
+        };
+        launcher::profile::push_system_profile(&mut argv, grant);
         launcher::profile::push_gpu_devices(&mut argv);
         for (fd, destination) in [
             (crate::execute::PASSWD_CHILD_FD, "/etc/passwd"),
@@ -759,8 +764,7 @@ impl<'a, R: RuntimeRegistry> SandboxPlanner<'a, R> {
         // Use the existing drive root even before Wine creates system32.
         argv.extend(["--chdir".to_string(), format!("{PREFIX_MOUNT}/drive_c")]);
 
-        let mut landlock_read =
-            launcher::profile::landlock_ro_paths(network == NetworkShape::Unrestricted);
+        let mut landlock_read = launcher::profile::landlock_ro_paths(grant);
         let mut landlock_write = launcher::profile::landlock_rw_device_paths();
         landlock_read.extend(runtime.binds.iter().map(|binding| binding.sandbox.clone()));
         landlock_read.extend(runtime.reads.iter().cloned());

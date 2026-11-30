@@ -41,6 +41,16 @@ pub enum Variant {
 impl Variant {
     pub const ALL: [Self; 2] = [Self::Plain, Self::Net];
 
+    /// The network grant a launch of this shape holds: the network view's launch shares the host's
+    /// network, and the plain one reaches nothing.
+    #[must_use]
+    pub fn grant(self) -> crate::profile::NetworkGrant {
+        match self {
+            Self::Plain => crate::profile::NetworkGrant::NONE,
+            Self::Net => crate::profile::NetworkGrant::HOST,
+        }
+    }
+
     #[must_use]
     pub const fn dir(self) -> &'static str {
         match self {
@@ -60,10 +70,17 @@ impl Variant {
     }
 }
 
-/// The profile entries the view holds.
-pub fn view_read_paths() -> impl Iterator<Item = &'static str> + Clone {
+/// The profile entries the view holds: the fixed read profile, and the public trust store in the
+/// network view only, as a launch with a network grant binds it.
+pub fn view_read_paths(variant: Variant) -> impl Iterator<Item = &'static str> + Clone {
+    let trust = if variant.grant().granted {
+        crate::profile::TLS_TRUST_PATHS
+    } else {
+        &[]
+    };
     SYSTEM_READ_PATHS
         .iter()
+        .chain(trust.iter())
         .copied()
         .filter(|path| !LIVE_READ_PATHS.contains(path))
 }
@@ -74,6 +91,7 @@ fn profile_digest() -> String {
     for list in [
         &[FORMAT][..],
         SYSTEM_READ_PATHS,
+        crate::profile::TLS_TRUST_PATHS,
         LIVE_READ_PATHS,
         LAUNCH_FILES,
         NETWORK_READ_PATHS,
@@ -315,7 +333,7 @@ fn make_dir(dir: &OwnedFd, name: &OsStr) -> io::Result<()> {
 /// Bind every present view entry, then the launch-file mount points, into the empty view root `root`.
 fn assemble(root: &OwnedFd, variant: Variant) -> io::Result<Vec<(&'static str, Identity)>> {
     let mut identities = Vec::new();
-    for path in view_read_paths() {
+    for path in view_read_paths(variant) {
         let Some(tree) = clone_tree(path)? else {
             identities.push((path, None));
             continue;
@@ -433,10 +451,19 @@ fn populate(path: &Path) -> io::Result<()> {
         make_dir(&generation, OsStr::new(variant.dir()))?;
         let root = open_path(generation.as_raw_fd(), OsStr::new(variant.dir()), true)?;
         let identities = assemble(&root, variant)?;
-        if recorded.as_ref().is_some_and(|first| *first != identities) {
-            return Err(io::Error::other(
-                "a bound path changed while the view was built",
-            ));
+        // The network view holds the public trust store the plain one does not: the two differ by
+        // a suffix, and every path both hold must agree, or a bound path changed mid-build.
+        if let Some(first) = recorded.as_ref() {
+            let (short, long) = if first.len() <= identities.len() {
+                (first.as_slice(), identities.as_slice())
+            } else {
+                (identities.as_slice(), first.as_slice())
+            };
+            if !long.starts_with(short) {
+                return Err(io::Error::other(
+                    "a bound path changed while the view was built",
+                ));
+            }
         }
         recorded = Some(identities);
     }
@@ -809,7 +836,7 @@ fn read_manifest(generation: &Path) -> io::Result<Option<Vec<(String, Identity)>
         };
         identities.push((path.to_string(), identity));
     }
-    let expected: Vec<&str> = view_read_paths().collect();
+    let expected: Vec<&str> = view_read_paths(Variant::Net).collect();
     if identities
         .iter()
         .map(|(path, _)| path.as_str())
@@ -823,9 +850,9 @@ fn read_manifest(generation: &Path) -> io::Result<Option<Vec<(String, Identity)>
 /// Where the per-path profile sits in `argv`, and which view replaces it.
 fn find_profile_block(argv: &[String]) -> Option<(std::ops::Range<usize>, Variant)> {
     // Network first: the plain profile is a prefix of the network one.
-    for (shares, variant) in [(true, Variant::Net), (false, Variant::Plain)] {
+    for variant in [Variant::Net, Variant::Plain] {
         let mut block = Vec::new();
-        crate::profile::push_system_profile(&mut block, shares);
+        crate::profile::push_system_profile(&mut block, variant.grant());
         let mut found = argv
             .windows(block.len())
             .enumerate()
@@ -978,7 +1005,7 @@ mod tests {
         let generation = dir.join("g1");
         for variant in Variant::ALL {
             let root = generation.join(variant.dir());
-            for path in view_read_paths().chain(variant.launch_files()) {
+            for path in view_read_paths(variant).chain(variant.launch_files()) {
                 let launch_file = variant.launch_files().any(|file| file == path);
                 let Ok(meta) = std::fs::metadata(path) else {
                     if launch_file {
@@ -998,7 +1025,7 @@ mod tests {
             }
         }
         SystemView {
-            identities: view_read_paths()
+            identities: view_read_paths(Variant::Net)
                 .map(|path| (path.to_string(), host_identity(path).unwrap()))
                 .collect(),
             _held: FileLock::shared(File::open(&generation).unwrap()).unwrap(),
@@ -1011,7 +1038,14 @@ mod tests {
             .map(String::from)
             .to_vec();
         argv.extend(["--tmpfs", "/tmp", "--proc", "/proc", "--dev", "/dev"].map(String::from));
-        crate::profile::push_system_profile(&mut argv, shares_net);
+        crate::profile::push_system_profile(
+            &mut argv,
+            if shares_net {
+                crate::profile::NetworkGrant::HOST
+            } else {
+                crate::profile::NetworkGrant::NONE
+            },
+        );
         argv.extend(after.iter().map(|arg| (*arg).to_string()));
         argv.push("/var/tilo-apps/app/bin/app".to_string());
         argv
@@ -1048,7 +1082,7 @@ mod tests {
                     "{top} must come from the view: {argv:?}"
                 );
             }
-            for path in view_read_paths() {
+            for path in view_read_paths(Variant::Net) {
                 assert!(
                     !argv
                         .windows(3)
@@ -1227,7 +1261,7 @@ mod tests {
             let unit = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../os/usr/lib/systemd/system/tilo-sandbox-view.path");
             let text = std::fs::read_to_string(&unit).unwrap();
-            for path in view_read_paths().filter(|path| path.starts_with("/etc/")) {
+            for path in view_read_paths(Variant::Net).filter(|path| path.starts_with("/etc/")) {
                 assert!(
                     text.lines()
                         .any(|line| line == format!("PathChanged={path}")),

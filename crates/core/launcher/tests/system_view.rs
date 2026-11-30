@@ -350,7 +350,7 @@ fn compare(launch: &Launch<'_>) {
 /// The directories bubblewrap creates as parents of the profile's binds: ancestors of each present
 /// entry (and launch file) that no present entry contains.
 fn skeleton(variant: Variant) -> BTreeSet<String> {
-    let present: Vec<&str> = view_read_paths()
+    let present: Vec<&str> = view_read_paths(variant)
         .filter(|path| Path::new(path).exists())
         .collect();
     let mut dirs = BTreeSet::new();

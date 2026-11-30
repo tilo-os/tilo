@@ -143,6 +143,30 @@ pub fn remove_spare_storage_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
+/// The network a tilolang process holds: a page window opened for an app reaches the network
+/// that app was granted when its egress is unrestricted (a filtered allowlist is not proxied
+/// here, and reaches none); a host or a spare reaches none.
+fn network_grant(sandbox: Option<(SeccompProfile, bool)>) -> crate::profile::NetworkGrant {
+    match sandbox {
+        Some((_, true)) => crate::profile::NetworkGrant::HOST,
+        Some((_, false)) | None => crate::profile::NetworkGrant::NONE,
+    }
+}
+
+/// The Landlock rules a process reads by: an app window's read profile and the `/proc` rule its
+/// engine's own user namespace needs, with the public trust store only for a network grant — an
+/// unnamed bind returns EACCES on every open.
+fn push_read_rules(argv: &mut Vec<String>, sandbox: Option<(SeccompProfile, bool)>) {
+    for path in crate::profile::landlock_ro_paths(network_grant(sandbox)) {
+        argv.extend(["--ro".to_owned(), path.display().to_string()]);
+    }
+    if let Some((profile, _)) = sandbox {
+        for path in crate::profile::landlock_rw_nested_sandbox_paths(profile) {
+            argv.extend(["--rw".to_owned(), path.display().to_string()]);
+        }
+    }
+}
+
 /// The zone database and the device's zone, which the host's clock reads the person's day by.
 pub const ZONE_PATHS: [&str; 2] = ["/usr/share/zoneinfo", "/etc/localtime"];
 
@@ -244,9 +268,10 @@ pub fn bwrap_argv(
     // bundle beside it, as an app's entrypoint runtime is.
     crate::sandbox::push_runtime_bundle(&mut argv, Some(app_runtime));
     let _ = crate::sandbox::push_required_runtime(&mut argv, runtime_root, version);
-    // A page window opened for an app reads the system profile the app's own launch reads.
-    if let Some((_, share_net)) = sandbox {
-        crate::profile::push_system_profile(&mut argv, share_net);
+    // A page window opened for an app reads the system profile the app's own launch reads, the
+    // public trust store with it only when that app's network grant reaches the host's network.
+    if sandbox.is_some() {
+        crate::profile::push_system_profile(&mut argv, network_grant(sandbox));
     }
     for zone in ZONE_PATHS {
         argv.extend(["--ro-bind-try", zone, zone].map(str::to_owned));
@@ -274,15 +299,8 @@ pub fn bwrap_argv(
     ]);
     super::push_runtime_landlock_rules(&mut argv, Some(app_runtime));
     // The app's read profile and the `/proc` rule its engine's own user namespace needs, exactly
-    // as the app's launch carries them.
-    if let Some((profile, share_net)) = sandbox {
-        for path in crate::profile::landlock_ro_paths(share_net) {
-            argv.extend(["--ro".to_owned(), path.display().to_string()]);
-        }
-        for path in crate::profile::landlock_rw_nested_sandbox_paths(profile) {
-            argv.extend(["--rw".to_owned(), path.display().to_string()]);
-        }
-    }
+    // as the app's launch carries them; a host's default sandbox reads what the binds above gave.
+    push_read_rules(&mut argv, sandbox);
     // The staged theme bundles and the compiled painter sets the instance's theme is read from.
     crate::sandbox::push_theme_bundles_landlock(&mut argv);
     for zone in ZONE_PATHS {
@@ -624,6 +642,18 @@ mod tests {
                 .position(|arg| arg == crate::landlock_shim::SANDBOX_EXEC_SUBCOMMAND)
                 .expect("Landlock is applied");
             let rest = &argv[shim..];
+            // A host holds no network grant: it reads none of the public trust store.
+            for path in crate::profile::TLS_TRUST_PATHS {
+                assert!(
+                    !read_only.iter().any(|(_, to)| to == path),
+                    "{path} is bound to a host that reaches no network: {argv:?}"
+                );
+                assert!(
+                    !rest.windows(2)
+                        .any(|window| window[0] == "--ro" && window[1] == *path),
+                    "{path} is granted to a host that reaches no network: {argv:?}"
+                );
+            }
             assert!(rest.contains(&"--net-restricted".to_owned()));
             assert_eq!(
                 rest.windows(2)
@@ -732,6 +762,31 @@ mod tests {
                     .windows(3)
                     .any(|w| w[0] == "--ro-bind-try" && w[1] == "/etc/resolv.conf"),
                 "the shared network's resolver file is bound"
+            );
+            // The network grant reads the public trust store, and nothing of the private keys.
+            let shim = app_window
+                .iter()
+                .position(|arg| arg == crate::landlock_shim::SANDBOX_EXEC_SUBCOMMAND)
+                .expect("Landlock is applied");
+            let rest = &app_window[shim..];
+            for path in crate::profile::TLS_TRUST_PATHS {
+                assert!(
+                    app_window
+                        .windows(3)
+                        .any(|w| w[0] == "--ro-bind-try" && w[1] == *path && w[2] == *path),
+                    "{path} is bound to the app window with a network grant: {app_window:?}"
+                );
+                assert!(
+                    rest.windows(2)
+                        .any(|window| window[0] == "--ro" && window[1] == *path),
+                    "{path} is readable under Landlock with a network grant: {app_window:?}"
+                );
+            }
+            assert!(
+                !app_window
+                    .iter()
+                    .any(|arg| arg.starts_with("/etc/pki/tls/private")),
+                "a private key directory is never bound: {app_window:?}"
             );
         }
 

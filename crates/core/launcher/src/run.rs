@@ -2073,7 +2073,7 @@ fn splice_sandbox_shim(
     // were bound above, and an unnamed bind is unreadable under Landlock.
     crate::sandbox::push_theme_bundles_landlock(argv);
     // The same list the binds came from: an unnamed bind is visible but returns EACCES on every open.
-    for path in crate::profile::landlock_ro_paths(ctx.egress.shares_host_network()) {
+    for path in crate::profile::landlock_ro_paths(crate::profile::NetworkGrant::of(ctx.egress)) {
         argv.push("--ro".to_string());
         argv.push(path.display().to_string());
     }
@@ -2495,7 +2495,7 @@ fn spawn_and_wait(
     }
     // Landlock plan: derived here so we can log it from the parent.
     let landlock_plan = crate::landlock::plan_from_paths(
-        &crate::profile::landlock_ro_paths(egress.shares_host_network()),
+        &crate::profile::landlock_ro_paths(crate::profile::NetworkGrant::of(egress)),
         &[
             PathBuf::from(crate::appdir::SANDBOX_APP_DIR),
             PathBuf::from(crate::appdir::SANDBOX_PERSON_DIR),

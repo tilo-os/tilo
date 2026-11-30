@@ -25,7 +25,21 @@ fn run_in_workspace_with_landlock(
     argv: &[&str],
     landlock_enforce: bool,
 ) -> String {
-    let opts = LaunchOptions {
+    run_in_workspace(data, workspace, argv, landlock_enforce, false)
+}
+
+/// [`run_in_workspace_with_landlock`], with or without the person's grant of the host's network:
+/// a launch with one reads the public trust store, and one without reads none of it.
+fn run_in_workspace(
+    data: &DataHome,
+    workspace: Option<&str>,
+    argv: &[&str],
+    landlock_enforce: bool,
+    network: bool,
+) -> String {
+    use tilo_action_policy::Grantee;
+    use tilo_capabilities::{Access, CapOverride, LaunchGrants, Scope};
+    let mut opts = LaunchOptions {
         no_services: true,
         bwrap_bin: Some(bwrap()),
         landlock_enforce,
@@ -37,12 +51,28 @@ fn run_in_workspace_with_landlock(
         },
         ..isolated_options(&data.path)
     };
-    let (status, out) = launch_with_captured(
-        &manifest(PACKAGE, "bin/workspacetest", "off"),
-        workspacetest_payload(),
-        &opts,
-    )
-    .expect("launch");
+    let mut m = manifest(PACKAGE, "bin/workspacetest", "off");
+    if network {
+        let caps_file = data.path.join("network-caps.json");
+        let grants = LaunchGrants {
+            sandbox: [CapOverride::grant(
+                Grantee::person("ada"),
+                Scope::NetHost("*".to_owned()),
+                Access::Write,
+            )
+            .through(PACKAGE)]
+            .into_iter()
+            .collect(),
+        };
+        std::fs::write(
+            &caps_file,
+            serde_json::to_vec(&grants).expect("encode grants"),
+        )
+        .expect("write capability file");
+        opts.capabilities_path = Some(caps_file);
+        "host".clone_into(&mut m.sandbox.net.mode);
+    }
+    let (status, out) = launch_with_captured(&m, workspacetest_payload(), &opts).expect("launch");
     let text = String::from_utf8_lossy(&out).trim().to_string();
     assert!(
         status.success(),
@@ -78,14 +108,51 @@ fn fedora_nss_trust_module_resolves_inside_the_app_sandbox() {
         "the host must supply an actual trust module"
     );
     let data = DataHome::new();
-    let observed =
-        run_in_workspace_with_landlock(&data, Some("workspace-a"), &["elf", library], true);
+    // The module is trust material: a launch reads it with the network grant it is bound for.
+    let observed = run_in_workspace(&data, Some("workspace-a"), &["elf", library], true, true);
     assert_eq!(observed, format!("ELF {library} [127, 69, 76, 70]"));
-    let unrelated =
-        run_in_workspace_with_landlock(&data, Some("workspace-a"), &["read", "/etc/shadow"], true);
+    let unrelated = run_in_workspace(
+        &data,
+        Some("workspace-a"),
+        &["read", "/etc/shadow"],
+        true,
+        true,
+    );
     assert!(
         unrelated.starts_with("ERR "),
         "TLS trust must not expose private host configuration: {unrelated}"
+    );
+}
+
+/// The public trust store is the network's to read and no one else's: a launch that reaches
+/// nothing reads none of it, and even a network launch reads no private key directory.
+#[test]
+fn the_public_trust_store_is_only_a_network_launchs_to_read() {
+    let bundle = "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem";
+    if !std::path::Path::new(bundle).exists() {
+        return;
+    }
+    let data = DataHome::new();
+    let none = run_in_workspace(&data, Some("workspace-a"), &["read", bundle], true, false);
+    assert!(
+        none.starts_with("ERR "),
+        "a launch with no network grant reads no trust store: {none}"
+    );
+    let granted = run_in_workspace(&data, Some("workspace-a"), &["read", bundle], true, true);
+    assert!(
+        granted.starts_with("OK "),
+        "a network launch reads the trust store: {granted}"
+    );
+    let private = run_in_workspace(
+        &data,
+        Some("workspace-a"),
+        &["readdir", "/etc/pki/tls/private"],
+        true,
+        true,
+    );
+    assert!(
+        private.starts_with("ERR "),
+        "a network launch reads no private key directory: {private}"
     );
 }
 

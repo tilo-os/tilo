@@ -17,9 +17,10 @@ PathChanged=/etc/localtime
 PathChanged=/etc/alternatives/libnssckbi.so
 PathChanged=/etc/alternatives/libnssckbi.so.x86_64
 PathChanged=/etc/alternatives/libnssckbi.so.aarch64
-PathChanged=/etc/pki
-PathChanged=/etc/ssl
-PathChanged=/etc/crypto-policies
+PathChanged=/etc/pki/ca-trust/extracted
+PathChanged=/etc/pki/tls/certs
+PathChanged=/etc/ssl/certs
+PathChanged=/etc/crypto-policies/back-ends
 Unit=tilo-sandbox-view.service
 
 [Install]

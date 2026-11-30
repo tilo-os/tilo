@@ -52,13 +52,67 @@ pub const SYSTEM_READ_PATHS: &[&str] = &[
     "/etc/os-release",
     "/usr/share/zoneinfo",
     "/etc/localtime",
-    // TLS trust: whether an app reaches the network is decided by `[sandbox.net]` and the egress proxy.
+];
+
+/// What a sandboxed process may reach of the network: whether it holds a network grant at all,
+/// and whether that grant is the host's own network (which is the only one the resolver files
+/// serve; a proxied launch resolves no name itself).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetworkGrant {
+    pub granted: bool,
+    pub shares_host_network: bool,
+}
+
+impl NetworkGrant {
+    /// No grant: the process reaches nothing and reads no public trust store.
+    pub const NONE: Self = Self {
+        granted: false,
+        shares_host_network: false,
+    };
+
+    /// The host's own network, through `--share-net`.
+    pub const HOST: Self = Self {
+        granted: true,
+        shares_host_network: true,
+    };
+
+    /// The network a proxy carries: reachable, and no name resolved in the process itself.
+    pub const PROXIED: Self = Self {
+        granted: true,
+        shares_host_network: false,
+    };
+
+    /// The grant a launch's egress decision amounts to.
+    #[must_use]
+    pub fn of(decision: &crate::egress_proxy::EgressDecision) -> Self {
+        match decision {
+            crate::egress_proxy::EgressDecision::Blocked => Self::NONE,
+            crate::egress_proxy::EgressDecision::Unrestricted => Self::HOST,
+            crate::egress_proxy::EgressDecision::Filtered(_) => Self::PROXIED,
+        }
+    }
+}
+
+/// The public trust store a sandboxed process with a network grant reads to check a server's
+/// identity. Only these; the private keys a `/etc/pki` bind would carry (`/etc/pki/tls/private`)
+/// are never named here. A process without a grant reads none of it.
+pub const TLS_TRUST_PATHS: &[&str] = &[
+    // Tilo OS's trust store: `ca-certificates`' extracted PEM bundle, the file the Rust TLS stack
+    // opens, and the anchors it extracts from.
+    "/etc/pki/ca-trust/extracted",
+    // Fedora's conventional certificate directory: `ca-bundle.crt` and `cert.pem` are links into
+    // the extracted bundle above, and the directory is where programs are told roots live.
+    "/etc/pki/tls/certs",
+    // The Debian and openSUSE spelling of the same store (`ca-certificates.crt` and its hashed
+    // links), which Tilo's loader reads where it is the bundle that exists.
+    "/etc/ssl/certs",
+    // Fedora's crypto policy: the back-end files OpenSSL, GnuTLS and NSS read for their trust and
+    // cipher defaults.
+    "/etc/crypto-policies/back-ends",
+    // The PKCS#11 root module the NSS stacks behind Firefox and Chromium open their roots through.
     "/etc/alternatives/libnssckbi.so",
     "/etc/alternatives/libnssckbi.so.x86_64",
     "/etc/alternatives/libnssckbi.so.aarch64",
-    "/etc/pki",
-    "/etc/ssl",
-    "/etc/crypto-policies",
 ];
 
 /// Read-only paths added **only** when the launch shares the host network namespace.
@@ -95,15 +149,20 @@ fn bind_source(path: &str) -> String {
     path.to_owned()
 }
 
-/// Push the profile's binds onto a bwrap argv.
-pub fn push_system_profile(argv: &mut Vec<String>, shares_host_network: bool) {
+/// Push the profile's binds onto a bwrap argv: the fixed read profile every sandbox gets, the
+/// public trust store only a process with a network grant gets, and the resolver files only a
+/// launch that shares the host's network gets.
+pub fn push_system_profile(argv: &mut Vec<String>, network: NetworkGrant) {
     for path in SYSTEM_READ_PATHS {
         push(argv, "--ro-bind-try", &bind_source(path), path);
+    }
+    if network.granted {
+        push_tls_trust(argv);
     }
     for path in HIDDEN_PATHS {
         argv.extend(["--tmpfs", path, "--remount-ro", path].map(str::to_string));
     }
-    if shares_host_network {
+    if network.shares_host_network {
         for path in NETWORK_READ_PATHS {
             push(argv, "--ro-bind-try", path, path);
         }
@@ -125,17 +184,31 @@ pub fn hide_gpu_devices(argv: &mut Vec<String>) {
 }
 
 /// The profile as Landlock read-only rules.
-pub fn landlock_ro_paths(shares_host_network: bool) -> Vec<PathBuf> {
-    let extra = if shares_host_network {
+pub fn landlock_ro_paths(network: NetworkGrant) -> Vec<PathBuf> {
+    let trust = if network.granted {
+        TLS_TRUST_PATHS
+    } else {
+        &[]
+    };
+    let resolver = if network.shares_host_network {
         NETWORK_READ_PATHS
     } else {
         &[]
     };
     SYSTEM_READ_PATHS
         .iter()
-        .chain(extra.iter())
+        .chain(trust.iter())
+        .chain(resolver.iter())
         .map(PathBuf::from)
         .collect()
+}
+
+/// Bind the public trust store read-only, for a process that holds a network grant: the one
+/// place the store enters a sandbox ([`landlock_ro_paths`] names the same list to Landlock).
+pub fn push_tls_trust(argv: &mut Vec<String>) {
+    for path in TLS_TRUST_PATHS {
+        push(argv, "--ro-bind-try", path, path);
+    }
 }
 
 /// The GPU device nodes as Landlock read-write rules, for an app granted `gpu`.
@@ -180,6 +253,7 @@ mod tests {
             {
                 for p in SYSTEM_READ_PATHS
                     .iter()
+                    .chain(TLS_TRUST_PATHS.iter())
                     .chain(NETWORK_READ_PATHS.iter())
                     .chain(GPU_DEVICE_PATHS.iter())
                 {
@@ -206,6 +280,7 @@ mod tests {
             {
                 for p in SYSTEM_READ_PATHS
                     .iter()
+                    .chain(TLS_TRUST_PATHS.iter())
                     .chain(NETWORK_READ_PATHS.iter())
                     .chain(GPU_DEVICE_PATHS.iter())
                 {
@@ -230,21 +305,21 @@ mod tests {
             let installed = data.path().join("tilo/language-packs");
             std::fs::create_dir_all(installed.join("de-DE")).unwrap();
             let mut argv = Vec::new();
-            push_system_profile(&mut argv, false);
+            push_system_profile(&mut argv, NetworkGrant::NONE);
             assert!(
                 argv.windows(3).any(|w| w[0] == "--ro-bind-try"
                     && w[1] == installed.to_str().unwrap()
                     && w[2] == SANDBOX_LANGUAGE_PACKS),
                 "{argv:?}"
             );
-            assert!(landlock_ro_paths(false).contains(&PathBuf::from(SANDBOX_LANGUAGE_PACKS)));
+            assert!(landlock_ro_paths(NetworkGrant::NONE).contains(&PathBuf::from(SANDBOX_LANGUAGE_PACKS)));
         }
 
         phase the_profile_binds_read_only_and_devices_as_devices;
         {
             {
                 let mut argv = Vec::new();
-                push_system_profile(&mut argv, false);
+                push_system_profile(&mut argv, NetworkGrant::NONE);
                 assert!(
                     argv.windows(3).any(|w| w[0] == "--ro-bind-try"
                         && w[1] == "/usr/share/fonts"
@@ -268,7 +343,7 @@ mod tests {
                         "{dictionaries} must be read-only in the sandbox: {argv:?}"
                     );
                     assert!(
-                        landlock_ro_paths(false).contains(&PathBuf::from(dictionaries)),
+                        landlock_ro_paths(NetworkGrant::NONE).contains(&PathBuf::from(dictionaries)),
                         "{dictionaries} must be readable under Landlock"
                     );
                 }
@@ -340,11 +415,62 @@ mod nested_sandbox_tests {
 mod network_profile_tests {
     use super::*;
 
+    /// The public trust store is a network grant's to read, and only that: a process that reaches
+    /// the network reads exactly these paths, read-only and Landlock-granted; a process without a
+    /// grant reads none; and no private key directory is ever named.
+    #[test]
+    fn a_network_grant_reads_the_public_trust_store_and_no_private_key() {
+        for network in [NetworkGrant::PROXIED, NetworkGrant::HOST] {
+            let mut argv = Vec::new();
+            push_system_profile(&mut argv, network);
+            let rules = landlock_ro_paths(network);
+            for path in TLS_TRUST_PATHS {
+                assert!(
+                    argv.windows(3)
+                        .any(|w| w[0] == "--ro-bind-try" && w[1] == *path && w[2] == *path),
+                    "{path} is bound read-only for a network grant ({network:?}): {argv:?}"
+                );
+                assert!(
+                    rules.contains(&PathBuf::from(path)),
+                    "{path} is readable under Landlock for a network grant ({network:?})"
+                );
+            }
+            assert!(
+                !argv
+                    .iter()
+                    .any(|arg| arg.starts_with("/etc/pki/tls/private")),
+                "a private key directory is never bound ({network:?}): {argv:?}"
+            );
+            assert!(
+                !rules.contains(&PathBuf::from("/etc/pki/tls/private")),
+                "a private key directory is never granted ({network:?})"
+            );
+        }
+        let mut none = Vec::new();
+        push_system_profile(&mut none, NetworkGrant::NONE);
+        let rules = landlock_ro_paths(NetworkGrant::NONE);
+        for path in TLS_TRUST_PATHS {
+            assert!(
+                !none.windows(3).any(|w| w[1] == *path),
+                "{path} is bound to a process with no network grant: {none:?}"
+            );
+            assert!(
+                !rules.contains(&PathBuf::from(path)),
+                "{path} is granted to a process with no network grant"
+            );
+        }
+        assert!(
+            !TLS_TRUST_PATHS.contains(&"/etc/pki")
+                && !TLS_TRUST_PATHS.contains(&"/etc/pki/tls/private"),
+            "the trust store names no whole PKI tree and no private keys: {TLS_TRUST_PATHS:?}"
+        );
+    }
+
     #[test]
     fn network_profile_resolver_files_and_landlock_rules_match_the_binds() {
         {
             let mut without = Vec::new();
-            push_system_profile(&mut without, false);
+            push_system_profile(&mut without, NetworkGrant::NONE);
             for path in NETWORK_READ_PATHS {
                 assert!(
                     !without.iter().any(|a| a == path),
@@ -353,7 +479,7 @@ mod network_profile_tests {
             }
 
             let mut with = Vec::new();
-            push_system_profile(&mut with, true);
+            push_system_profile(&mut with, NetworkGrant::HOST);
             for path in NETWORK_READ_PATHS {
                 assert!(
                     with.windows(3)
@@ -363,14 +489,18 @@ mod network_profile_tests {
             }
         }
         {
-            for shares in [false, true] {
+            for network in [
+                NetworkGrant::NONE,
+                NetworkGrant::PROXIED,
+                NetworkGrant::HOST,
+            ] {
                 let mut argv = Vec::new();
-                push_system_profile(&mut argv, shares);
-                for rule in landlock_ro_paths(shares) {
+                push_system_profile(&mut argv, network);
+                for rule in landlock_ro_paths(network) {
                     let s = rule.display().to_string();
                     assert!(
                         argv.contains(&s),
-                        "landlock names {s} but nothing binds it (shares={shares})"
+                        "landlock names {s} but nothing binds it ({network:?})"
                     );
                 }
             }

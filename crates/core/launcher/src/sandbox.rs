@@ -727,12 +727,10 @@ pub fn build_bwrap_argv_for_entry(
     // `/lib64` profile mounts below.
     push_runtime_bundle(&mut argv, runtime);
 
-    // The system read profile: fixed, identical for every package, fed by no manifest field.
-    crate::profile::push_system_profile(
-        &mut argv,
-        crate::egress_proxy::egress_decision(manifest, capabilities, payload_root)
-            .shares_host_network(),
-    );
+    // The system read profile: fixed, identical for every package, fed by no manifest field. The
+    // public trust store rides with the network grant the egress decision gives, and nothing else.
+    let egress = crate::egress_proxy::egress_decision(manifest, capabilities, payload_root);
+    crate::profile::push_system_profile(&mut argv, crate::profile::NetworkGrant::of(&egress));
 
     // User-granted capabilities after the system profile (read-write wins over read-only).
     push_capability_binds(&mut argv, capabilities);

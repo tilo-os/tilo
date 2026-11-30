@@ -121,7 +121,14 @@ pub fn bwrap_argv(
     }
     crate::sandbox::push_runtime_bundle(&mut argv, Some(app_runtime));
     let _ = crate::sandbox::push_required_runtime(&mut argv, runtime_root, version);
-    crate::profile::push_system_profile(&mut argv, share_net);
+    // A page window opened for an app reaches the network that app was granted when its egress
+    // is unrestricted; a filtered allowlist is not proxied here, so it reaches none.
+    let network = if share_net {
+        crate::profile::NetworkGrant::HOST
+    } else {
+        crate::profile::NetworkGrant::NONE
+    };
+    crate::profile::push_system_profile(&mut argv, network);
     // Landlock inside the namespace, through the launcher's own binary: read and execute the
     // runtimes, read the system profile, write only its empty home; the app's network, and its
     // scratch directories and engine namespaces, exactly as the app's own launch carries them.
@@ -141,7 +148,7 @@ pub fn bwrap_argv(
         ]);
     }
     super::push_runtime_landlock_rules(&mut argv, Some(app_runtime));
-    for path in crate::profile::landlock_ro_paths(share_net) {
+    for path in crate::profile::landlock_ro_paths(network) {
         argv.extend(["--ro".to_owned(), path.display().to_string()]);
     }
     // What the app's own sandbox writes and reads of its own process: `/tmp` and `/dev` (a page
