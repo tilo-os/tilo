@@ -160,6 +160,28 @@ fn parse(args: &[String]) -> Result<(Options, bool, bool), String> {
             "--hover" => options.hovers.push(value(&mut iter, arg)?),
             "--press" => options.presses.push(value(&mut iter, arg)?),
             "--locale" => options.locale = value(&mut iter, arg)?,
+            "--text-scale" => {
+                let scale = value(&mut iter, arg)?;
+                options.shot_text_scale = scale
+                    .parse()
+                    .map_err(|_| format!("--text-scale takes a factor such as 1.5, not {scale}"))?;
+            }
+            "--display-scale" => {
+                let scale = value(&mut iter, arg)?;
+                options.shot_display_scale = scale.parse().map_err(|_| {
+                    format!("--display-scale takes a factor such as 2, not {scale}")
+                })?;
+            }
+            "--targets" => options.targets = true,
+            "--expect" => options.expects.push(value(&mut iter, arg)?),
+            "--restage" => options.restage = Some(value(&mut iter, arg)?),
+            "--motion" => {
+                let at = value(&mut iter, arg)?;
+                options.motion = Some(
+                    at.parse()
+                        .map_err(|_| format!("--motion takes a share such as 0.5, not {at}"))?,
+                );
+            }
             "--dump" | "--dump-findings" => {
                 let size = value(&mut iter, arg)?;
                 let size = size
@@ -205,6 +227,35 @@ fn value(args: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::parse;
+
+    #[test]
+    fn a_capture_takes_the_scales_targets_a_transition_and_what_it_expects() {
+        let (options, _, _) = parse(&[
+            "apps/tl/lock".to_owned(),
+            "--dump".to_owned(),
+            "320x568".to_owned(),
+            "--shots".to_owned(),
+            "shots".to_owned(),
+            "--text-scale".to_owned(),
+            "1.5".to_owned(),
+            "--display-scale".to_owned(),
+            "2".to_owned(),
+            "--targets".to_owned(),
+            "--restage".to_owned(),
+            "unlocking".to_owned(),
+            "--motion".to_owned(),
+            "0.5".to_owned(),
+            "--expect".to_owned(),
+            "text:Caps Lock is on".to_owned(),
+        ])
+        .expect("a capture's flags parse");
+        assert!((options.shot_text_scale - 1.5).abs() < f32::EPSILON);
+        assert!((options.shot_display_scale - 2.0).abs() < f64::EPSILON);
+        assert!(options.targets, "the shot outlines every target");
+        assert_eq!(options.restage.as_deref(), Some("unlocking"));
+        assert_eq!(options.motion, Some(0.5));
+        assert_eq!(options.expects, ["text:Caps Lock is on"]);
+    }
 
     #[test]
     fn a_scenario_narrows_the_run_to_the_windows_it_stages() {

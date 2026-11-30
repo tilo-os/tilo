@@ -13,3 +13,9 @@ coded-name chip-design › window › receipt_body [PropertyList]
 coded-name chip-design › window › stack [ObjectHeader]
 coded-name chip-design › window › stack [PropertyList]
 coded-name chip-design › window › ui.NavShell [NavShellTitle]
+
+# The screen's own keyboard on a phone: ten columns in a 320 window leave each key 29 px wide where
+# a pointer target wants 48. A keyboard's keys stand edge to edge and a finger lands on one key's
+# cell, and ten columns is the phone keyboard's layout: a 48 px key would take 480 px of a 320 px
+# screen. The check reads each key's painted cell; the platform's own keyboard lays its keys so.
+small-hit-target lock › (window) › key_pad [KeyPad]

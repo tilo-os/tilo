@@ -200,6 +200,51 @@ impl Staged {
         Ok(())
     }
 
+    /// Stage `scenario` in the window already showing another, as the session's own state change
+    /// does: the view transitions from what it showed to what the scenario stages.
+    pub fn restage(&mut self, scenario: &str) -> Result<(), String> {
+        self.window.instance.stage(scenario)?;
+        self.exchange();
+        Ok(())
+    }
+
+    /// Lay the window out as it stands, then stage `scenario` with the motion clock pinned, and
+    /// draw it `at` the way through the transition it starts (`0.5` is the cross-fade's middle):
+    /// the frame between two states, which a settled capture never shows.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "an instant partway through a transition that lasts a fraction of a second"
+    )]
+    pub fn cross_fade_into(
+        &mut self,
+        viewport: (u32, u32),
+        mut theme: tilo_ui_base::Theme,
+        input: InteractionEnvironment,
+        scenario: &str,
+        at: f32,
+    ) -> Result<(), String> {
+        theme.reduce_motion = false;
+        self.lay_out_window(viewport, theme.clone(), input)
+            .map_err(|error| format!("layout failed: {error:?}"))?;
+        self.exchange();
+        let span = theme.motion().fast();
+        let start = tilo_ui_base::motion::frame_now();
+        {
+            // The change happens at `start`: the transition it starts reads its progress from
+            // that instant.
+            let _pin = tilo_ui_base::motion::pin_frame_at(start);
+            self.restage(scenario)?;
+            self.lay_out_window(viewport, theme.clone(), input)
+                .map_err(|error| format!("layout failed: {error:?}"))?;
+            self.exchange();
+        }
+        let fraction = f64::from(at.clamp(0.0, 1.0));
+        let mid = start + span.mul_f64(fraction);
+        let _pin = tilo_ui_base::motion::pin_frame_at(mid);
+        self.lay_out_window(viewport, theme, input)
+            .map_err(|error| format!("layout failed: {error:?}"))
+    }
+
     /// Lay the window out as a person sees it: with the desktop's bar over a window's frame, or,
     /// for a view that declares `screen`, over the whole display it fills and no bar at all.
     fn lay_out_window(

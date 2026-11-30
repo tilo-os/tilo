@@ -145,9 +145,9 @@ pub struct Options {
     /// several sizes when it is one check's single pass over the apps: it lays every window out
     /// once and reports each size's frames.
     pub dumps: Vec<Dump>,
-    /// Write the window at the `dumps` sizes, at display and text scale 1, as each stage leaves
-    /// it, in the light and the dark theme, to PNGs in these directories: the directory at the
-    /// same position as its size in `dumps`.
+    /// Write the window at the `dumps` sizes, at the display and text scales a run names (1 and 1
+    /// unless it does), as each stage leaves it, in the light and the dark theme, to PNGs in these
+    /// directories: the directory at the same position as its size in `dumps`.
     pub shots: Vec<PathBuf>,
     /// Take the shots as a maximized window stands at rest: its bar hidden over the window's top
     /// edge until the person reaches for it, the app's frame filling the window.
@@ -206,6 +206,25 @@ pub struct Options {
     /// window's language is chosen against, whatever locale the machine runs
     /// in.
     pub locale: String,
+    /// The text scale the shots are taken at, apart from the display scale the check reads the
+    /// sizes at: a person using large text, shown in a capture.
+    pub shot_text_scale: f32,
+    /// The display scale the shots are taken at.
+    pub shot_display_scale: f64,
+    /// Outline every target a pointer lands on over the shots: what a control's hit area is, not
+    /// only what it paints.
+    pub targets: bool,
+    /// Stage another scenario in the window once it is laid out, with the motion clock pinned
+    /// part-way through the transition it starts (`0.5`: the cross-fade's middle), and shoot that
+    /// frame: a view leaving as the session changes its state.
+    pub restage: Option<String>,
+    /// Where in the transition `restage` starts, `0` at the change and `1` at rest (default: the
+    /// middle).
+    pub motion: Option<f32>,
+    /// What every shot's window must draw, so a capture proves the state it stages: `text:<words>`
+    /// in a node's accessible name, `widget:<Name>` in a widget's kind, or `length:<n>` as a
+    /// field's value length.
+    pub expects: Vec<String>,
 }
 
 impl Default for Options {
@@ -230,6 +249,12 @@ impl Default for Options {
             keys: Vec::new(),
             hovers: Vec::new(),
             locale: DEFAULT_LOCALE.to_owned(),
+            shot_text_scale: 1.0,
+            shot_display_scale: 1.0,
+            targets: false,
+            restage: None,
+            motion: None,
+            expects: Vec::new(),
         }
     }
 }
@@ -835,6 +860,36 @@ fn button_names(node: &ui::headless::InspectionNode, viewport: (u32, u32), out: 
 
 /// The words the window showed from a catalogue in a language other than the one it speaks, since
 /// the last frame was read: one problem per message, at the window.
+/// Whether the window `root` draws what `spec` names: `text:<words>`, a node's accessible name;
+/// `widget:<Name>`, a widget's kind; or `length:<n>`, a field's value length (a masked password's
+/// dots).
+fn expects_node(root: &ui::headless::InspectionNode, spec: &str) -> bool {
+    if let Some(words) = spec.strip_prefix("text:") {
+        let words = words.trim();
+        return root.nodes().iter().any(|node| {
+            node.semantics.as_ref().is_some_and(|semantics| {
+                semantics.name.as_deref() == Some(words)
+                    || semantics.description.as_deref() == Some(words)
+            })
+        });
+    }
+    if let Some(widget) = spec.strip_prefix("widget:") {
+        return root.nodes().iter().any(|node| node.widget == widget.trim());
+    }
+    if let Some(length) = spec
+        .strip_prefix("length:")
+        .and_then(|length| length.trim().parse::<usize>().ok())
+    {
+        return root.nodes().iter().any(|node| {
+            node.semantics
+                .as_ref()
+                .and_then(|semantics| semantics.value_length)
+                == Some(length)
+        });
+    }
+    false
+}
+
 fn mixed_language() -> Vec<audit::Problem> {
     let language = tilo_ui_base::i18n::I18nManager::window_locale();
     let found = tilo_ui_base::i18n::I18nManager::foreign_words();
@@ -1834,6 +1889,13 @@ impl Worker<'_> {
             keys: &self.options.keys,
             hovers: &self.options.hovers,
             presses: &self.options.presses,
+            shot_text_scale: self.options.shot_text_scale,
+            shot_display_scale: self.options.shot_display_scale,
+            targets: self.options.targets,
+            restage: self.options.restage.as_deref(),
+            only_scenario: self.options.scenario.as_deref(),
+            motion: self.options.motion.unwrap_or(0.5),
+            expects: &self.options.expects,
             gathered: BTreeMap::new(),
             text: &mut self.text,
             ran: 0,
@@ -2182,6 +2244,19 @@ struct AppCheck<'a> {
     keys: &'a [String],
     hovers: &'a [String],
     presses: &'a [String],
+    /// The scales the shots are taken at ([`Options::shot_text_scale`],
+    /// [`Options::shot_display_scale`]).
+    shot_text_scale: f32,
+    shot_display_scale: f64,
+    /// Outline every pointer target over the shots ([`Options::targets`]).
+    targets: bool,
+    /// The scenario staged part-way through its transition ([`Options::restage`]), the run's one
+    /// scenario, and where in the transition the frame stands ([`Options::motion`]).
+    restage: Option<&'a str>,
+    only_scenario: Option<&'a str>,
+    motion: f32,
+    /// What every shot's window must draw ([`Options::expects`]).
+    expects: &'a [String],
     gathered: BTreeMap<Identity, Finding>,
     text: &'a mut tilo_ui_base::TextRenderer,
     ran: usize,
@@ -2742,6 +2817,9 @@ impl AppCheck<'_> {
                 layout.input(),
                 layout.display_scale,
             )?;
+            if self.shoots(layout) && self.dumps.iter().any(|dump| dump.size() == viewport) {
+                self.expect(&staged.harness().inspection().root, layout)?;
+            }
             if !pressed
                 && Some(viewport) == read_at
                 && (!self.keys.is_empty() || !self.presses.is_empty() || !self.hovers.is_empty())
@@ -2749,8 +2827,7 @@ impl AppCheck<'_> {
                 // What the person sees before they touch it, where the run takes shots: a press
                 // leaves the window as it opened something, and both are what a person reads.
                 if let Some(dir) = self.shots_at(viewport)
-                    && (layout.display_scale - 1.0).abs() < f64::EPSILON
-                    && (layout.text_scale - 1.0).abs() < f32::EPSILON
+                    && self.shoots(layout)
                 {
                     self.shoot(staged, layout, label, dir, false)?;
                 }
@@ -2845,8 +2922,7 @@ impl AppCheck<'_> {
             );
         }
         if let Some(dir) = self.shots_at(viewport)
-            && (layout.display_scale - 1.0).abs() < f64::EPSILON
-            && (layout.text_scale - 1.0).abs() < f32::EPSILON
+            && self.shoots(layout)
         {
             self.shoot(staged, layout, label, dir, true)?;
         }
@@ -3050,6 +3126,31 @@ impl AppCheck<'_> {
 
     /// Shoot the window as it stands, in each theme; `hovering` rests the pointer where `--hover`
     /// puts it in the window at the shot's size, which may be taller than the one it was read at.
+    /// Whether the layout at `layout`'s scales is the one the shots are taken at: the display and
+    /// text scales a run names, 1 and 1 unless it does.
+    fn shoots(&self, layout: Layout) -> bool {
+        (layout.display_scale - self.shot_display_scale).abs() < f64::EPSILON
+            && (layout.text_scale - self.shot_text_scale).abs() < f32::EPSILON
+    }
+
+    /// Fail unless everything a run expects is drawn in `root` at `layout`: what a capture proves
+    /// is there, rather than a run that passes while showing the state it meant to stage not at
+    /// all.
+    ///
+    /// # Errors
+    ///
+    /// What it expected and did not find.
+    fn expect(&self, root: &ui::headless::InspectionNode, layout: Layout) -> Result<(), String> {
+        for spec in self.expects {
+            if !expects_node(root, spec) {
+                return Err(format!(
+                    "--expect {spec}: the window at {layout} draws no such thing"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn shoot(
         &self,
         staged: &mut stage::Staged,
@@ -3087,12 +3188,28 @@ impl AppCheck<'_> {
                 theme_pair(family)?
             };
             for (name, theme) in pair {
-                staged.lay_out(shot, theme, layout.input(), 1.0)?;
+                let theme = theme.with_text_scale(self.shot_text_scale);
+                // The transition is the named scenario's: another scenario in the same run is
+                // shot as it stands.
+                if let Some(next) = self.restage.filter(|_| self.only_scenario == Some(label)) {
+                    staged.cross_fade_into(
+                        shot,
+                        theme.clone(),
+                        layout.input(),
+                        next,
+                        self.motion,
+                    )?;
+                } else {
+                    staged.lay_out(shot, theme, layout.input(), self.shot_display_scale)?;
+                }
                 if hovering {
                     self.rest_pointer(staged)?;
                 }
                 if self.bar_at_rest {
                     staged.harness_mut().present_window_bar_at_rest();
+                }
+                if self.targets {
+                    staged.harness_mut().outline_targets(true);
                 }
                 let file = if family.is_empty() {
                     dir.join(format!("{}-{slug}-{name}.png", self.short))
@@ -3104,9 +3221,17 @@ impl AppCheck<'_> {
                     ))
                 };
                 staged.harness_mut().render_png(&file);
+                if self.targets {
+                    staged.harness_mut().outline_targets(false);
+                }
             }
         }
-        staged.lay_out(viewport, layout.theme(), layout.input(), 1.0)
+        staged.lay_out(
+            viewport,
+            layout.theme().with_text_scale(self.shot_text_scale),
+            layout.input(),
+            1.0,
+        )
     }
 
     /// Remember the views shown in `key`: the view the node is of, and every view whose call holds
@@ -3466,6 +3591,46 @@ mod board_list {
         for child in node.children() {
             whole_cards(child, clip, out);
         }
+    }
+
+    /// The capture flags reach the stage they name: a second scenario staged part-way through the
+    /// transition it starts, a shot's target outlines, and the scales a shot is taken at.
+    #[test]
+    fn a_captures_flags_reach_the_stage() {
+        tilo_app_window::i18n::ensure();
+        let packages = packages();
+        let (width, height) = (1280, 800);
+        let mut staged = stage::Staged::over(
+            BOARD,
+            &packages,
+            "a board",
+            (width, height),
+            tilo_ui_base::Theme::light(),
+            None,
+            &[],
+        )
+        .expect("the board stages");
+        staged
+            .cross_fade_into(
+                (width, height),
+                tilo_ui_base::Theme::light(),
+                tilo_ui_base::interaction::InteractionEnvironment::POINTER,
+                "a board no list heads",
+                0.5,
+            )
+            .expect("the second scenario stages part-way through its transition");
+        assert!(
+            staged.harness_mut().outline_targets(true),
+            "a shot's target outlines reach the driver"
+        );
+        staged
+            .lay_out(
+                (width, height),
+                tilo_ui_base::Theme::light().with_text_scale(1.5),
+                tilo_ui_base::interaction::InteractionEnvironment::POINTER,
+                2.0,
+            )
+            .expect("the shot's scales reach the layout");
     }
 
     /// A board's page stands the window's height, so its lists are as tall as the window: a list
