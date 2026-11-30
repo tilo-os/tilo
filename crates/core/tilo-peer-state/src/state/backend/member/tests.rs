@@ -178,6 +178,35 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_device_certified_again_later_is_judged_by_the_certificate_its_workspace_knows;
+    {
+        // The device's person certified it again for another person after it wrote: the
+        // certificate it carries now was issued after its writes, and the workspace still names it
+        // by the one it joined with. A write it made then is its member's, not one made before the
+        // device was certified.
+        let (mut peer, source, now) = fixture();
+        let known = row(&peer, &source).device_cert.user_public_key;
+        let later = crate::fixture::labelled_with(
+            &SigningKey::from_bytes(&[9; 32]),
+            &crate::fixture::key(3),
+            "certified again",
+            tilo_user_identity::DeviceCapabilities::member(),
+            now_ns(now + Duration::from_secs(3600)),
+            None,
+        );
+        assert_eq!(later.device_public_key, source, "the same device");
+        peer.core.certificates.insert(
+            source,
+            VerifiedCertificate::historical_typed(later).unwrap(),
+        );
+        assert_eq!(peer.role(&source, now).unwrap(), Role::Editor);
+        assert_eq!(
+            peer.permissions(source, now).unwrap().person_id(),
+            Some(hex::encode(known).as_str()),
+            "the write is the person the workspace knows the device as"
+        );
+    }
+
     phase a_foreign_device_acts_with_at_most_what_such_a_device_may;
     {
         let (mut peer, source, now) = fixture();

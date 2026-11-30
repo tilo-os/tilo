@@ -52,11 +52,10 @@ fn current(
     removal: Removal,
 ) -> Result<(Role, Option<crate::state::ActingAs>), MembershipError> {
     // What the device carries now, for the validity every reader asks of it.
-    let _held = match removal {
+    let held = match removal {
         Removal::Refuses => peer.certificate_typed(source, now),
         Removal::IsHistory => peer.certificate_held(source, now),
-    }
-    .map_err(MembershipError::from)?;
+    };
     let workspace = peer
         .workspace_doc
         .as_ref()
@@ -107,6 +106,25 @@ fn current(
         (None, Some(host)) => host,
         (None, None) => return Err(MembershipError::Absent),
     };
+    // The workspace's word is a certificate a root signed for this very device: a row naming
+    // the device by one that does not verify names no one.
+    if cert.device_public_key != *source || tilo_user_identity::verify_device_cert(cert).is_err() {
+        return Err(MembershipError::CertificateMismatch);
+    }
+    // A device certified again carries a certificate issued after the writes it made under the
+    // one the workspace knows it by, and a write is judged at when it was made: the certificate
+    // the workspace holds for the device answers for it then, valid at `now` as the one it carries
+    // would have to be.
+    if let Err(error) = held {
+        let known_then = matches!(error, super::CertificateLookupError::Validity(_))
+            && tilo_user_identity::verify_device_cert_at(cert, crate::state::now_ns(now)).is_ok()
+            && cert.capabilities.reaches_workspace(&peer.workspace)
+            && cert.capabilities.records.is_none()
+            && !peer.revocations.is_revoked(&cert.user_public_key, source);
+        if !known_then {
+            return Err(error.into());
+        }
+    }
     if let Some(identity) = &identity {
         let mut revoked = false;
         for entry in &identity.revocations {
