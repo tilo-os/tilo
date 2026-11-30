@@ -191,6 +191,13 @@ pub fn binary_bytes(bytes: u64) -> String {
     ByteFormat::binary().format(bytes)
 }
 
+/// A byte count as a person reads a size: SI units, whole bytes and one rounded decimal from
+/// `kB` (`1.4 MB`). The one spelling of a size across the toolkit and the command line.
+#[must_use]
+pub fn human_bytes(bytes: u64) -> String {
+    decimal_bytes(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

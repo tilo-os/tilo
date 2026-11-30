@@ -1317,7 +1317,7 @@ fn collect_after(target: &Target<'_>, started: u64, said: &mut Said) {
     match collect_after_change(target, written) {
         Ok(report) if report.freed_bytes() > 0 || !report.evicted.is_empty() => said.warn(format!(
             "reclaimed {} ({} runtime build(s), {} app(s) evicted)",
-            human_bytes(report.freed_bytes()),
+            package_store::state::human_bytes(report.freed_bytes()),
             report.runtimes.removed.len(),
             report.evicted.len()
         )),
@@ -1355,10 +1355,6 @@ pub fn collect_after_change(
     }
 }
 
-fn human_bytes(bytes: u64) -> String {
-    package_store::state::human_bytes(bytes)
-}
-
 fn collect(
     target: &Target<'_>,
     request: package_store::gc::Request,
@@ -1387,14 +1383,14 @@ fn collect(
     if report.orphans.staging_bytes > 0 {
         said.line(format!(
             "removed  : {} of staging crashed installs left",
-            human_bytes(report.orphans.staging_bytes)
+            package_store::state::human_bytes(report.orphans.staging_bytes)
         ));
     }
     for (version, bytes) in &runtimes.removed {
         let verb = if dry_run { "would go" } else { "removed " };
         said.line(format!(
             "{verb} : runtime {version} ({})",
-            human_bytes(*bytes)
+            package_store::state::human_bytes(*bytes)
         ));
     }
     for (version, why) in &runtimes.kept {
@@ -1408,7 +1404,10 @@ fn collect(
         said.line(format!("kept     : runtime {version} ({why})"));
     }
     let verb = if dry_run { "would free" } else { "freed" };
-    said.line(format!("{verb}: {}", human_bytes(report.freed_bytes())));
+    said.line(format!(
+        "{verb}: {}",
+        package_store::state::human_bytes(report.freed_bytes())
+    ));
     Ok(())
 }
 

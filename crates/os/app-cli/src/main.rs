@@ -11,6 +11,7 @@ use app_cli::{
 };
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::Shell;
+use tilo_formats::human_bytes;
 
 mod local_tapp;
 mod store_verbs;
@@ -646,10 +647,6 @@ fn progress_reporter() -> impl FnMut(DownloadProgress) {
         last_report = Some(Instant::now());
         let _ = std::io::stdout().flush();
     }
-}
-
-fn human_bytes(bytes: u64) -> String {
-    tilo_formats::binary_bytes(bytes)
 }
 
 fn human_duration(duration: Duration) -> String {
@@ -1370,32 +1367,6 @@ mod tests {
                 ExitCode::FAILURE,
                 "an app that is not installed cannot be updated"
             );
-        }
-    }
-
-    #[test]
-    fn human_bytes_formats_table() {
-        let cases = [
-            (0, "0 B"),
-            (1, "1 B"),
-            (999, "999 B"),
-            (1_000, "1000 B"),
-            (1_023, "1023 B"),
-            (1_024, "1.0 KiB"),
-            (1_500, "1.4 KiB"),
-            (999_999, "976.5 KiB"),
-            (1_000_000, "976.5 KiB"),
-            (1_048_576, "1.0 MiB"),
-            // Main printed `1.3 MiB` here because its step-by-step division loop kept only the
-            // last division's remainder; the exact value is 1.4004 MiB.
-            (1_468_415, "1.4 MiB"),
-            (1_500_000, "1.4 MiB"),
-            (1_073_741_824, "1.0 GiB"),
-            (5_000_000_000, "4.6 GiB"),
-            (u64::MAX, "17179869183.9 GiB"),
-        ];
-        for (input, expected) in cases {
-            assert_eq!(human_bytes(input), expected, "input={input}");
         }
     }
 }

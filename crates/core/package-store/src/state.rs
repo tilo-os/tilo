@@ -71,6 +71,9 @@ pub fn total_bytes(states: &[WorkspaceState]) -> u64 {
     states.iter().map(|s| s.bytes).sum()
 }
 
+/// `1.4 MB`, for a prompt: the shared format's one spelling of a byte count.
+pub use tilo_formats::human_bytes;
+
 /// The saved data `states` lists, as an uninstall's plan and its question show it.
 #[must_use]
 pub fn summary(states: &[WorkspaceState]) -> Vec<String> {
@@ -91,12 +94,6 @@ pub fn summary(states: &[WorkspaceState]) -> Vec<String> {
         )
     }));
     lines
-}
-
-/// `1.4 MB`, for a prompt.
-#[must_use]
-pub fn human_bytes(bytes: u64) -> String {
-    tilo_formats::decimal_bytes(bytes)
 }
 
 /// Turn a package id into a single path component that cannot escape its parent.
@@ -237,29 +234,6 @@ mod tests {
                 assert_eq!(sanitise(package_id), expected, "package_id={package_id:?}");
             }
             assert_eq!(sanitise("dev/tilo/notes"), "dev_tilo_notes");
-        }
-    }
-
-    #[test]
-    fn human_bytes_formats_table() {
-        let cases = [
-            (0, "0 B"),
-            (1, "1 B"),
-            (999, "999 B"),
-            (1_000, "1.0 kB"),
-            (1_023, "1.0 kB"),
-            (1_024, "1.0 kB"),
-            (1_500, "1.5 kB"),
-            (999_999, "1000.0 kB"),
-            (1_000_000, "1.0 MB"),
-            (1_048_576, "1.0 MB"),
-            (1_500_000, "1.5 MB"),
-            (1_073_741_824, "1.1 GB"),
-            (5_000_000_000, "5.0 GB"),
-            (u64::MAX, "18446744073.7 GB"),
-        ];
-        for (input, expected) in cases {
-            assert_eq!(human_bytes(input), expected, "input={input}");
         }
     }
 }

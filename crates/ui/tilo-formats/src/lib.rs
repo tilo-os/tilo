@@ -19,6 +19,7 @@ mod tests;
 
 pub use bytes::{
     ByteFormat, ByteRounding, ByteUnit, ByteUnits, binary_bytes, decimal_bytes, format_bytes,
+    human_bytes,
 };
 pub use clock::TimeStyle;
 pub use currency::Currency;
