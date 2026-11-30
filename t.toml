@@ -3173,6 +3173,23 @@ timeout_secs = 7200
 on = ["dispatch"]
 
 [[check]]
+# One person's two boxes: with the workspace's consent, Remote on one opens a legacy program of
+# the other's, whose window is shared back, and closes it again from either side
+# (scripts/e2e-remote/open_programs.py).
+name = "e2e-remote-programs"
+# dnf installs from Fedora's mirrors, which are no fixed host list.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/e2e-remote.sh remote-programs"
+needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
+requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/e2e-remote-programs/**"]
+cache = false
+git = true
+timeout_secs = 7200
+on = ["dispatch"]
+
+[[check]]
 name = "vm-cohort-x86_64"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/vm-cohort.sh produce"
