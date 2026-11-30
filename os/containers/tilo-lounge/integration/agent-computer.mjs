@@ -35,6 +35,10 @@ export function agentComputer({home, tiloBin, log = join(home, 'daemon.log'), va
     XDG_STATE_HOME: join(home, 'state'),
     XDG_CONFIG_HOME: join(home, 'config'),
     XDG_RUNTIME_DIR: runtime,
+    // A flow's computers share one machine, and a daemon that takes work holds
+    // the port its device names: an ephemeral one each, where a fixed port
+    // (7703) is held by the first started against the next.
+    TILO_DEVICE_PORT: '0',
     ...vars,
   };
   let started = null;
