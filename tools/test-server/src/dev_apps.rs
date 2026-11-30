@@ -477,12 +477,21 @@ pub fn package(app: &str) -> Vec<u8> {
 }
 
 /// Install the apps `apps` names, by package id, from the run's build ([`built`]): what a
-/// session's tests install when they open some of the apps and not all. Answers their ids.
+/// session's tests install when they open some of the apps and not all. The packages they were
+/// built with (Tasks names Contacts) are installed first, as a store installs nothing whose
+/// imports it does not hold. Answers the named apps' ids.
 ///
 /// # Panics
 /// The run built no app of a name, the store refuses one, or a file cannot be written.
 pub fn install_named(store: &Path, apps: &[&str]) -> Vec<String> {
     let built = built(apps);
+    for package in built
+        .apps
+        .iter()
+        .filter(|package| !apps.contains(&package.app.as_str()))
+    {
+        install_tapp(&package.tapp, store);
+    }
     let mut installed: Vec<String> = Vec::new();
     for name in apps {
         let package = built
@@ -493,24 +502,8 @@ pub fn install_named(store: &Path, apps: &[&str]) -> Vec<String> {
                 let ids: Vec<&str> = built.apps.iter().map(|app| app.app.as_str()).collect();
                 panic!("this run built no app {name}; it built {ids:?}")
             });
-        let file = std::fs::File::open(&package.tapp).expect("the built .tapp reads");
-        let source = package.tapp.display().to_string();
-        let app = &package.app;
-        package_store::PackageStore::at(store)
-            .install(
-                std::io::BufReader::new(file),
-                move |_meta| {
-                    Ok(package_store::Admission {
-                        pinned: false,
-                        attested_by: String::new(),
-                        source,
-                        held: false,
-                    })
-                },
-                None,
-            )
-            .unwrap_or_else(|error| panic!("{app}: {error}"));
-        installed.push(app.clone());
+        install_tapp(&package.tapp, store);
+        installed.push(package.app.clone());
     }
     installed
 }
