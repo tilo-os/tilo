@@ -87,14 +87,17 @@
           "press": "Add trigger"
         },
         {
-          "must": [
-            {
-              "see": [
-                "An app opens",
+          "must": {
+            "see": [
+              [
+                "An app opens"
+              ],
+              [
+                "Chat",
                 "so.tilo.chat"
               ]
-            }
-          ]
+            ]
+          }
         }
       ],
       "budget_ms": 10000
