@@ -22,6 +22,9 @@ view feedback(g: Gallery) {
                 ui.ToolbarButton("Pin", icon: .pin) {
                     on press: set(last, "Pin")
                 }
+                ui.ToolbarItem {
+                    ui.Text("1 km", role: .caption, numeric: true)
+                }
                 ui.ToolbarSpacer()
                 ui.ToolbarButton("Share", icon: .upload) {
                     on press: set(last, "Share")

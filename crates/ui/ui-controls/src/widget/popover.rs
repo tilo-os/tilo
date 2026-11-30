@@ -1734,6 +1734,48 @@ impl<C: Widget + 'static> tilo_ui_base::widget::DecoratedMut for PopoverButton<C
     }
 }
 
+/// The button and the panel it opens are one action surface: the panel's own controls — the
+/// slider of a volume menu, the rows of a filter — are reached, bound and drained as the button
+/// is, so a bound control inside the panel runs its action and is read by whoever asks what the
+/// button offers.
+impl<C: Widget + 'static> tilo_ui_base::widget::controls::ActionControls for PopoverButton<C> {
+    fn attach_controls(
+        &mut self,
+        domain: &tilo_ui_base::ControlDomain,
+        attachment: tilo_ui_base::control_domain::DomainAttachment,
+    ) {
+        tilo_ui_base::widget::controls::attach_controls(&mut self.button, domain, attachment);
+        tilo_ui_base::widget::controls::attach_controls(&mut self.popover, domain, attachment);
+    }
+
+    fn take_control_invocation(&mut self) -> Option<tilo_actions::ControlInvocation> {
+        tilo_ui_base::widget::controls::take_control_invocation(&mut self.button)
+            .or_else(|| tilo_ui_base::widget::controls::take_control_invocation(&mut self.popover))
+    }
+
+    fn control_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        let mut bindings = tilo_ui_base::widget::controls::control_action_bindings(&self.button);
+        bindings.extend(tilo_ui_base::widget::controls::control_action_bindings(
+            &self.popover,
+        ));
+        bindings
+    }
+
+    fn refresh_control_action_availability(
+        &mut self,
+        allowed: &std::collections::HashSet<tilo_actions::ActionAddress>,
+    ) {
+        tilo_ui_base::widget::controls::refresh_control_action_availability(
+            &mut self.button,
+            allowed,
+        );
+        tilo_ui_base::widget::controls::refresh_control_action_availability(
+            &mut self.popover,
+            allowed,
+        );
+    }
+}
+
 impl<C: Widget + 'static> PopoverButton<C> {
     /// Prefer opening on `side` of the button.
     #[must_use]
@@ -1800,6 +1842,10 @@ impl<C: Widget + 'static> Widget for PopoverButton<C> {
             request.provide::<dyn tilo_ui_base::widget::Decorated>(self);
             return;
         }
+        if request.wants::<dyn tilo_ui_base::widget::controls::ActionControls>() {
+            request.provide::<dyn tilo_ui_base::widget::controls::ActionControls>(self);
+            return;
+        }
         self.button.provide(request);
     }
 
@@ -1811,6 +1857,10 @@ impl<C: Widget + 'static> Widget for PopoverButton<C> {
     {
         if request.wants::<dyn tilo_ui_base::widget::DecoratedMut>() {
             request.provide::<dyn tilo_ui_base::widget::DecoratedMut>(self);
+            return;
+        }
+        if request.wants::<dyn tilo_ui_base::widget::controls::ActionControls>() {
+            request.provide::<dyn tilo_ui_base::widget::controls::ActionControls>(self);
             return;
         }
         self.button.provide_mut(request);

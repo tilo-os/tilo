@@ -794,7 +794,7 @@ mod tests {
         }
 
         fn device_size(&self) -> (u32, u32) {
-            (800, 600)
+            (1280, 800)
         }
 
         fn scale_factor(&self) -> f64 {
@@ -845,7 +845,15 @@ mod tests {
         );
         assert!(bar.held.is_some(), "the app's header row holds the bar");
         assert!(bar.shows_window_controls());
-        let controls = bar.parts();
+        let controls: Vec<_> = bar
+            .parts()
+            .into_iter()
+            .filter(|node| {
+                node.action_target
+                    .as_deref()
+                    .is_some_and(|target| target.starts_with("window-control-"))
+            })
+            .collect();
         let names: Vec<_> = controls
             .iter()
             .filter_map(|node| node.name.clone())

@@ -48,6 +48,10 @@ impl Widget for WindowFailure {
         let face = self.face.build_layout(taffy, theme, node_map);
         if let Ok(style) = taffy.style(face) {
             let mut style = style.clone();
+            // The face is the readable column: it takes the width the window offers up to it,
+            // rather than hugging whatever its words come to, so a wide window holds it at the
+            // measure and a narrow one gives it what it has.
+            style.size.width = percent(1.0_f32);
             style.max_size.width = length(theme.tokens.metrics.readable_width);
             let _ = taffy.set_style(face, style);
         }

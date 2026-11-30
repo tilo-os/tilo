@@ -825,6 +825,10 @@ pub struct Banner {
     /// The device pixels per logical pixel it was laid out at: its buttons, placed as it is
     /// drawn, land on that grid.
     device_scale: f64,
+    /// The gap its rounded card keeps around it, in logical pixels: its box out of the layout
+    /// stands that much wider than its contents on every side, so what follows it moves by the
+    /// room it really took when it comes and goes.
+    band_margin: f64,
 }
 
 impl Banner {
@@ -878,6 +882,7 @@ impl Banner {
             band: tilo_ui_base::widget::BandMotion::new(shown),
             arrives_in_place: false,
             device_scale: 1.0,
+            band_margin: 0.0,
         }
     }
 
@@ -1234,22 +1239,45 @@ impl Banner {
         });
     }
 
+    /// The room the banner takes in the layout it moves through: its own box and the gap its
+    /// rounded card keeps around it, so what follows moves by all of what it occupied.
+    fn band_box(&self) -> Rect {
+        if self.rect.width() <= 0.0 || self.rect.height() <= 0.0 {
+            return Rect::ZERO;
+        }
+        let margin = self.band_margin;
+        Rect::new(
+            self.rect.x0 - margin,
+            self.rect.y0 - margin,
+            self.rect.x1 + margin,
+            self.rect.y1 + margin,
+        )
+    }
+
     /// Its contents in the slot it stands in while it moves, at the height its
     /// text takes there: what its container places when it puts the banner
-    /// where it stood.
+    /// where it stood. The slot is the room the banner takes; its words keep the
+    /// card's own gutter inside it.
     fn place_in_slot(&mut self) {
         let slot = self.band.laid_rect;
         if slot.width() <= 0.0 {
             return;
         }
+        let margin = self.band_margin;
+        let inner_width = (slot.width() - 2.0 * margin).max(0.0);
         let theme = self.body.theme.clone();
         let height = tilo_ui_base::text_render::with_layout_renderer(&theme, |text| {
-            self.body.geometry(text, &theme, slot.width()).height.ceil()
+            self.body.geometry(text, &theme, inner_width).height.ceil()
         });
-        let box_ = Rect::new(slot.x0, slot.y0, slot.x1, slot.y0 + height);
-        self.band.laid_rect = box_;
-        if self.body.rect != box_ {
-            self.body.rect = box_;
+        let body = Rect::new(
+            slot.x0 + margin,
+            slot.y0 + margin,
+            slot.x1 - margin,
+            slot.y0 + margin + height,
+        );
+        self.band.laid_rect = Rect::new(slot.x0, slot.y0, slot.x1, body.y1 + margin);
+        if self.body.rect != body {
+            self.body.rect = body;
             self.body.dirty = true;
         }
         self.place_contents();
@@ -1394,7 +1422,7 @@ impl Widget for Banner {
         // here before (what it says changed), or it arrived.
         let visible = self.visible();
         self.band
-            .place_first(self.rect, visible, self.arrives_in_place);
+            .place_first(self.band_box(), visible, self.arrives_in_place);
         if !self.band.laid_in_flow {
             // On its way, out of the layout. A shown banner no container puts
             // in its slot lands here, and the next layout takes it in; one its
@@ -1410,7 +1438,7 @@ impl Widget for Banner {
             return;
         }
         self.band.unplaced = false;
-        self.band.laid_rect = self.rect;
+        self.band.laid_rect = self.band_box();
         let origin = self.rect.origin();
         if let Some(&body) = self.nodes.first() {
             self.body.apply_layout(taffy, body, origin);
@@ -1621,7 +1649,7 @@ impl Widget for Banner {
 impl Drop for Banner {
     fn drop(&mut self) {
         let (key, visible) = (self.carry_key(), self.visible());
-        self.band.leave(key, self.rect, visible);
+        self.band.leave(key, self.band_box(), visible);
     }
 }
 
@@ -1641,7 +1669,7 @@ impl tilo_ui_base::widget::ResourceOperations for Banner {
 }
 
 impl Banner {
-    fn style(&self, theme: &Theme) -> Style {
+    fn style(&mut self, theme: &Theme) -> Style {
         // A banner draws a rounded card, so it keeps a sibling gap from the blocks around it and
         // a gutter from the window's edge rather than reading as part of the frame. A bare banner
         // stands on a panel the shell drew, which already places it.
@@ -1650,6 +1678,7 @@ impl Banner {
         } else {
             f32::from(theme.tokens.spacing.rhythm.sibling)
         };
+        self.band_margin = f64::from(gap);
         Style {
             display: if self.in_flow() {
                 taffy::Display::Flex

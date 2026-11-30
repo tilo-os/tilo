@@ -328,7 +328,7 @@ fn yield_full_width_children(taffy: &mut TaffyTree<()>, children: &[NodeId]) {
         let Ok(style) = taffy.style(child) else {
             continue;
         };
-        let full_width = style.size.width == percent(1.0_f32) && style.flex_shrink == 0.0;
+        let full_width = style.size.width == percent(1.0_f32);
         let grows_from_its_least = style.flex_grow > 0.0
             && style.flex_basis == length(0.0_f32)
             && style.size.width == taffy::Dimension::auto()
@@ -340,12 +340,12 @@ fn yield_full_width_children(taffy: &mut TaffyTree<()>, children: &[NodeId]) {
         if grows_from_its_least {
             style.size.width = style.min_size.width;
         } else {
-            if style.display == taffy::Display::Flex
-                && style.flex_direction == taffy::FlexDirection::Row
-                && style.flex_grow == 0.0
-            {
-                style.size.width = taffy::Dimension::auto();
-            }
+            // A child that claims its parent's whole width takes what the row leaves beside its
+            // siblings, not the whole row: from a zero basis it neither squeezes them nor
+            // overflows the row it stands in.
+            style.size.width = taffy::Dimension::auto();
+            style.flex_grow = 1.0;
+            style.flex_basis = length(0.0_f32);
             style.flex_shrink = 1.0;
         }
         let _ = taffy.set_style(child, style);

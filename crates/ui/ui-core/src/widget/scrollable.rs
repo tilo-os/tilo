@@ -1475,21 +1475,54 @@ impl tilo_ui_base::widget::Decorator for ViewportContent {
     ) -> NodeId {
         use taffy::style_helpers::{fr, length, min_content, minmax};
         let node = self.inner.build_layout(taffy, theme, nodes);
+        // The flexible track fills short content; its intrinsic minimum keeps a long measured
+        // editor taller than the viewport. A page that takes the height it is offered and clips
+        // to it is not measured that way: it fills the viewport and scrolls what it holds inside
+        // itself, so its own content never pushes the track past the room it was given.
+        let mut fills_height = false;
+        let mut at = taffy.child_at_index(node, 0).ok();
+        while let Some(child) = at {
+            let Ok(style) = taffy.style(child) else {
+                break;
+            };
+            if style.size.height == taffy::Dimension::percent(1.0_f32)
+                && style.overflow.y != taffy::Overflow::Visible
+            {
+                fills_height = true;
+                break;
+            }
+            // The page that fills its height may stand inside the wrapper a panel gives its
+            // body; what holds it is one child wide, so the search follows that chain.
+            let mut children = taffy.children(child).unwrap_or_default().into_iter();
+            at = match (children.next(), children.next()) {
+                (Some(only), None) => Some(only),
+                _ => None,
+            };
+        }
+        let track_min = if fills_height {
+            length(0.0_f32)
+        } else {
+            min_content()
+        };
         let _ = taffy.set_style(
             node,
             Style {
                 display: taffy::Display::Grid,
-                // The flexible track fills short content; its intrinsic minimum
-                // keeps a long measured editor taller than the viewport.
-                grid_template_rows: vec![minmax(min_content(), fr(1.0_f32))],
+                grid_template_rows: vec![minmax(track_min, fr(1.0_f32))],
                 grid_template_columns: vec![minmax(length(0.0_f32), fr(1.0_f32))],
                 size: Size {
                     width: Dimension::percent(1.0),
                     // The content stands as tall as what it holds, floored at the room the
                     // viewport gives it: short content fills the viewport, and content taller than
                     // it keeps its own height, so the viewport scrolls it. An exact viewport height
-                    // here would stretch a long page to the room and leave nothing to scroll.
-                    height: Dimension::auto(),
+                    // here would stretch a long page to the room and leave nothing to scroll. A
+                    // page that takes the height it is offered and clips to it is exactly the room:
+                    // it scrolls what it holds, and what follows its content stands at its foot.
+                    height: if fills_height {
+                        Dimension::percent(1.0_f32)
+                    } else {
+                        Dimension::auto()
+                    },
                 },
                 min_size: Size {
                     width: Dimension::length(0.0),

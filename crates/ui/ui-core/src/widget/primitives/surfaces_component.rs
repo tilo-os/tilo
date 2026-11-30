@@ -14,6 +14,11 @@ use tilo_ui_controls::{
 fn column(views: Vec<Element>) -> Container {
     let mut stack = crate::widget::arrange::Stack::stack()
         .fill_width()
+        // A panel that takes the height it is given hands it down to its body: the column fills
+        // the room, and a page inside that asks for the height it is offered takes it, so its own
+        // ways forward stand at the card's foot. Where the room is the body's own height, this is
+        // the height of what it holds.
+        .fill_height()
         .gap(tilo_ui_base::tokens::Rhythm::Related);
     for view in views {
         stack = stack.push(view);
