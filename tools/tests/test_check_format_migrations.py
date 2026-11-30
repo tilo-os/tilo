@@ -169,6 +169,12 @@ class FormatMigrationTests(unittest.TestCase):
             }),
             [],
         )
+        # A store that keeps its files through a backend has no path to give the format, so it
+        # brings the stored version up through a `bring_up` of its own.
+        stored = declaration(1) + "fn open(parts: &Parts, name: &str, b: Vec<u8>) {\n" \
+                 "    let stored = version(&b);\n" \
+                 "    let b = parts.bring_up(name, b, stored); }\n"
+        self.assertEqual(self.loaded({"lib.rs": stored}), [])
         # A test of the steps alone is no loader.
         tested = declaration(1) + "#[cfg(test)]\nmod tests {\n" \
             "    fn t() { STATE.bring_up(p, b, stored); } }\n"
@@ -184,6 +190,9 @@ class FormatMigrationTests(unittest.TestCase):
         self.assertIn("passes the version it read", found[1])
         literal = declaration(1) + "fn open(p: &Path, b: Vec<u8>) { STATE.bring_up(p, b, 1); }\n"
         self.assertIn("passes the version it read", self.loaded({"lib.rs": literal})[0])
+        assumed = declaration(1) + "fn open(parts: &Parts, b: Vec<u8>) {\n" \
+                  "    parts.bring_up(name, b, 1); }\n"
+        self.assertIn("passes the version it read", self.loaded({"lib.rs": assumed})[0])
         moved = declaration(1) + "fn open(o: &Path, p: &Path, b: Vec<u8>, v: u32) {\n" \
             "    STATE.bring_up_moved(o, p, b, 1); STATE.bring_up(p, b, v); }\n"
         self.assertEqual(self.loaded({"lib.rs": moved}), [])

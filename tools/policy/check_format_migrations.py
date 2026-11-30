@@ -15,8 +15,10 @@ only keeps data if the code that opens the file runs it. Each format's crate
 must call ``<FORMAT>.bring_up(path, bytes, stored)`` (or ``bring_up_moved``
 for a version that lived in a file of its own) with the version it read from
 the file, not a number it assumed, so a file of another version is refused
-rather than read as this one; and no loader calls ``migrate``, which brings
-bytes up but keeps no copy of what the file held. A loader that brought up
+rather than read as this one; a store that keeps its files on a backend, which
+has no path to hand the format, brings the version up through a ``bring_up`` of
+its own, keeping what it replaced beside it. No loader calls ``migrate``, which
+brings bytes up but keeps no copy of what the file held. A loader that brought up
 only the first version's file and read a later one as it was refused a whole
 server's state at start.
 
@@ -145,6 +147,10 @@ BINDING = re.compile(
     re.S,
 )
 CALL = r"\s*\.\s*(?P<call>bring_up_moved|bring_up|migrate)\s*\("
+# A store that keeps its files through a backend has no path to hand the format, so it brings
+# the stored version up through a `bring_up` of its own, which keeps the bytes it replaced beside
+# them. Recognised on any receiver, next to a call of the declared format.
+STORE_BRING_UP = re.compile(r"\s*\.\s*(?P<call>bring_up_moved|bring_up)\s*\(")
 
 
 VERSIONED = re.compile(
@@ -311,7 +317,23 @@ def loaders(root: Path, texts: dict[str, str]) -> list[str]:
                         "copy of what the file held; a loader calls `bring_up` (or "
                         "`bring_up_moved` for a version kept in a file of its own)"
                     )
-            if not any(call != "migrate" and args and not args[-1].isdigit() for _, call, args in named):
+            brings_up = any(
+                call != "migrate" and args and not args[-1].isdigit() for _, call, args in named
+            )
+            if not brings_up:
+                # A store brings the format up through its own `bring_up`: what keeps the files
+                # is a backend, so there is no path to give the format. The version it passes is
+                # still the one it read from the file, kept beside the brought-up bytes.
+                for other, other_text in crates[crate].items():
+                    code = without_tests(other, other_text)
+                    for call in STORE_BRING_UP.finditer(code):
+                        args = arguments(code, call.end())
+                        if args and not args[-1].isdigit():
+                            brings_up = True
+                            break
+                    if brings_up:
+                        break
+            if not brings_up:
                 problems.append(
                     f"{path}: format {name!r} declares the versions it brings up, but no code "
                     f"of its crate passes the version it read from the file to "
