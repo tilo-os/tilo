@@ -27,7 +27,7 @@ use tilo_actions::remote::CatalogueQuery;
 use tilo_app_host::services::ResourceRequestContext;
 use tilo_workspace_service::workspaces::fixtures::{
     TestGroupKeys, TestHost, declare_app, given, guest_device, hosting_device_with,
-    install_app_rooted, invitation_text, member_device,
+    install_app_rooted, invitation_text, member_device, runs_app,
 };
 use tilo_workspace_service::workspaces::{MemberDevice, Workspaces};
 
@@ -806,7 +806,9 @@ async fn a_views_writes_are_its_callers_and_limited_to_what_they_may_do() {
         signer: Arc::new(key.clone()),
     }));
     let workspace = workspaces.create("Tasks").await.unwrap().workspace;
+    // The workspace runs both apps whose records the views write: its store declares their kinds.
     for app in [APP, ENTRY] {
+        runs_app(&workspaces, &workspace, app).await.unwrap();
         let route = super::record_route(&workspace, app);
         let _ = workspaces.own_route_keys(&route, true).await.unwrap();
     }
@@ -1524,6 +1526,9 @@ async fn a_member_copy_retains_and_forwards_its_first_resource_write() {
     let owner = test_host_holding(owner_dir.path(), &owner_key, &owner_cert, keys.clone()).await;
     let created = owner.workspaces().create("Tasks").await.unwrap();
     let workspace = created.workspace;
+    // The workspace runs the app whose records the member writes, so the stores of both its
+    // devices declare the app's kinds.
+    runs_app(owner.workspaces(), &workspace, APP).await.unwrap();
     let route = super::record_route(&workspace, APP);
     owner
         .workspaces()
@@ -1561,6 +1566,18 @@ async fn a_member_copy_retains_and_forwards_its_first_resource_write() {
         member.workspaces().join_member(&invite).await.unwrap(),
         created.workspace_id
     );
+    // The member device runs the app once the install reaches it: the person writes only then.
+    tilo_test_env::within("the member device runs the app", async {
+        while !member
+            .workspaces()
+            .app_versions(&workspace)
+            .await
+            .is_ok_and(|running| running.iter().any(|installed| installed.release.app == APP))
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
     let context = context(&workspace, &cert);
     member
         .workspaces()
@@ -1868,6 +1885,8 @@ async fn a_write_this_device_cannot_send_is_not_read_back() {
     }));
     let created = workspaces.create("Tasks").await.unwrap();
     let workspace = created.workspace;
+    // The workspace runs the app whose record is written, so the store declares its kind.
+    runs_app(&workspaces, &workspace, APP).await.unwrap();
     let context = context(&workspace, &cert);
     // Not let into the readers' group, the device cannot open it to write.
     keys.hold_nothing();
@@ -1934,6 +1953,8 @@ async fn a_write_this_device_cannot_send_is_not_read_back() {
     );
 
     let_in(&keys, &workspace).await;
+    // The restarted workspace runs the app whose record is written, so the store declares its kind.
+    runs_app(&workspaces, &workspace, APP).await.unwrap();
     workspaces
         .resource_command(tilo_app_host::services::Decided::by_the_test_device(
             context.clone(),
