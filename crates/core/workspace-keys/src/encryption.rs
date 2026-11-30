@@ -1122,14 +1122,75 @@ impl WorkspaceKeys {
         if let Some(keys) = self.existing_keys(workspace) {
             return Some(Ok(keys));
         }
-        if self.store.is_none()
-            || self
-                .allowed_devices(workspace, tilo_clock::unix_now())
-                .is_none()
+        self.store.as_ref()?;
+        let allowed = self.allowed_devices(workspace, tilo_clock::unix_now())?;
+        Some(Err(format!(
+            "this device holds no group keys yet: {}",
+            self.why_no_keys(workspace, &allowed)
+        )))
+    }
+
+    /// Why this device holds no keys of `workspace`'s group, judged against the devices the
+    /// policy here lets in, `allowed`: what a wait for the keys that ends unanswered says, so a
+    /// frame or Welcome held for a policy that never comes round names what the policy lacks.
+    fn why_no_keys(&self, workspace: WorkspaceId, allowed: &BTreeSet<Ed25519PublicKey>) -> String {
+        let Some(entry) = self.peers.get(&workspace) else {
+            return "it has not asked for them".into();
+        };
+        if self
+            .device()
+            .is_some_and(|device| !allowed.contains(&device))
         {
-            return None;
+            return "the policy here does not name it".into();
         }
-        Some(Err("this device holds no group keys yet".into()))
+        let named = |devices: &[Ed25519PublicKey], wanted: bool| {
+            devices
+                .iter()
+                .filter(|device| allowed.contains(device) == wanted)
+                .map(|device| format!("{device:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut reasons = Vec::new();
+        for frame in &entry.held {
+            let mut why = Vec::new();
+            if !allowed.contains(&frame.signed_by) {
+                why.push(format!("signed by {:?}", frame.signed_by));
+            }
+            let added = named(frame.added(), false);
+            if !added.is_empty() {
+                why.push(format!("adding {added}"));
+            }
+            let removed: Vec<_> = frame
+                .removed()
+                .iter()
+                .filter(|device| !frame.added().contains(device))
+                .copied()
+                .collect();
+            let removed = named(&removed, true);
+            if !removed.is_empty() {
+                why.push(format!("removing {removed}, which it names"));
+            }
+            reasons.push(format!(
+                "a frame of epoch {} waits for the policy here, {}",
+                frame.epoch,
+                why.join(" and ")
+            ));
+        }
+        if entry.welcome.is_some() {
+            reasons.push(format!(
+                "its Welcome waits: the group holds {}, which the policy here does not name",
+                named(entry.peer.welcome_outsiders(), false)
+            ));
+        }
+        if reasons.is_empty() {
+            return match entry.peer.access() {
+                Access::Waiting => "nothing admitting it has reached it".into(),
+                Access::Removed => "it was removed from the group".into(),
+                Access::Ready { .. } => "its keys are being read".into(),
+            };
+        }
+        reasons.join("; ")
     }
 
     /// [`Self::record_keys`], or the keys of the state this machine was copied with while the
@@ -1712,6 +1773,9 @@ impl WorkspaceKeys {
             // for good: a device admitted a moment ago writes, and a winning
             // genesis moves this device to the group the others are in.
             if !entry.held.contains(&frame) {
+                tracing::info!(%workspace, epoch = frame.epoch, signer = ?frame.signed_by,
+                    added = ?frame.added(), removed = ?frame.removed(),
+                    "group frame waits for the policy here to back it");
                 if entry.held.len() == MAX_HELD_FRAMES {
                     entry.held.remove(0);
                 }
@@ -1778,6 +1842,10 @@ impl WorkspaceKeys {
             | PeerEvent::Ignored
             | PeerEvent::WelcomeRefused(WelcomeRefusal::DeviceNotAllowed) => false,
         };
+        if event == PeerEvent::WelcomeRefused(WelcomeRefusal::DeviceNotAllowed) {
+            tracing::info!(%workspace, ?signer, outsiders = ?entry.peer.welcome_outsiders(),
+                "key Welcome waits for the policy here to name the group's members");
+        }
         let changed = entry.hold_welcome(&event, kept, allowed, epoch, store, now) || changed;
         let seal_check = entry.peer.seal_check();
         self.register_seal_check(workspace, seal_check);

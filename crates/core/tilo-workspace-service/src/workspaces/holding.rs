@@ -437,10 +437,24 @@ impl Workspaces {
         {
             Ok(true) => Ok(()),
             Ok(false) => Err("this device takes part in no group of the workspace".into()),
-            Err(_) => Err(format!(
-                "this device did not hold the workspace's keys within {}s of being handed it",
-                KEYS_TAKEN_WITHIN.as_secs()
-            )),
+            Err(_) => {
+                // Why, as the key service tells it: a frame or Welcome waiting for a policy that
+                // does not name a device, or nothing that admits this device having arrived.
+                let why = match device
+                    .group_keys(workspace, collab_types::EVERY_MEMBER, false)
+                    .await
+                {
+                    Some(Err(error)) => error,
+                    Some(Ok(_)) => return Ok(()),
+                    None => "this device takes part in no group of the workspace".into(),
+                };
+                Err(format!(
+                    "this device did not hold the workspace's keys within {}s of being handed \
+                     {} of its key frames: {why}",
+                    KEYS_TAKEN_WITHIN.as_secs(),
+                    keys.len()
+                ))
+            }
         }
     }
 

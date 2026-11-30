@@ -147,3 +147,61 @@ fn a_device_with_no_keys_of_the_group_admits_no_one() {
         "the server joins from the frames handed it"
     );
 }
+
+/// A server handed a workspace whose group holds a device the server's policy does not name
+/// waits for that policy rather than taking the keys, and its wait says which device it lacks:
+/// a hand-over that ends unanswered names the cause, not only the deadline.
+#[test]
+fn a_server_waiting_on_its_policy_names_the_device_it_lacks() {
+    let workspace = Arc::new(Workspace::default());
+    let workspace_id = WorkspaceId::new();
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let mut host = service(
+        Box::new(Directory::new(Policy::readers([1, 2, 3]))),
+        1,
+        KeyRole::Committer,
+        dirs[0].path(),
+    );
+    let joiner = |policy: Policy, seed: u8, dir: &std::path::Path| {
+        let directory = Directory {
+            policy,
+            founds: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        service(Box::new(directory), seed, KeyRole::Committer, dir)
+    };
+    // The server's policy has not come round to the third device the host's names.
+    let mut server = joiner(Policy::readers([1, 2]), 2, dirs[1].path());
+    let mut third = joiner(Policy::readers([1, 2, 3]), 3, dirs[2].path());
+    let server_link = Endpoint::join(&workspace, workspace_id, 1);
+    let now = tilo_clock::now();
+
+    host.access(workspace_id, now);
+    host.found(workspace_id, now, 1_000);
+    for device in [&mut third, &mut server] {
+        let request = pollster::block_on(device.ask_on_entry(workspace_id, now, 1_000))
+            .expect("the device asks for the workspace's keys");
+        host.admit_now(workspace_id, request, now, 1_000)
+            .expect("the host admits the device");
+    }
+    let frames = host.admitted_frames(workspace_id, &public(2)).unwrap();
+    workspace
+        .queues
+        .lock()
+        .unwrap()
+        .entry(1)
+        .or_default()
+        .extend(
+            frames
+                .into_iter()
+                .filter_map(InboundGovernance::from_message),
+        );
+    server.pump(&server_link, now, 1_000);
+
+    let Some(Err(why)) = server.record_keys(workspace_id) else {
+        panic!("the server holds no keys while its policy lacks a member of the group");
+    };
+    assert!(
+        why.contains(&format!("{:?}", public(3))),
+        "the wait names the device the server's policy lacks: {why}"
+    );
+}

@@ -235,6 +235,9 @@ pub struct GroupPeer {
     /// The newest epoch a checked frame named, for a device not in the
     /// group: what its broker checks content on.
     seen_epoch: Option<u64>,
+    /// The group members the last Welcome refused for the membership named that the
+    /// membership did not ([`crate::WelcomeRefusal::DeviceNotAllowed`]); kept in memory only.
+    welcome_outsiders: Vec<Ed25519PublicKey>,
     /// Each device's newest request.
     requests: BTreeMap<Ed25519PublicKey, MlsAccessRequestV1>,
     /// Frames to publish, written before they were queued.
@@ -434,6 +437,7 @@ impl GroupPeer {
             genesis: None,
             genesis_frame: None,
             seen_epoch: None,
+            welcome_outsiders: Vec::new(),
             requests: BTreeMap::new(),
             outbox: Vec::new(),
             orphaned: ContentKeyring::new(),
@@ -653,6 +657,7 @@ impl GroupPeer {
             genesis: file.genesis,
             genesis_frame: file.genesis_frame,
             seen_epoch: file.seen_epoch,
+            welcome_outsiders: Vec::new(),
             requests: file
                 .requests
                 .into_iter()
@@ -694,6 +699,12 @@ impl GroupPeer {
     /// The device key this peer acts for.
     pub fn device(&self) -> Ed25519PublicKey {
         self.device
+    }
+
+    /// The group members the last Welcome refused for the membership named that it did not
+    /// ([`crate::WelcomeRefusal::DeviceNotAllowed`]): why this device still waits.
+    pub fn welcome_outsiders(&self) -> &[Ed25519PublicKey] {
+        &self.welcome_outsiders
     }
 
     /// What the device can do with the workspace's content.
@@ -1786,31 +1797,42 @@ impl GroupPeer {
         let attempt = pending.duplicate()?;
         let parent = MemberRecord::seal_waiting(pending, vault)?;
         let signer = frame.signed_by;
+        let outsiders = std::cell::RefCell::new(Vec::new());
         let judge = |parties: &crate::group::WelcomeParties| {
             if parties.sender != signer.as_bytes() {
                 return Err(Error::WelcomeRefused(
                     crate::WelcomeRefusal::SignedByAnotherDevice,
                 ));
             }
-            if let Some(allowed) = allowed
-                && !parties.members.iter().all(|member| {
+            if let Some(allowed) = allowed {
+                let names = |member: &&Vec<u8>| {
                     <[u8; 32]>::try_from(member.as_slice())
                         .is_ok_and(|device| allowed.contains(&Ed25519PublicKey::from_bytes(device)))
-                })
-            {
-                return Err(Error::WelcomeRefused(
-                    crate::WelcomeRefusal::DeviceNotAllowed,
-                ));
+                };
+                if !parties.members.iter().all(|member| names(&member)) {
+                    *outsiders.borrow_mut() = parties
+                        .members
+                        .iter()
+                        .filter(|member| !names(member))
+                        .filter_map(|member| <[u8; 32]>::try_from(member.as_slice()).ok())
+                        .map(Ed25519PublicKey::from_bytes)
+                        .collect();
+                    return Err(Error::WelcomeRefused(
+                        crate::WelcomeRefusal::DeviceNotAllowed,
+                    ));
+                }
             }
             Ok(())
         };
-        match KeyGroup::join_with_history_checked(
+        let joined = KeyGroup::join_with_history_checked(
             self.workspace,
             &material.welcome,
             &material.key_history,
             attempt,
             judge,
-        ) {
+        );
+        self.welcome_outsiders = outsiders.into_inner();
+        match joined {
             Ok(group) => {
                 let epoch = group.epoch();
                 debug_assert_eq!(epoch, frame.epoch, "{incoming:?}");
