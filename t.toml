@@ -310,10 +310,6 @@ on = ["idle", "stable"]
 tests = "env"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 timeout_secs = 1800
-# Each of the session-client flows' steps starts a server daemon of its own and a computer
-# holding the person's root, and a make on the server asks that computer for a workspace within
-# the bound the product gives it. A dozen of these beside each other on one node starve the ask
-# of that bound, so the steps run two at a time: alone, each is seconds.
 # The session-client flows' server runs the workspace's apps under the launcher's sandbox.
 isolation = "nested"
 [check.matrix]
@@ -325,11 +321,11 @@ run = "export CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-/target}\"\ntarget=\"$CARGO
 
 [[check.matrix.set]]
 when = { flow = "four-devices" }
-run = "bash tools/ci/nextest.sh cargo nextest run --locked --test-threads=2 --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_four_devices::)'\n"
+run = "bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_four_devices::)'\n"
 
 [[check.matrix.set]]
 when = { flow = "laptop-phone-server" }
-run = "bash tools/ci/nextest.sh cargo nextest run --locked --test-threads=2 --profile ci --no-tests=pass -p tilo-runtime --lib -E 'test(flow_laptop_phone_server::)'\nbash tools/ci/nextest.sh cargo nextest run --locked --test-threads=2 --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_laptop_phone_server::)'\n"
+run = "bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-runtime --lib -E 'test(flow_laptop_phone_server::)'\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_laptop_phone_server::)'\n"
 
 # The clippy families run when t has room on main, at every stable head and when asked, not
 # with every push: main is the integration branch and gets minimal testing, and the pre-push
