@@ -65,6 +65,9 @@ const REVISION: &str = "tilo.seats/1";
 const SIGNED_IN: &str = "signed-in";
 /// Say an account's session ended: `{uid}`.
 const LEFT: &str = "left";
+/// Say an account is the person this computer joined with a ticket, whom no account of it made:
+/// `{uid}`. Root's alone to say, and only while no account is that person here.
+const JOINED: &str = "joined";
 /// Hand the certificate of the key an account acts as: `{cert}`, its canonical bytes as hex.
 /// The account's own to call.
 pub(crate) const CERTIFIED: &str = "certified";
@@ -154,6 +157,12 @@ fn rows() -> Vec<CatalogueRow> {
         row(action(
             LEFT,
             "Serve the account the device's own actions alone again. Root's alone to say.",
+            &[uid()],
+        )),
+        row(action(
+            JOINED,
+            "Serve the account as the person this computer joined with a ticket. Root's alone \
+             to say, while no account is that person here.",
             &[uid()],
         )),
         row(action(
@@ -1298,6 +1307,7 @@ impl Seats {
                 self.forget_seats(uid);
                 Ok(json!({"left": was}))
             }),
+            JOINED => uid_in(args).and_then(|uid| self.joined(uid)),
             other => Err(format!("seats has no action {other}")),
         }
     }
@@ -1461,6 +1471,29 @@ impl Seats {
             "shell": shell,
             "token": token.map(hex::encode),
         }))
+    }
+
+    /// Record the account `uid` as the person this computer joined with a ticket: a computer
+    /// made someone's device that way was made theirs by no account, so none signs in as them
+    /// until root says which account is theirs here (a machine set up for its person with nobody
+    /// at it, whose person's account is made afterwards). From then on that account signs in as
+    /// the device's person, as the account that set a computer up does.
+    fn joined(&self, uid: u32) -> Result<Value, String> {
+        if !self.admission.system() {
+            return Err("a person's own daemon serves its own account as them already".to_owned());
+        }
+        let person = self
+            .device
+            .person()
+            .ok_or("this computer joined no person: it is nobody's device yet")?;
+        match self.admission.device_person_uid() {
+            Some(held) if held == uid => {}
+            Some(held) => {
+                return Err(format!("account {held} is this computer's person already"));
+            }
+            None => self.admission.founded_by_as(uid, person, true)?,
+        }
+        Ok(json!({"person": hex::encode(person)}))
     }
 
     /// The account `uid` signed in as `person`, another person than the device's: it acts as a

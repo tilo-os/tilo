@@ -1711,6 +1711,18 @@ fn account_create_device_identity_on_a_joined_machine_is_its_persons_session() {
             .any(|call| call.contains("click_named")),
         "nothing is pressed on a joined machine"
     );
+    // The daemon is told the account is the joined person before its session signs in, so that
+    // sign-in is answered with the person's shell link.
+    let calls = mirror.lock().unwrap().clone();
+    let joined = calls
+        .iter()
+        .position(|call| call.starts_with("joined_person "))
+        .unwrap_or_else(|| panic!("the daemon was never told whose account it is: {calls:?}"));
+    let started = calls
+        .iter()
+        .position(|call| call == "start tilo-vm-session@me.service")
+        .unwrap_or_else(|| panic!("the session never started: {calls:?}"));
+    assert!(joined < started, "{calls:?}");
 
     let mut half_made = RecordingApply::default();
     half_made.machine = crate::apply::MachineIdentity {

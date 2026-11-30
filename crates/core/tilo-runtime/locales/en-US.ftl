@@ -234,6 +234,7 @@ approved-checks-run = Run an approved check
 # The seats' actions, as a computer's root listing names them.
 seats-signed-in = An account signed in
 seats-left = An account left
+seats-joined = An account is the person this computer joined
 seats-certified = Certify my key here
 
 # A workspace backup this device runs: the account it is kept in, and what is told when a run fails.

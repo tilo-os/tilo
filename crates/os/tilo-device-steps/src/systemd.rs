@@ -700,6 +700,14 @@ impl Apply for SystemdApply {
         }
     }
 
+    fn joined_person(&mut self, uid: u32) -> Result<(), DaemonError> {
+        run(
+            "tell the daemon whose account the machine's person is",
+            Command::new("/usr/bin/tilo").args(["do", "seats#joined", &format!("uid={uid}")]),
+        )
+        .map(drop)
+    }
+
     fn remove_user(&mut self, user: &str) -> Result<(), DaemonError> {
         if uid_of(user).is_none() {
             return Ok(());

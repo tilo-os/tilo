@@ -1337,8 +1337,19 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     let signing_in = json!({"person": hex::encode(person), "uid": ADA});
     let (failed, why) = act(ROOT, "seats#signed-in", signing_in.clone());
     assert!(failed && why.contains("set up from"), "{why}");
-    // Ada's account set the person up.
-    admission.founded_by(ADA, person).unwrap();
+    // This computer was made the person's by no account (a ticket, with nobody at it): root says
+    // Ada's account is theirs here. Neither Ada nor the daemon's own account may say it.
+    for by in [ADA, DAEMON] {
+        let (failed, why) = act(by, "seats#joined", json!({"uid": ADA}));
+        assert!(failed, "{by} said whose account the person is: {why}");
+    }
+    let (failed, why) = act(ROOT, "seats#joined", json!({"uid": ADA}));
+    assert!(!failed && why.contains(&hex::encode(person)), "{why}");
+    // Saying it again is the same; another account is never made that person beside her.
+    let (failed, why) = act(ROOT, "seats#joined", json!({"uid": ADA}));
+    assert!(!failed, "{why}");
+    let (failed, why) = act(ROOT, "seats#joined", json!({"uid": BOB}));
+    assert!(failed && why.contains("already"), "{why}");
     // Only root says who signed in: neither Ada herself nor the daemon's own account may.
     for by in [ADA, DAEMON] {
         let (failed, why) = act(by, "seats#signed-in", signing_in.clone());

@@ -140,6 +140,10 @@ pub trait Apply {
     fn account_identity_environment(&mut self, user: &str) -> Result<String, DaemonError>;
     /// What the machine's own identity tree (`/var/lib/tilo`) holds.
     fn machine_identity(&mut self) -> MachineIdentity;
+    /// Tell this computer's daemon that the account `uid` is the person the machine joined with a
+    /// ticket (`seats#joined`): no account made that person here, so the daemon answers no
+    /// account's sign-in as them until root says which account is theirs.
+    fn joined_person(&mut self, uid: u32) -> Result<(), DaemonError>;
     fn write_dropin(&mut self, unit: &str, file: &str, contents: &str) -> Result<(), DaemonError>;
     fn remove_dropin(&mut self, unit: &str, file: &str) -> Result<(), DaemonError>;
     /// Prepare one readonly combined filesystem view for a stand-in account.
@@ -1031,6 +1035,10 @@ impl Apply for RecordingApply {
         } else {
             self.machine
         }
+    }
+    fn joined_person(&mut self, uid: u32) -> Result<(), DaemonError> {
+        self.call(format!("joined_person {uid}"));
+        Ok(())
     }
     fn remove_user(&mut self, user: &str) -> Result<(), DaemonError> {
         self.call(format!("remove_user {user}"));

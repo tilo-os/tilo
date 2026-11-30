@@ -1397,6 +1397,15 @@ impl Daemon {
         let session = record
             .session()
             .ok_or_else(|| DaemonError::NoSession(name.to_owned()))?;
+        // This VM's person on a machine that joined them with a ticket: root says the account is
+        // theirs before its session signs in, so the daemon answers that sign-in with the
+        // person's shell link, as it answers the account that set a computer up. The daemon keeps
+        // it, so a boot brings the account back without asking again. A machine nobody's yet
+        // gets its person from the account's onboarding, which records them itself.
+        if record.device_identity && self.apply.machine_identity().certified {
+            let uid = apply::session_uid(self.apply.as_mut(), &session)?;
+            self.apply.joined_person(uid)?;
+        }
         let running = self.apply.unit_state(&session.unit) == "active";
         let mut actions = if created || !running {
             let generation = self.accounts.generation(name, record.current)?;

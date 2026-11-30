@@ -234,6 +234,7 @@ approved-checks-run = Eine freigegebene Prüfung ausführen
 # The seats' actions, as a computer's root listing names them.
 seats-signed-in = Ein Konto hat sich angemeldet
 seats-left = Ein Konto ist gegangen
+seats-joined = Ein Konto ist die Person, der dieser Computer beigetreten ist
 seats-certified = Meinen Schlüssel hier zertifizieren
 
 # A workspace backup this device runs: the account it is kept in, and what is told when a run fails.
