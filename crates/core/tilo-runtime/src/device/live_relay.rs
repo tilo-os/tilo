@@ -586,6 +586,18 @@ impl SessionAuthorization for Permit {
     }
 }
 
+/// The devices a workspace's live session is heard from: the ones its member list admits, and
+/// `relay`, the device that relays it. A device that keeps a workspace is named among its servers,
+/// never as a member's device, even where it is one of a member's own computers; its daemon takes
+/// part in the session it relays all the same, so what it publishes is read and opened, and what
+/// it says is the person's its certificate names.
+fn heard_devices(mut devices: Vec<Device>, relay: Device) -> Vec<Device> {
+    if !devices.iter().any(|listed| listed.device == relay.device) {
+        devices.push(relay);
+    }
+    devices
+}
+
 /// How this device holds `workspace` now and the devices it admits; `None` for a workspace it
 /// does not hold.
 fn read(
@@ -1394,17 +1406,25 @@ impl Live {
         // Where this device takes part: its own relay when it serves the workspace, the relay of
         // the device that holds it otherwise, whose signed address its governance names.
         let toward = match held {
-            Held::Hosts => Some((own, None)),
+            Held::Hosts => Some((
+                Device {
+                    device: own,
+                    cert: self.workspaces.device_cert(),
+                },
+                None,
+            )),
             Held::MemberCopy => self
                 .host_relay(workspace)
                 .await
-                .map(|(device, addr)| (device, Some(addr))),
+                .map(|(relay, addr)| (relay, Some(addr))),
         };
-        let Some((serving, away)) = toward else {
+        let Some((relay, away)) = toward else {
             self.drop_call(workspace);
             self.shared.note_session(workspace, SessionState::NoRelay);
             return;
         };
+        let serving = relay.device;
+        let devices = heard_devices(devices, relay);
         let relay_name = name_of(&devices, serving);
         let kept = {
             let calls = self.calls.lock_recover();
@@ -1577,8 +1597,8 @@ impl Live {
     }
 
     /// Where the device holding `workspace` is reached, from the signed address its governance
-    /// names, and which device it is.
-    async fn host_relay(&self, workspace: WorkspaceId) -> Option<([u8; 32], iroh::EndpointAddr)> {
+    /// names, and which device it is, with the certificate that address is signed under.
+    async fn host_relay(&self, workspace: WorkspaceId) -> Option<(Device, iroh::EndpointAddr)> {
         let peer = self
             .workspaces
             .copies()
@@ -1587,8 +1607,11 @@ impl Live {
         let hints = peer.governance().keeping_devices();
         hints.into_iter().find_map(|hint| {
             let host = WorkspaceDeviceHintV1::from_transport_hint(&hint).ok()?;
-            let device = host.device_certificate.device_public_key;
-            Some((device, host.endpoint_addr))
+            let relay = Device {
+                device: host.device_certificate.device_public_key,
+                cert: host.device_certificate,
+            };
+            Some((relay, host.endpoint_addr))
         })
     }
 

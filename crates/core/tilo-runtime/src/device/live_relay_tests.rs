@@ -461,3 +461,34 @@ tilo_test_env::scenario! {
         assert_eq!(presenting(&theirs), Err("not-a-member"));
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_member_hears_the_device_that_relays_its_workspace;
+
+    phase the_relay_named_among_the_servers_is_read_as_its_persons_device;
+    // A computer of the person's that keeps the workspace is named among its servers, never in its
+    // member list; its daemon publishes in the session it relays, and a member whose live session
+    // read only the member list never opened a word of it.
+    {
+        let mut relay = device([9; 32], None);
+        relay.cert.user_public_key = [4; 32];
+        let heard = heard_devices(vec![device([1; 32], None), device([2; 32], None)], relay);
+        let keys: Vec<[u8; 32]> = heard.iter().map(|held| held.device).collect();
+        assert_eq!(keys, vec![[1; 32], [2; 32], [9; 32]]);
+        assert_eq!(
+            heard.last().map(|held| held.cert.user_public_key),
+            Some([4; 32]),
+            "what the relay says is its own person's"
+        );
+        assert_eq!(name_of(&heard, [9; 32]), "device 9");
+    }
+
+    phase a_relay_the_member_list_also_names_is_read_once;
+    {
+        let heard = heard_devices(
+            vec![device([1; 32], None), device([9; 32], None)],
+            device([9; 32], None),
+        );
+        assert_eq!(heard.len(), 2);
+    }
+}
