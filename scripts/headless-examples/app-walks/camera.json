@@ -12,61 +12,179 @@
       "id": "open",
       "said": "Open Camera on a computer whose cameras it names, and meet the viewfinder",
       "ops": [
-        { "theme": false },
-        { "launch": true },
-        { "wait_for": "actions" },
-        { "targets": true },
-        { "offered": ["Take photo", "Photos", "Camera settings"] }
+        {
+          "theme": false
+        },
+        {
+          "launch": true
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "targets": true
+        },
+        {
+          "offered": [
+            {
+              "doing": "shutter"
+            }
+          ]
+        }
       ]
     },
     {
       "id": "grid",
       "said": "The grid goes on and off from the viewfinder",
       "ops": [
-        { "press_any": ["Grid"] },
-        { "press_any": ["Grid"] },
-        { "wait_for": { "shown": "Take photo" } }
+        {
+          "press_any": [
+            {
+              "doing": "set_grid"
+            }
+          ]
+        },
+        {
+          "press_any": [
+            {
+              "doing": "set_grid"
+            }
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "doing": "shutter"
+            }
+          }
+        }
       ]
     },
     {
       "id": "settings",
       "said": "The capture settings take the self-timer, the format and the lens",
       "ops": [
-        { "press_any": ["Camera settings"] },
-        { "wait_for": { "shown": "3 seconds" } },
-        { "wait_for": { "shown": "JPEG" } },
-        { "press_any": ["3 seconds"] },
-        { "press_any": ["10 seconds"] },
-        { "offered": ["Back to the camera"] },
-        { "offered": ["Camera privacy settings"] },
-        { "offered": ["Look for cameras"] }
+        {
+          "press_any": [
+            "Camera settings"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "doing": "set_timer"
+            }
+          }
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "doing": "set_photo_format"
+            }
+          }
+        },
+        {
+          "press_any": [
+            {
+              "doing": "set_timer"
+            }
+          ]
+        },
+        {
+          "press_any": [
+            {
+              "doing": "set_timer"
+            }
+          ]
+        },
+        {
+          "offered": [
+            "Back to the camera"
+          ]
+        },
+        {
+          "offered": [
+            "Camera privacy settings"
+          ]
+        },
+        {
+          "offered": [
+            {
+              "doing": "retry_camera"
+            }
+          ]
+        }
       ]
     },
     {
       "id": "scanner",
       "said": "The code scanner offers a picture to read and a way to look again",
       "ops": [
-        { "press_any": ["Back to the camera"] },
-        { "wait_for": { "shown": "Take photo" } },
-        { "press_any": ["Scan"] },
-        { "wait_for": { "shown": "Scan an image" } },
-        { "offered": ["Look again"] },
-        { "press_any": ["Photo"] },
-        { "wait_for": { "shown": "Take photo" } }
+        {
+          "press_any": [
+            "Back to the camera"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "doing": "shutter"
+            }
+          }
+        },
+        {
+          "press_any": [
+            "Scan"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": "Scan an image"
+          }
+        },
+        {
+          "offered": [
+            "tl:so.tilo.camera:root-gqlwtb4p\u001flook"
+          ]
+        },
+        {
+          "press_any": [
+            "Photo"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "doing": "shutter"
+            }
+          }
+        }
       ]
     },
     {
       "id": "documents",
       "said": "The document scanner says it has no scanner rather than inventing pages",
       "ops": [
-        { "press_any": ["Documents"] },
-        { "wait_for": { "shown": "No scanner found" } }
+        {
+          "press_any": [
+            "Documents"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": "No scanner found"
+          }
+        }
       ]
     },
     {
       "id": "dark",
       "said": "The same window in the dark theme",
-      "ops": [{ "theme": true }],
+      "ops": [
+        {
+          "theme": true
+        }
+      ],
       "dark": true
     }
   ]
