@@ -24,6 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tilo_action_policy::ActingPolicy as _;
+use tilo_lock::MutexRecover as _;
 
 use automerge::{Automerge, Change as AmChange, ChangeHash, ROOT, ReadDoc as _};
 use collab_types::is_store_document;
@@ -3621,6 +3622,9 @@ impl Workspaces {
                 waiting: true,
             });
         }
+        if matches!(command, collab_types::store::wire::Command::Retire { .. }) {
+            return self.carry_out_retire(context, command);
+        }
         let items = command.moves().filter(|_| command.writes());
         // Boxed, so the scope adds nothing to the size of every caller's future.
         let answer = Box::pin(self.answer_resource_command(context, command));
@@ -3660,6 +3664,81 @@ impl Workspaces {
         };
         self.copy_now(workspace)
             .is_some_and(|copy| copy.peer.running_surface(app) != *surface)
+    }
+
+    /// Answer an app's retire at once, saying its retired fields are not dropped yet, and carry
+    /// it out behind the answer: the app asks again as it runs ([`Self::retire_waits`]). A retire
+    /// runs wherever the workspace's store is, and on a device that is not its workspace's host
+    /// it writes documents sealed to groups whose keys it may have to wait for, over the link to
+    /// the device serving the workspace: waited for under the app's command, that leaves the
+    /// command unanswered for the app's whole patience, and every command after it fails at once.
+    /// The work runs where a write runs, so such a wait holds up no app's store command.
+    ///
+    /// A retire that lands is answered done to the app's next ask, which does no work; one
+    /// refused is answered to it with why.
+    #[cfg(feature = "apps")]
+    fn carry_out_retire(
+        &self,
+        context: &tilo_broker_core::services::ResourceRequestContext,
+        command: collab_types::store::wire::Command,
+    ) -> Result<collab_types::store::wire::Reply, String> {
+        let collab_types::store::wire::Command::Retire { app, .. } = &command else {
+            return Err("a retire answers a command that drops no field".into());
+        };
+        let line = (context.workspace_id().to_owned(), app.clone());
+        let waiting = collab_types::store::wire::Reply::Retire {
+            dropped: 0,
+            waiting: true,
+        };
+        {
+            let mut retiring = self.inner.retiring.lock_recover();
+            match retiring.get(&line) {
+                // Under way: the app asks again as it runs.
+                Some(super::Retiring::Underway) => return Ok(waiting),
+                // It landed since the app last asked: the fields are dropped, and nothing of
+                // them is left here to do.
+                Some(super::Retiring::Landed) => {
+                    retiring.remove(&line);
+                    return Ok(collab_types::store::wire::Reply::Retire {
+                        dropped: 0,
+                        waiting: false,
+                    });
+                }
+                // Carried out and refused: the app hears why once.
+                Some(super::Retiring::Refused(refusal)) => {
+                    let refusal = refusal.clone();
+                    retiring.remove(&line);
+                    return Err(refusal);
+                }
+                None => {
+                    retiring.insert(line.clone(), super::Retiring::Underway);
+                }
+            }
+        }
+        let workspaces = self.clone();
+        let inner = std::sync::Arc::clone(&self.inner);
+        let context = context.clone();
+        let work = async move {
+            let ended = match Box::pin(workspaces.answer_resource_command(&context, command)).await
+            {
+                Ok(collab_types::store::wire::Reply::Retire { waiting: false, .. }) => {
+                    super::Retiring::Landed
+                }
+                // The workspace does not run the build that retired the fields yet: the ask
+                // that comes after this one decides again, as it would have.
+                Ok(_) => {
+                    inner.retiring.lock_recover().remove(&line);
+                    return;
+                }
+                Err(refusal) => super::Retiring::Refused(refusal),
+            };
+            inner.retiring.lock_recover().insert(line, ended);
+        };
+        match self.record_writes_runtime() {
+            Some(runtime) => drop(runtime.spawn(work)),
+            None => drop(tokio::spawn(work)),
+        }
+        Ok(waiting)
     }
 
     #[cfg(feature = "apps")]

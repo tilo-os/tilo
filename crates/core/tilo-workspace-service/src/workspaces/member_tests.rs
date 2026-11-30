@@ -2654,3 +2654,101 @@ fn a_member_file_that_does_not_decode_is_dropped_once() {
         "nothing is left to list"
     );
 }
+
+/// A retire this device's store carries out behind the app's ask is admitted as the write it is:
+/// one it may not sign as this device is refused, and the app's next ask hears why — the app is
+/// never left waiting on a field that will not be dropped.
+#[tokio::test]
+async fn a_retire_refused_behind_the_apps_ask_is_told_to_the_next() {
+    const APP: &str = "test.retiring";
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Retiring", 43).await;
+    let workspace = created.workspace.clone();
+    let member = member_service(member_state.path(), device.clone()).await;
+    let copies = member.workspaces().clone();
+    copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    declare_naming_kind(serving.workspaces(), APP);
+    declare_naming_kind(member.workspaces(), APP);
+    runs_app(serving.workspaces(), &workspace, APP)
+        .await
+        .expect("the workspace runs the app");
+    // The copy reads the version the workspace runs, so the ask goes to the store rather than
+    // waiting for the build.
+    let surface = collab_types::app_surface::hash_of(APP).expect("the app has a surface");
+    let reading = copies.clone();
+    let id = WorkspaceId::parse(&workspace).unwrap();
+    tilo_test_env::within(
+        "the member copy reads the app the workspace runs",
+        async move {
+            loop {
+                if reading
+                    .copy_now(id)
+                    .is_some_and(|copy| copy.peer.running_surface(APP) == Some(surface))
+                {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
+    // A caller that is another device: the store signs its writes as the device it is, and
+    // refuses one naming somebody else.
+    let (_, other) = device_cert(
+        &SigningKey::from_bytes(&[7; 32]),
+        "phone",
+        DeviceCapabilities::member(),
+    );
+    let caller =
+        tilo_actions::remote::Caller::authenticated(other.user_public_key, other.device_public_key)
+            .in_workspace(&workspace);
+    let context =
+        tilo_broker_core::services::ResourceRequestContext::authenticated(APP, &workspace, caller)
+            .of_app_process();
+    let command = collab_types::store::wire::Command::Retire {
+        app: APP.to_owned(),
+        active_ids: Vec::new(),
+        active_names: Vec::new(),
+        retired: vec![("Kept.name".to_owned(), "f0002".to_owned())],
+        surface: Some(surface),
+        invoker: hex::encode(other.user_public_key),
+    };
+    let answered = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        member
+            .workspaces()
+            .resource_command(&context, command.clone()),
+    )
+    .await
+    .expect("the ask is answered while the app waits")
+    .expect("the ask is taken");
+    assert!(
+        matches!(
+            answered,
+            collab_types::store::wire::Reply::Retire { waiting: true, .. }
+        ),
+        "the fields are not dropped yet: {answered:?}"
+    );
+    let told = tilo_test_env::within("the refusal reaches the app's next ask", async {
+        loop {
+            if let Err(refusal) = member
+                .workspaces()
+                .resource_command(&context, command.clone())
+                .await
+            {
+                return refusal;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        told.contains("certified caller"),
+        "the app hears why the retire could not be made: {told}"
+    );
+    drop(serving);
+}

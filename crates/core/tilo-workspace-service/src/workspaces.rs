@@ -1430,6 +1430,13 @@ struct WorkspacesInner {
     web_ui: std::sync::RwLock<Option<Arc<dyn WebUi>>>,
     /// Each record write of a member the host's copy took in.
     document_writes: tokio::sync::broadcast::Sender<ResourceWrite>,
+    /// How the retire this device's store carried out for each workspace and app ended, until
+    /// the app asks again ([`Workspaces::carry_out_retire`]). An app asks for its retired fields
+    /// again on each frame until they are dropped, and the store answers that they are not yet
+    /// and does the work behind the answer, so the app's store command never waits on a key pass
+    /// or on the route to the device serving the workspace.
+    #[cfg(feature = "apps")]
+    retiring: std::sync::Mutex<std::collections::BTreeMap<(String, String), Retiring>>,
     /// The workspaces the person's list shows here that this device could not take in yet
     /// ([`Workspaces::not_here`]).
     not_here: tokio::sync::watch::Sender<Vec<servers::keeping::NotHere>>,
@@ -1523,6 +1530,19 @@ pub struct NamingResource {
     pub app: String,
     pub kind: String,
     pub id: String,
+}
+
+/// How a retire this device's store carried out behind its answer ended
+/// ([`WorkspacesInner::retiring`]), as the app's next ask is answered.
+#[cfg(feature = "apps")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Retiring {
+    /// Its writes are being kept: the fields are not dropped yet.
+    Underway,
+    /// It landed: the fields are dropped, and the ask that hears so needs no work done.
+    Landed,
+    /// It was refused, with the reason the ask that hears it is refused with.
+    Refused(String),
 }
 
 /// A workspace this service left closed as it opened: the record it is kept in could not be
@@ -2000,6 +2020,8 @@ impl Workspaces {
                 person_names: std::sync::RwLock::default(),
                 web_ui: std::sync::RwLock::default(),
                 document_writes: tokio::sync::broadcast::channel(256).0,
+                #[cfg(feature = "apps")]
+                retiring: std::sync::Mutex::default(),
                 not_here: tokio::sync::watch::channel(Vec::new()).0,
                 agents_written: std::sync::Mutex::default(),
                 content: content::ContentSlot::default(),

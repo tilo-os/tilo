@@ -3,6 +3,7 @@
 // back. An app holds no store of its own, so an action that names many resources makes as many
 // trips; a trip that costs milliseconds makes an import of a few hundred rows take seconds.
 
+use tilo_broker_core::services::ResourceServices as _;
 use tilo_workspace_service::workspaces::fixtures;
 
 /// How many commands the trip is measured over.
@@ -113,4 +114,164 @@ async fn a_store_command_round_trip_to_the_workspace_store_is_a_local_trip() {
             );
         }))
         .await;
+}
+
+/// An app on a device that is not its workspace's host asks the store to drop the fields its
+/// build retired when it opens. That ask reaches the device's one store through the same dispatch
+/// as every store command, on the service's writes thread. The fields' documents are sealed to a
+/// group whose keys the key service is still founding, so the work waits at the keys; the app's
+/// command is answered all the same, and the retire lands once the keys are here.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one app's open on a member copy, from the record the earlier build wrote to the ask"
+)]
+async fn a_retire_away_from_the_workspace_host_is_answered_while_its_keys_are_founded() {
+    use tilo_workspace_service::workspaces::fixtures;
+
+    const APP: &str = "test.retiring";
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) =
+        fixtures::shared(serving_state.path(), "Retiring", 42).await;
+    let workspace = created.workspace.clone();
+    let member = fixtures::member_service(member_state.path(), device.clone()).await;
+    let copies = member.workspaces().clone();
+    copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    // The app runs in the workspace, and both devices judge its record kind: the host's store
+    // takes the earlier build's write, and the member copy's knows what the build retired.
+    let kind = fixtures::declare_naming_kind(serving.workspaces(), APP);
+    fixtures::declare_naming_kind(member.workspaces(), APP);
+    fixtures::runs_app(serving.workspaces(), &workspace, APP)
+        .await
+        .expect("the workspace runs the app");
+    let host = hex::encode(serving.workspaces().device_cert().user_public_key);
+    fixtures::write_store(
+        serving.workspaces(),
+        &workspace,
+        APP,
+        fixtures::names_content(
+            &kind,
+            "letter",
+            "name",
+            blake3::hash(b"kept").to_hex().as_str(),
+            collab_types::EVERY_MEMBER,
+            &host,
+        ),
+    )
+    .await
+    .expect("the earlier build's record is written");
+    // The copy reads the version the workspace runs before the app asks.
+    let surface = collab_types::app_surface::hash_of(APP).expect("the app has a surface");
+    let reading = copies.clone();
+    let id = tilo_server_protocol::WorkspaceId::parse(&workspace).unwrap();
+    tilo_test_env::within(
+        "the member copy reads the app the workspace runs",
+        async move {
+            loop {
+                let running = reading
+                    .copy_now(id)
+                    .is_some_and(|copy| copy.peer.running_surface(APP) == Some(surface));
+                if running {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
+    let services = member.workspaces().clone();
+    let cert = member.workspaces().device_cert().clone();
+    let caller =
+        tilo_actions::remote::Caller::authenticated(cert.user_public_key, cert.device_public_key)
+            .in_workspace(&workspace);
+    let context =
+        tilo_broker_core::services::ResourceRequestContext::authenticated(APP, &workspace, caller)
+            .of_app_process();
+    // The copy holds the record the earlier build wrote before the app asks to drop its field.
+    let get = || collab_types::store::wire::Command::Get {
+        kind: kind.clone(),
+        id: "letter".to_owned(),
+    };
+    tilo_test_env::within("the member copy holds the earlier build's record", async {
+        loop {
+            let read = services.command(&context, get()).await;
+            if matches!(
+                read,
+                Ok(collab_types::store::wire::Reply::Resource(Some(_)))
+            ) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let asked = || collab_types::store::wire::Command::Retire {
+        app: APP.to_owned(),
+        active_ids: Vec::new(),
+        active_names: Vec::new(),
+        retired: vec![("Kept.name".to_owned(), "f0001".to_owned())],
+        surface: Some(surface),
+        invoker: hex::encode(cert.user_public_key),
+    };
+    // The keys of the documents the retire writes are being founded: the work waits at the key
+    // service, as it does on a device the group has yet to let in.
+    let keys = fixtures::group_keys();
+    keys.hold_openings();
+    let began = std::time::Instant::now();
+    let answered = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        services.command(&context, asked()),
+    )
+    .await
+    .expect("the retire is answered while the app still waits")
+    .expect("the retire is taken");
+    assert!(
+        matches!(
+            answered,
+            collab_types::store::wire::Reply::Retire { waiting: true, .. }
+        ),
+        "the fields are not dropped yet: {answered:?}"
+    );
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(1),
+        "the answer waits for nothing the store is doing behind it: {began:?}"
+    );
+    // The retire is where the wait is: at the group's founding.
+    tilo_test_env::within(
+        "the retire waits at the group's founding",
+        keys.opening_waits(),
+    )
+    .await;
+    let again = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        services.command(&context, asked()),
+    )
+    .await
+    .expect("the app asks again without waiting for the first to land")
+    .expect("an ask already under way is taken");
+    assert!(
+        matches!(
+            again,
+            collab_types::store::wire::Reply::Retire { waiting: true, .. }
+        ),
+        "the first retire is carried out once, behind the answer: {again:?}"
+    );
+    // The keys arrive: the retire lands, and the app's next ask finds nothing left to drop.
+    keys.let_openings_go();
+    tilo_test_env::within("the retire lands behind the app's ask", async {
+        loop {
+            match services.command(&context, asked()).await {
+                Ok(collab_types::store::wire::Reply::Retire { waiting: false, .. }) => return,
+                Ok(_) => {}
+                Err(why) => panic!("the retire was refused: {why}"),
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    drop(serving);
 }
