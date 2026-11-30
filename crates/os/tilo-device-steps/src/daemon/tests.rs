@@ -1669,6 +1669,64 @@ fn account_create_device_identity_goes_through_onboarding_and_starts_fs() {
     }
 }
 
+/// `account create --identity device` on a machine that joined its person by a ticket: the
+/// account is that person's session there, with no onboarding pressed; a machine whose identity
+/// never certified its device key is refused.
+#[test]
+fn account_create_device_identity_on_a_joined_machine_is_its_persons_session() {
+    let create = || tilo_device_protocol::AccountCreate {
+        name: "me".into(),
+        kind: AccountKind::Headless,
+        owner: Owner::default(),
+        outputs: Vec::new(),
+        identity: false,
+        device_identity: true,
+    };
+    let joined = crate::apply::MachineIdentity {
+        person: true,
+        certified: true,
+    };
+    let mut apply = RecordingApply::default();
+    apply.machine = joined;
+    let mirror = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    apply.mirror = Some(mirror.clone());
+    let root = tempfile::tempdir().unwrap();
+    let mut daemon = Daemon::new(root.path(), Box::new(apply), None, BaseInfo::default());
+    let result: AccountCreateResult =
+        serde_json::from_value(daemon.call(create()).unwrap()).unwrap();
+    assert_eq!(
+        result.identity.map(|identity| identity.created),
+        Some(false)
+    );
+    assert!(
+        result
+            .actions
+            .contains(&Action::CompleteOnboarding { created: false })
+    );
+    assert!(
+        !mirror
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| call.contains("click_named")),
+        "nothing is pressed on a joined machine"
+    );
+
+    let mut half_made = RecordingApply::default();
+    half_made.machine = crate::apply::MachineIdentity {
+        person: true,
+        certified: false,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut daemon = Daemon::new(root.path(), Box::new(half_made), None, BaseInfo::default());
+    let error = daemon.call(create()).unwrap_err();
+    assert!(
+        matches!(error, DaemonError::DeviceIdentity { .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("never certified"), "{error}");
+}
+
 #[test]
 fn the_state_dump_says_whether_the_desktop_moves() {
     assert!(super::desktop_in_transition(

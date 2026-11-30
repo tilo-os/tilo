@@ -121,16 +121,20 @@ instead:
 tilo-vm account create me --headful --identity device
 ```
 
-Its session gets no `TILO_IDENTITY_ROOT`, so it shows the first-login
-onboarding a device shows, and the device presses through it by name (begin,
-the acknowledgements, create, skip the backup and tour, enter) the way a
-person's clicks would. Onboarding creates the identity and certifies the
-machine's device key, exactly as on a device; that certificate starts
-`fs.service`, which the create waits for. Nothing is minted or copied in. One
-account per VM can be its person, and only on a VM whose identity tree holds no
-one yet: the create refuses otherwise and never replaces or adopts an
-identity. Removing that account removes the account, not the machine's
-certificate; use a fresh VM for another person.
+Its session gets no `TILO_IDENTITY_ROOT`, so it reads the machine's own
+identity tree. A VM tilo-vm started has joined this computer's person as one
+of their devices, so the account is that person's session there, as their
+first login on a device they added is: nothing is pressed or minted. A VM that
+belongs to nobody yet (one registered by hand) shows the first-login
+onboarding instead, and the device presses through it by name (begin, the
+acknowledgements, create, skip the backup and tour, enter) the way a person's
+clicks would; onboarding creates the identity and certifies the machine's
+device key. Either way the certificate starts `fs.service`, which the create
+waits for. One account per VM can be its person, and never on a VM whose
+identity tree holds a person that did not certify its device key: the create
+never replaces an identity. Removing that account removes the account, not
+the machine's certificate. For another person beside the machine's, use a
+throwaway identity (`--identity`, above).
 
 A throwaway cannot use the shared `/var/lib/tilo` identity tree. Its device
 certificates expire after 24 hours; after expiry, remove and recreate the

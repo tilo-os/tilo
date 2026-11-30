@@ -5,7 +5,7 @@
 
 What a person does, on real booted boxes (tools/ci/e2e-remote.sh remote-programs makes the host):
 
-1. Box A is created from this tree's dev disk and its person made by onboarding, then branched
+1. Box A is created from this tree's dev disk and joins the host's person as its session, then branched
    into box B, a second certified device of the same person (as run.py's E01-E03).
 2. With Remote in front on A, its person saves B as one of their Tilo devices and asks Remote to
    read what only B has: its programs (the dev image installs glxgears) and the actions on its
@@ -101,7 +101,7 @@ class OpenRun(Run):
 
         threading.Thread(target=nudge, daemon=True).start()
         try:
-            self.step("P01", "Box A boots this tree's dev disk and its person is made by onboarding",
+            self.step("P01", "Box A boots this tree's dev disk, joins the host's person, and is their session",
                       lambda res: self.make_a(a, res))
             self.step("P02", "Box A is branched into box B, which A takes in; both on tilo-vm's network",
                       lambda res: self.branch(a, b, res), "P01")

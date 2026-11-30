@@ -6,7 +6,7 @@ controller over the live link between them.
 
 What a person does, on real booted boxes (tools/ci/e2e-remote.sh remote-use makes the host):
 
-1. Box A is created from this tree's dev disk and its person made by onboarding, then branched
+1. Box A is created from this tree's dev disk and joins the host's person as its session, then branched
    into box B, a second certified device of the same person (as run.py's E01-E03).
 2. Both boxes have the virtual camera "Tilo Remote Camera" the image creates at boot.
 3. The boxes get what a desk has: B a camera (a v4l2loopback device fed GStreamer's test
@@ -100,7 +100,7 @@ class UseRun(Run):
 
         threading.Thread(target=nudge, daemon=True).start()
         try:
-            self.step("U01", "Box A boots this tree's dev disk and its person is made by onboarding",
+            self.step("U01", "Box A boots this tree's dev disk, joins the host's person, and is their session",
                       lambda res: self.make_a(a, res))
             self.step("U02", "Box A is branched into box B, which A takes in; both on tilo-vm's network",
                       lambda res: self.branch(a, b, res), "U01")

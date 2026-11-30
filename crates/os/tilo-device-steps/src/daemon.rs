@@ -1454,8 +1454,10 @@ impl Daemon {
         })
     }
 
-    /// Only one account can be this VM's person, and only while the machine's identity tree holds
-    /// nobody else's identity: never replace or adopt one.
+    /// Only one account can be this VM's person. On a machine that already belongs to a person
+    /// (one that joined them by a ticket, as every VM tilo-vm starts does) the account is that
+    /// person's session there, as a person's first login on a device they added is; it never
+    /// replaces them, nor takes a half-made identity that never certified the machine.
     fn admit_device_identity(&mut self, name: &str) -> Result<(), DaemonError> {
         let refuse = |detail: String| DaemonError::DeviceIdentity {
             account: name.to_owned(),
@@ -1474,9 +1476,10 @@ impl Daemon {
         let ours = records
             .iter()
             .any(|record| record.device_identity && record.name == name);
-        if !ours && self.apply.machine_identity().person {
+        let machine = self.apply.machine_identity();
+        if !ours && machine.person && !machine.certified {
             return Err(refuse(
-                "this VM already holds an identity (/var/lib/tilo/user-identity), which an account never replaces or adopts".into(),
+                "this VM holds an identity (/var/lib/tilo/user-identity) that never certified its device key, which an account never replaces or adopts".into(),
             ));
         }
         Ok(())

@@ -5,10 +5,11 @@
 
 What a person does, on real booted boxes (tools/ci/e2e-remote.sh makes the host):
 
-1. Box A is created from this tree's dev disk and its person made the way a device's first
-   login makes one (`tilo-vm account create --identity device`). A is then branched into box B
+1. Box A is created from this tree's dev disk and joins the host's person as tilo-vm starts it
+   (the person says yes on their own shell); its account is that person's session there
+   (`tilo-vm account create --identity device`). A is then branched into box B
    (`tilo-vm vm branch`, which boots B once beside A to have it taken in), which comes up as
-   a new device of the same person. Box C is another person's. The boxes meet only on the
+   a new device of the same person. Box C's account is another person's (a throwaway identity). The boxes meet only on the
    network tilo-vm gives the VMs of one host (`tilolan0`, 198.18.0.0/16).
 2. On A, an agent adds A's MCP server carried to B (`tilo-runtime --connect --device B`);
    the scripted client (guest/agent.py, clientInfo `reviewer`) runs exactly that command.
@@ -516,7 +517,7 @@ class Run:
 
         threading.Thread(target=nudge, daemon=True).start()
         try:
-            self.step("E01", "Box A boots this tree's dev disk and its person is made by onboarding",
+            self.step("E01", "Box A boots this tree's dev disk, joins the host's person, and is their session",
                       lambda res: self.make_a(a, res))
             self.step("E02", "Box A is branched into box B, which A takes in; both on tilo-vm's network",
                       lambda res: self.branch(a, b, res), "E01")
@@ -593,7 +594,7 @@ class Run:
         status = self.identity(a)
         res.facts["identity"] = status
         if not (status.get("this_device") or {}).get("device"):
-            raise Failed(f"A's person has no certified device after onboarding: {status}")
+            raise Failed(f"A's person has no certified device after its first login: {status}")
 
     def log_server(self, box: Box) -> None:
         """Have `box` 's session log its MCP server and questions at debug from its next start
@@ -603,13 +604,15 @@ class Run:
             f"printf '[Service]\\nEnvironment=RUST_LOG={SERVER_LOG}\\n' > $d/90-e2e-server-log.conf && "
             "systemctl daemon-reload", timeout=60, check=False)
 
-    def make_person(self, box: Box, res: Result) -> None:
-        """The box's person, made by its first login's onboarding. On a slow box onboarding may
-        outlast tilo-vm's wait; the same create again carries on with it."""
+    def make_person(self, box: Box, res: Result, *identity: str) -> None:
+        """The box's person: by default the person the box joined as tilo-vm started it (the host's),
+        whose session its first login is. `identity` names another (`--identity` alone: a
+        throwaway person of the account's own). On a slow box the first login may outlast
+        tilo-vm's wait; the same create again carries on with it."""
         for attempt in range(1, 4):
             try:
                 box.vm.run("account", "create", SLOT, "--headful", "--outputs", f"{OUTPUT}@1",
-                           "--identity", "device", timeout=900, account=False)
+                           *(identity or ("--identity", "device")), timeout=900, account=False)
                 res.facts[f"onboarding_{box.letter}_attempts"] = attempt
                 return
             except VmError as exc:
@@ -2274,7 +2277,9 @@ class Run:
                     timeout=900)
         c.vm.vm_cmd("start", c.name, timeout=900)
         self.running.add("c")
-        self.make_person(c, res)
+        # Every box tilo-vm starts joins the host's person; C's account is another person's, a
+        # throwaway identity of its own.
+        self.make_person(c, res, "--identity")
         res.facts["lan"] = self.lan(c)
         self.ready(c, 300)
         sc = self.identity(c)

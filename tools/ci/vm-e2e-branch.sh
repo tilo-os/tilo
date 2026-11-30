@@ -89,7 +89,7 @@ if (( status != 0 )); then
   echo "== evidence: the host person's shell"
   { as_user tilo-control --socket "$TILO_HOST_CONTROL" raw '{"op":"list_targets","doing":"resolve"}' 2>&1 || true; } | head -c 6000
   echo "== evidence: the host person's daemon"
-  { grep -aE 'WARN|ERROR' "$work/tilo-runtime.log" | grep -av 'reportgen\|records' || true; } | tail -n 120 | cut -c1-600
+  { grep -aE 'WARN|ERROR' "$work/tilo-runtime.log" | grep -av 'reportgen\|records\|an app ended as it ran' || true; } | tail -n 120 | cut -c1-600
   for f in "$reports"/data/*-boot.txt "$reports"/data/*-session.txt "$reports"/data/*-session.log "$reports"/data/S03-box-person.txt "$reports"/data/*-actions.txt "$reports"/data/invoke-*.txt "$reports"/data/admission-*.txt; do
     [[ -f $f ]] || continue
     echo "== evidence: ${f##*/}"
