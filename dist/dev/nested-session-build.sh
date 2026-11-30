@@ -445,11 +445,12 @@ if [[ -n $program ]]; then
         echo "(an app's or the shared runtime's edit is the whole build's: \`cargo headless\` again)" >&2
         exit 1
     fi
-    if [[ -n $from_t || ${built#"$host_dir"/} == */* ]]; then
+    if [[ ${built#"$host_dir"/} == */* ]]; then
         build_piece "$found" 2>&1 | label "$found"
         [[ ${PIPESTATUS[0]} == 0 ]] || exit 1
+        [[ -z $pieces_from ]] || built=$(piece_dir "$found")/$program
     else
-        # Built here, the program alone: its piece's packages and features, so every unit is the
+        # The program alone: its piece's packages and features, so every unit is the
         # one the piece's build made, and only this binary is linked again, not its piece's others.
         # The program's own package is compiled unoptimised, as a `dev` build compiles it: a crate
         # the size of the session's takes a minute to optimise again after a one-line edit and a
@@ -472,10 +473,19 @@ if [[ -n $program ]]; then
             one+=(--config "profile.$profile.package.$own.opt-level=0"
                   --config "profile.$profile.package.$own.debug=\"line-tables-only\"")
         fi
-        cargo build --locked "${profile_args[@]}" "${one[@]}" 2>&1 | label "$found"
-        [[ ${PIPESTATUS[0]} == 0 ]] || exit 1
+        if [[ -n $from_t ]]; then
+            # On t the job runs in place in this session's own build there, which holds the
+            # piece's units from its first such job on: only the program's package compiles
+            # again. t lands the program in the checkout's own target directory.
+            t cargo build --locked "${profile_args[@]}" "${one[@]}" 2>&1 | label "$found"
+            [[ ${PIPESTATUS[0]} == 0 ]] || exit 1
+            built=$repo_root/target/${host_dir##*/}/${built#"$host_dir"/}
+        else
+            cargo build --locked "${profile_args[@]}" "${one[@]}" 2>&1 | label "$found"
+            [[ ${PIPESTATUS[0]} == 0 ]] || exit 1
+            [[ -z $pieces_from ]] || built=$(piece_dir "$found")/$program
+        fi
     fi
-    [[ -z $pieces_from ]] || built=$(piece_dir "$found")/$program
     for place in "$out/bin/$program" "$out/thin-app/$program"; do
         [[ -e $place ]] || continue
         cp -p "$built" "$place.swapping"
