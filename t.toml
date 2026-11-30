@@ -7479,6 +7479,30 @@ outputs = ["os/external-assets/cache/umu-proton-10.0-4.tar.gz", "os/external-ass
 default = false
 
 [[check]]
+name = "os-assets-runtimes-x86_64"
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
+# The language runtimes an image bakes when its apps name one (tools/apps/runtime_packages.sh's
+# runtime_package_asset): the payload's build reads them offline.
+run = "bash os/dev/cache-github-assets.sh bun-1.4.5-linux-x64.zip cpython-3.13.18-20261123-x86_64_v3-unknown-linux-gnu-install_only.tar.gz uv-x86_64-unknown-linux-gnu.tar.gz"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
+outputs = ["os/external-assets/cache/bun-1.4.5-linux-x64.zip", "os/external-assets/cache/cpython-3.13.18-20261123-x86_64_v3-unknown-linux-gnu-install_only.tar.gz", "os/external-assets/cache/uv-x86_64-unknown-linux-gnu.tar.gz"]
+default = false
+
+[[check]]
+name = "os-assets-runtimes-aarch64"
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
+# The language runtimes an image bakes when its apps name one (tools/apps/runtime_packages.sh's
+# runtime_package_asset): the payload's build reads them offline.
+run = "bash os/dev/cache-github-assets.sh bun-1.4.5-linux-aarch64.zip cpython-3.13.18-20261123-aarch64-unknown-linux-gnu-install_only.tar.gz uv-aarch64-unknown-linux-gnu.tar.gz"
+# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
+# node's architecture.
+requires = ["arch=any"]
+outputs = ["os/external-assets/cache/bun-1.4.5-linux-aarch64.zip", "os/external-assets/cache/cpython-3.13.18-20261123-aarch64-unknown-linux-gnu-install_only.tar.gz", "os/external-assets/cache/uv-aarch64-unknown-linux-gnu.tar.gz"]
+default = false
+
+[[check]]
 name = "os-assets-image-x86_64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh cosign-v2.5.2-linux-amd64"
@@ -7814,7 +7838,7 @@ on = ["schedule:15 */6 * * *", "idle", "stable"]
 # keeps an image break on main's board on a busy day, when t never has room for idle work.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh image payload {arch} /target/os/{arch}/payload"
-needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-{arch}", "os-chromium-{arch}"]
+needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-{arch}", "os-chromium-{arch}", "os-assets-runtimes-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
@@ -7827,7 +7851,7 @@ arch = ["x86_64", "aarch64"]
 name = "os-payload-release-{arch}"
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh image payload {arch} /target/os/{arch}/release-payload"
-needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}"]
+needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "os-assets-runtimes-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
 requires = ["arch={arch}", "disk-100g"]
