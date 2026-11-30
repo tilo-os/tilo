@@ -340,6 +340,16 @@ impl DaemonHost {
     }
 }
 
+impl Drop for DaemonHost {
+    /// A flow that fails prints the end of its server's own log: the server is a process of its
+    /// own, so nothing else of what it did reaches the test's output.
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("the server's log, its end:\n{}", self.log_tail(150));
+        }
+    }
+}
+
 /// The person's server, a machine started as one and signed in with a ticket their computer
 /// `desk` prints, as a deployment is: the ticket enters it into their own workspace
 /// `person_workspace`, which `desk_host` keeps, and lists it in the record of their devices.

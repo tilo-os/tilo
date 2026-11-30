@@ -57,6 +57,10 @@ impl Second {
         // The owner invites them into the workspace, and the link carries the invitation their
         // daemon redeems.
         let link = invitation_for(host, role, &second.person).await;
+        // A computer's session keeps the workspace it shows as one of the device's records, and
+        // the mount serves that workspace's tree. This computer runs no session, so the test
+        // keeps it as a session would, before the login that starts the part reading it.
+        second.show(host.workspace());
         second.tilo_until(&["login", &link], 90);
         second.workspace = host.workspace().to_owned();
         second
@@ -162,6 +166,31 @@ impl Second {
             .to_owned();
         second.person = person;
         second
+    }
+
+    /// Keep `workspace` as the one this computer's session shows, in the device record a mount
+    /// reads ([`tilo_session_client::device_records::SHOWN`]): the session of a computer that runs
+    /// one keeps it there, and this computer runs none.
+    fn show(&self, workspace: &str) {
+        let state = self
+            .env
+            .iter()
+            .find(|(name, _)| name == "XDG_STATE_HOME")
+            .map(|(_, value)| PathBuf::from(value))
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap_or_default())
+            });
+        let records = state.join("tilo").join("device").join("records");
+        std::fs::create_dir_all(&records).expect("the device's records");
+        std::fs::write(
+            records.join(format!(
+                "{}.json",
+                tilo_session_client::device_records::SHOWN
+            )),
+            serde_json::to_vec(&serde_json::json!({ "active": workspace }))
+                .expect("the shown workspace encodes"),
+        )
+        .expect("the device keeps what its session shows");
     }
 
     /// [`Self::run`], asked again until it answers successfully or `within` seconds pass: a
