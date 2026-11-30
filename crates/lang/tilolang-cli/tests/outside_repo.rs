@@ -4,6 +4,13 @@
 //! from Tilo's components, whose buttons run the package's actions, and whose steps are in the
 //! resource's history and taken back by undo.
 //!
+//! The release then takes the journey an external developer takes: `tilolang package --out dist`
+//! signs the release beside the package, `apply` proves the namespace, the registry owner approves
+//! it, `publish` puts it in the review queue, and a device installs the package the registry
+//! serves once the owner has reviewed it. The registry is a real `registry-server` on loopback,
+//! so the only parts of publishing to `apps.tilo.so` this does not exercise are the public DNS
+//! lookup and the owner's review itself.
+//!
 //! The package's Rust crate is a Cargo workspace of its own, so the checkout's SDK must carry
 //! everything Cargo only reads from the root workspace (the SDK's `[patch.crates-io]`, the
 //! toolchain, a lock file with tested versions).
@@ -38,10 +45,11 @@ const RUST_APP_ID: &str = "com.example.tally";
 /// its own, outside any checkout. `tilolang build` compiles the crate to wasm and signs it into
 /// the package's `.tapp`; the package installed from that `.tapp` opens in a window whose board the
 /// crate draws from Tilo's own components, its buttons run the package's actions (one asking the
-/// crate's op), each step is in the tally's history, and undo takes the steps back.
+/// crate's op), each step is in the tally's history, and undo takes the steps back. The release
+/// then publishes to a registry and installs from what the registry serves.
 #[test]
 #[ignore = "builds a package's Rust crate for wasm outside the workspace; the sdk-linux check runs it"]
-fn a_package_carrying_rust_builds_installs_and_its_steps_undo() {
+fn a_package_carrying_rust_builds_releases_publishes_and_installs() {
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(3)
@@ -92,6 +100,24 @@ fn a_package_carrying_rust_builds_installs_and_its_steps_undo() {
     );
 
     its_steps_undo(bundle);
+
+    // The release: `tilolang package --out dist` signs the package into `dist/`, where `publish`
+    // uploads it from.
+    let release = release(&app);
+    let public_key = verify_package(&app, &release);
+    let registry = publish_for_review(&app, &release, &public_key);
+
+    // The owner approves the release; the registry serves it, and a device installs the package
+    // from what it served.
+    let served = registry.serve_approved(
+        RUST_APP_ID,
+        &std::fs::read(&release).expect("the release bytes"),
+    );
+    let installed_from_registry = installed_from_bytes(&app, &served);
+    assert!(
+        tilolang_tilo::tilolang::meta::rust_from_wasm(&installed_from_registry.wasm).is_some(),
+        "the package the registry served carries the crate"
+    );
 }
 
 /// The installed package `bundle` in a window: the crate's board runs the package's actions,
@@ -197,16 +223,16 @@ fn its_steps_undo(bundle: tilolang_tilo::bundle::Bundle) {
 /// an install unpacks it, read back as the bundle a tilolang host runs.
 #[cfg(test)]
 fn installed(app: &Path, tapp: &Path) -> tilolang_tilo::bundle::Bundle {
-    let public_key = json_result(
-        tilo_app(app).args(["keys", "show", "--json"]),
-        "tilolang keys show",
-    )["public_key"]
-        .as_str()
-        .expect("public key")
-        .to_owned();
-    let file = std::fs::File::open(tapp).expect("open the package");
+    installed_from_bytes(app, &std::fs::read(tapp).expect("read the package"))
+}
+
+/// [`installed`], from the bytes a registry serves: the same verification and unpack an install
+/// does, whatever the package came in.
+#[cfg(test)]
+fn installed_from_bytes(app: &Path, tapp: &[u8]) -> tilolang_tilo::bundle::Bundle {
+    let public_key = publisher_key(app);
     let mut blobs = std::collections::BTreeMap::new();
-    let package = tilo_app_package::tapp::read(std::io::BufReader::new(file), &mut blobs)
+    let package = tilo_app_package::tapp::read(std::io::Cursor::new(tapp), &mut blobs)
         .expect("the package decodes and its hashes hold");
     let key: [u8; 32] = hex::decode(&public_key)
         .expect("hex key")
@@ -222,6 +248,134 @@ fn installed(app: &Path, tapp: &Path) -> tilolang_tilo::bundle::Bundle {
     let _ = std::fs::remove_dir_all(&unpacked);
     tilo_app_package::unpack(&package.meta, &blobs, &unpacked).expect("unpack the payload");
     tilolang_tilo::bundle::Bundle::read(&unpacked).expect("the payload is a tilolang package")
+}
+
+/// The public half of the throwaway key the app signs with.
+#[cfg(test)]
+fn publisher_key(app: &Path) -> String {
+    json_result(
+        tilo_app(app).args(["keys", "show", "--json"]),
+        "tilolang keys show",
+    )["public_key"]
+        .as_str()
+        .expect("public key")
+        .to_owned()
+}
+
+/// `tilolang package APP --out dist`: the signed release, beside the package's sources, that
+/// `tilolang publish` uploads.
+#[cfg(test)]
+fn release(app: &Path) -> PathBuf {
+    run(
+        tilo_app(app)
+            .arg("package")
+            .arg(app)
+            .arg("--out")
+            .arg(app.join("dist")),
+        "tilolang package --out dist",
+    );
+    let mut packages: Vec<PathBuf> = std::fs::read_dir(app.join("dist"))
+        .expect("the release lands in dist/")
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "tapp")
+        })
+        .collect();
+    assert_eq!(packages.len(), 1, "one release in dist/: {packages:?}");
+    packages.pop().expect("the release")
+}
+
+/// The release decodes whole, carries every payload blob, and is signed by the publisher key under
+/// the package's id. Returns the key's public half.
+#[cfg(test)]
+fn verify_package(app: &Path, package: &Path) -> String {
+    let public_key = publisher_key(app);
+    let file = std::fs::File::open(package).expect("open the package");
+    let mut blobs = std::collections::BTreeMap::new();
+    let tapp = tilo_app_package::tapp::read(std::io::BufReader::new(file), &mut blobs)
+        .expect("the package decodes and its hashes hold");
+    assert!(
+        tapp.missing().is_empty(),
+        "a full package carries its payload"
+    );
+    let key: [u8; 32] = hex::decode(&public_key)
+        .expect("hex key")
+        .try_into()
+        .expect("32-byte key");
+    match tilo_app_package::verify(&tapp.meta, &[key]) {
+        tilo_app_package::Verification::Trusted { manifest } => {
+            assert_eq!(manifest.package.id, RUST_APP_ID);
+        }
+        other => panic!("the package does not verify under its publisher key: {other:?}"),
+    }
+    public_key
+}
+
+/// `apply`, the owner's approval of the publisher, `publish`: the release reaches the registry's
+/// review queue and nothing is public yet. Returns the registry that holds it.
+#[cfg(test)]
+fn publish_for_review(app: &Path, package: &Path, public_key: &str) -> registry::Local {
+    let registry = registry::Local::start(&app.join("target/registry"));
+    let url = registry.url();
+    let publish = || {
+        let mut publish = tilo_app(app);
+        // The package runs on every architecture the manifest names, so a release names the one
+        // this computer is publishing for.
+        publish
+            .args(["publish", "--json", "--registry", &url])
+            .arg("--arch")
+            .arg(std::env::consts::ARCH);
+        publish
+    };
+
+    let refused = publish().output_locked().expect("run tilolang publish");
+    assert!(
+        !refused.status.success(),
+        "a key with no approved namespace published"
+    );
+
+    registry.prove("_tilo-publisher.example.com", public_key);
+    let applied = json_result(
+        tilo_app(app).args([
+            "apply",
+            "--json",
+            "--domain",
+            "example.com",
+            "--contact",
+            "dev@example.com",
+            "--registry",
+            &url,
+        ]),
+        "tilolang apply",
+    );
+    assert_eq!(applied["status"], "pending", "{applied}");
+    registry.approve(public_key);
+    let status = json_result(
+        tilo_app(app).args(["apply", "--status", "--json", "--registry", &url]),
+        "tilolang apply --status",
+    );
+    assert_eq!(status["status"], "approved", "{status}");
+
+    let published = json_result(&mut publish(), "tilolang publish");
+    let builds = published["published"].as_array().expect("published builds");
+    let [build] = builds.as_slice() else {
+        panic!("one build published: {published}");
+    };
+    assert_eq!(build["package_id"], RUST_APP_ID, "{published}");
+    assert!(
+        build["entry"]
+            .as_str()
+            .is_some_and(|entry| !entry.is_empty()),
+        "the release names what it opens: {published}"
+    );
+    assert_eq!(
+        build["package"].as_str().map(Path::new),
+        Some(package),
+        "publish takes what dist/ holds: {published}"
+    );
+    registry.awaits_review(RUST_APP_ID, &std::fs::read(package).expect("package bytes"));
+    registry
 }
 
 /// The window and its instance answer each other and the layouts that follow, as a live window
@@ -345,5 +499,199 @@ impl OutsideDir {
 impl Drop for OutsideDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod registry {
+    use std::collections::BTreeMap;
+    use std::io::{Read as _, Write as _};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+
+    use registry_server::applications::{self, ProofSource};
+    use registry_server::serve::ServeOptions;
+    use registry_server::{AppState, ServerIdentity, Storage, bind_and_run};
+
+    /// The DNS TXT records a namespace proof reads, as the owner of `example.com` would publish
+    /// them.
+    #[derive(Clone, Default)]
+    struct Records(Arc<Mutex<BTreeMap<String, Vec<String>>>>);
+
+    impl ProofSource for Records {
+        fn txt_records(&self, name: &str) -> Result<Vec<String>, String> {
+            Ok(self
+                .0
+                .lock()
+                .map_err(|_| "poisoned".to_owned())?
+                .get(name)
+                .cloned()
+                .unwrap_or_default())
+        }
+
+        fn https_text(&self, _url: &str) -> Result<String, String> {
+            Err("404".into())
+        }
+    }
+
+    /// A registry on loopback, served from a thread of its own until the test process ends.
+    pub struct Local {
+        address: SocketAddr,
+        storage: Storage,
+        records: Records,
+    }
+
+    impl Local {
+        pub fn start(dir: &Path) -> Self {
+            let _ = std::fs::remove_dir_all(dir);
+            let storage = Storage::open(dir).expect("registry storage");
+            let records = Records::default();
+            let state = AppState::with_proof_source(
+                storage.clone(),
+                ServerIdentity {
+                    // The owner's key only signs what review approves.
+                    owner_pubkey_hex: "01".repeat(32),
+                    name: "journey registry".into(),
+                    description: "a registry the developer journey publishes to".into(),
+                    base_url: "https://apps.example".into(),
+                },
+                ServeOptions::default(),
+                Arc::new(records.clone()),
+            );
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("registry runtime");
+                runtime.block_on(async move {
+                    let bound =
+                        bind_and_run(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0), state)
+                            .await
+                            .expect("bind the registry");
+                    sender.send(bound).expect("report the address");
+                    std::future::pending::<()>().await;
+                });
+            });
+            let address = receiver.recv().expect("the registry starts");
+            Self {
+                address,
+                storage,
+                records,
+            }
+        }
+
+        pub fn url(&self) -> String {
+            format!("http://{}", self.address)
+        }
+
+        /// Publish `tilo-publisher=<key>` at the TXT record `name`.
+        pub fn prove(&self, name: &str, public_key: &str) {
+            self.records.0.lock().expect("records").insert(
+                name.to_owned(),
+                vec![registry_types::application::proof_token(public_key)],
+            );
+        }
+
+        pub fn approve(&self, public_key: &str) {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_secs();
+            applications::approve(&self.storage, public_key, "owner", now, &self.records)
+                .expect("the owner approves the application");
+        }
+
+        /// One request waits for review, naming exactly `package`; the catalogue does not list the
+        /// app and the upload is not served.
+        pub fn awaits_review(&self, package_id: &str, package: &[u8]) {
+            let pending = self.storage.load_pending_submissions().expect("pending");
+            let [submission] = pending.as_slice() else {
+                panic!("expected one request awaiting review, got {pending:?}");
+            };
+            assert_eq!(submission.change.entry.package_id, package_id);
+            let reviewed = registry_server::review_entry_bytes(
+                &self.storage,
+                &submission.change.entry,
+                registry_server::InspectionPolicy::default(),
+            )
+            .expect("review reads the uploaded package");
+            assert!(
+                reviewed
+                    .iter()
+                    .any(|(_, bytes)| bytes.as_slice() == package),
+                "review reads the exact package dist/ holds"
+            );
+            let client = app_registry::publisher::RegistryClient::new(&self.url()).expect("client");
+            assert!(
+                client
+                    .entry(package_id)
+                    .expect("read the catalogue")
+                    .is_none(),
+                "nothing is public before the owner reviews it"
+            );
+            let digest = blake3::hash(package).to_hex();
+            assert_eq!(
+                self.get(&format!("/artifacts/{digest}.tapp")).0,
+                404,
+                "the upload is not served before review"
+            );
+        }
+
+        /// The owner approves the release awaiting review, naming `package_id`; then the registry
+        /// serves exactly the bytes it was handed, which a device installs from.
+        pub fn serve_approved(&self, package_id: &str, package: &[u8]) -> Vec<u8> {
+            let pending = self.storage.load_pending_submissions().expect("pending");
+            let [submission] = pending.as_slice() else {
+                panic!("expected one request awaiting review, got {pending:?}");
+            };
+            assert_eq!(submission.change.entry.package_id, package_id);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_secs();
+            registry_server::submission_review::approve(
+                &self.storage,
+                submission,
+                "owner",
+                "the journey's release",
+                now,
+                registry_server::InspectionPolicy::default(),
+            )
+            .expect("the owner approves the release");
+            let digest = blake3::hash(package).to_hex();
+            let (status, served) = self.get(&format!("/artifacts/{digest}.tapp"));
+            assert_eq!(
+                status, 200,
+                "the approved release is served at its content address"
+            );
+            assert_eq!(served, package, "the registry serves the exact release");
+            served
+        }
+
+        /// The HTTP status and body an anonymous GET of `path` answers with.
+        fn get(&self, path: &str) -> (u16, Vec<u8>) {
+            let mut stream = TcpStream::connect(self.address).expect("connect");
+            write!(
+                stream,
+                "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                self.address
+            )
+            .expect("request");
+            let mut response = Vec::new();
+            let _ = stream.read_to_end(&mut response);
+            let split = response
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .unwrap_or_else(|| panic!("no HTTP headers in {response:?}"));
+            let head = String::from_utf8_lossy(&response[..split]);
+            let status = head
+                .split_whitespace()
+                .nth(1)
+                .and_then(|code| code.parse().ok())
+                .unwrap_or_else(|| panic!("no HTTP status in {head:?}"));
+            (status, response[split.saturating_add(4)..].to_vec())
+        }
     }
 }
