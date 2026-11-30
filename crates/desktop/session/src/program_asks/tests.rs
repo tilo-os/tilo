@@ -764,7 +764,7 @@ async fn an_apps_network_question_is_asked_in_its_workspace_and_allowed() {
     let asked = device.asked().await;
     assert_eq!(device.raised_in(), ["tube"]);
     assert_eq!(
-        asked.name, "Allow",
+        asked.facts.name, "Allow",
         "the person's yes is the permission it is, never the call's own `answer`"
     );
     let sites = asked.facts.facts.iter().skip(1).count();
