@@ -1402,6 +1402,15 @@ fn an_app_opened_in_a_joined_workspace_opens_there() {
         until(&mut session, "the daemon holds the workspace", |session| {
             session.held_workspaces().contains(&joined)
         });
+        // The shell shows it once the person's list names it and the daemon holds it: going to a
+        // workspace is the shell's own act on one it shows.
+        until(&mut session, "the shell shows the workspace", |session| {
+            session.handle().read(|tree| {
+                tree.workspaces
+                    .iter()
+                    .any(|held| held.id().to_string() == joined)
+            })
+        });
         invoke(
             &mut session,
             CHROME_RESOURCE,
