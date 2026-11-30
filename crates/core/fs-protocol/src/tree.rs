@@ -77,6 +77,16 @@ pub fn listed_chunks<D: ReadDoc>(doc: &D) -> Vec<TreeChunk> {
     listed
 }
 
+/// Whether the tree's own record `doc` lists `chunk`: one key looked up, where
+/// [`listed_chunks`] reads every chunk the tree has.
+#[must_use]
+pub fn lists_chunk<D: ReadDoc>(doc: &D, chunk: TreeChunk) -> bool {
+    chunk >= FIRST_TREE_CHUNK
+        && doc
+            .obj_at(&ROOT, CHUNKS_KEY, ObjType::Map)
+            .is_some_and(|chunks| matches!(doc.get(&chunks, chunk.to_string()), Ok(Some(_))))
+}
+
 /// List `chunk` in the tree's own record `doc`; whether it was not listed yet.
 ///
 /// # Errors

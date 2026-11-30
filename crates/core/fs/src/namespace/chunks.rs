@@ -187,7 +187,10 @@ impl Chunks {
                 },
             );
         }
-        if list && !fs_protocol::tree::listed_chunks(&*self.index).contains(&chunk) {
+        // Looked up as the record holds it now, merges of other devices' listings included: a
+        // node is made in the chunk on every create, and reading every chunk the tree lists for
+        // each would cost the tree's size per file.
+        if list && !fs_protocol::tree::lists_chunk(&*self.index, chunk) {
             // Listing a chunk writes the tree's own record's `chunks` map, which its founding
             // stood up: this device's pending edits are named as the mount's first, so the
             // listing is the one change it is.
@@ -567,5 +570,60 @@ fn map_object(doc: &AutoCommit, parent: &ObjId, key: &str) -> Option<ObjId> {
     match doc.get(parent, key) {
         Ok(Some((Value::Object(ObjType::Map), id))) => Some(id),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        reason = "a test failing is its assertion failing"
+    )]
+
+    use super::*;
+    use crate::namespace::MountAuthor;
+
+    /// The tree's own record as a fresh mount founds it, with no chunks yet.
+    fn founded() -> Chunks {
+        let index =
+            super::super::started_from(super::super::founding_document(MountAuthor::UNSHARED, 0));
+        Chunks::new(index, None, MountAuthor::UNSHARED.to_owned())
+    }
+
+    /// A chunk is listed once, by whoever lists it first: a node made in a chunk this mount
+    /// listed, or another device listed and this one merged, writes no listing of it again,
+    /// and a chunk nobody listed yet is listed by the node made in it.
+    #[test]
+    fn a_chunk_is_listed_once_whoever_listed_it() {
+        let mut here = founded();
+        let mut there = here.clone();
+        there
+            .index_mut()
+            .set_actor(automerge::ActorId::from(b"there".as_slice()));
+
+        here.chunk_or_new(1, true).unwrap();
+        here.index_mut().commit();
+        here.chunk_or_new(1, true).unwrap();
+        assert_eq!(here.index().pending_ops(), 0, "its own listing is read");
+
+        // Another device lists chunk 2 meanwhile, and this one takes its change in.
+        there.chunk_or_new(2, true).unwrap();
+        there.index_mut().commit();
+        tilo_automerge::ApplyIncoming::merge_incoming(&mut **here.index_mut(), there.index_mut())
+            .unwrap();
+        here.chunk_or_new(2, true).unwrap();
+        assert_eq!(
+            here.index().pending_ops(),
+            0,
+            "a listing merged from another device is read"
+        );
+
+        here.chunk_or_new(3, true).unwrap();
+        assert!(here.index().pending_ops() > 0, "a new chunk is listed");
+        assert!(fs_protocol::tree::lists_chunk(&**here.index(), 3));
+        assert_eq!(
+            fs_protocol::tree::listed_chunks(&**here.index()),
+            vec![1, 2, 3]
+        );
     }
 }
