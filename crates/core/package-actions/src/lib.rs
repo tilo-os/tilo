@@ -1400,6 +1400,7 @@ fn collect(
             runtime_bundle::gc::Kept::Leased => "installed within the grace period",
             runtime_bundle::gc::Kept::InUse => "a running app has it mounted",
             runtime_bundle::gc::Kept::Launching => "an app launched on it holds it",
+            runtime_bundle::gc::Kept::Underlies => "a runtime that stays runs on it",
         };
         said.line(format!("kept     : runtime {version} ({why})"));
     }

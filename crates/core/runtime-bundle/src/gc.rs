@@ -59,6 +59,9 @@ pub enum Kept {
     /// A launch holds it, from choosing it until its sandbox exits; it may
     /// not have mounted it yet.
     Launching,
+    /// A runtime that stays runs on it: a language runtime's thin binary links this exact Tilo
+    /// runtime build ([`crate::linked_for`]), and is nothing without it.
+    Underlies,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -297,8 +300,10 @@ impl BundleRoot {
         let named = references()?;
         let holds = in_use();
         out.swept_bytes = self.sweep_leftovers(&holds, options.dry_run)?;
+        let bundles = self.bundles()?;
         let mut leaving = Vec::new();
-        for (version, path) in self.bundles()? {
+        let mut judged = Vec::new();
+        for (version, path) in bundles {
             let kept = if named.contains(&version) {
                 Some(Kept::Referenced)
             } else if self.is_pinned(&version) {
@@ -313,6 +318,27 @@ impl BundleRoot {
             } else {
                 None
             };
+            judged.push((version, path, kept));
+        }
+        // The Tilo runtime builds the language runtimes that stay were linked against stay with
+        // them: removing one would leave a kept language runtime that no longer starts.
+        let underlying: BTreeSet<String> = judged
+            .iter()
+            .filter(|(_, _, kept)| kept.is_some())
+            .filter_map(|(version, _, _)| {
+                crate::linked_build(&format!("runtime/{version}")).map(str::to_owned)
+            })
+            .collect();
+        for (version, path, kept) in judged {
+            let kept = kept.or_else(|| {
+                crate::split_abi_version(&version)
+                    .is_some_and(|(_, digest)| {
+                        underlying
+                            .iter()
+                            .any(|build| digest.starts_with(build.as_str()))
+                    })
+                    .then_some(Kept::Underlies)
+            });
             match kept {
                 Some(why) => out.kept.push((version, why)),
                 None => leaving.push((version, tree_size(&path))),
@@ -589,6 +615,36 @@ mod tests {
         root.bundle(version)
             .join(crate::BUNDLE_MANIFEST_FILENAME)
             .exists()
+    }
+
+    #[test]
+    fn the_tilo_runtime_a_kept_language_runtime_links_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = BundleRoot::new(dir.path());
+        let linked = "2026.07+native.a9045ecdac74b49ecb601680ba2382ea";
+        let other = "2026.07+native.ffff0000ffff0000cb601680ba2382ea";
+        let language = "0.1.0+tilolang.5f2b0b20e6f7171e.a9045ecdac74b49e";
+        for version in [linked, other, language] {
+            bundle(&root, version, 10);
+        }
+        root.pin(language).unwrap();
+        // An app installed now names a runtime this device does not have: nothing names the
+        // build the pinned language runtime runs on.
+        let collected = root
+            .collect(&refs(&["2026.07"]), &nothing_held, options())
+            .unwrap();
+        assert!(selectable(&root, language) && selectable(&root, linked));
+        assert!(
+            collected
+                .kept
+                .contains(&(linked.to_owned(), Kept::Underlies)),
+            "{collected:?}"
+        );
+        assert_eq!(collected.removed, vec![(other.to_owned(), 24)]);
+        // Once the language runtime goes, so may the build under it.
+        root.unpin(language).unwrap();
+        let collected = root.collect(&refs(&[]), &nothing_held, options()).unwrap();
+        assert!(!selectable(&root, linked), "{collected:?}");
     }
 
     #[cfg(unix)]
