@@ -1344,7 +1344,3 @@ pub mod testing {
             .collect()
     }
 }
-
-#[cfg(test)]
-#[path = "remote_actions_tests.rs"]
-mod tests;

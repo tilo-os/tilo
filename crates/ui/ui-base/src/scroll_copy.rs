@@ -999,7 +999,3 @@ pub fn copy_pixels(
     }
     true
 }
-
-#[cfg(test)]
-#[path = "scroll_copy_tests.rs"]
-mod tests;

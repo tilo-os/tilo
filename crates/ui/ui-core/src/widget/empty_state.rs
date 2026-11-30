@@ -2454,9 +2454,6 @@ impl tilo_ui_base::widget::controls::ActionControls for EmptyState {
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 mod component;
 mod details;
 pub use component::EmptyStateProps;

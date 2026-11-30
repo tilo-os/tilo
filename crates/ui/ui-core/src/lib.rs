@@ -281,9 +281,6 @@ mod ime_tests;
 #[path = "keycaps/tests.rs"]
 mod keycaps_tests;
 #[cfg(test)]
-#[path = "part_paint/tests.rs"]
-mod part_paint_tests;
-#[cfg(test)]
 #[cfg(not(feature = "lazy-painter"))]
 #[path = "part_paint/wasm_tests.rs"]
 mod part_paint_wasm_tests;

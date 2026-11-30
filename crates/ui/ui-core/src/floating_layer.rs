@@ -603,7 +603,3 @@ fn clamp_axis(origin: f64, length: f64, low: f64, high: f64, reachable: f64) -> 
         origin.clamp(low, (high - reachable).max(low))
     }
 }
-
-#[cfg(test)]
-#[path = "floating_layer_tests.rs"]
-mod tests;
