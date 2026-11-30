@@ -468,6 +468,10 @@ await tab.navigate(site);
 await keepRecoveryWords(tab, 'setup 7: founded');
 await makePrompt(tab);
 const promptD = await copy(tab, 'first-screen-agent');
+// The page makes the next code beside the copy, and the expired screen the
+// reload shows is that one: a slow host makes it after the copy returns, so the
+// walk waits for it to be kept before the code it replaces runs out.
+await until(tab, `JSON.parse(localStorage.getItem('tilo-setup') ?? 'null')?.offer`, stepLimit(3));
 // The code's ten minutes pass while the tab is closed: kept as having run out.
 await tab.evaluate(`(() => { const s = JSON.parse(localStorage.getItem('tilo-setup')); s.code.expiresAt = Date.now() - 1000; localStorage.setItem('tilo-setup', JSON.stringify(s)); })()`);
 await reload(tab);
