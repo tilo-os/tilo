@@ -68,6 +68,13 @@ pub fn hang_bound() -> Duration {
 /// its reason, however much of its test's patience the setup before it spent.
 const RUNNER_GIVES_UP: Duration = Duration::from_secs(470);
 
+/// When nextest kills a test under the ci profile: sixteen periods of thirty seconds.
+const RUNNER_KILLS: Duration = Duration::from_secs(480);
+
+/// How long before [`RUNNER_KILLS`] a blocking read gives up, so its panic is written before the
+/// process dies.
+const LAST_WORDS: Duration = Duration::from_secs(2);
+
 pub fn hang_deadline() -> Instant {
     let now = Instant::now();
     let suites = now
@@ -76,6 +83,21 @@ pub fn hang_deadline() -> Instant {
     started()
         .and_then(|started| started.checked_add(RUNNER_GIVES_UP))
         .map_or(suites, |killed| suites.min(killed))
+}
+
+/// How long a blocking read started now may take: the suite's bound, ending just before the runner
+/// kills this test. A socket read or a receive bounded by this fails with what it waited for, where
+/// one bounded by [`hang_bound`] alone and started late dies with the process and says nothing.
+/// It ends after [`hang_deadline`]: a wait that ran out there still reads what its report says.
+pub fn hang_left() -> Duration {
+    let now = Instant::now();
+    let suites = now
+        .checked_add(hang_bound())
+        .expect("the hang bound fits in an Instant");
+    let read_until = started()
+        .and_then(|started| started.checked_add(RUNNER_KILLS.saturating_sub(LAST_WORDS)))
+        .map_or(suites, |killed| suites.min(killed));
+    left(read_until)
 }
 
 /// The time a wait started now may take: the suite's bound, no more than what is left of what the

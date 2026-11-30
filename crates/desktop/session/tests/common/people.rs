@@ -1484,7 +1484,7 @@ impl Device {
     pub fn daemon_workspace(&self) -> String {
         let stream = UnixStream::connect(self.native_socket()).expect("the daemon answers");
         stream
-            .set_read_timeout(Some(tilo_test_env::hang_bound()))
+            .set_read_timeout(Some(tilo_test_env::hang_left()))
             .expect("a read bound");
         writeln!(&stream, "{}", json!({"native": "status"})).expect("the status is asked");
         let mut line = String::new();
@@ -2255,6 +2255,21 @@ impl Device {
                 "TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE",
                 &super::dev_apps::runtimes().trusted,
             );
+            // It seeds the development session's apps it installed, not the whole set: a session
+            // asked to seed an app its store lacks seeds none, and a test that installed one app
+            // ([`Self::install_named_apps`]) would find nothing of it published on this device.
+            let installed =
+                app_catalogue::apps::read(&package_store::Catalog::at(self.store(), None))
+                    .unwrap_or_else(|error| {
+                        panic!("{}'s installed apps read: {error}", self.label)
+                    });
+            let seeded: Vec<&str> = tilo_session::seeded_apps::APPS
+                .into_iter()
+                .filter(|app| installed.iter().any(|one| one.app_id.as_str() == *app))
+                .collect();
+            if !seeded.is_empty() {
+                command.env(tilo_session::seeded_apps::SEED_APPS_ENV, seeded.join(" "));
+            }
         }
         command.args([
             "--backend",
@@ -2389,7 +2404,7 @@ impl Device {
         let Some(told) = self.announced.take() else {
             return;
         };
-        match told.recv_timeout(tilo_test_env::hang_bound()) {
+        match told.recv_timeout(tilo_test_env::hang_left()) {
             Ok(true) => {}
             Ok(false) | Err(_) => panic!(
                 "{}'s session never opened its control socket:\n{}",
@@ -2420,7 +2435,9 @@ impl Device {
         });
         // A request that asks the shell to hold its answer (`wait_ms`) is answered when what it
         // waits for happens: the read outlives that wait by the suite's hang bound, so a shell still
-        // waiting for a change is waited for rather than reported as one that did not answer.
+        // waiting for a change is waited for rather than reported as one that did not answer. No
+        // read outlives what the runner leaves this test: one that would says what it asked
+        // before the runner kills the test silently.
         let held = request
             .get("wait_ms")
             .or_else(|| request.pointer("/message/Invoke/wait_ms"))
@@ -2429,7 +2446,10 @@ impl Device {
             .and_then(Value::as_u64)
             .map_or(Duration::ZERO, Duration::from_millis);
         stream
-            .set_read_timeout(Some(held.saturating_add(tilo_test_env::hang_bound())))
+            .set_read_timeout(Some(
+                held.saturating_add(tilo_test_env::hang_bound())
+                    .min(tilo_test_env::hang_left()),
+            ))
             .expect("a read timeout");
         stream
             .write_all(format!("{request}\n").as_bytes())
@@ -2971,7 +2991,7 @@ impl Device {
         std::thread::spawn(move || {
             let stream = UnixStream::connect(&control).expect("the control socket");
             stream
-                .set_read_timeout(Some(tilo_test_env::hang_bound()))
+                .set_read_timeout(Some(tilo_test_env::hang_left()))
                 .expect("a read timeout");
             writeln!(&stream, "{asked}").expect("the socket reads");
             let mut line = String::new();
@@ -3089,8 +3109,9 @@ impl Device {
     ) -> Value {
         // A step is answered by a session on a machine shared with every other check: how long
         // its person waits is the suite's hang bound, never a shorter deadline that calls the
-        // step unanswered while it is still running.
-        let patience = u32::try_from(tilo_test_env::hang_bound().as_millis()).unwrap_or(u32::MAX);
+        // step unanswered while it is still running, and never past what the runner leaves the
+        // test, which would kill it without a word of what it waited for.
+        let patience = u32::try_from(tilo_test_env::hang_left().as_millis()).unwrap_or(u32::MAX);
         let request = super::invocation(target, args, None, follow.then_some(patience));
         let invocation = request.invocation;
         let RemoteActionMessage::Receipt(receipt) =

@@ -31,21 +31,39 @@ use tilo_server_protocol::workspaces::Role;
 
 /// The app whose task the step makes.
 pub(crate) const APP: &str = "so.tilo.tasks";
+/// What the kinds of the app's resources start with.
+const KINDS: &str = "tl.so.tilo.tasks";
 /// The kind a task of the app is published under.
 const TASK: &str = "tl.so.tilo.tasks.Task";
 /// The task the agent's step makes.
 const TITLE: &str = "Book the ferry";
 
 /// The titles of the tasks `device` reads in the workspace's Tasks, each once, in the order its
-/// session lists them.
+/// session lists them. A task is known by its kind, whoever publishes it: Tasks' own instance (a
+/// window, or one an agent started without one) lists its tasks among its rows, and the session
+/// that serves the app's records with no instance running lists them under the board that holds
+/// them, as the session's own resources. Every Tasks resource that holds others is read into.
 pub(crate) fn titles(device: &Device) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for row in device.actions() {
-        if row.app_id == APP
-            && row.resource.kind == TASK
-            && !found.iter().any(|title| title == &row.resource.label)
-        {
-            found.push(row.resource.label.clone());
+    let mut read: Vec<String> = Vec::new();
+    let mut under: Vec<Option<String>> = vec![None];
+    while let Some(parent) = under.pop() {
+        let rows = match &parent {
+            None => device.actions(),
+            Some(parent) => device.children(parent),
+        };
+        for row in rows {
+            if !row.resource.kind.starts_with(KINDS) {
+                continue;
+            }
+            if row.resource.kind == TASK && !found.iter().any(|title| title == &row.resource.label)
+            {
+                found.push(row.resource.label.clone());
+            }
+            if row.has_children && !read.contains(&row.resource.id) {
+                read.push(row.resource.id.clone());
+                under.push(Some(row.resource.id));
+            }
         }
     }
     found
@@ -55,14 +73,14 @@ pub(crate) fn titles(device: &Device) -> Vec<String> {
 fn wait_for_the_task(device: &Device) {
     let deadline = tilo_test_env::hang_deadline();
     loop {
-        if titles(device).iter().any(|title| title == TITLE) {
+        let read = titles(device);
+        if read.iter().any(|title| title == TITLE) {
             return;
         }
         assert!(
             Instant::now() < deadline,
-            "{} reads {:?} instead of a task titled {TITLE:?}\n{}",
+            "{} reads {read:?} instead of a task titled {TITLE:?}\n{}",
             device.label,
-            titles(device),
             device.diagnostic()
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -122,8 +140,11 @@ fn an_agents_step_makes_a_task_with_tasks_closed_and_the_persons_devices_read_it
     site.publish(Role::Editor);
     let mut laptop = ada.device("Ada's laptop");
     let mut phone = ada.device("Ada's phone");
+    // Each device installs Tasks alone: what the step and the reads are about. Every other app
+    // of the development session would bring its own records, surfaces and channels for both
+    // devices and the site to take in and judge, none of which the test reads.
     for device in [&laptop, &phone] {
-        device.install_dev_apps();
+        device.install_named_apps(&[APP]);
     }
     // The workspace's entry admits both, and neither joins through the other: both sessions boot
     // before either is waited for.
