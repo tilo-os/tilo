@@ -1675,6 +1675,63 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_word_painted_over_a_glyph_is_read_as_covering_it;
+    // A glyph is drawn like a word: a label that paints over one covers what a person is reading,
+    // as a label over another word does; one drawn beside the glyph covers nothing.
+    {
+        let mut row = node("Stack", "row", [0.0, 0.0, 300.0, 40.0], None);
+        row.children
+            .push(node("IconWidget", "grid", [8.0, 8.0, 24.0, 24.0], None));
+        row.children.push(node(
+            "Text",
+            "name",
+            [0.0, 6.0, 120.0, 26.0],
+            Some(Role::StaticText),
+        ));
+        let found = text_on_text(&row, (300, 40), &[], 0.0);
+        assert_eq!(found.len(), 1, "the label covers the glyph: {found:?}");
+        assert_eq!(found[0].kind, Kind::Overlap);
+        assert_eq!(found[0].widget, "Text");
+        assert!(
+            found[0].detail.contains("IconWidget"),
+            "the finding says what it covers: {}",
+            found[0].detail
+        );
+        let mut beside = node("Stack", "row", [0.0, 0.0, 300.0, 40.0], None);
+        beside
+            .children
+            .push(node("IconWidget", "grid", [140.0, 8.0, 24.0, 24.0], None));
+        beside.children.push(node(
+            "Text",
+            "name",
+            [0.0, 6.0, 120.0, 26.0],
+            Some(Role::StaticText),
+        ));
+        assert!(
+            text_on_text(&beside, (300, 40), &[], 0.0).is_empty(),
+            "a label that ends where the glyph starts covers nothing"
+        );
+    }
+
+    phase a_bars_word_painted_over_a_glyph_is_read_as_covering_it;
+    // The bar's words are painted where no widget lays them out, over the frame the app drew: a
+    // long workspace name drawn across a glyph the frame shows covers it, though neither is the
+    // other's to stand on.
+    {
+        let mut root = node("TilolangWindow", "window", [0.0, 0.0, 900.0, 600.0], None);
+        root.children
+            .push(node("IconWidget", "grid", [300.0, 10.0, 24.0, 24.0], None));
+        let name = ui::window_toolbar::BarLabel::new(
+            "TabTitle",
+            "A workspace whose name runs long",
+            Rect::new(302.0, 12.0, 520.0, 30.0),
+        );
+        let found = text_on_text(&root, (900, 600), &[name], 0.0);
+        assert_eq!(found.len(), 1, "the name covers the glyph: {found:?}");
+        assert_eq!(found[0].kind, Kind::Overlap);
+        assert_eq!(found[0].widget, "TabTitle");
+    }
+
     phase a_frames_words_stand_under_the_bars;
     // The frame's words are read where the window shows them, under the bar: a word at the top of the
     // frame stands below the bar's own words, never over them.

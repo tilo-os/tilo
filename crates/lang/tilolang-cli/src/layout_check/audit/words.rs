@@ -22,9 +22,15 @@ struct Word {
     id: Option<String>,
     grounds: Vec<(usize, Rect)>,
     order: usize,
+    /// A glyph drawn in the words' place: it has nothing to read, and only ever matters where
+    /// words are drawn over it.
+    glyph: bool,
 }
 
-/// Every word `root` shows and the words the window's bar painted, drawn
+/// The widget that draws one themed vector glyph: a mark a person reads without a word.
+const GLYPH: &str = "IconWidget";
+
+/// Every word `root` shows, every glyph it draws, and the words the window's bar painted, drawn
 /// on the same window: `root` is laid out `top` below the window's top
 /// edge, under the bar, so its words are read where the window shows
 /// them.
@@ -55,6 +61,7 @@ pub fn text_on_text(
             id: None,
             grounds: Vec::new(),
             order: 0,
+            glyph: false,
         });
     }
     for (order, word) in found.iter_mut().enumerate() {
@@ -79,23 +86,47 @@ pub fn text_on_text(
             } else {
                 (second, first)
             };
+            // Two glyphs over each other are a drawing, not a word: only a pair with a word in
+            // it is read.
+            if under.glyph && over.glyph {
+                continue;
+            }
             let both = under.at.intersect(over.at);
             if !has_area(both) || parted(under, over, both) {
                 continue;
             }
+            let (kind, detail) = if under.glyph || over.glyph {
+                (
+                    Kind::Overlap,
+                    format!(
+                        "{} {} covers {} of {} {}: words and a glyph in one place, and neither on \
+                         a surface of its own",
+                        said(over),
+                        size(over.at),
+                        size(both),
+                        said(under),
+                        size(under.at),
+                    ),
+                )
+            } else {
+                (
+                    Kind::TextOnText,
+                    format!(
+                        "{} {} stands on {} {}: two words in one place, and neither on a surface \
+                         of its own",
+                        said(over),
+                        size(over.at),
+                        said(under),
+                        size(under.at),
+                    ),
+                )
+            };
             problems.push(Problem {
-                kind: Kind::TextOnText,
+                kind,
                 keys: over.keys.clone(),
                 widget: over.widget.clone(),
                 id: over.id.clone(),
-                detail: format!(
-                    "{} {} stands on {} {}: two words in one place, and neither on a surface of \
-                     its own",
-                    said(over),
-                    size(over.at),
-                    said(under),
-                    size(under.at),
-                ),
+                detail,
             });
         }
     }
@@ -184,6 +215,34 @@ impl Collecting<'_> {
                     id: node.test_id.clone(),
                     grounds,
                     order: 0,
+                    glyph: false,
+                });
+            }
+        } else if node.widget == GLYPH {
+            // A glyph is drawn like a word and read against words: a label that paints over one
+            // covers what a person is reading, as a label over another word does.
+            let shown = Rect::new(
+                inside.x0,
+                inside.y0 + self.top,
+                inside.x1,
+                inside.y1 + self.top,
+            );
+            if has_area(shown) {
+                let grounds = self
+                    .grounds
+                    .iter()
+                    .filter(|(_, ground)| covers(*ground, shown))
+                    .copied()
+                    .collect();
+                self.out.push(Word {
+                    text: String::new(),
+                    at: shown,
+                    keys: self.keys.iter().rev().cloned().collect(),
+                    widget: node.widget.clone(),
+                    id: node.test_id.clone(),
+                    grounds,
+                    order: 0,
+                    glyph: true,
                 });
             }
         } else {
