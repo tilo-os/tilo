@@ -4,6 +4,7 @@
 //! each person's history holds; going offline, undoing and syncing replay what each person did.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -13,8 +14,9 @@ use tilo_ui_controls::{
 };
 use tilolang::{Compiled, IdsLock, SeededEntropy, compile_package_with};
 use tilolang_runtime::ids::MemberId;
-use tilolang_runtime::{Actor, AmStore, InvokeOutcome, ResourceRef, Runtime, Value, ViewInstance};
+use tilolang_runtime::{Actor, InvokeOutcome, ResourceRef, Runtime, Value, ViewInstance};
 use tilolang_tilo::authority::TiloAuthority;
+use tilolang_tilo::resources::{LocalPort, ResourceStore};
 use wasm_bindgen::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,9 +73,18 @@ enum TimelineEvent {
 
 struct Peer {
     actor: Actor,
-    store: AmStore,
+    /// The device's one store, and the port whose documents two peers sync.
+    store: ResourceStore,
+    port: Rc<LocalPort>,
     rt: Runtime,
     view: ViewInstance,
+}
+
+/// A store of its own, in memory, and the port whose documents sync with another's.
+fn device() -> (ResourceStore, Rc<LocalPort>) {
+    let port = Rc::new(LocalPort::in_memory());
+    let store = ResourceStore::new(Rc::clone(&port) as Rc<dyn tilolang_tilo::resources::Port>);
+    (store, port)
 }
 
 struct Session {
@@ -169,16 +180,36 @@ fn open_default_view(
 }
 
 fn history_count(peer: &Peer) -> usize {
-    peer.store
-        .doc_ids()
+    peer.port
+        .documents()
         .iter()
         .map(|doc| peer.rt.history(doc).map_or(0, |v| v.len()))
         .sum()
 }
 
+/// Merge every document both ways, as a sync does.
+fn merge_ports(a: &LocalPort, b: &LocalPort) -> Result<(), String> {
+    for (from, to) in [(a, b), (b, a)] {
+        for doc in from.documents() {
+            if let Some(bytes) = from.save(&doc) {
+                to.merge(&doc, &bytes)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Merge every document both ways, as a sync does, and let both stores read theirs again.
+fn sync_ports(a: &Peer, b: &Peer) -> Result<(), String> {
+    merge_ports(&a.port, &b.port)?;
+    a.store.moved();
+    b.store.moved();
+    Ok(())
+}
+
 fn boot_peers(compiled: &Compiled) -> Result<(ResourceRef, Peer, Peer, usize), String> {
-    let mut store_a = AmStore::new();
-    let mut store_b = AmStore::new();
+    let (store_a, port_a) = device();
+    let (store_b, port_b) = device();
     // Each peer is one person with no workspace around them: the platform's authority decides
     // by the code's authorship alone.
     let solo = |peer: PeerId| TiloAuthority::new(peer.actor(), || None);
@@ -210,8 +241,10 @@ fn boot_peers(compiled: &Compiled) -> Result<(ResourceRef, Peer, Peer, usize), S
             .map_err(|e| e.to_string())?
     };
 
-    // Initial Automerge sync so both peers start from the exact same root resource.
-    store_a.sync_with(&mut store_b).map_err(|e| e.to_string())?;
+    // Initial sync so both peers start from the exact same root resource.
+    merge_ports(&port_a, &port_b)?;
+    store_a.moved();
+    store_b.moved();
 
     let actor_a = PeerId::Alice.actor();
     let actor_b = PeerId::Bob.actor();
@@ -222,12 +255,14 @@ fn boot_peers(compiled: &Compiled) -> Result<(ResourceRef, Peer, Peer, usize), S
     let alice = Peer {
         actor: actor_a,
         store: store_a,
+        port: port_a,
         rt: rt_a,
         view: view_a,
     };
     let bob = Peer {
         actor: actor_b,
         store: store_b,
+        port: port_b,
         rt: rt_b,
         view: view_b,
     };
@@ -264,7 +299,7 @@ fn actor_label(invoker: Option<&Actor>) -> &'static str {
 
 fn collect_peer_history(compiled: &Compiled, peer: &Peer) -> Vec<(String, &'static str, usize)> {
     let mut out = Vec::new();
-    for doc in peer.store.doc_ids() {
+    for doc in peer.port.documents() {
         let notes = peer.rt.history(&doc).unwrap_or_default();
         for n in notes {
             let action_name = compiled
@@ -387,11 +422,7 @@ fn refresh_view(view: &mut ViewInstance) -> Result<(), String> {
 }
 
 fn sync_stores_and_views(session: &mut Session) -> Result<(), String> {
-    session
-        .alice
-        .store
-        .sync_with(&mut session.bob.store)
-        .map_err(|e| e.to_string())?;
+    sync_ports(&session.alice, &session.bob)?;
     refresh_view(&mut session.alice.view)?;
     refresh_view(&mut session.bob.view)?;
     session.synced_history_len = history_count(&session.alice);
@@ -653,7 +684,7 @@ pub fn set_online(online: bool) -> String {
     })
 }
 
-/// Run real bidirectional `AmStore::sync_with` between Alice and Bob and re-render both views.
+/// Sync Alice's and Bob's stores both ways and re-render both views.
 #[wasm_bindgen]
 pub fn sync_peers() -> String {
     SESSION.with(|slot| {
@@ -714,8 +745,8 @@ pub fn undo_peer(peer: &str) -> String {
                     let _ = apply_op_on_peer(&session.compiled, &root, target, op);
                 }
                 TimelineEvent::Sync => {
-                    if let Err(err) = alice.store.sync_with(&mut bob.store) {
-                        return json!({ "ok": false, "error": err.to_string() }).to_string();
+                    if let Err(err) = sync_ports(&alice, &bob) {
+                        return json!({ "ok": false, "error": err }).to_string();
                     }
                     let _ = refresh_view(&mut alice.view);
                     let _ = refresh_view(&mut bob.view);
@@ -725,8 +756,8 @@ pub fn undo_peer(peer: &str) -> String {
         }
 
         if session.online {
-            if let Err(err) = alice.store.sync_with(&mut bob.store) {
-                return json!({ "ok": false, "error": err.to_string() }).to_string();
+            if let Err(err) = sync_ports(&alice, &bob) {
+                return json!({ "ok": false, "error": err }).to_string();
             }
             let _ = refresh_view(&mut alice.view);
             let _ = refresh_view(&mut bob.view);
