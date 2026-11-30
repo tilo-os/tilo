@@ -4543,6 +4543,66 @@ fn a_parts_field_marked_autofocus_takes_the_keyboard() {
     );
 }
 
+/// A password (protected) field's typed value never reaches the tree a window exports: the a11y
+/// bridge redacts it before the tree leaves the window, so the session's `says` — which reads the
+/// trees app windows export — never says what the person typed there.
+#[test]
+fn a_secret_fields_typed_value_never_reaches_the_exported_tree() {
+    let secret = "hunter2-not-in-the-tree";
+    let (mut app, mut harness) = drawn(&bound_page(
+        "ui.TextInput",
+        &[
+            ("secret", Value::Bool(true)),
+            ("placeholder", Value::text("Password")),
+        ],
+        Value::text(""),
+    ));
+    harness
+        .click_named("field")
+        .expect("the password field is drawn");
+    harness.relayout();
+    assert_eq!(
+        drawn_window(&mut harness).focused_field().as_deref(),
+        Some("field"),
+        "the click put the keyboard in the password field"
+    );
+    harness.type_text(secret);
+    harness.relayout();
+    drawn_window(&mut harness).flush();
+    // The app hears the password, as it must to keep it: the window's own channel carries it.
+    let typed: String = told(&mut app)
+        .iter()
+        .filter_map(|message| match message {
+            ToApp::Splice { insert, .. } => Some(insert.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(typed, secret, "the app hears what the person typed");
+    let nodes = harness.a11y_nodes();
+    assert!(
+        nodes.iter().all(|(_, node)| {
+            node.value() != Some(secret)
+                && node.label() != Some(secret)
+                && node.description() != Some(secret)
+        }),
+        "a protected field's value never reaches the exported tree: {:?}",
+        nodes
+            .iter()
+            .filter_map(|(_, node)| node.value())
+            .collect::<Vec<_>>()
+    );
+    let field = nodes
+        .iter()
+        .find(|(_, node)| node.role() == ui::accesskit::Role::PasswordInput)
+        .map(|(_, node)| node)
+        .expect("the password field is in the tree");
+    assert_eq!(
+        field.value(),
+        None,
+        "the tree names the field, never the password in it"
+    );
+}
+
 /// A view drawn in the session (the shell's bar, a part's menu, the lock) takes the keyboard when
 /// the surface that draws it says it holds it, as a window gains the focus: the field the person
 /// types in next has it, with no press to put it there first.
