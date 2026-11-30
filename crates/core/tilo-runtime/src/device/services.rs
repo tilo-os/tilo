@@ -2396,14 +2396,27 @@ impl Daemon {
             crate::seats::ActsFor::Holder(holder, _) => holder.clone(),
             _ => self.person_id(),
         };
-        Ok(caller.granting(vec![tilo_action_policy::Grant::new(
+        let mut grants = vec![tilo_action_policy::Grant::new(
             tilo_workspace_records::accounts::sign_in_grant_id(app, workspace),
             tilo_action_policy::Grantee::app(app),
             tilo_workspace_records::accounts::sign_ins_node(workspace),
             tilo_action_types::KindSet::READ,
             tilo_action_policy::Answer::Allow,
-            tilo_action_policy::Grantee::person(giver),
-        )]))
+            tilo_action_policy::Grantee::person(giver.clone()),
+        )];
+        // An app that signs in and reports how its sync went writes this device's row of each
+        // account's sync, which is where the person sees a refused password or a stalled sync.
+        if tilo_workspace_records::accounts::SYNC_REPORTERS.contains(&app) {
+            grants.push(tilo_action_policy::Grant::new(
+                tilo_workspace_records::accounts::sync_report_grant_id(app, workspace),
+                tilo_action_policy::Grantee::app(app),
+                tilo_workspace_records::accounts::sync_reports_node(workspace),
+                tilo_action_types::KindSet::UNDOABLE,
+                tilo_action_policy::Answer::Allow,
+                tilo_action_policy::Grantee::person(giver),
+            ));
+        }
+        Ok(caller.granting(grants))
     }
 
     /// The tree `workspace` reaches for `caller`.

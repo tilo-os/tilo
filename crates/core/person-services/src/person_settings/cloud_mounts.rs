@@ -103,9 +103,11 @@ pub(super) async fn invoke(
     }
 }
 
-/// Report from an app that speaks to an account's server, as [`AccountsAction::ReportSync`]
+/// Report from `app`, which speaks to an account's server, as [`AccountsAction::ReportSync`]
 /// carries it: the row written is the device the app runs on, and a report naming another
-/// device is refused.
+/// device is refused. The row is this device's, so the change is its person's, made through the
+/// app: the app's grant admits the report and nothing else, while a write in the app's own name
+/// would need a grant over the whole accounts record.
 ///
 /// # Errors
 /// The action is not a report, the account is not the workspace's, its health is no health, or
@@ -113,7 +115,7 @@ pub(super) async fn invoke(
 pub(super) async fn reported(
     workspaces: &Workspaces,
     workspace: &str,
-    acting: &tilo_member_types::Acting,
+    app: &tilo_member_types::AppId,
     asked: &AccountsAction,
 ) -> Result<Value, ActionCallError> {
     let AccountsAction::ReportSync {
@@ -133,9 +135,11 @@ pub(super) async fn reported(
                 .to_owned(),
         });
     };
+    let mut acting = tilo_member_types::Acting::person(hex::encode(workspaces.device_person()));
+    acting.app = Some(app.clone());
     report_sync(
         workspaces,
-        (workspace, acting),
+        (workspace, &acting),
         (account, health, signed_in.unwrap_or(false)),
         &message.clone().unwrap_or_default(),
         &kind.clone().unwrap_or_default(),

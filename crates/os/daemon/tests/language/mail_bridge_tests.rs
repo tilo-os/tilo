@@ -148,25 +148,84 @@ fn the_app_shows_its_servers_mail_and_sends_one() {
 }
 
 /// A mail server that refuses the password is said so on the account, and nothing of what it
-/// holds is kept: the person sees why, and the app shows no message of that server.
+/// holds is kept: the connector reports the refusal as this device's row of the account's sync,
+/// through Mail's own connection to the device's dispatch, and the account's row in the
+/// workspace's accounts says why in words the person reads; the app shows no message of that
+/// server.
 #[test]
 fn a_mail_server_that_refuses_the_password_keeps_no_message() {
-    let server = served(ADA, PASSWORD);
-    let mut rig = Rig::new(&server, ADA, "not-what-the-server-knows");
-    rig.settle_until("her account", |rig| rig.accounts().len() == 1);
+    const MISTYPED: &str = "not-what-the-server-knows";
+    crate::host::run(|host| async move {
+        let workspace = host.workspace().to_owned();
+        let workspaces = host.daemon().workspaces().clone();
+        let mut environment = tilo_test_env::ScopedEnv::new();
+        environment.set("TILO_WORKSPACE_ID", &workspace);
+        install_app(MAIL, true);
+        add_mail_account(&workspaces, &workspace, ADA).await;
+        mail_holds_its_connection(&workspaces, &workspace).await;
 
-    let account = rig.accounts().remove(0);
-    rig.settle_until("the refusal on the account", |rig| {
-        !rig.text("Account", &account, "trouble").is_empty()
+        // Where the connector reports in a session: the accounts' `report-sync`, over the
+        // connection the daemon answers as Mail.
+        let link = host
+            .daemon()
+            .app_connection_for_test(MAIL, &workspace)
+            .expect("the daemon hands Mail's connection");
+        let (_accounts, reports) = tilolang_mail::sign_ins::follow(link, || {});
+        let reports = reports.expect("Mail's connection takes its reports");
+        // The device takes Mail's row before the server has answered: the grant Mail's
+        // connection holds admits the report, and the write is the device person's.
+        tilolang_mail::serve::Reports::reported(
+            &reports,
+            ADA,
+            "never",
+            false,
+            ("", ""),
+            (true, false),
+        )
+        .unwrap_or_else(|refused| panic!("Mail's report of its row is refused: {refused}"));
+        let server = served(ADA, PASSWORD);
+        let mut rig = Rig::reporting_to(&server, (ADA, MISTYPED), Box::new(reports));
+        rig.settle_until("her account", |rig| rig.accounts().len() == 1);
+        let account = rig.accounts().remove(0);
+
+        // The account's row, as Settings and the app read the workspace's accounts.
+        let person_services = tilo_person_services::PersonServices::of(&workspaces);
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        let row = loop {
+            rig.poll();
+            let reading = person_services.accounts_reading(&workspace, &[]).await;
+            let row = reading["accounts"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["id"] == ADA))
+                .cloned();
+            if let Some(row) = row
+                .as_ref()
+                .filter(|row| row["status"] == "needs-reconnect")
+            {
+                break row.clone();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the refusal did not reach the account's row: {row:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let words = row["words"].as_str().unwrap_or_default();
+        assert!(!words.is_empty(), "the refusal is said in words: {row}");
+        assert!(
+            !words.contains(MISTYPED),
+            "the words hold no password: {row}"
+        );
+        assert_eq!(
+            row["devices"][0]["kind"], "signed-out",
+            "the trouble is a refused sign-in: {row}"
+        );
+        rig.settle();
+        assert!(
+            rig.threads(&account).is_empty(),
+            "nothing of the server's mail is kept"
+        );
     });
-    assert!(
-        !rig.text("Account", &account, "trouble").is_empty(),
-        "the refusal is said in the account's words"
-    );
-    assert!(
-        rig.threads(&account).is_empty(),
-        "nothing of the server's mail is kept"
-    );
 }
 
 /// `app`, installed in this test's own package store with the actions it calls, declaring the

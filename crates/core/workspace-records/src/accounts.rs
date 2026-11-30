@@ -654,6 +654,24 @@ pub fn sign_ins_node(workspace: &str) -> tilo_action_policy::TreePath {
         .action(SIGN_INS)
 }
 
+/// The id of the grant a device hands the connection of an app that reports its sync
+/// ([`SYNC_REPORTERS`]) for the workspace's accounts: what lets it write this device's row of an
+/// account's sync ([`REPORT_SYNC`]) and nothing else of the accounts.
+#[must_use]
+pub fn sync_report_grant_id(app: &str, workspace: &str) -> String {
+    format!("manifest:{app}:{workspace}:sync-reports")
+}
+
+/// Where reporting an account's sync ([`REPORT_SYNC`]) stands in a workspace's policy, as
+/// [`sign_ins_node`] is for reading the sign-ins.
+#[must_use]
+pub fn sync_reports_node(workspace: &str) -> tilo_action_policy::TreePath {
+    tilo_action_policy::TreePath::workspace(workspace.to_owned())
+        .app(PROVIDER)
+        .rest()
+        .action(REPORT_SYNC)
+}
+
 /// A workspace's accounts, as one reading (`accounts.accounts`).
 #[derive(Debug, Serialize, tilo_resource::JsonSchema)]
 pub struct Accounts {

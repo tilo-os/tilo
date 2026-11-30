@@ -196,6 +196,88 @@ impl Rig {
         }
     }
 
+    /// A workspace whose one account signs in to `server` as `address` with `password`, as a
+    /// session runs it: the connector in a loop of its own, reporting this device's row of each
+    /// account's sync to `reports` (in a session, the accounts' `report-sync` over the device's
+    /// dispatch, [`crate::sign_ins::follow`]), and the package's origin reaching it over a
+    /// socket.
+    ///
+    /// # Panics
+    /// The engine does not start, or the socket to the connector does not open.
+    pub fn reporting_to(
+        server: &Started,
+        (address, password): (&str, &str),
+        reports: Box<dyn crate::serve::Reports>,
+    ) -> Self {
+        use crate::serve::{Connector, Wakeup};
+        let host = Host::new(actor(), || None).expect("the host opens");
+        host.load_builtin(SOURCE, "").expect("the package compiles");
+        let shared = Arc::new(Mutex::new(vec![account(server, address, password)]));
+        let read = Arc::clone(&shared);
+        let certificates = vec![server.certificate.clone()];
+        let (wakeups, woken_up) = std::sync::mpsc::channel::<Wakeup>();
+        let looping = wakeups.clone();
+        std::thread::Builder::new()
+            .name("mail-connector-loop".into())
+            .spawn(move || {
+                let engine_woken = looping.clone();
+                let wake: mail_engine::engine::Wake = Arc::new(move || {
+                    // The connector ended first: nothing is left to wake.
+                    let _ = engine_woken.send(Wakeup::Engine);
+                });
+                let engine = mail_engine::engine::live::LiveEngine::trusting(
+                    tilo_content::ContentStore::memory(),
+                    Arc::clone(&wake),
+                    certificates,
+                )
+                .expect("the mail engine opens");
+                let (requests, events) = mail_engine::engine::spawn_waking(Box::new(engine), wake);
+                let source: AccountSource = Box::new(move || {
+                    read.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone()
+                });
+                Connector::new(
+                    source,
+                    (requests, events),
+                    Arc::default(),
+                    None,
+                    Some(reports),
+                )
+                .run(&woken_up, &looping);
+            })
+            .expect("the connector's loop starts");
+        let (ours, theirs) =
+            std::os::unix::net::UnixStream::pair().expect("the socket to the connector");
+        wakeups
+            .send(Wakeup::Attach(theirs))
+            .expect("the connector takes the instance");
+        // The origin is woken whenever the connector says something, as an instance's frame is.
+        let wakes = Arc::new(Wakes::default());
+        let ringing = Arc::clone(&wakes);
+        let woken = Arc::new(AtomicBool::new(true));
+        let connector = crate::remote::RemoteConnector::new(
+            ours,
+            Arc::clone(&woken),
+            Arc::new(move || ringing.ring()),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .expect("the origin reaches the connector");
+        let origin = Rc::new(RefCell::new(Box::new(ImapOrigin::new(
+            Box::new(connector),
+            woken,
+        ))));
+        host.runtime().set_sink(OriginSink {
+            origin: Rc::clone(&origin),
+        });
+        Self {
+            host,
+            origin,
+            accounts: shared,
+            wakes,
+        }
+    }
+
     /// One poll of the origin and one settle of the outbox, as a frame does: what the app asked
     /// of the outside world is handed to the origin, and what the server said is taken in.
     ///

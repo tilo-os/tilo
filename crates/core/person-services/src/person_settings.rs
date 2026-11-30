@@ -402,13 +402,7 @@ impl crate::PersonServices {
                 | workspace_accounts::CLOUD_CREDENTIAL
                 | workspace_accounts::REPORT_SYNC
         ) {
-            let reporting = action == workspace_accounts::REPORT_SYNC
-                && caller
-                    .launched_app()
-                    .is_some_and(|app| workspace_accounts::SYNC_REPORTERS.contains(&app.as_str()));
-            return self
-                .cloud_mount_invoke(workspace_id, caller, request, reporting)
-                .await;
+            return self.cloud_mount_invoke(workspace_id, caller, request).await;
         }
         // A person's own accounts at issuers their apps describe: never the workspace's.
         if let Some(answered) = self
@@ -537,15 +531,19 @@ impl crate::PersonServices {
     /// Answer what a device's cloud mount reads and signs in with, from
     /// [`Self::person_accounts_invoke`]: the accounts it mounts and the sign-in of one, answered
     /// to the person's own connection alone, which runs as them on this computer, outside any app
-    /// or page.
+    /// or page. An app that speaks to an account's server ([`workspace_accounts::SYNC_REPORTERS`])
+    /// reports its sync here and does nothing else.
     async fn cloud_mount_invoke(
         &self,
         workspace_id: Option<collab_types::WorkspaceId>,
         caller: &Caller,
         request: &InvokeRequest,
-        reporting: bool,
     ) -> Result<Value, ActionCallError> {
-        if !caller.is_own_connection() && caller.handing_seat().is_none() && !reporting {
+        let reporting = caller.launched_app().filter(|app| {
+            request.target.address.action == workspace_accounts::REPORT_SYNC
+                && workspace_accounts::SYNC_REPORTERS.contains(&app.as_str())
+        });
+        if !caller.is_own_connection() && caller.handing_seat().is_none() && reporting.is_none() {
             return Err(ActionCallError::Refused {
                 reason: "A cloud mount's sign-in is answered only to a connection of your \
                          own on this computer"
@@ -555,8 +553,8 @@ impl crate::PersonServices {
         let workspace = workspace_id.ok_or(ActionCallError::UnknownAction)?;
         let asked = asked_of(request)?;
         let here = workspace.to_string();
-        if reporting {
-            return Box::pin(cloud_mounts::reported(self, &here, caller.acting(), &asked)).await;
+        if let Some(app) = reporting {
+            return Box::pin(cloud_mounts::reported(self, &here, app, &asked)).await;
         }
         let root = self.workspace_root(&here);
         let signing = Signing {
