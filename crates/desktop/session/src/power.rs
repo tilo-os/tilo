@@ -167,7 +167,7 @@ pub fn system_service(
 /// settings loader resolved — applied to the idle timers now and again whenever the person changes
 /// their settings.
 pub(crate) fn install(compositor: &mut Compositor, options: &Options) -> PowerRun {
-    let waker = compositor.waker();
+    let waker = compositor.waker_named("power");
     let mut run = PowerRun::none();
     let watch = run
         .follow_settings(waker)
@@ -178,14 +178,14 @@ pub(crate) fn install(compositor: &mut Compositor, options: &Options) -> PowerRu
         return run;
     };
     link.bridge().set_signal_wake(Arc::new({
-        let waker = compositor.waker();
+        let waker = compositor.waker_named("power");
         move || waker.wake_by_ref()
     }));
     // A hold appearing or lapsing is not a signal the service sends: it changes what the loop
     // applies to the compositor and what the bar says, so the loop wakes to read it rather than
     // waiting for the next frame something else causes.
     link.registry().on_change({
-        let waker = compositor.waker();
+        let waker = compositor.waker_named("power");
         move || waker.wake_by_ref()
     });
     apply(compositor, &link);

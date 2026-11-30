@@ -28,7 +28,7 @@ pub(crate) fn mount_setup(
     scale: f64,
     commands: &Rc<RefCell<Vec<SessionCommand>>>,
 ) -> Option<Rc<RefCell<Setup>>> {
-    let waiter = compositor.waker();
+    let waiter = compositor.waker_named("setup");
     crate::setup::lend(waiter.clone(), person);
     surface.map(|surface| {
         let setup = Rc::new(RefCell::new(Setup::new(surface, scale, waiter, commands)));

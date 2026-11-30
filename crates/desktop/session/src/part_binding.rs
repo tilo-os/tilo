@@ -175,7 +175,7 @@ impl Session {
             surface: state,
         };
         let waker = std::sync::Arc::new({
-            let wake = self.compositor.waker();
+            let wake = self.compositor.waker_named("part view");
             move || wake.wake_by_ref()
         });
         let person = self.shared.person.clone();

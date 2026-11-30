@@ -669,7 +669,7 @@ impl Session {
         // The session's one wake: what anything off the loop hands it — a service, a search
         // source, a setting, a control socket — wakes the loop and asks for the whole pass, the
         // desktop's included, instead of waiting for whichever event comes next.
-        let woken = desktop.waking(compositor.waker());
+        let woken = desktop.waking(compositor.waker_named("services"));
         options.wake.bind(woken.clone());
         // So does a command queued on the desktop's handle — an app's open among them: its pass is
         // one of the session's, and the window it asks for starts on that pass.
@@ -1167,7 +1167,7 @@ impl Session {
         // answers over it at once, as it does over the desktop the shell draws.
         let readout = Rc::new(RefCell::new(crate::readout::ReadoutLayer::new(
             options.scale,
-            compositor.waker(),
+            compositor.waker_named("readout"),
             &options.person,
             warmth.theme().clone(),
         )));

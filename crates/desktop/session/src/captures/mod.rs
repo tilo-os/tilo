@@ -270,7 +270,7 @@ pub(crate) fn mount(
         state.clone(),
         options.scale,
         &options.person,
-        compositor.waker(),
+        compositor.waker_named("capture studio"),
     );
     compositor.add_surface(layer.clone());
     surfaces.add(Rc::clone(&layer) as _);

@@ -97,8 +97,12 @@ enum RecordState {
 pub(crate) struct Shell {
     lists: DeviceLists,
     link: Rc<SessionLink>,
-    /// The services' revision and the layout the places' readings were last followed at.
-    followed: Option<(u64, LayoutReading)>,
+    /// The services' revision the places were last followed at.
+    followed_revision: Option<u64>,
+    /// The resources the places showed when they were last followed, by place key: a place's
+    /// title, its rectangle or the window in front changing is the reading's, and is followed by
+    /// the parts, never by republishing every place's package here.
+    placed: Option<Vec<(String, String)>>,
     /// The services' revision the catalogue's unavailable actions were last published at
     /// ([`SessionLink::publish_actions_unavailable`]): a control a view binds to an action the
     /// session says cannot run is enabled again when the session publishes it can, without a
@@ -422,7 +426,8 @@ impl Shell {
         let mut shell = Self {
             lists,
             link,
-            followed: None,
+            followed_revision: None,
+            placed: None,
             unavailable_at: None,
             reading: std::collections::BTreeMap::new(),
             live: Vec::new(),
@@ -578,7 +583,7 @@ impl Shell {
         // record: the device's answers are waited for here, as at the move, because a root left
         // unmade is one the shell never writes, and the screen never shows.
         let _waits = crate::app_stores::waits_for_answers();
-        let wake = compositor.waker();
+        let wake = compositor.waker_named("shell");
         let mut part = ShellPart::new(
             crate::platform::surfaces::ShellIdentity {
                 app: &self.app,
@@ -1168,20 +1173,23 @@ impl Shell {
             .filter(|resource| !resource.is_empty())
             .collect();
         let live_moved = live != self.live;
-        let key = (services.revision(), layout.clone());
-        let moved_on = asked || live_moved || self.followed.as_ref() != Some(&key);
+        let revision = services.revision();
+        let placed = places_shown(layout);
+        let revision_moved = self.followed_revision != Some(revision);
+        let places_moved = self.placed.as_ref() != Some(&placed);
+        let moved_on = asked || live_moved || revision_moved || places_moved;
         if !moved_on && wanted.is_empty() {
             return;
         }
         // What the catalogue says cannot run now, each of its actions with the reason, by the id
         // a view's control binds it by: it is drawn disabled with that reason, and enabled again
         // when the session publishes it can run — a press is refused either way.
-        if self.unavailable_at != Some(key.0) {
-            self.unavailable_at = Some(key.0);
+        if self.unavailable_at != Some(revision) {
+            self.unavailable_at = Some(revision);
             self.link.publish_actions_unavailable(&services.resources());
         }
         let mut fresh = Vec::new();
-        if asked || live_moved || self.followed.as_ref().map(|(_, was)| was) != Some(layout) {
+        if asked || live_moved || revision_moved || places_moved {
             fresh = self.publish_place_packages(layout, services, &live);
         }
         for (id, ty) in wanted {
@@ -1226,7 +1234,8 @@ impl Shell {
         if drew {
             self.draw_published();
         }
-        self.followed = Some(key);
+        self.followed_revision = Some(revision);
+        self.placed = Some(placed);
         self.live = live;
     }
 
@@ -1932,6 +1941,17 @@ pub struct PartPlace {
 ///
 /// The store is opened again only when the workspace in front changed: every other pass keeps
 /// the one the parts have, so a picture drawn every frame is not opened again every frame.
+/// The resources the person's places show, by place key: what the shell follows and publishes a
+/// place's package and readings for. A place's title, its rectangle and the window in front are
+/// the reading's own, and are followed by the parts that draw them.
+fn places_shown(layout: &LayoutReading) -> Vec<(String, String)> {
+    layout
+        .places
+        .iter()
+        .map(|place| (place.key.clone(), place.resource.clone()))
+        .collect()
+}
+
 fn lend_content(shell: &mut Shell, shared: &crate::Shared, workspaces: Vec<String>) {
     if workspaces.is_empty() {
         return;
@@ -3380,5 +3400,46 @@ mod tests {
         let mut nobody = collab_types::Member::named(mine.clone(), "");
         super::name_self(&mut nobody, &mine, "");
         assert_eq!(nobody.name, "", "a person who gave no name stays unnamed");
+    }
+
+    /// What the shell follows each place's package and readings for is the resource the place
+    /// shows: a window's identity binding to its tab renames it, and moves it when it comes in
+    /// front, without the shell publishing every place again on the pass that presents it.
+    #[test]
+    fn a_place_renamed_or_brought_in_front_is_no_place_to_publish_again() {
+        use tilo_desktop_model::reading::{LayoutPlaceReading, LayoutReading};
+        let place = |key: &str, resource: &str, title: &str| LayoutPlaceReading {
+            key: key.to_owned(),
+            resource: resource.to_owned(),
+            title: title.to_owned(),
+            ..LayoutPlaceReading::default()
+        };
+        let reading = |chat: &str, title: &str, front: &str| LayoutReading {
+            front: front.to_owned(),
+            places: vec![
+                place("1", "tl:so.tilo.notes:groceries", "Groceries"),
+                place("2", chat, title),
+            ],
+            ..LayoutReading::default()
+        };
+        assert_eq!(
+            super::places_shown(&reading("tl:so.tilo.chat:root", "Chat", "1")),
+            super::places_shown(&reading("tl:so.tilo.chat:root", "Chat — Ada", "2")),
+            "a title and the window in front are the reading's own"
+        );
+        assert_ne!(
+            super::places_shown(&reading("tl:so.tilo.chat:root", "Chat", "1")),
+            super::places_shown(&reading("tl:so.tilo.chat:other", "Chat", "1")),
+            "a place showing another resource is one the shell publishes again"
+        );
+        let mut opened = reading("tl:so.tilo.chat:root", "Chat", "1");
+        opened
+            .places
+            .push(place("3", "tl:so.tilo.tasks:today", "Tasks"));
+        assert_ne!(
+            super::places_shown(&reading("tl:so.tilo.chat:root", "Chat", "1")),
+            super::places_shown(&opened),
+            "a place that opened is one the shell publishes again"
+        );
     }
 }

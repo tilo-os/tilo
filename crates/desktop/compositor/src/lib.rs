@@ -480,6 +480,7 @@ impl Compositor {
         let frame_waker = std::task::Waker::from(Arc::new(LoopWaker {
             signal: event_loop.get_signal(),
             woken: Arc::clone(&woken),
+            label: "surface frame",
         }));
         let mut compositor = Self {
             event_loop,
@@ -3208,9 +3209,17 @@ impl Compositor {
     /// due frame.
     #[must_use]
     pub fn waker(&self) -> std::task::Waker {
+        self.waker_named("unnamed")
+    }
+
+    /// [`Compositor::waker`], named for what wakes the loop through it: the log says whose wake
+    /// it was, so an idle desktop's passes name the waker asking for each.
+    #[must_use]
+    pub fn waker_named(&self, label: &'static str) -> std::task::Waker {
         std::task::Waker::from(std::sync::Arc::new(LoopWaker {
             signal: self.event_loop.get_signal(),
             woken: Arc::clone(&self.woken),
+            label,
         }))
     }
 }
@@ -3234,6 +3243,8 @@ impl Drop for ReadableWatch {
 struct LoopWaker {
     signal: smithay::reexports::calloop::LoopSignal,
     woken: Arc<std::sync::atomic::AtomicBool>,
+    /// What wakes the loop through this waker, as the log names it.
+    label: &'static str,
 }
 
 impl std::task::Wake for LoopWaker {
@@ -3242,6 +3253,7 @@ impl std::task::Wake for LoopWaker {
     }
 
     fn wake_by_ref(self: &std::sync::Arc<Self>) {
+        tracing::debug!(waker = self.label, "the loop is woken");
         self.woken.store(true, std::sync::atomic::Ordering::Release);
         self.signal.wakeup();
     }
