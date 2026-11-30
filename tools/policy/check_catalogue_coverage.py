@@ -28,6 +28,11 @@ A key a catalogue defines twice is not drift either: Fluent keeps one message
 per key, so the second one breaks the whole file at load. It fails here, in
 every mode, because no listing of keys should hide it.
 
+A catalogue that does not parse fails here too, in every mode: comparing keys
+misses it, since a file can lose a whole line — a message's head, with its
+selector's variants and closing `}` left behind — and still hold every key it
+did. Nothing loads such a file, and every message in it reads as its key.
+
 The registry `tilolang` generates beside the catalog (`src/locales.rs`)
 registers the app's catalogs, and an unregistered one never loads: a window
 that ships it reads in the source language. `tilolang check` only compares
@@ -81,6 +86,8 @@ LOCALE_ONLY: dict[tuple[str, str], set[str]] = {}
 # A package's tagline in a language's own words. The package's header says it
 # in English, so a translation adds the key with no source original.
 TAGLINE = re.compile(r"^d-[A-Za-z0-9_-]+-tagline$")
+# A selector's variant line (`[one] …`, `*[other] …`), indented under the message.
+VARIANT = re.compile(r"\s*\*?\[")
 
 
 def locale_native(key: str) -> bool:
@@ -111,6 +118,71 @@ def keys_in(text: str) -> dict[str, int]:
 def keys_of(catalogue: Path) -> dict[str, int]:
     """The message and attribute keys `catalogue` defines, each by its line."""
     return keys_in(catalogue.read_text())
+
+
+def faults(text: str) -> list[tuple[int, str]]:
+    """Per (line, what), the places `text` cannot parse as a Fluent catalogue.
+
+    A key listing reads a catalogue that lost a whole line as every key it still holds:
+    remove a message's head and its selector's variants and closing `}` stay behind, no key
+    goes, and the file no longer parses at all. Every message in it then reads as its key —
+    a date as `format-month-day-year` — so the shape is read here, where a key cannot see
+    it: a `{` or a string left open, a `}` closing none, and a variant outside a selector."""
+    found: list[tuple[int, str]] = []
+    stack: list[tuple[str, int]] = []  # ('placeable' or 'select', the line it opened on)
+    line, line_start = 1, True
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if character == "\n":
+            line, line_start = line + 1, True
+            index += 1
+            continue
+        beginning = line_start
+        if not character.isspace():
+            line_start = False
+        if character == "#" and beginning:
+            # A comment ends at its line; nothing inside one is syntax.
+            end = text.find("\n", index)
+            index = len(text) if end == -1 else end
+            continue
+        if character == '"' and stack:
+            # A string inside a placeable may hold braces, and never a newline.
+            end = text.find('"', index + 1)
+            if end == -1:
+                found.append((line, "a string literal is left open"))
+                break
+            line += text.count("\n", index, end)
+            index = end + 1
+            continue
+        if character == "{":
+            stack.append(("placeable", line))
+        elif character == "}":
+            if stack:
+                stack.pop()
+            else:
+                found.append((line, "a `}` closes no `{`"))
+        elif character == "-" and stack and stack[-1][0] == "placeable":
+            if text.startswith("->", index):
+                stack[-1] = ("select", stack[-1][1])
+                index += 2
+                continue
+        if beginning and VARIANT.match(text, index) and (not stack or stack[-1][0] != "select"):
+            found.append((line, "a selector variant lies outside a selector"))
+            end = text.find("\n", index)
+            index = len(text) if end == -1 else end
+            continue
+        index += 1
+    if stack:
+        found.append((stack[-1][1], "a `{` is left open at the end of the file"))
+    return found
+
+
+def unparseable(root: Path) -> list[tuple[Path, int, str]]:
+    """Per (catalogue, line, what), the catalogues in the tree that do not parse."""
+    return [(catalogue, line, what)
+            for catalogue in catalogues(root)
+            for line, what in faults(catalogue.read_text())]
 
 
 def source_of(root: Path, unit: str, locales: dict[str, Path]) -> tuple[Path, dict[str, int]]:
@@ -316,6 +388,8 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
     holds."""
     problems: list[str] = []
     for relative in touched:
+        for line, what in faults(after.get(relative, "")):
+            problems.append(f"{relative.as_posix()}:{line}: {what}")
         first: dict[str, int] = {}
         for message in messages(after.get(relative, "")):
             if message.key in first:
@@ -473,9 +547,8 @@ def report_change(problems: list[str], subject: str) -> int:
     for problem in problems:
         print(problem)
     if problems:
-        print(f"{len(problems)} keys {subject} adds are untranslated or unnamed; a "
-              "catalogue is translated whole or it reads in two languages at once",
-              file=sys.stderr)
+        print(f"{len(problems)} catalogue problem{'s' if len(problems) > 1 else ''} {subject} "
+              "adds; a catalogue parses whole and is translated whole", file=sys.stderr)
         return 1
     print(f"catalogue coverage: {subject} adds no key a translation lacks", file=sys.stderr)
     return 0
@@ -510,6 +583,7 @@ def main(argv: list[str]) -> int:
         print(refused(error), file=sys.stderr)
         return 1
     twice = duplicated(ROOT)
+    broken = unparseable(ROOT)
     stale = stale_registries(ROOT)
     committed = committed_source(ROOT)
     listing = arguments == ["--list"]
@@ -525,6 +599,8 @@ def main(argv: list[str]) -> int:
             print(unit, locale, key)
         else:
             print(f"{named(ROOT, where)}:{line}: {key} has no {SOURCE_LOCALE} text")
+    for catalogue, line, what in broken:
+        print(f"{named(ROOT, catalogue)}:{line}: {what}", file=sys.stderr)
     for catalogue, key, first, line in twice:
         print(f"{named(ROOT, catalogue)}:{line}: {key} is defined again; line {first} "
               "already defines it", file=sys.stderr)
@@ -534,6 +610,10 @@ def main(argv: list[str]) -> int:
               file=sys.stderr)
     for _, registry, reason, fix in stale:
         print(f"{named(ROOT, registry)}: {reason}; run `{fix}`", file=sys.stderr)
+    if broken:
+        print(f"{len(broken)} catalogue fault(s); a catalogue that does not parse leaves every "
+              "window reading its keys", file=sys.stderr)
+        return 1
     if twice:
         print(f"{len(twice)} keys are defined twice; a catalogue holds one message per key",
               file=sys.stderr)

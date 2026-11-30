@@ -1945,3 +1945,30 @@ macro_rules! embedded_catalog {
         }
     };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{TOOLKIT_SOURCE, make_bundle, parse_locale_or_default};
+
+    /// A catalogue that does not parse leaves the toolkit with no source bundle at all, so every
+    /// date, clock, number and duration reads as its key — `format-month-day-year` where a date
+    /// belongs. A comparison of keys cannot see it: a file can lose a whole line and keep every
+    /// key it held. The parser reads both catalogues here.
+    #[test]
+    fn the_toolkit_catalogues_parse() {
+        TOOLKIT_SOURCE.with(|source| {
+            if let Err(error) = source {
+                panic!("the toolkit's en-US catalogue does not parse: {error}");
+            }
+        });
+        for (locale, text) in [
+            ("en-US", include_str!("../locales/en-US.ftl")),
+            ("de-DE", include_str!("../locales/de-DE.ftl")),
+        ] {
+            let tag = parse_locale_or_default(locale);
+            if let Err(error) = make_bundle(&tag, text) {
+                panic!("the toolkit's {locale} catalogue does not parse: {error}");
+            }
+        }
+    }
+}
