@@ -1068,15 +1068,7 @@ name = "workspace-write-cost"
 on = ["idle"]
 timed = true
 tool = "test"
-args = ["--locked", "--profile", "fast", "--features", "agents,test-support", "--lib"]
-trailing = [
-    "--ignored", "--exact", "--nocapture", "--test-threads=1",
-    "workspaces::durability_tests::a_write_is_answered_in_10_ms_at_ten_thousand_records",
-    "workspaces::durability_tests::a_write_takes_its_cpu_budget_at_ten_thousand_records",
-    "workspaces::resources::tests::a_start_after_a_hard_stop_reads_its_chain_within_half_a_second",
-    "workspaces::durability_tests::a_start_takes_its_cpu_budget_at_ten_thousand_records",
-    "workspaces::durability_tests::a_start_of_seven_workspaces_takes_its_cpu_budget",
-]
+args = ["--locked", "--profile", "ci", "--cargo-profile", "fast", "--features", "agents,test-support", "--lib", "--run-ignored", "only", "--no-capture", "-E", "test(=workspaces::durability_tests::a_write_is_answered_in_10_ms_at_ten_thousand_records) | test(=workspaces::durability_tests::a_write_takes_its_cpu_budget_at_ten_thousand_records) | test(=workspaces::resources::tests::a_start_after_a_hard_stop_reads_its_chain_within_half_a_second) | test(=workspaces::durability_tests::a_start_takes_its_cpu_budget_at_ten_thousand_records) | test(=workspaces::durability_tests::a_start_of_seven_workspaces_takes_its_cpu_budget)", "--test-threads", "1"]
 packages = ["tilo-workspace-service"]
 timeout_secs = 1800
 heavy = true
