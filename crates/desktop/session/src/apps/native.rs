@@ -29,6 +29,10 @@ pub(super) struct NativeParts {
     asked: RefCell<BTreeSet<Key>>,
     /// The launch running each part.
     running: RefCell<BTreeMap<Key, u64>>,
+    /// The parts the person allowed once: for as long as that run of the part lasts, kept nowhere.
+    once: RefCell<BTreeSet<Key>>,
+    /// The packages whose part this device cannot run, to tell the person about.
+    cannot: RefCell<Vec<String>>,
 }
 
 /// What became of a question about a native part.
@@ -37,6 +41,9 @@ pub(crate) enum NativeAnswer {
     Allowed,
     /// The person declined it: the rest of the package runs, and the part is off.
     Declined,
+    /// This device has no Vulkan to draw the part with: the rest of the package runs, and the
+    /// person is not asked.
+    NoVulkan,
 }
 
 impl Apps {
@@ -48,6 +55,12 @@ impl Apps {
         }
         let key = (workspace.id.clone(), app.to_owned());
         if self.native.running.borrow().contains_key(&key) {
+            return;
+        }
+        if !self.draws_with_vulkan() {
+            if self.native.asked.borrow_mut().insert(key) {
+                self.native.cannot.borrow_mut().push(app.to_owned());
+            }
             return;
         }
         match self.native_answer(app, &workspace.id) {
@@ -72,8 +85,38 @@ impl Apps {
         }
     }
 
+    /// Whether this device has the Vulkan a native part draws with: a driver of the GPU the
+    /// compositor draws on, or the software renderer. Yes while the compositor has not said what
+    /// it draws on yet: the part is asked about, and finds out itself.
+    #[cfg(target_os = "linux")]
+    fn draws_with_vulkan(&self) -> bool {
+        let state = self.state.borrow();
+        if state.render_node.is_none() && !state.software {
+            return true;
+        }
+        let search = launcher::gpu::IcdSearch::default();
+        state.render_node.as_ref().is_some_and(|node| {
+            launcher::gpu::select_for_node(node, &search)
+                .vulkan_icd_json
+                .is_some()
+        }) || launcher::gpu::software_pin(&search).is_ok()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn draws_with_vulkan(&self) -> bool {
+        true
+    }
+
     /// What the person answered about `app`'s native part in `workspace` on this device.
     fn native_answer(&self, app: &str, workspace: &str) -> Answer {
+        if self
+            .native
+            .once
+            .borrow()
+            .contains(&(workspace.to_owned(), app.to_owned()))
+        {
+            return Answer::Allow;
+        }
         self.device_answers
             .borrow()
             .as_ref()
@@ -89,7 +132,13 @@ impl Apps {
             app: app.to_owned(),
             open: None,
         };
-        let placed = self.workspace_named(workspace);
+        let mut placed = self.workspace_named(workspace);
+        // An answer for this run alone is kept nowhere the launch reads it from: it goes with it.
+        let allowed = (app.to_owned(), DeviceCap::Native);
+        if self.native_answer(app, workspace) == Answer::Allow && !placed.devices.contains(&allowed)
+        {
+            placed.devices.push(allowed);
+        }
         let planned = match self.plan(&launch, &placed, false, None) {
             Ok(Planning::Planned(planned)) => planned.native_part(),
             Ok(Planning::Deciding(id)) => {
@@ -125,18 +174,29 @@ impl Apps {
     /// their answer about this device and starts the part.
     pub(crate) fn answered_native(&self) -> Vec<(NativeAnswer, String)> {
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        let mut answered = Vec::new();
+        let mut answered: Vec<(NativeAnswer, String)> = self
+            .native
+            .cannot
+            .borrow_mut()
+            .drain(..)
+            .map(|app| (NativeAnswer::NoVulkan, app))
+            .collect();
         let asking = std::mem::take(&mut *self.native.asking.borrow_mut());
         for (mut asked, (workspace, app)) in asking {
             match std::pin::Pin::new(&mut asked).poll(&mut context) {
                 std::task::Poll::Ready(Some(answer)) => {
-                    if let Some(grants) = self.device_answers.borrow().as_ref() {
-                        grants.answer(
-                            &app,
-                            DeviceCap::Native,
-                            Answer::Allow,
-                            tilo_portal::consent::lifetime_of(&answer),
-                        );
+                    match tilo_portal::consent::lifetime_of(&answer) {
+                        tilo_action_types::Lifetime::Once => {
+                            self.native
+                                .once
+                                .borrow_mut()
+                                .insert((workspace.clone(), app.clone()));
+                        }
+                        lifetime => {
+                            if let Some(grants) = self.device_answers.borrow().as_ref() {
+                                grants.answer(&app, DeviceCap::Native, Answer::Allow, lifetime);
+                            }
+                        }
                     }
                     self.start_native_part(&app, &workspace);
                     answered.push((NativeAnswer::Allowed, app));
@@ -183,7 +243,9 @@ impl Apps {
                 state.spawner.end_one(id);
             }
             drop(state);
-            self.native.running.borrow_mut().remove(&(workspace, app));
+            let key = (workspace, app);
+            self.native.once.borrow_mut().remove(&key);
+            self.native.running.borrow_mut().remove(&key);
         }
     }
 }

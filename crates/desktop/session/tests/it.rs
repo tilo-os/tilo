@@ -194,6 +194,8 @@ mod logging;
 mod machine_isolation;
 #[path = "machine_plan.rs"]
 mod machine_plan;
+#[path = "native_part.rs"]
+mod native_part;
 #[path = "no_locale_leaks.rs"]
 mod no_locale_leaks;
 // The session that holds nothing of its own: its workspaces are its device daemon's.

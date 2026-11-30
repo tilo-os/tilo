@@ -1310,6 +1310,7 @@ native-part-gpu = It uses the graphics card directly.
 native-part-revoke = You can take this back in Settings, under Permissions. The rest of the app keeps working without it.
 native-part-off-title = { $app } runs without its own program
 native-part-off = You didn't let it run its own program on this device. The rest of the app works.
+native-part-no-vulkan = Its program draws with Vulkan graphics, which this device doesn't have. The rest of the app works.
 
 ## The portal's other questions
 portal-account-title = Share your identity with { $app }?
