@@ -17,6 +17,9 @@ view catalogue(s: Store) {
     state chosen: Text = ""
     state searched: Text = ""
     state page: Text = "apps"
+    // The app a package was just reviewed into opens as its own page, with the step that
+    // installs this exact file: the window's answer to what the press made.
+    on show(a: App): open(a)
     let places = places_of()
     let place = places.find(f -> f.query == chosen)
     let category = if chosen.starts_with("category:") {
