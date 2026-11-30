@@ -3080,3 +3080,81 @@ pub(super) fn selected_service_request() -> super::super::ServiceSessionRequest 
         },
     }
 }
+
+tilo_test_env::scenario! {
+    #[cfg(unix)]
+    fn a_page_ask_waits_for_its_tabs_first_document;
+
+    phase a_page_ask_waits_for_its_tabs_first_document;
+    {
+        use crate::PageRequest;
+        let mut packets = Vec::new();
+        protocol::write_json(&mut packets, &json!({"event":"uri","url":"about:blank"})).unwrap();
+        let (dir, host) = shared_fixture(&packets);
+        let profile = dir.path().join("profile");
+        let engine = ChromiumEngine::with_host(&host, &profile).unwrap();
+        let ask = |request_id| WebViewCommand::Page {
+            request_id,
+            actor: None,
+            request: PageRequest::Outline {
+                from: None,
+                frame: None,
+            },
+        };
+        // Asked before the tab has a document, the ask is held: it neither goes to the host nor
+        // comes back as a page that shows nothing.
+        engine.send(ask(1));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(
+            !host_commands(&profile)
+                .iter()
+                .any(|command| command["op"] == "page"),
+            "the ask waits for the document"
+        );
+        assert!(
+            !engine
+                .drain_events()
+                .iter()
+                .any(|event| matches!(event, WebViewEvent::PageResult { .. })),
+            "and is not answered before it"
+        );
+        // The tab's first document commits: the held ask goes.
+        std::fs::write(profile.join("emit"), "1").unwrap();
+        tilo_test_env::wait_until("the held page ask to go", || {
+            engine.drain_events();
+            host_commands(&profile)
+                .iter()
+                .any(|command| command["op"] == "page" && command["request_id"] == 1)
+        });
+    }
+}
+
+tilo_test_env::scenario! {
+    #[cfg(unix)]
+    fn a_page_ask_past_its_bound_is_answered_as_a_page_not_shown;
+
+    phase a_page_ask_past_its_bound_is_answered_as_a_page_not_shown;
+    {
+        use crate::PageRequest;
+        let (dir, host) = helper_fixture("exec 3>&1; exec cat >/dev/null");
+        let profile = dir.path().join("profile");
+        let engine = ChromiumEngine::with_host(&host, &profile).unwrap();
+        engine.send(WebViewCommand::Page {
+            request_id: 7,
+            actor: None,
+            request: PageRequest::Outline {
+                from: None,
+                frame: None,
+            },
+        });
+        tilo_test_env::wait_until("the held page ask to be answered", || {
+            engine.drain_events().into_iter().any(|event| {
+                matches!(
+                    event,
+                    WebViewEvent::PageResult { request_id: 7, result: Err(failure) }
+                        if failure.message.contains("still opening")
+                )
+            })
+        });
+    }
+}

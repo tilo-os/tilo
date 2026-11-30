@@ -29,6 +29,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::time::Instant;
 use tilo_clock::time::Duration;
 
 use super::{
@@ -400,6 +401,13 @@ struct Shared {
     extension_requests: AtomicU32,
     navigations: Mutex<NavigationRequests>,
     navigation_commands: Mutex<()>,
+    /// Whether the tab has shown a document. A page ask that arrives before it — a navigation
+    /// still starting, a tab Chromium is still making — waits for it instead of being answered
+    /// "no document" for a page that is on its way.
+    document: AtomicBool,
+    /// The page asks held until [`Self::document`] shows, oldest first, each with the moment it
+    /// was asked: one that waits too long is answered as the page that has not shown yet.
+    held_pages: Mutex<Vec<HeldPage>>,
     stopping: AtomicBool,
     failed: AtomicBool,
     failure_reported: (Mutex<bool>, std::sync::Condvar),
@@ -416,7 +424,44 @@ struct Shared {
     remote: Option<Arc<shared::Outbox>>,
 }
 
+/// How long a page ask waits for its tab's first document: about what Chromium needs to make a
+/// tab and finish the page's first load. One still waiting then is answered as the page that has
+/// not shown, never left waiting for good.
+#[cfg(not(test))]
+const HELD_PAGE_WAIT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const HELD_PAGE_WAIT: Duration = Duration::from_millis(300);
+
+/// What a page ask held past [`HELD_PAGE_WAIT`] is answered: the page is coming, and a reader
+/// that asks again once it shows reads it.
+const HELD_PAGE_FAILURE: &str =
+    "The page is still opening and has not shown yet: read it again once it shows.";
+
+/// A page ask held until its tab's first document commits: the command as it would go to the
+/// host, with the tab it is for, and when it was asked.
+struct HeldPage {
+    request_id: u32,
+    command: Value,
+    since: Instant,
+}
+
 impl Shared {
+    /// Hold `command`, the page ask `request_id`, until this tab's first document commits.
+    fn hold_page(&self, request_id: u32, command: Value) {
+        self.held_pages.lock_recover().push(HeldPage {
+            request_id,
+            command,
+            since: Instant::now(),
+        });
+    }
+
+    /// Stop holding `request_id`'s page ask: whoever asked gave up.
+    fn release_held(&self, request_id: u32) {
+        self.held_pages
+            .lock_recover()
+            .retain(|page| page.request_id != request_id);
+    }
+
     fn wake(&self) {
         let waker = self.waker.lock().ok().and_then(|slot| slot.clone());
         if let Some(waker) = waker
@@ -527,6 +572,18 @@ impl Shared {
             && let Ok(mut current) = self.uri.lock()
         {
             current.clone_from(uri);
+        }
+        // The tab has a document from the first of these on: a page ask held for one may go.
+        if matches!(
+            &event,
+            WebViewEvent::UriChanged(_)
+                | WebViewEvent::TitleChanged(_)
+                | WebViewEvent::LoadProgress(_)
+                | WebViewEvent::HistoryChanged { .. }
+                | WebViewEvent::LoadFinished
+                | WebViewEvent::LoadFinishedAt { .. }
+        ) {
+            self.document.store(true, Ordering::Release);
         }
         if let Ok(mut events) = self.events.lock() {
             let state = |value: &WebViewEvent| {
@@ -968,6 +1025,8 @@ impl UnavailableEngine {
                 extension_requests: AtomicU32::new(0),
                 navigations: Mutex::default(),
                 navigation_commands: Mutex::default(),
+                document: AtomicBool::new(false),
+                held_pages: Mutex::default(),
                 stopping: AtomicBool::new(false),
                 failed: AtomicBool::new(false),
                 failure_reported: (Mutex::new(false), std::sync::Condvar::new()),
@@ -1730,6 +1789,37 @@ impl ChromiumEngine {
 }
 
 impl ChromiumEngine {
+    /// Let the page asks that waited for this tab's document go once it has one, and answer the
+    /// ones that waited too long as the page that has not shown yet.
+    fn flush_held_pages(&self) {
+        let document = self.shared.document.load(Ordering::Acquire);
+        let mut answered = Vec::new();
+        {
+            let mut held = self.shared.held_pages.lock_recover();
+            let mut keep = Vec::with_capacity(held.len());
+            for page in held.drain(..) {
+                if document {
+                    if let Err(error) = self.tx.push(page.command) {
+                        answered.push((
+                            page.request_id,
+                            format!("The page request was not queued: {error}"),
+                        ));
+                    }
+                } else if page.since.elapsed() >= HELD_PAGE_WAIT {
+                    answered.push((page.request_id, HELD_PAGE_FAILURE.to_owned()));
+                } else {
+                    keep.push(page);
+                }
+            }
+            *held = keep;
+        }
+        for (request_id, message) in answered {
+            self.shared.event(WebViewEvent::PageResult {
+                request_id,
+                result: Err(super::PageFailure::new("unavailable", message)),
+            });
+        }
+    }
     fn tell_popups(&self) {
         let shared = &self.shared;
         if !shared.popups_asked.load(Ordering::Acquire)
@@ -2118,6 +2208,10 @@ impl WebViewEngine for ChromiumEngine {
                 self.tell_document_size();
                 return;
             }
+            WebViewCommand::CancelPage { request_id } => {
+                // Held until the document showed, or already asked: a cancelled ask is none.
+                self.shared.release_held(request_id);
+            }
             WebViewCommand::CancelScopedNavigation { request_id } => {
                 let _ordering = self.shared.navigation_commands.lock_recover();
                 self.shared.cancel_navigation(request_id);
@@ -2181,6 +2275,16 @@ impl WebViewEngine for ChromiumEngine {
                 return;
             };
             fields.insert("tab".into(), json!(self.tab));
+            // A page asked before its tab has a document — a navigation still starting, a tab
+            // Chromium is still making — waits for the document instead of being answered "no
+            // document" for the page that is on its way.
+            if let Some(request_id) = page_request
+                && !self.shared.document.load(Ordering::Acquire)
+                && !self.shared.failed.load(Ordering::Acquire)
+            {
+                self.shared.hold_page(request_id, command);
+                return;
+            }
             if let Err(error) = self.tx.push(command) {
                 if let Some(request_id) = page_request {
                     self.shared.event(WebViewEvent::PageResult {
@@ -2226,6 +2330,7 @@ impl WebViewEngine for ChromiumEngine {
     }
 
     fn drain_events(&self) -> Vec<WebViewEvent> {
+        self.flush_held_pages();
         self.tell_document_size();
         self.tell_popups();
         self.tell_dialogs();
