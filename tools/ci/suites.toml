@@ -1795,8 +1795,8 @@ readers = [
 package = "test-server"
 # A test's device installs the tilolang apps from the tree's sources, and a developer's Mac stages
 # the tilolang runtime they load beside this build's host.
-inputs = ["apps/tl/", "dist/macos/collection_local_runtime.py"]
-readers = ["tools/test-server/src/apps.rs"]
+inputs = ["apps/tl/", "examples/apps/", "dist/macos/collection_local_runtime.py"]
+readers = ["tools/test-server/src/apps.rs", "tools/test-server/src/dev_apps.rs"]
 
 [[cargo]]
 package = "tilo-collab-types"
@@ -1876,7 +1876,6 @@ readers = [
   "crates/desktop/session/src/shell/mod.rs",
   "crates/desktop/session/src/shell/part/places_tests.rs",
   "crates/desktop/session/src/shell/part/tests.rs",
-  "crates/desktop/session/tests/common/dev_apps.rs",
   "crates/desktop/session/tests/common/mod.rs",
   "crates/desktop/session/tests/firstboot.rs",
   "crates/desktop/session/tests/origin_connector.rs",
