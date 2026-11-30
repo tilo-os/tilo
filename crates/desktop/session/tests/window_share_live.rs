@@ -42,6 +42,9 @@ use crate::common::window::Client;
 const NOTES: &str = "so.tilo.notes";
 /// The provider of the session's own actions.
 const SESSION: &str = "so.tilo.session";
+/// The provider the session's services answer at on the device's dispatch: a window's share is
+/// one of them.
+const SERVICES: &str = runtime_collab::wire::shell::SESSION_SERVICES;
 /// What the devices' sessions log here: the live session, the shares, the channels whose keys seal
 /// the live session and the routes between the devices say how far a share came only below `info`.
 const LOGGED: &str = "info,tilo_session::live=debug,tilo_session::window_share=debug,\
@@ -598,7 +601,7 @@ fn the_window_shared(
 /// `sharer` shares the window its shell holds in `tab`, which shows `shows`.
 fn share_tab(sharer: &Device, tab: &str, shows: &str) {
     let asked = sharer.act(
-        &at(SESSION, "session:window-share", "share"),
+        &at(SERVICES, "session:window-share", "share"),
         &json!({"tab": tab}),
     );
     assert!(
@@ -1025,7 +1028,7 @@ fn the_share_stays_live(
 fn the_share_stops(share: &Running<'_>) {
     let both = [share.sharer, share.viewer];
     let asked = share.sharer.act(
-        &at(SESSION, "session:window-share", "stop"),
+        &at(SERVICES, "session:window-share", "stop"),
         &json!({"tab": share.tab}),
     );
     assert!(
