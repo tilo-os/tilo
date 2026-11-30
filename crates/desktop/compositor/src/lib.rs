@@ -1050,20 +1050,42 @@ impl Compositor {
     ///
     /// Answers the socket's name, as a program names it in `WAYLAND_DISPLAY`.
     ///
+    /// The socket is served from a thread of its own, never as a source in the session's loop: a
+    /// display nobody may ever connect to must cost the loop nothing, and a listener that
+    /// reported itself readable with no client would starve the desktop. Its clients are inserted
+    /// through the same cross-thread handle the session's own app connections use.
+    ///
     /// # Errors
     /// The runtime directory is not there, or a socket of that name is already bound.
     pub fn listen_privileged(&mut self) -> Result<std::ffi::OsString, Error> {
         let wanted = format!("{PRIVILEGED_DISPLAY}-{}", std::process::id());
-        let source = ListeningSocketSource::with_name(&wanted).map_err(io)?;
-        let name = source.socket_name().to_os_string();
-        self.event_loop
-            .handle()
-            .insert_source(source, |stream, (), data| {
-                if let Err(error) = data.state.display.insert_client(
-                    stream,
-                    state::client_data(true, std::sync::Arc::clone(&data.state.exited), None),
-                ) {
-                    tracing::warn!(%error, "a privileged client was not accepted");
+        let socket = ListeningSocket::bind(&wanted).map_err(io)?;
+        let name = socket.socket_name().map_or_else(
+            || std::ffi::OsStr::new(&wanted).to_os_string(),
+            std::ffi::OsStr::to_os_string,
+        );
+        let mut display = self.display.handle();
+        let exited = std::sync::Arc::clone(&self.data.state.exited);
+        std::thread::Builder::new()
+            .name("privileged-display".to_owned())
+            .spawn(move || {
+                loop {
+                    match socket.accept() {
+                        Ok(Some(stream)) => {
+                            if let Err(error) = display.insert_client(
+                                stream,
+                                state::client_data(true, std::sync::Arc::clone(&exited), None),
+                            ) {
+                                tracing::warn!(%error, "a privileged client was not accepted");
+                            }
+                        }
+                        // The bind leaves the socket nonblocking: wait a turn rather than spin.
+                        Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                        Err(error) => {
+                            tracing::warn!(%error, "the privileged display stopped accepting");
+                            break;
+                        }
+                    }
                 }
             })
             .map_err(io)?;

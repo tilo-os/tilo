@@ -320,6 +320,12 @@ impl TestClient {
         )
     }
 
+    /// Connect over a filesystem display socket, as a clipboard manager the person runs reaches
+    /// the login's privileged display.
+    pub fn connect_path(path: &std::path::Path) -> Self {
+        Self::over(std::os::unix::net::UnixStream::connect(path).expect("the display socket"))
+    }
+
     /// Connect over a connection the session made for a spare window process, which the session
     /// binds to an app through what comes back with it.
     pub fn connect_spare(compositor: &Compositor) -> (Self, tilo_compositor::SpareConnection) {

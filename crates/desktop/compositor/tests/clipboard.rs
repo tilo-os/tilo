@@ -147,6 +147,33 @@ fn only_a_trusted_client_is_offered_the_selection_data_control() {
     );
 }
 
+/// A clipboard manager the person runs is no client the session connected, so it reaches the
+/// selection through the privileged display the compositor binds for the login: a socket in
+/// `$XDG_RUNTIME_DIR` named for the compositor's pid, whose clients are trusted. The sandbox
+/// launcher binds only the public display into apps, so this socket is for the person's own
+/// programs, and it is served without costing the session's loop a source.
+#[test]
+fn a_clipboard_manager_reaches_the_selection_through_the_privileged_display() {
+    let home = tilo_test_env::TestHome::new().expect("a runtime directory");
+    let mut compositor = headless(Box::new(StackPolicy));
+    let name = compositor
+        .listen_privileged()
+        .expect("the privileged display binds");
+    let mut manager = TestClient::connect_path(&home.runtime().join(&name));
+    pump(&mut compositor, &mut manager, |_, client| {
+        client.seen.globals.iter().any(|global| {
+            global == "zwlr_data_control_manager_v1" || global == "ext_data_control_manager_v1"
+        })
+    });
+    let globals = &manager.seen.globals;
+    assert!(
+        globals
+            .iter()
+            .any(|global| global == "zwlr_data_control_manager_v1"),
+        "a clipboard manager on the privileged display sees every selection: {globals:?}"
+    );
+}
+
 #[test]
 fn a_clients_copy_is_read_as_its_bytes_arrive_and_secrets_are_kept_out() {
     let (mut compositor, mut client) = setup();
