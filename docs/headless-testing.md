@@ -434,10 +434,13 @@ t test layout-check                    # every scenario of every app, each its o
 
 Every scenario is a check of its own, named `layout-check/<app>/<scenario>`: the entries
 `tools/layout-check/scenarios.toml` lists, which `tools/layout-check/scenarios.py` writes from
-the `scenario "..."` declarations the apps make. A check reads that scenario's file, its app's
-package and the shared toolkit, and no other scenario of the app, so an edit to one scenario
-reruns that check and the rest come from the cache. The sizes are 320x568 and 390x844 (a phone's)
-and 1280x800 (a laptop's), and each keeps its own frames and shots.
+the `scenario "..."` declarations the apps make. A check's run reads that scenario's file, its
+app's package and the shared toolkit, and no other scenario of the app. The checks run side by
+side, so the shell's 124 finish in about ten minutes where the one pass took an hour, and an
+unchanged run comes back from the cache. A change under `apps/tl` still moves every check's key
+today — the tool's run reads only its own scenario and its build is cached across such an edit, so
+the extra dependency is in t's key — and an app's checks then rerun in parallel. The sizes are
+320x568 and 390x844 (a phone's) and 1280x800 (a laptop's), and each keeps its own frames and shots.
 
 The check of one scenario is not the whole app's verdict: a finding the allow-list
 (`tools/layout-check/tests/layout_check/allowed`) does not name fails it, but the allow-list

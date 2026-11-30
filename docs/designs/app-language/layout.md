@@ -141,9 +141,9 @@ room above it as below at a phone's width and a monitor's alike.
 display scales 1, 1.5 and 2 and text scales 1 and 1.5. It reports overflow, clipped text, overlaps,
 hit targets that are too small, pages that scroll sideways and edges between device pixels, each at
 a view path. It runs as the `layout-check` t checks, on the build servers, one per scenario: a
-check reads its scenario, the app's package and the shared toolkit, so an edit to one scenario
-reruns that check alone, and a merged run over every scenario's report judges the allow-list and
-the views no scenario reaches. Its findings are the verdict, each standard size's dump is
+check's run reads its scenario, the app's package and the shared toolkit, and the checks run side
+by side. A merged run over every scenario's report judges the allow-list and the views no scenario
+reaches. Its findings are the verdict, each standard size's dump is
 `t outputs` and so are its pictures, which a run takes when it asks for them: rasterising a
 picture of every window costs more than the verdict does.
 
