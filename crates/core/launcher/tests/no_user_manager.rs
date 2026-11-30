@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use tilo_test_env::TestHome;
+use tilo_test_env::{SpawnUnderEnvLock, TestHome};
 
 use crate::support::{bwrap, hello_payload};
 
@@ -76,7 +76,7 @@ fn connector_launch(home: &TestHome, manifest: &Path, payload: &Path) -> std::pr
         .env_remove("DBUS_SESSION_BUS_ADDRESS")
         .env_remove("DBUS_SYSTEM_BUS_ADDRESS");
     tilo_test_env::launch_env(&mut command);
-    command.output().expect("start tilo-launcher")
+    command.output_locked().expect("start tilo-launcher")
 }
 
 /// A connector launched with no `busctl` and no D-Bus starts the app's own program, and the launch

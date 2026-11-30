@@ -711,6 +711,7 @@ async fn accept(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tilo_test_env::SpawnUnderEnvLock as _;
 
     /// The programs a session starts itself for the person (the files service) act as them
     /// without a question, and the same session asks about every other program of the login.
@@ -761,7 +762,7 @@ mod tests {
         };
         let mut sleeper = std::process::Command::new("sleep")
             .arg("30")
-            .spawn()
+            .spawn_locked()
             .unwrap();
         let sleep = std::fs::read_link(format!("/proc/{}/exe", sleeper.id())).unwrap();
         let run = pin(&sleeper);
