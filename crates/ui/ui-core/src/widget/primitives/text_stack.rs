@@ -298,11 +298,7 @@ impl<'a> TextStackFace<'a> {
 }
 
 pub struct TextStack {
-    title: String,
-    secondary: String,
-    tertiary: String,
-    size: StackSize,
-    secondary_tone: Tone,
+    props: TextStackProps,
     rect: Rect,
     dirty: bool,
     layout_dirty: bool,
@@ -317,11 +313,10 @@ impl TextStack {
     #[must_use]
     pub fn new(title: impl Into<String>) -> Self {
         Self {
-            title: title.into(),
-            secondary: String::new(),
-            tertiary: String::new(),
-            size: StackSize::Regular,
-            secondary_tone: Tone::Neutral,
+            props: TextStackProps {
+                title: title.into(),
+                ..TextStackProps::default()
+            },
             rect: Rect::ZERO,
             dirty: true,
             layout_dirty: true,
@@ -340,50 +335,58 @@ impl TextStack {
 
     #[must_use]
     pub fn secondary(mut self, text: impl Into<String>) -> Self {
-        self.secondary = text.into();
+        self.props.secondary = Some(text.into());
+        self.mark_dirty();
         self
     }
 
     #[must_use]
     pub fn tertiary(mut self, text: impl Into<String>) -> Self {
-        self.tertiary = text.into();
+        self.props.tertiary = Some(text.into());
+        self.mark_dirty();
         self
     }
 
     #[must_use]
     pub fn dense(mut self) -> Self {
-        self.size = StackSize::Dense;
+        self.props.dense = true;
+        self.mark_dirty();
         self
     }
 
+    /// Everything the next layout must measure again.
+    fn mark_dirty(&mut self) {
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
+
     pub fn set_lines(&mut self, title: &str, secondary: &str, tertiary: &str) {
-        if self.title != title || self.secondary != secondary || self.tertiary != tertiary {
-            title.clone_into(&mut self.title);
-            secondary.clone_into(&mut self.secondary);
-            tertiary.clone_into(&mut self.tertiary);
-            self.dirty = true;
-            self.layout_dirty = true;
+        if self.props.title != title
+            || self.props.secondary.as_deref() != Some(secondary)
+            || self.props.tertiary.as_deref() != Some(tertiary)
+        {
+            title.clone_into(&mut self.props.title);
+            secondary.clone_into(self.props.secondary.get_or_insert_with(String::new));
+            tertiary.clone_into(self.props.tertiary.get_or_insert_with(String::new));
+            self.mark_dirty();
         }
     }
 
     /// Set the secondary line's status ink
     /// ([`TextStackFace::secondary_tone`]).
     pub fn set_secondary_tone(&mut self, tone: Tone) {
-        if self.secondary_tone != tone {
-            self.secondary_tone = tone;
+        if self.props.tone != Some(tone) {
+            self.props.tone = Some(tone);
             self.dirty = true;
         }
     }
 
     fn face(&self) -> TextStackFace<'_> {
-        let face = TextStackFace::new(&self.title)
-            .secondary(&self.secondary)
-            .tertiary(&self.tertiary)
-            .secondary_tone(self.secondary_tone);
-        match self.size {
-            StackSize::Regular => face,
-            StackSize::Dense => face.dense(),
-        }
+        let face = TextStackFace::new(&self.props.title)
+            .secondary(self.props.secondary.as_deref().unwrap_or_default())
+            .tertiary(self.props.tertiary.as_deref().unwrap_or_default())
+            .secondary_tone(self.props.tone.unwrap_or_default());
+        if self.props.dense { face.dense() } else { face }
     }
 }
 
