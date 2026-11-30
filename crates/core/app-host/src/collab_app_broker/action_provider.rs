@@ -2134,7 +2134,7 @@ impl AppBrokerState {
         // by address. Both are answered here, at the dispatch, and the call inside a `call` is
         // the caller's own child invocation, decided by the target's policy.
         if request.target.provider == ACTIONS_PROVIDER {
-            return self.invoke_actions(caller, request);
+            return self.invoke_actions(caller, (origin, serving), request);
         }
         // An agent asks the person it works for something in its own words:
         // the question goes on this device's sheet, and their answer is the

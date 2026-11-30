@@ -33,14 +33,19 @@ pub(super) const PROVIDER: &str = ACTIONS_PROVIDER;
 impl AppBrokerState {
     /// Answer one call of `tilo.actions`: the catalogue it names, or the action at the address
     /// it names.
+    ///
+    /// `asked` is where the call came from and the invocation it serves: what a call by address
+    /// carries on to the action it names, so that action is decided for the app that made it,
+    /// on behalf of whoever it serves, as a call the app made directly is.
     pub(super) fn invoke_actions(
         self: &Arc<Self>,
         caller: &Caller,
+        asked: Asked<'_>,
         request: &InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
         match request.target.address.action.as_str() {
             "catalogue" => Ok(self.actions_catalogue(caller, request)),
-            "call" => self.actions_call(caller, request),
+            "call" => self.actions_call(caller, asked, request),
             _ => Ok(Pending::ready(Err(ActionCallError::UnknownAction))),
         }
         .unwrap_or_else(|reason| Pending::ready(Err(ActionCallError::InvalidRequest { reason })))
@@ -80,6 +85,7 @@ impl AppBrokerState {
     fn actions_call(
         self: &Arc<Self>,
         caller: &Caller,
+        (origin, serving): Asked<'_>,
         request: &InvokeRequest,
     ) -> Result<Pending<Result<InvocationReceipt, ActionCallError>>, String> {
         let arguments = arguments(request);
@@ -130,6 +136,15 @@ impl AppBrokerState {
                     ))
                 }));
         }
+        // A provider this device registered under the address's app (`tilo.vault`) answers it
+        // itself, and decides there whether this caller may: what its listing offers depends on
+        // who asks and what the person said, and an action it would ask its person about is
+        // offered to nobody, so the catalogue is no way to find it.
+        if let Some(named) = self.registered_target(&app, &resource, &verb) {
+            let inner = child_request((outer, parent, context), named, InvokeArgument::Json(given));
+            let asked = (origin, serving);
+            return Ok(self.call_registered(caller, asked, &inner, (outer, started_ms)));
+        }
         // The row whose target the address names: what the catalogue lists by the app, the
         // resource and the verb, and whose provider answers it.
         let asked = tilo_actions::remote::CatalogueQuery {
@@ -176,7 +191,48 @@ impl AppBrokerState {
         });
         Ok(answer)
     }
+
+    /// The action at `app/resource#verb` where a provider this device registered under `app`
+    /// publishes it.
+    fn registered_target(
+        &self,
+        app: &str,
+        resource: &str,
+        verb: &str,
+    ) -> Option<RemoteActionTarget> {
+        let named = RemoteActionTarget {
+            provider: app.to_owned(),
+            address: tilo_actions::ActionAddress::new(resource, verb),
+        };
+        self.provider_of(&named)
+            .is_some_and(|registered| *registered.provider == *app)
+            .then_some(named)
+    }
+
+    /// `inner`, a call by address of a provider this device registered, made for the registry's
+    /// invocation `outer` as the app that called it: such a provider takes the call and answers
+    /// once it ends, which for one that asks its person first is after they did, and the code
+    /// that called waits for that end.
+    fn call_registered(
+        self: &Arc<Self>,
+        caller: &Caller,
+        asked: Asked<'_>,
+        inner: &InvokeRequest,
+        (outer, started_ms): (InvocationId, i64),
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        let who = by(caller);
+        let verb = inner.target.address.action.clone();
+        let receipt = self.action_invoke_serving(caller, None, asked, inner);
+        self.until_ended(caller.clone(), inner.invocation, receipt)
+            .map(move |result| Ok(answered(outer, started_ms, &verb, &who, result)))
+    }
 }
+
+/// Where a call of the registry came from, and the invocation it serves.
+pub(super) type Asked<'a> = (
+    Option<&'a super::published_invocation::InvocationCaller>,
+    Option<Arc<dyn tilo_actions::remote::Serving>>,
+);
 
 /// How long a wait on an invocation's end goes without being woken before it looks again.
 const FOLLOW_LOOK: std::time::Duration = std::time::Duration::from_secs(1);
