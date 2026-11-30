@@ -32,6 +32,35 @@ fn line() -> &'static OnceLock<LineClient> {
     &LINE
 }
 
+/// The hosts that asked to be woken before the daemon handed this process its line: the line
+/// wakes them once it is kept ([`wake_with`]).
+fn waiting_wakes() -> &'static std::sync::Mutex<Vec<std::sync::Weak<dyn Fn() + Send + Sync>>> {
+    static WAKES: std::sync::Mutex<Vec<std::sync::Weak<dyn Fn() + Send + Sync>>> =
+        std::sync::Mutex::new(Vec::new());
+    &WAKES
+}
+
+/// Wake `wake`'s host whenever the daemon's line keeps something its next frame takes: another
+/// member's caret, a word of the call. A host sleeps until something arrives, and without this
+/// it would show another member's caret only once something else woke it. Held while the host
+/// keeps `wake`.
+pub fn wake_with(wake: &Arc<dyn Fn() + Send + Sync>) {
+    if let Some(line) = line().get() {
+        line.wake_on_kept(wake);
+        return;
+    }
+    let mut waiting = waiting_wakes()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    waiting.push(Arc::downgrade(wake));
+    // The line may have been kept meanwhile: hand it what waits, so nothing is missed.
+    if let Some(line) = line().get() {
+        for wake in waiting.drain(..).filter_map(|wake| wake.upgrade()) {
+            line.wake_on_kept(&wake);
+        }
+    }
+}
+
 /// Keep `line`, the connection the daemon handed this process, for its Rust host's calls: the
 /// first one handed, which the daemon sends once.
 pub fn keep(line: Descriptor) {
@@ -46,6 +75,14 @@ pub fn keep(line: Descriptor) {
                 if self::line().set(client.clone()).is_err() {
                     tracing::warn!("the daemon handed this process a second line: it is dropped");
                     return;
+                }
+                let waiting = std::mem::take(
+                    &mut *waiting_wakes()
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
+                for wake in waiting.into_iter().filter_map(|wake| wake.upgrade()) {
+                    client.wake_on_kept(&wake);
                 }
                 // The same line carries the device changes this process's Rust host asks for:
                 // `app_cli`'s daemon calls go over it, as the call the work continues.

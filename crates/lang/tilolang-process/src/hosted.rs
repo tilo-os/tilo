@@ -2214,6 +2214,9 @@ impl DocumentScope {
             tracing::warn!(?error, "the document's wake scope did not bind");
         }
         tilo_actions::content::register(&scope.handle(), content);
+        // What the device's live session hears for the app waits on the daemon's line until the
+        // host's next frame: the line wakes the host for it, as the code's own wakes do.
+        crate::daemon_line::wake_with(wake);
         Self(scope)
     }
 

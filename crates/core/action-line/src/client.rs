@@ -95,6 +95,9 @@ struct Waiting {
     opened: HashMap<u64, std::sync::mpsc::Receiver<ShellHeard>>,
     /// Where the body of each API answer still coming goes, by its request's correlation.
     api: HashMap<u64, std::sync::mpsc::Sender<ApiHeard>>,
+    /// Who is woken when the line keeps something for the app to take on its next frame, while
+    /// they are kept ([`LineClient::wake_on_kept`]).
+    wakes: Vec<std::sync::Weak<dyn Fn() + Send + Sync>>,
 }
 
 /// What came of an API answer's body after its head: a piece, and last its end. A receiver that
@@ -604,10 +607,40 @@ fn answered(shared: &Shared, message: RemoteActionMessage) {
         }
         _ => None,
     };
+    let wakes = kept_wakes(&mut waiting, &message, asked.is_none());
     drop(waiting);
     if let Some(asked) = asked {
         asked.complete(Ok(message));
     }
+    for wake in wakes {
+        wake();
+    }
+}
+
+/// Who to wake for `message`: what nobody asked for (`unasked`) and the line keeps for the app's
+/// next frame wakes a frame loop that sleeps until something arrives, or it is read only when
+/// something else wakes it. Those no one keeps any longer are let go.
+fn kept_wakes(
+    waiting: &mut Waiting,
+    message: &RemoteActionMessage,
+    unasked: bool,
+) -> Vec<Arc<dyn Fn() + Send + Sync>> {
+    let kept = match message {
+        RemoteActionMessage::CallSaid(_)
+        | RemoteActionMessage::CallStatus(_)
+        | RemoteActionMessage::PresenceHeard { .. } => true,
+        RemoteActionMessage::CallMediaResult { .. } => unasked,
+        _ => false,
+    };
+    if !kept {
+        return Vec::new();
+    }
+    waiting.wakes.retain(|wake| wake.strong_count() > 0);
+    waiting
+        .wakes
+        .iter()
+        .filter_map(std::sync::Weak::upgrade)
+        .collect()
 }
 
 /// Hand an API answer's head to whoever asked, or a piece of its body to whoever reads it.
@@ -1190,6 +1223,18 @@ impl LineClient {
     /// `collab_types::presence::Heard` as JSON, oldest first.
     pub fn presence_heard(&self) -> Vec<String> {
         self.0.waiting.lock_recover().presence.drain(..).collect()
+    }
+
+    /// Call `wake` whenever the line keeps something the app takes on its next frame: a word the
+    /// workspace's live session heard, the call's audio or its status, an answer to a call
+    /// command it did not wait for. An app whose frame loop sleeps until something arrives turns
+    /// for them as for its own events. `wake` is held while its owner keeps it.
+    pub fn wake_on_kept(&self, wake: &Arc<dyn Fn() + Send + Sync>) {
+        self.0
+            .waiting
+            .lock_recover()
+            .wakes
+            .push(Arc::downgrade(wake));
     }
 }
 

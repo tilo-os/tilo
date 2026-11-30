@@ -150,6 +150,13 @@ fn another_members_word_reaches_the_apps_views() {
     connection
         .say_presence(&said(&caret_key(), Payload::Caret { pos: 0 }))
         .expect("the app's first call is read");
+    // The app's frame loop sleeps until something arrives: the word wakes it, as its own events
+    // do, and its next frame finds the word waiting.
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = woken.send(());
+    });
+    connection.wake_on_kept(&wake);
     let ada = MemberId::person("ada");
     let frame = Presence::app(
         APP.to_owned(),
@@ -158,13 +165,8 @@ fn another_members_word_reaches_the_apps_views() {
         Payload::Caret { pos: 11 },
     );
     live.speaking.hear_from_other_device(&ada, &frame);
-    let mut heard = connection.presence_heard();
-    tilo_test_env::wait_until("the view to hear the word", || {
-        if heard.is_empty() {
-            heard = connection.presence_heard();
-        }
-        !heard.is_empty()
-    });
+    tilo_test_env::recv("the word to wake the app", &wakes);
+    let heard = connection.presence_heard();
     let heard: Heard = serde_json::from_str(heard.first().expect("the view hears the word"))
         .expect("a word the view reads");
     assert_eq!(heard.member, ada);
