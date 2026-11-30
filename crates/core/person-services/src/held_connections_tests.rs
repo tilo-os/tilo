@@ -5,7 +5,8 @@
 //! its program starts again. A workspace made after the start has its connections held by its
 //! person's connect of an account. Settings lists only the connections that have something
 //! connected. Only the device's own person holds one: another member, their agent, or another
-//! app is refused in words.
+//! app is refused in words. What Mail's connection reports of an account's sync is written as
+//! its holder, through Mail, and only from the holder's own device.
 
 #![allow(
     clippy::unwrap_used,
@@ -403,4 +404,237 @@ async fn a_workspace_made_after_the_start_is_held_by_its_persons_connect() {
         json!([{ "app": CALENDAR, "held": true, "mine": true }]),
         "the calendar is connected, and no mail"
     );
+}
+
+/// What Mail's connection on `on` reports of `ACCOUNT`'s sync on that device, `health`, as the
+/// connector reports it through the device's dispatch.
+async fn mail_reports(
+    on: &crate::PersonServices,
+    workspace: &str,
+    health: &str,
+) -> Result<Value, ActionCallError> {
+    let id: WorkspaceId = workspace.parse().expect("a workspace id");
+    let Value::Object(argument) = json!({ "account": ACCOUNT, "health": health }) else {
+        unreachable!("an object")
+    };
+    let request = tilo_actions::remote::InvokeRequest {
+        asks: false,
+        invocation: tilo_actions::InvocationId::new(),
+        target: workspace_accounts::target(workspace_accounts::REPORT_SYNC),
+        argument: tilo_actions::remote::InvokeArgument::Json(argument),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    on.person_accounts_invoke(
+        Some(id),
+        &Caller::launched(MAIL).in_workspace(workspace),
+        None,
+        &request,
+    )
+    .await
+}
+
+/// How `ACCOUNT`'s sync goes on `device`, as `on` reads the workspace's accounts.
+async fn health_on(
+    on: &crate::PersonServices,
+    workspace: &str,
+    device: &DeviceCert,
+) -> Option<accounts::person::SyncHealth> {
+    let device = hex::encode(device.device_public_key);
+    on.workspace_accounts(workspace)
+        .await
+        .unwrap()
+        .syncs_of(ACCOUNT)
+        .into_iter()
+        .find(|sync| sync.device == device)
+        .map(|sync| sync.health)
+}
+
+/// Who made each change of `workspace`'s accounts record as `on` holds it, with the app it was
+/// made through: the people its history names.
+async fn accounts_authors(
+    on: &crate::PersonServices,
+    workspace: &str,
+) -> Vec<(Vec<String>, Option<String>)> {
+    let bytes = on
+        .accounts_document(workspace)
+        .await
+        .unwrap()
+        .expect("the workspace keeps its accounts");
+    automerge::Automerge::load(&bytes)
+        .unwrap()
+        .get_changes(&[])
+        .into_iter()
+        .filter_map(|change| {
+            let acting = change
+                .message()
+                .and_then(tilo_actions::ActionContext::from_change_message)?
+                .invoker?
+                .acting;
+            Some((
+                acting.people().into_iter().map(str::to_owned).collect(),
+                acting.app().map(|app| app.as_str().to_owned()),
+            ))
+        })
+        .collect()
+}
+
+/// Mail's connection acts for the person who holds it, so the row of an account's sync it
+/// reports is written as that person, through Mail. On a server one member owns, while another
+/// member holds Mail's connection, the server writes nothing: its person is no author of the
+/// holder's report, and its own row stays as it was. The holder's own device writes the holder's
+/// row as them, and the server reads it so. With nobody holding the connection, a report is
+/// refused as its launch would be.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sync_report_is_written_as_the_connections_holder_through_mail() {
+    use accounts::person::SyncHealth;
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (server, bo, created, invitation) = crate::fixtures::shared(one.path(), "Ours", 62).await;
+    let workspace = created.workspace;
+    let on_server = &crate::PersonServices::of(server.workspaces());
+    let (owner, bo_id) = (
+        hex::encode(on_server.device_person()),
+        hex::encode(bo.1.user_public_key),
+    );
+    assert_ne!(owner, bo_id, "two people");
+    on_server
+        .keep_mail_account_as_added(&workspace, ACCOUNT)
+        .await
+        .expect("the workspace keeps a mail account");
+    let server_device = on_server.device_cert().clone();
+
+    let words = refused(
+        "a report of a connection nobody holds",
+        mail_reports(on_server, &workspace, "healthy").await,
+    );
+    assert_eq!(words, tilo_workspace_service::work::NOBODY_HOLDS);
+
+    // The owner holds it: the server's row, written as the owner through Mail.
+    hold_connection(on_server, &workspace, MAIL, true)
+        .await
+        .expect("the owner holds Mail's connection");
+    mail_reports(on_server, &workspace, "healthy")
+        .await
+        .expect("the holder's report is written");
+    assert_eq!(
+        health_on(on_server, &workspace, &server_device).await,
+        Some(SyncHealth::Healthy)
+    );
+    let authors = accounts_authors(on_server, &workspace).await;
+    assert_eq!(
+        authors.last(),
+        Some(&(vec![owner.clone()], Some(MAIL.to_owned()))),
+        "the owner's row is theirs, through Mail"
+    );
+
+    // Bo holds it from his laptop.
+    hold_connection(on_server, &workspace, MAIL, false)
+        .await
+        .expect("the owner lets it go");
+    let laptop = member_service(two.path(), bo.clone()).await;
+    laptop.workspaces().join_member(&invitation).await.unwrap();
+    let on_laptop = &crate::PersonServices::of(laptop.workspaces());
+    holds_from_their_device(on_server, &workspace, &bo).await;
+    assert_eq!(
+        connection_delegate(on_server, &workspace, MAIL).await,
+        Some(bo_id.clone())
+    );
+
+    // The server runs no report of Bo's: nothing is written in either's name.
+    let before = accounts_authors(on_server, &workspace).await;
+    let words = refused(
+        "the server's report of Bo's connection",
+        mail_reports(on_server, &workspace, "error").await,
+    );
+    assert!(words.contains("someone else"), "{words}");
+    assert_eq!(accounts_authors(on_server, &workspace).await, before);
+    assert_eq!(
+        health_on(on_server, &workspace, &server_device).await,
+        Some(SyncHealth::Healthy),
+        "the owner's own row stays as it was"
+    );
+
+    // Bo's laptop reports: his row, written as Bo through Mail, as the server reads it.
+    reads_held_account(on_laptop, &workspace, &bo_id).await;
+    mail_reports(on_laptop, &workspace, "error")
+        .await
+        .expect("Bo's laptop reports his row");
+    let reading = workspace.clone();
+    let laptop_device = bo.1.clone();
+    tilo_test_env::within("the server reads Bo's row", async move {
+        while health_on(on_server, &reading, &laptop_device).await != Some(SyncHealth::Error) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let bo_id = hex::encode(bo.1.user_public_key);
+    let authors = accounts_authors(on_server, &workspace).await;
+    let bos: Vec<_> = authors
+        .iter()
+        .filter(|(people, _)| people.contains(&bo_id))
+        .collect();
+    let his = (vec![bo_id], Some(MAIL.to_owned()));
+    assert!(
+        !bos.is_empty() && bos.iter().all(|made| **made == his),
+        "Bo's row is his alone, through Mail: {bos:?}"
+    );
+    assert!(
+        authors[before.len()..]
+            .iter()
+            .all(|(people, _)| !people.contains(&owner)),
+        "the owner made none of what Bo reported"
+    );
+    assert_eq!(
+        health_on(on_server, &workspace, &server_device).await,
+        Some(SyncHealth::Healthy),
+        "the owner's own row stays as it was"
+    );
+}
+
+/// `device`'s person holds Mail's connection in `workspace`, a change their own device signs and
+/// `on` takes.
+async fn holds_from_their_device(
+    on: &crate::PersonServices,
+    workspace: &str,
+    (key, device): &(SigningKey, DeviceCert),
+) {
+    let mut arguments = serde_json::Map::new();
+    arguments.insert(
+        "person".to_owned(),
+        hex::encode(device.user_public_key).into(),
+    );
+    arguments.insert("app".to_owned(), MAIL.into());
+    arguments.insert("live".to_owned(), true.into());
+    let delegate = tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::of_action(
+        tilo_peer_state::signed_actions::DELEGATE,
+        &arguments,
+    )
+    .unwrap()
+    .expect("holding a connection is a signed change");
+    crate::fixtures::signed_by(device, key, |ask| on.govern(workspace, ask, &delegate))
+        .await
+        .expect("the person holds Mail's connection from their own device");
+}
+
+/// Wait until `on` reads `holder` holding Mail's connection in `workspace` and keeps `ACCOUNT`.
+async fn reads_held_account(on: &crate::PersonServices, workspace: &str, holder: &str) {
+    tilo_test_env::within(
+        "the device reads the account and its connection's holder",
+        async {
+            while !(connection_delegate(on, workspace, MAIL).await.as_deref() == Some(holder)
+                && on
+                    .workspace_accounts(workspace)
+                    .await
+                    .is_ok_and(|held| held.account(ACCOUNT).is_some()))
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
 }

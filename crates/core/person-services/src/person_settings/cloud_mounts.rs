@@ -105,13 +105,15 @@ pub(super) async fn invoke(
 
 /// Report from `app`, which speaks to an account's server, as [`AccountsAction::ReportSync`]
 /// carries it: the row written is the device the app runs on, and a report naming another
-/// device is refused. The row is this device's, so the change is its person's, made through the
-/// app: the app's grant admits the report and nothing else, while a write in the app's own name
-/// would need a grant over the whole accounts record.
+/// device is refused. The app's connection acts for the person who holds it, the holder of its
+/// live delegation, so the change is theirs, made through the app: the app's grant admits the
+/// report and nothing else. A device signs only for its own person, as it attests a held launch
+/// only for them, so where someone else holds the connection, or nobody does, the report is
+/// refused and nothing is written.
 ///
 /// # Errors
-/// The action is not a report, the account is not the workspace's, its health is no health, or
-/// the report names another device.
+/// The action is not a report, nobody holds the app's connection or another person does, the
+/// account is not the workspace's, its health is no health, or the report names another device.
 pub(super) async fn reported(
     workspaces: &Workspaces,
     workspace: &str,
@@ -135,8 +137,19 @@ pub(super) async fn reported(
                 .to_owned(),
         });
     };
-    let mut acting = tilo_member_types::Acting::person(hex::encode(workspaces.device_person()));
-    acting.app = Some(app.clone());
+    let holder =
+        tilo_workspace_service::work::connection_delegate(workspaces, workspace, app.as_str())
+            .await
+            .ok_or_else(|| ActionCallError::Refused {
+                reason: tilo_workspace_service::work::NOBODY_HOLDS.to_owned(),
+            })?;
+    if holder != hex::encode(workspaces.device_person()) {
+        return Err(ActionCallError::Refused {
+            reason: "This connection is held by someone else: their own device reports its sync"
+                .to_owned(),
+        });
+    }
+    let acting = tilo_member_types::Acting::person(holder).in_app(app.clone());
     report_sync(
         workspaces,
         (workspace, &acting),
