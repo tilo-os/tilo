@@ -722,6 +722,9 @@ pub enum ToUi {
     /// one the store took, and one it refused, which offers to try again
     /// ([`ToApp::SaveAgain`]) until it lands.
     Save(SaveStatus),
+    /// The instance did not start, and why, as the session that refused it said: the window
+    /// shows that in place of the view it waited for, and nothing more arrives on its connection.
+    NotStarted(String),
 }
 
 /// How a save of the person's changes stands ([`ToUi::Save`]).

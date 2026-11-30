@@ -1094,6 +1094,78 @@ tilo_test_env::scenario! {
     }
 }
 
+/// An instance its workspace refused at join tells its window why before the connection closes:
+/// the window has something to say at once instead of a view to wait for.
+#[test]
+fn an_instance_refused_at_join_tells_its_window_why() {
+    const WHY: &str = "collaboration identity rejected: this device does not have that workspace";
+    let route = RouteSpec::app(APP, uuid::Uuid::new_v4());
+    let mut manager = CollaborationManager::with_peer_transport(RefusingWorkspace(WHY));
+    // The workspace refuses the instance's join: the connection carries nothing more.
+    assert!(!manager.send(CollabRequest::Hello {
+        app_id: route.app_id.clone(),
+        cluster_id: route.cluster_id,
+        record: None,
+        resource_type: None,
+        handle: Some("bo".to_owned()),
+    }));
+    let mut host = TilolangProcess::new(wake());
+    let (ours, theirs) = Channel::pair().unwrap();
+    host.open(
+        Spec::new(APP, route.cluster_id.to_string(), 2, "bo"),
+        Arc::new(counter()),
+        manager,
+        ours,
+    );
+    host.turn();
+    assert_eq!(
+        host.opening(),
+        0,
+        "the refused instance is no longer opening"
+    );
+    assert_eq!(
+        host.instances().count(),
+        0,
+        "the refused instance never runs"
+    );
+
+    let mut window = ChannelTransport::new(theirs).unwrap();
+    let batch = window
+        .recv()
+        .expect("the window's connection reads")
+        .expect("the window was told before its connection closed");
+    let said: Vec<ToUi> = patch::decode_batch(&batch).unwrap();
+    assert!(
+        matches!(said.as_slice(), [ToUi::NotStarted(why)] if why.contains(WHY)),
+        "the window is told the workspace's refusal: {said:?}"
+    );
+    assert!(
+        matches!(window.recv(), Err(tilo_render_protocol::WireError::Closed)),
+        "nothing more arrives: the connection closed"
+    );
+}
+
+/// A workspace that refuses the join it is asked for, with its reason: one that does not admit
+/// the instance.
+struct RefusingWorkspace(&'static str);
+
+impl PeerTransport for RefusingWorkspace {
+    fn is_connected(&self) -> bool {
+        true
+    }
+
+    fn send(&mut self, request: CollabRequest) -> Result<(), String> {
+        match request {
+            CollabRequest::Hello { .. } => Err(self.0.to_owned()),
+            _ => Ok(()),
+        }
+    }
+
+    fn poll(&mut self) -> Vec<CollabEvent> {
+        Vec::new()
+    }
+}
+
 /// A broker that answers the join only once the test lets it: an instance whose workspace is slow
 /// to answer. Its store answers the instance's resource commands as the workspace's does once it
 /// runs.

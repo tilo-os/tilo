@@ -1015,6 +1015,18 @@ impl Page {
         {
             element.attr("aria-label", name);
         }
+        // What a picture says beside its name (an empty state's quote, the thing's own words of
+        // why) is told too: a picture's words are read by nobody else.
+        if shows == Shows::Paint
+            && let Some(description) = access
+                .description
+                .as_deref()
+                .filter(|description| !description.trim().is_empty())
+            && access.name.as_deref() != Some(description)
+            && !element.attrs.contains(" aria-description=")
+        {
+            element.attr("aria-description", description);
+        }
         if let Some(description) = access.role_description.as_deref() {
             element.attr("aria-roledescription", description);
         }
@@ -1281,6 +1293,7 @@ fn drawn_into(element: &mut Element, access: &AccessNode, drawn: &tilo_ui_base::
         .description
         .as_deref()
         .filter(|description| !description.trim().is_empty())
+        && !element.attrs.contains(" aria-description=")
     {
         element.attr("aria-description", description);
     }

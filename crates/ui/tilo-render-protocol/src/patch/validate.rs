@@ -216,7 +216,7 @@ impl<'a> Validator<'a> {
             | ToUi::History(_)
             | ToUi::Took { .. }
             | ToUi::CloseWindow => Ok(()),
-            ToUi::Save(SaveStatus::Failed(why)) => self.string(why),
+            ToUi::Save(SaveStatus::Failed(why)) | ToUi::NotStarted(why) => self.string(why),
             ToUi::Focus { key } => match key {
                 Some(key) => self.key(key),
                 None => Ok(()),

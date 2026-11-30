@@ -295,6 +295,7 @@ fn shows_a_view(message: &ToUi) -> bool {
         | ToUi::Actions(_)
         | ToUi::Outputs(_)
         | ToUi::Took { .. }
+        | ToUi::NotStarted(_)
         | ToUi::CloseWindow => false,
     }
 }
@@ -1005,6 +1006,8 @@ impl AppWindow {
             let batch = match self.transport.recv() {
                 Ok(Some(batch)) => batch,
                 Ok(None) => break,
+                // The app went after the window already said why it shows nothing: that stays.
+                Err(tilo_render_protocol::WireError::Closed) if self.failed.is_some() => break,
                 Err(error) => {
                     self.fail(&error.to_string());
                     break;
@@ -1184,6 +1187,8 @@ impl AppWindow {
                 ToUi::Speak(language) => tilo_ui_base::i18n::I18nManager::set_locale(&language),
                 ToUi::RetiredKept(kept) => self.kept(kept),
                 ToUi::Save(status) => self.saved(status),
+                // The session refused the instance: the window says why in place of its view.
+                ToUi::NotStarted(why) => self.app_gone(&why),
                 // The window's page does what the app asked, and its answer goes back as the
                 // engine gave it. An operation the page answers at once is done here; one the
                 // page thinks about waits with the window's next frames.

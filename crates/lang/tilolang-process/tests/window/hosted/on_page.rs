@@ -242,3 +242,52 @@ fn a_menu_a_press_opens_on_the_page_is_in_that_answer() {
 /// How many tasks the large page is opened over: what a person who has used Tasks for years
 /// keeps.
 const SEEDED_ON_PAGE: usize = 10_000;
+
+/// A page whose instance the session refused answers at once, saying why, also once the device
+/// handed it the desktop it is shown on: the window does not wait for a view that never comes.
+#[test]
+fn a_page_whose_instance_was_refused_says_why_at_once() {
+    const WHY: &str = "collaboration identity rejected: this device does not have that workspace";
+    // The first page this process draws builds the renderer its pictures are drawn with, which
+    // a software adapter takes seconds for: the second shows what the answer itself costs.
+    refused_page(WHY);
+    let (body, took) = refused_page(WHY);
+    assert!(
+        took < std::time::Duration::from_secs(1),
+        "the page answered after {took:?}, not at once"
+    );
+    assert!(
+        body.contains(&ui::composition::page::escape(WHY)),
+        "the page says why its app did not open: {body}"
+    );
+}
+
+/// The page of a window whose instance's host said it refused the instance for `why` and hung
+/// up, as a device asks it (the desktop, then the page), and how long the asks took.
+fn refused_page(why: &str) -> (String, std::time::Duration) {
+    use tilo_render_protocol::patch::Transport as _;
+    let (host, window) = Channel::pair().expect("a patch connection");
+    let mut host = ChannelTransport::new(host).expect("the instance's transport");
+    host.send(
+        tilo_render_protocol::patch::encode_batch(&[
+            tilo_render_protocol::patch::ToUi::NotStarted(why.to_owned()),
+        ])
+        .expect("the refusal encodes"),
+    )
+    .expect("the window is told");
+    drop(host);
+    let (device, link) = std::os::unix::net::UnixStream::pair().expect("a page link");
+    let asking = std::thread::spawn(move || {
+        let mut page = tilo_server_protocol::page::window::WindowLink::over(device);
+        let began = std::time::Instant::now();
+        page.desktop(serde_json::json!({}), std::collections::BTreeMap::new())
+            .expect("the window answers the desktop");
+        let (_, _, body) = page.open(None).expect("the window answers the page");
+        (body, began.elapsed())
+    });
+    let mut link = link;
+    let mut window = Window::in_harness(HostedWindow::over(window));
+    tilolang_process::window::shown_on_page::serve(window.harness(), &mut link)
+        .expect("the window answers its page link");
+    asking.join().expect("the device's asks finish")
+}

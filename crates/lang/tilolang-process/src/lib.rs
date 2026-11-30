@@ -304,6 +304,23 @@ pub(crate) fn patch_transport(
     }
 }
 
+/// Tell the window at the far end of `window` that its instance did not start, and `why`, before
+/// the connection closes: it says so at once instead of waiting for a view that never comes.
+fn not_started(window: PatchConnection, why: String) {
+    let told = patch_transport(window)
+        .map_err(|error| error.to_string())
+        .and_then(|(mut transport, _)| {
+            tilo_render_protocol::patch::encode_batch(&[
+                tilo_render_protocol::patch::ToUi::NotStarted(why),
+            ])
+            .and_then(|batch| transport.send(batch))
+            .map_err(|error| error.to_string())
+        });
+    if let Err(error) = told {
+        tracing::debug!(%error, "a window was not told its instance did not start");
+    }
+}
+
 /// The device content store over the connection the session opened for this instance: the app's
 /// in its workspace, which the launcher never started the process with. A connection that does
 /// not hold leaves the instance running without one, as a launched app runs without media.
@@ -1278,6 +1295,9 @@ impl TilolangProcess {
                 }
                 Err(error) => {
                     tracing::error!(app = open.app, %error, "an instance did not start");
+                    if let Some(window) = open.window.take() {
+                        not_started(window, error.to_string());
+                    }
                     ended.push(open.instance);
                     changed = true;
                     false
