@@ -535,12 +535,13 @@ fn previews_waiting(s: Session) -> Bool {
 /// place's row or card: the spring-loaded folder opens under the hand, and what was chosen stays
 /// chosen, since the drag still carries it to be let go inside.
 action go(f: Files, place: Text, carrying: Bool = false) uses files, time {
+    let to = workspace_form(place)
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    if s.here != place {
+    if s.here != to {
         s.went = s.went + [s.here]
         s.ahead = []
     }
-    s.here = place
+    s.here = to
     s.selected = ""
     if not carrying {
         s.chosen = []
@@ -550,8 +551,8 @@ action go(f: Files, place: Text, carrying: Bool = false) uses files, time {
     s.preview = .none
     s.previewed = ""
     s.words = ""
-    read_listing(f, place)
-    if place == "recent" { check_recent(f) }
+    read_listing(f, to)
+    if to == "recent" { check_recent(f) }
 }
 
 /// Goes back to the place the person came from.
@@ -589,14 +590,15 @@ action up(f: Files) uses files, time {
 /// the entry chosen when it is a file. It is how another app sends a person to a file it made, and
 /// how an agent or a link brings them to one, so the person reads where it stands in its folder.
 action show(f: Files, path: Text) uses files, time {
+    let at = workspace_form(path)
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    if path == "" {
+    if at == "" {
         go(f, home_place())
         return
     }
-    match entry_of(path) {
+    match entry_of(at) {
         .err(why) => {
-            s.notice = "Couldn’t look at “{name_of(path)}”: {why}"
+            s.notice = "Couldn’t look at “{place_name(at)}”: {why}"
         }
         .ok(found) => {
             if let e = found {
@@ -624,7 +626,7 @@ action show(f: Files, path: Text) uses files, time {
                     }
                 }
             } else {
-                s.notice = "“{name_of(path)}” is not here anymore"
+                s.notice = "“{place_name(at)}” is not here anymore"
             }
         }
     }
@@ -2075,6 +2077,49 @@ fn folder_place(place: Text) -> Bool {
 /// person picked, which is `/run/tilo/chosen/…`; those are read where the device keeps them.
 fn workspace_place(place: Text) -> Bool {
     folder_place(place) and not place.starts_with("/") and not place.starts_with("~")
+}
+
+/// The folder this computer mounts the workspace in front at: the place a path pasted from
+/// outside names that workspace's tree by. Empty where it is mounted nowhere.
+fn workspace_mount() -> Text {
+    let key = workspace_key()
+    if key == "" {
+        return ""
+    }
+    let found = device.folders.folders.find(f -> f.workspace == key and f.path != "")
+    if let folder = found { folder.path } else { "" }
+}
+
+/// What `path` names below `prefix`, as a path of the tree: empty for `prefix` itself, and
+/// `path` itself where it does not stand below it.
+fn below(prefix: Text, path: Text) -> Text {
+    if path == prefix {
+        return ""
+    }
+    let lead = prefix + "/"
+    if path.starts_with(lead) { path.slice(lead.len(), path.len()) } else { path }
+}
+
+/// `path` in the form this window browses the workspace's tree by: a path of the tree as it is,
+/// or a device path inside the folder this computer mounts the workspace at, which is that
+/// same tree seen from outside.
+fn workspace_form(path: Text) -> Text {
+    let mount = workspace_mount()
+    if mount == "" {
+        return path
+    }
+    below(mount, path)
+}
+
+/// What `path` is called where a person reads it: a place under a folder this computer mounts
+/// a workspace at, by the workspace's name and what in it the path names — never the workspace's
+/// id — else the name this app gives it.
+fn place_name(path: Text) -> Text {
+    let found = device.folders.folders.find(f -> f.path != "" and below(f.path, path) != path)
+    if let folder = found {
+        let inside = below(folder.path, path)
+        if inside == "" { folder.name } else { "{folder.name}/{inside}" }
+    } else { name_of(path) }
 }
 
 /// The folder above `path`: the folder that holds it in the workspace's tree, or the folder above

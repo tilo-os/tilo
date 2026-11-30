@@ -1296,6 +1296,125 @@ fn showing_a_file_opens_the_folder_that_holds_it_with_the_file_chosen() {
     );
 }
 
+/// The workspace in front, as its governance names it: the same reading a window in a session
+/// gets, which names the workspace's own history.
+fn workspace_access() -> serde_json::Value {
+    serde_json::json!({
+        "known": true,
+        "workspaces": [],
+        "outside": [], "shares": [],
+        "governance": {
+            "workspace": "w1", "name": "Home", "you": "ada", "owner": "ada",
+            "can_govern": true, "can_administer": true, "can_rename": true, "can_invite": true,
+            "can_grant": true, "can_transfer": true,
+            "roles": [], "custom_roles": [], "people": [], "holders": [],
+            "subjects": [], "permissions": [], "expiries": [],
+            "sole_member": true, "leavable": false, "deletable": false,
+        },
+    })
+}
+
+/// The workspace's folder `path` as the workspace publishes it, holding `entries`.
+fn set_workspace_folder(app: &Files, path: &str, entries: &str) {
+    let reading = ResourceRef::parse_id(
+        &format!("files/folder~{path}"),
+        "tilo.workspace#Folder".to_owned(),
+    )
+    .expect("the folder's reading");
+    app.host
+        .runtime()
+        .set_reading(
+            &reading,
+            &format!(
+                r#"{{"folder": "{path}", "from": 0, "next": null, "total": 1, "error": "",
+                    "entries": [{entries}]}}"#
+            ),
+        )
+        .expect("the workspace's folder is set");
+}
+
+/// A device path inside the folder this computer mounts the workspace at is that folder in the
+/// workspace's tree: pasted by a person or an agent, it opens there instead of being refused as
+/// a file nobody chose.
+#[test]
+fn a_device_path_in_the_workspaces_mount_opens_that_folder() {
+    let app = Files::new();
+    let mount = app.disk.home.join("Studio");
+    app.host
+        .runtime()
+        .set_reading(&reading("access"), &workspace_access().to_string())
+        .expect("the access reading is set");
+    set_workspace_folder(
+        &app,
+        "Plans",
+        r#"{"id": "record:trip", "name": "trip.md", "path": "Plans/trip.md", "kind": "file",
+            "size": 3, "changed": "2026-01-01T00:00:00Z"}"#,
+    );
+    app.call("arrive", vec![app.root_value()]);
+    let inside = mount.join("Plans/trip.md");
+    app.call(
+        "show",
+        vec![app.root_value(), Files::text(&inside.display().to_string())],
+    );
+
+    let mut window = app.window();
+    let words = shown(&mut window);
+    assert!(
+        words.iter().any(|text| text == "Plans"),
+        "the mounted folder opens in the workspace's tree: {words:?}"
+    );
+    assert!(
+        words.iter().any(|text| text == "trip.md"),
+        "the file inside it stands in its folder: {words:?}"
+    );
+    assert!(
+        !words.iter().any(|text| text.contains("Couldn’t look at")),
+        "nothing was refused: {words:?}"
+    );
+}
+
+/// A path under another workspace's mount is still not this workspace's tree; the notice names
+/// that workspace as a person knows it, never by the id its folder carries on this device.
+#[test]
+fn a_refused_path_under_a_mounted_workspace_names_the_workspace() {
+    let app = Files::new();
+    let elsewhere = app.disk.home.join("Elsewhere");
+    app.host
+        .runtime()
+        .set_reading(
+            &reading("folders"),
+            &format!(
+                r#"{{"folders": [
+                    {{"workspace": "w1", "name": "Studio", "server": "",
+                      "path": "{}", "waiting": false, "state": "in-sync", "stuck": "",
+                      "refused": "", "files": 0}},
+                    {{"workspace": "w2", "name": "Elsewhere", "server": "",
+                      "path": "{}", "waiting": false, "state": "in-sync", "stuck": "",
+                      "refused": "", "files": 0}}]}}"#,
+                app.disk.home.join("Studio").display(),
+                elsewhere.display()
+            ),
+        )
+        .expect("the folders reading is set");
+    app.call("arrive", vec![app.root_value()]);
+    let pasted = elsewhere.join("Plans");
+    app.call(
+        "show",
+        vec![app.root_value(), Files::text(&pasted.display().to_string())],
+    );
+
+    let mut window = app.window();
+    let words = shown(&mut window);
+    assert!(
+        words.iter().any(|text| text.contains("Elsewhere/Plans")),
+        "the notice names the workspace and the place in it: {words:?}"
+    );
+    assert!(
+        !words.iter().any(|text| text.contains("w2")),
+        "the workspace's id is never put in front of a person: {words:?}"
+    );
+}
+
 #[test]
 fn the_folder_above_a_place_in_the_home_folder_is_in_the_home_folder() {
     let app = Files::new();
