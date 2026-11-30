@@ -2025,6 +2025,67 @@ mod tests {
         }
     }
 
+    /// Two members' editors of one note's body: Ada types into it while it is empty, and Bob's
+    /// editor, open on the same field, follows what she wrote. Her caret is said under the key
+    /// Bob's editor draws it at, at the start and the end of her words alike: the editor made her
+    /// paragraph's block itself, so its id is hers alone, and the key names the paragraph.
+    #[test]
+    fn a_caret_in_a_paragraph_typed_into_an_empty_note_is_drawn_by_the_other_members_editor() {
+        use tilo_ui_base::presence::capability::PublishesPresence as _;
+        use tilo_ui_base::presence::{PathSegment, SelectionRange};
+        let body = || {
+            let fired = tilo_ui_base::Intents::<Fired>::default();
+            let state = tilo_ui_base::LocalState::new(RichText::default());
+            let mut rich = bound(&fired, state.clone());
+            rich.path = vec![
+                PathSegment::Field("note".into()),
+                PathSegment::Field("body".into()),
+            ];
+            let editor = BlockEditor::from_props(
+                "body",
+                BlockEditorProps {
+                    rich,
+                    ..BlockEditorProps::default()
+                },
+            );
+            (editor, state)
+        };
+        let (mut ada, written) = body();
+        let (mut bob, shown) = body();
+        ada.focus_block(0, crate::CursorPlacement::End);
+        type_keys(&mut ada, "Bread and milk");
+        assert_eq!(
+            written.with(|rich| rich.blocks.iter().map(|block| block.text.clone()).collect::<Vec<_>>()),
+            vec!["Bread and milk".to_owned()],
+            "what Ada typed is the note's body"
+        );
+        shown.set(written.with(Clone::clone));
+        assert!(bob.follow_body(), "Bob's editor shows what reached his device");
+        let mut renderer = TextRenderer::new();
+        laid_out(&mut bob, &mut renderer);
+        let theme = Theme::light();
+        for (key, place) in [winit::keyboard::NamedKey::End, winit::keyboard::NamedKey::Home]
+            .into_iter()
+            .map(|key| {
+                tilo_ui_controls::testing::dispatch(
+                    &mut ada,
+                    &tilo_ui_base::synthetic_input::key_press(winit::keyboard::Key::Named(key), None),
+                );
+                (key, ada.presence_payload().expect("Ada's caret is said"))
+            })
+        {
+            let (said, collab_types::presence::PresencePayload::Caret { pos }) = place else {
+                panic!("a caret, not {place:?}");
+            };
+            assert!(
+                !bob
+                    .presence_range_rects(&theme, &said, SelectionRange { start: pos, end: pos })
+                    .is_empty(),
+                "Bob's editor draws Ada's caret after {key:?} at {said:?}, in its paragraph"
+            );
+        }
+    }
+
     tilo_test_env::scenario! {
         /// Shown times, bodies, values and documents.
         /// Each phase was a test of its own and builds its own fixture.

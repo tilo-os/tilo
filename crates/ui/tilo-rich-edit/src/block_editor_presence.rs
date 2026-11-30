@@ -22,7 +22,9 @@ impl BlockEditor {
         )],
         ctx: &mut BlockDrawCtx<'_>,
     ) {
-        let key = self.presence_key_for(&b.id);
+        let Some(key) = self.presence_key_at(i) else {
+            return;
+        };
         let line = &b.line;
         let brect = line.get_rect();
         let text_right = brect.x1 - line.text_inset(ctx.theme);

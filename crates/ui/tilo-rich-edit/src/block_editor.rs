@@ -11734,7 +11734,7 @@ impl BlockEditor {
                     text.get(..text.floor_char_boundary(byte))
                         .map_or(0, |head| head.chars().count())
                 };
-                let PresenceKey::Resource { id, .. } = self.presence_key_for(&block.id) else {
+                let Some(PresenceKey::Resource { id, .. }) = self.presence_key_at(idx) else {
                     return None;
                 };
                 Some(tilo_actions::InteractionTextRange {
@@ -11777,14 +11777,14 @@ impl tilo_ui_base::presence::capability::PublishesPresence for BlockEditor {
                 block.text().len()
             };
             return Some((
-                self.presence_key_for(&block.id),
+                self.presence_key_at(idx)?,
                 PresencePayload::Selection {
                     start: from.min(to),
                     end: to.max(from),
                 },
             ));
         }
-        let key = self.presence_key_for(&block.id);
+        let key = self.presence_key_at(idx)?;
         if let Some((start, end)) = block.line.selection_range() {
             return Some((key, PresencePayload::Selection { start, end }));
         }
@@ -11833,7 +11833,8 @@ impl tilo_ui_base::presence::capability::PublishesPresence for BlockEditor {
         );
         let item = self
             .presence_keyed_by_model()
-            .then(|| self.presence_key_for(&block.id));
+            .then(|| self.presence_key_at(idx))
+            .flatten();
         let Some(PresenceKey::Resource { id, kind, .. }) = item else {
             return self
                 .selected_text()
@@ -11869,10 +11870,9 @@ impl tilo_ui_base::presence::capability::PublishesPresence for BlockEditor {
         key: &PresenceKey,
         range: tilo_ui_base::presence::SelectionRange,
     ) -> Vec<vello::kurbo::Rect> {
-        let named = self
-            .blocks
-            .iter()
-            .find(|block| &self.presence_key_for(&block.id) == key);
+        let named = (0..self.blocks.len())
+            .find(|index| self.presence_key_at(*index).as_ref() == Some(key))
+            .and_then(|index| self.blocks.get(index));
         if let Some(block) = named {
             return line_range_rects(&block.line, theme, range.start, range.end);
         }

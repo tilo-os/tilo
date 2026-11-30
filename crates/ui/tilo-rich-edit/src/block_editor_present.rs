@@ -486,11 +486,19 @@ impl BlockEditor {
         self.presence_key = Some(key);
     }
 
-    pub(super) fn presence_key_for(&self, block: &str) -> PresenceKey {
-        match &self.presence_key {
-            Some(key) => key(block),
-            None => super::block_presence_key(block),
-        }
+    /// The key a member's caret or selection in the `index`th block is said and heard under.
+    /// A document bound to a field names each block by its paragraph's place in it
+    /// ([`crate::rich_doc::paragraph_place`]): the editor's own block ids stand for its widget,
+    /// made afresh on each device (the paragraph a person types into an empty note, one split off
+    /// with Enter), so a caret keyed by one would be drawn by no other member's editor of the
+    /// same document. Blocks a model owns keep its ids, and an editor of no model its own.
+    pub(super) fn presence_key_at(&self, index: usize) -> Option<PresenceKey> {
+        let block = self.blocks.get(index)?;
+        Some(match &self.presence_key {
+            Some(key) if self.body.is_some() => key(&crate::rich_doc::paragraph_place(index)),
+            Some(key) => key(&block.id),
+            None => super::block_presence_key(&block.id),
+        })
     }
 
     pub(super) fn presence_keyed_by_model(&self) -> bool {

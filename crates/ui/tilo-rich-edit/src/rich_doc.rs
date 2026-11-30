@@ -609,8 +609,16 @@ pub fn blocks_as_written(rich: &tilo_ui_graph::rich::RichText) -> Vec<BlockConte
     rich.blocks
         .iter()
         .enumerate()
-        .map(|(index, block)| content_of(&view_of(block, format!("p{index}"))))
+        .map(|(index, block)| content_of(&view_of(block, paragraph_place(index))))
         .collect()
+}
+
+/// The name of a document's `index`th paragraph by its place: the id [`blocks_as_written`] gives
+/// its block, and what [`rich_of_blocks`] reads back as that place. Every editor of the document
+/// names the paragraph so, whatever block id its own widget holds.
+#[must_use]
+pub fn paragraph_place(index: usize) -> String {
+    format!("p{index}")
 }
 
 /// `rich` with the paragraphs `blocks` are: everything an editor's document writes back
@@ -809,7 +817,7 @@ fn read_view(
     block: &tilo_ui_graph::rich::Block,
     reading: &Reading,
 ) -> BlockView {
-    let mut view = view_of(block, format!("p{index}"));
+    let mut view = view_of(block, paragraph_place(index));
     relabel(&mut view, |name, value, run| match name {
         REFERENCE_MARK | EMBED_MARK => rich.embed(value).map(|embed| reference_label(embed, run)),
         TIME_MARK => InlineTime::of_mark(value)
