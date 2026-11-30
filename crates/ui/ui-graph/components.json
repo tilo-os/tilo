@@ -5753,6 +5753,13 @@
           "name": "secret",
           "doc": "The words are a secret the app shows (a revealed one-time code, a revealed password): the window hides them behind dots when it loses the person's focus, and shows them again only when the app sends a value it has not sent before.",
           "type": "bool"
+        },
+        {
+          "name": "reserve",
+          "doc": "Words whose room it keeps whichever it draws, as [`super::Text::with_reserve`] says: the widest a line rewritten in place can read, so what stands beside it never moves.",
+          "type": {
+            "option": "text"
+          }
         }
       ],
       "events": [

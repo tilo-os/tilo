@@ -10,6 +10,10 @@ use tilo_resource::NoEffect;
 pub struct Time {
     /// The minute, in the person's style (`4:28 PM`, `16:28`).
     pub clock: String,
+    /// The widest minute in the person's style and language, as a bar showing [`Self::clock`]
+    /// reserves room for: `12:58` in a 12-hour style reads wider than `4:28`, so a bar that keeps
+    /// this width never moves as the clock ticks.
+    pub clock_widest: String,
     /// The year today falls in.
     pub year: i64,
     /// The month today falls in, 1 to 12.

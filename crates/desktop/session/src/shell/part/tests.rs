@@ -1638,6 +1638,9 @@ fn the_persons_face_is_pressed_by_the_pointer_on_a_narrow_bar() {
     let packages = compiled();
     for width in [360, 480, 640, 1280] {
         let (mut part, link) = part_of(&packages, reading(), (width, 800));
+        // The widest minute the bar can show, so the test reads the bar's room at its worst
+        // whatever time of day it runs at: a bar that holds this face here holds it all day.
+        publish_time(&link, "12:58 PM");
         for _ in 0..8 {
             part.prepare_frame();
             part.draw();
@@ -1663,6 +1666,41 @@ fn the_persons_face_is_pressed_by_the_pointer_on_a_narrow_bar() {
             "a press on a {width} wide bar's face opens the person's own card: {asked:?}"
         );
     }
+}
+
+/// The bar lays its parts where they stand however the minute reads: the clock keeps the room
+/// of the widest minute in the person's format and language, so `1:11` and `12:58` hold one
+/// width and the clock — and the person's face after it — stand where they stood.
+#[test]
+fn the_bars_parts_keep_their_places_as_the_clock_ticks() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link) = part_with(reading());
+    publish_time(&link, "1:11 PM");
+    for _ in 0..8 {
+        part.prepare_frame();
+        part.draw();
+    }
+    let narrow_clock = part.control_bounds("1:11 PM");
+    let face_before = part.control_bounds("Pat: open your card");
+    publish_time(&link, "12:58 PM");
+    for _ in 0..8 {
+        part.prepare_frame();
+        part.draw();
+    }
+    let wide_clock = part.control_bounds("12:58 PM");
+    let face_after = part.control_bounds("Pat: open your card");
+    assert!(
+        narrow_clock.is_some() && wide_clock.is_some(),
+        "the bar shows its clock at both minutes: {narrow_clock:?}, {wide_clock:?}"
+    );
+    assert!(
+        face_before.is_some() && face_after.is_some(),
+        "the bar shows the person's face at both minutes: {face_before:?}, {face_after:?}"
+    );
+    assert_eq!(
+        face_before, face_after,
+        "nothing beside the clock moves as the minute reads wider"
+    );
 }
 
 /// The switcher pictures each window it walks: the compositor is told to draw the window's own

@@ -144,6 +144,10 @@ pub struct Text {
     /// holds its longest word's width, so a title in a narrow card ends in an
     /// ellipsis rather than making the card taller.
     truncate: bool,
+    /// Words whose room this text keeps whichever words it draws: the widest a line it rewrites
+    /// can read, so a clock that says `4:28 PM` holds the width `12:58 PM` needs and nothing
+    /// beside it moves as the minute turns.
+    reserve: Option<String>,
     live: Option<tilo_ui_base::a11y::Politeness>,
     layout_engine: Option<Box<dyn TextLayoutEngine>>,
     engine_revision: u64,
@@ -217,6 +221,7 @@ impl Text {
             heading_level: None,
             max_lines: None,
             truncate: false,
+            reserve: None,
             live: None,
             layout_engine: None,
             engine_revision: 0,
@@ -804,6 +809,24 @@ impl Text {
         self.max_lines
     }
 
+    /// Keep the room `reserve` takes whichever words this text draws: a line rewritten in place
+    /// (a clock, a count) holds its widest reading's width, so what stands beside it never moves.
+    #[must_use]
+    pub fn with_reserve(mut self, reserve: Option<String>) -> Self {
+        if self.reserve != reserve {
+            self.reserve = reserve;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        self
+    }
+
+    /// The widest words this text keeps room for, as [`Self::with_reserve`] set them.
+    #[must_use]
+    pub fn reserve(&self) -> Option<&str> {
+        self.reserve.as_deref()
+    }
+
     /// Whether it elides at the width it is given instead of wrapping wider.
     #[must_use]
     pub fn truncates(&self) -> bool {
@@ -1050,6 +1073,27 @@ impl Widget for Text {
         // The same pixel of slack `draw` wraps with, so a line measured as
         // wrapping is painted wrapped and the other way round.
         let max_w = max_w.map(|w| if w > 0.0 { w + 1.0 } else { w });
+        // The room its widest reading takes, whichever words it draws now: measured in the same
+        // style as the words themselves, so the line beside it never moves as the value behind
+        // it is written again.
+        let reserved = self
+            .reserve
+            .as_deref()
+            .filter(|reserve| !reserve.is_empty())
+            .and_then(|reserve| match &input {
+                RendererInput::Owned(_, style) => {
+                    if let Some(engine) = self.layout_engine.as_deref_mut() {
+                        let constraints = TextLayoutConstraints {
+                            max_width: max_w,
+                            max_height: max_h,
+                        };
+                        Some(engine.measure(text_renderer, reserve, constraints, style).0)
+                    } else {
+                        Some(text_renderer.measure_style(reserve, max_w, style).0)
+                    }
+                }
+                RendererInput::Prepared(_) => None,
+            });
         let mut measure_at = |max_width: Option<f32>, text_renderer: &mut TextRenderer| match &input
         {
             RendererInput::Prepared(input) => text_renderer.measure_prepared(input, max_width),
@@ -1066,6 +1110,9 @@ impl Widget for Text {
             }
         };
         let (mut w, mut h) = measure_at(max_w, text_renderer);
+        if let Some(reserved) = reserved {
+            w = w.max(reserved);
+        }
         // Wrapped as narrow as it goes, its width is its longest word, and its height there is
         // the lines it wraps into at that width, where short words share a line again: the height it is
         // laid out to once given the width it asked for, so a solve that measured it this way

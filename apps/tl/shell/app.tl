@@ -118,7 +118,8 @@ fn shown_style() -> Text {
 }
 
 /// The time, to the minute. What runs now — a call, a timer — is a live activity, which the
-/// shell's live pill shows with what it reads now.
+/// shell's live pill shows with what it reads now. Its room is the widest minute in the person's
+/// style and language, so the bar beside it never moves as the clock ticks.
 view clock(compact: Bool) {
     // A compact bar has the fewest pixels to spend, and its time reads at the size its parts do.
     ui.Text(
@@ -126,6 +127,7 @@ view clock(compact: Bool) {
         role: if compact { .label } else { .subheading },
         numeric: true,
         lines: 1,
+        reserve: device.time.clock_widest,
     )
 }
 

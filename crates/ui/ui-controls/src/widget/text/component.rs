@@ -42,6 +42,9 @@ pub struct TextProps {
     /// show). The view clears the reveal it made, so its control reads "Reveal" again.
     #[component(event)]
     pub hidden: Event,
+    /// Words whose room it keeps whichever it draws, as [`super::Text::with_reserve`] says: the
+    /// widest a line rewritten in place can read, so what stands beside it never moves.
+    pub reserve: Option<String>,
 }
 
 impl Described for Text {
@@ -59,6 +62,7 @@ impl Described for Text {
             align,
             secret,
             hidden,
+            reserve,
         } = props;
         let mut text = Self::new("").with_role(role).with_id(key);
         if align != ParagraphAlign::Start {
@@ -76,6 +80,7 @@ impl Described for Text {
         text = text
             .with_lines(lines.and_then(|lines| u32::try_from(lines).ok()))
             .with_truncate(truncate)
+            .with_reserve(reserve)
             .with_secret(secret);
         text.hidden_event = hidden;
         text.show_content(value);
@@ -99,6 +104,7 @@ impl Described for Text {
             || props.live != self.live
             || lines != self.max_lines()
             || props.truncate != self.truncates()
+            || props.reserve.as_deref() != self.reserve()
             || props.align != self.modifiers.layered.align
         {
             return false;

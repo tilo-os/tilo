@@ -11,12 +11,17 @@ pub(super) fn publish_platform_roots(link: &SessionLink) {
     publish_styles(link, &shipped_styles());
 }
 
-/// The time the session publishes, to the minute.
+/// The time the session publishes, to the minute, and the widest minute its style and language
+/// can read — what a bar showing the clock reserves, so a pinned time lays the bar out as the
+/// widest time of day would.
 pub(super) fn publish_time(link: &SessionLink, clock: &str) {
     link.publish_reading(
         "session:time",
         "so.tilo.device#Time",
-        serde_json::json!({ "clock": clock }),
+        serde_json::json!({
+            "clock": clock,
+            "clock_widest": tilo_ui_base::clock::hour_minute(12, 58),
+        }),
     );
 }
 

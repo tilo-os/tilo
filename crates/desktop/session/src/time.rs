@@ -61,6 +61,7 @@ fn now() -> Time {
         .unwrap_or(day);
     Time {
         clock: tilo_ui_base::clock::time_of_day(local),
+        clock_widest: tilo_ui_base::clock::hour_minute(12, 58),
         year: i64::from(day.year()),
         month: i64::from(day.month()),
         day: i64::from(day.day()),
