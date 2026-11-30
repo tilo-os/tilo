@@ -2620,27 +2620,19 @@ impl<C: Widget + 'static> Widget for ModalDialog<C> {
             .dismiss_on_scrim(self.dismiss_on_scrim)
             .anchor(self.anchor);
         let layout = layout_for(window, &spec, text, &self.layout_theme, self.environment);
-        // The body the sheet last placed holds the room it has: the estimate above only stands
-        // until the first layout has read it, so the two never disagree by a wrapped title.
-        let placed = self
-            .layout
-            .as_ref()
-            .map_or(0.0, |layout| layout.body.height());
-        let body = if placed > 0.5 {
-            placed
-        } else {
-            layout.body.height()
-        };
+        // The room the sheet has for its body, taken from the window it stands in now: a sheet
+        // first built before it was placed measured its body inside the column its view drew it
+        // in, and that smaller body must not keep the sheet short once the window is known.
+        let body = layout.body.height();
         // On a page the answers stand over the body's foot: what a body that scrolls keeps is
         // the room above them, so its last lines are never under a button.
-        let actions = self.layout.as_ref().unwrap_or(&layout);
-        let foot = actions
+        let foot = layout
             .actions
             .iter()
             .map(|action| action.y0)
             .fold(f64::INFINITY, f64::min);
         let cap = if foot.is_finite() {
-            (body - (actions.body.y1 - foot).max(0.0)).max(0.0)
+            (body - (layout.body.y1 - foot).max(0.0)).max(0.0)
         } else {
             body
         };

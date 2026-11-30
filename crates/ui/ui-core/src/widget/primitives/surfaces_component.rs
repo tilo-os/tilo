@@ -1434,56 +1434,63 @@ mod tests {
         assert!(panel.y0 >= 0.0, "and inside the window: {panel:?}");
     }
 
+    /// Solve `modal` in `tree` in a window `size` wide and tall, as the host solves its window
+    /// on a frame, and place it where that solve put it.
+    fn solve_in(
+        modal: &mut DeclaredModal,
+        tree: &mut taffy::TaffyTree<()>,
+        node: taffy::NodeId,
+        nodes: &std::collections::HashMap<taffy::NodeId, *mut dyn Widget>,
+        text: &mut tilo_ui_base::text_render::TextRenderer,
+        (width, height): (f32, f32),
+    ) {
+        let mut bindings = tilo_ui_base::widget::bound_nodes::BoundNodeMap::new();
+        // SAFETY: the tree was built from `modal`, which this test holds exclusively.
+        unsafe {
+            bindings.rebuild(modal, tree, node, nodes);
+            tilo_ui_base::widget::compute_widget_layout(
+                tree,
+                node,
+                taffy::Size {
+                    width: taffy::AvailableSpace::Definite(width),
+                    height: taffy::AvailableSpace::Definite(height),
+                },
+                nodes,
+                &bindings,
+                text,
+            )
+            .expect("the sheet lays out");
+        }
+        modal.apply_layout(tree, node, vello::kurbo::Point::ZERO);
+    }
+
+    /// A line's height in the rows the sheets below hold.
+    const ROW: f32 = 52.0;
+
+    /// A list of `rows` rows, as a sheet's body holds them.
+    fn rows(rows: usize) -> Element {
+        let mut stack = crate::widget::arrange::Stack::stack().fill_width();
+        for _ in 0..rows {
+            stack = stack.push(Box::new(tilo_ui_controls::testing::TestLeaf::sized(
+                200.0, ROW,
+            )));
+        }
+        Box::new(stack)
+    }
+
     /// How far a declared sheet's body scrolls under the wheel in a 1280 by 800 window: it opens
     /// holding `first` rows in a list of its body, comes to hold `then` (the list a reading fills
     /// once it arrives), and is wheeled down until it stops. What it holds, where its scroll ends
     /// and where the wheel left it, each from the body's top.
     fn wheeled_to_the_end(first: usize, then: usize) -> (f32, f32, f32) {
         use tilo_ui_base::synthetic_input::{cursor_moved, mouse_wheel};
-        fn list(rows: usize) -> Element {
-            let mut stack = crate::widget::arrange::Stack::stack().fill_width();
-            for _ in 0..rows {
-                stack = stack.push(Box::new(tilo_ui_controls::testing::TestLeaf::sized(
-                    200.0, ROW,
-                )));
-            }
-            Box::new(stack)
-        }
-        /// Solve `modal` in `tree` as the host solves its window on a frame.
-        fn solve(
-            modal: &mut DeclaredModal,
-            tree: &mut taffy::TaffyTree<()>,
-            node: taffy::NodeId,
-            nodes: &std::collections::HashMap<taffy::NodeId, *mut dyn Widget>,
-            text: &mut tilo_ui_base::text_render::TextRenderer,
-        ) {
-            let mut bindings = tilo_ui_base::widget::bound_nodes::BoundNodeMap::new();
-            // SAFETY: the tree was built from `modal`, which this test holds exclusively.
-            unsafe {
-                bindings.rebuild(modal, tree, node, nodes);
-                tilo_ui_base::widget::compute_widget_layout(
-                    tree,
-                    node,
-                    taffy::Size {
-                        width: taffy::AvailableSpace::Definite(1280.0),
-                        height: taffy::AvailableSpace::Definite(800.0),
-                    },
-                    nodes,
-                    &bindings,
-                    text,
-                )
-                .expect("the sheet lays out");
-            }
-            modal.apply_layout(tree, node, vello::kurbo::Point::ZERO);
-        }
-        const ROW: f32 = 52.0;
         let _settled = tilo_ui_base::motion::testing::settled();
         let mut modal = DeclaredModal::new(ModalProps {
             title: "Set up a backup".into(),
             open: true,
             primary: Some("Next".into()),
             secondary: Some("Cancel".into()),
-            body: vec![list(first)],
+            body: vec![rows(first)],
             ..ModalProps::default()
         });
         let theme = tilo_ui_base::theme::Theme::dark();
@@ -1492,18 +1499,32 @@ mod tests {
         let mut nodes = std::collections::HashMap::new();
         let mut node = modal.build_layout(&mut tree, &theme, &mut nodes);
         for _ in 0..3 {
-            solve(&mut modal, &mut tree, node, &nodes, &mut text);
+            solve_in(
+                &mut modal,
+                &mut tree,
+                node,
+                &nodes,
+                &mut text,
+                (1280.0, 800.0),
+            );
         }
         if then != first {
             <DeclaredModal as Described>::part_views(&mut modal, "body")
                 .expect("the body's views")
-                .replace(0, list(then));
+                .replace(0, rows(then));
             // A changed structure is built again in a new tree, as the host builds it.
             tree = taffy::TaffyTree::new();
             nodes.clear();
             node = modal.build_layout(&mut tree, &theme, &mut nodes);
             for _ in 0..3 {
-                solve(&mut modal, &mut tree, node, &nodes, &mut text);
+                solve_in(
+                    &mut modal,
+                    &mut tree,
+                    node,
+                    &nodes,
+                    &mut text,
+                    (1280.0, 800.0),
+                );
             }
         }
         let body = modal.dialog().content().content_viewport_rect();
@@ -1523,7 +1544,14 @@ mod tests {
         );
         for _ in 0..400 {
             send(&mut modal, &tree, mouse_wheel(0.0, -3.0));
-            solve(&mut modal, &mut tree, node, &nodes, &mut text);
+            solve_in(
+                &mut modal,
+                &mut tree,
+                node,
+                &nodes,
+                &mut text,
+                (1280.0, 800.0),
+            );
         }
         let scroll = modal.dialog().content();
         #[expect(clippy::cast_possible_truncation, reason = "a test window's height")]
@@ -1552,6 +1580,52 @@ mod tests {
                 "opened with {first} rows, holding {then}: the wheel stops at {reached} of {ends}"
             );
         }
+    }
+
+    /// A sheet first solved in a short window measured its body in that room: solved again in the
+    /// window it stands in, its body takes the larger room rather than keeping the smaller one.
+    #[test]
+    fn a_sheet_takes_the_room_of_the_window_it_stands_in() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut modal = DeclaredModal::new(ModalProps {
+            title: "Set up a backup".into(),
+            open: true,
+            primary: Some("Next".into()),
+            secondary: Some("Cancel".into()),
+            body: vec![rows(30)],
+            ..ModalProps::default()
+        });
+        let theme = tilo_ui_base::theme::Theme::dark();
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let mut tree = taffy::TaffyTree::<()>::new();
+        let mut nodes = std::collections::HashMap::new();
+        let node = modal.build_layout(&mut tree, &theme, &mut nodes);
+        for _ in 0..3 {
+            solve_in(
+                &mut modal,
+                &mut tree,
+                node,
+                &nodes,
+                &mut text,
+                (1280.0, 300.0),
+            );
+        }
+        let short = modal.dialog().content().content_viewport_rect().height();
+        for _ in 0..3 {
+            solve_in(
+                &mut modal,
+                &mut tree,
+                node,
+                &nodes,
+                &mut text,
+                (1280.0, 800.0),
+            );
+        }
+        let tall = modal.dialog().content().content_viewport_rect().height();
+        assert!(
+            tall > short + 100.0,
+            "the body grew from the short window's room {short} to the window's {tall}"
+        );
     }
 
     /// A change of a declared modal's body changes the views it holds where they stand, so a
