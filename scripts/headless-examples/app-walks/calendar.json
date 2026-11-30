@@ -239,18 +239,18 @@
         ],
         "tl": [
           {
-            "press": "New event"
+            "press": "tl:so.tilo.calendar:root-53uahg6d\u001fnew_event"
           },
           {
             "wait_for": {
               "shown": {
-                "prefix": "Title"
+                "doing": "5b3dmvgx"
               }
             }
           },
           {
             "click": {
-              "prefix": "Title"
+              "doing": "5b3dmvgx"
             }
           },
           {
@@ -298,7 +298,17 @@
               }
             ]
           },
-          {"read": {"record": {"app": "so.tilo.calendar"}, "contains": "Dentist", "is": {"fields.events.count": 1}}}
+          {
+            "read": {
+              "record": {
+                "app": "so.tilo.calendar"
+              },
+              "contains": "Dentist",
+              "is": {
+                "fields.events.count": 1
+              }
+            }
+          }
         ]
       }
     },
@@ -371,7 +381,7 @@
         "tl": [
           {
             "click": {
-              "prefix": "Title"
+              "doing": "5b3dmvgx"
             }
           },
           {
@@ -380,7 +390,17 @@
           {
             "type": " appointment"
           },
-          {"read": {"record": {"app": "so.tilo.calendar"}, "contains": "Dentist appointment", "is": {"fields.events.count": 1}}},
+          {
+            "read": {
+              "record": {
+                "app": "so.tilo.calendar"
+              },
+              "contains": "Dentist appointment",
+              "is": {
+                "fields.events.count": 1
+              }
+            }
+          },
           {
             "wait_for": {
               "shown": {
@@ -449,7 +469,16 @@
               }
             ]
           },
-          {"read": {"record": {"app": "so.tilo.calendar"}, "is": {"fields.events.count": 0}}}
+          {
+            "read": {
+              "record": {
+                "app": "so.tilo.calendar"
+              },
+              "is": {
+                "fields.events.count": 0
+              }
+            }
+          }
         ]
       },
       "dark": true
@@ -472,7 +501,17 @@
             ]
           }
         },
-        {"read": {"record": {"app": "so.tilo.calendar"}, "contains": "New event", "is": {"fields.events.count": 1}}}
+        {
+          "read": {
+            "record": {
+              "app": "so.tilo.calendar"
+            },
+            "contains": "New event",
+            "is": {
+              "fields.events.count": 1
+            }
+          }
+        }
       ]
     },
     {
@@ -567,7 +606,17 @@
         {
           "press": "Done"
         },
-        {"read": {"record": {"app": "so.tilo.calendar"}, "contains": "Standup", "is": {"fields.events.count": 1}}}
+        {
+          "read": {
+            "record": {
+              "app": "so.tilo.calendar"
+            },
+            "contains": "Standup",
+            "is": {
+              "fields.events.count": 1
+            }
+          }
+        }
       ]
     },
     {
@@ -591,7 +640,17 @@
             ]
           }
         },
-        {"read": {"record": {"app": "so.tilo.calendar"}, "contains": "Standup", "is": {"fields.events.count": 1}}}
+        {
+          "read": {
+            "record": {
+              "app": "so.tilo.calendar"
+            },
+            "contains": "Standup",
+            "is": {
+              "fields.events.count": 1
+            }
+          }
+        }
       ]
     },
     {
@@ -667,7 +726,17 @@
               "menuitem": "Every week"
             }
           },
-          {"read": {"record": {"app": "so.tilo.calendar"}, "contains": "FREQ=WEEKLY", "is": {"fields.events.count": 1}}}
+          {
+            "read": {
+              "record": {
+                "app": "so.tilo.calendar"
+              },
+              "contains": "FREQ=WEEKLY",
+              "is": {
+                "fields.events.count": 1
+              }
+            }
+          }
         ]
       }
     },
@@ -739,7 +808,16 @@
               }
             }
           },
-          {"read": {"record": {"app": "so.tilo.calendar"}, "is": {"fields.events.count": 2}}}
+          {
+            "read": {
+              "record": {
+                "app": "so.tilo.calendar"
+              },
+              "is": {
+                "fields.events.count": 2
+              }
+            }
+          }
         ]
       },
       "dark": true
@@ -796,7 +874,17 @@
           {
             "type": "Dentist appointment"
           },
-          {"read": {"record": {"app": "so.tilo.calendar"}, "contains": "Dentist appointment", "is": {"fields.events.count": 3}}}
+          {
+            "read": {
+              "record": {
+                "app": "so.tilo.calendar"
+              },
+              "contains": "Dentist appointment",
+              "is": {
+                "fields.events.count": 3
+              }
+            }
+          }
         ]
       }
     },
