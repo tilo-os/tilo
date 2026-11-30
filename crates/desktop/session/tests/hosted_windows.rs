@@ -102,13 +102,15 @@ fn recording_spare() {
     launcher::launch_hold::wait_on_stdin().expect("the session lets the spare go on");
     let link = launcher::launch_hold::take_window_link().expect("a spare is handed its link");
     let mut display = None;
+    // Each line goes in one write: spares bound in one pass write at once, and a line written
+    // in pieces (as `writeln!` writes its arguments) would interleave with another's.
     let note = |line: String| {
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&told)
             .unwrap();
-        writeln!(file, "{line}").unwrap();
+        file.write_all(format!("{line}\n").as_bytes()).unwrap();
     };
     while let Ok(Some(packet)) = ToProcess::receive(&link) {
         match packet {
@@ -1591,18 +1593,16 @@ fn apps_opened_back_to_back_each_take_a_ready_spare_and_the_pool_fills_after() {
     let ready = spares_started(&told);
     assert_eq!(ready.len(), pool, "the pool keeps {pool} spares: {ready:?}");
 
-    // Two opens in a row, the second while the first window is still on its way: each binds a
-    // spare of the pool where the pool has two, a different process each.
-    let open = |app: &str| {
+    // Two opens in a row, before the session takes a turn, as two presses on the dock in one
+    // frame: each binds a spare of the pool where the pool has two, a different process each.
+    for app in [APP, OTHER] {
         apps.open(&Launch::Package {
             app: app.to_owned(),
             open: None,
         })
         .expect("the app is opened");
-    };
-    open(APP);
+    }
     let (first, first_instance) = bound(&mut session, &told, APP, 0);
-    open(OTHER);
     let (second, second_instance) = bound(&mut session, &told, OTHER, 0);
     assert_ne!(first, second, "each app has a window process of its own");
     assert!(
