@@ -6,6 +6,7 @@
 //! [`ActionProvider`](tilo_actions::remote::ActionProvider) by `BrokerApi`.
 //! Authority is decided from the transport-supplied [`Caller`] alone.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use tilo_desktop_model::Workspace;
@@ -1756,40 +1757,55 @@ impl AppBrokerState {
         listed: Vec<CatalogueRow>,
         rows: &mut Vec<CatalogueRow>,
     ) {
+        let decided = (workspace, actor, now);
+        let offered = |action: &ActionDescriptor| {
+            self.registered_decided(decided, registered, caller, action, |here, actor, now| {
+                Self::offered(
+                    here,
+                    actor,
+                    now,
+                    &registered.app,
+                    (
+                        &action.resource_kind,
+                        &action.address.resource,
+                        &action.address.action,
+                    ),
+                    &action.contract,
+                )
+            })
+        };
+        // A resource is listed only where it is read: the action a read of it runs
+        // (`reads_action`), decided as a call of it is. One whose read the caller is refused
+        // lists none of its rows, so neither its title nor its place among the titles it shares
+        // says it is there.
+        let mut actions: HashMap<&str, Vec<ActionDescriptor>> = HashMap::new();
+        for row in &listed {
+            if let Some(action) = &row.action {
+                actions
+                    .entry(row.resource.id.as_str())
+                    .or_default()
+                    .push(action.clone());
+            }
+        }
+        let unread: HashSet<String> = actions
+            .into_iter()
+            .filter(|(_, actions)| {
+                tilo_actions::tree::reads_action(actions).is_some_and(|read| !offered(&read))
+            })
+            .map(|(resource, _)| resource.to_owned())
+            .collect();
         for row in listed {
             let Some(action) = row.action.as_ref() else {
                 continue;
             };
-            if unavailable_only
-                && !matches!(
-                    action.contract.availability,
-                    tilo_actions::Availability::Unavailable { .. }
-                )
+            if unread.contains(&row.resource.id)
+                || (unavailable_only
+                    && !matches!(
+                        action.contract.availability,
+                        tilo_actions::Availability::Unavailable { .. }
+                    ))
+                || !offered(action)
             {
-                continue;
-            }
-            let kept = super::provided::device_settings_workspace(caller, registered, action)
-                .and_then(|own| {
-                    let confined = caller.clone().in_workspace(own.clone());
-                    self.decide_for(&confined, &own, |workspace, actor, now| {
-                        (workspace.clone(), actor.clone(), now)
-                    })
-                });
-            let (here, actor, now) = kept
-                .as_ref()
-                .map_or((workspace, actor, now), |held| (&held.0, &held.1, held.2));
-            if !Self::offered(
-                here,
-                actor,
-                now,
-                &registered.app,
-                (
-                    &action.resource_kind,
-                    &action.address.resource,
-                    &action.address.action,
-                ),
-                &action.contract,
-            ) {
                 continue;
             }
             let mut row = CatalogueRow {
@@ -1797,8 +1813,43 @@ impl AppBrokerState {
                 app_id: registered.app.to_string(),
                 ..row
             };
-            Self::mark_asks(here, actor, now, std::slice::from_mut(&mut row));
+            if let Some(action) = row.action.clone() {
+                self.registered_decided(
+                    decided,
+                    registered,
+                    caller,
+                    &action,
+                    |here, actor, now| {
+                        Self::mark_asks(here, actor, now, std::slice::from_mut(&mut row));
+                    },
+                );
+            }
             rows.push(row);
+        }
+    }
+
+    /// `decide` run in the workspace, as the actor and at the moment `caller`'s call of `action`
+    /// of `registered` is decided in: `decided`'s, or for a device's own settings, the workspace
+    /// they are kept in.
+    fn registered_decided<R>(
+        &self,
+        (workspace, actor, now): (&Workspace, &BrokerActor, u64),
+        registered: &tilo_workspace_service::workspaces::providers::Registered,
+        caller: &Caller,
+        action: &ActionDescriptor,
+        decide: impl FnOnce(&Workspace, &BrokerActor, u64) -> R,
+    ) -> R {
+        let kept = super::provided::device_settings_workspace(caller, registered, action).and_then(
+            |own| {
+                let confined = caller.clone().in_workspace(own.clone());
+                self.decide_for(&confined, &own, |workspace, actor, now| {
+                    (workspace.clone(), actor.clone(), now)
+                })
+            },
+        );
+        match &kept {
+            Some((here, actor, now)) => decide(here, actor, *now),
+            None => decide(workspace, actor, now),
         }
     }
 

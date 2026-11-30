@@ -1152,3 +1152,283 @@ async fn an_agent_sessions_grant_change_says_what_it_does() {
         })
         .await;
 }
+
+/// What the session's services publish under the session, as they list it to the daemon: two
+/// records titled Tasks and one titled Notes, each read by its `read` action and renamed by
+/// another, and inside the first Tasks two lists.
+#[derive(Default)]
+struct SessionRecords;
+
+impl SessionRecords {
+    const KIND: &'static str = "tl.so.tilo.tasks.Tasks";
+
+    /// The rows of `resource`, titled `label` under `parent`: its read and its rename.
+    fn rows(parent: &str, resource: &str, label: &str) -> Vec<tilo_actions::remote::CatalogueRow> {
+        let action =
+            |id: &str, contract: tilo_actions::ActionContract| tilo_actions::ActionDescriptor {
+                did: None,
+                state: tilo_actions::ActionState::default(),
+                semantic_identity: None,
+                address: tilo_actions::ActionAddress::new(resource, id),
+                resource_kind: Self::KIND.into(),
+                resource_label: label.into(),
+                action_label: id.into(),
+                keywords: Vec::new(),
+                icon: None,
+                description: None,
+                locus: tilo_actions::ExecutionLocus::default(),
+                kind: if contract.kind == tilo_actions::ActionKind::Read {
+                    tilo_actions::OperationKind::View
+                } else {
+                    tilo_actions::OperationKind::Effect
+                },
+                contract,
+                input: tilo_actions::InputSpec::None,
+                params: Vec::new(),
+                view: None,
+            };
+        let mut read = tilo_actions::ActionContract::view();
+        read.tags.push(tilo_actions::RESOURCE_READ_TAG.to_owned());
+        let rename = tilo_actions::ActionContract {
+            kind: tilo_actions::ActionKind::Undoable,
+            ..tilo_actions::ActionContract::default()
+        };
+        [action("read", read), action("rename", rename)]
+            .into_iter()
+            .map(|action| tilo_actions::remote::CatalogueRow {
+                provider: runtime_collab::wire::shell::SESSION_SERVICES.into(),
+                app_id: tilo_actions::remote::session_actions::PROVIDER.into(),
+                parent_resource: parent.into(),
+                resource: tilo_actions::remote::CatalogueResource {
+                    id: resource.into(),
+                    kind: Self::KIND.into(),
+                    label: label.into(),
+                    presentation: None,
+                },
+                has_children: parent.is_empty(),
+                action: Some(action),
+                ..tilo_actions::remote::CatalogueRow::default()
+            })
+            .collect()
+    }
+
+    /// The services, registered under the session's app for this device, as the session's are.
+    fn providers(records: Arc<Self>) -> tilo_workspace_service::workspaces::providers::Providers {
+        let providers = tilo_workspace_service::workspaces::providers::Providers::default();
+        providers.provide(
+            runtime_collab::wire::shell::SESSION_SERVICES,
+            tilo_actions::remote::session_actions::PROVIDER,
+            tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
+            records as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+        );
+        providers
+    }
+}
+
+impl tilo_actions::remote::ActionProvider for SessionRecords {
+    fn query(
+        &self,
+        _caller: &Caller,
+        query: tilo_actions::remote::CatalogueQuery,
+    ) -> Pending<Result<tilo_actions::remote::CataloguePage, ActionCallError>> {
+        let rows = match query.parent_resource.as_deref().unwrap_or_default() {
+            "" => [
+                Self::rows("", "tl:so.tilo.tasks:home", "Tasks"),
+                Self::rows("", "tl:so.tilo.tasks:work", "Tasks"),
+                Self::rows("", "tl:so.tilo.notes:home", "Notes"),
+            ]
+            .concat(),
+            "tl:so.tilo.tasks:home" => [
+                Self::rows(
+                    "tl:so.tilo.tasks:home",
+                    "tl:so.tilo.tasks:home/inbox",
+                    "Inbox",
+                ),
+                Self::rows(
+                    "tl:so.tilo.tasks:home",
+                    "tl:so.tilo.tasks:home/kept",
+                    "Inbox",
+                ),
+            ]
+            .concat(),
+            _ => Vec::new(),
+        };
+        Pending::ready(Ok(tilo_actions::remote::CataloguePage::from_rows(
+            "0".to_owned(),
+            rows,
+            &query,
+        )))
+    }
+
+    fn invoke(
+        &self,
+        _caller: &Caller,
+        _request: InvokeRequest,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        Pending::ready(Err(ActionCallError::UnknownAction))
+    }
+
+    fn observe(
+        &self,
+        _caller: &Caller,
+        _id: &tilo_actions::InvocationId,
+    ) -> Option<tilo_actions::remote::InvocationState> {
+        None
+    }
+
+    fn cancel(
+        &self,
+        _caller: &Caller,
+        _id: &tilo_actions::InvocationId,
+    ) -> Pending<Result<(), ActionCallError>> {
+        Pending::ready(Err(ActionCallError::UnknownInvocation))
+    }
+}
+
+/// A record of the session's services the workspace keeps an agent from reading is not listed to
+/// it at all: not at the session's level, not inside a record it reads, not by its title and not
+/// in the places the titles it shares are counted in. What it reads is listed and named as if the
+/// kept record were not there; the person still lists everything.
+#[tokio::test(flavor = "current_thread")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one scenario, end to end, reads as one test"
+)]
+async fn a_services_record_an_agent_may_not_read_is_listed_to_it_nowhere() {
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f =
+                Fixture::with_services(None, SessionRecords::providers(Arc::new(SessionRecords)));
+            f.list_scribe();
+            let person = hex::encode(f.native.certificate.user_public_key);
+            let workspace = workspace_id().to_string();
+            // The agent the person's shell handed the API's socket to, as the session's listing
+            // is reached.
+            let scribe = Caller::local_agent("scribe", person.clone())
+                .in_workspace(workspace.clone())
+                .in_new_execution()
+                .handed_by_seat(7, "scribe");
+            let own = Caller::local_person(person.clone())
+                .in_workspace(workspace.clone())
+                .in_new_execution()
+                .handed_by_seat(7, "program");
+            let grant = |id: &str, node: TreePath, kinds: KindSet, answer: Answer| {
+                Grant::new(
+                    id,
+                    Grantee::agent("scribe", person.clone()),
+                    node,
+                    kinds,
+                    answer,
+                    Grantee::person(person.clone()),
+                )
+            };
+            put_grant(
+                &f,
+                grant(
+                    "scribe-all",
+                    TreePath::workspace(workspace.clone()),
+                    KindSet::ALL,
+                    Answer::Allow,
+                ),
+            );
+            // The work list and one list inside home are kept from its reads: it may still rename
+            // them, which is no read of them.
+            for (id, record) in [
+                ("scribe-work", "tl:so.tilo.tasks:work"),
+                ("scribe-kept", "tl:so.tilo.tasks:home/kept"),
+            ] {
+                let node = tilo_actions::resource_node(
+                    &TreePath::workspace(workspace.clone()),
+                    tilo_actions::remote::session_actions::PROVIDER,
+                    SessionRecords::KIND,
+                    record,
+                );
+                put_grant(&f, grant(id, node, KindSet::READ, Answer::Deny));
+            }
+            let listed = |caller: &Caller, parent: Option<&str>| {
+                let page = f
+                    .state
+                    .action_query(
+                        caller,
+                        &tilo_actions::remote::CatalogueQuery {
+                            provider: Some(runtime_collab::wire::shell::SESSION_SERVICES.into()),
+                            parent_resource: parent.map(str::to_owned),
+                            max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
+                            ..tilo_actions::remote::CatalogueQuery::default()
+                        },
+                    )
+                    .wait_timeout(tilo_test_env::hang_bound())
+                    .ok()
+                    .flatten()
+                    .expect("the listing answers at once")
+                    .expect("the listing is answered");
+                page.rows
+            };
+            let resources = |rows: &[tilo_actions::remote::CatalogueRow]| {
+                let mut ids: Vec<String> = rows.iter().map(|row| row.resource.id.clone()).collect();
+                ids.dedup();
+                ids
+            };
+            // The names a path gives what is listed: each title's place counted among what the
+            // caller is listed alone.
+            let named = |rows: &[tilo_actions::remote::CatalogueRow], parent: &str| {
+                let level = tilo_actions::tree::level_of(rows, parent);
+                level
+                    .children
+                    .iter()
+                    .map(|node| (node.id.clone(), node.name(&level.children)))
+                    .collect::<Vec<_>>()
+            };
+
+            let top = listed(&scribe, None);
+            assert_eq!(
+                resources(&top),
+                ["tl:so.tilo.tasks:home", "tl:so.tilo.notes:home"],
+                "the work list is not listed to the agent, by no row of it"
+            );
+            assert!(
+                top.iter()
+                    .all(|row| row.resource.id != "tl:so.tilo.tasks:work"),
+                "not even its rename"
+            );
+            assert_eq!(
+                named(&top, ""),
+                [
+                    ("tl:so.tilo.tasks:home".to_owned(), "Tasks".to_owned()),
+                    ("tl:so.tilo.notes:home".to_owned(), "Notes".to_owned()),
+                ],
+                "the one Tasks it reads is Tasks, counted among what it reads"
+            );
+            let inside = listed(&scribe, Some("tl:so.tilo.tasks:home"));
+            assert_eq!(
+                resources(&inside),
+                ["tl:so.tilo.tasks:home/inbox"],
+                "inside a record it reads, the list it may not read is not listed"
+            );
+            assert_eq!(
+                named(&inside, "tl:so.tilo.tasks:home"),
+                [("tl:so.tilo.tasks:home/inbox".to_owned(), "Inbox".to_owned())],
+            );
+
+            let all = listed(&own, None);
+            assert_eq!(
+                resources(&all),
+                [
+                    "tl:so.tilo.tasks:home",
+                    "tl:so.tilo.tasks:work",
+                    "tl:so.tilo.notes:home"
+                ],
+                "the person lists every record"
+            );
+            assert_eq!(
+                named(&all, "")
+                    .into_iter()
+                    .map(|(_, name)| name)
+                    .collect::<Vec<_>>(),
+                ["Tasks", "Tasks 2", "Notes"],
+            );
+            drop(f);
+        })
+        .await;
+}
