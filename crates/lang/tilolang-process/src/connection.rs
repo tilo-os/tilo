@@ -28,7 +28,7 @@ const UNWOKEN: &str = "the workspace's store answered, but the connection never 
                        for it: the connection was joined outside the wake scope its host waits \
                        on, so every command would wait out its time before its answer is read";
 /// Why a command fails when the store did not answer within [`ANSWER_WAIT`]: what the person's
-/// save bar says, and what every command after it says at once.
+/// save bar says.
 const NO_ANSWER: &str = "the workspace's store did not answer, so this change was not saved";
 /// How long a command that the connection cannot take yet waits before it is offered again, when
 /// nothing arrives on the connection sooner.
@@ -57,24 +57,23 @@ enum GiveUp {
     Waiting,
     /// A tree drawn after it: that the device did not answer, while the rest of the screen stands.
     NotAnswered,
-    /// Work outside a render: the command failed, and so does every command after it until the
-    /// connection answers again.
+    /// Work outside a render: the command failed.
     Failed,
 }
 
 /// How long a command waits for the store's answer, and what its absence draws: a view's first
 /// tree a pass's patience and its waiting state, a tree drawn after it a render's patience and
 /// that the device did not answer, and work outside a render the whole answer wait, failing.
-fn patience(writes: bool) -> (Duration, GiveUp) {
+fn patience(writes: bool, answer_wait: Duration) -> (Duration, GiveUp) {
     if writes {
-        return (ANSWER_WAIT, GiveUp::Failed);
+        return (answer_wait, GiveUp::Failed);
     }
     if tilolang_runtime::store::in_view() {
         (VIEW_WAIT, GiveUp::Waiting)
     } else if tilolang_runtime::store::in_render() {
         (RENDER_WAIT, GiveUp::NotAnswered)
     } else {
-        (ANSWER_WAIT, GiveUp::Failed)
+        (answer_wait, GiveUp::Failed)
     }
 }
 
@@ -322,7 +321,7 @@ impl Connection {
             arrived: arrived.or_else(|| self.own_wake.clone()),
             next: Rc::clone(&self.next),
             unwoken: Cell::new(false),
-            stalled: Cell::new(false),
+            answer_wait: ANSWER_WAIT,
         }
     }
 }
@@ -342,11 +341,9 @@ pub struct CallPort {
     /// another wake, or none, so every answer would be found only once its wait ran out. Every
     /// command fails at once from then on, saying so.
     unwoken: Cell<bool>,
-    /// A command waited out [`ANSWER_WAIT`] and nothing has come back since: every command made
-    /// meanwhile fails at once, so a press behind a stalled one is answered now instead of
-    /// waiting out a bound of its own and queueing the person's next presses behind it. Anything
-    /// the connection delivers says it is answering again.
-    stalled: Cell<bool>,
+    /// How long a command waits for the store's answer, and for the connection to take it:
+    /// [`ANSWER_WAIT`], shorter only for a test's port.
+    answer_wait: Duration,
 }
 
 impl CallPort {
@@ -390,7 +387,7 @@ impl CallPort {
     /// What a command the store has not answered by its patience answers, as `give_up` says: a
     /// view's first tree draws its waiting state and reads again once the answer comes, a tree
     /// drawn after it draws that the device did not answer while the rest of the screen stands,
-    /// and work outside a render fails, as does every command after it until the store answers.
+    /// and work outside a render fails.
     fn unanswered(
         &self,
         command: Vec<u8>,
@@ -405,7 +402,6 @@ impl CallPort {
             }
             GiveUp::NotAnswered => Err(tilolang_runtime::store::UNANSWERED.to_owned()),
             GiveUp::Failed => {
-                self.stalled.set(true);
                 tracing::warn!(request_id, kind, "a store command was not answered in time");
                 Err(NO_ANSWER.to_owned())
             }
@@ -416,6 +412,15 @@ impl CallPort {
     #[cfg(test)]
     pub fn waits_on_a_wake(&self) -> bool {
         self.arrived.is_some()
+    }
+
+    /// The same port, waiting `wait` for its answers: a test's store answers in milliseconds,
+    /// so waiting a whole [`ANSWER_WAIT`] for one that does not costs it nothing it needs.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_answer_wait(mut self, wait: Duration) -> Self {
+        self.answer_wait = wait;
+        self
     }
 }
 
@@ -450,9 +455,6 @@ impl Port for CallPort {
         if self.unwoken.get() {
             return Err(UNWOKEN.to_owned());
         }
-        if self.stalled.get() {
-            return Err(NO_ANSWER.to_owned());
-        }
         let request_id = self.next.get();
         self.next.set(request_id.wrapping_add(1));
         let writes = command.writes();
@@ -478,7 +480,7 @@ impl Port for CallPort {
         // the rest of the screen stands, so one hung answer costs it a value, never the frame.
         // A read or write outside a render waits for its answer, as a root must exist before
         // the window that names it opens.
-        let (patience, give_up) = patience(writes);
+        let (patience, give_up) = patience(writes, self.answer_wait);
         // Each kind of ask is timed on its own, from its send to its answer: what an open's
         // first turn waits on the store for, by what it asked.
         let kind = asked(&command);
@@ -492,7 +494,7 @@ impl Port for CallPort {
         // its answer, the connection read meanwhile so the join goes on. Handing it over is the
         // connection's own work, not the store's, so a view's read waits as long for it as any.
         let handover = Instant::now()
-            .checked_add(ANSWER_WAIT)
+            .checked_add(self.answer_wait)
             .unwrap_or_else(Instant::now);
         loop {
             let sent = self.manager.borrow_mut().try_send(request.clone());
@@ -521,8 +523,6 @@ impl Port for CallPort {
         loop {
             let mut answer = None;
             for event in self.manager.borrow_mut().poll() {
-                // What the connection delivers says it is answering again.
-                self.stalled.set(false);
                 match event {
                     CollabEvent::ResourceCommandResult {
                         request_id: answered,
@@ -571,6 +571,57 @@ mod cost_tests {
     )]
 
     use super::*;
+    use collaboration::PeerTransport;
+
+    /// A workspace whose store answers the connection's resource commands only once the test
+    /// says it is answering: while it is not, a command is taken and never answered, as a store
+    /// that hangs on one does.
+    struct DeafStore {
+        route: RouteSpec,
+        answering: Rc<Cell<bool>>,
+        asked: bool,
+        inbox: Rc<RefCell<VecDeque<CollabEvent>>>,
+    }
+
+    impl PeerTransport for DeafStore {
+        fn is_connected(&self) -> bool {
+            true
+        }
+
+        fn send(&mut self, request: CollabRequest) -> Result<(), String> {
+            match request {
+                CollabRequest::Hello { .. } => self.asked = true,
+                CollabRequest::ResourceCommand {
+                    request_id,
+                    command,
+                } if self.answering.get() => {
+                    let result = serde_json::from_slice::<Command>(&command)
+                        .map_err(|error| error.to_string())
+                        .and_then(|_command| {
+                            serde_json::to_vec(&Reply::Count(0))
+                                .map_err(|error| error.to_string())
+                        });
+                    self.inbox.borrow_mut().push_back(CollabEvent::ResourceCommandResult {
+                        request_id,
+                        result,
+                    });
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+
+        fn poll(&mut self) -> Vec<CollabEvent> {
+            self.inbox.borrow_mut().drain(..).collect()
+        }
+
+        fn take_primary_route_result(&mut self) -> Option<Result<RouteSpec, String>> {
+            self.asked.then(|| {
+                self.asked = false;
+                Ok(self.route.clone())
+            })
+        }
+    }
 
     /// How many commands the trip is measured over.
     const ASKS: u32 = 100;
@@ -675,6 +726,54 @@ mod cost_tests {
             began.elapsed() < Duration::from_secs(2),
             "the command after a late wake took {:?}",
             began.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_command_the_store_never_answers_fails_alone_and_the_next_is_answered() {
+        let route = RouteSpec::app("so.tilo.deaf", uuid::Uuid::new_v4());
+        let answering = Rc::new(Cell::new(false));
+        let mut manager = CollaborationManager::with_peer_transport(DeafStore {
+            route: route.clone(),
+            answering: Rc::clone(&answering),
+            asked: false,
+            inbox: Rc::default(),
+        });
+        assert!(
+            manager.send(CollabRequest::Hello {
+                app_id: route.app_id.clone(),
+                cluster_id: route.cluster_id,
+                record: None,
+                resource_type: None,
+                handle: None,
+            }),
+            "the workspace took the connection's hello"
+        );
+        manager.poll();
+        let connection = Connection::new(manager)
+            .expect("the connection joined the route its workspace acknowledged");
+        let port = connection
+            .port(None)
+            .with_answer_wait(Duration::from_millis(200));
+        let command = Command::Count {
+            kind: "so.tilo.tasks".to_owned(),
+            filters: Vec::new(),
+        };
+        // The store takes this command and never answers it: it fails with what the person's
+        // save bar says, once its own wait has run out.
+        let error = port
+            .command(command.clone())
+            .expect_err("a command the store never answers fails");
+        assert_eq!(error, NO_ANSWER);
+        // The store answers again: the next command is sent and answered, rather than refused
+        // because the one before it went unanswered.
+        answering.set(true);
+        let reply = port
+            .command(command)
+            .expect("the command after an unanswered one is sent and answered");
+        assert!(
+            matches!(reply, Reply::Count(0)),
+            "the store answered {reply:?}"
         );
     }
 
