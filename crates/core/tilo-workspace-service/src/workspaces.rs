@@ -2396,6 +2396,15 @@ impl Workspaces {
         &self.inner.host.cert
     }
 
+    /// The release this device installs an app at, in a workspace that runs no version of it
+    /// ([`crate::service::ServiceConfig::app_releases`]): what the device's package store holds.
+    #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
+    pub(crate) fn app_releases(
+        &self,
+    ) -> fn(&str) -> Option<tilo_peer_state::workspace_membership::AppRelease> {
+        self.inner.host.app_files.releases()
+    }
+
     /// Whether this server's own person administers `hosted`: its signed member list makes
     /// them its owner or one of its administrators. The server writes what a deployment asks
     /// for as that administrator, and the list decides it again on every device, so what only

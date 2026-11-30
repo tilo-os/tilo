@@ -467,6 +467,53 @@ async fn a_connection_runs_only_on_a_device_that_may_read_the_apps_sealed_record
     assert_eq!(*desktop_has.starts.lock().unwrap(), 0);
 }
 
+// USER REQUIREMENT: a person's Mail account keeps working in a workspace that never ran Mail:
+// the device that takes the app's connection installs the version it holds first, so the
+// workspace runs it and its records have a kind its store declares and a grant to keep.
+#[tokio::test]
+async fn taking_an_apps_connection_installs_the_version_the_workspace_runs_none_of() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (desktop_has, laptop_has) = (
+        Device::for_app(MAIL, Has::ALL),
+        // Only the desktop can run it, so it is the device that takes the turn.
+        Device::for_app(MAIL, Has::default()),
+    );
+    let (desktop, _laptop, workspace) = two_devices(
+        (one.path(), two.path()),
+        same_person_laptop(),
+        58,
+        (&desktop_has, &laptop_has),
+    )
+    .await;
+    let runs_mail = || {
+        let workspaces = desktop.workspaces().clone();
+        let workspace = workspace.clone();
+        async move {
+            workspaces
+                .app_versions(&workspace)
+                .await
+                .expect("the workspace's apps read")
+                .iter()
+                .any(|installed| {
+                    installed.release.app == MAIL && installed.release.pending.is_none()
+                })
+        }
+    };
+    assert!(
+        !runs_mail().await,
+        "the workspace runs no version of Mail yet"
+    );
+
+    holds(desktop.workspaces(), &workspace, MAIL, true).await;
+    let mut on_desktop = runner(desktop.workspaces());
+    on_desktop.pass(Vec::new()).await;
+    assert!(desktop_has.runs_app(), "Mail's program runs here");
+    assert!(
+        runs_mail().await,
+        "the workspace runs the version this device holds"
+    );
+}
+
 /// A connection nobody holds starts nowhere, and its device says why in the words a person
 /// reads; the moment its person connects it, recording that they hold it, it starts on their
 /// device, acting as them. Letting it go stops it at the next look.

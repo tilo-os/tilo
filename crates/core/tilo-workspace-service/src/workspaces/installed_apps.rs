@@ -199,7 +199,6 @@ impl Workspaces {
     ///
     /// # Errors
     /// This device does not keep the workspace.
-    #[cfg(feature = "apps")]
     pub(super) async fn runs_app(&self, workspace: &str, app: &str) -> Result<bool, String> {
         let state = self
             .workspace(workspace)
@@ -244,7 +243,7 @@ impl Workspaces {
     /// the workspace's own install, as this device's person, if they may add apps. Otherwise
     /// nothing of the app is written, and the reason names it.
     #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
-    pub(super) async fn runs_or_installs(
+    pub(crate) async fn runs_or_installs(
         &self,
         workspace: &str,
         app: &str,
@@ -409,14 +408,24 @@ impl Workspaces {
     /// Make the root of `app`, installed in `workspace`, through `package`, the app's package as
     /// this device has it (`None` for the one this build carries): the app's actions on its whole
     /// are offered from the install on, before anyone opened it. Whether the root was made:
-    /// `false` for an app this build carries no package of and none was given, which is rooted
-    /// where a window of it opens, and for one it could not make.
+    /// `false` for an app the workspace runs no version of, one this build carries no package of
+    /// and none was given, which is rooted where a window of it opens, and for one it could not
+    /// make.
+    ///
+    /// A record belongs to the version a workspace runs of its app: the store declares its
+    /// types from that version's surface, and installing the version grants the app its records.
+    /// One the workspace runs none of is installed first where its program needs it
+    /// ([`Workspaces::runs_or_installs`]); a root written before that is refused as a kind no
+    /// surface declares.
     pub(crate) async fn root_installed(
         &self,
         workspace: &str,
         app: &str,
         package: Option<&crate::tl_records::Package>,
     ) -> bool {
+        if !matches!(self.runs_app(workspace, app).await, Ok(true)) {
+            return false;
+        }
         if package.is_none()
             && !self
                 .tilolang()

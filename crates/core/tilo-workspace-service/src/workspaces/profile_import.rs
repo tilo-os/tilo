@@ -693,6 +693,13 @@ impl AppFiles {
             importing: tokio::sync::Mutex::new(()),
         })
     }
+
+    /// The release this device installs an app at, in a workspace that runs no version of it.
+    pub(crate) fn releases(
+        &self,
+    ) -> fn(&str) -> Option<tilo_peer_state::workspace_membership::AppRelease> {
+        self.releases
+    }
 }
 
 /// The import, as the provider every device's calls of it reach ([`PROVIDER`]): the workspace's

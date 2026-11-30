@@ -759,11 +759,18 @@ pub async fn takes_turn_in(
                 _ => hex::encode(workspaces.device_cert().user_public_key),
             };
             // The device holding an app's connection starts its program, which reaches and
-            // watches the app's own record from its first moment: the record has its root
-            // before that, made here as an install makes it, through the package this device
-            // installed when the build carries none of the app. One device holds the lease, so
-            // no two make it before they sync.
+            // watches the app's own record from its first moment. A workspace that runs no
+            // version of the app has no kind its store declares and no grant for its records,
+            // so the version this device holds is installed first, as an open installs it
+            // ([`Workspaces::runs_or_installs`]). Then the record has its root before the
+            // program starts, made here as an install makes it, through the package this
+            // device installed when the build carries none of the app. One device holds the
+            // lease, so no two do this before they sync.
             if let Turn::Connection { app, .. } = turn {
+                #[cfg(feature = "apps")]
+                let _ = workspaces
+                    .runs_or_installs(workspace, app, workspaces.app_releases())
+                    .await;
                 let package = workspaces
                     .host_connections()
                     .and_then(|host| host.package(workspace, app));
