@@ -64,17 +64,29 @@ const PUT_CHUNK: usize = 512 * 1024;
 /// The file is no signed package, the daemon could not be reached, or the workspace refused.
 pub fn install_file(file: &Path, dev: bool, pinned: bool) -> Result<Value, String> {
     let bytes = std::fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-    let tapp =
-        tilo_app_package::tapp::read(bytes.as_slice(), &mut tilo_app_package::blobs::DiscardBlobs)
-            .map_err(|error| format!("{}: {error}", file.display()))?;
+    install_package(&bytes, &file.display().to_string(), dev, pinned)
+}
+
+/// The workspace's install of a package whose bytes are already in hand, as
+/// [`install_file`] installs one: `name` is what a refusal calls it. An app that
+/// was handed the bytes (the Store's reviewed package) installs them without
+/// staging a file of its own, which a sandbox with no writable directory could
+/// not do.
+///
+/// # Errors
+/// The bytes are no signed package, the daemon could not be reached, or the
+/// workspace refused.
+pub fn install_package(bytes: &[u8], name: &str, dev: bool, pinned: bool) -> Result<Value, String> {
+    let tapp = tilo_app_package::tapp::read(bytes, &mut tilo_app_package::blobs::DiscardBlobs)
+        .map_err(|error| format!("{name}: {error}"))?;
     if tapp.meta.root.signature.is_none() {
-        return Err(format!("{} is not signed", file.display()));
+        return Err(format!("{name} is not signed"));
     }
-    let surface = app_registry::publisher::entry::surface_hex(&bytes)
-        .map_err(|error| format!("{}: {error:#}", file.display()))?;
+    let surface = app_registry::publisher::entry::surface_hex(bytes)
+        .map_err(|error| format!("{name}: {error:#}"))?;
     let manifest = &tapp.meta.manifest.package;
     let mut daemon = Daemon::reach()?;
-    let hash = daemon.upload_app_file(&bytes)?;
+    let hash = daemon.upload_app_file(bytes)?;
     let installed = daemon.workspace(
         "workspace/apps#install",
         &json!({

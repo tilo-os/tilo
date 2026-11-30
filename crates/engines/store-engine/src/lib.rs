@@ -994,18 +994,15 @@ fn change(change: &Change, update: bool, local: Option<&[u8]>) -> Result<String,
             if change.file.is_empty() {
                 return Err("Review this exact package before installing it.".to_owned());
             }
-            // The bytes were read where the app asked for the change: the job's own thread has no
-            // window's content store to read them from.
+            // The bytes the app read when it asked for the change: installed as they are, with no
+            // file staged here. An app's engine runs in a sandbox with no writable directory, so
+            // a staged file has nowhere to stand.
             let Some(bytes) = local else {
                 return Err(
                     "This package could not be read on this device. Review it again.".to_owned(),
                 );
             };
-            let mut staged = tempfile::NamedTempFile::new()
-                .map_err(|error| format!("no place to stage the package: {error}"))?;
-            std::io::Write::write_all(&mut staged, bytes)
-                .map_err(|error| format!("the package cannot be staged: {error}"))?;
-            app_cli::device::install_file(staged.path(), false, false)
+            app_cli::device::install_package(bytes, "the reviewed package", false, false)
                 .map(|_| "Package installed. Open it from its app details.".to_owned())
         }
         "flatpak" => {
@@ -1888,5 +1885,76 @@ mod bot_tests {
         let nowhere = flathub_item(&offers[1], &Installed::default());
         assert!(nowhere.installed.is_empty(), "a device that runs none");
         assert!(!nowhere.updatable, "and one that runs none is not updated");
+    }
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+    use tilo_test_env::ScopedEnv;
+
+    /// A signed package the Store's review hands on: a tiny app, packed for this machine.
+    fn reviewed_package(scratch: &std::path::Path) -> Vec<u8> {
+        let identity = tilo_app_package::pack::SigningIdentity::generate();
+        let payload = scratch.join("payload");
+        std::fs::create_dir_all(payload.join("bin")).expect("the payload's bin");
+        std::fs::write(payload.join("bin/app"), b"#!/bin/true\ntilo app\n").expect("the payload");
+        let publisher = hex::encode(identity.public_key_bytes());
+        let manifest = format!(
+            r#"
+[package]
+id = "so.tilo.editor"
+version = "1.0.0"
+kind = "app"
+
+[publisher]
+identity = "ed25519:{publisher}"
+signature = ""
+
+[sandbox]
+namespaces = ["user"]
+seccomp = "tilo-default"
+landlock = "strict"
+
+[sandbox.net]
+mode = "off"
+
+[entrypoint]
+bin = "bin/app"
+type = "gui"
+"#
+        );
+        let manifest =
+            tilo_app_package::Manifest::from_toml_str(&manifest).expect("the manifest reads");
+        let packed = tilo_app_package::pack::pack(&payload, &manifest, &identity)
+            .expect("the package packs");
+        tilo_app_package::tapp::to_bytes(&packed.meta, Some(&packed)).expect("the package writes")
+    }
+
+    /// A package a person reviewed installs from the bytes its app read: the change needs no
+    /// temporary file, which a sandbox with no writable directory has nowhere to put. The
+    /// device is what answers here, and it is not there.
+    #[test]
+    fn a_reviewed_package_installs_with_no_writable_temp_dir() {
+        let scratch = tempfile::tempdir().expect("a scratch runtime");
+        let bytes = reviewed_package(scratch.path());
+        // A temporary directory that cannot be made: the path is a file.
+        let no_temp = scratch.path().join("no-temp-dir");
+        std::fs::write(&no_temp, b"").expect("the file that stands where a directory would");
+        let mut env = ScopedEnv::new();
+        env.set("TMPDIR", &no_temp);
+        env.set("XDG_RUNTIME_DIR", scratch.path());
+        env.set("TILO_DAEMON_NATIVE", scratch.path().join("native.sock"));
+        let asked = Change {
+            identity: "so.tilo.editor".to_owned(),
+            kind: "local".to_owned(),
+            file: "reviewed".to_owned(),
+            ..Change::default()
+        };
+        let error = change(&asked, false, Some(&bytes)).expect_err("no device answers this change");
+        assert!(
+            error.contains("isn't answering"),
+            "the change reaches the device, not a temp file: {error}"
+        );
     }
 }
