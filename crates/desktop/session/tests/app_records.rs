@@ -110,6 +110,12 @@ fn bundle(app: &str) -> Bundle {
     Bundle::read(&found.payload_root).unwrap_or_else(|error| panic!("{app}'s payload: {error}"))
 }
 
+/// Whether `node` is drawn whole: no part of it stands in its waiting state for a read the store
+/// has not answered yet.
+fn drawn(node: &tilolang_tilo::runtime::UiNode) -> bool {
+    !(node.kind == "ui.Skeleton" && node.key == "waiting") && node.children.iter().all(drawn)
+}
+
 /// Every text `node` and the nodes inside it show.
 fn texts_of(node: &tilolang_tilo::runtime::UiNode, out: &mut Vec<String>) {
     out.extend(node.props.values().filter_map(|value| match value {
@@ -221,6 +227,14 @@ fn in_window<R: Send>(
                     ));
                 }
                 std::thread::park_timeout(std::time::Duration::from_millis(50));
+                // As a window's frame does: what the connection delivered is taken in, and when the
+                // store answered a read a view gave up on, the views that drew their waiting state
+                // for it run again. A read asked again before that answer is taken in stays
+                // waiting, whatever else moved.
+                drop(connection.poll());
+                if connection.store_answered() {
+                    host.runtime().store_answered();
+                }
                 host.store().moved();
             }
         });
@@ -250,6 +264,9 @@ fn the_seeded_tasks_are_in_the_store_the_tasks_window_opens() {
             return None;
         }
         let view = host.open_main(TASKS).ok()?;
+        if !drawn(view.tree()) {
+            return None;
+        }
         let mut shown = Vec::new();
         texts_of(view.tree(), &mut shown);
         Some(shown)
@@ -287,6 +304,9 @@ fn the_seeded_chat_holds_only_the_persons_own_steps() {
                 return None;
             }
             let view = host.open_main(app).ok()?;
+            if !drawn(view.tree()) {
+                return None;
+            }
             let mut shown = Vec::new();
             texts_of(view.tree(), &mut shown);
             Some((shown, directs, held_of(host, app, "Message")))
