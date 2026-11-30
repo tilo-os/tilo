@@ -80,10 +80,20 @@ impl crate::Shared {
                 let calls_in = workspace.clone();
                 let connect: tilo_service::ConnectApp =
                     std::rc::Rc::new(move |from: &tilo_service::CallsFrom| {
-                        let connection = apps.connection_as(&from.app, &calls_in)?;
-                        AppConnection::over(connection, from, &runtime).map(|calls| {
-                            std::rc::Rc::new(calls) as std::rc::Rc<dyn tilo_service::AppCalls>
-                        })
+                        let calls = std::rc::Rc::new(DecidedCalls::default());
+                        let (opened, from, runtime) =
+                            (std::rc::Rc::clone(&calls), from.clone(), runtime.clone());
+                        let app = from.app.clone();
+                        apps.connection_as(
+                            &app,
+                            &calls_in,
+                            Box::new(move |connection| {
+                                opened.settle(connection.and_then(|connection| {
+                                    AppConnection::over(connection, &from, &runtime)
+                                }));
+                            }),
+                        );
+                        Ok(calls as std::rc::Rc<dyn tilo_service::AppCalls>)
                     });
                 self.services
                     .borrow_mut()
@@ -612,6 +622,84 @@ struct AppConnection {
     ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// An app's calls while the device's daemon decides the connection they go over
+/// ([`crate::apps::Apps::connection_as`]): each waits for it, and goes over it once it is made,
+/// or ends refused with why it was not.
+#[derive(Default)]
+struct DecidedCalls(std::cell::RefCell<Decided>);
+
+/// Where [`DecidedCalls`] stand.
+enum Decided {
+    /// The daemon decides: the calls sent meanwhile, each with what is told how it ended.
+    Deciding(Vec<(tilo_actions::remote::InvokeRequest, Ended)>),
+    Open(AppConnection),
+    /// No connection was made, for this reason: a later call goes over a new one.
+    Refused(String),
+}
+
+impl Default for Decided {
+    fn default() -> Self {
+        Self::Deciding(Vec::new())
+    }
+}
+
+/// What is told how a call ended.
+type Ended = Box<dyn FnOnce(tilo_actions::remote::ReceiptStatus) + Send>;
+
+/// A call that was never sent, for `reason`.
+fn unsent(ended: Ended, reason: String) {
+    ended(tilo_actions::remote::ReceiptStatus::Rejected {
+        error: tilo_actions::remote::ActionCallError::Unavailable { reason },
+    });
+}
+
+impl DecidedCalls {
+    /// The connection the daemon decided, or why there is none: the calls that waited go over
+    /// it, or end refused.
+    fn settle(&self, connection: Result<AppConnection, String>) {
+        let settled = match &connection {
+            Ok(_) => Decided::Deciding(Vec::new()),
+            Err(why) => Decided::Refused(why.clone()),
+        };
+        // The daemon decides a connection once: only calls that waited for it are left.
+        let waited = match std::mem::replace(&mut *self.0.borrow_mut(), settled) {
+            Decided::Deciding(waited) => waited,
+            Decided::Open(_) | Decided::Refused(_) => Vec::new(),
+        };
+        match connection {
+            Ok(open) => {
+                for (request, ended) in waited {
+                    open.send_or_tell(request, ended);
+                }
+                *self.0.borrow_mut() = Decided::Open(open);
+            }
+            Err(why) => {
+                tracing::warn!(%why, "an app's calls reach no workspace");
+                for (_, ended) in waited {
+                    unsent(ended, why.clone());
+                }
+            }
+        }
+    }
+}
+
+impl tilo_service::AppCalls for DecidedCalls {
+    fn send(
+        &self,
+        request: tilo_actions::remote::InvokeRequest,
+        ended: Ended,
+    ) -> Result<(), String> {
+        match &mut *self.0.borrow_mut() {
+            Decided::Deciding(waiting) => {
+                waiting.push((request, ended));
+                Ok(())
+            }
+            Decided::Open(open) => open.send(request, ended),
+            Decided::Refused(why) => Err(why.clone()),
+        }
+    }
+}
+
 /// How long one follow of a call waits for it to move before it is asked again.
 const FOLLOW_MS: u32 = 60_000;
 
@@ -638,6 +726,23 @@ impl AppConnection {
     }
 }
 
+impl AppConnection {
+    /// Send `request`, a call that waited for this connection: where the connection is already
+    /// gone, `ended` is told so.
+    fn send_or_tell(&self, request: tilo_actions::remote::InvokeRequest, ended: Ended) {
+        if self.ended.load(std::sync::atomic::Ordering::Acquire) {
+            return unsent(
+                ended,
+                "the app's connection to its workspace ended".to_owned(),
+            );
+        }
+        let record = self.record.clone();
+        self.runtime.spawn(async move {
+            ended(followed(&record, request).await);
+        });
+    }
+}
+
 impl tilo_service::AppCalls for AppConnection {
     fn send(
         &self,
@@ -647,10 +752,7 @@ impl tilo_service::AppCalls for AppConnection {
         if self.ended.load(std::sync::atomic::Ordering::Acquire) {
             return Err("the app's connection to its workspace ended".to_owned());
         }
-        let record = self.record.clone();
-        self.runtime.spawn(async move {
-            ended(followed(&record, request).await);
-        });
+        self.send_or_tell(request, ended);
         Ok(())
     }
 }

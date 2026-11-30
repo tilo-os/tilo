@@ -317,6 +317,9 @@ struct Deciding {
 
 type Again = Box<dyn FnOnce(&Apps) -> Result<bool, ApiError>>;
 
+/// What is told the connection [`Apps::connection_as`] made, or why it made none.
+pub(crate) type Connected = Box<dyn FnOnce(Result<std::os::fd::OwnedFd, String>)>;
+
 /// How a launch is planned: now, or once the device's daemon decided it.
 enum Planning {
     Planned(Planned),
@@ -2561,24 +2564,40 @@ impl Apps {
     }
 
     /// A collaboration connection the device's daemon vouches for as `app` in `workspace`,
-    /// asked for as a window's is handed over, and attested windowless: what the session's own
-    /// services call other apps over as that app, so the dispatch decides their calls as it
-    /// decides the app's window's.
-    ///
-    /// # Errors
-    /// The session reaches no workspace for its apps, or the daemon refused the connection.
-    pub(crate) fn connection_as(
-        &self,
-        app: &str,
-        workspace: &str,
-    ) -> Result<std::os::fd::OwnedFd, String> {
-        let links = self
-            .state
-            .borrow()
-            .links
-            .clone()
-            .ok_or_else(|| format!("{app} reaches no workspace from this session"))?;
-        Self::no_view_connection(&links, app, workspace, None).map(|(_, connection)| connection)
+    /// attested windowless, handed to `connected`: what the session's own services call other
+    /// apps over as that app, so the dispatch decides their calls as it decides the app's
+    /// window's. No process of the session's is that app, so the daemon decides the call that
+    /// shows nothing first ([`Self::no_view_decision`]) and its ticket vouches for the
+    /// connection; while it decides, `connected` waits for its answer. It is told why when the
+    /// session reaches no workspace for its apps, or the daemon refused.
+    pub(crate) fn connection_as(&self, app: &str, workspace: &str, connected: Connected) {
+        let links = self.state.borrow().links.clone();
+        let Some(links) = links else {
+            return connected(Err(format!("{app} reaches no workspace from this session")));
+        };
+        let ticket = match self.no_view_decision(app, workspace) {
+            Err(why) => return connected(Err(why)),
+            Ok(Some(crate::launches::Decision::Deciding(id))) => {
+                let (again, workspace) = (app.to_owned(), workspace.to_owned());
+                self.when_decided(
+                    id,
+                    app.to_owned(),
+                    None,
+                    Box::new(move |apps| {
+                        apps.connection_as(&again, &workspace, connected);
+                        Ok(true)
+                    }),
+                );
+                return;
+            }
+            Ok(Some(crate::launches::Decision::Ordered(order))) => Some(order.ticket),
+            Ok(None) => None,
+        };
+        connected(
+            Self::no_view_connection(&links, app, workspace, ticket)
+                .map(|(_, connection)| connection)
+                .inspect_err(|why| self.launch_never_started(ticket, why)),
+        );
     }
 
     /// A new instance of `app` in `workspace`, and its collaboration connection attested
@@ -2607,7 +2626,7 @@ impl Apps {
     fn no_view_decision(
         &self,
         app: &str,
-        workspace: &Workspace,
+        workspace: &str,
     ) -> Result<Option<crate::launches::Decision>, String> {
         let Some(launches) = self.state.borrow().launches.clone() else {
             return Ok(None);
@@ -2620,7 +2639,7 @@ impl Apps {
         if let Some(order) = decided {
             return Ok(Some(crate::launches::Decision::Ordered(order)));
         }
-        let mut ask = runtime_collab::wire::shell::LaunchAsk::package(app, workspace.id.clone());
+        let mut ask = runtime_collab::wire::shell::LaunchAsk::package(app, workspace);
         ask.kind = runtime_collab::wire::shell::LaunchKind::Hosted;
         ask.windowless = true;
         launches.order(ask).map(Some)
@@ -2640,7 +2659,7 @@ impl Apps {
             )));
         };
         let ticket = match self
-            .no_view_decision(app, workspace)
+            .no_view_decision(app, &workspace.id)
             .map_err(ApiError::Failed)?
         {
             Some(crate::launches::Decision::Deciding(id)) => {
