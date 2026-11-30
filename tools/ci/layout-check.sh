@@ -81,9 +81,12 @@ fi
 # fonts, lavapipe, a fresh HOME). A variable in a build's environment keys every build script's
 # and proc macro's cache entry by it, and the test environment's differ per job, so a build that
 # carried one would share no cache with any other job's. TILO_BUILT_FOR_TEST_ENV marks the pass
-# the build made.
+# the build made. On t the tool is built once, by the `layout-check-tool` check every scenario's
+# check needs (TILO_LAYOUT_CHECK_BUILT), and no scenario's job compiles it again.
 if [[ -z ${TILO_BUILT_FOR_TEST_ENV:-} ]]; then
-    bash "$repo/tools/test-env.sh" --build cargo build --locked -p tilo-layout-check --bin tilo-layout-check
+    if [[ -z ${TILO_LAYOUT_CHECK_BUILT:-} ]]; then
+        bash "$repo/tools/test-env.sh" --build cargo build --locked -p tilo-layout-check --bin tilo-layout-check
+    fi
     TILO_BUILT_FOR_TEST_ENV=1 \
         exec bash "$repo/tools/test-env.sh" bash "$repo/tools/ci/layout-check.sh" "$@"
 fi

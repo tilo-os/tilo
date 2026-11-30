@@ -4310,6 +4310,20 @@ outputs = ["/target/nested-session/**"]
 timeout_secs = 5400
 default = false
 
+# The layout check's tool, built once for every scenario's check and the report that merges them.
+# Each of those built it in its own job before, and after a change to a crate deep under the tool
+# the first jobs to run compiled the same crates side by side, each to several times the memory
+# laying a scenario out takes, before the compiler cache held them.
+[[check]]
+name = "layout-check-tool"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash tools/test-env.sh --build cargo build --locked -p tilo-layout-check --bin tilo-layout-check"
+cargo = "build --locked -p tilo-layout-check --bin tilo-layout-check"
+outputs = ["/target/debug/tilo-layout-check"]
+# A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
+requires = ["arch=x86_64"]
+default = false
+
 # The tilolang apps laid out headlessly at the standard window sizes: 320x568 and 390x844, a
 # phone's, and 1280x800, a laptop's. What `tilo-layout-check` finds is the verdict (a finding the
 # allow-list does not name, a line it names that no longer shows, a view no scenario reaches), and
@@ -4359,10 +4373,11 @@ name = "layout-check/{scenario}"
 on = ["idle", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/layout-check.sh"
+needs = ["layout-check-tool"]
 requires = ["arch=x86_64"]
 # What the check's run reads, the report and the frames its findings came from, is the app's
 # scenario; the output keeps them apart so the merged report finds each.
-env = { T_INPUT_APP = "apps/tl/{scenario.app}", T_INPUT_NAME = "{scenario}", T_INPUT_SCENARIO_FILE = "{scenario.file}" }
+env = { T_INPUT_APP = "apps/tl/{scenario.app}", T_INPUT_NAME = "{scenario}", T_INPUT_SCENARIO_FILE = "{scenario.file}", TILO_LAYOUT_CHECK_BUILT = "1" }
 outputs = ["/target/layout-check/{scenario}/**"]
 # A run with findings fails, and the report and the frames its findings came from (dump.txt) are
 # what says why: they are kept as evidence, so `t outputs` fetches them from a failed run too.
@@ -4381,7 +4396,8 @@ name = "layout-check/report"
 on = ["idle", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/layout-check.sh --merge"
-needs = ["layout-check/{scenario}"]
+needs = ["layout-check/{scenario}", "layout-check-tool"]
+env = { TILO_LAYOUT_CHECK_BUILT = "1" }
 requires = ["arch=x86_64"]
 outputs = ["/target/layout-check/report/**"]
 evidence = ["/target/layout-check/report/**"]

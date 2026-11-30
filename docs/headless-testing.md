@@ -441,6 +441,8 @@ unchanged run comes back from the cache. A change under `apps/tl` still moves ev
 today — the tool's run reads only its own scenario and its build is cached across such an edit, so
 the extra dependency is in t's key — and an app's checks then rerun in parallel. The sizes are
 320x568 and 390x844 (a phone's) and 1280x800 (a laptop's), and each keeps its own frames and shots.
+The tool itself is built once, by the `layout-check-tool` check every scenario's check and the
+report need, so no scenario's job compiles anything.
 
 A check of one scenario says what it found and passes: its report is an input to
 `layout-check/report`, which is the verdict. The report reads every scenario's report, lays out
