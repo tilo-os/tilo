@@ -119,6 +119,22 @@ fn a_branch_holds_the_workspaces_files_and_each_goes_its_own_way() {
             &in_branch,
         )
         .await;
+        // From here the branch's tree is watched for its own changes: a move one of the
+        // source's writes made would be announced here at once, and the bound is only how long
+        // the watch listens for one. The watch is made after the branch's own write, so what it
+        // hears is the source's.
+        let (moved, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let daemon = host.daemon();
+        let puts = daemon.workspaces().puts();
+        let watched = puts
+            .watch(
+                tilo_server_protocol::WorkspaceId::parse(&branch).expect("the branch's id"),
+                move |folders| {
+                    let _ = moved.send(folders);
+                },
+            )
+            .await
+            .expect("the branch's tree is watched");
         let in_source = b"The template's next terms.\n".repeat(300);
         put_file(&session, &source, "", "README.txt", &in_source).await;
         keeps(&session, &host, &source, ("", "README.txt"), &in_source).await;
@@ -126,7 +142,13 @@ fn a_branch_holds_the_workspaces_files_and_each_goes_its_own_way() {
         let later = varied(9_000, 3);
         put_file(&session, &source, "contracts", "later.txt", &later).await;
         keeps(&session, &host, &source, ("contracts", "later.txt"), &later).await;
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        // The source's writes never move the branch's tree: the watch answers only when one does.
+        if let Ok(Some(folders)) =
+            tokio::time::timeout(Duration::from_secs(2), received.recv()).await
+        {
+            panic!("a change of the source moved the branch's tree: {folders:?}");
+        }
+        drop(watched);
 
         let (source_tree, branch_tree) = (
             tree_if_kept(&host, &source).await.expect("a tree"),

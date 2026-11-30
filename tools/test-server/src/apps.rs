@@ -21,8 +21,11 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "macos")]
 use tilo_test_env::SpawnUnderEnvLock as _;
 use tilolang_cli::package::{self, BuildOptions};
+
+use crate::dev_apps;
 
 /// The tree's `apps/tl`.
 fn packages() -> PathBuf {
@@ -33,53 +36,44 @@ fn packages() -> PathBuf {
 /// `data`: answers the environment the device's process is started with, which names its app
 /// store, its launcher and the publisher its runtime bundles are trusted from.
 ///
+/// The packages are the run's one build ([`dev_apps::built_for`]) and the runtimes its one pair of
+/// bundles ([`dev_apps::runtimes`]): a test installs what the run built instead of building the
+/// same packages and bundles again for each of its tests.
+///
 /// # Panics
 /// A package does not compile, a program the bundles carry was not built by the run, or a file
 /// cannot be written.
 pub fn install(root: &Path, data: &Path, apps: &[&str]) -> Vec<(&'static str, OsString)> {
     std::fs::create_dir_all(root).unwrap();
     let store = root.join("apps");
+    let launcher = tilo_test_env::sibling_binary("launcher", "tilo-launcher");
+    let mut env: Vec<(&'static str, OsString)> = vec![("TILO_LAUNCHER_BIN", launcher.into())];
     #[cfg(target_os = "linux")]
-    let (mut env, engines) = runtime_bundles(root, &store);
-    #[cfg(target_os = "macos")]
-    let mut env = {
-        let _ = data;
-        runtime_package(root, &store);
-        Vec::new()
+    let engines = {
+        let runtimes = dev_apps::runtimes();
+        env.push((
+            launcher::dev_env::TRUSTED_PUBLISHERS_FILE_ENV,
+            runtimes.trusted.clone().into(),
+        ));
+        dev_apps::install_runtimes(&store.join("runtimes"));
+        Some(Engines {
+            signer: runtimes.publisher.clone(),
+            libs: runtimes.libs.clone(),
+        })
     };
-    let publisher = tilolang_cli::identity_at(&root.join("publisher.json")).unwrap();
-    let source = root.join("tl");
+    #[cfg(target_os = "macos")]
+    {
+        runtime_package(root, &store);
+    }
     // Each installed app's `.tapp`, as a workspace's `install-app` takes one: the package a
     // test hands a workspace and installs there, as a person's own install does.
     let mut tapps = serde_json::Map::new();
-    for app in apps {
-        // A build writes each package's ids lock and source catalogue: the tree's own copy is
-        // never built, a scratch copy of the app and the packages it uses is.
-        for dir in tilolang_cli::package_dirs(&packages().join(app), &[packages()]).unwrap() {
-            let target = source.join(dir.file_name().unwrap());
-            if !target.is_dir() {
-                copy_tree(&dir, &target);
-            }
-        }
-        let built = package::build(
-            &BuildOptions {
-                dir: source.join(app),
-                search: vec![source.clone(), packages()],
-                out: root.join("tapps"),
-                tilo_runtime: package::DEFAULT_TILO_RUNTIME.to_owned(),
-                tilolang_runtime: package::default_tilolang_runtime(),
-                version: "0.1.0".to_owned(),
-                // The scratch copy's ids lock is the build's to write, as a developer's tree is.
-                locked: false,
-            },
-            &publisher,
-        )
-        .unwrap_or_else(|error| panic!("{app} builds: {error}"));
-        // The app is built last, after the packages it is made with; only it is installed.
-        let app = built.last().unwrap();
+    for app in dev_apps::built_for(apps) {
         #[cfg(target_os = "linux")]
-        engines.bring(&store, &app.manifest);
-        install_tapp(&store, &app.tapp);
+        if let Some(engines) = &engines {
+            engines.bring(&store, &app.manifest);
+        }
+        dev_apps::install_tapp(&app.tapp, &store);
         tapps.insert(
             app.app.clone(),
             serde_json::Value::String(app.tapp.display().to_string()),
@@ -90,8 +84,11 @@ pub fn install(root: &Path, data: &Path, apps: &[&str]) -> Vec<(&'static str, Os
         serde_json::to_vec_pretty(&serde_json::Value::Object(tapps)).unwrap(),
     )
     .unwrap();
+    let _ = tilolang_cli::identity_at(&root.join("publisher.json")).unwrap();
     // Installing compiles the machine code each app runs, into the device's own cache: what a
-    // computer that installs an app does, so its first open does not compile it.
+    // computer that installs an app does, so its first open does not compile it. The cache is the
+    // run's, so a module one test's device compiled is not compiled again by the next.
+    dev_apps::share_compiled(data);
     tilo_runtime::device::packages::compile_installed_at(&store, data);
     env.push(("TILO_APPS_DATA_DIR", store.into()));
     env
@@ -187,67 +184,6 @@ impl Engines {
             }
         }
     }
-}
-
-/// The runtime bundles the apps name, under the device store's runtimes, signed by a publisher of `root`'s:
-/// answers the environment that names the launcher and that publisher, and what a further
-/// runtime an app names is bundled from.
-#[cfg(target_os = "linux")]
-fn runtime_bundles(root: &Path, store: &Path) -> (Vec<(&'static str, OsString)>, Engines) {
-    let launcher = tilo_test_env::sibling_binary("launcher", "tilo-launcher");
-    let host = tilo_test_env::sibling_binary("tilolang-process", "tilolang-process");
-
-    let bundles = runtime_bundle::Identity::generate();
-    let signer = root.join("runtime-publisher.json");
-    std::fs::write(&signer, bundles.to_json_bytes()).unwrap();
-    let version = |runtime: &'static str| runtime.split_once('/').unwrap().1;
-    // The tilolang runtime carries the standard library the apps are built against, which none of
-    // them does.
-    let tilolang = package::default_tilolang_runtime();
-    let std = package::write_std(root).unwrap();
-    bundle(
-        store,
-        tilolang.split_once('/').unwrap().1,
-        &signer,
-        std::slice::from_ref(&std),
-        std::slice::from_ref(&host),
-    );
-    // The Tilo runtime carries the pinned font catalog the product's bundles carry, at the
-    // `lib/fonts` the launcher binds where a sandboxed app sets text. Without it every app a
-    // test's daemon starts draws in no font at all.
-    let mut libs = native_closure(&[&host, &launcher]);
-    if let Some(fonts) = carried_fonts(root) {
-        libs.push(fonts);
-    }
-    bundle(
-        store,
-        version(package::DEFAULT_TILO_RUNTIME),
-        &signer,
-        &libs,
-        &[],
-    );
-    let trusted = root.join("trusted-publishers.txt");
-    std::fs::write(&trusted, format!("{}\n", bundles.public_key_hex())).unwrap();
-    (
-        vec![
-            ("TILO_LAUNCHER_BIN", launcher.into()),
-            (
-                launcher::dev_env::TRUSTED_PUBLISHERS_FILE_ENV,
-                trusted.into(),
-            ),
-        ],
-        Engines { signer, libs },
-    )
-}
-
-/// This build's pinned font catalog under a directory named `fonts`, which is what a runtime
-/// bundle's include keeps as its `lib/fonts`.
-#[cfg(target_os = "linux")]
-fn carried_fonts(root: &Path) -> Option<PathBuf> {
-    let catalog = tilo_ui_base::font_catalog::catalog_root()?;
-    let fonts = root.join("fonts");
-    std::os::unix::fs::symlink(&catalog, &fonts).ok()?;
-    Some(fonts)
 }
 
 /// The tilolang runtime package the apps name, as Tilo.app carries it, installed into the app
@@ -366,42 +302,6 @@ fn bundle(store: &Path, version: &str, signer: &Path, libs: &[PathBuf], bins: &[
         },
     )
     .unwrap_or_else(|error| panic!("the runtime bundle {version}: {error}"));
-}
-
-#[cfg(target_os = "linux")]
-/// The shared objects `executables` load, as this machine's loader resolves them: what a bundle
-/// built here carries so they run inside a sandbox.
-fn native_closure(executables: &[&Path]) -> Vec<PathBuf> {
-    let mut libraries = std::collections::BTreeSet::new();
-    for executable in executables {
-        let report = std::process::Command::new("ldd")
-            .arg(executable)
-            .output_locked()
-            .unwrap();
-        assert!(report.status.success(), "ldd {}", executable.display());
-        let report = String::from_utf8(report.stdout).unwrap();
-        assert!(!report.contains("not found"), "{report}");
-        libraries.extend(
-            report
-                .split_whitespace()
-                .filter(|word| word.starts_with('/') && !word.ends_with(':'))
-                .map(PathBuf::from),
-        );
-    }
-    libraries.into_iter().collect()
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
 }
 
 /// Install `package`, a Rust app of this tree's `apps/` (its entrypoint built by this run as

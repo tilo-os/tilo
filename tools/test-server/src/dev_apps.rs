@@ -1,17 +1,17 @@
-//! The tilolang apps a development session installs, for the tests that start one: each
-//! `apps/tl/<name>` built with `tilolang build` into a signed `.tapp` , and installed with
+//! The tilolang apps a test's device has installed, for the session's tests and the daemon's:
+//! each `apps/tl/<name>` built with `tilolang build` into a signed `.tapp` , and installed with
 //! `package-store` into the test's own app store, the way `tilo-install` installs a person's app
 //! and `tilolang run` installs a dev session's.
-//! The session then reads the apps the way it reads any installed app: the payload from its store
-//! row, the manifest the launcher opens it with, and the origins the connector planning plans from.
+//! A session reads the apps the way it reads any installed app: the payload from its store row,
+//! the manifest the launcher opens it with, and the origins the connector planning plans from.
 //! Nothing here compiles a package into a session; the only thing a test seeds is each app's first
-//! scenario, which [`tilo_session::seeded_apps::seeded`] does.
+//! scenario, which the session's `seeded_apps` does.
 //! The packages are copied to a scratch directory before they are built: a build writes each
 //! package's ids lock and source catalogue, and a test never writes the tree it runs from.
 //! The build of the apps a test asks for is made once for the test processes of a run, and read
-//! again by a later run that would build the same ([`built`]): a run starts a process per test,
-//! and each built the same packages again before its first line.
-//! Every process still installs the packages into a store of its own.
+//! again by a later run that would build the same ([`built_dirs`]): a run starts a process per
+//! test, and each built the same packages again before its first line. Every process still
+//! installs the packages into a store of its own.
 
 use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use tilo_app_package::pack::SigningIdentity;
 use tilolang_cli::package::{self, BuildOptions};
 
 /// The tilolang packages a development session installs, by the directory under `apps/tl` : the
-/// package ids [`tilo_session::seeded_apps::APPS`] names are these, and the shell is the first:
+/// package ids the session's `seeded_apps::APPS` names are these, and the shell is the first:
 /// the session loads `so.tilo.shell` from the store as it loads any app, and this build's copy
 /// stands in only where the store holds none (docs/designs/app-language/shell.md §6). Discussion
 /// is no app of the session's: Tasks and Notes are made with it, and it is installed as no app
@@ -46,7 +46,7 @@ pub const EXTRA: [&str; 4] = ["shortcuts", "gallery", "clocks", "slides"];
 
 /// The tree's `apps/tl` .
 fn packages() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/tl")
 }
 
 /// The Tilo runtime the packages a test builds name: the release the tree's apps declare
@@ -91,11 +91,20 @@ fn publisher_dir() -> PathBuf {
     builds().join(format!("publisher-{:016x}", hasher.finish()))
 }
 
+/// One built package of a build: its package id, its signed `.tapp` and the manifest the build
+/// staged beside it (what names the runtimes the app runs on).
+#[derive(Clone, Debug)]
+pub(crate) struct BuiltApp {
+    pub(crate) app: String,
+    pub(crate) tapp: PathBuf,
+    pub(crate) manifest: PathBuf,
+}
+
 /// One build of a set of apps: where it stands, and each app's package id with its signed
 /// `.tapp`, in the order they were built.
 struct Built {
     dir: PathBuf,
-    apps: Vec<(String, PathBuf)>,
+    apps: Vec<BuiltApp>,
 }
 
 /// The directories under `apps/tl` that build the packages `ids` name: what a test installs
@@ -191,12 +200,19 @@ fn built_dirs(apps: &[&str]) -> Arc<Built> {
     let apps = list
         .lines()
         .map(|line| {
-            let mut parts = line.splitn(3, '\t');
-            let (Some(_from), Some(app), Some(tapp)) = (parts.next(), parts.next(), parts.next())
+            let mut parts = line.splitn(4, '\t');
+            let (Some(_from), Some(app), Some(tapp), Some(manifest)) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
             else {
-                panic!("a built app names its directory, its id and its package: {line}");
+                panic!(
+                    "a built app names its directory, its id, its package and its manifest: {line}"
+                );
             };
-            (app.to_owned(), dir.join("tapps").join(tapp))
+            BuiltApp {
+                app: app.to_owned(),
+                tapp: dir.join("tapps").join(tapp),
+                manifest: dir.join("tapps").join(manifest),
+            }
         })
         .collect();
     let held = Arc::new(Built { dir, apps });
@@ -215,18 +231,40 @@ fn built(ids: &[&str]) -> Arc<Built> {
     built_dirs(&dirs)
 }
 
-/// Where the builds stand: the build tree's temporary directory, which Cargo gives every test
-/// process of a build and which outlives each of them. Where it cannot be written (a run that
-/// moved its test binaries to a machine without the build tree) it is the process's own temporary
-/// directory, and the process builds for itself.
+/// Where the builds stand: the build tree's temporary directory, which outlives each test process
+/// of a run, shared by all of them. Where it cannot be written (a run that moved its test binaries
+/// to a machine without the build tree) it is the process's own temporary directory, and the
+/// process builds for itself.
 fn builds() -> PathBuf {
-    let shared = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tilo-session-dev-apps");
+    let shared = target_tmp().join("tilo-test-apps");
     if std::fs::create_dir_all(&shared).is_ok() {
         return shared;
     }
-    let own = std::env::temp_dir().join("tilo-session-dev-apps");
+    let own = std::env::temp_dir().join("tilo-test-apps");
     std::fs::create_dir_all(&own).expect("a directory for the apps' build");
     own
+}
+
+/// The build tree's temporary directory: what Cargo gives an integration test as
+/// `CARGO_TARGET_TMPDIR`, as a library cannot read it at build time (the variable exists only for
+/// the test targets). `CARGO_TARGET_DIR` names it in a run that sets it; otherwise the test
+/// binary's own target directory (`<target>/debug/deps/<test>`) is three directories above it.
+fn target_tmp() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_TMPDIR") {
+        return PathBuf::from(dir);
+    }
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
+        return PathBuf::from(dir).join("tmp");
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            exe.parent()?
+                .parent()?
+                .parent()
+                .map(|target| target.join("tmp"))
+        })
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 /// What a build of `apps` is made from, as one word: the set, every file of the packages each app
@@ -307,7 +345,7 @@ fn build_into(dir: &Path, apps: &[&str]) {
     let source = dir.join("tl");
     let out = dir.join("tapps");
     let publisher = publisher();
-    let mut made: Vec<(&str, String, String)> = Vec::new();
+    let mut made: Vec<(&str, String, String, String)> = Vec::new();
     for app in apps {
         // A build writes the package's ids lock and source catalogue, so the tree's own copy is
         // never built: a scratch copy of the package and of the packages it uses.
@@ -342,14 +380,20 @@ fn build_into(dir: &Path, apps: &[&str]) {
             .into_iter()
             .last()
             .unwrap_or_else(|| panic!("{app} builds no package"));
-        if !made.iter().any(|(_, built, _)| *built == named.app) {
+        if !made.iter().any(|(_, built, _, _)| *built == named.app) {
             let tapp = named
                 .tapp
                 .file_name()
                 .expect("a built .tapp is named")
                 .to_string_lossy()
                 .into_owned();
-            made.push((app, named.app, tapp));
+            let manifest = named
+                .manifest
+                .file_name()
+                .expect("a built manifest is named")
+                .to_string_lossy()
+                .into_owned();
+            made.push((app, named.app, tapp, manifest));
         }
     }
     // What a build leaves beside its `.tapp`s is of no use once they are packed: the copied
@@ -364,12 +408,14 @@ fn build_into(dir: &Path, apps: &[&str]) {
         std::fs::remove_dir_all(&staged).ok();
     }
     let mut list = String::new();
-    for (from, app, tapp) in &made {
+    for (from, app, tapp, manifest) in &made {
         list.push_str(from);
         list.push('\t');
         list.push_str(app);
         list.push('\t');
         list.push_str(tapp);
+        list.push('\t');
+        list.push_str(manifest);
         list.push('\n');
     }
     std::fs::write(dir.join(BUILT), list).expect("the list of what was built");
@@ -385,11 +431,21 @@ fn build_into(dir: &Path, apps: &[&str]) {
 pub fn install(store: &Path, _scratch: &Path) -> Vec<String> {
     let built = built_dirs(&APPS);
     let mut installed = Vec::new();
-    for (app, tapp) in &built.apps {
-        install_tapp(tapp, store);
-        installed.push(app.clone());
+    for package in &built.apps {
+        install_tapp(&package.tapp, store);
+        installed.push(package.app.clone());
     }
     installed
+}
+
+/// The apps the directories `apps` name (under `apps/tl`) build to, from the run's build:
+/// their package ids, signed `.tapp`s and staged manifests. A device's installer uses it to
+/// install the apps a test's daemon starts, without building them again.
+///
+/// # Panics
+/// A package does not compile, or the build cannot be read.
+pub(crate) fn built_for(apps: &[&str]) -> Vec<BuiltApp> {
+    built_dirs(apps).apps.clone()
 }
 
 /// The signed package of `app`, by its package id, as this run built it ([`built`]): what a
@@ -399,12 +455,12 @@ pub fn install(store: &Path, _scratch: &Path) -> Vec<String> {
 /// The run built no such app, or its package does not read.
 pub fn package(app: &str) -> Vec<u8> {
     let built = built(&[app]);
-    let (_, tapp) = built
+    let package = built
         .apps
         .iter()
-        .find(|(built, _)| built == app)
+        .find(|package| package.app == app)
         .unwrap_or_else(|| panic!("this run built no {app}"));
-    std::fs::read(tapp).expect("the built .tapp reads")
+    std::fs::read(&package.tapp).expect("the built .tapp reads")
 }
 
 /// Install the apps `apps` names, by package id, from the run's build ([`built`]): what a
@@ -416,19 +472,20 @@ pub fn install_named(store: &Path, apps: &[&str]) -> Vec<String> {
     let built = built(apps);
     let mut installed: Vec<String> = Vec::new();
     for name in apps {
-        let (app, tapp) = built
+        let package = built
             .apps
             .iter()
-            .find(|(app, _)| app == name)
+            .find(|package| package.app == *name)
             .unwrap_or_else(|| {
-                let ids: Vec<&str> = built.apps.iter().map(|(app, _)| app.as_str()).collect();
+                let ids: Vec<&str> = built.apps.iter().map(|app| app.app.as_str()).collect();
                 panic!("this run built no app {name}; it built {ids:?}")
             });
-        let package = std::fs::File::open(tapp).expect("the built .tapp reads");
-        let source = tapp.display().to_string();
+        let file = std::fs::File::open(&package.tapp).expect("the built .tapp reads");
+        let source = package.tapp.display().to_string();
+        let app = &package.app;
         package_store::PackageStore::at(store)
             .install(
-                std::io::BufReader::new(package),
+                std::io::BufReader::new(file),
                 move |_meta| {
                     Ok(package_store::Admission {
                         pinned: false,
@@ -496,7 +553,7 @@ fn build_package(dir: &Path, out: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// Install the package `tapp` into the store `store`, as a person installs one they downloaded.
-fn install_tapp(tapp: &Path, store: &Path) {
+pub(crate) fn install_tapp(tapp: &Path, store: &Path) {
     let source = tapp.display().to_string();
     package_store::PackageStore::at(store)
         .install(
@@ -584,6 +641,33 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+/// Make the device's compiled-module cache under `data` the run's one cache, so every test's
+/// device reads the machine code the first one compiled rather than compiling it again: the
+/// entries are named by the module's digest and the compiler's, so a device reads an entry made
+/// for another device of the run and compiles only what none has. Answers whether it is shared.
+///
+/// # Panics
+/// The cache cannot be shared beside the device's data.
+pub(crate) fn share_compiled(data: &Path) -> bool {
+    let shared = target_tmp().join("tilo-test-compiled");
+    if std::fs::create_dir_all(&shared).is_err() || std::fs::create_dir_all(data).is_err() {
+        return false;
+    }
+    let at = data.join(tilo_runtime::device::COMPILED_DIR);
+    if at.exists() {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&shared, &at).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (&shared, &at);
+        false
+    }
+}
+
 /// The runtimes the tilolang apps of a build run on, as a person's device holds them: the
 /// tilolang runtime, whose host (`tilolang-process`) runs an app's code, and the Tilo runtime that
 /// host runs on, each a signed bundle in a directory named for its version under [`Self::bundles`].
@@ -594,6 +678,12 @@ pub struct Runtimes {
     /// The list of publishers a device's launcher trusts, as a developer's machine names its own
     /// (`TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE`): the key the bundles are signed with.
     pub trusted: PathBuf,
+    /// The publisher key the bundles are signed with, as [`tilo_app_package::SigningIdentity`]
+    /// reads it: what a further runtime an app names is signed by.
+    pub publisher: PathBuf,
+    /// The libraries the Tilo runtime bundle carries, as the loader resolves them here: what a
+    /// further runtime an app names is bundled from.
+    pub libs: Vec<PathBuf>,
 }
 
 /// [`Runtimes`] made once for a run, from the `tilolang-process` this run built (with
@@ -631,6 +721,13 @@ pub fn runtimes() -> &'static Runtimes {
         Runtimes {
             bundles: root.join("bundles"),
             trusted: root.join("trusted-publishers.txt"),
+            publisher: root.join(PUBLISHER),
+            libs: std::fs::read_to_string(root.join(LIBRARIES))
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| !line.is_empty())
+                .map(PathBuf::from)
+                .collect(),
         }
     })
 }
@@ -638,15 +735,32 @@ pub fn runtimes() -> &'static Runtimes {
 /// The file a runtimes directory a run built ends with: one that has it is whole.
 const RUNTIMES_WHOLE: &str = "runtimes";
 
-/// What a runtimes directory is made from: the host the run built, by its path and what it holds,
-/// and the run the process is one of, as [`revision`] names it.
+/// The list of libraries the Tilo runtime carries, one path a line: read by a process that finds
+/// the run's runtimes already built, so a further runtime is bundled from the same libraries.
+const LIBRARIES: &str = "libraries";
+
+/// What a runtimes directory is made from: the programs the run built, by their paths and what
+/// they hold, the pinned fonts the Tilo runtime carries, and the run the process is one of, as
+/// [`revision`] names it.
 fn runtimes_revision() -> String {
-    let program = tilo_test_env::sibling_binary("tilolang-process", "tilolang-process");
-    let built = std::fs::metadata(&program).expect("the run's tilolang host reads");
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    program.hash(&mut hasher);
-    built.len().hash(&mut hasher);
-    built.modified().ok().hash(&mut hasher);
+    for (name, binary) in [
+        ("tilolang-process", "tilolang-process"),
+        ("launcher", "tilo-launcher"),
+    ] {
+        let program = tilo_test_env::sibling_binary(name, binary);
+        let built = std::fs::metadata(&program).expect("a program the run built reads");
+        program.hash(&mut hasher);
+        built.len().hash(&mut hasher);
+        built.modified().ok().hash(&mut hasher);
+    }
+    if let Some(catalog) = tilo_ui_base::font_catalog::catalog_root() {
+        catalog.hash(&mut hasher);
+        std::fs::metadata(&catalog)
+            .and_then(|held| held.modified())
+            .ok()
+            .hash(&mut hasher);
+    }
     std::env::var_os("NEXTEST_RUN_ID").hash(&mut hasher);
     package::default_tilolang_runtime().hash(&mut hasher);
     package::DEFAULT_TILO_RUNTIME.hash(&mut hasher);
@@ -665,12 +779,13 @@ fn build_runtimes(root: &Path) {
         let trusted = root.join("trusted-publishers.txt");
         std::fs::write(&trusted, format!("{}\n", identity.public_key_hex()))
             .expect("the publishers a device trusts");
-        // The runtime's one program: the host that runs an app's code for its workspace and, started
-        // by the launcher for an app's launch, draws the app's windows.
-        let programs = [tilo_test_env::sibling_binary(
-            "tilolang-process",
-            "tilolang-process",
-        )];
+        // The runtime's programs: the host that runs an app's code for its workspace and, started
+        // by the launcher for an app's launch, draws the app's windows; and the launcher itself,
+        // which a device's daemon starts to run them.
+        let programs = [
+            tilo_test_env::sibling_binary("tilolang-process", "tilolang-process"),
+            tilo_test_env::sibling_binary("launcher", "tilo-launcher"),
+        ];
         let version = |runtime: &'static str| {
             runtime.split_once('/').map_or_else(
                 || panic!("{runtime} names its version"),
@@ -688,7 +803,7 @@ fn build_runtimes(root: &Path) {
             tilolang,
             None,
             Some(&key),
-            &programs,
+            &programs[..1],
             std::slice::from_ref(&std),
         )
         .expect("the tilolang runtime");
@@ -712,6 +827,15 @@ fn build_runtimes(root: &Path) {
                 }
             }
         }
+        // The pinned font catalog the product's bundles carry, at the `lib/fonts` the launcher
+        // binds where a sandboxed app sets text: without it every app a device starts draws in no
+        // font at all.
+        #[cfg(unix)]
+        if let Some(catalog) = tilo_ui_base::font_catalog::catalog_root() {
+            let fonts = root.join("fonts");
+            std::os::unix::fs::symlink(&catalog, &fonts).ok();
+            libraries.push(fonts);
+        }
         let tilo = version(package::DEFAULT_TILO_RUNTIME);
         runtime_bundle::build_bundle_with(
             &bundles.join(tilo),
@@ -723,33 +847,38 @@ fn build_runtimes(root: &Path) {
             },
         )
         .expect("the Tilo runtime");
+        let listed: String = libraries
+            .iter()
+            .map(|library| format!("{}\n", library.display()))
+            .collect();
+        std::fs::write(root.join(LIBRARIES), listed).expect("the libraries the runtime carries");
         std::fs::write(root.join(RUNTIMES_WHOLE), trusted.display().to_string())
             .expect("the mark of whole runtimes");
     }
 }
 
 /// Take the [`runtimes`] into the store of runtimes under `store` (a device's
-/// `$XDG_DATA_HOME/tilo-apps/runtimes`, where its launcher looks for the runtime an app names),
-/// each file linked rather than copied.
+/// `$XDG_DATA_HOME/tilo-apps/runtimes`, where its launcher looks for the runtime an app names):
+/// each version's bundle is linked into `store` rather than copied, so a device's store holds the
+/// run's one build however many devices a run starts.
 ///
 /// # Panics
 /// A bundle cannot be read or linked.
 pub fn install_runtimes(store: &Path) {
-    link_tree(&runtimes().bundles, store);
-}
-
-/// Link every file of the tree `from` into `to`, making its directories.
-fn link_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("a directory of the runtimes");
-    for entry in std::fs::read_dir(from).expect("a runtime's directory reads") {
+    let bundles = &runtimes().bundles;
+    std::fs::create_dir_all(store).expect("a directory of the runtimes");
+    for entry in std::fs::read_dir(bundles).expect("the runtimes' directory reads") {
         let entry = entry.expect("a runtime's entry reads");
-        let target = to.join(entry.file_name());
-        if entry.file_type().expect("an entry's kind").is_dir() {
-            link_tree(&entry.path(), &target);
-        } else {
-            std::fs::hard_link(entry.path(), &target)
-                .or_else(|_| std::fs::copy(entry.path(), &target).map(drop))
-                .expect("a runtime's file");
+        let target = store.join(entry.file_name());
+        if target.exists() {
+            continue;
+        }
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(entry.path(), &target).is_ok();
+        #[cfg(not(unix))]
+        let linked = false;
+        if !linked {
+            copy_tree(&entry.path(), &target);
         }
     }
 }

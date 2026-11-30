@@ -631,6 +631,20 @@ git = true
 when = { step = "words-that-go" }
 git = true
 
+# Two steps read every package's words through `tilolang catalogue`, which otherwise builds the
+# compiler for each job. They read the run's build of it instead, as the app lints do.
+[[check.matrix.set]]
+when = { step = "copy-language" }
+run = "python3 tools/policy/check_copy_language.py --tilolang /target/debug/tilolang"
+needs = ["tilolang-cli-binary"]
+requires = ["arch=x86_64"]
+
+[[check.matrix.set]]
+when = { step = "catalogue-coverage" }
+run = "python3 tools/policy/check_catalogue_coverage.py --tilolang /target/debug/tilolang"
+needs = ["tilolang-cli-binary"]
+requires = ["arch=x86_64"]
+
 # The policy suite's own tests, one check per test file: `policy/unit/<file>`. A failed test is
 # attributed to the file it is in, so a change reruns the tests whose inputs it moved and nothing
 # else.

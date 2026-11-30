@@ -1,5 +1,7 @@
 //! Packages compiled from source, and replicas of one workspace that run them.
 
+use std::hash::{Hash as _, Hasher as _};
+use std::path::Path;
 use std::rc::Rc;
 
 use tilo_resource_store::LocalPort;
@@ -344,6 +346,117 @@ impl Invoker for Dispatch {
     }
 }
 
+/// The packages `packages` compile to, in order, from the run's cache where it holds them, else
+/// compiled now and kept there.
+///
+/// Nextest starts a process for each test, so without the cache every test compiled the same app
+/// sources again. The cache stands under the build tree's temporary directory and is named by the
+/// sources, the ids and the program that compiles them, so another build's entries are never read.
+fn load_packages(host: &Host, packages: &[(&str, &str)]) -> Vec<Package> {
+    compiled_packages(packages)
+        .iter()
+        .map(|compiled| host.load_compiled(compiled).expect("the package loads"))
+        .collect()
+}
+
+fn compiled_packages(packages: &[(&str, &str)]) -> Vec<tilolang::Compiled> {
+    if packages.is_empty() {
+        return Vec::new();
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tilolang-tilo-compiled");
+    let file = dir.join(format!("{}.bin", compiled_key(packages)));
+    if let Some(compiled) = read_compiled(&file, packages.len()) {
+        return compiled;
+    }
+    let compiled = compile_packages(packages);
+    std::fs::create_dir_all(&dir).expect("a directory for the compiled packages");
+    write_compiled(&file, &compiled);
+    compiled
+}
+
+/// What a compiled set is made from: the ordered sources and ids, and the program that compiles
+/// them (this test binary), so two builds share an entry only where they would compile the same.
+fn compiled_key(packages: &[(&str, &str)]) -> String {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let program = std::env::current_exe().expect("this test's program");
+    let compiled = std::fs::metadata(&program).expect("this test's program reads");
+    program.hash(&mut hasher);
+    compiled.len().hash(&mut hasher);
+    compiled.modified().ok().hash(&mut hasher);
+    "compiled-set-v1".hash(&mut hasher);
+    for (source, ids) in packages {
+        source.hash(&mut hasher);
+        ids.hash(&mut hasher);
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+/// `packages` compiled against the platform's packages and the ones before them, as
+/// [`Host::load_builtin`] compiles each: the order the host loads them in.
+fn compile_packages(packages: &[(&str, &str)]) -> Vec<tilolang::Compiled> {
+    let mut compiled: Vec<tilolang::Compiled> = Vec::with_capacity(packages.len());
+    for (source, ids) in packages {
+        let ids = tilolang::IdsLock::parse(ids).expect("a package's ids parse");
+        let mut imports = tilolang_tilo::platform::named_platform_packages(source)
+            .expect("the platform's packages read");
+        imports.extend(compiled.iter().map(|package| package.meta.clone()));
+        compiled.push(
+            tilolang::compile_package(source, &ids, &imports)
+                .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}")),
+        );
+    }
+    compiled
+}
+
+/// Write `compiled` to `file`: each package's module, its metadata as JSON, and its ids lock.
+fn write_compiled(file: &Path, compiled: &[tilolang::Compiled]) {
+    let mut bytes = Vec::new();
+    for package in compiled {
+        let meta = serde_json::to_vec(&package.meta).expect("a package's metadata writes");
+        for part in [&package.wasm, &meta, package.ids.to_text().as_bytes()] {
+            bytes.extend_from_slice(
+                &u64::try_from(part.len())
+                    .expect("a part fits")
+                    .to_le_bytes(),
+            );
+            bytes.extend_from_slice(part);
+        }
+    }
+    let staging = file.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&staging, &bytes).expect("the compiled packages write");
+    std::fs::rename(&staging, file).expect("the compiled packages are kept");
+}
+
+/// [`write_compiled`] read back, for `count` packages: `None` where the file is absent, short, or
+/// holds what this build cannot read.
+fn read_compiled(file: &Path, count: usize) -> Option<Vec<tilolang::Compiled>> {
+    let bytes = std::fs::read(file).ok()?;
+    let mut at = 0usize;
+    let mut compiled = Vec::with_capacity(count);
+    for _ in 0..count {
+        let wasm = take(&bytes, &mut at)?;
+        let meta = take(&bytes, &mut at)?;
+        let ids = take(&bytes, &mut at)?;
+        compiled.push(tilolang::Compiled {
+            wasm: wasm.to_vec(),
+            meta: serde_json::from_slice(meta).ok()?,
+            ids: tilolang::IdsLock::parse(std::str::from_utf8(ids).ok()?).ok()?,
+        });
+    }
+    (at == bytes.len()).then_some(compiled)
+}
+
+fn take<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
+    let end = (*at).checked_add(8)?;
+    let length: &[u8; 8] = bytes.get(*at..end)?.try_into().ok()?;
+    let len = usize::try_from(u64::from_le_bytes(*length)).ok()?;
+    let start = end;
+    let end = start.checked_add(len)?;
+    let part = bytes.get(start..end)?;
+    *at = end;
+    Some(part)
+}
+
 /// One member's machine: a copy of the workspace and a host over it.
 pub struct Replica {
     pub name: String,
@@ -391,10 +504,7 @@ impl Replica {
         )
         .unwrap();
         host.runtime().set_foreign_invoker(Dispatch::default());
-        let loaded = packages
-            .iter()
-            .map(|(source, ids)| host.load_builtin(source, ids).unwrap())
-            .collect();
+        let loaded = load_packages(&host, packages);
         let _ = watch.take();
         (
             Self {
@@ -430,10 +540,7 @@ impl Replica {
             stage_people(&host, &policy);
         }
         host.runtime().set_foreign_invoker(Dispatch::default());
-        let loaded = packages
-            .iter()
-            .map(|(source, ids)| host.load_builtin(source, ids).unwrap())
-            .collect();
+        let loaded = load_packages(&host, packages);
         let _ = watch.take();
         (
             Self {

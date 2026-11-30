@@ -578,7 +578,9 @@ fn a_projects_host_runs_its_approved_checks_and_removal_refuses_the_next() {
                 };
                 panic!("the fixture app's view did not open within 180s ({last}); {said}");
             }
-            std::thread::sleep(Duration::from_secs(1));
+            // The package is still unpacking on this device: the next open is the event this
+            // retry waits for, so it is tried again at once rather than after a fixed pause.
+            std::thread::sleep(Duration::from_millis(25));
         };
         step("the fixture app's view is open");
         // The view stays open for the whole test: an app whose window closed stops.

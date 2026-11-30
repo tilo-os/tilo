@@ -621,7 +621,7 @@ tilo-nm = { path = "../../os/tilo-nm" }
 tilo-device-vpn = { path = "../../os/device-vpn", default-features = false, features = ["test-support"] }
 tilo-endpoint-reachability = { path = "../../core/endpoint-reachability", features = ["test-support"] }
 # A server host on this machine's loopback, which is what a test's devices relay through.
-test-server = { path = "../../../tools/test-server" }
+test-server = { path = "../../../tools/test-server", features = ["apps"] }
 futures-util.workspace = true
 tilo-copy-lint = { path = "../../../tools/copy-lint" }
 tilo-audio-service = { path = "../../os/audio-service" }

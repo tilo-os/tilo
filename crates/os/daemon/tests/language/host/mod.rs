@@ -62,7 +62,7 @@ pub use second::Second;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
@@ -567,12 +567,23 @@ pub fn user_manager() -> UserManager {
         },
     );
     // A manager that answers and then stops says so in its status: a check would be placed in
-    // nothing, so what it said is part of failing here.
-    std::thread::sleep(Duration::from_secs(3));
-    let ended = manager.manager.try_wait().expect("the manager's status");
+    // nothing, so what it said is part of failing here. Wait on its own ending, bounded, so a
+    // manager that stops is caught as it does rather than after a pause: passing says only that
+    // the bound came first.
+    let bound = Duration::from_secs(3);
+    let checked = Instant::now();
+    let stopped = loop {
+        if let Some(ended) = manager.manager.try_wait().expect("the manager's status") {
+            break Some(ended);
+        }
+        if checked.elapsed() >= bound {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
     assert!(
-        ended.is_none(),
-        "the account's user manager stopped as it started: {ended:?}: {}",
+        stopped.is_none(),
+        "the account's user manager stopped as it started: {stopped:?}: {}",
         std::fs::read_to_string(&manager_log).unwrap_or_default()
     );
     // A manager starts a transient unit of its own before any check's: one that cannot says so

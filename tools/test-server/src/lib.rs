@@ -22,6 +22,8 @@
 pub mod apps;
 #[cfg(feature = "apps")]
 mod daemon;
+#[cfg(feature = "apps")]
+pub mod dev_apps;
 pub mod server;
 
 #[cfg(feature = "apps")]

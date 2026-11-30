@@ -17,7 +17,7 @@
 )]
 
 pub mod audio;
-pub mod dev_apps;
+pub use test_server::dev_apps;
 pub mod directory;
 pub mod held;
 pub mod linked;
@@ -138,11 +138,18 @@ fn steps_until<T>(
 /// One slice of a wait a test drives itself: a signal the product carries as live frames rather
 /// than as state it keeps may be shed, so the test asks again between slices and keeps its own
 /// deadline, instead of sampling once.
+///
+/// A step waits on what the loop reads — a socket, a controller, a surface — until its slice is
+/// over, so a wait costs the process nothing until something arrives; the slice is one display
+/// refresh, so an animation still advances a frame at a time rather than being skipped to the
+/// deadline.
 pub fn steps_within<T>(
     session: &mut Session,
     within: std::time::Duration,
     mut probe: impl FnMut(&mut Session) -> Option<T>,
 ) -> Option<T> {
+    /// One display refresh: how long a step waits for an event before it draws the next frame.
+    const SLICE: Duration = Duration::from_millis(16);
     let deadline = std::time::Instant::now()
         .checked_add(within)
         .expect("the wait's bound fits in an Instant");
@@ -150,11 +157,13 @@ pub fn steps_within<T>(
         if let Some(answer) = probe(session) {
             return Some(answer);
         }
-        if std::time::Instant::now() >= deadline {
+        let now = std::time::Instant::now();
+        if now >= deadline {
             return None;
         }
-        session.step(Duration::from_millis(1)).expect("step");
-        std::thread::yield_now();
+        session
+            .step(SLICE.min(deadline.saturating_duration_since(now)))
+            .expect("step");
     }
 }
 
@@ -681,6 +690,7 @@ pub fn notebook_of(person: &str, titles: &[&str]) -> (ResourceService, Vec<Strin
 /// The session does not start.
 #[track_caller]
 pub fn headless(options: Options) -> Session {
+    install_headless_shell();
     Session::headless(
         Options {
             presentation: ui::headless::fixture_runner_inputs,
@@ -689,6 +699,35 @@ pub fn headless(options: Options) -> Session {
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
     )
     .expect("session")
+}
+
+/// Install the run's shell package into this process's test store, where no store is named, so a
+/// headless session loads the shell the build made instead of compiling its source: a build of
+/// the shell is 888 KB of source, and nextest starts a process for each test, so without it every
+/// test that opens a session compiles the shell again.
+///
+/// It installs into the test environment's own store ([`tilo_test_env::TestHome`]'s sibling,
+/// `$XDG_DATA_HOME/tilo-apps`) and only there: a process outside the test environment compiles
+/// the fallback copy rather than write a person's store. A test that named a store of its own
+/// (`TILO_APPS_DATA_DIR`) keeps it, and installs the shell itself when it needs one.
+fn install_headless_shell() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if std::env::var_os("TILO_APPS_DATA_DIR").is_some()
+            || std::env::var_os("TILO_TEST_ENVIRONMENT").is_none()
+        {
+            return;
+        }
+        let Some(data) = tilo_paths::xdg::data_home() else {
+            return;
+        };
+        let store = data.join("tilo-apps");
+        // The environment's store, never a computer's own (`/var/lib/tilo/apps`).
+        if package_store::layout::default_user_root().as_deref() != Some(store.as_path()) {
+            return;
+        }
+        dev_apps::install_named(&store, &[SHELL]);
+    });
 }
 
 /// `options`, with the person saying yes for this session to this test's own program when it
@@ -732,6 +771,7 @@ fn this_program_allowed(mut options: Options) -> Options {
 /// The session does not start.
 #[track_caller]
 pub fn headless_on(outputs: &[OutputConfig], options: Options) -> Session {
+    install_headless_shell();
     Session::headless(
         Options {
             presentation: ui::headless::fixture_runner_inputs,

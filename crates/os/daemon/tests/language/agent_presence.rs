@@ -26,17 +26,24 @@ async fn here(agent: &host::Agent) -> Vec<Value> {
 }
 
 /// Who is here, as a page of the person's reads it: one of their own devices calling their
-/// workspace's MCP tools while a window of theirs is open.
-async fn on_the_page(page: &host::Key, workspace: &str) -> Vec<Value> {
+/// workspace's MCP tools while a window of theirs is open. The watch holds for `wait_ms`: an
+/// event, so a page still open hears a change at once and a page left alone answers when its
+/// wait is out.
+async fn on_the_page_for(page: &host::Key, workspace: &str, wait_ms: u64) -> Vec<Value> {
     let result = page
         .tool(
             "tilo_watch",
-            &json!({"workspace": workspace, "wait_ms": 500}),
+            &json!({"workspace": workspace, "wait_ms": wait_ms}),
         )
         .await;
     let (watched, failed) = crate::language::agent_fixture::said(&result);
     assert!(!failed, "the page watches who is here: {watched}");
     listed(&watched)
+}
+
+/// [`on_the_page_for`] with the wait this page's readings use.
+async fn on_the_page(page: &host::Key, workspace: &str) -> Vec<Value> {
+    on_the_page_for(page, workspace, 500).await
 }
 
 /// The entries of who is here a `tilo_watch` answer names.
@@ -149,11 +156,12 @@ fn a_stopped_agent_leaves_who_is_here() {
                 ended.elapsed()
             );
         }
-        // The stopped session stays closed: the agent is not said again.
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // The stopped session stays closed: the page stays open and watches, and no presence event
+        // says the agent again. A change wakes it at once, and it answers what it heard.
+        let heard = on_the_page_for(&watcher, host.workspace(), 3000).await;
         assert!(
-            agents(&on_the_page(&watcher, host.workspace()).await).is_empty(),
-            "a stopped agent came back on its own"
+            agents(&heard).is_empty(),
+            "a stopped agent came back on its own: {heard:?}"
         );
     });
 }
@@ -223,8 +231,13 @@ fn the_run_after_one_that_ended_is_on_the_page_at_once() {
                     ended.elapsed()
                 );
             }
-            // The page sits with the agent gone while its client restarts the server.
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            // The page sits with the agent gone while its client restarts the server: it watches
+            // for a presence event, and the ended run is not said again.
+            let heard = on_the_page_for(&watcher, host.workspace(), 2000).await;
+            assert!(
+                agents(&heard).is_empty(),
+                "run {run}: a restarted client said the ended agent again: {heard:?}"
+            );
         }
     });
 }

@@ -56,6 +56,10 @@ pub mod capabilities;
 pub mod clipboard;
 mod commits;
 mod compiled;
+/// Where a device keeps the machine code it compiled its packages into, under its data home: a
+/// test that shares one run's compiled modules names it.
+#[cfg(feature = "test-support")]
+pub const COMPILED_DIR: &str = compiled::DIR;
 mod content;
 mod dev_builds;
 pub use dev_builds::install_package;
