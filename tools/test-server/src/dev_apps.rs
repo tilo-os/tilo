@@ -747,8 +747,9 @@ const RUNTIMES_WHOLE: &str = "runtimes";
 const LIBRARIES: &str = "libraries";
 
 /// What a runtimes directory is made from: the programs the run built, by their paths and what
-/// they hold, the pinned fonts the Tilo runtime carries, and the run the process is one of, as
-/// [`revision`] names it.
+/// they hold, the pinned fonts the Tilo runtime carries, and the runtime versions the apps name.
+/// A run's shards and the runs after it read the same bundles while these hold, so a 241 MiB
+/// bundle is copied and signed once rather than once per shard.
 fn runtimes_revision() -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for (name, binary) in [
@@ -761,6 +762,7 @@ fn runtimes_revision() -> String {
         built.len().hash(&mut hasher);
         built.modified().ok().hash(&mut hasher);
     }
+    #[cfg(unix)]
     if let Some(catalog) = tilo_ui_base::font_catalog::catalog_root() {
         catalog.hash(&mut hasher);
         std::fs::metadata(&catalog)
@@ -768,7 +770,6 @@ fn runtimes_revision() -> String {
             .ok()
             .hash(&mut hasher);
     }
-    std::env::var_os("NEXTEST_RUN_ID").hash(&mut hasher);
     package::default_tilolang_runtime().hash(&mut hasher);
     package::DEFAULT_TILO_RUNTIME.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
