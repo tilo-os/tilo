@@ -50,11 +50,10 @@ impl Layout for PageLayout {
 
     fn container(&self, resolved: &Resolved, lead: f32) -> Style {
         let gutter = length(content_gutter(resolved));
-        let side = if self.fill {
-            length(lead)
-        } else {
-            length(content_gutter(resolved) + lead)
-        };
+        // A page keeps its content gutter on the sides whether it grows with what it holds or
+        // fills the pane it is in: filling decides the height, never that its content touches the
+        // column's edge.
+        let side = length(content_gutter(resolved) + lead);
         let (top, bottom) = match self.row {
             Some(RowSpacing::After(gap)) => (length(resolved.gap(gap)), length(0.0_f32)),
             Some(RowSpacing::Foot) => (
@@ -125,8 +124,8 @@ impl Arranged<PageLayout> {
 
     /// `page(fill)`: the height the page is given, for a canvas that fills its pane (a board's
     /// lists, a map, a media page) instead of growing with what it holds. A page that fills its
-    /// pane is a surface: it also takes the pane's whole width, and what it holds keeps its own
-    /// gutter at the sides.
+    /// pane is a surface: it takes the pane's height, and keeps the page gutter at its sides so
+    /// what it holds starts on the same content edge as every other page.
     #[must_use]
     pub const fn filling(mut self) -> Self {
         self.layout.fill = true;

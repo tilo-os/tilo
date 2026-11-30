@@ -1346,7 +1346,7 @@ impl Widget for Banner {
         }
         nodes.extend(buttons);
         self.band.laid_in_flow = self.in_flow();
-        let node = taffy.parent_node(self.style(), &nodes);
+        let node = taffy.parent_node(self.style(theme), &nodes);
         self.nodes = nodes;
         node_map.insert(node, std::ptr::from_mut::<dyn Widget>(self));
         node
@@ -1641,7 +1641,15 @@ impl tilo_ui_base::widget::ResourceOperations for Banner {
 }
 
 impl Banner {
-    fn style(&self) -> Style {
+    fn style(&self, theme: &Theme) -> Style {
+        // A banner draws a rounded card, so it keeps a sibling gap from the blocks around it and
+        // a gutter from the window's edge rather than reading as part of the frame. A bare banner
+        // stands on a panel the shell drew, which already places it.
+        let gap = if self.body.bare {
+            0.0_f32
+        } else {
+            f32::from(theme.tokens.spacing.rhythm.sibling)
+        };
         Style {
             display: if self.in_flow() {
                 taffy::Display::Flex
@@ -1650,8 +1658,16 @@ impl Banner {
             },
             flex_direction: taffy::FlexDirection::Column,
             flex_shrink: 0.0,
+            margin: taffy::Rect {
+                left: length(gap),
+                right: length(gap),
+                top: length(gap),
+                bottom: length(gap),
+            },
             size: Size {
-                width: percent(1.0_f32),
+                // The banner takes the width its column gives it, its margins aside: a column
+                // stretches it between the gutters, and a row lets it hug what it says.
+                width: taffy::Dimension::auto(),
                 height: auto(),
             },
             min_size: Size {

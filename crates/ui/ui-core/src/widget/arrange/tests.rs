@@ -693,7 +693,7 @@ tilo_test_env::scenario! {
         );
     }
 
-    phase a_filling_page_takes_the_panes_whole_width_and_starts_at_the_page_gutter;
+    phase a_filling_page_takes_the_panes_height_and_keeps_the_page_gutter;
     {
         let theme = Theme::dark();
         let content = || Box::new(Stack::stack().push(boxed(10.0))) as tilo_ui_base::widget::Element;
@@ -703,13 +703,12 @@ tilo_test_env::scenario! {
         solve(&mut filling, &theme, 864.0);
         let inset = rects(&plain)[0];
         let surface = rects(&filling)[0];
+        // A page that fills its pane is a surface: it takes the pane's height, and keeps the
+        // page gutter at its sides so what it holds starts on the same content edge as every
+        // other page's.
         assert!(
-            inset.x0 > surface.x0 + 1.0 && inset.x1 < surface.x1 - 1.0,
-            "a page keeps its gutter at its sides: {inset:?} in {surface:?}"
-        );
-        assert!(
-            (surface.x0 - 0.0).abs() < 1.0 && (surface.x1 - 864.0).abs() < 1.0,
-            "a page that fills its pane is a surface, whole width to whole width: {surface:?}"
+            (surface.x0 - inset.x0).abs() < 1.0 && (surface.x1 - inset.x1).abs() < 1.0,
+            "a page that fills keeps the same sides as one that grows: {surface:?} in {inset:?}"
         );
         let edge = f64::from(
             theme
@@ -717,6 +716,10 @@ tilo_test_env::scenario! {
                 .spacing
                 .rhythm
                 .get(tilo_ui_base::tokens::Rhythm::Group),
+        );
+        assert!(
+            (surface.x0 - edge).abs() < 1.0,
+            "a canvas starts one content gap in from the pane: {surface:?}"
         );
         assert!(
             (surface.y0 - edge).abs() < 1.0,

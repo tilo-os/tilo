@@ -124,7 +124,10 @@ impl ListRowFace<'_> {
                 (width, m.icon)
             }
         };
-        if self.leading.is_none() {
+        // The column the list shares across a run of rows holds every title on one edge, whichever
+        // mark or face leads each row: a row with nothing in the leading column keeps it empty, so
+        // its title starts where the titled rows' do.
+        if self.leading.is_none() && self.leading_column.is_none() {
             return own;
         }
         (own.0.max(self.leading_column.unwrap_or(0.0)), own.1)

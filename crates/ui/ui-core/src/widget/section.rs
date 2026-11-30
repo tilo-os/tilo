@@ -1678,34 +1678,24 @@ impl Section {
             .collect()
     }
 
-    /// Bring the rows of each run of consecutive list rows into one list: one lift across
-    /// adjacent selected rows, and one leading column — a badge, glyph, face or check, whichever
-    /// each row leads with — so every title in the run starts at one edge.
+    /// Bring the rows of the section into one list: one lift across adjacent selected rows, and
+    /// one leading column — a badge, glyph, face or check, whichever each row leads with — so
+    /// every title in the section starts at one edge, whichever block or line stands between two
+    /// rows.
     fn sync_rows(&mut self, text: &mut TextRenderer, theme: &Theme) {
         self.sync_row_join();
-        let mut start = 0;
-        while start < self.parts.children.len() {
-            let mut widths = Vec::new();
-            let mut end = start;
-            while end < self.parts.children.len() {
-                let Some(row) = self.parts.children.get_mut(end).and_then(Self::row_mut) else {
-                    break;
-                };
+        let mut widths = Vec::new();
+        for child in &mut self.parts.children {
+            if let Some(row) = Self::row_mut(child) {
                 widths.push(row.with_face(|face| face.leading_width(text, theme)));
-                end += 1;
             }
-            if end == start {
-                start += 1;
-                continue;
+        }
+        let shared =
+            (widths.len() > 1).then(|| widths.iter().copied().fold(0.0_f64, f64::max).ceil());
+        for child in &mut self.parts.children {
+            if let Some(row) = Self::row_mut(child) {
+                row.set_shared_leading(shared);
             }
-            let shared =
-                (widths.len() > 1).then(|| widths.iter().copied().fold(0.0_f64, f64::max).ceil());
-            for child in self.parts.children.iter_mut().take(end).skip(start) {
-                if let Some(row) = Self::row_mut(child) {
-                    row.set_shared_leading(shared);
-                }
-            }
-            start = end;
         }
     }
 

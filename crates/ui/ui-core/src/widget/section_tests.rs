@@ -76,3 +76,35 @@ fn a_run_of_rows_shares_its_widest_leading_column() {
         "both rows start their titles at one edge"
     );
 }
+
+/// A line between two rows is no break in the leading column: the section shares one column, so
+/// the row that leads with nothing starts its title where the row with a face does.
+#[test]
+fn a_section_shares_its_leading_column_across_a_line_between_rows() {
+    use crate::widget::ListRow;
+    use tilo_ui_base::text_render::TextRenderer;
+    use tilo_ui_base::theme::Theme;
+    use tilo_ui_controls::widget::Text;
+
+    let mut section = Section::new(vec![
+        Box::new(ListRow::new("a", "Ada").avatar("Ada", "ada")),
+        Box::new(Text::new("A line between")),
+        Box::new(ListRow::new("b", "Grace")),
+    ]);
+    section.sync_rows(&mut TextRenderer::new(), &Theme::dark());
+    let widths: Vec<Option<f64>> = section
+        .parts
+        .children
+        .iter_mut()
+        .filter_map(Section::row_mut)
+        .map(|row| row.shared_leading_for_tests())
+        .collect();
+    assert!(
+        widths[0].is_some_and(|width| width > 0.0),
+        "the section shares the face column"
+    );
+    assert_eq!(
+        widths[0], widths[1],
+        "a line between two rows is no break in the leading column"
+    );
+}
