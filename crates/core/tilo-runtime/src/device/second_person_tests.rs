@@ -591,3 +591,59 @@ fn a_fresh_computers_identity_is_founded_through_the_system_admission() {
         "a person's device answered no refusal to a second founding: {again}"
     );
 }
+
+const FOUNDING_SESSION_TEST: &str = "device::services::second_person_tests::a_session_a_sign_in_linked_certifies_its_key_at_the_seats";
+
+/// An account's session a sign-in answered a founding link with founds its person, and the link
+/// makes the daemon serve that session as the person while the key the daemon made still waits to
+/// be certified. The certification is the seats' own question, asked at the endpoint: the
+/// person's tree publishes no seats, so a `tilo_do` of `seats#certified` never reaches the action
+/// there, and the session would be left uncertified.
+#[test]
+fn a_session_a_sign_in_linked_certifies_its_key_at_the_seats() {
+    let Some(root) = isolated_root(FOUNDING_SESSION_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let device_keys = tilo_api::calls::device_keys();
+    let device = DeviceOnly::new(
+        tilo_device_identity::persist::load_device_key(&device_keys).unwrap(),
+        tilo_device_identity::login::Place::here(device_keys).unwrap(),
+    );
+    let admission: &'static tilo_api::daemon::admission::Admission = Box::leak(Box::new(
+        tilo_api::daemon::admission::Admission::new(DAEMON, true),
+    ));
+    let socket = root.join("native.sock");
+    crate::daemon::serve_for_test(&daemon, device, test_peer, admission, &socket).unwrap();
+
+    // The account signs in with no person: `signed_in` redeems the founding link its session is
+    // answered, as a session does, and the daemon then serves it as the person it makes.
+    let said = answered_json(&signed_in(&socket, BO));
+    assert_eq!(said["founding"], json!(true), "{said}");
+
+    // It founds its person, the one way a person is made here.
+    let made = do_here(&socket, BO, "devices#found", &json!({}));
+    assert_ne!(made["result"]["isError"], true, "{made}");
+    let person = answered_json(&made)["person"]
+        .as_str()
+        .expect("a person is made")
+        .to_owned();
+    // The link now makes the daemon serve the session as the person, while the key it made still
+    // waits for its certificate.
+    let waiting = who_here(&socket, BO);
+    assert_eq!(waiting["certify"]["person"], json!(person), "{waiting}");
+
+    // The seats certify the key at the endpoint itself, which the person's tree cannot answer.
+    assert_eq!(
+        tilo_api::daemon::who::certify_here_at(&socket),
+        Ok(true),
+        "the seats did not certify the key of a session they serve as the person"
+    );
+    let after = who_here(&socket, BO);
+    assert_eq!(after["person"], json!(person), "{after}");
+    assert_ne!(
+        after["key"],
+        Value::Null,
+        "the account acts as no key: {after}"
+    );
+}

@@ -11,11 +11,17 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tilo_device_identity::login::daemon::{DeviceActions, canonical_hex};
+use tilo_device_identity::login::daemon::canonical_hex;
 use tilo_device_identity::login::{Device, LOG_IN, ServerAddress};
 
 /// What the native endpoint is asked for who the asking account is.
 pub const WHO: &str = "account#who";
+
+/// The seats' own request a session certifies its key with, carrying `cert` when this account
+/// holds the key's root. The action is the seats', never a workspace's: an account a sign-in
+/// linked as its person is served their endpoint, whose tree holds no seats, so the
+/// certification is asked at the endpoint itself.
+pub const SEATS_CERTIFIED: &str = "seats#certified";
 
 /// The longest answer read.
 const ANSWER_MAX: u64 = 1 << 20;
@@ -207,36 +213,53 @@ pub fn certify_my_key(signer: &dyn tilo_user_identity::StatementSigner) -> Resul
 /// Certify the key this computer's daemon made for this account with the root the daemon keeps
 /// for that account alone: the person made their identity on this computer, so its session
 /// holds only their public record and cannot sign for them. Answers whether there was a key to
-/// certify: the daemon names none for the account it runs as, or for a key already certified,
-/// and those never call `seats#certified`, which the person's own endpoint does not serve.
+/// certify: the daemon names none for the account it runs as, or for a key already certified.
 ///
 /// # Errors
 /// No daemon answers, it keeps no root of this person's, or it refused the certificate.
 pub fn certify_here() -> Result<bool, String> {
-    let socket = super::this_computer()?.native();
-    let asked = ask_at(&socket, &json!({"native": WHO}))?;
-    certified_at(&socket, &asked, &json!({}))
+    certify_here_at(&super::this_computer()?.native())
 }
 
-/// Certify the key the daemon at `socket` made this account by calling `seats#certified` with
-/// `args`, unless `asked` (its `account#who`) names none: the daemon names none for the account it
-/// runs as, or for a key already certified. Answers whether there was a key to certify, or the
-/// daemon's words when it refused.
+/// [`certify_here`], at the daemon whose native endpoint is `socket`.
+///
+/// # Errors
+/// As [`certify_here`].
+pub fn certify_here_at(socket: &Path) -> Result<bool, String> {
+    let asked = ask_at(socket, &json!({"native": WHO}))?;
+    certified_at(socket, &asked, &json!({}))
+}
+
+/// Certify the key the daemon at `socket` made this account with `args`, unless `asked` (its
+/// `account#who`) names none: the daemon names none for the account it runs as, or for a key
+/// already certified. Answers whether there was a key to certify, or the daemon's words when it
+/// refused.
+///
+/// The certification is the seats' own question, asked at the endpoint rather than as a
+/// `tilo_do` of a workspace: a session a sign-in linked as the computer's person is served their
+/// endpoint, whose tree holds no seats, so a walk of it never reaches the action.
 fn certified_at(socket: &Path, asked: &Value, args: &Value) -> Result<bool, String> {
     if asked.get("certify").is_none() {
         return Ok(false);
     }
-    let (typed, text, failed) = DeviceActions::at(socket)
-        .tool("tilo_do", &json!({"path": "seats#certified", "args": args}))
-        .map_err(|refused| refused.message)?;
-    if failed {
-        return Err(typed
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or(&text)
-            .to_owned());
+    let request = match args.get("cert") {
+        Some(cert) => json!({"native": SEATS_CERTIFIED, "cert": cert}),
+        None => json!({"native": SEATS_CERTIFIED}),
+    };
+    let answer = ask_at(socket, &request)?;
+    if let Some(error) = answer.get("error") {
+        return Err(error.as_str().map_or_else(
+            || {
+                error
+                    .pointer("/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("the daemon refused the certificate")
+                    .to_owned()
+            },
+            str::to_owned,
+        ));
     }
-    Ok(true)
+    Ok(answer.get("key").is_some())
 }
 
 /// [`certify_my_key`], at the daemon whose native endpoint is `socket`.

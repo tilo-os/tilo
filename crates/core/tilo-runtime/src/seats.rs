@@ -46,6 +46,9 @@ use tilo_actions::remote::{
 };
 use tilo_actions::{ActionAddress, ActionParam, ParamType};
 use tilo_api::daemon::admission::{Admission, Admitted, ROOT};
+// The seats' own request a session certifies its key with, carrying `cert` when this account
+// holds the key's root: the seats answer it before any workspace tree is walked.
+use tilo_api::daemon::who::SEATS_CERTIFIED as CERTIFIED_NATIVE;
 use tilo_lock::MutexRecover as _;
 use tilo_mcp::lines::Answer;
 
@@ -775,6 +778,12 @@ impl Seats {
         let refused = |why: String| ready(json!({"error": why}));
         match request.get("native").and_then(Value::as_str)? {
             WHO => Some(ready(self.who(seat))),
+            // The account's own key, certified with the root this computer keeps for it: the
+            // seats' question, answered before a workspace is walked.
+            CERTIFIED_NATIVE => Some(ready(
+                self.act(seat, CERTIFIED, request, handed.as_ref())
+                    .unwrap_or_else(|why| json!({"error": why})),
+            )),
             START => Some(self.start(seat, request, received)),
             WAIT => Some(self.wait(seat, request).unwrap_or_else(refused)),
             LINK => Some(self.link(seat, request, handed)),
@@ -798,7 +807,7 @@ impl Seats {
     pub(crate) fn asks(request: &Value) -> bool {
         matches!(
             request.get("native").and_then(Value::as_str),
-            Some(WHO | START | WAIT | LINK | PROCESSES | SHELL | SHELL_LINE)
+            Some(WHO | CERTIFIED_NATIVE | START | WAIT | LINK | PROCESSES | SHELL | SHELL_LINE)
         )
     }
 
