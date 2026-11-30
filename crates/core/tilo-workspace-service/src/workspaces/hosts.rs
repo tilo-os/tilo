@@ -405,6 +405,48 @@ impl Workspaces {
         })
     }
 
+    /// Open the person's own workspace's group on this device before handing that workspace to
+    /// a server that keeps its keys.
+    ///
+    /// The list of the person's workspaces lives in their own workspace. Opening that
+    /// workspace's group here, on the device handing it over, before the hand-over means the
+    /// server that takes it in joins a group that exists: it writes the list as part of the
+    /// take-in, before it answers, and waits for no group still to be founded. A group this
+    /// device does not found is the founders' to hand it, as any join is. Only a host that holds
+    /// the workspace's keys opens its group, and waits for the key service to admit it.
+    ///
+    /// # Errors
+    ///
+    /// The group didn't open in time: a server handed the workspace then would take it in
+    /// unable to read the records sealed under the group's keys.
+    #[cfg_attr(not(feature = "device-keys"), allow(clippy::unused_async))]
+    async fn open_persons_group(&self, workspace: &str, role: CopyRole) -> Result<(), String> {
+        #[cfg(feature = "device-keys")]
+        if role == CopyRole::KeyHolder
+            && workspace
+                == tilo_server_protocol::servers::person_workspace_id(
+                    &self.inner.host.cert.user_public_key,
+                )
+            && self.device_keys().is_some()
+        {
+            let bounded = tilo_workspace_keys::founding_wait()
+                .saturating_add(std::time::Duration::from_secs(2));
+            if !matches!(
+                tokio::time::timeout(bounded, self.join_keys(workspace)).await,
+                Ok(true)
+            ) {
+                return Err(
+                    "your own workspace's keys aren't open on this device yet, so the server \
+                     can't be handed it; try again in a moment"
+                        .into(),
+                );
+            }
+        }
+        #[cfg(not(feature = "device-keys"))]
+        let _ = (workspace, role);
+        Ok(())
+    }
+
     /// Have the server `device`, at `addr`, hold `workspace` as well, as
     /// `role`, as its owners chose ([`Workspaces::chooses_servers`]): ask the
     /// address it signs for the workspace, name it among the workspace's
@@ -443,28 +485,7 @@ impl Workspaces {
         // Named before it keeps the workspace, the server is not one to go to yet: whoever reads
         // the workspace's holders to enter through one passes it over until this answers.
         let _handing = Handing::begin(self, workspace, device);
-        // The list of the person's workspaces lives in their own workspace.
-        // Opening that workspace's group here, on the device handing it over,
-        // before the hand-over means the server that takes it in joins a group
-        // that exists: it writes the list as part of the take-in, before it
-        // answers, and waits for no group still to be founded. A group this
-        // device does not found is the founders' to hand it, as any join is.
-        // Only a host that holds the workspace's keys opens its group, and waits
-        // for the key service to admit it.
-        #[cfg(feature = "device-keys")]
-        if role == CopyRole::KeyHolder
-            && workspace
-                == tilo_server_protocol::servers::person_workspace_id(&host.cert.user_public_key)
-        {
-            let bounded = tilo_workspace_keys::founding_wait()
-                .saturating_add(std::time::Duration::from_secs(2));
-            if !matches!(
-                tokio::time::timeout(bounded, self.join_keys(workspace)).await,
-                Ok(true)
-            ) {
-                tracing::warn!(%workspace, "the person's own workspace's group was not opened before it was handed over");
-            }
-        }
+        self.open_persons_group(workspace, role).await?;
         let reached = self.reach_host(device, addr).await?;
         let member = reached.certificate.clone();
         self.readmit_removed(workspace, &member).await?;
