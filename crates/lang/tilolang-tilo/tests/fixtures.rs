@@ -70,9 +70,29 @@ pub const CONTACTS: (&str, &str) = (
     include_str!("../../../../apps/tl/contacts/app.ids"),
 );
 
-/// The Notes package (`apps/tl/notes`).
+/// The Notes package (`apps/tl/notes`): its app and the scenarios staged beside it.
 pub const NOTES: (&str, &str) = (
-    include_str!("../../../../apps/tl/notes/app.tl"),
+    concat!(
+        include_str!("../../../../apps/tl/notes/app.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/notes/0001-a-week-of-notes.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/notes/0002-a-page-from-another-service.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/notes/0003-a-first-note.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/notes/0004-a-nested-note.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/notes/0005-a-note-with-an-embed.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/notes/0006-a-note-with-headings.scenario.tl"),
+        "\n",
+        include_str!(
+            "../../../../apps/tl/notes/0007-the-notebook-and-a-note-s-outline.scenario.tl"
+        ),
+        "\n",
+        include_str!("../../../../apps/tl/notes/0008-an-empty-notebook.scenario.tl"),
+    ),
     include_str!("../../../../apps/tl/notes/app.ids"),
 );
 
@@ -116,9 +136,22 @@ pub const FEEDS: (&str, &str) = (
     include_str!("../../../../apps/tl/feeds/app.ids"),
 );
 
-/// The Chat package (`apps/tl/chat`): its own app, with no service's records in it.
+/// The Chat package (`apps/tl/chat`): its own app, with no service's records in it, and the
+/// scenarios staged beside it.
 pub const CHAT: (&str, &str) = (
-    include_str!("../../../../apps/tl/chat/app.tl"),
+    concat!(
+        include_str!("../../../../apps/tl/chat/app.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chat/0001-a-team-s-channels.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chat/0002-a-message-from-discord.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chat/0003-a-message-made-from-another.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chat/0004-a-thread.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chat/0005-no-channels-yet.scenario.tl"),
+    ),
     include_str!("../../../../apps/tl/chat/app.ids"),
 );
 
