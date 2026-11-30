@@ -1946,6 +1946,10 @@ class Devices:
             daemon_env = {**OFFLINE, **os.environ, **(env or {}),
                           **real_apps.account_env(account, state),
                           "XDG_RUNTIME_DIR": str(runtime),
+                          # The daemon certifies this device in the tree the session verifies it
+                          # in (`dist/dev/nested-session.sh` names the same one): the ticket it
+                          # spends writes this device's certificate there.
+                          "TILO_IDENTITY_ROOT": str(state / "identity"),
                           "TILO_RUNTIME_PROFILE": str(state / "profile"),
                           "CREDENTIALS_DIRECTORY": str(credentials),
                           "TILO_APPS_DATA_DIR": str(state / "apps"),
