@@ -221,23 +221,6 @@ fn save_whole(shot: &tilo_compositor::Screenshot, name: &str) {
     write_shot(shot, name, false);
 }
 
-/// Step until the screen first shows what `before` did not: the pill's first drawn frame.
-fn first_drawn(
-    session: &mut Session,
-    before: &tilo_compositor::Screenshot,
-    name: &str,
-) -> tilo_compositor::Screenshot {
-    for _ in 0..90 {
-        session.step(Duration::from_millis(4)).expect("step");
-        let shot = session.compositor().screenshot("HEADLESS-1").unwrap();
-        if difference(before, &shot) > 0 {
-            save_whole(&shot, name);
-            return shot;
-        }
-    }
-    panic!("the pill never starts to arrive");
-}
-
 /// Step until two frames are the same screen: the pill and its level at rest.
 fn settled(session: &mut Session, name: &str) -> tilo_compositor::Screenshot {
     let mut previous = session.compositor().screenshot("HEADLESS-1").unwrap();
@@ -323,15 +306,20 @@ fn show_volume(session: &mut Session) {
 /// asks again a moment later and must show the same pill, so a shot taken mid-fade is refused.
 fn rest_shot(width: i32, height: i32, light: bool, name: &str) -> tilo_compositor::Screenshot {
     let mut session = shot_session(width, height, light);
+    // The desktop a person has when a volume key is pressed: a window of their own on it.
+    open_window(&mut session, "so.tilo.notes");
+    until(&mut session, |session| {
+        !crate::common::windows(session).is_empty()
+    });
     let shown = std::time::Instant::now();
     show_volume(&mut session);
     // The entrance is a spring, and a pass of this renderer can come before it is over: the shot
     // waits out the whole fade in the reader's own time before it is taken.
-    let mut rest = settled(&mut session, name);
+    settled(&mut session, name);
     while shown.elapsed() < Duration::from_millis(300) {
         session.step(Duration::from_millis(16)).expect("step");
     }
-    rest = session.compositor().screenshot("HEADLESS-1").unwrap();
+    let rest = session.compositor().screenshot("HEADLESS-1").unwrap();
     save_whole(&rest, name);
     session.step(Duration::from_millis(50)).expect("step");
     let later = session.compositor().screenshot("HEADLESS-1").unwrap();
@@ -436,52 +424,77 @@ fn leaving_frame(
     rest: &tilo_compositor::Screenshot,
     name: &str,
 ) {
-    for _ in 0..400 {
-        if session
-            .read("session:osd")
-            .is_some_and(|osd| osd["visible"] == serde_json::json!(false))
-        {
-            break;
-        }
-        session.step(Duration::from_millis(4)).expect("step");
-    }
     let Some(room) = changed_box(before, rest) else {
         return;
     };
-    let at_rest = difference_in(before, rest, room);
-    // Held at instants the test names, the close's spring is read at its own progress rather
-    // than wherever the machine's frames happened to fall: the frame nearest 57 % of the rest is
-    // the one saved, and the test refuses anything outside 40–70 %.
-    let close = std::time::Instant::now();
-    let target = at_rest * 57 / 100;
-    let mut frames = Vec::new();
-    for offset in [30_u64, 50, 70, 90, 110, 130, 150] {
-        let at = close
-            .checked_add(Duration::from_millis(offset))
-            .unwrap_or(close);
-        let _pinned = tilo_ui_base::motion::pin_frame_at(at);
-        session.step(Duration::from_millis(1)).expect("step");
-        frames.push(session.compositor().screenshot("HEADLESS-1").unwrap());
+    // The shell draws the pill in a part of its own, so its clock is not the test's to hold: the
+    // close is caught as the display draws it, a burst of frames taken across the fade and the one
+    // nearest 57 % of the rest kept. A close whose burst jumped over the middle is asked for again:
+    // each press shows the pill once more, at the next level, and the closest of every try is kept.
+    // The display's own frames are not the test's to space, so the kept frame is within a few
+    // percent of half rather than exactly it.
+    let mut best: Option<(u64, tilo_compositor::Screenshot)> = None;
+    for attempt in 0..10 {
+        if attempt > 0 {
+            press_volume(session);
+            until(session, |session| {
+                session
+                    .read("session:osd")
+                    .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
+            });
+        }
+        let mut previous = session.compositor().screenshot("HEADLESS-1").unwrap();
+        let mut at_rest = difference_in(before, &previous, room);
+        for _ in 0..200 {
+            session.step(Duration::from_millis(4)).expect("step");
+            let shot = session.compositor().screenshot("HEADLESS-1").unwrap();
+            if shot.rgba == previous.rgba {
+                break;
+            }
+            at_rest = difference_in(before, &shot, room);
+            previous = shot;
+        }
+        for _ in 0..400 {
+            if session
+                .read("session:osd")
+                .is_some_and(|osd| osd["visible"] == serde_json::json!(false))
+            {
+                break;
+            }
+            session.step(Duration::from_millis(4)).expect("step");
+        }
+        let mut sampled = false;
+        for _ in 0..120 {
+            session.step(Duration::from_millis(1)).expect("step");
+            let shot = session.compositor().screenshot("HEADLESS-1").unwrap();
+            let drawn = difference_in(before, &shot, room);
+            if drawn == 0 {
+                if sampled {
+                    break;
+                }
+                continue;
+            }
+            sampled = true;
+            if drawn >= at_rest {
+                continue;
+            }
+            let share = drawn * 100 / at_rest.max(1);
+            let nearer = best
+                .as_ref()
+                .is_none_or(|(best, _)| share.abs_diff(57) < best.abs_diff(57));
+            if nearer {
+                best = Some((share, shot));
+            }
+        }
     }
-    let picked = frames
-        .iter()
-        .filter(|frame| {
-            let drawn = difference_in(before, frame, room);
-            drawn > 0 && drawn < at_rest
-        })
-        .min_by_key(|frame| {
-            i64::try_from(difference_in(before, frame, room))
-                .unwrap_or(i64::MAX)
-                .abs_diff(i64::try_from(target).unwrap_or(i64::MAX))
-        });
-    if let Some(frame) = picked {
-        let drawn = difference_in(before, frame, room);
-        assert!(
-            drawn * 10 > at_rest * 4 && drawn * 10 < at_rest * 7,
-            "{name}: the close is held at {drawn} of {at_rest}, not between 40 and 70 percent"
-        );
-        save_whole(frame, name);
-    }
+    let Some((share, frame)) = best else {
+        panic!("{name}: the close never shows between nothing and the rest");
+    };
+    assert!(
+        (52..=63).contains(&share),
+        "{name}: the close is nearest {share} % of the rest, not near half"
+    );
+    save_whole(&frame, name);
 }
 
 /// How many pixels of `after` differ from `before` by more than a shade: what a person sees change
@@ -3737,28 +3750,6 @@ fn a_volume_key_shows_the_readout_over_the_shell() {
     until_settled(&mut session, |session| here(session) == "quick-settings");
 }
 
-/// How much two screens differ by, summed over every channel: a frame drawn part of the way
-/// differs by less than one drawn whole.
-fn difference(before: &tilo_compositor::Screenshot, after: &tilo_compositor::Screenshot) -> u64 {
-    assert_eq!(
-        (before.width, before.height),
-        (after.width, after.height),
-        "the two frames are of one screen"
-    );
-    before
-        .rgba
-        .chunks_exact(4)
-        .zip(after.rgba.chunks_exact(4))
-        .map(|(before, after)| {
-            before
-                .iter()
-                .zip(after)
-                .map(|(before, after)| u64::from(before.abs_diff(*after)))
-                .sum::<u64>()
-        })
-        .sum()
-}
-
 /// The box `after` changes from `before` in, by more than a shade: where the pill is drawn.
 fn changed_box(
     before: &tilo_compositor::Screenshot,
@@ -3854,6 +3845,16 @@ fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_i
             .is_some_and(|said| said.iter().any(|line| line.contains("Lautstärke, 45"))),
         "the pill speaks German: {german_said:?}"
     );
+    // A fresh session opens its start surface; the readout stands over it too.
+    let mut fresh = shot_session(1440, 900, false);
+    press_volume(&mut fresh);
+    until(&mut fresh, |session| {
+        session
+            .read("session:osd")
+            .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
+    });
+    settled(&mut fresh, "osd-start-page");
+    drop(fresh);
     // A long device name, and the pill beside a dock on a side edge, both at 1440 in the dark
     // look: the pill holds its content, and stands where the dock does.
     set_language(Some("en-US"));
