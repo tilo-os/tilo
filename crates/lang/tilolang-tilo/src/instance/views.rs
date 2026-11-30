@@ -1211,6 +1211,12 @@ impl Instance {
         self.out.extend(sent);
     }
 
+    /// What the window said of its person since this was last asked, oldest first: the words
+    /// the app's host says for it on the app's connection.
+    pub fn take_window_said(&mut self) -> Vec<collab_types::presence::Said> {
+        std::mem::take(&mut self.window_said)
+    }
+
     /// Whether the detail view's bound controls hold anything, and where: a draft being typed
     /// in a conversation, with a number that changes as the person types it. Only whether,
     /// never what it says: presence carries "composing", never the words.

@@ -2,6 +2,8 @@
 //! component close reports and deferred window close.
 
 use automerge::AutoCommit;
+/// A word a window says of its person ([`HearsElsewhere::say`]).
+pub use collab_types::presence::Said;
 use tilo_ui_base::{widget::Widget, widget::WindowCloseAdmission};
 use tilo_ui_base::{widget::capability::capability, widget::capability::capability_mut};
 
@@ -243,6 +245,10 @@ pub enum Heard {
     /// `workspace/members` resource: a window with no connection of its own names the people in
     /// its presence marks by these.
     Names(Vec<(::collaboration::MemberId, String)>),
+    /// A word another member said in the app's workspace (their caret in a field, their
+    /// selection), as the app's connection heard it: the window draws it as a window with a
+    /// connection of its own draws what that connection hears.
+    Presence(collab_types::presence::Heard),
 }
 
 /// A presentation whose app runs elsewhere hands over what its app's connection heard of the
@@ -250,10 +256,24 @@ pub enum Heard {
 pub trait HearsElsewhere {
     /// Consume what arrived since this was last asked, oldest first.
     fn take_heard(&mut self) -> Vec<Heard>;
+
+    /// Say `said`, one word of the window's person (where their caret stands), on the connection
+    /// of the app that runs elsewhere: the window has none of its own. Whether it went to the
+    /// app; a presentation whose app runs here says nothing this way.
+    fn say(&mut self, said: &Said) -> bool {
+        let _ = said;
+        false
+    }
 }
 
 /// Consume what `widget` heard of the people at its app ([`HearsElsewhere`]), through its
 /// capability API.
 pub fn take_heard(widget: &mut (impl Widget + ?Sized)) -> Vec<Heard> {
     capability_mut::<dyn HearsElsewhere>(widget).map_or_else(Vec::new, HearsElsewhere::take_heard)
+}
+
+/// Say `said` on the connection of the app `widget` presents, when that app runs elsewhere
+/// ([`HearsElsewhere::say`]). Whether it went.
+pub fn say_elsewhere(widget: &mut (impl Widget + ?Sized), said: &Said) -> bool {
+    capability_mut::<dyn HearsElsewhere>(widget).is_some_and(|hears| hears.say(said))
 }

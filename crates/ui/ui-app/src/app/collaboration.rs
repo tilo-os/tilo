@@ -270,27 +270,25 @@ impl App {
 
     /// Say one word of this window's person on the connection its launcher handed it: the
     /// device's live presence says it in the window's workspace, for this app and this member,
-    /// so the person's other devices hear it exactly as the shell's own words go. What no app
-    /// says (the shell's availability) never leaves, and a host window handed no connection says
-    /// nothing this way.
+    /// so the person's other devices hear it exactly as the shell's own words go. A window whose
+    /// app runs elsewhere (a tilolang host's instance) has no connection of its own and says it on
+    /// its app's ([`crate::component_lifecycle::say_elsewhere`]). What no app says (the shell's
+    /// availability) never leaves, and a host window with neither says nothing.
     fn publish_presence(
-        &self,
+        &mut self,
         key: tilo_ui_base::presence::PresenceKey,
         payload: ::collaboration::PresencePayload,
     ) {
+        let Some(payload) = payload.to_live() else {
+            return;
+        };
+        let said = collab_types::presence::Said {
+            key,
+            payload,
+            persona: None,
+        };
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let Some(line) = crate::presence_line::installed() else {
-                return;
-            };
-            let Some(payload) = payload.to_live() else {
-                return;
-            };
-            let said = collab_types::presence::Said {
-                key,
-                payload,
-                persona: None,
-            };
+        if let Some(line) = crate::presence_line::installed() {
             match serde_json::to_value(&said) {
                 Ok(said) => {
                     if let Err(error) = line.say(&said) {
@@ -299,11 +297,9 @@ impl App {
                 }
                 Err(error) => tracing::warn!(%error, "a presence word does not write"),
             }
+            return;
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (key, payload);
-        }
+        crate::component_lifecycle::say_elsewhere(self.root_widget.as_mut(), &said);
     }
 
     /// Take what the device's live session heard in this window's workspace since the last
@@ -324,26 +320,9 @@ impl App {
             };
             let mut shown = false;
             for heard in line.heard() {
-                let heard = match serde_json::from_str::<collab_types::presence::Heard>(&heard) {
-                    Ok(heard) => heard,
-                    Err(error) => {
-                        tracing::warn!(%error, "a presence word does not read");
-                        continue;
-                    }
-                };
-                // Someone an app carries in is no member: the word names them, by their name on
-                // the service the app carries them from.
-                if let Some(persona) = &heard.persona
-                    && heard.member.is_bot()
-                {
-                    self.presence_ctx
-                        .set_display_name(heard.member.clone(), persona.shown());
-                }
-                if let Ok(Some(payload)) =
-                    collab_types::presence::PresencePayload::from_live(heard.payload)
-                {
-                    self.apply_remote_presence(heard.member, heard.key, payload);
-                    shown = true;
+                match serde_json::from_str::<collab_types::presence::Heard>(&heard) {
+                    Ok(heard) => shown |= self.show_heard(heard),
+                    Err(error) => tracing::warn!(%error, "a presence word does not read"),
                 }
             }
             shown
@@ -352,6 +331,24 @@ impl App {
         {
             false
         }
+    }
+
+    /// Show `heard`, another member's word in this window's workspace: someone an app carries
+    /// in is named by their name on the service it carries them from, never as a member. Whether
+    /// it was a word this window shows.
+    fn show_heard(&mut self, heard: collab_types::presence::Heard) -> bool {
+        if let Some(persona) = &heard.persona
+            && heard.member.is_bot()
+        {
+            self.presence_ctx
+                .set_display_name(heard.member.clone(), persona.shown());
+        }
+        let Ok(Some(payload)) = collab_types::presence::PresencePayload::from_live(heard.payload)
+        else {
+            return false;
+        };
+        self.apply_remote_presence(heard.member, heard.key, payload);
+        true
     }
 
     /// Publish the collaboration rail's current status through the real workspace
@@ -1274,6 +1271,10 @@ impl App {
                             self.presence_ctx.set_display_name(member, name);
                         }
                     }
+                }
+                // Another member's word, as the app's connection heard it: their caret here.
+                Heard::Presence(heard) => {
+                    self.show_heard(heard);
                 }
             }
         }

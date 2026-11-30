@@ -1255,6 +1255,13 @@ impl ui::component_lifecycle::HearsElsewhere for HostedWindow {
             .as_mut()
             .map_or_else(Vec::new, |connected| connected.view.take_heard())
     }
+
+    fn say(&mut self, said: &ui::component_lifecycle::Said) -> bool {
+        self.connected.as_mut().is_some_and(|connected| {
+            connected.view.say(said);
+            true
+        })
+    }
 }
 
 /// The window is named by what it shows: the item it shows as its page, else the page, the document,

@@ -983,6 +983,11 @@ pub enum ToApp {
     /// changed: a call the app makes for that event names it, and the host admits it as the
     /// person's own only where its compositor issued that serial to this window, once.
     Pressed(u32),
+    /// One word of the window's person in the app's workspace (where their caret stands in a
+    /// field, what they select), as a window with no connection of its own says it: the app says
+    /// it on its own connection, where the device checks it is the app's and whose it is. The
+    /// word's JSON (`collab_types::presence::Said`).
+    Said(#[serde(with = "serde_bytes")] Vec<u8>),
 }
 
 /// Largest batch either side sends or accepts.

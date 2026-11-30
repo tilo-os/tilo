@@ -192,3 +192,71 @@ fn someone_a_bridge_carries_in_reads_as_typing_by_their_name_there_and_never_as_
         );
     }
 }
+
+/// Where `member`'s caret stands in each field `session`'s window shows, as its window holds
+/// what its app's connection heard of them.
+fn carets_of(session: &mut Session, member: &str) -> Vec<usize> {
+    fn keys(widget: &dyn Widget, out: &mut Vec<ui::presence::PresenceKey>) {
+        // A holder answers with the key of what it holds: each key once.
+        if let Some(key) = ui::presence::capability::presence_key(widget)
+            && !out.contains(&key)
+        {
+            out.push(key);
+        }
+        for child in widget.children() {
+            keys(child, out);
+        }
+    }
+    let mut fields = Vec::new();
+    keys(session.window.root(), &mut fields);
+    let member = ui::tilo_actions::MemberId::person(member);
+    let heard = session.window.app().presence_ctx();
+    fields
+        .iter()
+        .filter_map(|key| heard.caret_for(key, &member))
+        .collect()
+}
+
+/// Ada and Bo at the one page of Field box, each at a window whose instance runs in a host, so
+/// neither window has a connection of its own: Ada's caret in the page's title reaches Bo's
+/// window at that title, and moves there when she moves it.
+#[test]
+fn a_caret_in_a_field_reaches_the_other_members_window_at_that_field_and_moves_with_them() {
+    use ui::winit::keyboard::NamedKey;
+    let bus = Rc::new(Bus::default());
+    bus.member(ui::tilo_actions::MemberId::person("ada"), "Ada");
+    bus.member(ui::tilo_actions::MemberId::person("bo"), "Bo");
+    let route = RouteSpec::app(FIELDBOX, uuid::Uuid::new_v4());
+    let mut ada = Session::on_bus_window(&bus, &route, spec_of(&route, "ada"), Window::live);
+    let mut bo = Session::on_bus_window(&bus, &route, spec_of(&route, "bo"), Window::live);
+    assert_eq!(
+        carets_of(&mut bo, "ada"),
+        Vec::<usize>::new(),
+        "Ada types nowhere yet"
+    );
+
+    let (x, y) = shown_at(&mut ada, "Title");
+    ada.window.click_at(x, y);
+    ada.window.type_text("Plan");
+    ada.settle();
+    bo.settle();
+    assert_eq!(
+        carets_of(&mut bo, "ada"),
+        vec!["Plan".len()],
+        "Bo's window holds Ada's caret after what she typed, in the title"
+    );
+
+    ada.window.press_key(NamedKey::Home);
+    ada.settle();
+    bo.settle();
+    assert_eq!(
+        carets_of(&mut bo, "ada"),
+        vec![0],
+        "her caret moved to the title's start, and Bo's window moved it there"
+    );
+    assert_eq!(
+        carets_of(&mut ada, "ada"),
+        Vec::<usize>::new(),
+        "Ada's own window holds no caret of hers beside her own"
+    );
+}

@@ -562,6 +562,9 @@ pub struct Instance {
     /// The window's keyboard focus: the bound control it is in.
     focus: Option<(Level, String)>,
     composing: bool,
+    /// What the window said of its person since the host last said it on the app's connection
+    /// ([`ToApp::Said`]): the caret in the field they type in, which only the window knows.
+    window_said: Vec<collab_types::presence::Said>,
     /// The modifier keys the window last said are held: what a press's `host.Press` reads.
     held: ui::Held,
     /// How many presses the window sent (`ToApp::Fire`, `ToApp::Invoke`) the instance: the
@@ -711,6 +714,7 @@ impl Instance {
             taken_build: None,
             focus: None,
             composing: false,
+            window_said: Vec::new(),
             held: ui::Held::default(),
             fired: 0,
             last_fire: 0,
@@ -2384,6 +2388,10 @@ impl Instance {
             }
             ToApp::Focus { at } => self.focus = at,
             ToApp::Composing(composing) => self.composing = composing,
+            ToApp::Said(said) => match serde_json::from_slice(&said) {
+                Ok(said) => self.window_said.push(said),
+                Err(error) => tracing::warn!(%error, "the window's presence word does not read"),
+            },
             ToApp::Held(held) => self.held = held,
             // The person asked for a write the store refused to be tried again: the act that
             // made it runs once more, and a second refusal stands.
@@ -2569,6 +2577,7 @@ impl Instance {
             | ToApp::Redo
             | ToApp::Focus { .. }
             | ToApp::Composing(_)
+            | ToApp::Said(_)
             | ToApp::Held(_)
             | ToApp::Pressed(_)
             | ToApp::SaveAgain

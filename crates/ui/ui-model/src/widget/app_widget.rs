@@ -1884,6 +1884,11 @@ mod component_adapter {
             self.in_root_mut(|root| crate::component_lifecycle::take_heard(root))
                 .unwrap_or_default()
         }
+
+        fn say(&mut self, said: &crate::component_lifecycle::Said) -> bool {
+            self.in_root_mut(|root| crate::component_lifecycle::say_elsewhere(root, said))
+                .unwrap_or(false)
+        }
     }
 
     impl crate::component_lifecycle::ComponentLifecycle for BoundAppWidget {

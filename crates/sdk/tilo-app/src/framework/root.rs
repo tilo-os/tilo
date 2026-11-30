@@ -244,6 +244,14 @@ impl ui_core::component_lifecycle::HearsElsewhere for ResourceRoot {
             ui_core::component_lifecycle::take_heard(view)
         })
     }
+
+    /// Said by the app's view: a view whose app runs elsewhere says its person's words on that
+    /// app's connection.
+    fn say(&mut self, said: &ui_core::component_lifecycle::Said) -> bool {
+        with_app_view_mut(&mut self.content, |view| {
+            ui_core::component_lifecycle::say_elsewhere(view, said)
+        })
+    }
 }
 
 impl ui_core::component_lifecycle::WindowTitle for ResourceRoot {

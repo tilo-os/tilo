@@ -1025,6 +1025,15 @@ impl AppWindow {
         std::mem::take(&mut self.heard)
     }
 
+    /// Say `said`, one word of the window's person, on the app's connection: the window has none
+    /// of its own ([`ToApp::Said`]).
+    pub fn say(&mut self, said: &ui::component_lifecycle::Said) {
+        match serde_json::to_vec(said) {
+            Ok(said) => self.out.push(ToApp::Said(said)),
+            Err(error) => tracing::warn!(%error, "a presence word does not write"),
+        }
+    }
+
     pub fn receive(&mut self) -> bool {
         if self.connection == Connection::Ended {
             return false;

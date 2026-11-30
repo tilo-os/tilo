@@ -99,14 +99,18 @@ impl Presence {
             {
                 self.personas.insert(word.member.clone(), persona.shown());
             }
-            let Ok(Some(payload)) = PresencePayload::from_live(word.payload) else {
+            let Ok(Some(payload)) = PresencePayload::from_live(word.payload.clone()) else {
                 continue;
             };
-            if let PresencePayload::Interaction(interaction) = &payload
-                && matches!(&word.key, PresenceKey::Resource { app, .. } if *app == self.app)
-            {
-                self.for_window
-                    .push(Shown::Interaction((**interaction).clone()));
+            if let PresencePayload::Interaction(interaction) = &payload {
+                if matches!(&word.key, PresenceKey::Resource { app, .. } if *app == self.app) {
+                    self.for_window
+                        .push(Shown::Interaction((**interaction).clone()));
+                }
+            } else {
+                // The window draws the rest as a window with a connection of its own does:
+                // another member's caret in the field it shows them in.
+                self.for_window.push(Shown::Presence(word.clone()));
             }
             self.heard
                 .apply_remote_presence(word.member, word.key, payload);

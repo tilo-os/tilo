@@ -3307,10 +3307,12 @@ impl Hosted {
         changed
     }
 
-    /// Say where the person is, on the presence line this instance was handed, or the daemon's.
+    /// Say where the person is, on the presence line this instance was handed, or the daemon's:
+    /// what the instance knows of them, and what its window said (the caret in the field they
+    /// type in), which has no connection of its own.
     fn say_presence(&mut self) {
         let presence_line = self.presence_line.clone();
-        self.presence.say(&self.instance, |said| {
+        let say = |said: collab_types::presence::Said| {
             let sent = match &presence_line {
                 Some(line) => line.say(&said),
                 None => crate::daemon_line::say_presence(&said),
@@ -3318,7 +3320,9 @@ impl Hosted {
             if let Err(error) = sent {
                 tracing::debug!(%error, "the person's presence was not said");
             }
-        });
+        };
+        self.presence.say(&self.instance, say);
+        self.instance.take_window_said().into_iter().for_each(say);
     }
 
     /// One frame: what the connection delivered taken in, what the person did run (its writes
