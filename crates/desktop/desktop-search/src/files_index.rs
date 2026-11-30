@@ -396,12 +396,21 @@ fn read_again(home: &Path, path: &Path, known: &mut HashMap<String, u64>, writer
                 .filter(|entry| entry.file_type().is_file())
             {
                 if index_file(entry.path(), false, known, writer).is_err() {
+                    tracing::warn!(
+                        path = %entry.path().display(),
+                        "a file under a changed folder could not be written to the Files body index"
+                    );
                     return;
                 }
             }
         }
         Ok(meta) if meta.is_file() => {
-            let _ = index_file(path, true, known, writer);
+            if index_file(path, true, known, writer).is_err() {
+                tracing::warn!(
+                    path = %path.display(),
+                    "a changed file could not be written to the Files body index"
+                );
+            }
         }
         Ok(_) => {}
     }

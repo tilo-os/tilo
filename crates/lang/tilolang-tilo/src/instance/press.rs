@@ -134,13 +134,24 @@ pub(crate) fn arguments(
     for (at, param) in declared.params.iter().enumerate().skip(1) {
         if let Some(field) = fields.iter().find(|field| field.at == at) {
             // A case that carries values is no single text a field shows.
-            if let Ok(crate::runtime::meta::Ty::Enum(key)) = parse_ty(&param.ty, &meta.app)
-                && meta.enums.iter().any(|declared| {
-                    declared.name == key.name
-                        && declared.variants.iter().any(|case| !case.fields.is_empty())
-                })
-            {
-                return None;
+            match parse_ty(&param.ty, &meta.app) {
+                Ok(crate::runtime::meta::Ty::Enum(key))
+                    if meta.enums.iter().any(|declared| {
+                        declared.name == key.name
+                            && declared.variants.iter().any(|case| !case.fields.is_empty())
+                    }) =>
+                {
+                    return None;
+                }
+                Ok(_) => {}
+                // A type the package's own load should have read: the field keeps its text, and
+                // the reason is said so a broken package is fixed where it is written.
+                Err(error) => tracing::warn!(
+                    %error,
+                    app = %meta.app,
+                    param = %param.name,
+                    "a press field's declared type does not read"
+                ),
             }
             slots.push((
                 param.name.clone(),
